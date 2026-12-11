@@ -1,6 +1,8 @@
 import asyncio
 import json
 
+from tests.calendar.test_events import cal_two  # noqa: F401 (fixture)
+
 NOTES = "zone access from Dan"
 
 
@@ -119,15 +121,17 @@ async def test_bad_day_key_refused(cal):
     assert answer.status_code == 422 and answer.json()["detail"]["code"] == "bad_key"
 
 
-async def test_forget_drops_event_notes_of_that_account(cal):
+async def test_forget_drops_event_notes_of_that_account(cal_two):  # noqa: F811
     for key in ("acc_m/cal1/e1", "acc_g/ops/e2"):
-        await cal.client.put("/api/calendar/notes", json={"kind": "event", "key": key, "text": "x"})
-    assert (await cal.client.post("/internal/accounts/acc_m/forget")).status_code == 204
-    status = (await cal.client.get("/api/calendar/status")).json()
+        await cal_two.client.put(
+            "/api/calendar/notes", json={"kind": "event", "key": key, "text": "x"}
+        )
+    assert (await cal_two.client.post("/internal/accounts/acc_m/forget")).status_code == 204
+    status = (await cal_two.client.get("/api/calendar/status")).json()
     assert [d["text"] for d in status["dropped"]] == ["Removed with the account: 1 note"]
-    left = (await cal.client.get("/api/calendar/notes?kind=event&key=acc_g/ops/e2")).json()
+    left = (await cal_two.client.get("/api/calendar/notes?kind=event&key=acc_g/ops/e2")).json()
     assert left["text"] == "x"
-    gone = (await cal.client.get("/api/calendar/notes?kind=event&key=acc_m/cal1/e1")).json()
+    gone = (await cal_two.client.get("/api/calendar/notes?kind=event&key=acc_m/cal1/e1")).json()
     assert gone["text"] == ""
 
 

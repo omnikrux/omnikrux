@@ -9,6 +9,7 @@ from icalendar import Calendar, Event, vCalAddress, vText
 
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 from omnikrux.mailsend import send_mail
+from omnikrux.security.identity import Identity
 
 Answer = Literal["accept", "tentative", "decline"]
 PARTSTAT = {"accept": "ACCEPTED", "tentative": "TENTATIVE", "decline": "DECLINED"}
@@ -145,11 +146,18 @@ async def send_reply(state, account_id: str, message: EmailMessage) -> None:
 # --- Calendar, through the hub's relay (Email never calls it directly) ---------------------
 
 
-async def calendar_call(hub: HubClient, method: str, path: str, body: dict | None = None):
-    """(outcome, answer): "ok", "not_installed", "choose" (no invite calendar chosen), "gone"
+async def calendar_call(
+    hub: HubClient,
+    method: str,
+    path: str,
+    body: dict | None = None,
+    person: Identity | None = None,
+):
+    """`person`: the signed-in caller, so Calendar uses only an account they may use.
+    (outcome, answer): "ok", "not_installed", "choose" (no invite calendar chosen), "gone"
     (Calendar has no such event), "down" (not responding) or "failed"."""
     try:
-        return "ok", await hub.call(method, f"/internal/relay/calendar/{path}", body)
+        return "ok", await hub.call(method, f"/internal/relay/calendar/{path}", body, person=person)
     except HubUnreachable:
         return "down", None
     except HubAnswered as error:
@@ -167,7 +175,12 @@ async def calendar_call(hub: HubClient, method: str, path: str, body: dict | Non
 
 
 async def add_to_calendar(
-    hub: HubClient, provider: str, ics: bytes | None, answer: Answer, address: str
+    hub: HubClient,
+    provider: str,
+    ics: bytes | None,
+    answer: Answer,
+    address: str,
+    person: Identity | None = None,
 ) -> dict | None:
     """What the invite card says about Calendar after an accepted or tentative answer: None
     (nothing, Calendar is not installed or the answer was a decline), or {"state", "name"}.
@@ -175,13 +188,14 @@ async def add_to_calendar(
     if answer == "decline":
         return None
     if provider != "imap" or ics is None:
-        outcome, got = await calendar_call(hub, "GET", "invites/ready")
+        outcome, got = await calendar_call(hub, "GET", "invites/ready", None, person)
         return {"state": "added", "name": None} if outcome == "ok" else None
     outcome, got = await calendar_call(
         hub,
         "POST",
         "invites",
         {"ics": ics.decode(errors="replace"), "answer": DONE[answer], "account_address": address},
+        person,
     )
     if outcome == "not_installed":
         return None

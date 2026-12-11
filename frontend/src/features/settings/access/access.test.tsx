@@ -2,10 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AccessSettings from "./AccessSettings";
+import { grantsFixture } from "../../../test/grants";
 
 const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "operator", app: "monitoring", scope: null };
 
 function serve(role: "admin" | "viewer", refuseDelete = false) {
+  grantsFixture.current = [{ role, app: "omnikrux", scope: null }];
   const sent: [string, string, unknown][] = [];
   const answers: Record<string, unknown> = {
     "/api/hub/me": { setup: "done", user: { id: "u" }, grants: [{ role, app: "omnikrux", scope: null }], sso: {} },

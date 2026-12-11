@@ -31,6 +31,7 @@ from omnikrux.infra.environments import (
 )
 from omnikrux.infra.models import Account, Environment, Resource, SplitMember
 from omnikrux.infra.routes import Session, fail, view
+from omnikrux.security.identity import identity_of, require, scopes
 
 router = APIRouter()
 
@@ -139,6 +140,8 @@ async def preview_copy(
 async def copy_environment(
     environment_id: str, body: CopyBody, request: Request, session: Session
 ) -> dict:
+    if not scopes(identity_of(request), "infra", "operator").all:
+        require(request, "infra", "operator")  # a new environment belongs to the whole app
     source, service, target, made, left = await prepared(environment_id, body, request, session)
     if made.unresolved:
         first = made.unresolved[0]

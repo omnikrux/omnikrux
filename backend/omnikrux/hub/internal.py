@@ -4,7 +4,8 @@ the clusters, borrow a cluster's credentials and write the audit log here."""
 import json
 import logging
 import re
-from typing import Any, Literal
+from dataclasses import asdict
+from typing import Annotated, Any, Literal
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -27,6 +28,8 @@ from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRe
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
+from omnikrux.security.identity import HEADER as IDENTITY_HEADER
+from omnikrux.security.identity import Identity
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -51,6 +54,25 @@ async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
         log.warning("Refused %s's heartbeat: %s", beat.id, exc.message)
         raise HTTPException(status_code=409, detail=exc.message) from None
     return {"hub_version": HUB_VERSION, "state": app.state(directory.now())}
+
+
+class RefsIn(BaseModel):
+    refs: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=1000)
+
+
+@router.post("/people/check")
+async def check_people(body: RefsIn, request: Request) -> dict[str, dict[str, list | None]]:
+    """For each `Identity.ref` the calling app was sent: that caller's grants on the app now, or
+    None once they signed out or were revoked (an app's long-lived things, such as port-forwards,
+    end then)."""
+    app, people = caller(request), request.app.state.people
+    grants: dict[str, list | None] = {}
+    for ref in body.refs:
+        identity = await people.by_ref(ref)
+        grants[ref] = (
+            None if identity is None else [asdict(g) for g in identity.for_app(app).grants]
+        )
+    return {"grants": grants}
 
 
 @router.get("/public-address")
@@ -376,9 +398,21 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         body = json.loads(raw) if raw else None
     except ValueError:
         raise _relay_error(400, "bad_relay_body", "The call body is not JSON.") from None
+    # the person the calling app acts for goes along, so the other app answers only for them;
+    # rebuilt from the hub's records, as the calling app only knows its own grants
+    extra = None
+    if person := request.headers.get(IDENTITY_HEADER):
+        try:
+            named = Identity.decode(person)
+        except (ValueError, TypeError, KeyError):
+            named = None
+        who = named and await request.app.state.people.by_id(named)
+        if who is None:
+            raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+        extra = {IDENTITY_HEADER: who.for_app(app_id).encode()}
     try:
         status, answer = await directory.relay(
-            app, request.method, f"/internal/{path}", body, RELAY_SECONDS
+            app, request.method, f"/internal/{path}", body, RELAY_SECONDS, extra
         )
     except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None

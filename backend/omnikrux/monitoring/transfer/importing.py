@@ -42,6 +42,7 @@ from omnikrux.monitoring.dashboards.writes import SyncFailed, reconcile_alerts
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
 from omnikrux.monitoring.projects.api import CHOSEN_PROJECT_GONE, new_group_checked
 from omnikrux.monitoring.projects.types import UnknownGroup, UnknownProject
+from omnikrux.monitoring.roles import need
 from omnikrux.monitoring.services import MonitoringServices
 from omnikrux.monitoring.sources.types import (
     QUERYABLE_TYPES,
@@ -1186,10 +1187,18 @@ async def _import_body[Body: BaseModel](request: Request, model: type[Body]) -> 
     return await read_body(request, model, limit=8 * MAX_IMPORT_BYTES, too_big=TOO_LARGE)
 
 
+def _check_new(request: Request, body: ImportPreviewIn | ImportCommitIn) -> None:
+    """A Grafana as entered (not a saved connection) or a new group is setup: the Admin's."""
+    entered = isinstance(body.input, GrafanaInput) and body.input.connection is not None
+    if entered or getattr(body, "new_group", None) is not None:
+        need(request, "admin")
+
+
 @router.post("/import/preview", openapi_extra=_schema(ImportPreviewIn))
 async def import_preview(request: Request) -> ImportPreviewOut:
     """What importing would do; nothing is stored and nothing is audited."""
     body = await _import_body(request, ImportPreviewIn)
+    _check_new(request, body)
     services = cast(MonitoringServices, request.app.state.monitoring)
     try:
         return await preview(services, request.app.state.registry, body)
@@ -1201,6 +1210,7 @@ async def import_preview(request: Request) -> ImportPreviewOut:
 async def import_commit(request: Request) -> ImportResultOut:
     """Import the chosen dashboards: all of them, or (when a check fails) none."""
     body = await _import_body(request, ImportCommitIn)
+    _check_new(request, body)
     try:
         return await commit(request, body)
     except TransferError as exc:

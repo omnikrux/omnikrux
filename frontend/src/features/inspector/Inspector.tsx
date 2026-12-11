@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useOperatorDenied } from "../actions/access";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { Link, OwnerRef, Provider, ResourceDescribe, ResourceRow } from "../../api/types";
@@ -177,6 +178,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
   const describe = useDescribe(row.cluster_id, ns, row.name, rv, expectedUid);
   const yaml = usePodYaml(row.cluster_id, ns, row.name, rv, tab === "YAML");
   const change = useTools({ row, kindKey: "pods", verbs, onNodeShell, onEditing: () => setTab("YAML"), intent, onIntentDone, paneActive });
+  const shellDenied = useOperatorDenied()(row.cluster_id, row.namespace);
   useViewIntent(intent, onIntentDone, {
     yaml: () => setTab("YAML"),
     tab: (n) => { if (!change.editing && WITH_METRICS[n - 1]) setTab(WITH_METRICS[n - 1]); },
@@ -187,7 +189,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
       <button type="button" className={s.btn} disabled={!onOpenLogs} onClick={() => onOpenLogs?.(row)}>
         Logs<span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("logs")[0]}</span>
       </button>
-      <button type="button" className={s.btn} disabled={!onOpenShell} onClick={() => onOpenShell?.(row)}>
+      <button type="button" className={s.btn} disabled={!onOpenShell || shellDenied !== null} title={shellDenied ?? undefined} onClick={() => onOpenShell?.(row)}>
         Shell<span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("shell")[0]}</span>
       </button>
       {change.buttons}

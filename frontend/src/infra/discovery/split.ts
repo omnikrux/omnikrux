@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson, patchJson, postJson } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import type { CodeStatus } from "./parts";
 
 export interface SplitState {
@@ -20,7 +21,7 @@ const BASE = "/api/infra/split";
 const enc = encodeURIComponent;
 
 export const useSplit = () => useQuery({
-  queryKey: ["infra", "split"], queryFn: () => getJson<Split>(BASE),
+  queryKey: ["infra", "split"], queryFn: () => getJson<Split>(BASE), enabled: useCan("infra", "viewer"),
   refetchInterval: q => (q.state.data?.status === "running" ? 2_000 : 30_000),
 });
 /** `made` is in the key, so a new proposal never shows the old one's rows. */

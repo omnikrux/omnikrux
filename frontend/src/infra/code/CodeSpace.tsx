@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useCanChange } from "../roles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson } from "../../api/http";
 import { CopyButton } from "../../features/inspector/CopyButton";
@@ -54,6 +55,7 @@ function Tree({ env, files, file, perFile, dirty, onFile }: { env: Environment; 
 }
 
 function Files({ env, code, reload }: { env: Environment; code: Code; reload(): void }) {
+  const can = useCanChange(env);
   const now = useNow(30_000);
   const client = useQueryClient();
   const [held, setDraft] = useState(() => drafts.get(env.id) ?? null);
@@ -117,7 +119,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
           {file && <CopyButton text={file.text} label="Copy this file" className={`${shared.btn} ${shared.btnSm}`} />}
           {unsaved && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={discard}>Discard edits</button>}
           {code.editable
-            ? <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`} disabled={busy || !unsaved || stale} aria-keyshortcuts="Control+S" onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>
+            ? can && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`} disabled={busy || !unsaved || stale} aria-keyshortcuts="Control+S" onClick={plan}>{busy ? "Planning…" : "Make plan"}</button>
             : <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => setMode("interactive")}>Edit it in the form</button>}
         </div>
         {!code.editable && code.why_not && <p className={shared.alert}>{code.why_not}</p>}
@@ -130,8 +132,8 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
         )}
         {elsewhere.length > 0 && <p className={shared.alert} data-tone="warn"><span>{plural(elsewhere.length, "drift decision")} with no matching block here: {elsewhere.map(d => `${d.key} (${headline(d).toLowerCase()})`).join(", ")}. <a href={`#/infra/drift?environment=${encodeURIComponent(env.id)}`}>Decide on the Drift page</a></span></p>}
         {file
-          ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit}
-              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} blocked={unsaved} onDone={decided} /> }))} />
+          ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || !can || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit}
+              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} blocked={unsaved} can={can} onDone={decided} /> }))} />
           : <p className={`${shared.hint} ${styles.pad}`}>No code yet. Add a resource in the form.</p>}
       </section>
     </div>

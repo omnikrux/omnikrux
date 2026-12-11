@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useCanChange } from "../roles";
 import { failure, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
@@ -66,6 +67,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const can = useCanChange(env);
   const log = useRef<HTMLPreElement>(null);
   const pressed = useRef(false);
   const done = useRef<HTMLElement>(null);
@@ -144,7 +146,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
                 <Fields fields={c.fields} destroyed={c.action === "delete"} />
                 {c.note && <small>{c.note}</small>}
                 {costs.has(c.key) && <LineCost line={costs.get(c.key)!} />}
-                {adopting && c.fields.length > 0 && plan?.status === "ready" && (
+                {can && adopting && c.fields.length > 0 && plan?.status === "ready" && (
                   <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={sending} onClick={() => keepLive(c.key)}>Accept into code</button>
                 )}
               </span>
@@ -154,12 +156,12 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
         {gone.length > 0 && plan?.status === "ready" && (
           <p className={styles.danger}><b>Destroy:</b> {gone.map(c => c.key).join(", ")}. Deletes wait 10 minutes and can be cancelled until then.</p>
         )}
-        {adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Accept into code, or apply to put back what is written here.</p>}
+        {can && adopting && plan?.status === "ready" && changes.some(c => c.fields.length > 0) && <p className={shared.alert} data-tone="warn">Some resources differ from what is live. Accept into code, or apply to put back what is written here.</p>}
 
         <div className={styles.confirm}>
           {plan?.status === "ready" && changes.length > 0 && (
             <>
-              {needsName && (
+              {can && needsName && (
                 <label className={styles.typeName}>
                   <span>{env.name} is protected. Type <b>{env.name}</b> to confirm.</span>
                   <input className={shared.field} value={typed} spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
@@ -167,12 +169,12 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
               )}
               <div className={styles.buttons}>
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
+                {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
                   onClick={() => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined)); })}>
                   Apply {changes.length} {changes.length === 1 ? "change" : "changes"}
-                </button>
+                </button>}
               </div>
-              <small className={shared.hint}>OpenTofu applies it and saves the state. The audit log records who applied this plan.</small>
+              <small className={shared.hint}>{can ? "OpenTofu applies it and saves the state. The audit log records who applied this plan." : "You can read this plan. Applying it needs more access than you have."}</small>
             </>
           )}
           {plan?.status === "waiting" && (
@@ -180,7 +182,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
               {plan.apply_at && <p>Deletes start in <Countdown to={plan.apply_at} />. Nothing is destroyed before then.</p>}
               <div className={styles.buttons}>
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-                <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the delete</button>
+                {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the delete</button>}
               </div>
             </div>
           )}
@@ -191,14 +193,14 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
           {plan && !["ready", "waiting"].includes(plan.status) && (
             <div className={styles.buttons}>
               <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-              {plan.status === "planning" && <button type="button" className={shared.btn} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the plan</button>}
-              {(plan.status === "failed" || plan.status === "cancelled") && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Plan again</button>}
+              {can && plan.status === "planning" && <button type="button" className={shared.btn} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the plan</button>}
+              {can && (plan.status === "failed" || plan.status === "cancelled") && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Plan again</button>}
             </div>
           )}
           {(!plan || (plan.status === "ready" && changes.length === 0)) && (
             <div className={styles.buttons}>
               <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-              {plan && !!env.gone && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Check against the cloud</button>}
+              {can && plan && !!env.gone && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={again}>Check against the cloud</button>}
             </div>
           )}
         </div>

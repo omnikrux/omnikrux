@@ -55,13 +55,13 @@ export function jsonWords(raw: string, text?: string): string {
 const problemLine = (p: Problem, text?: string) => (p.path ? `${p.path}: ${p.message}` : jsonWords(p.message, text));
 
 /** A ready-made view's document: read-only, with Copy to edit (the header's; absent while it runs). */
-export function ReadyMadeJson({ spec, onCopy }: { spec: DashboardSpec; onCopy?(): void }) {
+export function ReadyMadeJson({ spec, canCopy = true, onCopy }: { spec: DashboardSpec; canCopy?: boolean; onCopy?(): void }) {
   return (
     <div className={s.frame}>
       <div className={s.bar}>
         <p className={s.state}>Read-only</p>
         <span className={s.push} />
-        <button type="button" className={s.btn} aria-disabled={onCopy ? undefined : true} onClick={() => onCopy?.()}>Copy to edit</button>
+        {canCopy && <button type="button" className={s.btn} aria-disabled={onCopy ? undefined : true} onClick={() => onCopy?.()}>Copy to edit</button>}
       </div>
       <pre className={s.code} aria-label={JSON_LABEL} tabIndex={0}>{dashboardJson(spec)}</pre>
     </div>

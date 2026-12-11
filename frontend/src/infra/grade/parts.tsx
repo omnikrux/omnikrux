@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
+import { useCanChange } from "../roles";
 import { openPlan } from "../code/api";
 import shared from "../Infra.module.css";
 import { fix, useGrade, type Score, type Severity } from "./api";
@@ -19,7 +20,8 @@ export function Seal({ score, letter, size = "md" }: Score & { size?: "sm" | "md
 }
 
 /** Makes the plan that fixes a finding, in the resource's own state. Nothing changes until it is applied. */
-export function FixButton({ id, title }: { id: string; title: string }) {
+export function FixButton({ id, title, environment, service }: { id: string; title: string; environment?: string | null; service?: string | null }) {
+  const operator = useCanChange(environment ? { id: environment, service: service ?? "" } : undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const go = () => {
@@ -27,6 +29,7 @@ export function FixButton({ id, title }: { id: string; title: string }) {
     setError(null);
     fix(id).then(r => openPlan(r.environment_id, r.plan.id), err => setError(failure(err))).finally(() => setBusy(false));
   };
+  if (!operator) return null;
   return (
     <>
       <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`} aria-label={`Fix: ${title}`} disabled={busy} onClick={go}>{busy ? "Planning…" : "Fix"}</button>

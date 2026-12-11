@@ -57,6 +57,7 @@ from omnikrux.resources.yaml_out import (
     mask_env_values,
     to_yaml,
 )
+from omnikrux.security.identity import Identity, identity_of
 
 log = logging.getLogger(__name__)
 
@@ -256,6 +257,7 @@ class StoredPlan:
     diff: Diff | None  # rendered from `planned` by `render_diff`: what the user reviewed
     confirm_text: str | None
     actor: str
+    checked: bool = False  # planned for a signed-in Kubernetes caller: checked again at apply
 
 
 class PlanStore:
@@ -477,13 +479,19 @@ def _failure(exc: Exception, action: str, spec: KindSpec, target: Target) -> HTT
     return HTTPException(status_code=status, detail=kube_error_message(exc, words))
 
 
-async def _authorize(actor: str, action: str, target: Target) -> None:
+async def _authorize(state, identity: Identity | None, action: str, target: Target) -> None:
     try:
         await authz.authorize(
-            actor, action, target.cluster_id, target.namespace, target.kind_key, target.name
+            identity,
+            state.registry,
+            action,
+            target.cluster_id,
+            target.namespace,
+            target.kind_key,
+            target.name,
         )
     except NotAllowed as exc:
-        raise HTTPException(status_code=403, detail=exc.message) from exc
+        raise exc.http() from exc
 
 
 async def _open_api(stack: AsyncExitStack, connections: ClusterConnections, cluster_id: str):
@@ -522,6 +530,7 @@ async def plan_action(body: PlanIn, request: Request) -> PlanOut:
     return await make_plan(
         state,
         actor=actor_of(request),
+        identity=identity_of(request),
         action=body.action,
         handler=handler,
         target=target,
@@ -539,6 +548,7 @@ async def make_plan(
     target: Target,
     params: dict,
     limit: int | None = None,
+    identity: Identity | None = None,
 ) -> PlanOut:
     """Plan `action` on `target` with `handler` for `actor` and keep the plan (`state` is the
     app's state, read now: its plan store, registry, catalog and connections).
@@ -547,8 +557,10 @@ async def make_plan(
     server calls it directly for changes it builds itself (with handlers that aren't in
     `ACTIONS`, so the browser can never ask for them); the plan applies through the same
     `POST /api/actions/{plan_id}/apply`, audit first. The caller has checked the target's name
-    (`object_name_problem`). `limit`: the most open plans of that action the actor may hold."""
-    await _authorize(actor, action, target)
+    (`object_name_problem`). `limit`: the most open plans of that action the actor may hold.
+    `identity`: the signed-in caller whose Kubernetes roles are checked (the Monitoring app's
+    server-built plans pass none: its own checks come with its sign-in work)."""
+    await _authorize(state, identity, action, target)
     if limit is not None and state.plans.open_count(actor, action) >= limit:
         raise HTTPException(status_code=429, detail=OPEN_DELETES_LIMIT)
     try:
@@ -588,6 +600,7 @@ async def make_plan(
         diff=await asyncio.to_thread(render_diff, spec, planned),
         confirm_text=target.name if typed else None,
         actor=actor,
+        checked=identity is not None,
     )
     plans: PlanStore = state.plans
     plan_id = plans.put(stored, limit=limit)
@@ -633,7 +646,10 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         raise HTTPException(status_code=422, detail=" ".join(seen.planned.blocked))
     if seen.confirm_text is not None and body.confirm_text != seen.confirm_text:
         raise HTTPException(status_code=422, detail=TYPE_TO_CONFIRM.format(name=seen.confirm_text))
-    await _authorize(actor, seen.action, seen.target)
+    # Checked again: grants may have changed since the review. A plan the Monitoring app built
+    # carries no caller to check (its own checks come with its sign-in work).
+    identity = identity_of(request) if seen.checked else None
+    await _authorize(state, identity, seen.action, seen.target)
     stored = plans.take(plan_id)  # the one use: of concurrent applies, exactly one gets it
     if stored is None:
         raise HTTPException(status_code=404, detail=EXPIRED)

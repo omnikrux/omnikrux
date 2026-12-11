@@ -534,8 +534,9 @@ async def test_authorize_hook_called_for_plan_and_apply(env, scale, monkeypatch)
     monkeypatch.setattr(authz, "authorize", recording)
     plan_id = (await plan(env)).json()["plan_id"]
     assert (await apply(env, plan_id)).status_code == 200
-    expected = ("local", "scale", env.ids["dev-a"], "demo", "deployments.apps", "web")
-    assert calls == [expected, expected]
+    expected = ("scale", env.ids["dev-a"], "demo", "deployments.apps", "web")
+    assert [c[2:] for c in calls] == [expected, expected]
+    assert calls[0][0] is None  # no one signed in: the all-in-one process
 
     async def refusing(*args):
         raise NotAllowed("Not allowed to scale on dev-a.")

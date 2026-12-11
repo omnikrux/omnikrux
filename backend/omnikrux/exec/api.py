@@ -38,6 +38,7 @@ from omnikrux.kube.pods import (
     read_pod,
     state_words,
 )
+from omnikrux.security.identity import identity_of
 from omnikrux.stream_sessions import CLOSE_SECONDS, StreamSession, StreamSessions, StreamStopped
 from omnikrux.web_security import is_cross_origin
 
@@ -202,9 +203,19 @@ async def _exec_shell(
     live = (cluster, namespace, pod)
     try:
         try:
-            await session.run(authz.authorize(actor, "shell", cluster, namespace, "pods", pod))
+            await session.run(
+                authz.authorize(
+                    identity_of(websocket),
+                    websocket.app.state.registry,
+                    "shell",
+                    cluster,
+                    namespace,
+                    "pods",
+                    pod,
+                )
+            )
         except NotAllowed as exc:  # a node-shell pod asked to be cleaned up still goes
-            await _fail(websocket, exc.message, 4403)
+            await _fail(websocket, exc.message, 4404 if exc.status == 404 else 4403)
             return
         try:
             found = await session.run(_read_pod(connections, cluster, namespace, pod))

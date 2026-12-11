@@ -25,7 +25,7 @@ function removesOn(s: Snapshot): string {
 }
 
 /** The snapshots taken before a delete in this environment; hidden while there are none. */
-export default function FinalSnapshots({ envId, rows }: { envId: string; rows: Snapshot[] }) {
+export default function FinalSnapshots({ envId, rows, canKeep }: { envId: string; rows: Snapshot[]; canKeep: boolean }) {
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +63,7 @@ export default function FinalSnapshots({ envId, rows }: { envId: string; rows: S
                 <td>{taken(s.taken_at)}</td>
                 <td>{removesOn(s)}</td>
                 <td><span className={shared.badge} data-tone={tone}>{label}</span>{s.reason && <small className={styles.finalsNote}>{s.reason}</small>}</td>
-                <td>{keepable && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy !== null} onBlur={() => setAsking(null)}
+                <td>{canKeep && keepable && <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy !== null} onBlur={() => setAsking(null)}
                   onClick={() => { if (asking === s.id) { setAsking(null); keep(s.id); } else setAsking(s.id); }}>
                   {asking === s.id ? "Press again to keep. It costs money until you remove it in your cloud console." : "Keep"}
                 </button>}</td>

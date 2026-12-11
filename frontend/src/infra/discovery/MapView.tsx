@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCan } from "../../api/useCan";
 import { useInventory, useMap, type Territory, type Tile } from "./api";
 import type { ViewProps } from "./InventoryView";
 import Inspector from "./Inspector";
@@ -86,6 +87,7 @@ const FOG = [["cloud_made", "Made by the cloud"], ["elsewhere", "Owned elsewhere
 export default function MapView({ group, focus, ...p }: ViewProps & { group?: string; focus?: string }) {
   const [account, setAccount] = useState("");
   const q = useMap(account);
+  const viewer = useCan("infra", "viewer");
   const inventory = useInventory(account, "").data;
   const labels = new Map(inventory?.categories.flatMap(c => c.types.map(t => [t.type, t.label] as const)));
   const m = q.data;
@@ -120,7 +122,7 @@ export default function MapView({ group, focus, ...p }: ViewProps & { group?: st
       </div>
       {q.isPending && <Skeleton what="the map" lines={10} />}
       {q.isError && <Failed error={q.error} kept={!!m} retry={() => void q.refetch()} />}
-      {empty && <section className={`${base.island} ${base.empty}`}><h2>{m.read_at ? "Nothing found in this account" : "Not read yet"}</h2><p>Coverage shows what was read, and what was refused.</p><a className={base.btn} href="#/infra/coverage">Open coverage</a></section>}
+      {empty && <section className={`${base.island} ${base.empty}`}><h2>{m.read_at ? "Nothing found in this account" : "Not read yet"}</h2><p>Coverage shows what was read, and what was refused.</p>{viewer && <a className={base.btn} href="#/infra/coverage">Open coverage</a>}</section>}
       {group && (
         <nav className={styles.crumbs} aria-label="Breadcrumb">
           <a href={mapHash()}>All</a><span aria-hidden="true"> / </span><span aria-current="page">{group}</span>

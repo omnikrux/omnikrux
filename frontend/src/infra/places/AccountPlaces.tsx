@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
 import { ago, providerOf, useOverview, type Account } from "../api";
 import shared from "../Infra.module.css";
@@ -42,6 +43,7 @@ function AccountCard({ account }: { account: Account }) {
 function LoginRow({ account }: { account: Account }) {
   const client = useQueryClient();
   const q = useLogins(account.id);
+  const admin = useCan("infra", "admin");
   const [bad, setBad] = useState("");
   const [busy, setBusy] = useState(false);
   const l = q.data;
@@ -58,7 +60,7 @@ function LoginRow({ account }: { account: Account }) {
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
       {l && <p>Scans read with <b>{account.name}</b>. Changes (apply and Put it back) use <b>{writer ?? account.name}</b>.</p>}
-      {writer && <div className={styles.buttons}><button type="button" className={shared.btn} disabled={busy} onClick={() => void reset()}>Use the same login as scans</button></div>}
+      {admin && writer && <div className={styles.buttons}><button type="button" className={shared.btn} disabled={busy} onClick={() => void reset()}>Use the same login as scans</button></div>}
       {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
     </div>
   );
@@ -66,12 +68,15 @@ function LoginRow({ account }: { account: Account }) {
 
 function GitRow({ account }: { account: Account }) {
   const q = useRepo(account.id);
+  const admin = useCan("infra", "admin");
   return (
     <div className={styles.block}>
       <h4>Code in Git</h4>
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
-      {q.data !== undefined && <GitForm account={account} repo={q.data} />}
+      {q.data !== undefined && (admin ? <GitForm account={account} repo={q.data} />
+        : <p className={shared.hint}>{q.data ? `Also committed to ${q.data.url}, branch ${q.data.branch}.` : "The code stays inside OmniKrux."}</p>)}
+      {!admin && q.data?.error && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The last try failed.</b> {q.data.error.message}</span></p>}
     </div>
   );
 }

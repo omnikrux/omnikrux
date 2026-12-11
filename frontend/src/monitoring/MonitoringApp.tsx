@@ -1,3 +1,4 @@
+import { useCan } from "../api/useCan";
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useClusters } from "../api/useClusters";
 import type { TabNav } from "../features/shell/browserHistory";
@@ -164,6 +165,9 @@ function PageView({ page, tree, sources, known, onHome }: {
   onHome(): void;
 }) {
   const { view } = page;
+  const operator = useCan("monitoring", "operator");
+  const admin = useCan("monitoring", "admin");
+  const need = view.page === "setup" || view.page === "newGroup" ? "Admin" : view.page === "import" ? "Operator" : null;
   const id = "id" in view ? view.id : null;
   const key = `${view.page}:${id}`;
   // A list being read again may be about to name something just made: it isn't called gone until
@@ -174,6 +178,9 @@ function PageView({ page, tree, sources, known, onHome }: {
   if (gone && fetching && shownGone.current !== key) gone = null;
   shownGone.current = gone ? key : null;
   if (gone) return <Gone key={key} what={gone} name={known} onHome={onHome} />;
+  if ((need === "Admin" && !admin) || (need === "Operator" && !operator)) {
+    return <p className={s.loadingPage} role="status">This page needs the {need} role in Monitoring.</p>;
+  }
   const Component = PAGES[view.page];
   // A page in its own chunk says it is on its way; the keyboard stays where it is meanwhile.
   return (
@@ -226,6 +233,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   const sources = useSources();
   const clusters = useClusters().data;
   const view = nav.view;
+  const operator = useCan("monitoring", "operator");
   // A heading the page after a delete never took is dropped as the tab moves on.
   useEffect(() => { settleHeadingFocus(view); }, [view]);
   // A tab closed here takes its setup draft with it. Only a close seen in this page counts: the tab list is shared
@@ -547,7 +555,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   // N anywhere in Monitoring, outside a field, a dialog, a menu or edit mode.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!pressed("monitoringNewDashboard", e) || !pageLetter(e)) return;
+      if (!operator || !pressed("monitoringNewDashboard", e) || !pageLetter(e)) return;
       if (editSessions.get(latest.current.tabs.active)?.mode === "edit" || creating || !canCreate) return;
       e.preventDefault();
       if (e.repeat) return;
@@ -556,11 +564,11 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [owner, canCreate, creating, newDashboard]);
+  }, [owner, canCreate, creating, newDashboard, operator]);
   // I anywhere in Monitoring, outside a field, a dialog, a menu or edit mode: Import, for the current project or group.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!pressed("monitoringImport", e) || !pageLetter(e)) return;
+      if (!operator || !pressed("monitoringImport", e) || !pageLetter(e)) return;
       if (editSessions.get(latest.current.tabs.active)?.mode === "edit" || creating) return;
       e.preventDefault();
       if (e.repeat) return;
@@ -568,7 +576,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [here, pageNav, creating]);
+  }, [here, pageNav, creating, operator]);
   const goHome = useCallback(() => pageNav.navigate(MONITORING_HOME, "push"), [pageNav]);
 
   // --- Find: "/", Ctrl K and the top bar's box (MONITORING_FIND_EVENT) -------------------------
