@@ -255,6 +255,8 @@ async def environment_out(
     gone = (await gone_counts(session) if gone is None else gone).get(environment.id, 0)
     ids = managed_ids(state_of(request, environment))
     stop = not environment.code and only_adopted(environment, ids)
+    missing = await vanished(request, session, environment)
+    everything_gone = bool(missing) and set(missing) == set(ids)
     status, plan_id = await status_of(request, session, environment, gone)
     counts = dict(
         (
@@ -280,7 +282,10 @@ async def environment_out(
         "needs_you": counts.get("needs_you", 0),
         "gone": gone,
         # code from the cloud is only forgotten; definitions must destroy what they made first
-        "removable": bool(environment.code) or not ids or stop,
+        "removable": bool(environment.code) or not ids or stop or everything_gone,
+        # resources it made that are no longer in the cloud: Rebuild puts them back
+        "vanished": missing,
+        "all_vanished": everything_gone,
         # all it holds was adopted: removing it forgets the state and leaves the cloud as it is
         "stop_managing": stop,
         "secrets": [
@@ -361,6 +366,19 @@ async def status_of(
         {d["key"]: d for d in x or []} for x in (environment.definitions, environment.applied)
     )
     return ("in_sync" if saved == done else "changed"), plan_id
+
+
+async def vanished(request: Request, session, environment: Environment) -> list[str]:
+    """Keys of the applied definitions whose resources were in the state and are gone from the
+    cloud: the offers Rebuild and Remove the state. Empty until a sync after the apply."""
+    applied = {d["key"] for d in environment.applied or []}
+    ids = {k for k in managed_ids(state_of(request, environment)) if k in applied}
+    if not ids or environment.code:
+        return []
+    missing = {
+        i["key"] for i in await drift_items(request, session, environment) if i.get("missing")
+    }
+    return sorted(missing & ids)
 
 
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
@@ -679,7 +697,12 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
     try:
         ids = {} if environment.code else managed_ids(state_of(request, environment))
         stop = only_adopted(environment, ids)
-        if ids and not stop:
+        gone = (
+            bool(ids)
+            and not stop
+            and set(await vanished(request, session, environment)) == set(ids)
+        )
+        if ids and not stop and not gone:
             raise fail(409, "has_resources",
                        "It still holds resources. Remove its definitions and apply first.")  # fmt: skip
         due = await session.scalar(
@@ -718,7 +741,7 @@ async def remove_environment(environment_id: str, request: Request, session: Ses
             raise fail(409, "secret_used", f"{said} {verb} a secret of this environment. "
                        "Change their answers first.")  # fmt: skip
         record = await begin(request, "infra_environment_remove", "environment",
-                             label(environment), {"stop_managing": True} if stop else {})  # fmt: skip
+                             label(environment), {"stop_managing": True} if stop or gone else {})  # fmt: skip
         for question in answers:  # its secrets go with it: asked again when written again
             await session.delete(question)
         # the cloud keeps what is left, as resources of no environment
