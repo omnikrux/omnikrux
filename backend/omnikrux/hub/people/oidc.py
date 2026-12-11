@@ -37,6 +37,7 @@ class Flow:
     verifier: str
     next: str
     started: float
+    test: bool = False  # "Test sign-in": report who it would be, start no session
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,13 @@ class Oidc:
         return self._keys[uri]
 
     async def begin(
-        self, issuer: str, client_id: str, redirect_uri: str, next_route: str | None
+        self,
+        issuer: str,
+        client_id: str,
+        redirect_uri: str,
+        next_route: str | None,
+        *,
+        test: bool = False,
     ) -> tuple[str, str]:
         """The provider's sign-in address and the state the browser keeps in a cookie."""
         meta = await self.meta(issuer)
@@ -145,7 +152,7 @@ class Oidc:
         while len(self._flows) >= MAX_FLOWS:  # many abandoned sign-ins: forget the oldest
             del self._flows[next(iter(self._flows))]
         state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
-        self._flows[state] = Flow(nonce, verifier, safe_next(next_route), now)
+        self._flows[state] = Flow(nonce, verifier, safe_next(next_route), now, test)
         query = {
             "response_type": "code",
             "client_id": client_id,
