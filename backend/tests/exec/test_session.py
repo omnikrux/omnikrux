@@ -55,6 +55,7 @@ class BrowserSocket:
     def __init__(self, app=None) -> None:
         self.app = app
         self.headers = {"host": "testserver"}
+        self.scope: dict = {}  # no one signed in: the all-in-one process
         self.inbox: asyncio.Queue[dict] = asyncio.Queue()
         self.sent: list[dict] = []
         self.closed: tuple[int, str | None] | None = None

@@ -68,7 +68,7 @@ async def test_a_dry_run_refusal_shows_on_its_row_only(env):
 
 
 async def test_without_the_permission_nothing_can_be_created(env, monkeypatch):
-    async def deny(actor, action, *args):
+    async def deny(identity, registry, action, *args):
         assert action == "create"
         raise authz.NotAllowed("You have read access only.")
 

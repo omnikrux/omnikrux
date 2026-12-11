@@ -11,6 +11,8 @@ import asyncio
 import errno
 import logging
 import secrets
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -35,6 +37,7 @@ from omnikrux.kube.pods import REQUEST_TIMEOUT, pod_missing_message, read_pod
 from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.portforward.channel import ForwardError, PortForwardChannel
 from omnikrux.resources.kinds import object_name_problem
+from omnikrux.security.identity import Grant, Identity
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +66,12 @@ CLOSE_SECONDS = 5.0  # for a stopped forward's connections to close
 MAX_CONNECTIONS = 32  # open connections per forward; more are closed at once
 RESOLVE_CACHE_SECONDS = 5.0  # a service forward looks for its pod again after this long
 # Windows says "access denied" (EACCES) or WSAEADDRINUSE for a port someone else holds.
+OWNER_GONE = "Its owner signed out or lost access."
+HUB_SILENT = "OmniKrux couldn't confirm its owner may still use it."
+CHECK_SECONDS = 30  # how often the hub is asked whether each owner may still use their forwards
+TRUST_SECONDS = 60  # without an answer for this long, an owned forward closes
+# The hub's answer for each owner's ref: their grants on the app now, or None when signed out.
+OwnerCheck = Callable[[list[str]], Awaitable[dict[str, list[dict] | None]]]
 IN_USE = {errno.EADDRINUSE, errno.EACCES, 10048, 10013}
 
 
@@ -138,6 +147,18 @@ class Forward:
     tasks: set[asyncio.Task] = field(default_factory=set)
     stopping: bool = False
     resolved: tuple[float, "Target"] | None = None  # a service's pod, and when it was found
+    owner: Identity | None = None  # who started it (None: the all-in-one process)
+    # shortcut: the listener is raw TCP (compose publishes it on the host's loopback only), so
+    # anyone who reaches the port can connect; listing, stopping and its lifetime follow the owner.
+    # Upgrade to a per-forward token if forwards are ever published beyond loopback.
+
+    def owned_by(self, identity: Identity | None) -> bool:
+        """`identity` may list and stop it: its owner, or anyone when one side is not signed in."""
+        return (
+            identity is None
+            or self.owner is None
+            or (identity.kind, identity.id) == (self.owner.kind, self.owner.id)
+        )
 
     def fail(self, message: str) -> None:
         self.state, self.message = "error", message
@@ -221,6 +242,7 @@ class PortForwardManager:
         *,
         ports: range,
         bind: str,
+        check_owners: OwnerCheck | None = None,
     ):
         self._connections = connections
         self._registry = registry
@@ -231,6 +253,9 @@ class PortForwardManager:
         self._pending: dict[str, Forward] = {}  # started but not yet audited and listed
         self._lock = asyncio.Lock()  # one start at a time picks a port
         self._closed = False
+        self._check_owners = check_owners
+        self._checker: asyncio.Task | None = None
+        self._confirmed = time.monotonic()  # the hub's last answer about the owners
 
     @property
     def ports(self) -> range:
@@ -248,14 +273,23 @@ class PortForwardManager:
         except ClusterUnavailable as exc:
             raise ForwardRefused(503, exc.message) from exc
 
-    async def start(self, req: ForwardIn, actor: str) -> ForwardOut:
+    async def start(
+        self, req: ForwardIn, actor: str, identity: Identity | None = None
+    ) -> ForwardOut:
         """Listen on the lowest free port and forward every connection to the pod's (or a ready
-        service pod's) port. Raises NotAllowed, or ForwardRefused with a status and words."""
+        service pod's) port, for `identity`. Raises NotAllowed, or ForwardRefused with a status
+        and words."""
         kind_key = "pods" if req.kind == "pod" else "services"
         if problem := object_name_problem(req.name, req.namespace):
             raise ForwardRefused(422, problem)
         await authz.authorize(
-            actor, "port_forward", req.cluster_id, req.namespace, kind_key, req.name
+            identity,
+            self._registry,
+            "port_forward",
+            req.cluster_id,
+            req.namespace,
+            kind_key,
+            req.name,
         )
         cluster = await self._cluster(req.cluster_id)
         target = await self._resolve(req)
@@ -266,6 +300,7 @@ class PortForwardManager:
             local_port=0,
             pod=target.pod,
             bind=self._bind,
+            owner=identity,
         )
         # The lock only guards choosing the port and the final insert. The hub calls (cluster
         # lookup, audit) run outside it, so a slow hub does not hold up other starts;
@@ -310,6 +345,9 @@ class PortForwardManager:
                 aborted = forward.stopping or self._closed
                 if not aborted:
                     self._forwards[forward.id] = forward
+                    if identity is not None and self._check_owners and self._checker is None:
+                        self._confirmed = time.monotonic()
+                        self._checker = asyncio.create_task(self._watch_owners())
         except BaseException:  # cancelled while waiting: close the listener, finish the audit
             await finish_even_if_cancelled(self._end(forward, "The request was cancelled."))
             raise
@@ -331,16 +369,11 @@ class PortForwardManager:
         )
         return forward.out()
 
-    async def stop(self, forward_id: str, actor: str) -> None:
-        """Stop one forward. KeyError when it isn't running."""
+    async def stop(self, forward_id: str, actor: str, identity: Identity | None = None) -> None:
+        """Stop one of `identity`'s forwards. KeyError when it isn't running (or isn't theirs)."""
         forward = self._forwards.get(forward_id)
-        if forward is None:
+        if forward is None or not forward.owned_by(identity):
             raise KeyError(forward_id)
-        req = forward.req
-        kind_key = "pods" if req.kind == "pod" else "services"
-        await authz.authorize(
-            actor, "port_forward", req.cluster_id, req.namespace, kind_key, req.name
-        )
         if self._forwards.pop(forward_id, None) is None:
             raise KeyError(forward_id)  # stopped meanwhile
         await finish_even_if_cancelled(self._end(forward, f"Stopped by {actor}."))
@@ -355,9 +388,44 @@ class PortForwardManager:
                     f.stopping = True
         await self._end_all(ending, CLUSTER_REMOVED)
 
+    async def check_owners(self) -> None:
+        """Close every forward whose owner signed out, was revoked or whose grants changed: the
+        listeners are raw TCP on the host, so the hub's stream checks never see them."""
+        owned = [f for f in self._forwards.values() if f.owner is not None and f.owner.ref]
+        if not owned:
+            self._confirmed = time.monotonic()
+            return
+        try:
+            now = await self._check_owners(sorted({f.owner.ref for f in owned}))
+            self._confirmed = time.monotonic()
+        except Exception as exc:  # noqa: BLE001 (the hub is away: keep them only for a while)
+            if time.monotonic() - self._confirmed < TRUST_SECONDS:
+                log.warning("Couldn't check the port-forward owners (%s)", type(exc).__name__)
+                return
+            ending, message = owned, HUB_SILENT
+        else:
+            ending, message = [f for f in owned if not self._still_allowed(f, now)], OWNER_GONE
+        ending = [f for f in ending if self._forwards.pop(f.id, None) is not None]
+        await self._end_all(ending, message)
+
+    @staticmethod
+    def _still_allowed(forward: Forward, now: dict[str, list[dict] | None]) -> bool:
+        grants = now.get(forward.owner.ref)
+        return grants is not None and {Grant(**g) for g in grants} == set(forward.owner.grants)
+
+    async def _watch_owners(self) -> None:
+        while True:
+            await asyncio.sleep(CHECK_SECONDS)
+            try:
+                await self.check_owners()
+            except Exception:
+                log.exception("Couldn't check the port-forward owners")
+
     async def close(self) -> None:
         """Stop every forward (the console is stopping); no forward starts afterwards."""
         self._closed = True
+        if self._checker is not None:
+            self._checker.cancel()
         async with self._lock:
             ending = list(self._forwards.values())
             self._drop(ending)
@@ -605,5 +673,5 @@ class PortForwardManager:
         server = self._forwards[forward_id].server
         return [sock.getsockname()[:2] for sock in server.sockets] if server else []
 
-    def list(self) -> list[ForwardOut]:
-        return [f.out() for f in self._forwards.values()]
+    def list(self, identity: Identity | None = None) -> list[ForwardOut]:
+        return [f.out() for f in self._forwards.values() if f.owned_by(identity)]
