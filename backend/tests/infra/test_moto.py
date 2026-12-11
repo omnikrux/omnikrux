@@ -8,6 +8,7 @@ import os
 import shutil
 import threading
 import time
+import urllib.request
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,8 @@ def moto_urls(tmp_path, monkeypatch):
     server.start()
     host, port = server.get_host_and_port()
     url = f"http://{host}:{port}"
+    # moto keeps its fake clouds in this process: each test starts from an empty one
+    urllib.request.urlopen(urllib.request.Request(f"{url}/moto-api/reset", method="POST")).close()
     urls = {n: url for n in vars(CloudEndpoints()) if n.startswith("aws_")}
     # moto has no Resource Explorer and answers 500; a path it answers 404 reads as "off"
     urls["aws_resource_explorer_2"] = f"{url}/moto-api/off"
