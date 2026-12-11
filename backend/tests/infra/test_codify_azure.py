@@ -104,3 +104,9 @@ def test_write_the_code_spells_resource_groups_as_azurerm_parses_them():
     assert m.import_id("microsoft.network/dnszones", arm) == (
         "/subscriptions/s1/resourceGroups/acme-prod/providers/Microsoft.Network/dnsZones/acme.io"
     )
+    named = (
+        "/subscriptions/s1/resourcegroups/dnszones/providers/Microsoft.Network/dnszones/dnszones"
+    )
+    assert m.import_id("microsoft.network/dnszones", named) == (
+        "/subscriptions/s1/resourceGroups/dnszones/providers/Microsoft.Network/dnsZones/dnszones"
+    )

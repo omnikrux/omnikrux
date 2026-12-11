@@ -49,9 +49,9 @@ def new_bucket(prefix: str) -> str:
     return name
 
 
-@needs_gcs
-async def test_a_google_state_moves_into_fake_gcs_encrypted_and_back(infra):
-    state, client = infra.app.state, infra.client
+async def google_environment(infra) -> str:
+    """An applied Google Cloud environment `g` (service shop, name prod) and an empty bucket."""
+    state = infra.app.state
     bucket = new_bucket("states")
     state.runs.tofu = TOFU
     state.runs.extra_env = {"GOOGLE_BACKEND_STORAGE_CUSTOM_ENDPOINT": f"{FAKE_GCS}/storage/v1/"}
@@ -65,10 +65,35 @@ async def test_a_google_state_moves_into_fake_gcs_encrypted_and_back(infra):
                         code={"main.tf": CODE % "hello"}, created_at=NOW),
         ])  # fmt: skip
         await session.commit()
-    await applied(client, await plan_of(client, "g"))
+    await applied(infra.client, await plan_of(infra.client, "g"))
+    return bucket
+
+
+STORED = quote("shop/prod/default.tfstate", safe="")
+
+
+@pytest.mark.parametrize("there", [
+    {"version": 4, "serial": 1, "lineage": "theirs", "resources": [], "outputs": {}},
+    {"serial": 1, "lineage": "theirs", "meta": {}, "encrypted_data": "bm90IG91cnM="},
+])  # fmt: skip
+@needs_gcs
+async def test_a_state_already_in_the_bucket_is_never_removed_by_the_check(infra, there):
+    # an empty plain state, or one under another key, is someone's: the check refuses, keeps it
+    bucket = await google_environment(infra)
+    gcs("POST", f"/upload/storage/v1/b/{bucket}/o?uploadType=media&name={STORED}", there)
+    answer = await infra.client.post("/api/infra/environments/g/place/plan",
+                                     json={"kind": "gcs", "bucket": bucket})  # fmt: skip
+    assert not next(c for c in answer.json()["checks"] if c["name"] == "to")["ok"]
+    assert gcs("GET", f"/storage/v1/b/{bucket}/o/{STORED}?alt=media") == json.dumps(there).encode()
+
+
+@needs_gcs
+async def test_a_google_state_moves_into_fake_gcs_encrypted_and_back(infra):
+    state, client = infra.app.state, infra.client
+    bucket = await google_environment(infra)
 
     await moved(client, "g", {"kind": "gcs", "bucket": bucket})
-    stored = f"/storage/v1/b/{bucket}/o/{quote('shop/prod/default.tfstate', safe='')}?alt=media"
+    stored = f"/storage/v1/b/{bucket}/o/{STORED}?alt=media"
     body = gcs("GET", stored)
     assert b"hello" not in body and "encrypted_data" in json.loads(body)
     assert unchanged(await plan_of(client, "g"))  # the bucket holds the same state

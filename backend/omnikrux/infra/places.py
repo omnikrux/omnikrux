@@ -791,8 +791,10 @@ async def _check(state, name, environment, accounts, place, *, empty=False) -> d
         # that write opens with a fresh key: remove it, or the move can't write there (L32)
         try:
             await _remove_old(state, accounts, place)
-        except CloudError as exc:
-            return {"name": name, "ok": False, "message": exc.message}
+        except CloudError:
+            where = place.get("bucket") or place.get("storage_account")
+            said = f"An empty state was left in {where} at {place.get('key')}. Remove it there."
+            return {"name": name, "ok": False, "message": said}
         found = None
     if empty and not _empty(found):
         return {"name": name, "ok": False, "message": "A state is already at this key."}

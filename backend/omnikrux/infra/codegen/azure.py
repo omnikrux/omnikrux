@@ -384,6 +384,8 @@ TYPES = {
 
 def import_id(type_: str, native_id: str) -> str:
     # Resource Graph writes some ids in lower case; the provider wants this spelling
-    for part in ("resourceGroups", "dnsZones"):
-        native_id = re.sub(f"/{part}/", f"/{part}/", native_id, flags=re.IGNORECASE)
-    return native_id
+    # only the segment slots, so a group or zone named `dnszones` keeps its name
+    native_id = re.sub(r"^(/subscriptions/[^/]+)/resourcegroups/", r"\1/resourceGroups/",
+                       native_id, flags=re.IGNORECASE)  # fmt: skip
+    return re.sub(r"/providers/microsoft\.network/dnszones/", "/providers/Microsoft.Network/dnsZones/",
+                  native_id, flags=re.IGNORECASE)  # fmt: skip
