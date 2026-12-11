@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from omnikrux.infra.codegen.check import _cloud
+from omnikrux.infra.codegen.imported import Piece, parse
 from omnikrux.infra.engine.runs import _hetzner_refusal
 from omnikrux.infra.engine.tofu import TofuFailed
 from tests.fakecloud import HETZNER_TOKEN
@@ -90,3 +91,13 @@ def test_a_hetzner_subnet_zone_is_checked():
     problems: list = []
     _cloud("hetzner", "network", bad, problems)
     assert [field for field, _ in problems] == ["core.subnets"]
+
+
+def test_putting_a_repeated_block_back_takes_every_one_of_them():
+    rule = 'resource "hcloud_firewall" "a" {{\n  rule {{\n    port = "{0}"\n  }}\n'
+    text = rule.format(22) + '  rule {\n    port = "443"\n  }\n}\n'
+    generated = parse(text)["hcloud_firewall.a"]
+    piece = Piece("1", "hcloud:firewall", "hcloud_firewall", "a", "41", "")
+    piece.generated = generated
+    assert piece.put_back({"rule"}, {}) == set()
+    assert '"22"' in piece.text() and '"443"' in piece.text()

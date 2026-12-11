@@ -48,7 +48,12 @@ def estate(cloud) -> None:
          "load_balancer_type": {"name": "lb11"}, "algorithm": {"type": "round_robin"},
          "public_net": {"enabled": True, "ipv4": {"ip": "203.0.113.20"}},
          "services": [{"protocol": "http", "listen_port": 80, "destination_port": 8080,
-                       "proxyprotocol": False}],
+                       "proxyprotocol": False,
+                       "http": {"cookie_name": "HCLBSTICKY", "cookie_lifetime": 300, "certificates": [],
+                                "redirect_http": False, "sticky_sessions": False, "timeout_idle": 60},
+                       "health_check": {"protocol": "http", "port": 8080, "interval": 15, "timeout": 10,
+                                        "retries": 3, "http": {"domain": "", "path": "/",
+                                        "response": "", "tls": False, "status_codes": ["2??"]}}}],
          "targets": [{"type": "server", "server": {"id": 11}, "use_private_ip": False}]},
     ]  # fmt: skip
     h.lists["certificates"] = [

@@ -607,12 +607,12 @@ class Piece:
         have = {item.name for item in self.items}
         missed = set()
         for name in sorted(names - have):
-            item = next((i for i in self.generated if i.name == name), None)
-            if item is None or name in DROP.get(self.tf, ()):
+            found = [i for i in self.generated if i.name == name]  # a block can repeat
+            if not found or name in DROP.get(self.tf, ()):
                 missed.add(name)
                 continue
             block_schema = schema.get("block_types", {}).get(name, {}).get("block", {})
-            self.items.append(copy.deepcopy(full(self.tf, item, block_schema)))
+            self.items += [copy.deepcopy(full(self.tf, i, block_schema)) for i in found]
         return missed
 
 

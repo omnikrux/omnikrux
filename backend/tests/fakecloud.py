@@ -913,7 +913,7 @@ class FakeOci:
 
 
 _HETZNER = re.compile(r"/hetzner/v1/(?P<what>[a-z_]+)(?:/(?P<ident>\d+))?")
-HETZNER_TOKEN = "hetzner-test-token-HcLd7731seeded"
+HETZNER_TOKEN = "hetzner-test-token-HcLd7731seeded".ljust(64, "x")
 
 
 class FakeHetzner:
