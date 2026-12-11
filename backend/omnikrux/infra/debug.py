@@ -40,7 +40,7 @@ ENDS = ("vm", "database", "lb")
 FRAMES = ("network", "subnet", "gateway", "peer")  # what stays drawn when a canvas is grouped
 LOOSE = "loose"  # the block holding what sits in no network
 CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
-          "hetzner": "Hetzner"}  # fmt: skip
+          "hetzner": "Hetzner", "digitalocean": "DigitalOcean"}  # fmt: skip
 SAW = {"appeared": "OmniKrux saw it appear", "disappeared": "OmniKrux saw it disappear"}
 
 router = APIRouter(prefix="/api/infra", dependencies=[Depends(refuse_cross_origin)])

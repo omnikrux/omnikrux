@@ -8,3 +8,8 @@ it("offers Hetzner only the six types it sells, with no system disk on a server"
   expect(typeLabel("hcloud_server")).toBe(typeLabel("aws_instance"));
   expect(typeLabel("hcloud_network")).toBe(typeLabel("aws_vpc"));
 });
+
+it("offers DigitalOcean all ten types, with no system disk on a droplet", () => {
+  expect(typesFor("digitalocean")).toHaveLength(10);
+  expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("disk_gb");
+});

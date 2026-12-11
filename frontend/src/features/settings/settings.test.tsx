@@ -1206,3 +1206,25 @@ it("connects a Hetzner project with an API token, no CLI choice and no regions",
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "hetzner", source: "entered", project: "shop", token: "t".repeat(64) });
   expect(token.value).toBe("");
 });
+
+it("connects a DigitalOcean team with a token, and takes a Spaces key only whole", async () => {
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ detail: "Credentials refused." }, 422));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "DigitalOcean team" }));
+  expect(form.queryByRole("radio")).toBeNull();
+  expect(form.getByText(/open API, then Tokens/)).toBeTruthy();
+  fireEvent.change(form.getByLabelText("Team name", { exact: false }), { target: { value: "shop" } });
+  fireEvent.change(form.getByLabelText("Personal access token", { exact: false }), { target: { value: "t".repeat(64) } });
+  fireEvent.change(form.getByLabelText("Spaces access key", { exact: false }), { target: { value: "DO00KEY" } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(form.getByText(/both its access key and its secret key/)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.change(form.getByLabelText("Spaces secret key", { exact: false }), { target: { value: "spaces-secret" } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Credentials refused.")).toBeTruthy();
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "digitalocean", source: "entered", project: "shop",
+    token: "t".repeat(64), spaces_access_key: "DO00KEY", spaces_secret_key: "spaces-secret" });
+});

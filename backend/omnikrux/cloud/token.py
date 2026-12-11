@@ -1,4 +1,4 @@
-"""Clouds whose only login is an API token typed into Settings (Hetzner first)."""
+"""Clouds whose only login is an API token typed into Settings (Hetzner, DigitalOcean)."""
 
 from omnikrux.cloud.adapters import (
     AccountIdentity,
@@ -25,6 +25,12 @@ TOKEN_CLOUDS = {
         "hetzner_api",
         "/locations",
         ("servers", "networks", "ssh_keys", "firewalls"),
+    ),
+    "digitalocean": (
+        "DigitalOcean",
+        "digitalocean_api",
+        "/droplets?per_page=1",
+        ("droplets", "volumes", "vpcs", "firewalls"),
     ),
 }
 
@@ -74,8 +80,8 @@ class TokenAdapter:
         raise CloudError(NO_CLUSTERS)
 
     async def lend(self, account: AccountConfig) -> dict:
-        """The token itself: these clouds mint no short-lived one. Never stored by the app."""
-        return {"token": account.secret["token"]}
+        """The keys themselves: these clouds mint no short-lived ones. Never stored by the app."""
+        return dict(account.secret)
 
     def forget(self, account_id: str) -> None:
         pass  # read when needed, nothing cached

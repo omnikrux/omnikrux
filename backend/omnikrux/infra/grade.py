@@ -114,6 +114,11 @@ def _all_ports(s: Seen) -> bool | None:
                    and str(r.get("port") or "any") in ("any", "1-65535")
                    and bool({"0.0.0.0/0", "::/0"} & set(r.get("source_ips") or []))
                    for r in s.p.get("rules") or [])  # fmt: skip
+    if s.r.provider == "digitalocean":
+        return any(r.get("protocol") in ("tcp", "udp")
+                   and str(r.get("ports") or "all") in ("all", "0", "1-65535")
+                   and bool({"0.0.0.0/0", "::/0"} & set((r.get("sources") or {}).get("addresses") or []))
+                   for r in s.p.get("inbound_rules") or [])  # fmt: skip
     if s.r.provider == "oci":
         return any(r.get("source") in ("0.0.0.0/0", "::/0")
                    and (str(r.get("protocol")) == "all"
@@ -183,7 +188,7 @@ OLD_RUNTIMES = {
 
 
 def _idle_ip(s: Seen) -> bool | None:
-    if s.r.provider in ("aws", "hetzner"):
+    if s.r.provider in ("aws", "hetzner", "digitalocean"):
         return None if s.r.state is None else s.r.state == "unattached"
     if not s.read:
         return None
@@ -275,10 +280,12 @@ STORAGE = "microsoft.storage/storageaccounts"
 FLEX = ("microsoft.dbforpostgresql/flexibleservers", "microsoft.dbformysql/flexibleservers")
 BOTH = ("aws", "azure")
 ALL = ("aws", "azure", "gcp", "oci")
-EVERY = (*ALL, "hetzner")  # rules Hetzner has a resource for
+EVERY = (*ALL, "hetzner", "digitalocean")  # rules every cloud has a resource for
 G = gcp.C
 GBUCKET = "storage.googleapis.com/Bucket"
-NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet"}
+NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet",
+             "do:vpc", "do:domain", "do:record", "do:certificate", "do:uploaded_certificate",
+             "do:load_balancer", "spaces:bucket"}  # fmt: skip
 
 
 def _tidy(s: Seen) -> bool:
@@ -288,24 +295,25 @@ def _tidy(s: Seen) -> bool:
 RULES: dict[str, Rule] = {r.id: r for r in (
     # Read by the overview's needs-a-look too (rules.looks): one rule, two places.
     Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", EVERY,
-         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall"), "ec2",
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall", "do:firewall"), "ec2",
          "SSH, RDP or a database port answers anyone on the internet; scanners try these ports all day.",
          "Allow these ports only from your own addresses or a VPN, or reach the machines through a bastion.",
          lambda s: s.look("open_admin_ports") if "open_ports" in s.r.facts else None),
     Rule("all-ports-open", "Every port open to the internet", "security", "high", EVERY,
-         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall"), "ec2",
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall", "do:firewall"), "ec2",
          "Inbound traffic on every port is allowed from anywhere, so any service listening is exposed.",
          "Replace the allow-all rule with rules for the ports the service really needs.",
          _all_ports),
-    Rule("public-storage", "Storage open to the internet", "security", "high", ALL,
-         ("s3:bucket", STORAGE, GBUCKET, "Bucket"), "s3",
+    Rule("public-storage", "Storage open to the internet", "security", "high", (*ALL, "digitalocean"),
+         ("s3:bucket", STORAGE, GBUCKET, "Bucket", "spaces:bucket"), "s3",
          "What is in it can be read without signing in (on Azure: any container in it can be made public).",
          "Block public access (Block Public Access on AWS, blob public access off on Azure, public access "
-         "prevention on Google Cloud, No public access on OCI), then share through signed links.",
+         "prevention on Google Cloud, No public access on OCI, a private ACL on Spaces), then share through "
+         "signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
          unread="Bucket access is read when its detail is opened in the Inspector."),
     Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", EVERY,
-         ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume", "hcloud:volume"), "ec2",
+         ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume", "hcloud:volume", "do:volume"), "ec2",
          "A disk nobody uses still costs its full size every month.",
          "Snapshot it if the data matters, then delete the disk.",
          lambda s: None if s.r.state is None else s.look("unattached_disks")),
@@ -315,8 +323,8 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Delete the VM and its disks if it is no longer needed, or keep a snapshot instead.",
          lambda s: None if s.r.state is None else s.look("stopped_vms")),
     Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high",
-         ("aws", "azure", "gcp", "hetzner"),
-         ("hcloud:certificate", "hcloud:uploaded_certificate", "acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
+         ("aws", "azure", "gcp", "hetzner", "digitalocean"),
+         ("do:certificate", "do:uploaded_certificate", "hcloud:certificate", "hcloud:uploaded_certificate", "acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
           "certificatemanager.googleapis.com/Certificate", G + "SslCertificate"),
          "acm",
          "When it expires, browsers and clients refuse the connection.",
@@ -342,13 +350,14 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          lambda s: s.r.environment is None, _tidy),
     Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", EVERY,
          ("ec2:snapshot", "microsoft.compute/snapshots", G + "Snapshot", "VolumeBackup",
-          "BootVolumeBackup", "hcloud:image"), "ec2",
+          "BootVolumeBackup", "hcloud:image", "do:snapshot"), "ec2",
          "Old snapshots are rarely restored but are billed every month.",
          "Delete it, or keep old copies with a backup plan that expires them.",
          lambda s: s.older(OLD_DAYS), unread="The snapshot's creation time was not in the scan."),
-    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", ("aws", "azure", "gcp", "hetzner"),
+    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low",
+         ("aws", "azure", "gcp", "hetzner", "digitalocean"),
          ("ec2:elastic-ip", "microsoft.network/publicipaddresses", G + "Address",
-          "hcloud:floating_ip", "hcloud:primary_ip"), "ec2",
+          "hcloud:floating_ip", "hcloud:primary_ip", "do:reserved_ip"), "ec2",
          "A reserved public address that is not in use is billed by the hour.",
          "Release the address if nothing needs it.",
          _idle_ip),
@@ -751,6 +760,8 @@ def _tag(name: str, column: str) -> Callable:
         value = getattr(state, column)
         if not value:
             raise ValueError("no value to tag with")
+        if address.startswith("digitalocean_"):
+            return _do_tag(code, address, f"{name}:{value}")
         field = {"google": "labels", "hcloud": "labels", "oci": "freeform_tags"}.get(
             address.split("_")[0], "tags"
         )
@@ -759,6 +770,18 @@ def _tag(name: str, column: str) -> Callable:
         return code_edit.with_fields(code, address, {field: {name: value}}, merge=True)
 
     return fix
+
+
+def _do_tag(code, address, tag: str) -> dict[str, str]:
+    """DigitalOcean tags are a list of words, so a pair is one word: `service:shop`."""
+    if not re.fullmatch(r"[A-Za-z0-9_:-]{1,255}", tag):
+        raise ValueError("DigitalOcean tags take letters, digits, _, - and : only")
+    items = code_edit.find(code, address).items or []
+    held = next((i.value for i in items if i.name == "tags"), None)
+    current = code_edit.literal(held) if held is not None else None
+    if not isinstance(current, list):
+        raise ValueError("tags is not written as a list.")  # noqa: TRY004
+    return code_edit.with_fields(code, address, {"tags": [*current, tag]})
 
 
 def _s3_public_access(code, address, state):
@@ -778,6 +801,7 @@ FIXES: dict[str, dict[str, Callable]] = {
         "azurerm_storage_account": _set(allow_nested_items_to_be_public=False),
         "google_storage_bucket": _set(public_access_prevention="enforced"),
         "oci_objectstorage_bucket": _set(access_type="NoPublicAccess"),
+        "digitalocean_spaces_bucket": _set(acl="private"),
     },
     "aws-rds-deletion-protection": {"aws_db_instance": _set(deletion_protection=True)},
     "aws-rds-minor-upgrade": {"aws_db_instance": _set(auto_minor_version_upgrade=True)},
