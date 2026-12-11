@@ -1,6 +1,6 @@
-"""The hub's cloud logins and the short-lived credentials it lends Cloud. Credentials stay in
-memory until 60 s before they expire (OCI's tenancy and regions for a few minutes); nothing the
-hub lends is stored or logged."""
+"""The hub's cloud logins and the credentials it lends Cloud. Short-lived ones stay in memory
+until 60 s before they expire; OCI's tenancy and regions and a token cloud's own API token for a
+few minutes. Nothing the hub lends is stored or logged."""
 
 import asyncio
 import logging

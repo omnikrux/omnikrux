@@ -3,7 +3,7 @@ import { failure } from "../../api/http";
 import { providerOf } from "../api";
 import { Mark } from "../Landing";
 import { reveal, type Definition, type Environment, type Saved } from "./api";
-import { blank, exampleOf, keyProblem, labelOf, LINKS, topField, typeOf, type Example, type Field } from "./model";
+import { blank, exampleOf, keyProblem, labelOf, LINKS, topField, type Example, type Field, typesFor } from "./model";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -111,7 +111,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
   const id = useId();
   const [name, setName] = useState(def.key);
   const [nameError, setNameError] = useState<string | null>(null);
-  const fields = typeOf(def.type)?.fields ?? [];
+  const fields = typesFor(def.provider).find(t => t.id === def.type)?.fields ?? [];
   const certificates = defs.filter(d => d.type === "certificate").map(d => d.key);
   const mine = problems.filter(p => p.key === def.key);
   const known = new Set([...fields.map(f => f.name), "key"]);

@@ -62,6 +62,7 @@ class CloudEndpoints:
     aws_sso: str = "https://portal.sso.{region}.amazonaws.com"
     gcp_oauth: str = "https://oauth2.googleapis.com/token"
     gcp_container: str = "https://container.googleapis.com"
+    hetzner_api: str = "https://api.hetzner.cloud/v1"
     oci_identity: str = "https://identity.{region}.oci.oraclecloud.com"
     oci_containerengine: str = "https://containerengine.{region}.oci.oraclecloud.com"
     oci_cluster_request: str = "https://containerengine.{region}.oraclecloud.com"
