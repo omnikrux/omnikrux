@@ -72,3 +72,18 @@ async def test_a_refused_token_says_what_it_needs(tmp_path, fake_cloud):
         shown = json.dumps(accounts)
         assert "expired_login" in shown and "Replace the API token" in shown
         assert HETZNER_TOKEN not in shown
+
+
+async def test_the_project_is_graded(tmp_path, fake_cloud):
+    estate(fake_cloud)
+    wide = fake_cloud.hetzner.lists["firewalls"][0]["rules"]
+    wide.append({"direction": "in", "protocol": "udp", "port": "any", "source_ips": ["::/0"]})
+    async with hetzner_app(tmp_path, fake_cloud) as it:
+        findings = (await get(it, "grade/findings"))["items"]
+    got = {(f["rule"], f["resource_name"]) for f in findings}
+    assert ("open-admin-ports", "web-fw") in got
+    assert ("all-ports-open", "web-fw") in got
+    assert ("unattached-disk", "leftover") in got
+    assert ("cert-expiring", "shop-cert") in got
+    assert ("no-env-tag", "leftover") in got
+    assert not {r for r, name in got if name == "10.0.1.0/24"}

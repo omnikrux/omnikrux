@@ -10,7 +10,8 @@ from sqlalchemy import ColumnElement, and_, false, or_, select
 from omnikrux.infra.models import Account, Resource
 
 CLOUDS = {"aws": "aws", "amazon": "aws", "azure": "azure", "microsoft": "azure", "gcp": "gcp",
-          "google": "gcp", "oci": "oci", "oracle": "oci"}  # fmt: skip
+          "google": "gcp", "oci": "oci", "oracle": "oci",
+          "hetzner": "hetzner"}  # fmt: skip
 
 
 def _like(value: str) -> str:

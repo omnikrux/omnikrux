@@ -130,6 +130,51 @@ def check_golden(folder, files):
         assert text == (where / name).read_text(encoding="utf-8"), f"{folder}/{name}"
 
 
+def hetzner_environment():
+    def one(key, type_, core, *links, **more):
+        return make("oci", key, type_, core, *links, **more) | {
+            "provider": "hetzner",
+            "region": "fsn1",
+            "extras": {},
+        }
+
+    rules = [
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+         "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "::/0", "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "8000-8100", "peer": "net",
+         "action": "allow"},
+        {"direction": "out", "protocol": "icmp", "ports": "", "peer": "0.0.0.0/0",
+         "action": "allow"},
+    ]  # fmt: skip
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("net", "network",
+                {"cidr": "10.0.0.0/16", "subnets": [{"name": "front", "cidr": "10.0.1.0/24"}]}),
+            one("web-fw", "firewall", {"rules": rules}),
+            one("web", "vm",
+                {"size": "cx22", "image": "ubuntu-24.04", "disk_gb": 40, "public_ip": True},
+                ("net", "network"), ("web-fw", "firewall")),
+            one("data", "disk", {"size_gb": 100, "disk_type": "ext4"}, ("web", "attach")),
+            one("cert", "certificate", {"domains": ["shop.example.com"]}),
+            one("front", "load_balancer",
+                {"scheme": "http", "listeners": [{"port": 443, "protocol": "https", "certificate_key": "cert"}]},
+                ("net", "network"), ("web", "target")),
+        ],
+    }  # fmt: skip
+
+
+def test_hetzner_types():
+    environment = hetzner_environment()
+    for d in environment["definitions"]:
+        # a disk_gb on a server is its type's, never written
+        d["core"].pop("disk_gb", None)
+        assert codegen.validate(d) == [], d["key"]
+    check_golden("hetzner", codegen.render(environment))
+
+
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_all_ten_types(cloud):
     environment = everything(cloud)

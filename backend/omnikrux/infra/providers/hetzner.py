@@ -95,7 +95,8 @@ def _rules(doc: dict) -> list[list[str]]:
     for r in doc.get("rules") or []:
         out = r.get("direction") == "out"
         peers = r.get("destination_ips" if out else "source_ips")
-        rows.append(rule_row(out, True, r.get("protocol"), r.get("port"), peers))
+        port = None if r.get("port") == "any" else r.get("port")
+        rows.append(rule_row(out, True, r.get("protocol"), port, peers))
     return rows
 
 
@@ -106,8 +107,27 @@ def _server_ips(doc: dict) -> tuple[list[str], list[str]]:
     return public, private
 
 
+def _uses(what: str, doc: dict) -> list[str]:
+    """The native ids a list's entry names by number: how the split sees what belongs together."""
+    ids = []
+    if what == "servers":
+        walls = (doc.get("public_net") or {}).get("firewalls") or []
+        ids += [("firewalls", f.get("id")) for f in walls]
+    if what in ("servers", "load_balancers"):
+        ids += [("networks", n.get("network")) for n in doc.get("private_net") or []]
+    if what == "volumes":
+        ids.append(("servers", doc.get("server")))
+    for service in doc.get("services") or []:
+        certificates = (service.get("http") or {}).get("certificates") or []
+        ids += [("certificates", c) for c in certificates]
+    ids += [("servers", (t.get("server") or {}).get("id")) for t in doc.get("targets") or []]
+    return [f"{kind}/{ident}" for kind, ident in ids if ident is not None]
+
+
 def _found(doc: dict, what: str, project: str, name_of: Callable[[str, object], str]) -> Found:
     type_, kind = _LISTS[what]
+    if what == "certificates" and doc.get("type") == "uploaded":
+        type_ = "hcloud:uploaded_certificate"  # its private key is never given back
     ident = doc["id"]
     tags = {str(k): str(v) for k, v in (doc.get("labels") or {}).items()}
     found = Found(
@@ -120,7 +140,7 @@ def _found(doc: dict, what: str, project: str, name_of: Callable[[str, object], 
         state=doc.get("status"),
         tags=tags,
         created_at=parse_time(doc.get("created")),
-        props=doc,
+        props=doc | ({"uses": used} if (used := _uses(what, doc)) else {}),
         cells={},
     )
     facts, cells = found.facts, found.cells
@@ -212,7 +232,7 @@ def _children(parent: Found, doc: dict, name_of) -> list[Found]:
             scope=parent.scope,
             region=parent.region,
             tags={},
-            props=props,
+            props=props | {"uses": [parent.native_id, *_uses("", {"targets": [props]})]},
             parent=parent.native_id,
             ownership=parent.ownership,
             reason=parent.reason,
@@ -229,7 +249,7 @@ def _children(parent: Found, doc: dict, name_of) -> list[Found]:
             "hcloud:lb_service",
             None,
             s,
-        )  # fmt: skip
+        )
         for s in doc.get("services") or []
     ]
     for t in doc.get("targets") or []:
@@ -295,6 +315,8 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
             [
                 ("Type", "server_type.name"),
                 ("Location", "location.name"),
+                ("Format", "format"),
+                ("Balancer type", "load_balancer_type.name"),
                 ("Image", "image.name"),
                 ("Size (GiB)", "size"),
                 ("Address range", "ip_range"),

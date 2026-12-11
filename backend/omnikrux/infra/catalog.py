@@ -242,6 +242,7 @@ TYPES |= {
     "hcloud:lb_service": ("Load balancer services", "Networking"),
     "hcloud:lb_target": ("Load balancer targets", "Networking"),
     "hcloud:certificate": ("Certificates", "Security and identity"),
+    "hcloud:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
 }
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),

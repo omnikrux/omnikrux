@@ -6,7 +6,9 @@ import re
 
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
-PROVIDERS = ("aws", "azure", "gcp", "oci")
+PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner")
+_BIG = ("aws", "azure", "gcp", "oci")  # the clouds with every neutral type
+_HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
@@ -45,8 +47,8 @@ LINKS = {
     "kubernetes": ("network",),
 }
 _NEEDS_NETWORK = {
-    "vm": PROVIDERS,
-    "kubernetes": PROVIDERS,
+    "vm": _BIG,
+    "kubernetes": _BIG,
     "load_balancer": ("aws", "oci"),
     "firewall": ("gcp", "oci"),
     "database": ("oci",),
@@ -177,6 +179,8 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.direction", "Choose in or out.")
             if r.get("protocol") not in ("tcp", "udp", "icmp", "all"):
                 wrong(f".{i}.protocol", "Choose tcp, udp, icmp or all.")
+            elif r["protocol"] == "all" and provider == "hetzner":
+                wrong(f".{i}.protocol", "Hetzner has no rule for all: add tcp, udp and icmp.")
             ports = r.get("ports") or ""
             if ports and (r.get("protocol") not in ("tcp", "udp") or not _ports(ports)):
                 wrong(f".{i}.ports", "Use one port (443) or a range (8000-8100), for tcp or udp.")
@@ -186,7 +190,7 @@ def _core(kind: str, value, field: str, provider: str, problems: list) -> None:
                 wrong(f".{i}.peer", "Use an address range such as 10.0.0.0/16.")
             if r.get("action") not in ("allow", "deny"):
                 wrong(f".{i}.action", "Choose allow or deny.")
-            elif r["action"] == "deny" and provider in ("aws", "oci"):
+            elif r["action"] == "deny" and provider in ("aws", "oci", "hetzner"):
                 wrong(f".{i}.action", "This cloud's firewall only has allow rules.")
     elif kind == "records":
         seen = set()
@@ -281,6 +285,19 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
     types = ("lower_cost", "balanced", "higher_performance", None)
     if (provider, type_) == ("oci", "disk") and core.get("disk_type") not in types:
         problems.append(("core.disk_type", "Choose lower_cost, balanced or higher_performance."))
+    if (provider, type_) == ("hetzner", "vm") and core.get("disk_gb"):
+        problems.append(("core.disk_gb", "On Hetzner the disk comes with the server type."))
+    if (provider, type_) == ("hetzner", "disk") and core.get("disk_type") not in (
+        "ext4",
+        "xfs",
+        None,
+    ):
+        problems.append(("core.disk_type", "Choose ext4 or xfs."))
+    if (provider, type_) == ("hetzner", "load_balancer"):
+        fits = ("http", "https") if core.get("scheme") == "http" else ("tcp",)
+        for x in core.get("listeners") or []:
+            if str(x.get("protocol")).lower() not in fits:
+                problems.append(("core.listeners", f"Use {' or '.join(fits)} listeners here."))
     if (provider, type_) == ("oci", "database") and core.get("public"):
         problems.append(("core.public", "An Oracle database here has no public address."))
 
@@ -322,7 +339,9 @@ def validate(definition: dict) -> list[dict]:
     if type_ not in CORE:
         problems.append(("type", "OmniKrux cannot build this type."))
     if provider not in PROVIDERS:
-        problems.append(("provider", "Choose AWS, Azure, Google Cloud or Oracle."))
+        problems.append(("provider", "Choose AWS, Azure, Google Cloud, Oracle or Hetzner."))
+    if provider == "hetzner" and type_ in CORE and type_ not in _HETZNER:
+        problems.append(("type", "Hetzner has no such block."))
     if not _text(definition.get("account_id")):
         problems.append(("account_id", "Choose a cloud account."))
     if not _text(definition.get("region")):
@@ -379,6 +398,9 @@ def validate(definition: dict) -> list[dict]:
         if (provider, type_) == ("azure", "vm") and not (image or extras.get("source_image_id")):
             problems.append(("extras.source_image_id", "OmniKrux could not read its image."))
     else:
+        alone = core.get("public_ip") is False and "network" not in kinds
+        if (provider, type_) == ("hetzner", "vm") and alone:
+            problems.append(("links", "Without a public address, connect this to a network."))
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))
         needed = _NEW_EXTRAS.get((provider, type_), ())

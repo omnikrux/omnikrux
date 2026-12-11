@@ -1,0 +1,366 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/hetznercloud/hcloud": {
+   "resource_schemas": {
+    "hcloud_server": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "allow_deprecated_images": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "backups": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "datacenter": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "delete_protection": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "firewall_ids": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "image": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "keep_disk": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "location": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "placement_group_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "rebuild_protection": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "server_type": {
+        "required": true,
+        "type": "string"
+       },
+       "shutdown_before_deletion": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "ssh_keys": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "user_data": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_volume": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "delete_protection": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "format": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "server_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "size": {
+        "required": true,
+        "type": "string"
+       },
+       "location": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_network": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "delete_protection": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "expose_routes_to_vswitch": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "ip_range": {
+        "required": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_network_subnet": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "ip_range": {
+        "required": true,
+        "type": "string"
+       },
+       "network_id": {
+        "required": true,
+        "type": "string"
+       },
+       "network_zone": {
+        "required": true,
+        "type": "string"
+       },
+       "type": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_firewall": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "rule": {
+        "nesting_mode": "set",
+        "block": {
+         "attributes": {
+          "direction": {
+           "required": true,
+           "type": "string"
+          },
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "description": {
+           "optional": true,
+           "type": "string"
+          },
+          "port": {
+           "optional": true,
+           "type": "string"
+          },
+          "source_ips": {
+           "optional": true,
+           "type": "string"
+          },
+          "destination_ips": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "hcloud_load_balancer": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "delete_protection": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "load_balancer_type": {
+        "required": true,
+        "type": "string"
+       },
+       "location": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "network_zone": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_load_balancer_service": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "destination_port": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "listen_port": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "load_balancer_id": {
+        "required": true,
+        "type": "string"
+       },
+       "protocol": {
+        "required": true,
+        "type": "string"
+       },
+       "proxyprotocol": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_load_balancer_target": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "load_balancer_id": {
+        "required": true,
+        "type": "string"
+       },
+       "server_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "type": {
+        "required": true,
+        "type": "string"
+       },
+       "use_private_ip": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_managed_certificate": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "domain_names": {
+        "required": true,
+        "type": "string"
+       },
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "hcloud_ssh_key": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "labels": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "public_key": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
