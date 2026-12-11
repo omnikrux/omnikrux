@@ -1,0 +1,683 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/oracle/oci": {
+   "resource_schemas": {
+    "oci_core_vcn": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "cidr_blocks": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "dns_label": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "is_ipv6enabled": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_core_subnet": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "cidr_block": {
+        "required": true,
+        "type": "string"
+       },
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "vcn_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "dhcp_options_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "dns_label": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "route_table_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "security_list_ids": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "prohibit_public_ip_on_vnic": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "prohibit_internet_ingress": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_core_security_list": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "vcn_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "egress_security_rules": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "destination": {
+           "required": true,
+           "type": "string"
+          },
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "description": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "destination_type": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "stateless": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "ingress_security_rules": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "protocol": {
+           "required": true,
+           "type": "string"
+          },
+          "source": {
+           "required": true,
+           "type": "string"
+          },
+          "description": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "source_type": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "stateless": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "tcp_options": {
+           "nesting_mode": "list",
+           "block": {
+            "attributes": {
+             "max": {
+              "required": true,
+              "type": "string"
+             },
+             "min": {
+              "required": true,
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "oci_core_instance": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "availability_domain": {
+        "required": true,
+        "type": "string"
+       },
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "shape": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "metadata": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "extended_metadata": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "fault_domain": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "state": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "create_vnic_details": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "assign_public_ip": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "display_name": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "hostname_label": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "subnet_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "shape_config": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "memory_in_gbs": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "ocpus": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "source_details": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "source_id": {
+           "required": true,
+           "type": "string"
+          },
+          "source_type": {
+           "required": true,
+           "type": "string"
+          },
+          "boot_volume_size_in_gbs": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "oci_core_volume": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "availability_domain": {
+        "required": true,
+        "type": "string"
+       },
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "size_in_gbs": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "vpus_per_gb": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "is_auto_tune_enabled": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_database_autonomous_database": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "admin_password": {
+        "optional": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "compute_count": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "compute_model": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "data_storage_size_in_tbs": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "db_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "db_version": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "db_workload": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "is_auto_scaling_enabled": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "is_mtls_connection_required": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "license_model": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "subnet_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_objectstorage_bucket": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "namespace": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "access_type": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "auto_tiering": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "metadata": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "object_events_enabled": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "storage_tier": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "versioning": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_containerengine_cluster": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "kubernetes_version": {
+        "required": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "vcn_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "type": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "endpoint_config": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "is_public_ip_enabled": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "nsg_ids": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "subnet_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "oci_dns_zone": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "zone_type": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "scope": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "oci_mysql_mysql_db_system": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "compartment_id": {
+        "required": true,
+        "type": "string"
+       },
+       "shape_name": {
+        "required": true,
+        "type": "string"
+       },
+       "subnet_id": {
+        "required": true,
+        "type": "string"
+       },
+       "defined_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "freeform_tags": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "display_name": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "admin_password": {
+        "optional": true,
+        "sensitive": true,
+        "type": "string"
+       },
+       "admin_username": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "availability_domain": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "data_storage_size_in_gb": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "mysql_version": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
