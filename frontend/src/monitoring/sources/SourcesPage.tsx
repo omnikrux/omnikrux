@@ -1,3 +1,4 @@
+import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -91,6 +92,7 @@ function useSourceDelete(sources: SourceOut[] | undefined, afterDelete: (id: str
 }
 
 export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPageProps) {
+  const admin = useCan("monitoring", "admin");
   const sources = useSources();
   const healthQuery = useSourceHealth();
   const title = useRef<HTMLHeadingElement>(null);
@@ -126,7 +128,7 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
     <section className={s.page} aria-labelledby="monitoring-sources-title">
       <header className={s.head}>
         <h1 id="monitoring-sources-title" ref={title} tabIndex={-1} className={s.title}>Sources</h1>
-        <button type="button" className={s.primary} disabled={editing !== null} onClick={(e) => openForm({ kind: "new" }, e.currentTarget)}>Add a source</button>
+        {admin && <button type="button" className={s.primary} disabled={editing !== null} onClick={(e) => openForm({ kind: "new" }, e.currentTarget)}>Add a source</button>}
       </header>
 
       {editing?.kind === "new" && (
@@ -173,13 +175,13 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
                   )}
                 </div>
                 <SourceFacts source={x} health={health[x.id] ?? UNKNOWN} reading={reading} />
-                <div className={s.buttons}>
+                {admin && <div className={s.buttons}>
                   <button type="button" className={s.quiet} aria-label={`Test ${x.name}`} disabled={test === "busy"} onClick={() => { setSaved(null); void runTest(x); }}>
                     {test === "busy" ? "Testing…" : "Test"}
                   </button>
                   <button type="button" className={s.quiet} aria-label={`Edit ${x.name}`} onClick={(e) => openForm({ kind: "edit", id: x.id }, e.currentTarget)}>Edit</button>
                   <button type="button" className={s.quiet} aria-label={`Delete ${x.name}`} onClick={(e) => { setSaved(null); void del.ask(x, e.currentTarget); }}>Delete</button>
-                </div>
+                </div>}
                 {test && test !== "busy" && <p className={test.ok ? s.ok : s.bad} role="status">{test.text}</p>}
               </li>
             );
@@ -230,6 +232,7 @@ function signInWords(x: SourceOut): string {
 
 /** One source's page: what it is and how it is reached, read first; Edit opens its form in place. */
 export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPageProps) {
+  const admin = useCan("monitoring", "admin");
   const sources = useSources();
   const healthQuery = useSourceHealth();
   const { tests, run, clear } = useSourceTests();
@@ -288,7 +291,7 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
           <i className={s.pip} aria-hidden="true" />{reading ? "Checking…" : stateWords(health, source.type)}{age ? ` · ${age}` : ""}
           {state === "up" && health.version ? ` · version ${health.version}` : ""}
         </span>
-        {!editing && (
+        {admin && !editing && (
           <div className={s.buttons}>
             <button ref={editButton} type="button" className={s.secondary} onClick={() => { act(); setEditing(true); }}>Edit</button>
             <button type="button" className={s.secondary} aria-label={`Test connection to ${source.name}`} disabled={test === "busy"}
@@ -342,7 +345,7 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
       </section>
 
       <footer className={s.foot}>
-        <button type="button" className={s.dangerQuiet} onClick={(e) => { act(); void del.ask(source, e.currentTarget); }}>Delete source…</button>
+        {admin && <button type="button" className={s.dangerQuiet} onClick={(e) => { act(); void del.ask(source, e.currentTarget); }}>Delete source…</button>}
       </footer>
       {del.review && (
         <SourceDeleteReview review={del.review.data} busy={del.busy !== null} error={del.error} restoreFocusTo={del.opener}

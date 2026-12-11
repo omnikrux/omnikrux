@@ -2,6 +2,7 @@
 // their ids answer 404 here). Newest first, each with when it was saved, its panels and where it
 // came from. Pick two to compare (older on the left), compare one with the current version, or
 // restore one: that saves a new version, and nothing is deleted.
+import { useCan } from "../../../api/useCan";
 import { useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -70,6 +71,7 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
   /** After a restore: the page shows the Dashboard tab with the new version. */
   onRestored(out: DashboardOut): void;
 }) {
+  const operator = useCan("monitoring", "operator");
   const versions = useVersions(dashboard.id);
   const [picked, setPicked] = useState<number[]>([]);
   const [comparing, setComparing] = useState<{ a: number; b: number } | null>(null);
@@ -158,8 +160,8 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
                 <div className={s.actions}>
                   <button type="button" className={s.btn} aria-label={`Compare with current, version ${v.version}`}
                     onClick={(e) => compareWithCurrent(v.version, e)}>Compare with current</button>
-                  <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
-                    onClick={(e) => askRestore(v.version, e)}>Restore…</button>
+                  {operator && <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
+                    onClick={(e) => askRestore(v.version, e)}>Restore…</button>}
                 </div>
               )}
               {blockedNow && refused === v.version && <p className={s.refused} role="alert">{RESTORE_REFUSED}</p>}

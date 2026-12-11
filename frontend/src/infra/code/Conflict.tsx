@@ -7,7 +7,7 @@ import { openPlan } from "./api";
 import styles from "./Code.module.css";
 
 /** One pending drift decision where it happens in the file: what the code says, what the cloud has. */
-export default function Conflict({ d, blocked, onDone }: { d: Decision; blocked: boolean; onDone(): void }) {
+export default function Conflict({ d, blocked, can, onDone }: { d: Decision; blocked: boolean; can: boolean; onDone(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canAccept = d.can_accept && !d.missing && !d.extra && !d.sensitive;
@@ -25,11 +25,11 @@ export default function Conflict({ d, blocked, onDone }: { d: Decision; blocked:
         <div><dt>In your code</dt><dd>{value(d, "code")}</dd></div>
         <div data-now><dt>In the cloud</dt><dd>{value(d, "cloud")}</dd></div>
       </dl>
-      <div className={styles.row}>
+      {can && <div className={styles.row}>
         {canAccept && button("accept", "Accept")}
         {button("put_back", "Put it back")}
         {blocked && <span className={shared.hint}>Make or discard your edits first.</span>}
-      </div>
+      </div>}
       {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
     </section>
   );

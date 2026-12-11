@@ -4,6 +4,7 @@ import { failure } from "../../api/http";
 import { ago, type Account } from "../api";
 import { useScan, type Scan, type StepStatus } from "./api";
 import { Failed, num, regionLabel, Skeleton, useRescan } from "./parts";
+import { useCan } from "../../api/useCan";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
 
@@ -81,6 +82,7 @@ export default function ScanView({ accounts, now }: { accounts: Account[]; now: 
   const [chosen, setChosen] = useState(() => (accounts.find(a => a.state === "syncing" && !a.updated_at) ?? accounts.find(a => a.state === "syncing") ?? accounts[0])?.id);
   const account = accounts.find(a => a.id === chosen) ?? accounts[0];
   const job = useRescan();
+  const operator = useCan("infra", "operator");
   if (!account) return <p className={base.hint}>No account to scan yet.</p>;
   return (
     <div className={styles.page}>
@@ -90,7 +92,7 @@ export default function ScanView({ accounts, now }: { accounts: Account[]; now: 
             {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.state === "syncing" ? ", scan running" : ""}</option>)}
           </select>
         )}
-        <button type="button" className={base.btn} aria-disabled={account.state === "syncing" || job.isPending} onClick={() => { if (account.state !== "syncing" && !job.isPending) job.mutate(account.id); }}>Scan again</button>
+        {operator && <button type="button" className={base.btn} aria-disabled={account.state === "syncing" || job.isPending} onClick={() => { if (account.state !== "syncing" && !job.isPending) job.mutate(account.id); }}>Scan again</button>}
         <a className={`${base.btn} ${base.push}`} href="#/infra/inventory">Open the inventory</a>
       </div>
       {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)}</span></p>}
