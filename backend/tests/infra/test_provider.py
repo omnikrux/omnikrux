@@ -3,6 +3,7 @@ OpenTofu against the Cloud app on moto, never a real cloud. A small shim stands 
 it turns the provider's `Authorization: Bearer` into the identity the hub would send."""
 
 import asyncio
+import json
 import os
 import shutil
 import threading
@@ -20,7 +21,9 @@ from tests.infra.test_moto import aws_app, fake_aws, moto_urls  # noqa: F401 (fi
 pytestmark = pytest.mark.moto
 
 BIN = Path(__file__).parents[3] / "provider" / "bin"
-EXE = BIN / ("terraform-provider-omnikrux.exe" if os.name == "nt" else "terraform-provider-omnikrux")
+EXE = BIN / (
+    "terraform-provider-omnikrux.exe" if os.name == "nt" else "terraform-provider-omnikrux"
+)
 TOFU = os.environ.get("OMNIKRUX_TOFU") or shutil.which("tofu")
 TOKEN = "okx_acceptance"
 
@@ -37,12 +40,12 @@ resource "omnikrux_environment" "shop" {
   account_id = "aws1"
   region     = "us-east-1"
   definition {
-    key        = "data"
-    type       = "disk"
+    key        = "net"
+    type       = "network"
     provider   = "aws"
     account_id = "aws1"
     region     = "us-east-1"
-    core       = jsonencode({ size_gb = SIZE, disk_type = "gp3" })
+    core       = jsonencode({ cidr = "10.20.0.0/16", subnets = SUBNETS })
   }
 }
 """
@@ -96,7 +99,7 @@ async def tofu_run(work: Path, env: dict, *args: str) -> str:
 
 
 @pytest.mark.skipif(not (EXE.exists() and TOFU), reason="build the provider and set OMNIKRUX_TOFU")
-async def test_tofu_creates_updates_and_destroys_an_environment(tmp_path, fake_aws):
+async def test_tofu_creates_updates_and_destroys_an_environment(tmp_path, fake_aws):  # noqa: F811
     async with aws_app(tmp_path, fake_aws) as cloud:
         cloud.app.state.runs.tofu = TOFU
         await cloud.synced(seconds=120)
@@ -113,19 +116,21 @@ async def test_tofu_creates_updates_and_destroys_an_environment(tmp_path, fake_a
             "OMNIKRUX_TOKEN": TOKEN,
         }
 
-        async def config(size: int) -> None:
-            (work / "main.tf").write_text(CONFIG.replace("SIZE", str(size)))
+        async def config(
+            count: int,
+        ) -> None:  # a disk would keep a final snapshot and refuse delete
+            subnets = [{"name": n, "cidr": f"10.20.{i}.0/24"} for i, n in enumerate("ab"[:count])]
+            (work / "main.tf").write_text(CONFIG.replace("SUBNETS", json.dumps(subnets)))
 
         try:
-            await config(8)
+            await config(1)
             assert "1 added" in await tofu_run(work, env, "apply", "-auto-approve")
             again = await tofu_run(work, env, "apply", "-auto-approve")
             assert "No changes" in again, again
-            await config(16)
+            await config(2)
             assert "1 changed" in await tofu_run(work, env, "apply", "-auto-approve")
             assert "1 destroyed" in await tofu_run(work, env, "destroy", "-auto-approve")
-            listed = await cloud.client.get("/api/infra/environments")
-            assert listed.json() == [] or all(e["name"] != "try" for e in listed.json())
+            listed = await cloud.client.get("/api/infra/v1/environments")
+            assert listed.json() == []
         finally:
             proxy.shutdown()
-

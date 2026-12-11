@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -10,8 +9,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/omnikrux/terraform-provider-omnikrux/internal/client"
 )
-
-func asError(err error, target **client.Error) bool { return errors.As(err, target) }
 
 type accountSource struct{ api *client.Client }
 

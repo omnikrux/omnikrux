@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,14 +15,28 @@ var pollEvery = 2 * time.Second
 // waitLimit covers a plan, or an apply with the 10 minute delete wait.
 var waitLimit = 30 * time.Minute
 
+func retryable(err error) bool {
+	var e *client.Error
+	return !errors.As(err, &e) || e.Status >= 500
+}
+
 func wait(c *client.Client, id string, done func(string) bool) (client.Plan, error) {
+	failed := 0
 	for end := time.Now().Add(waitLimit); time.Now().Before(end); time.Sleep(pollEvery) {
 		plan, err := c.Plan(id)
-		if err != nil || done(plan.Status) {
-			return plan, err
+		if err != nil {
+			// a blip must not abandon an apply that keeps running on the server
+			if failed++; failed > 5 || !retryable(err) {
+				return plan, err
+			}
+			continue
+		}
+		failed = 0
+		if done(plan.Status) {
+			return plan, nil
 		}
 	}
-	return client.Plan{}, fmt.Errorf("OmniKrux plan %s did not finish in %s", id, waitLimit)
+	return client.Plan{}, fmt.Errorf("OmniKrux plan %s did not finish in %s; an apply may still be running, check OmniKrux", id, waitLimit)
 }
 
 func reason(plan client.Plan) string {
@@ -57,22 +72,26 @@ func converge(c *client.Client, id, name string, protected bool, defs []client.D
 		return fmt.Errorf("OmniKrux could not plan (%s): %s", plan.Status, reason(plan))
 	}
 	var unseen []string
-	changed := false
+	changed, listed := false, false
 	for _, ch := range plan.Changes {
 		changed = changed || ch.Action != "none"
-		if (ch.Action == "delete" || ch.Action == "replace") && !expected[ch.Key] {
-			unseen = append(unseen, ch.Action+" "+ch.Key)
+		if ch.Action == "delete" || ch.Action == "replace" {
+			listed = true
+			if !expected[ch.Key] {
+				unseen = append(unseen, ch.Action+" "+ch.Key)
+			}
 		}
 	}
-	if plan.Destructive && len(unseen) == 0 && len(expected) == 0 {
-		unseen = []string{"delete something no definition names"} // shortcut: only a delete with no expected removal is caught
+	if plan.Destructive && !listed { // a delete the plan's changes do not name
+		unseen = []string{"delete something no definition names"}
 	}
 	if len(unseen) > 0 {
 		_ = c.Cancel(plan.ID)
-		return fmt.Errorf("OmniKrux's plan would %s, which terraform plan did not show. Nothing was applied; check the plan in OmniKrux", strings.Join(unseen, ", "))
+		return fmt.Errorf("OmniKrux's plan would %s, which terraform plan did not show. Nothing was applied; check the plan in OmniKrux, or give a replaced resource a new key", strings.Join(unseen, ", "))
 	}
 	if !changed {
-		return c.Cancel(plan.ID)
+		_ = c.Cancel(plan.ID) // nothing to do; a plan that already ended is no failure
+		return nil
 	}
 	confirm := ""
 	if protected {

@@ -111,7 +111,7 @@ func (c *Client) do(method, path string, in, out any) error {
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
 	if res.StatusCode >= 300 {
-		e := &Error{Status: res.StatusCode, Message: strings.TrimSpace(string(raw))}
+		e := &Error{Status: res.StatusCode, Message: strings.TrimSpace(string(raw[:min(len(raw), 500)]))}
 		var wrapped struct {
 			Detail struct {
 				Code    string `json:"code"`

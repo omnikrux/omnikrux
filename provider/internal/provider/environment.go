@@ -3,7 +3,10 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -156,7 +159,8 @@ func (m *envModel) fromAPI(e client.Environment) {
 	}
 	m.ID, m.Service, m.Name = types.StringValue(e.ID), types.StringValue(e.Service), types.StringValue(e.Name)
 	m.Region, m.Protected = types.StringPointerValue(e.Region), types.BoolValue(e.Protected)
-	if len(e.AccountIDs) > 0 {
+	// account_ids also holds the accounts of definitions, so keep the configured one
+	if len(e.AccountIDs) > 0 && !slices.Contains(e.AccountIDs, m.AccountID.ValueString()) {
 		m.AccountID = types.StringValue(e.AccountIDs[0])
 	}
 	m.Definitions = nil
@@ -256,7 +260,20 @@ func (e *environment) Read(ctx context.Context, req resource.ReadRequest, res *r
 
 func isStatus(err error, status int) bool {
 	var e *client.Error
-	return asError(err, &e) && e.Status == status
+	return errors.As(err, &e) && e.Status == status
+}
+
+// notAdopted refuses to rewrite an environment that holds resources brought in from the cloud:
+// the definitions here cannot carry their link to the live resource, and saving would drop it.
+// shortcut: adopted resources are managed in OmniKrux, not here; upgrade by carrying adopted_from.
+func (e *environment) notAdopted(id string) error {
+	env, err := e.api.Environment(id)
+	for _, d := range env.Definitions {
+		if err == nil && d.AdoptedFrom != nil {
+			return fmt.Errorf("%s was brought in from the cloud in OmniKrux; change it there, not through terraform", d.Key)
+		}
+	}
+	return err
 }
 
 func (e *environment) Update(ctx context.Context, req resource.UpdateRequest, res *resource.UpdateResponse) {
@@ -271,15 +288,14 @@ func (e *environment) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 	id, name := state.ID.ValueString(), state.Name.ValueString()
-	var err error
-	if state.Protected.ValueBool() && !plan.Protected.ValueBool() {
-		err = e.api.SetProtected(id, false, name)
+	if err := e.notAdopted(id); err != nil {
+		fail(&res.Diagnostics, "Could not apply the environment", err)
+		return
 	}
-	if err == nil {
-		err = converge(e.api, id, name, state.Protected.ValueBool() && plan.Protected.ValueBool(), defs, removed(state.Definitions, plan.Definitions))
-	}
-	if err == nil && !state.Protected.ValueBool() && plan.Protected.ValueBool() {
-		err = e.api.SetProtected(id, true, "")
+	// the plan is checked while protection still holds; it only changes after a good apply
+	err := converge(e.api, id, name, state.Protected.ValueBool(), defs, removed(state.Definitions, plan.Definitions))
+	if err == nil && state.Protected.ValueBool() != plan.Protected.ValueBool() {
+		err = e.api.SetProtected(id, plan.Protected.ValueBool(), name)
 	}
 	if err != nil {
 		fail(&res.Diagnostics, "Could not apply the environment", err)
@@ -305,7 +321,10 @@ func (e *environment) Delete(ctx context.Context, req resource.DeleteRequest, re
 	if state.Protected.ValueBool() {
 		confirm = name
 	}
-	err := converge(e.api, id, name, state.Protected.ValueBool(), []client.Definition{}, keys(state.Definitions))
+	err := e.notAdopted(id)
+	if err == nil {
+		err = converge(e.api, id, name, state.Protected.ValueBool(), []client.Definition{}, keys(state.Definitions))
+	}
 	if err == nil {
 		err = e.api.DeleteEnvironment(id, confirm)
 	}
