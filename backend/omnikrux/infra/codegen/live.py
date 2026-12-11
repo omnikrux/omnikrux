@@ -54,6 +54,7 @@ TYPES = {
         "do:domain": "dns_zone", "do:load_balancer": "load_balancer",
         "do:certificate": "certificate", "do:kubernetes": "kubernetes",
     },
+    "cloudflare": {"cf:zone": "dns_zone", "cf:certificate": "certificate"},
 }  # fmt: skip
 _RULE = re.compile(r"(Allow|Deny) (\S+)(?: (\d[\d, -]*?))? (?:from|to) (.+)")
 
@@ -303,8 +304,15 @@ def _digitalocean(type_, r, f, rules, read):
     return core, extras
 
 
+def _cloudflare(type_, r, f, rules, read):
+    facts = r.get("facts") or {}
+    if type_ == "dns_zone":
+        return {"domain": r["name"]}, {"name": r["name"]}
+    return {"domains": facts.get("hosts") or None}, {}
+
+
 _READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
-            "digitalocean": _digitalocean}  # fmt: skip
+            "digitalocean": _digitalocean, "cloudflare": _cloudflare}  # fmt: skip
 _TAGS = {
     "aws": "tags",
     "azure": "tags",
@@ -342,7 +350,9 @@ def from_live(resource: dict, detail: dict | None) -> dict:
         for k, v in (resource.get("tags") or {}).items()
         if not k.startswith(("aws:", "goog-", "hidden-")) and not (provider == "oci" and "." in k)
     }
-    if tags and not (provider == "gcp" and type_ in _NO_LABELS):
+    if (
+        tags and provider != "cloudflare" and not (provider == "gcp" and type_ in _NO_LABELS)
+    ):  # Cloudflare has no tags
         name = "resource_labels" if provider == "gcp" and type_ == "kubernetes" else _TAGS[provider]
         extras[name] = tags
         if provider == "digitalocean":  # plain words there: `service:shop`, or `web`

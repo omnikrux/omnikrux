@@ -32,6 +32,7 @@ from omnikrux.infra.models import Environment
 from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
 from tests.infra.test_codegen import (
     CLOUDS,
+    cloudflare_environment,
     digitalocean_environment,
     everything,
     hetzner_environment,
@@ -240,6 +241,10 @@ async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
     await asyncio.to_thread(
         imports_reach_the_read, head + blocks, tmp_path / "ids", login("hetzner", {"token": token})
     )
+
+
+async def test_every_cloudflare_type_validates(tmp_path):
+    await checked([codegen.render(cloudflare_environment())], [], tmp_path)
 
 
 async def test_every_digitalocean_type_validates(tmp_path):

@@ -992,6 +992,78 @@ def _do_error(status: int, message: str) -> web.Response:
     return web.json_response({"id": message.lower(), "message": message}, status=status)
 
 
+_CF = re.compile(r"/cloudflare/client/v4/(?P<path>.+)")
+CF_TOKEN = "cf-test-token-" + "SeededCfToken7731".ljust(32, "x")
+CF_ACCOUNT = "0123456789abcdef0123456789abcdef"
+
+
+class FakeCloudflare:
+    """The API's reads: lists in pages (`result` and `result_info`) behind one account token."""
+
+    def __init__(self):
+        self.tokens = {CF_TOKEN}
+        self.zones: list[dict] = []
+        self.records: dict[str, list[dict]] = {}  # by zone id
+        self.packs: dict[str, list[dict]] = {}
+        self.dnssec: dict[str, dict] = {}
+        self.buckets: list[dict] = []
+        self.managed: dict[str, dict] = {}  # by bucket name
+        self.custom: dict[str, dict] = {}
+        self.forbidden: set[str] = set()  # path parts the token has no permission for
+        self.audit: list[dict] = []
+        self.page_size = 50
+
+    def response(self, request, match) -> web.Response:
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.tokens:
+            return _cf_error(401, "Authentication error")
+        path = match["path"]
+        if any(part in path for part in self.forbidden):
+            return _cf_error(403, "Authentication error: this token lacks the permission")
+        parts = path.split("/")
+        if path == "zones":
+            wanted = request.query.get("account.id")
+            return self._page(
+                request, [z for z in self.zones if wanted in (None, z["account"]["id"])]
+            )
+        if parts[0] == "zones" and len(parts) == 2:
+            one = next((z for z in self.zones if z["id"] == parts[1]), None)
+            return _cf_ok(one) if one else _cf_error(404, "Zone not found")
+        if parts[0] == "zones" and parts[2:] == ["dnssec"]:
+            return _cf_ok(self.dnssec.get(parts[1], {"status": "disabled"}))
+        if parts[0] == "zones" and parts[2:] == ["dns_records"]:
+            return self._page(request, self.records.get(parts[1], []))
+        if parts[0] == "zones" and parts[2:] == ["ssl", "certificate_packs"]:
+            return self._page(request, self.packs.get(parts[1], []))
+        if parts[0] == "accounts" and parts[2:] == ["audit_logs"]:
+            return self._page(request, self.audit)
+        if parts[0] == "accounts" and parts[2:] == ["r2", "buckets"]:
+            return _cf_ok({"buckets": self.buckets})
+        if parts[0] == "accounts" and parts[2:3] == ["r2"] and parts[-2:-1] == ["domains"]:
+            table = self.managed if parts[-1] == "managed" else self.custom
+            return _cf_ok(table.get(parts[4], {} if parts[-1] == "managed" else {"domains": []}))
+        return _cf_error(404, "not_found")
+
+    def _page(self, request, items: list[dict]) -> web.Response:
+        page = int(request.query.get("page", 1))
+        size = int(request.query.get("per_page", self.page_size))
+        total = max(1, -(-len(items) // size))
+        return web.json_response(
+            {"success": True, "errors": [], "result": items[(page - 1) * size : page * size],
+             "result_info": {"page": page, "per_page": size, "total_pages": total}}
+        )  # fmt: skip
+
+
+def _cf_ok(result) -> web.Response:
+    return web.json_response({"success": True, "errors": [], "result": result})
+
+
+def _cf_error(status: int, message: str) -> web.Response:
+    return web.json_response(
+        {"success": False, "errors": [{"code": status, "message": message}], "result": None},
+        status=status,
+    )
+
+
 class FakeCloud:
     def __init__(self):
         self.url = ""
@@ -1009,6 +1081,7 @@ class FakeCloud:
         self.oci = FakeOci()
         self.hetzner = FakeHetzner()
         self.digitalocean = FakeDigitalOcean()
+        self.cloudflare = FakeCloudflare()
 
     def endpoints(self) -> CloudEndpoints:
         # The Cloud app's endpoints are not served here; they still point at this machine
@@ -1030,6 +1103,7 @@ class FakeCloud:
                 "gcp_container": self.url,
                 "hetzner_api": f"{self.url}/hetzner/v1",
                 "digitalocean_api": f"{self.url}/digitalocean/v2",
+                "cloudflare_api": f"{self.url}/cloudflare/client/v4",
                 "oci_identity": f"{self.url}/oci/identity/{{region}}",
                 "oci_containerengine": f"{self.url}/oci/containerengine/{{region}}",
                 "oci_cluster_request": f"{self.url}/oci/cluster-request/{{region}}",
@@ -1046,6 +1120,7 @@ class FakeCloud:
             and not _oci_read_only(request)
             and not (request.method == "GET" and _HETZNER.fullmatch(request.path))
             and not (request.method == "GET" and _DO.fullmatch(request.path))
+            and not (request.method == "GET" and _CF.fullmatch(request.path))
             # a session token changes nothing in the estate
             and not (request.method == "POST" and _OCI_UPST.fullmatch(request.path))
             and not any(
@@ -1096,6 +1171,8 @@ class FakeCloud:
             return self.hetzner.response(request, hetzner)
         if request.method == "GET" and (ocean := _DO.fullmatch(request.path)):
             return self.digitalocean.response(request, ocean)
+        if request.method == "GET" and (flare := _CF.fullmatch(request.path)):
+            return self.cloudflare.response(request, flare)
         if oci_route is not None:
             route, match = oci_route
             return self.oci.response(route, match, request)

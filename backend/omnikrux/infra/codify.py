@@ -17,7 +17,7 @@ from collections import deque
 from sqlalchemy import delete, select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
-from omnikrux.infra.codegen import aws, azure, digitalocean, gcp, hetzner, oci
+from omnikrux.infra.codegen import aws, azure, cloudflare, digitalocean, gcp, hetzner, oci
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.engine.runs import Busy, new_secret
@@ -440,6 +440,7 @@ class Codify:
                 "oci": oci.local_env,
                 "hetzner": hetzner.local_env,
                 "digitalocean": digitalocean.local_env,
+                "cloudflare": cloudflare.local_env,
             }.get(provider, aws.local_env)
             run.env |= local(self.state.endpoints)
         except ValueError as exc:

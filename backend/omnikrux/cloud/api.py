@@ -192,13 +192,22 @@ class _DigitalOceanIn(_AccountInput):
         return self
 
 
+class _CloudflareIn(_AccountInput):
+    provider: Literal["cloudflare"]
+    source: Literal["entered"]
+    # the account id (32 hex digits): the token cannot name its account, and the scan needs it
+    project: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+
+
 AccountIn = Annotated[
     Annotated[_AzureCliIn | _AzureEnteredIn | _AzureWorkloadIn, Field(discriminator="source")]
     | Annotated[_AwsCliIn | _AwsEnteredIn | _AwsWorkloadIn, Field(discriminator="source")]
     | Annotated[_GcpCliIn | _GcpEnteredIn | _GcpWorkloadIn, Field(discriminator="source")]
     | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")]
     | _HetznerIn
-    | _DigitalOceanIn,
+    | _DigitalOceanIn
+    | _CloudflareIn,
     Field(discriminator="provider"),
 ]
 

@@ -116,3 +116,27 @@ async def test_digitalocean_checks_the_token_and_takes_spaces_keys_in_pairs(
     assert DO_TOKEN not in answer.text and "s" * 43 not in answer.text
     secret = fakes["digitalocean"].verify.await_args.args[0].secret
     assert secret == {"token": DO_TOKEN} | pair
+
+
+async def test_cloudflare_checks_the_token_against_the_account_and_lends_the_account_id(
+    fake_cloud,  # noqa: F811
+):
+    from tests.fakecloud import CF_ACCOUNT, CF_TOKEN
+
+    http = CloudHttp()
+    adapter = TokenAdapter("cloudflare", http, fake_cloud.endpoints())
+    account = AccountConfig(
+        "a", "cloudflare", "entered", "", {"project": CF_ACCOUNT}, {"token": CF_TOKEN}
+    )
+    try:
+        assert (await adapter.verify(account)).scope == CF_ACCOUNT
+        lent = await adapter.lend(account)
+        assert lent["token"] == CF_TOKEN and lent["account_id"] == CF_ACCOUNT
+        bad = AccountConfig(
+            "a", "cloudflare", "entered", "", {"project": CF_ACCOUNT}, {"token": "x" * 40}
+        )
+        with pytest.raises(Exception) as refused:
+            await adapter.verify(bad)
+        assert "x" * 40 not in str(refused.value)
+    finally:
+        await http.close()

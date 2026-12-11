@@ -13,6 +13,7 @@ NATIVE = {
     "oci": "ocid1.thing.oc1..{id}",
     "hetzner": "things/42",
     "digitalocean": "things/42",
+    "cloudflare": "zones/42",
 }
 
 
@@ -76,6 +77,8 @@ def test_every_cloud_covers_the_ten_types():
     for provider, types in live.TYPES.items():
         # L1 lists App Service certificates, not the Key Vault ones OmniKrux creates
         missing = {"certificate"} if provider == "azure" else set()
+        if provider == "cloudflare":  # it has only DNS and certificates
+            missing = set(codegen.check.CORE) - {"dns_zone", "certificate"}
         if provider == "hetzner":  # it has no database, bucket, DNS or Kubernetes service
             missing = {"database", "bucket", "dns_zone", "kubernetes"}
         assert set(types.values()) == set(codegen.check.CORE) - missing

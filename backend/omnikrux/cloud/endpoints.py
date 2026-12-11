@@ -65,6 +65,7 @@ class CloudEndpoints:
     digitalocean_api: str = "https://api.digitalocean.com/v2"
     # Spaces speaks the S3 protocol, one host per region
     digitalocean_spaces: str = "https://{region}.digitaloceanspaces.com"
+    cloudflare_api: str = "https://api.cloudflare.com/client/v4"
     hetzner_api: str = "https://api.hetzner.cloud/v1"
     oci_identity: str = "https://identity.{region}.oci.oraclecloud.com"
     oci_containerengine: str = "https://containerengine.{region}.oci.oraclecloud.com"

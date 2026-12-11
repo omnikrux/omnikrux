@@ -28,7 +28,14 @@ from omnikrux.infra import debug, drift, places, snapshots
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.engine.runs import Runs
 from omnikrux.infra.hub import HubCloud
-from omnikrux.infra.providers import READERS, aws_debug, azure_debug, gcp_debug, oci_debug
+from omnikrux.infra.providers import (
+    READERS,
+    aws_debug,
+    azure_debug,
+    cloudflare_debug,
+    gcp_debug,
+    oci_debug,
+)
 from omnikrux.infra.routes import router
 from omnikrux.infra.split_routes import Job
 from omnikrux.infra.sync import Syncer
@@ -39,7 +46,13 @@ INFRA_VERSION = "0.1.0"
 PORT = 8086
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/infra"]
-DEBUGGERS = {"aws": aws_debug, "azure": azure_debug, "gcp": gcp_debug, "oci": oci_debug}
+DEBUGGERS = {
+    "aws": aws_debug,
+    "azure": azure_debug,
+    "cloudflare": cloudflare_debug,
+    "gcp": gcp_debug,
+    "oci": oci_debug,
+}
 
 
 def create_app(

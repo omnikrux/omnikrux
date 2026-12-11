@@ -281,10 +281,11 @@ STORAGE = "microsoft.storage/storageaccounts"
 FLEX = ("microsoft.dbforpostgresql/flexibleservers", "microsoft.dbformysql/flexibleservers")
 BOTH = ("aws", "azure")
 ALL = ("aws", "azure", "gcp", "oci")
-EVERY = (*ALL, "hetzner", "digitalocean")  # rules every cloud has a resource for
+EVERY = (*ALL, "hetzner", "digitalocean", "cloudflare")  # rules every cloud has a resource for
 G = gcp.C
 GBUCKET = "storage.googleapis.com/Bucket"
-NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet",
+NO_LABELS = {"cf:zone", "cf:record", "cf:certificate", "cf:universal_certificate", "r2:bucket",
+             gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet",
              "do:vpc", "do:domain", "do:record", "do:certificate", "do:uploaded_certificate",
              "do:load_balancer", "do:firewall", "spaces:bucket"}  # fmt: skip
 
@@ -305,12 +306,13 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Inbound traffic on every port is allowed from anywhere, so any service listening is exposed.",
          "Replace the allow-all rule with rules for the ports the service really needs.",
          _all_ports),
-    Rule("public-storage", "Storage open to the internet", "security", "high", (*ALL, "digitalocean"),
-         ("s3:bucket", STORAGE, GBUCKET, "Bucket", "spaces:bucket"), "s3",
+    Rule("public-storage", "Storage open to the internet", "security", "high",
+         (*ALL, "digitalocean", "cloudflare"),
+         ("s3:bucket", STORAGE, GBUCKET, "Bucket", "spaces:bucket", "r2:bucket"), "s3",
          "What is in it can be read without signing in (on Azure: any container in it can be made public).",
          "Block public access (Block Public Access on AWS, blob public access off on Azure, public access "
-         "prevention on Google Cloud, No public access on OCI, a private ACL on Spaces), then share through "
-         "signed links.",
+         "prevention on Google Cloud, No public access on OCI, a private ACL on Spaces, no public or custom "
+         "domain on R2), then share through signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
          unread="Bucket access is read when its detail is opened in the Inspector."),
     Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", EVERY,
@@ -324,14 +326,21 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Delete the VM and its disks if it is no longer needed, or keep a snapshot instead.",
          lambda s: None if s.r.state is None else s.look("stopped_vms")),
     Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high",
-         ("aws", "azure", "gcp", "hetzner", "digitalocean"),
-         ("do:certificate", "do:uploaded_certificate", "hcloud:certificate", "hcloud:uploaded_certificate", "acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
+         ("aws", "azure", "gcp", "hetzner", "digitalocean", "cloudflare"),
+         ("cf:certificate", "do:certificate", "do:uploaded_certificate", "hcloud:certificate", "hcloud:uploaded_certificate", "acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
           "certificatemanager.googleapis.com/Certificate", G + "SslCertificate"),
          "acm",
          "When it expires, browsers and clients refuse the connection.",
          "Renew the certificate, or turn on automatic renewal and check its validation still works.",
          lambda s: s.look("certs_expiring") if s.r.facts.get("expires") else None,
          unread="The certificate's expiry date was not in the scan."),
+    Rule("dnssec-off", "DNS zone without DNSSEC", "security", "medium", ("cloudflare",),
+         ("cf:zone",), "",
+         "Without DNSSEC a resolver cannot tell your real answers from forged ones, so visitors can be "
+         "sent to a lookalike site.",
+         "Turn on DNSSEC for the zone, then add the DS record Cloudflare shows to your registrar.",
+         lambda s: None if s.r.facts.get("dnssec") is None else s.r.facts["dnssec"] == "disabled",
+         unread="The token could not read the zone's DNSSEC state (it needs DNS Read)."),
     Rule("kubernetes-api-open", "Kubernetes API open to the whole internet", "security", "high", ALL,
          ("eks:cluster", "microsoft.containerservice/managedclusters", gcp.GKE, "ClustersCluster"), "eks",
          "The cluster's control plane answers anyone; a leaked token or a flaw is one step from your workloads.",
@@ -803,6 +812,11 @@ FIXES: dict[str, dict[str, Callable]] = {
         "google_storage_bucket": _set(public_access_prevention="enforced"),
         "oci_objectstorage_bucket": _set(access_type="NoPublicAccess"),
         "digitalocean_spaces_bucket": _set(acl="private"),
+    },
+    "dnssec-off": {
+        "cloudflare_zone": lambda code, address, state: code_edit.with_beside(
+            code, address, "cloudflare_zone_dnssec", "zone_id", {"status": "active"}
+        )
     },
     "aws-rds-deletion-protection": {"aws_db_instance": _set(deletion_protection=True)},
     "aws-rds-minor-upgrade": {"aws_db_instance": _set(auto_minor_version_upgrade=True)},
