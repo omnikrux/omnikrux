@@ -24,3 +24,5 @@
 .setup label:first-child { flex: 2; min-width: 180px; }
 .setup label { flex: 1; min-width: 120px; }
 .how { max-width: 75ch; line-height: 1.5; color: var(--okx-text-muted); }
+.tables table { width: 100%; }
+.tables thead th:not(:first-child) { text-align: right; }
