@@ -43,6 +43,11 @@ TYPES = {
         "LoadBalancer": "load_balancer", "Certificate": "certificate",
         "ClustersCluster": "kubernetes",
     },
+    "hetzner": {
+        "hcloud:server": "vm", "hcloud:volume": "disk", "hcloud:network": "network",
+        "hcloud:firewall": "firewall", "hcloud:load_balancer": "load_balancer",
+        "hcloud:certificate": "certificate",
+    },
 }  # fmt: skip
 _RULE = re.compile(r"(Allow|Deny) (\S+)(?: (\d[\d, -]*?))? (?:from|to) (.+)")
 
@@ -242,8 +247,32 @@ def _oci(type_, r, f, rules, read):
     return core, extras
 
 
-_READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci}
-_TAGS = {"aws": "tags", "azure": "tags", "gcp": "labels", "oci": "freeform_tags"}
+def _hetzner(type_, r, f, rules, read):
+    core, extras = {}, {"name": r["name"]}
+    if type_ == "vm":
+        core = {"size": f.get("Type")}
+        extras["image"] = f.get("Image")
+    elif type_ == "disk":
+        core = {"size_gb": _number(f.get("Size (GiB)")), "disk_type": f.get("Format")}
+    elif type_ == "network":
+        core = {"cidr": f.get("Address range")}
+    elif type_ == "firewall":
+        core = {"rules": rules}
+    elif type_ == "load_balancer":
+        extras["load_balancer_type"] = f.get("Balancer type")
+    elif type_ == "certificate":
+        core = {"domains": _listed(f.get("Domains")) or None}
+    return core, extras
+
+
+_READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner}
+_TAGS = {
+    "aws": "tags",
+    "azure": "tags",
+    "gcp": "labels",
+    "oci": "freeform_tags",
+    "hetzner": "labels",
+}
 _NO_LABELS = ("network", "firewall", "database")  # Google keeps none on these main resources
 
 

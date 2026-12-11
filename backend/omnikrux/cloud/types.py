@@ -1,17 +1,27 @@
 import json
 import re
 from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 from typing import Literal
 
 from omnikrux.clusters.kubeconfig import guess_environment
 from omnikrux.clusters.models import Environment, Provider
 
-CloudProvider = Literal["azure", "aws", "gcp", "oci"]
-KUBE_PROVIDER: dict[CloudProvider, Provider] = {
+CloudProvider = Literal["azure", "aws", "gcp", "oci", "hetzner"]
+
+
+class TokenCloud(StrEnum):
+    """Clouds with no managed Kubernetes: what stands in for a cluster provider."""
+
+    HETZNER = "hetzner"
+
+
+KUBE_PROVIDER: dict[CloudProvider, Provider | TokenCloud] = {
     "azure": Provider.AKS,
     "aws": Provider.EKS,
     "gcp": Provider.GKE,
     "oci": Provider.OKE,
+    "hetzner": TokenCloud.HETZNER,
 }
 CredentialSourceKind = Literal["cli", "entered", "workload"]
 

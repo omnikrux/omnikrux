@@ -15,7 +15,7 @@ import WhereItLives from "../places/WhereItLives";
 import FinalSnapshots from "./Snapshots";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import History, { historyItemId } from "./History";
-import { blank, changedLines, connect, nextKey, remove, rename, show, singular, topField, TYPES, typeOf } from "./model";
+import { blank, changedLines, connect, nextKey, remove, rename, show, singular, topField, typeOf, typesFor } from "./model";
 import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
@@ -209,7 +209,8 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
     timer.current = setTimeout(() => void flush(), 500);
   };
   const add = (type: DefType, onKey: string | null) => {
-    const t = typeOf(type)!;
+    const t = typesFor(account!.provider).find(x => x.id === type);
+    if (!t) return;
     const key = nextKey(defs, t.slug, env.service);
     const def: Definition = { key, type, provider: account!.provider, account_id: account!.id, region: env.region, core: blank(t.fields), extras: {}, links: [], adopted_from: null };
     const next = [...defs, def];
@@ -334,7 +335,7 @@ function Workspace({ env, plan, first, returned, account, siblings, onEnv, onRun
           <>
             <div className={styles.mid}>
               <section className={`${shared.island} ${styles.palette}`} aria-label="Add a resource">
-                {TYPES.map(t => (
+                {typesFor(account?.provider).map(t => (
                   <button key={t.id} type="button" draggable={!!account && !applying && can} disabled={!account || applying || !can} onDragStart={e => e.dataTransfer.setData(DRAG_TYPE, t.id)} onClick={() => add(t.id, null)}>{t.label}</button>
                 ))}
               </section>

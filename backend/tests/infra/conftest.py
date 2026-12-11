@@ -169,7 +169,9 @@ class Infra:
 
 @pytest_asyncio.fixture
 async def infra(tmp_path) -> AsyncIterator[Infra]:
-    async with served(tmp_path, {p: FakeReader() for p in ("aws", "azure", "gcp", "oci")}) as it:
+    async with served(
+        tmp_path, {p: FakeReader() for p in ("aws", "azure", "gcp", "hetzner", "oci")}
+    ) as it:
         yield it
 
 
