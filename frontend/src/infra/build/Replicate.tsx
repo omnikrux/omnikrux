@@ -148,7 +148,8 @@ export function RebuildPanel({ env, accounts, onClose }: { env: Environment; acc
       <div className={shared.pathForm}>
         {gone.length > 0
           ? <p>{plural(gone.length, "resource")} of this environment no longer {gone.length === 1 ? "exists" : "exist"} in the cloud: {gone.join(", ")}. Rebuild plans to create {gone.length === 1 ? "it" : "them"} again. Nothing is created until you apply the plan.</p>
-          : <p>Rebuild this environment in another region or account. What runs here is left as it is, and the new place gets a plan of creates with new secrets.</p>}
+          : <p>Nothing it made is gone from the cloud.</p>}
+        {env.all_vanished ? <>
         <label className={styles.fl}><span>Account</span>
           <select className={shared.field} value={accountId} onChange={e => { setAccountId(e.target.value); setRegion(""); }}>
             {own.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -159,10 +160,11 @@ export function RebuildPanel({ env, accounts, onClose }: { env: Environment; acc
             ? <select className={shared.field} value={region} onChange={e => setRegion(e.target.value)}>{[...new Set([env.region, ...regions])].map(r => <option key={r} value={r}>{r}{r === env.region ? " (where it is now)" : ""}</option>)}</select>
             : <input className={shared.field} value={region} onChange={e => setRegion(e.target.value.trim())} />}
         </label>
+        </> : gone.length > 0 && <p className={shared.hint}>Part of it still runs, so Rebuild brings back only what is gone. To build it somewhere else, use Copy.</p>}
         {error && moving && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         {moving && preview && <Parameters preview={preview} picks={picks} pick={pick} busy={busy} />}
         {moving && preview && <Left preview={preview} />}
-        {nothing && <p className={shared.hint}>Nothing it made is gone from the cloud. Pick another region to rebuild it there.</p>}
+        {nothing && <p className={shared.hint}>Nothing it made is gone from the cloud, so there is nothing to rebuild.</p>}
         {failed && <p className={shared.alert} data-tone="bad" role="alert">{failed}</p>}
         <div className={styles.buttons}>
           <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || nothing || (moving && (!preview || preview.unresolved.length > 0 || !!error))} onClick={go}>{busy ? "Making the plan…" : "Rebuild and review plan"}</button>

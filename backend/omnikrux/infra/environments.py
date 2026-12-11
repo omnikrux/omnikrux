@@ -375,10 +375,7 @@ async def vanished(request: Request, session, environment: Environment) -> list[
     ids = {k for k in managed_ids(state_of(request, environment)) if k in applied}
     if not ids or environment.code:
         return []
-    missing = {
-        i["key"] for i in await drift_items(request, session, environment) if i.get("missing")
-    }
-    return sorted(missing & ids)
+    return sorted(await missing_keys(request, session, environment) & ids)
 
 
 async def live_rows(request: Request, session, environment: Environment) -> dict[str, Resource]:
@@ -421,6 +418,23 @@ async def live_definition(request: Request, session, row: Resource, since=None) 
     )
 
 
+async def missing_keys(request: Request, session, environment: Environment, rows=None) -> set[str]:
+    """Applied definitions whose resource a sync after the apply no longer found."""
+    rows = await live_rows(request, session, environment) if rows is None else rows
+    since = environment.last_apply_at
+    ids = managed_ids(state_of(request, environment))
+    out = set()
+    for key, definition in {d["key"]: d for d in environment.applied or []}.items():
+        if key in rows or not (ids.get(key) or definition.get("adopted_from")):
+            continue
+        # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
+        # lists could show as missing; every type Build writes is read today
+        account = await session.get(Account, definition["account_id"])
+        if since and account and account.updated_at and utc(account.updated_at) > utc(since):
+            out.add(key)
+    return out
+
+
 async def drift_items(request: Request, session, environment: Environment) -> list[dict]:
     """Applied definitions against what the last sync saw. A resource not read since the apply
     says nothing yet; one a sync after the apply no longer found is `missing`."""
@@ -436,16 +450,10 @@ async def drift_items(request: Request, session, environment: Environment) -> li
         except ValueError:
             continue
         items += codegen(request).drift(applied[key], live)
-    ids = managed_ids(state_of(request, environment))
-    for key, definition in applied.items():
-        if key in rows or not (ids.get(key) or definition.get("adopted_from")):
-            continue
-        # shortcut: a read that failed keeps the rows it saw, so only a type the reader never
-        # lists could show as missing; every type Build writes is read today
-        account = await session.get(Account, definition["account_id"])
-        if since and account and account.updated_at and utc(account.updated_at) > utc(since):
-            items.append({"key": key, "field": None, "definition": None, "live": None,
-                          "missing": True})  # fmt: skip
+    items += [
+        {"key": k, "field": None, "definition": None, "live": None, "missing": True}
+        for k in await missing_keys(request, session, environment, rows)
+    ]
     return items
 
 

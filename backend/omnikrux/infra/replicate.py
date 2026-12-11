@@ -80,7 +80,6 @@ _DISK = {"aws": "gp3", "azure": "Premium_LRS", "gcp": "pd-balanced", "oci": "bal
 _ALIASES = {"VM.Standard.A1.Flex": 2, "t3.nano": 0, "t3.large": 3, "cpx21": 2, "cax11": 1,
             "cx11": 0, "cpx11": 1}  # fmt: skip
 _CLOUDS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean")
-_MIDDLE = 2  # a size with a nameless step (Oracle's flexible shape) reads back as medium
 
 
 def _step(table: list[tuple], provider: str, size: str) -> int | None:
@@ -167,13 +166,6 @@ def _paths(d: dict) -> list[tuple[str, str]]:
     return [(p, label) for p, label in found if p in core or "." in p or p == "image"]
 
 
-def clone(definitions: list[dict], params: dict, target: dict) -> tuple[list[dict], list[dict]]:
-    """`target`: {account_id, provider, region}. `params`: {overrides: {key: {path: value}}}.
-    Returns the new definitions and what was not carried over."""
-    result = convert(definitions, target, (params or {}).get("overrides") or {})
-    return result.definitions, result.not_carried
-
-
 def convert(definitions: list[dict], target: dict, overrides: dict | None = None) -> Clone:
     overrides = overrides or {}
     providers = {d["provider"] for d in definitions}
@@ -196,7 +188,11 @@ def convert(definitions: list[dict], target: dict, overrides: dict | None = None
             del extras[private]
         affected = d["provider"] == to or moving
         if not affected:
-            out.definitions.append(d)
+            # another cloud's part would stay on the source account: a copy leaves it behind
+            out.not_carried.append({"key": d["key"], "what": d["type"],
+                                    "reason": f"It runs on {CLOUD_NAMES[d['provider']]}, "
+                                    "not on the target cloud."})  # fmt: skip
+            dropped[d["key"]] = d["type"]
             continue
         source, kind = d["provider"], d["type"]
         if to == "hetzner" and kind not in HETZNER:

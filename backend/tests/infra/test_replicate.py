@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from omnikrux.infra.models import Environment, Secret
-from omnikrux.infra.replicate import clone, convert, map_size
+from omnikrux.infra.replicate import convert, map_size
 from tests.infra.conftest import NOW
 from tests.infra.test_environments import (  # noqa: F401  (build is a fixture)
     applied,
@@ -85,7 +85,8 @@ def test_hetzner_has_no_database_and_links_to_it_are_cut():
         "extras": {},
         "links": [{"to": "db", "kind": "target"}],
     }
-    done, left = clone([db, web], {}, {"account_id": "h", "provider": "hetzner", "region": "nbg1"})
+    made = convert([db, web], {"account_id": "h", "provider": "hetzner", "region": "nbg1"})
+    done, left = made.definitions, made.not_carried
     assert [d["key"] for d in done] == ["web"] and done[0]["links"] == []
     assert left[0]["key"] == "db" and "no database" in left[0]["reason"]
 
@@ -173,6 +174,8 @@ async def test_gone_resources_offer_rebuild_and_remove_the_state(build):  # noqa
     assert plan["status"] == "applied"
     nothing = await client.post(f"{url}/rebuild", json={})
     assert nothing.status_code == 409 and nothing.json()["detail"]["code"] == "nothing_gone"
+    alive = await client.post(f"{url}/rebuild", json={"region": "northeurope"})
+    assert alive.status_code == 409  # a move is not for what still runs
 
     build.app.state.clock = lambda: NOW + timedelta(minutes=15)
     build.readers["azure"].resources = []

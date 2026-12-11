@@ -93,6 +93,7 @@ async def source_of(request: Request, session, environment: Environment) -> tupl
             continue
         if made["key"] in seen:
             made["key"] = f"{made['key']}-{len(seen)}"[:40]
+        made["adopted_from"] = row.id  # its native settings belong to the original
         seen.add(made["key"])
         found.append(made)
     return found, left
@@ -206,6 +207,12 @@ async def rebuild_preview(
     return tidy(made, [])
 
 
+def _moves(environment: Environment, body: RebuildBody) -> bool:
+    return bool(body.region and body.region != environment.region) or bool(
+        body.account_id and body.account_id not in environment.account_ids
+    )
+
+
 @router.post("/environments/{environment_id}/rebuild", status_code=201)
 async def rebuild(
     environment_id: str, body: RebuildBody, request: Request, session: Session
@@ -218,14 +225,21 @@ async def rebuild(
         raise fail(409, "in_code", "This environment's code was written from the cloud. "
                    "Plan it again to bring back what is gone.")  # fmt: skip
     runs = request.app.state.runs
-    moving = bool(body.region and body.region != environment.region) or bool(
-        body.account_id and body.account_id not in environment.account_ids
-    )
-    gone = [] if moving else await vanished(request, session, environment)
-    if not moving and not gone:
+    moving = _moves(environment, body)
+    gone = await vanished(request, session, environment)
+    if not gone:
         raise fail(409, "nothing_gone", "Nothing it made is gone from the cloud, so there is "
                    "nothing to rebuild.")  # fmt: skip
-    if gone and set(gone) == set(managed_ids(state_of(request, environment))):
+    everything = set(gone) == set(managed_ids(state_of(request, environment)))
+    if moving and not everything:
+        raise fail(409, "still_there", "Part of this environment still runs where it is. "
+                   "Use Copy to build it somewhere else.")  # fmt: skip
+    if moving:
+        target, made = await elsewhere(request, session, environment, body)
+        if made.unresolved:
+            first = made.unresolved[0]
+            raise fail(422, "pick_needed", f"Pick a value for {first['label']} of {first['key']}.")
+    if everything:
         # Everything is gone: start from an empty state so the plan is creates only.
         try:
             runs.claim(environment.id)
@@ -233,29 +247,18 @@ async def rebuild(
             raise fail(409, "run_going", "A change is running or waiting in this environment. "
                        "Wait for it or cancel it.") from None  # fmt: skip
         try:
-            environment.state, environment.applied, environment.last_apply_at = None, None, None
-            await session.commit()
-        finally:
-            runs.release(environment.id)
-    if moving:
-        target, made = await elsewhere(request, session, environment, body)
-        if made.unresolved:
-            first = made.unresolved[0]
-            raise fail(422, "pick_needed", f"Pick a value for {first['label']} of {first['key']}.")
-        try:
-            runs.claim(environment.id)
-        except Busy:
-            raise fail(
-                409,
-                "run_going",
-                "A change is running or waiting in this environment. Wait for it or cancel it.",
-            ) from None
-        try:
+            # checked again now that nothing else can run
+            if set(await vanished(request, session, environment)) != set(
+                managed_ids(state_of(request, environment))
+            ):
+                raise fail(409, "still_there", "Something it made is back. Look again.")
+            where = target["region"] if moving else environment.region
             record = await begin(request, "infra_environment_change", "environment",
-                                 label(environment), {"rebuild": target["region"]})  # fmt: skip
-            environment.definitions = made.definitions
-            environment.account_ids = [target["account_id"]]
-            environment.region = target["region"]
+                                 label(environment), {"rebuild": where})  # fmt: skip
+            if moving:
+                environment.definitions = made.definitions
+                environment.account_ids = [target["account_id"]]
+                environment.region = target["region"]
             environment.state, environment.applied, environment.last_apply_at = None, None, None
             await session.commit()
             await finish(request, record, True)
