@@ -684,7 +684,11 @@ async def test_code_from_the_cloud_is_shown_goes_out_of_date_and_can_be_forgotte
 
 async def test_a_check_of_code_from_the_cloud_that_finds_a_change_is_drift(build):
     env, _ = await code_env(build)
-    build.hub.lend["az1"] = {"access_key_id": "AK", "secret_access_key": "SK"}  # code is AWS only
+    build.hub.lend["az1"] = {
+        "token": "t",
+        "subscription_id": "sub",
+        "tenant_id": "ten",
+    }  # its own cloud
     async with build.app.state.sessionmaker() as session:
         (await session.get(Environment, env["id"])).code = {"main.tf": STANDIN_CODE}
         await session.commit()
