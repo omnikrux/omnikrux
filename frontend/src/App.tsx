@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Shell } from "./features/shell/Shell";
-import { SignedIn, useMe } from "./api/session";
+import { SignedIn, SignedInGrants, useMe } from "./api/session";
 
 const Screens = lazy(() => import("./features/signin/Screens"));
 
@@ -12,7 +12,7 @@ export function Gate() {
   // Not answered yet: wait. The hub can't be reached: the Shell already explains that itself.
   if (!d) return me.isPending ? null : <Shell />;
   if (d.setup === "needed" || !d.user || d.grants.length === 0) return <Suspense><Screens me={d} /></Suspense>;
-  return <SignedIn.Provider value={d.user}><Shell /></SignedIn.Provider>;
+  return <SignedIn.Provider value={d.user}><SignedInGrants.Provider value={d.grants}><Shell /></SignedInGrants.Provider></SignedIn.Provider>;
 }
 
 export default function App() {

@@ -88,6 +88,7 @@ class FakeWebSocket:
 
     def __init__(self, hub):
         self.app = SimpleNamespace(state=SimpleNamespace(hub=hub))
+        self.scope: dict = {}
         self.headers = {}
         self.gone = asyncio.Event()
 

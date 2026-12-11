@@ -18,6 +18,7 @@ from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnikrux.actions import authz
 from omnikrux.actions.edit import _load_documents
 from omnikrux.actions.pipeline import (
     HELM_READ_ONLY,
@@ -37,6 +38,7 @@ from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import HELM_RELEASES, KindSpec, object_name_problem
 from omnikrux.resources.yaml_out import is_secret_resource
+from omnikrux.security.identity import identity_of, scopes
 
 MAX_DOCUMENTS = 20
 TOO_LARGE = "The YAML is over 2 MB, too large to review here. Use kubectl to create it."
@@ -191,6 +193,9 @@ def _find(specs: dict[str, KindSpec], group: str, kind: str) -> KindSpec | None:
 @router.post("/api/actions/create-review")
 async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
     state = request.app.state
+    identity = identity_of(request)
+    if identity is not None and not scopes(identity, authz.APP).sees_cluster(body.cluster_id):
+        raise _refuse(404, "unknown_cluster", "Unknown cluster")
     documents = await asyncio.to_thread(_documents, body.yaml)
     try:
         info = await state.registry.get(body.cluster_id)
@@ -286,6 +291,7 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
             out = await make_plan(
                 state,
                 actor=actor,
+                identity=identity,
                 action="create",
                 handler=CreateAction(),
                 target=target,
@@ -295,7 +301,8 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
             if exc.status_code == 429:  # not this object's fault
                 raise _refuse(429, "too_many_reviews", str(exc.detail)) from exc
             row.state = "exists" if exc.status_code == 409 else "problem"
-            row.message = str(exc.detail)
+            detail = exc.detail  # a refusal's detail is a dict with its words
+            row.message = detail["message"] if isinstance(detail, dict) else str(detail)
             return
         row.state, row.plan_id = "ready", out.plan_id
         row.message = next((w for w in out.warnings if w != PRODUCTION), None)

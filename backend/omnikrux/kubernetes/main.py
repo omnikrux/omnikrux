@@ -181,8 +181,19 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             return KubeResourceSource(api, spec, cloud=cloud or isinstance(api, CloudApiClient))
 
         audit = RemoteAudit(hub_client, "kubernetes")
+
+        async def check_owners(refs: list[str]) -> dict:
+            return (await hub_client.call("POST", "/internal/people/check", {"refs": refs}))[
+                "grants"
+            ]
+
         forwards = PortForwardManager(
-            connections, clusters, audit, ports=forward_ports, bind=forward_bind
+            connections,
+            clusters,
+            audit,
+            ports=forward_ports,
+            bind=forward_bind,
+            check_owners=check_owners,
         )
         streams = StreamSessions(clusters)
         sweeper = NodeShellSweeper(

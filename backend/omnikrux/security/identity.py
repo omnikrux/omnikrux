@@ -8,7 +8,7 @@ JSON) next to the join key, after dropping any copy the browser sent; the app's
 
 import base64
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
@@ -73,6 +73,9 @@ class Identity:
     email: str | None = None
     # The hub's own handle on the credential ("session", hash) or ("token", id); never sent.
     credential: tuple[str, str] | None = field(default=None, compare=False, repr=False)
+    # That credential sealed by the hub, sent to apps: what an app hands back to ask whether its
+    # caller is still signed in (a port-forward outlives the request that started it).
+    ref: str | None = field(default=None, compare=False, repr=False)
 
     def for_app(self, app: str) -> "Identity":
         """The same caller with only `app`'s grants: what an app is told."""
@@ -95,7 +98,8 @@ class Identity:
     def decode(cls, value: str) -> "Identity":
         body = json.loads(base64.urlsafe_b64decode(value.encode()))
         grants = tuple(Grant(**g) for g in body.pop("grants"))
-        return cls(**body, grants=grants)
+        known = {f.name for f in fields(cls)}  # a newer hub may send fields this app predates
+        return cls(**{k: v for k, v in body.items() if k in known}, grants=grants)
 
 
 def identity_of(conn: HTTPConnection) -> Identity | None:
