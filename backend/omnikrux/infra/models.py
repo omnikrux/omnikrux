@@ -7,6 +7,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     Index,
     Integer,
     LargeBinary,
@@ -158,6 +159,17 @@ class Read(Base):
     __tablename__ = "infra_reads"
     key: Mapped[str] = mapped_column(String, primary_key=True)
     body: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Price(Base):
+    """One list price in USD as read from a cloud's public price list; None when it lists none."""
+
+    __tablename__ = "infra_prices"
+    provider: Mapped[str] = mapped_column(String, primary_key=True)
+    region: Mapped[str] = mapped_column(String, primary_key=True)
+    sku: Mapped[str] = mapped_column(String, primary_key=True)
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
