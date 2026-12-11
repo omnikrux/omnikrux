@@ -69,6 +69,7 @@ async def cloud_http(tmp_settings, monkeypatch, request):
                 return_value=CliLoginInfo(provider, "/test/login", "missing", None, [])
             ),
             forget=Mock(),
+            fingerprint=AsyncMock(return_value=set()),
         )
         for provider in KUBE_PROVIDER
     }

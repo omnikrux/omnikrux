@@ -368,6 +368,22 @@ async def list_logins(request: Request) -> list[CliLoginOut]:
     ]
 
 
+async def _fingerprint(cloud, account: AccountConfig) -> set[str]:
+    try:
+        return await cloud.adapters[account.provider].fingerprint(account)
+    except CloudError as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+
+
+async def _known_ids(cloud, account_id: str) -> set[str]:
+    """What a stored token cloud account owns: asked now, or as last seen if its token is dead."""
+    config = await cloud.store.config(account_id)
+    try:
+        return await cloud.adapters[config.provider].fingerprint(config)
+    except CloudError:
+        return set(config.settings.get("seen", []))
+
+
 @router.get("/cloud/accounts")
 async def list_accounts(request: Request) -> list[CloudAccountOut]:
     store = request.app.state.cloud.store
@@ -390,6 +406,16 @@ async def connect_account(body: AccountIn, request: Request) -> CloudAccountOut:
     except Exception as exc:  # noqa: BLE001 (only curated provider diagnostics are public)
         log.warning("Could not verify the cloud account (%s)", type(exc).__name__)
         raise HTTPException(status_code=422, detail=messages.CHECK_FAILED) from None
+    if account.provider in TOKEN_CLOUDS:
+        # a token names no project: two names for one project would manage a resource twice
+        seen = await _fingerprint(cloud, account)
+        for other in await cloud.store.list():
+            if other.provider == account.provider and seen & await _known_ids(cloud, other.id):
+                kind = messages.ACCOUNT_KINDS[account.provider]
+                raise HTTPException(
+                    status_code=409, detail=messages.already_connected(kind, other.name)
+                )
+        account.settings["seen"] = sorted(seen)
     try:
         record = await audit.begin(
             AuditEntry(
@@ -530,6 +556,12 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         raise HTTPException(status_code=422, detail=messages.CHECK_FAILED) from None
     if identity.scope != account.scope:
         raise HTTPException(status_code=422, detail=messages.KEYS_OTHER_ACCOUNT)
+    if account.provider in TOKEN_CLOUDS:  # the typed name proves nothing: compare what it owns
+        known = await _known_ids(cloud, account.id)
+        seen = await _fingerprint(cloud, new)
+        if known and not known & seen:
+            raise HTTPException(status_code=422, detail=messages.KEYS_OTHER_ACCOUNT)
+        new.settings["seen"] = sorted(seen)
     record = await _begin_audit(
         request, "cloud_account_keys", account, {"principal": identity.principal}
     )

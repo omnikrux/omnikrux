@@ -9,6 +9,9 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from omnikrux.infra.codegen.check import _cloud
+from omnikrux.infra.engine.runs import _hetzner_refusal
+from omnikrux.infra.engine.tofu import TofuFailed
 from tests.fakecloud import HETZNER_TOKEN
 from tests.infra.hetzner_estate import SECRET, estate
 from tests.infra.test_codify import RECORDED, FakeTofu, call, code_of, codify, stored, written
@@ -73,3 +76,17 @@ async def test_hetzner_code_imports_and_plans_nothing(tmp_path, fake_cloud):
         for secret in (HETZNER_TOKEN, SECRET):
             assert secret not in code and secret not in answers
             assert secret.encode() not in stored(tmp_path)
+
+
+def test_a_read_only_token_refused_at_apply_says_which_token_changes_need():
+    refused = _hetzner_refusal(TofuFailed("insufficient permissions (forbidden)", "web", "tofu"))
+    assert "Read & Write" in refused.message and (refused.key, refused.code) == ("web", "tofu")
+    other = TofuFailed("server type not available")
+    assert _hetzner_refusal(other) is other
+
+
+def test_a_hetzner_subnet_zone_is_checked():
+    bad = {"cidr": "10.0.0.0/16", "subnets": [{"name": "a", "cidr": "10.0.1.0/24", "zone": "fsn1"}]}
+    problems: list = []
+    _cloud("hetzner", "network", bad, problems)
+    assert [field for field, _ in problems] == ["core.subnets"]

@@ -2,7 +2,6 @@
 provider as HCLOUD_TOKEN, so no block ever names it."""
 
 import re
-from dataclasses import fields
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra.codegen.base import Broken, One, ident, is_cidr
@@ -179,7 +178,5 @@ def import_id(type_: str, native: str) -> str:
 
 def local_env(endpoints: CloudEndpoints) -> dict[str, str]:
     """HCLOUD_ENDPOINT for a fake Cloud API; nothing for the real one."""
-    for f in fields(endpoints):
-        if f.name == "hetzner_api" and endpoints.hetzner_api != f.default:
-            return {"HCLOUD_ENDPOINT": endpoints.hetzner_api}
-    return {}
+    fake = endpoints.hetzner_api != CloudEndpoints.hetzner_api
+    return {"HCLOUD_ENDPOINT": endpoints.hetzner_api} if fake else {}

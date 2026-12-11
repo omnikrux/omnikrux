@@ -4,6 +4,8 @@ passed here first, so this is also where user input is kept from becoming code."
 import ipaddress
 import re
 
+from omnikrux.infra.codegen import hetzner
+
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
 PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner")
@@ -293,6 +295,11 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         None,
     ):
         problems.append(("core.disk_type", "Choose ext4 or xfs."))
+    if (provider, type_) == ("hetzner", "network"):
+        zones = sorted(set(hetzner._ZONES.values()))
+        for s in core.get("subnets") or []:
+            if isinstance(s, dict) and s.get("zone") and s["zone"] not in zones:
+                problems.append(("core.subnets", f"Use the zone {', '.join(zones)}, or none."))
     if (provider, type_) == ("hetzner", "load_balancer"):
         fits = ("http", "https") if core.get("scheme") == "http" else ("tcp",)
         for x in core.get("listeners") or []:

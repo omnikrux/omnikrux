@@ -51,3 +51,33 @@ async def test_bad_token_input_is_refused_without_echo(cloud_http, change):  # n
     assert answer.status_code == 422
     assert HETZNER_TOKEN not in answer.text and "sentinel" not in answer.text
     fakes["hetzner"].verify.assert_not_awaited()
+
+
+async def test_fingerprint_tells_one_project_from_another(fake_cloud):  # noqa: F811
+    http = CloudHttp()
+    adapter = TokenAdapter("hetzner", http, fake_cloud.endpoints())
+    try:
+        assert await adapter.fingerprint(_account(HETZNER_TOKEN)) == set()
+        fake_cloud.hetzner.lists = {"servers": [{"id": 7}], "ssh_keys": [{"id": 7}]}
+        assert await adapter.fingerprint(_account(HETZNER_TOKEN)) == {"servers/7", "ssh_keys/7"}
+    finally:
+        await http.close()
+
+
+async def test_a_token_from_another_project_never_replaces_and_one_project_connects_once(
+    cloud_http,  # noqa: F811
+):
+    client, _, fakes = cloud_http
+    owned = {HETZNER_TOKEN: {"servers/1"}, "o" * 64: {"servers/2"}, "s" * 64: {"servers/1"}}
+
+    async def fingerprint(account):
+        return owned[account.secret["token"]]
+
+    fakes["hetzner"].fingerprint = fingerprint
+    added = await client.post("/api/cloud/accounts", json=ENTERED)
+    keys = f"/api/cloud/accounts/{added.json()['id']}/keys"
+    other = await client.put(keys, json=ENTERED | {"token": "o" * 64})
+    assert other.status_code == 422, other.text
+    assert (await client.put(keys, json=ENTERED | {"token": "s" * 64})).status_code == 200
+    twice = await client.post("/api/cloud/accounts", json=ENTERED | {"token": "s" * 64})
+    assert twice.status_code == 409 and "already connected" in twice.text, twice.text

@@ -8,7 +8,7 @@ import { useNow } from "../../hooks/useNow";
 import { ColumnResizeHandle } from "../tables/ColumnResizeHandle";
 import { fitColumnWidth, measureColumn } from "../tables/fitColumn";
 import { MAX_COLUMN_WIDTH, useColumnWidths } from "../tables/columnWidths";
-import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
+import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
 import { ACTION_GROUPS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
@@ -88,7 +88,7 @@ const AuditRow = memo(function AuditRow({
   const what = whatOf(record);
   const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
-  const provider = knownProvider(record.provider);
+  const provider = badgeProvider(record.provider);
   // Apps with no cluster show their own name in Where.
   const app = record.app === "monitoring" ? "Monitoring" : record.app === "infra" ? "Cloud" : null;
   return (
@@ -141,7 +141,7 @@ function Detail({ record }: { record: AuditRecord }) {
   const details = record.details && Object.keys(record.details).length > 0 ? JSON.stringify(record.details, null, 2) : null;
   const message = messageOf(record);
   return (
-    <div className={`${s.detail} ${record.app === "monitoring" || record.app === "infra" ? s.monitoring : pc[knownProvider(record.provider)]}`}>
+    <div className={`${s.detail} ${record.app === "monitoring" || record.app === "infra" ? s.monitoring : pc[badgeProvider(record.provider)]}`}>
       <p className={s.when2}>
         Started {localTime(record.started_at, FULL)}
         {record.finished_at ? `, finished ${localTime(record.finished_at, FULL)}` : ", not finished"}

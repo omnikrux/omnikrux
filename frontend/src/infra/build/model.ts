@@ -17,14 +17,14 @@ const per = (hint: Record<Cloud, string>, values: Record<Cloud, string[]>) => (p
 };
 const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text, hetzner: text });
 const engines = ["16", "17", "15", "8.4"], kube = ["1.33", "1.34", "1.32"];
-const EXAMPLES: Record<string, (provider: string) => Example> = {
+const EXAMPLES: Record<string, (provider: string) => Example | undefined> = {
   "vm.size": per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape.", hetzner: "The server type." },
     { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: ["cx22", "cx32", "cpx21", "cax11"] }),
   "vm.image": per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name." },
     { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"] }),
   "disk.disk_type": provider => provider === "hetzner"
     ? { placeholder: "ext4", values: ["ext4", "xfs"], hint: "The file system it is formatted with." }
-    : { placeholder: "", values: [], hint: "" },
+    : undefined,
   "database.version": per(same("The major version, such as 16 for postgres or 8.4 for mysql."), { aws: engines, azure: engines, gcp: engines, oci: engines, hetzner: engines }),
   "database.size": per({ aws: "The instance class.", azure: "The server size with its tier.", gcp: "The machine tier.", oci: "The shape.", hetzner: "" },
     { aws: ["db.t3.micro", "db.t3.small", "db.t4g.medium", "db.m6g.large"], azure: ["B_Standard_B1ms", "B_Standard_B2s", "GP_Standard_D2s_v3"], gcp: ["db-f1-micro", "db-g1-small", "db-custom-2-7680"], oci: ["MySQL.VM.Standard.E4.1.8GB", "MySQL.VM.Standard.E4.2.32GB"], hetzner: [] }),
