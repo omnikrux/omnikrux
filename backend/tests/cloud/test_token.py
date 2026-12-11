@@ -32,7 +32,7 @@ async def test_token_checks_lends_and_stays_out_of_errors(fake_cloud):  # noqa: 
 
 
 async def test_connect_stores_the_token_encrypted_and_never_answers_it(cloud_http):  # noqa: F811
-    client, state, fakes = cloud_http
+    client, _, fakes = cloud_http
     answer = await client.post("/api/cloud/accounts", json=ENTERED)
     assert answer.status_code == 201, answer.text
     assert answer.json()["kube_provider"] == "hetzner"

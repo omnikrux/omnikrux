@@ -278,7 +278,7 @@ async def test_settings_and_logins_carry_no_secrets(cloud_http):
         assert key_file.read_text() not in settings.text
     logins = await client.get("/api/cloud/logins")
     assert logins.status_code == 200
-    assert {login["provider"] for login in logins.json()} == set(fakes) - {"hetzner"}  # token only
+    assert {login["provider"] for login in logins.json()} == set(fakes) - {"hetzner"} - {"hetzner"}  # token only
     assert all(login["state"] == "missing" and login["note"] is None for login in logins.json())
     for adapter in fakes.values():
         adapter.cli_login.assert_awaited_once()
