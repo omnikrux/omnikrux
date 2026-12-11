@@ -561,15 +561,17 @@ async def test_writing_again_plans_nothing_and_says_so_also_when_resources_are_g
 
 
 async def test_a_failure_without_a_reason_keeps_opentofus_last_lines(infra, fake):
+    infra.hub.lend["aws1"] = {"access_key_id": "AK", "secret_access_key": "long-fake-secret"}
     states = await accepted(infra)
 
     async def init(run):
         for number in range(20):
             fake.on_line(f"line {number}")
+        fake.on_line(f"refused {run.env['AWS_SECRET_ACCESS_KEY']}")
         raise TofuFailed("OpenTofu stopped with an error. The output says why.")
 
     with mock.patch.object(FakeRun, "init", init):
         got = await codify(infra, [states["foundation-network"]])
     message = got["states"][0]["message"].splitlines()
     assert message[0] == "OpenTofu stopped with an error. It said:"
-    assert message[1:] == [f"line {number}" for number in range(12, 20)]
+    assert message[1:] == [f"line {number}" for number in range(13, 20)] + ["refused (secret)"]

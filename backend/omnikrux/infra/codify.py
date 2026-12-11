@@ -517,6 +517,8 @@ class Codify:
             on_line=said.append,
         ) as run:
             await self._env(run, state.account_id, provider)
+            logins = ("AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GOOGLE_OAUTH_ACCESS_TOKEN")
+            self.hidden[state_id] |= {run.env[name] for name in logins if name in run.env}
             run.env |= {f"TF_VAR_{name}": value for name, value in own.items()}
             async with self.runs.init_lock:
                 await run.init()

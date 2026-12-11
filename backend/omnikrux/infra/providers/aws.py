@@ -1032,10 +1032,8 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         """A second read that only adds to the detail: when refused, its part is left out."""
         try:
             return (await _call(ctx, keys, "ec2", op, region, f"read {found.name}", **kw))[key]
-        except KeyError:
-            return []
         except CloudError as exc:
-            if exc.status in _DENIED:
+            if exc.status in _DENIED or _refused(exc):
                 return []
             raise
 

@@ -365,3 +365,6 @@ def test_a_network_without_the_subnets_needed_is_a_problem(subnets, expected):
         d["key"] for d in (web, db) if "links" in [p["field"] for p in codegen.validate(d, defs)]
     ]
     assert got == expected
+    if len(subnets) == 2:  # a Local Zone is a zone of its own, not another "a"
+        listed[1]["zone"] = "eu-west-1-bos-1a"
+        assert codegen.validate(db, defs) == []

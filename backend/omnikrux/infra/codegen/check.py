@@ -328,7 +328,11 @@ def _subnets(definition: dict, defs: dict, problems: list) -> None:
             problems.append(("links", "That network has no subnet. Add one to it first."))
         elif type_ == "database" and provider == "aws":
             # a subnet without a zone takes turns, as codegen/aws.py writes them
-            zones = {str(s.get("zone") or "ab"[i % 2])[-1] for i, s in enumerate(listed)}
+            # the region is cut off, so "us-east-1a" and "a" match and a Local Zone keeps its name
+            zones = {
+                re.sub(r"^[a-z]+(-[a-z]+)+-\d(?=[a-z]$)", "", str(s.get("zone") or "ab"[i % 2]))
+                for i, s in enumerate(listed)
+            }
             if len(zones) < 2:
                 said = "A database needs a network with subnets in two zones."
                 problems.append(("links", said))

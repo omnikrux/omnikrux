@@ -212,7 +212,10 @@ async def access(resource_id: str, request: Request, session: Session) -> dict:
         return {"grants": shown, "total": len(got.grants), "notes": got.notes}
 
     if bucket:
-        note = REACH_BUCKET.get(row.facts.get("public"), REACH_BUCKET[None])
+        public = row.facts.get("public")
+        if row.provider == "azure" and public:
+            public = None  # Azure only says a container may be made public, not that one is
+        note = REACH_BUCKET.get(public, REACH_BUCKET[None])
         reach = {"lines": [], "note": note, "fetched_at": iso(row.last_seen), "error": None}
     else:
         key = f"reach:{row.id}"

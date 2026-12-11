@@ -263,14 +263,15 @@ async def test_canvas_of_an_environment_draws_its_networks_and_the_rest(infra, d
     assert gone.status_code == 404
 
 
-@pytest.mark.parametrize("public,said", [
-    (True, "Anyone on the internet can reach it."),
-    (False, "Not public. Only identities under Who can act on it can reach it."),
+@pytest.mark.parametrize("provider,public,said", [
+    ("aws", True, "Anyone on the internet can reach it."),
+    ("aws", False, "Not public. Only identities under Who can act on it can reach it."),
+    ("azure", True, "OmniKrux isn't sure whether it is public."),
 ])  # fmt: skip
-async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, public, said):
+async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, provider, public, said):
     async with infra.app.state.sessionmaker() as session:
         row = await session.get(Resource, rid("/bucket/logs"))
-        row.facts = {"public": public}
+        row.facts, row.provider = {"public": public}, provider
         await session.commit()
     got = (await infra.client.get(f"/api/infra/resources/{rid('/bucket/logs')}/access")).json()
     assert got["reach"]["note"] == said and got["reach"]["lines"] == []
