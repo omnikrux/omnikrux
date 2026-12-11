@@ -80,7 +80,7 @@ class StandIn:
             files["imports.tf"] = "\n".join(imports)
         return files
 
-    def validate(self, definition: dict) -> list[dict]:
+    def validate(self, definition: dict, defs: dict | None = None) -> list[dict]:
         if definition["core"].get("size") == "huge":
             return [{"field": "core.size", "message": "No such size."}]
         return []

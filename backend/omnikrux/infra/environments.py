@@ -435,6 +435,7 @@ def problems_of(request: Request, definitions: list[dict], accounts: dict[str, s
     """Plain-word problems, each `{key, field, message}`; an empty list means a plan can run."""
     out = []
     keys = [d["key"] for d in definitions]
+    defs = {d["key"]: d for d in definitions}
     for definition in definitions:
         key = definition["key"]
         if keys.count(key) > 1:
@@ -449,7 +450,7 @@ def problems_of(request: Request, definitions: list[dict], accounts: dict[str, s
             if link["to"] not in keys:
                 message = f"It links to {link['to']}, which isn't here."
                 out.append({"key": key, "field": "links", "message": message})
-        for problem in codegen(request).validate(definition):
+        for problem in codegen(request).validate(definition, defs):
             out.append({"key": key, **problem})
     clouds = [p for p in {d["account_id"]: d["provider"] for d in definitions}.values()]
     if len(clouds) != len(set(clouds)):

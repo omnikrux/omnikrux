@@ -383,3 +383,31 @@ def test_a_problem_reads_with_the_form_labels():
     assert "# app-net: Subnet 1, Address range: " in main
     assert "core." not in main and "stop_" not in main
     assert "var.fix_the_problems_of_app_net" in main  # still no plan gets past it
+
+
+@pytest.mark.parametrize(
+    "subnets,expected", [([], ["web", "db"]), (["a"], ["db"]), (["a", "b"], [])]
+)
+def test_a_network_without_the_subnets_needed_is_a_problem(subnets, expected):
+    listed = [
+        {"name": z, "cidr": f"10.0.{i}.0/24", "zone": f"eu-west-1{z}"}
+        for i, z in enumerate(subnets)
+    ]
+    network = make("aws", "net", "network", {"cidr": "10.0.0.0/16", "subnets": listed})
+    link = [{"kind": "network", "to": "net"}]
+    web = make("aws", "web", "vm", {"size": "small", "image": "ubuntu-24.04"}, links=link)
+    db = make(
+        "aws",
+        "db",
+        "database",
+        {"engine": "postgres", "version": "16", "size": "small", "storage_gb": 20},
+        links=link,
+    )
+    defs = {d["key"]: d for d in (network, web, db)}
+    got = [
+        d["key"] for d in (web, db) if "links" in [p["field"] for p in codegen.validate(d, defs)]
+    ]
+    assert got == expected
+    if len(subnets) == 2:  # a Local Zone is a zone of its own, not another "a"
+        listed[1]["zone"] = "eu-west-1-bos-1a"
+        assert codegen.validate(db, defs) == []

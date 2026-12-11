@@ -272,3 +272,67 @@ def test_a_launch_time_is_sent_as_iso():
     launched = datetime(2026, 12, 9, 16, 45, 21, tzinfo=UTC)
     fields = dict(fields_from({"LaunchTime": launched}, [("Launched", "LaunchTime")]))
     assert fields == {"Launched": "2026-12-09T16:45:21+00:00"}
+
+
+def _bucket_reads(**over):
+    replies = {
+        ("s3", "get_bucket_versioning"): {"Status": "Enabled"},
+        ("s3", "get_bucket_encryption"): {"ServerSideEncryptionConfiguration": {"Rules": [
+            {"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms"}}]}},
+    }  # fmt: skip
+    return {**replies, **{("s3", op): reply for op, reply in over.items()}}
+
+
+async def _bucket_detail(replies):
+    stored = Stored("arn:aws:s3:::logs", "logs", "s3:bucket", "bucket", "1", None)
+    return dict((await aws.detail(make_ctx(CREDS, aws=replies), stored)).fields)
+
+
+async def test_bucket_detail_shows_versioning_and_encryption():
+    got = await _bucket_detail(_bucket_reads())
+    assert got["Versioning"] == "on" and got["Encryption"] == "aws:kms"
+    assert (await _bucket_detail(_bucket_reads(get_bucket_versioning={})))["Versioning"] == "off"
+    denied = await _bucket_detail(_bucket_reads(get_bucket_versioning=DENIED))
+    assert "Versioning" not in denied
+
+
+async def test_database_detail_has_backups_and_no_made_up_aurora_storage():
+    db = {"BackupRetentionPeriod": 7, "AllocatedStorage": 1, "Engine": "aurora-postgresql"}
+    ctx = make_ctx(CREDS, aws={("rds", "describe_db_clusters"): {"DBClusters": [db]}})
+    got = await aws.detail(ctx, Stored("arn:aws:rds:r:1:cluster:c1", "c1", "rds:cluster",
+                                       "database", "1", "eu-west-1"))  # fmt: skip
+    fields = dict(got.fields)
+    assert fields["Backup retention (days)"] == "7" and "Storage (GiB)" not in fields
+
+
+async def test_vm_detail_has_disk_sizes_and_rules():
+    instance = {"BlockDeviceMappings": [{"DeviceName": "/dev/xvda", "Ebs": {"VolumeId": "vol-1"}}],
+                "SecurityGroups": [{"GroupId": "sg-1"}]}  # fmt: skip
+    group = {"IpPermissions": [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+                                "IpRanges": [{"CidrIp": "10.0.0.0/8"}]}]}  # fmt: skip
+    replies = {
+        ("ec2", "describe_instances"): {"Reservations": [{"Instances": [instance]}]},
+        ("ec2", "describe_volumes"): {"Volumes": [{"VolumeId": "vol-1", "Size": 40}]},
+        ("ec2", "describe_security_groups"): {"SecurityGroups": [group]},
+    }
+    stored = Stored(ARN, "web", "ec2:instance", "vm", "1", "eu-west-1")
+    got = await aws.detail(make_ctx(CREDS, aws=replies), stored)
+    assert got.sections[0]["rows"] == [["/dev/xvda", "vol-1", "40"]]
+    assert got.sections[1]["rows"] == [["In", "Allow TCP 22 from 10.0.0.0/8"]]
+    replies[("ec2", "describe_volumes")] = DENIED
+    got = await aws.detail(make_ctx(CREDS, aws=replies), stored)
+    assert got.sections[0]["rows"] == [["/dev/xvda", "vol-1", ""]]
+
+
+async def test_network_detail_lists_its_peerings():
+    peering = {"VpcPeeringConnectionId": "pcx-1", "Status": {"Code": "active"},
+               "RequesterVpcInfo": {"VpcId": "vpc-2", "CidrBlock": "10.2.0.0/16"},
+               "AccepterVpcInfo": {"VpcId": "vpc-1"}}  # fmt: skip
+    other = {"RequesterVpcInfo": {"VpcId": "vpc-8"}, "AccepterVpcInfo": {"VpcId": "vpc-9"}}
+    ctx = make_ctx(CREDS, aws={
+        ("ec2", "describe_vpcs"): {"Vpcs": [{"VpcId": "vpc-1"}]},
+        ("ec2", "describe_vpc_peering_connections"): {"VpcPeeringConnections": [peering, other]},
+    })  # fmt: skip
+    got = await aws.detail(ctx, Stored("arn:aws:ec2:eu-west-1:1:vpc/vpc-1", "main", "ec2:vpc",
+                                       "network", "1", "eu-west-1"))  # fmt: skip
+    assert got.sections[0]["rows"] == [["pcx-1", "vpc-2", "10.2.0.0/16", "active"]]

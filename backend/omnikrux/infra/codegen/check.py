@@ -336,7 +336,34 @@ def field_label(path: str) -> str:
     return ", ".join(out)
 
 
-def validate(definition: dict) -> list[dict]:
+def _subnets(definition: dict, defs: dict, problems: list) -> None:
+    """What a linked network lacks. Without it the cloud picks its default network, or an
+    apply never ends."""
+    type_, provider = definition["type"], definition["provider"]
+    if type_ not in ("vm", "database") or _text((definition.get("extras") or {}).get("subnet_id")):
+        return
+    for link in definition.get("links") or []:
+        network = defs.get(link["to"]) if link["kind"] == "network" else None
+        if not isinstance(network, dict):
+            continue
+        listed = (network.get("core") or {}).get("subnets")
+        listed = [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
+        if type_ == "vm" and not listed:
+            problems.append(("links", "That network has no subnet. Add one to it first."))
+        elif type_ == "database" and provider == "aws":
+            # a subnet without a zone takes turns, as codegen/aws.py writes them
+            # the region is cut off, so "us-east-1a" and "a" match and a Local Zone keeps its name
+            zones = {
+                re.sub(r"^[a-z]+(-[a-z]+)+-\d(?=[a-z]$)", "", str(s.get("zone") or "ab"[i % 2]))
+                for i, s in enumerate(listed)
+            }
+            if len(zones) < 2:
+                said = "A database needs a network with subnets in two zones."
+                problems.append(("links", said))
+
+
+def validate(definition: dict, defs: dict | None = None) -> list[dict]:
+    """`defs` are the environment's definitions by key, for what a linked one lacks."""
     problems: list[tuple[str, str]] = []
     key, type_, provider = (definition.get(k) for k in ("key", "type", "provider"))
     if not (isinstance(key, str) and KEY.fullmatch(key)):
@@ -418,4 +445,6 @@ def validate(definition: dict) -> list[dict]:
         for name in needed:
             if not _text(extras.get(name)):
                 problems.append((f"extras.{name}", f"This cloud needs {name}."))
+        if defs and not problems:
+            _subnets(definition, defs, problems)
     return [{"field": f, "message": m} for f, m in problems]
