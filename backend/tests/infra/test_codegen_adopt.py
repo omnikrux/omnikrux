@@ -11,6 +11,7 @@ NATIVE = {
     "azure": "/subscriptions/sub-1/resourcegroups/app/providers/p/t/{id}",
     "gcp": "//compute.googleapis.com/projects/proj-1/zones/europe-west3-b/things/{id}",
     "oci": "ocid1.thing.oc1..{id}",
+    "hetzner": "things/42",
 }
 
 
@@ -22,12 +23,15 @@ def row(provider, type_, name="old-thing", **more):
         "native_id": NATIVE[provider].format(id=name),
         "name": name,
         "type": type_,
-        "scope": {"aws": "123456789012", "azure": "sub-1", "gcp": "proj-1"}.get(
+        "scope": {"aws": "123456789012", "azure": "sub-1", "gcp": "proj-1", "hetzner": "Shop"}.get(
             provider, "ocid1.compartment.oc1..aaa"
         ),
-        "region": {"aws": "eu-central-1", "azure": "westeurope", "gcp": "europe-west3-b"}.get(
-            provider, "eu-frankfurt-1"
-        ),
+        "region": {
+            "aws": "eu-central-1",
+            "azure": "westeurope",
+            "gcp": "europe-west3-b",
+            "hetzner": "fsn1",
+        }.get(provider, "eu-frankfurt-1"),
         "tags": {"owner": "ops", "aws:createdBy": "x"},
         "facts": {},
     } | more
@@ -66,6 +70,8 @@ def test_every_cloud_covers_the_ten_types():
     for provider, types in live.TYPES.items():
         # L1 lists App Service certificates, not the Key Vault ones OmniKrux creates
         missing = {"certificate"} if provider == "azure" else set()
+        if provider == "hetzner":  # it has no database, bucket, DNS or Kubernetes service
+            missing = {"database", "bucket", "dns_zone", "kubernetes"}
         assert set(types.values()) == set(codegen.check.CORE) - missing
 
 

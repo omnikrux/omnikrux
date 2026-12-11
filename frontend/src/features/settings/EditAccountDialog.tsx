@@ -6,7 +6,7 @@ import type { AccountIn, CloudAccount } from "../../api/types";
 import { editAccount, replaceKeys, setStateKey } from "../../api/useCloud";
 import { DialogShell } from "../dock/ConfirmDialog";
 import dialog from "../dock/ConfirmDialog.module.css";
-import { AccountFields, accountInput, inputProblem, KeyField, REGION, SECRET_LABEL, type LoadedKey } from "./ConnectAccountDialog";
+import { AccountFields, accountInput, inputProblem, KeyField, REGION, SECRET_LABEL, TOKEN_HINT, type LoadedKey } from "./ConnectAccountDialog";
 import { CLOUD_PROVIDERS } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
 
@@ -29,7 +29,8 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
     if (busy) return;
     const body = accountInput(provider, "entered", new FormData(event.currentTarget), secret, passphrase);
     // The regions are the account's own, edited above, not part of the keys.
-    const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions } : body) as AccountIn;
+    const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions }
+      : provider === "hetzner" ? { ...body, project: account.scope } : body) as AccountIn;
     const problem = inputProblem(keys);
     if (problem) return setError(problem);
     clear();
@@ -54,6 +55,7 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
         : <label className={s.field}>
           {SECRET_LABEL[provider]}
           <input type="password" value={secret} onChange={event => setSecret(event.currentTarget.value)} required autoComplete="off" />
+          {provider === "hetzner" && <small>{TOKEN_HINT}</small>}
         </label>}
       {provider === "oci" && <label className={s.field}>
         Passphrase (optional)

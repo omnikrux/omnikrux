@@ -1,4 +1,4 @@
-"""What the four cloud writers share: names, tags, links between definitions and the output."""
+"""What the cloud writers share: names, tags, links between definitions and the output."""
 
 import hashlib
 import re
@@ -107,6 +107,8 @@ class One:
             # an adopted resource must not lose what was not read, tags above all
             if provider in ("aws", "azurerm"):
                 keep = (*keep, "tags")
+            elif provider == "hcloud":
+                keep = (*keep, "labels")
             ignored = [*ignore, *(n for n in keep if self.adopted and data.get(n) is None)]
             if ignored:
                 data["lifecycle"] = [{"ignore_changes": Ref(f"[{', '.join(ignored)}]")}]

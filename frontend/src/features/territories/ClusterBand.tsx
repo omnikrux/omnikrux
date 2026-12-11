@@ -1,5 +1,4 @@
 import type { Cluster, ClusterState, KindInfo, NodePool } from "../../api/types";
-import { CLOUD_PROVIDERS } from "../settings/cloudProviders";
 import { clusterPoolSummary, countNoun, hasStatus, type Territory } from "./model";
 import { PROVIDER_CODE, ProviderBadge, knownProvider } from "./ProviderBadge";
 import s from "./ClusterBand.module.css";
@@ -14,11 +13,13 @@ function serverHost(server: string | null | undefined): string | null {
   }
 }
 
+// not CLOUD_PROVIDERS: that table is for the settings screens and would load at startup
+const CLOUD_NAME: Partial<Record<Cluster["provider"], string>> = { aks: "Azure", eks: "AWS", gke: "Google Cloud", oke: "Oracle Cloud" };
+
 /** The shared location on a cluster band, card or search result. */
 export function bandLocation(cluster: Cluster): string {
   if (cluster.source === "cloud") {
-    const cloud = Object.values(CLOUD_PROVIDERS).find((provider) => provider.kube === cluster.provider);
-    return [cloud?.cloud, cluster.region].filter(Boolean).join(" · ");
+    return [CLOUD_NAME[cluster.provider], cluster.region].filter(Boolean).join(" · ");
   }
   const host = serverHost(cluster.server);
   const original = cluster.original_server ? serverHost(cluster.original_server) : null;

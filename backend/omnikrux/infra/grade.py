@@ -109,6 +109,11 @@ def _all_ports(s: Seen) -> bool | None:
                 and any(str(r.get("IPProtocol")).lower() == "all"
                         or str(r.get("IPProtocol")).lower() == "tcp" and not r.get("ports")
                         for r in s.p.get("allowed") or []))  # fmt: skip
+    if s.r.provider == "hetzner":
+        return any(r.get("direction") == "in" and r.get("protocol") in ("tcp", "udp")
+                   and str(r.get("port") or "any") in ("any", "1-65535")
+                   and bool({"0.0.0.0/0", "::/0"} & set(r.get("source_ips") or []))
+                   for r in s.p.get("rules") or [])  # fmt: skip
     if s.r.provider == "oci":
         return any(r.get("source") in ("0.0.0.0/0", "::/0")
                    and (str(r.get("protocol")) == "all"
@@ -178,7 +183,7 @@ OLD_RUNTIMES = {
 
 
 def _idle_ip(s: Seen) -> bool | None:
-    if s.r.provider == "aws":
+    if s.r.provider in ("aws", "hetzner"):
         return None if s.r.state is None else s.r.state == "unattached"
     if not s.read:
         return None
@@ -270,9 +275,10 @@ STORAGE = "microsoft.storage/storageaccounts"
 FLEX = ("microsoft.dbforpostgresql/flexibleservers", "microsoft.dbformysql/flexibleservers")
 BOTH = ("aws", "azure")
 ALL = ("aws", "azure", "gcp", "oci")
+EVERY = (*ALL, "hetzner")  # rules Hetzner has a resource for
 G = gcp.C
 GBUCKET = "storage.googleapis.com/Bucket"
-NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate"}  # Google takes none
+NO_LABELS = {gcp.FIREWALL, gcp.NETWORK, gcp.SUBNET, G + "SslCertificate", "hcloud:subnet"}
 
 
 def _tidy(s: Seen) -> bool:
@@ -281,13 +287,13 @@ def _tidy(s: Seen) -> bool:
 
 RULES: dict[str, Rule] = {r.id: r for r in (
     # Read by the overview's needs-a-look too (rules.looks): one rule, two places.
-    Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", ALL,
-         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList"), "ec2",
+    Rule("open-admin-ports", "Admin ports open to the internet", "security", "high", EVERY,
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall"), "ec2",
          "SSH, RDP or a database port answers anyone on the internet; scanners try these ports all day.",
          "Allow these ports only from your own addresses or a VPN, or reach the machines through a bastion.",
          lambda s: s.look("open_admin_ports") if "open_ports" in s.r.facts else None),
-    Rule("all-ports-open", "Every port open to the internet", "security", "high", ALL,
-         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList"), "ec2",
+    Rule("all-ports-open", "Every port open to the internet", "security", "high", EVERY,
+         ("ec2:security-group", NSG, gcp.FIREWALL, "SecurityList", "hcloud:firewall"), "ec2",
          "Inbound traffic on every port is allowed from anywhere, so any service listening is exposed.",
          "Replace the allow-all rule with rules for the ports the service really needs.",
          _all_ports),
@@ -298,8 +304,8 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "prevention on Google Cloud, No public access on OCI), then share through signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
          unread="Bucket access is read when its detail is opened in the Inspector."),
-    Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", ALL,
-         ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume"), "ec2",
+    Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", EVERY,
+         ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume", "hcloud:volume"), "ec2",
          "A disk nobody uses still costs its full size every month.",
          "Snapshot it if the data matters, then delete the disk.",
          lambda s: None if s.r.state is None else s.look("unattached_disks")),
@@ -309,8 +315,8 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Delete the VM and its disks if it is no longer needed, or keep a snapshot instead.",
          lambda s: None if s.r.state is None else s.look("stopped_vms")),
     Rule("cert-expiring", "Certificate expires within 30 days", "reliability", "high",
-         ("aws", "azure", "gcp"),
-         ("acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
+         ("aws", "azure", "gcp", "hetzner"),
+         ("hcloud:certificate", "hcloud:uploaded_certificate", "acm:certificate", "microsoft.web/certificates", "microsoft.keyvault/vaults/certificates",
           "certificatemanager.googleapis.com/Certificate", G + "SslCertificate"),
          "acm",
          "When it expires, browsers and clients refuse the connection.",
@@ -322,26 +328,27 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "The cluster's control plane answers anyone; a leaked token or a flaw is one step from your workloads.",
          "Limit the API to your own address ranges, or make the endpoint private.",
          _api_open),
-    Rule("no-owner-tag", "No owner tag", "tidiness", "low", ALL, (), "",
+    Rule("no-owner-tag", "No owner tag", "tidiness", "low", EVERY, (), "",
          "Nobody can tell who to ask before changing or deleting it.",
          "Add an owner (or team) tag.",
          lambda s: s.look("no_owner"), _tidy),
-    Rule("no-service-tag", "No service tag", "tidiness", "low", ALL, (), "",
+    Rule("no-service-tag", "No service tag", "tidiness", "low", EVERY, (), "",
          "It can't be grouped with the service it belongs to, so it is hard to keep as code.",
          "Add a service (or app) tag.",
          lambda s: s.r.service is None, _tidy),
-    Rule("no-env-tag", "No environment tag", "tidiness", "low", ALL, (), "",
+    Rule("no-env-tag", "No environment tag", "tidiness", "low", EVERY, (), "",
          "Nobody can tell whether it is production, so it is easy to change the wrong thing.",
          "Add an env tag such as dev, staging or prod.",
          lambda s: s.r.environment is None, _tidy),
-    Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", ALL,
+    Rule("old-snapshot", "Snapshot older than 90 days", "cost", "low", EVERY,
          ("ec2:snapshot", "microsoft.compute/snapshots", G + "Snapshot", "VolumeBackup",
-          "BootVolumeBackup"), "ec2",
+          "BootVolumeBackup", "hcloud:image"), "ec2",
          "Old snapshots are rarely restored but are billed every month.",
          "Delete it, or keep old copies with a backup plan that expires them.",
          lambda s: s.older(OLD_DAYS), unread="The snapshot's creation time was not in the scan."),
-    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", ("aws", "azure", "gcp"),
-         ("ec2:elastic-ip", "microsoft.network/publicipaddresses", G + "Address"), "ec2",
+    Rule("idle-ip", "Public IP address attached to nothing", "cost", "low", ("aws", "azure", "gcp", "hetzner"),
+         ("ec2:elastic-ip", "microsoft.network/publicipaddresses", G + "Address",
+          "hcloud:floating_ip", "hcloud:primary_ip"), "ec2",
          "A reserved public address that is not in use is billed by the hour.",
          "Release the address if nothing needs it.",
          _idle_ip),
@@ -737,15 +744,17 @@ def _set(**values) -> Callable:
 
 
 def _tag(name: str, column: str) -> Callable:
-    """The state's service or environment name added to the block's `tags` (Google: `labels`,
+    """The state's service or environment name added to the block's `tags` (Google, Hetzner: `labels`,
     OCI: `freeform_tags`), when it holds them as a literal map."""
 
     def fix(code, address, state):
         value = getattr(state, column)
         if not value:
             raise ValueError("no value to tag with")
-        field = {"google": "labels", "oci": "freeform_tags"}.get(address.split("_")[0], "tags")
-        if field == "labels" and not re.fullmatch(r"[a-z0-9_-]{1,63}", value):
+        field = {"google": "labels", "hcloud": "labels", "oci": "freeform_tags"}.get(
+            address.split("_")[0], "tags"
+        )
+        if address.startswith("google_") and not re.fullmatch(r"[a-z0-9_-]{1,63}", value):
             raise ValueError("Google labels take lower-case letters, digits, _ and - only")
         return code_edit.with_fields(code, address, {field: {name: value}}, merge=True)
 
