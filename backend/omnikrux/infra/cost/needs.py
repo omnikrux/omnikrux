@@ -25,6 +25,8 @@ class NoPrice(Exception):
 
 
 def needs(d: dict) -> Needs:
+    if d.get("provider") == "hetzner":  # no reader yet, so not even its free types read $0
+        return Needs(reason="Hetzner prices are not read yet")
     out = Needs()
     try:
         _FOR[d["type"]](d, d.get("core") or {}, out)

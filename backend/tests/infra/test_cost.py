@@ -229,3 +229,9 @@ def test_kubernetes_counts_the_control_plane_and_the_fewest_nodes():
 
 def accounts() -> dict:
     return {a: {"id": a, "provider": p} for a, p in ACCOUNTS}
+
+
+@pytest.mark.parametrize("kind", ["vm", "disk", "load_balancer", "network"])
+def test_hetzner_says_it_has_no_price_yet(kind):
+    wanted = needs({"provider": "hetzner", "type": kind, "core": {}})
+    assert (wanted.items, wanted.reason) == ([], "Hetzner prices are not read yet")
