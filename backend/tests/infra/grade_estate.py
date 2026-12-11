@@ -54,7 +54,15 @@ def do(name, type_, props=None, *, state=None, tags=TAGGED, facts=None, created=
                  created, [], dict(facts or {}), dict(props or {"name": name}))  # fmt: skip
 
 
+def cf(name, type_, props=None, *, facts=None) -> Found:
+    kind = {"cf:certificate": "certificate", "cf:zone": "dns", "r2:bucket": "bucket"}.get(type_)
+    return Found(f"cf-{type_}/{name}", name, type_, kind, "Shop", "global", None, {}, None, [],
+                 dict(facts or {}), dict(props or {"name": name}))  # fmt: skip
+
+
 def provider_of(native_id: str) -> str:
+    if native_id.startswith("cf-"):
+        return "cloudflare"
     if native_id.startswith("do-"):
         return "digitalocean"
     if not native_id.startswith(("arn:", "/", "ocid1.")):
@@ -693,6 +701,18 @@ for _rule, _pair in {
                 do("used", "do:reserved_ip", state="assigned")),
 }.items():  # fmt: skip
     CASES[_rule].append(_pair)
+
+
+# Cloudflare's pairs of the rules it shares, and its own
+for _rule, _pair in {
+    "public-storage": (cf("open", "r2:bucket", facts={"public": True}),
+                       cf("closed", "r2:bucket", facts={"public": False})),
+    "cert-expiring": (cf("soon", "cf:certificate", facts={"expires": (NOW + timedelta(days=3)).isoformat()}),
+                      cf("later", "cf:certificate", facts={"expires": (NOW + timedelta(days=90)).isoformat()})),
+    "dnssec-off": (cf("plain.test", "cf:zone", facts={"dnssec": "disabled"}),
+                   cf("signed.test", "cf:zone", facts={"dnssec": "active"})),
+}.items():  # fmt: skip
+    CASES.setdefault(_rule, []).append(_pair)
 
 
 def estate(provider: str) -> list[Found]:

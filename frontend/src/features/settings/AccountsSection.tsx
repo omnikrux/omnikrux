@@ -4,7 +4,7 @@ import { failure } from "../../api/http";
 import type { CloudAccount } from "../../api/types";
 import { checkAccount, removeAccount, useCliLogins, useCloudAccounts } from "../../api/useCloud";
 import { useNow } from "../../hooks/useNow";
-import { ProviderBadge } from "../territories/ProviderBadge";
+import { CLOUD_NAME, ProviderBadge } from "../territories/ProviderBadge";
 import { formatAgo } from "../territories/model";
 import { ConnectAccountDialog } from "./ConnectAccountDialog";
 import { EditAccountDialog } from "./EditAccountDialog";
@@ -41,7 +41,7 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
       <p>{source}</p>
       {account.regions?.length ? <p className={s.muted}>Regions: {account.regions.join(", ")}</p> : null}
       <p>{check.checked_at ? <time dateTime={check.checked_at} title={new Date(check.checked_at).toLocaleString()}>Checked {formatAgo(check.checked_at, now)}</time> : "Never checked"}</p>
-      {account.provider !== "hetzner" && account.provider !== "digitalocean" && <p>{counts.found} clusters{check.state === "error" && counts.found > 0 && " at the last check that worked"} · {counts.added} in OmniKrux</p>}
+      {!(account.provider in CLOUD_NAME) && <p>{counts.found} clusters{check.state === "error" && counts.found > 0 && " at the last check that worked"} · {counts.added} in OmniKrux</p>}
       {error && <p className={s.warning} role="alert">{error}</p>}
       {check.message && <p className={s.warning}>{check.message}</p>}
       {check.problems.map((problem, index) => <p className={s.warning} key={`${index}:${problem}`}>{problem}</p>)}

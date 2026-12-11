@@ -6,7 +6,7 @@
   height: 20px;
   padding: 0 7px;
   border-radius: 5px;
-  background: var(--c);
+  background: var(--c, var(--onprem));
   /* Dark text on every provider colour (AKS ~5.5:1, OKE ~4.9:1, the rest higher). */
   color: #0b0e17;
   font-size: 11px;

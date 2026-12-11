@@ -88,12 +88,12 @@ class Watcher:
             places: dict[str, set] = {}  # GCP projects, OCI (region, compartment) the scan found
             for account_id, provider, scope, region in await session.execute(
                 select(Resource.account_id, Resource.provider, Resource.scope, Resource.region)
-                .where(Resource.provider.in_(("gcp", "oci")))
+                .where(Resource.provider.in_(("gcp", "oci", "cloudflare")))
                 .distinct()
             ):
                 if not scope or (provider == "oci" and not region):
                     continue  # OCI identity resources (compartments, users) have no region
-                place = scope if provider == "gcp" else (region, scope)
+                place = (region, scope) if provider == "oci" else scope
                 places.setdefault(account_id, set()).add(place)
             await session.commit()
         listed = await state.hub_cloud.accounts()
@@ -105,7 +105,7 @@ class Watcher:
                 continue
             if account["provider"] == "azure":
                 scopes = sorted({n.split("/")[2] for n in held if n.startswith("/subscriptions/")})
-            elif account["provider"] in ("gcp", "oci"):
+            elif account["provider"] in ("gcp", "oci", "cloudflare"):
                 scopes = sorted(places.get(account["id"], ()))
                 if not scopes:  # a missing read is never "no drift"
                     problems[account["id"]] = NO_PLACE
@@ -170,6 +170,7 @@ class Watcher:
             names |= {n.split("/", 3)[3] for n in names if n.startswith("//") and n.count("/") > 2}  # fmt: skip
             # an OCI bucket is held as n/<namespace>/b/<name>; its Audit events name it
             names |= {n.rsplit("/", 1)[1] for n in names if n.startswith("n/") and "/b/" in n}
+            names |= {n.split("/")[2] for n in names if n.startswith("buckets/") and n.count("/") > 2}  # fmt: skip
             for account_id in accounts:
                 for name in names:
                     index.setdefault(account_id, {}).setdefault(name, set()).add(environment_id)

@@ -473,3 +473,34 @@ def test_digitalocean_types():
     assert "tags" not in wall and "digitalocean_database_firewall" in files["main.tf"]
     alone = next(d for d in environment["definitions"] if d["key"] == "db") | {"links": []}
     assert [p["field"] for p in codegen.validate(alone)] == ["links"]
+
+
+def cloudflare_environment():
+    def one(key, type_, core):
+        return make("oci", key, type_, core) | {
+            "provider": "cloudflare",
+            "region": "global",
+            "extras": {},
+        }
+
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("zone", "dns_zone",
+                {"domain": "shop.example.com",
+                 "records": [{"name": "www", "type": "A", "values": ["203.0.113.7"], "ttl": 3600},
+                             {"name": "@", "type": "MX", "values": ["10 mail.example.com."],
+                              "ttl": 3600}]}),
+            one("cert", "certificate", {"domains": ["shop.example.com"]}),
+        ],
+    }  # fmt: skip
+
+
+def test_cloudflare_types():
+    environment = cloudflare_environment()
+    for d in environment["definitions"]:
+        assert codegen.validate(d) == [], d["key"]
+    files = codegen.render(environment)
+    check_golden("cloudflare", files)
+    assert "cloudflare_dns_record" in files["main.tf"] and "api_token" not in files["main.tf"]

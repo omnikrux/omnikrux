@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws, azure, digitalocean, gcp, hetzner, oci
+from omnikrux.infra.codegen import aws, azure, cloudflare, digitalocean, gcp, hetzner, oci
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -39,6 +39,10 @@ def _hid(native: str) -> str:
 
 def _did(native: str) -> str:
     return digitalocean.import_id("", native)
+
+
+def _cfid(native: str) -> str:
+    return cloudflare.import_id("", native)
 
 
 def _ocid(native: str) -> str:
@@ -141,6 +145,12 @@ TYPES = {
         ("reserved_ip", "reserved_ip"),
     )},
     "spaces:bucket": ("digitalocean_spaces_bucket", _did),
+    # Cloudflare: see cloudflare.import_id. The free universal certificate is Cloudflare's own and
+    # is not here.
+    "cf:zone": ("cloudflare_zone", _cfid),
+    "cf:record": ("cloudflare_dns_record", _cfid),
+    "cf:certificate": ("cloudflare_certificate_pack", _cfid),
+    "r2:bucket": ("cloudflare_r2_bucket", _cfid),
 }  # fmt: skip
 
 # Arguments a reader wants to see even where the provider would fill them in by itself.
@@ -185,6 +195,12 @@ DO_KEEP = {
     "engine", "version", "node_count", "storage_size_mib", "droplet_ids", "droplet_id",
     "type", "value", "domain", "ttl", "priority", "domains", "public_key", "acl",
     "initial_filesystem_type", "size_unit", "ip_address",
+}  # fmt: skip
+# Cloudflare: what each resource is and where it lives.
+CF_KEEP = {
+    "name", "account", "account_id", "zone_id", "type", "content", "ttl", "proxied", "priority",
+    "hosts", "certificate_authority", "validation_method", "validity_days", "location",
+    "jurisdiction", "storage_class",
 }  # fmt: skip
 # Never written, also when a plan differs on them: OpenTofu writes both sides of a pair that
 # conflict, or a value the provider then refuses (recorded with hashicorp/aws 6.73.0).
@@ -390,6 +406,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
     keep = keep | OCI_KEEP if type_.startswith("oci_") else keep
     keep = keep | HCLOUD_KEEP if type_.startswith("hcloud_") else keep
     keep = keep | DO_KEEP if type_.startswith("digitalocean_") else keep
+    keep = keep | CF_KEEP if type_.startswith("cloudflare_") else keep
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -437,7 +454,11 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
     """Values named like a secret, and every other line that holds one of their values. `tf`
     is the resource type, for the names one provider adds."""
     # `user_data` is cloud-init, which can hold anything
-    named = OCI_SECRET_NAME if tf.startswith(("oci_", "hcloud_", "digitalocean_")) else SECRET_NAME
+    named = (
+        OCI_SECRET_NAME
+        if tf.startswith(("oci_", "hcloud_", "digitalocean_", "cloudflare_"))
+        else SECRET_NAME
+    )
     oracle = tf.startswith("oci_")
 
     def secret(top: str, key: str) -> bool:
@@ -686,6 +707,10 @@ def providers(provider: str, region: str, endpoints) -> str:
             {"digitalocean": {"source": digitalocean.SOURCE,
                               "version": digitalocean.VERSION}}]}  # fmt: skip
         return block("terraform", required) + "\n" + block('provider "digitalocean"', {})
+    if provider == "cloudflare":
+        required = {"required_providers": [
+            {"cloudflare": {"source": cloudflare.SOURCE, "version": cloudflare.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "cloudflare"', {})
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -699,7 +724,7 @@ def import_block(piece: Piece, region: str) -> str:
     OCID (or a bucket's path), which already name the place, so no suffix."""
     wanted = piece.import_id
     named = wanted.startswith("/") or piece.tf.startswith(
-        ("google_", "oci_", "hcloud_", "digitalocean_")
+        ("google_", "oci_", "hcloud_", "digitalocean_", "cloudflare_")
     )
     if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"

@@ -57,6 +57,7 @@ PREFIXES = {
     "google_": "gcp",
     "hcloud_": "hetzner",
     "digitalocean_": "digitalocean",
+    "cloudflare_": "cloudflare",
     "oci_": "oci",
 }
 PAGES = 5  # activity-log pages read to reach back to the change

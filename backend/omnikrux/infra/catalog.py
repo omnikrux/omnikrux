@@ -260,6 +260,11 @@ TYPES |= {
     "do:record": ("DNS records", "Networking"),
     "do:certificate": ("Certificates", "Security and identity"),
     "do:uploaded_certificate": ("Uploaded certificates", "Security and identity"),
+    "cf:zone": ("DNS zones", "Networking"),
+    "cf:record": ("DNS records", "Networking"),
+    "cf:certificate": ("Certificates", "Security and identity"),
+    "cf:universal_certificate": ("Universal certificates", "Security and identity"),
+    "r2:bucket": ("R2 buckets", "Storage"),
 }
 
 GENERIC = [("name", "Name"), ("native_id", "Id or ARN"), ("region", "Region"),
@@ -426,6 +431,22 @@ COLUMNS |= {
         ("storage", "Storage (GiB)"),
     ],
     "spaces:bucket": COLUMNS["s3:bucket"],
+}
+
+
+# Cloudflare: one account per login, so no column says which
+COLUMNS |= {
+    "cf:zone": [
+        ("name", "Name"),
+        ("state", "Status"),
+        ("plan", "Plan"),
+        ("dnssec", "DNSSEC"),
+        ("name_servers", "Name servers"),
+    ],
+    "cf:record": [("name", "Name"), ("value", "Value"), ("proxied", "Proxied")],
+    "cf:certificate": _CERTIFICATE,
+    "cf:universal_certificate": _CERTIFICATE,
+    "r2:bucket": [("name", "Name"), ("region", "Location"), ("public", "Public")],
 }
 
 

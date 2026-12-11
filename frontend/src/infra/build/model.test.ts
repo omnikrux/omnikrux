@@ -15,3 +15,9 @@ it("offers DigitalOcean all ten types, with no system disk on a droplet", () => 
   expect(typesFor("hetzner").find(t => t.id === "vm")!.fields.map(f => f.name)).toContain("public_ip");
   expect(typesFor("digitalocean").find(t => t.id === "vm")!.fields.map(f => f.name)).not.toContain("disk_gb");
 });
+
+it("offers Cloudflare only its DNS zone and certificate, and names their code types", () => {
+  expect(typesFor("cloudflare").map(t => t.id).sort()).toEqual(["certificate", "dns_zone"]);
+  expect(typeLabel("cloudflare_dns_record")).toBe(typeLabel("aws_route53_zone"));
+  expect(typeLabel("cloudflare_certificate_pack")).toBe(typeLabel("aws_acm_certificate"));
+});

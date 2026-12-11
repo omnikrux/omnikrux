@@ -19,6 +19,7 @@ CAP = 300  # a state above this is offered a split by type
 SPLITTABLE = {
     "aws",
     "azure",
+    "cloudflare",
     "digitalocean",
     "gcp",
     "hetzner",
@@ -94,6 +95,8 @@ _DO_SHARED = {
     "do:domain": "dns",
     "do:record": "dns",
 }
+# Cloudflare: a zone, its records and its certificates stay together
+_CF_SHARED = {"cf:zone": "dns", "cf:record": "dns", "cf:certificate": "dns", "r2:bucket": "storage"}
 _GCP_REGION = re.compile(r"[a-z]+-[a-z]+\d+")  # us-central1; not global, us, eu or nam4
 _CLOUD_ID = re.compile(r"[a-z]+(?:-[a-z]+)?-[0-9a-f]{8,17}")  # vpc-0ab..., tgw-attach-0ab...
 
@@ -140,6 +143,7 @@ def family(type_: str) -> str | None:
         or _OCI_SHARED.get(type_)
         or _HCLOUD_SHARED.get(type_)
         or _DO_SHARED.get(type_)
+        or _CF_SHARED.get(type_)
     )
 
 
