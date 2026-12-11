@@ -1130,3 +1130,26 @@ it("asks for a region before sending a blank list, and keeps the key pair togeth
   expect(await form.findByText("Add at least one region, e.g. us-east-1.")).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
 });
+
+it("connects a Hetzner project with an API token, no CLI choice and no regions", async () => {
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ detail: "Credentials refused." }, 422));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "Hetzner project" }));
+  expect(form.queryByRole("radio")).toBeNull();
+  expect(form.getByText(/A Read token is enough to scan/)).toBeTruthy();
+  fireEvent.change(form.getByLabelText("Project name", { exact: false }), { target: { value: "shop" } });
+  const token = form.getByLabelText<HTMLInputElement>("API token", { exact: false });
+  expect(token.type).toBe("password");
+  fireEvent.change(token, { target: { value: "short" } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(form.getByText(/not a whole API token/)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.change(token, { target: { value: "t".repeat(64) } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Credentials refused.")).toBeTruthy();
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "hetzner", source: "entered", project: "shop", token: "t".repeat(64) });
+  expect(token.value).toBe("");
+});

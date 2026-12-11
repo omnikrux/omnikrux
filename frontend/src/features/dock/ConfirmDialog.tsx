@@ -1,7 +1,7 @@
 import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { pressed } from "../chrome/shortcuts";
-import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
+import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import pc from "../territories/provider.module.css";
 import type { Ask } from "./useDock";
 import s from "./ConfirmDialog.module.css";
@@ -101,7 +101,7 @@ export function DialogShell({
     all[next].focus();
   };
 
-  const p = knownProvider(provider);
+  const p = badgeProvider(provider);
   return (
     <div className={s.backdrop} onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
       <div
