@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 import uuid
+from collections import deque
 
 from sqlalchemy import delete, select
 
@@ -34,6 +35,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.split_routes import gone_by_environment
 
 LIMIT = 2  # states written at once; each runs its own OpenTofu and provider
+SAID = 8  # lines of OpenTofu output kept for a failure that gives no reason
 PLANS = 6  # plans per state: one to read, three to put back, one without what failed, spare
 ENDED = ("done", "needs_you", "failed", "cancelled")
 STOPPED = "Writing the code was cancelled. What was done is kept."
@@ -235,6 +237,7 @@ class Codify:
         # shortcut: the queue is in memory, a restart drops it and Write the code does it again
         self.again: set[str] = set()  # states to write again before the run ends
         self.hidden: dict[str, set[str]] = {}  # state id to the secrets its run has seen
+        self.said: dict[str, deque[str]] = {}  # state id to the last lines OpenTofu printed
 
     @property
     def runs(self):
@@ -407,7 +410,10 @@ class Codify:
             await self._step(run_id, state_id, step="cancelled", message=message)
         except TofuFailed as exc:
             step = "needs_you" if REFUSED.search(exc.message) else "failed"
-            message = redact(exc.message, self.hidden.get(state_id, set()))
+            message = exc.message
+            if "The output says why." in message and (said := self.said.get(state_id)):
+                message = "\n".join([message.replace("The output says why.", "It said:"), *said])
+            message = redact(message, self.hidden.get(state_id, set()))
             await self._step(run_id, state_id, step=step, message=message)
         except asyncio.CancelledError:
             raise  # OmniKrux is stopping: the state stays unfinished and starts again
@@ -417,6 +423,7 @@ class Codify:
             await self._step(run_id, state_id, step="failed", message=message)
         finally:
             self.hidden.pop(state_id, None)
+            self.said.pop(state_id, None)
             self.runs.release(environment_id)
 
     async def _schema(self, run: Run) -> dict:
@@ -499,12 +506,15 @@ class Codify:
                              changes_left=None, message=message)  # fmt: skip
             return
 
+        self.hidden[state_id] = set(own.values()) | set(secret_values.values())
+        said = self.said[state_id] = deque(maxlen=SAID)
         with self.make_run(
             tofu=self.runs.tofu,
             cache=self.runs.cache,
             files={"main.tf": m.providers(provider, region, self.state.endpoints)},
             state=self.state.box.decrypt(environment.state) if environment.state else None,
             lock_file=environment.lock_file,
+            on_line=said.append,
         ) as run:
             await self._env(run, state.account_id, provider)
             run.env |= {f"TF_VAR_{name}": value for name, value in own.items()}

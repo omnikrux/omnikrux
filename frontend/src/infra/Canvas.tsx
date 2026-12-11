@@ -75,7 +75,8 @@ export function pathOnCanvas(path: PathOut | null, blocks: Block[]) {
   for (const h of path.hops) push(byNative(h.native_id) ?? byRes(h.resource_id), h.verdict === "deny") ;
   push(byRes(path.b.id), false);
   if (path.verdict !== "blocked") nodes.forEach(n => { n.bad = false; n.redIn = false; });
-  return { nodes, tone: path.verdict === "reachable" ? "ok" : path.verdict === "blocked" ? "bad" : "warn" };
+  const why = path.hops.find(h => h.verdict === "deny")?.text;
+  return { nodes, why, tone: path.verdict === "reachable" ? "ok" : path.verdict === "blocked" ? "bad" : "warn" };
 }
 
 const link = (a: Box, b: Box) => {
@@ -220,6 +221,13 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 return a && b ? <path key={i} d={curve(a, b).d} className={styles.pth} data-tone={n.redIn ? "bad" : drawn.tone === "bad" ? "ok" : drawn.tone} /> : null;
               })}
               {lay.leaves.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container={false} state={st(b)} onKey={blockKey(b)} onClick={click(b)} />)}
+              {(() => { // on top of the blocks: the rule that stops it, on the first red segment
+                const i = drawn?.nodes.findIndex((n, at) => at > 0 && n.redIn) ?? -1;
+                const a = i > 0 && lay.boxes.get(drawn!.nodes[i - 1].id), b = i > 0 && lay.boxes.get(drawn!.nodes[i].id);
+                if (!a || !b || !drawn?.why) return null;
+                const { mx, my } = curve(a, b), said = clip(drawn.why, 60);
+                return <g className={styles.pl}><title>{drawn.why}</title><rect x={mx - said.length * 3.4 - 8} y={my - 9} width={said.length * 6.8 + 16} height={18} rx={9} /><text x={mx} y={my + 4} textAnchor="middle">{said}</text></g>;
+              })()}
             </g>
           </svg>
         </div>

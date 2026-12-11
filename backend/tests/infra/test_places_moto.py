@@ -143,6 +143,10 @@ async def test_a_push_waits_as_a_plan_and_the_state_moves_to_a_bucket_and_back(t
         async with state.sessionmaker() as session:
             environment = await session.get(Environment, env_id)
             assert environment.place is None and "again" in held(state, environment)
+        for _ in range(100):  # the move says done once the state is back; the removal follows
+            if aws(cloud, "s3", "list_objects_v2", Bucket="states").get("KeyCount", 0) == 0:
+                break
+            await asyncio.sleep(0.1)
         listed = aws(cloud, "s3", "list_objects_v2", Bucket="states")
         assert listed.get("KeyCount", 0) == 0
         await settled(cloud.app)

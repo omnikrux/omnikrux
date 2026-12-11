@@ -449,7 +449,8 @@ def problems_of(request: Request, definitions: list[dict], accounts: dict[str, s
             if link["to"] not in keys:
                 message = f"It links to {link['to']}, which isn't here."
                 out.append({"key": key, "field": "links", "message": message})
-        for problem in codegen(request).validate(definition):
+        defs = {d["key"]: d for d in definitions}
+        for problem in codegen(request).validate(definition, defs):
             out.append({"key": key, **problem})
     clouds = [p for p in {d["account_id"]: d["provider"] for d in definitions}.values()]
     if len(clouds) != len(set(clouds)):

@@ -109,3 +109,16 @@ async def test_an_off_origin_next_link_is_never_followed():
     http = FakeHttp(access("s1") | {SUBS: page, GRAPH: {"data": []}})
     await azure.collect(make_ctx(CREDS, http))
     assert not [c for c in http.calls if "evil" in c[1]]
+
+
+async def test_storage_account_detail_shows_blob_versioning():
+    sid = "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st"
+    stored = Stored(sid, "st", "Microsoft.Storage/storageAccounts", "bucket", "s1", "x")
+    base = {f"{ARM}{sid}?api-version=2023-01-01": {"properties": {}}}
+    blob = f"{ARM}{sid}/blobServices/default?api-version=2023-01-01"
+    http = FakeHttp(base | {blob: {"properties": {"isVersioningEnabled": True}}})
+    got = await azure.detail(make_ctx(CREDS, http), stored)
+    assert ("Versioning", "on") in got.fields
+    http = FakeHttp(base | {blob: CloudError("denied", status=403)})
+    got = await azure.detail(make_ctx(CREDS, http), stored)
+    assert "Versioning" not in dict(got.fields)

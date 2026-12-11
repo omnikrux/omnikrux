@@ -59,7 +59,7 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
               <tr key={s.state_id} data-tone={s.gone || s.step === "needs_you" ? "warn" : s.step === "failed" ? "bad" : undefined}>
                 <th scope="row">{s.environment_id ? <a href={`#/infra/build/${encodeURIComponent(s.environment_id)}`}>{s.name}</a> : s.name}</th>
                 <td><Track step={s.step} changes={s.changes_left} /></td>
-                <td className={shared.missing}>
+                <td className={shared.missing} style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
                   {/* The stored "N resources need you." is as old as the run; the count under it is now. */}
                   {s.gone ? `Out of date: ${goneText(s.gone)}.` : s.needs_you !== undefined && /^\d+ resources? needs? you\.$/.test(s.message ?? "") ? "" : s.message ?? (s.step === "done" ? "The plan shows 0 changes, apart from listed exceptions." : "")}
                   {!!(s.in_code || s.exceptions || s.needs_you) && (

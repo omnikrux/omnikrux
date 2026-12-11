@@ -9,6 +9,7 @@ import pytest
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import net, rules
 from omnikrux.infra.debug import MAX_BLOCKS
+from omnikrux.infra.models import Resource
 from omnikrux.infra.providers.base import (
     Access,
     Block,
@@ -217,9 +218,8 @@ async def test_access_reach_and_act(infra, debug):
     assert act["total"] == 1 and act["grants"][0]["unsure"] == "aws:SourceIp"
     assert act["grants"][0]["resource_id"] == rid("/sg/web") and act["notes"]
     bucket = (await infra.client.get(f"/api/infra/resources/{rid('/bucket/logs')}/access")).json()
-    assert (
-        bucket["reach"]["note"] == "A bucket has no network path." and bucket["act"]["total"] == 1
-    )
+    assert bucket["reach"]["note"] == "OmniKrux isn't sure whether it is public."
+    assert bucket["reach"]["fetched_at"] == NOW.isoformat() and bucket["act"]["total"] == 1
 
 
 async def test_canvas_of_a_network_groups_above_the_limit(infra, debug):
@@ -261,3 +261,16 @@ async def test_canvas_of_an_environment_draws_its_networks_and_the_rest(infra, d
     assert {b["name"]: b["kind"] for b in body["blocks"]}["logs"] == "bucket"
     gone = await infra.client.get("/api/infra/canvas", params={"service": "nope", "env": "prod"})
     assert gone.status_code == 404
+
+
+@pytest.mark.parametrize("public,said", [
+    (True, "Anyone on the internet can reach it."),
+    (False, "Not public. Only identities under Who can act on it can reach it."),
+])  # fmt: skip
+async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, public, said):
+    async with infra.app.state.sessionmaker() as session:
+        row = await session.get(Resource, rid("/bucket/logs"))
+        row.facts = {"public": public}
+        await session.commit()
+    got = (await infra.client.get(f"/api/infra/resources/{rid('/bucket/logs')}/access")).json()
+    assert got["reach"]["note"] == said and got["reach"]["lines"] == []

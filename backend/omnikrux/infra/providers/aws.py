@@ -983,9 +983,11 @@ _FIELDS = {
     "rds:db": [("Status", "DBInstanceStatus"), ("Engine", "Engine"), ("Version", "EngineVersion"),
                ("Class", "DBInstanceClass"), ("Storage (GiB)", "AllocatedStorage"),
                ("Endpoint", "Endpoint.Address"), ("Multi-AZ", "MultiAZ"),
-               ("Public", "PubliclyAccessible")],
+               ("Public", "PubliclyAccessible"), ("Backup retention (days)", "BackupRetentionPeriod")],
     "rds:cluster": [("Status", "Status"), ("Engine", "Engine"), ("Version", "EngineVersion"),
-                    ("Endpoint", "Endpoint"), ("Multi-AZ", "MultiAZ")],
+                    ("Class", "DBClusterInstanceClass"), ("Storage (GiB)", "AllocatedStorage"),
+                    ("Endpoint", "Endpoint"), ("Multi-AZ", "MultiAZ"),
+                    ("Backup retention (days)", "BackupRetentionPeriod")],
     "elasticloadbalancing:loadbalancer": [("State", "State.Code"), ("Type", "Type"),
                                           ("Scheme", "Scheme"), ("DNS name", "DNSName"),
                                           ("VPC", "VpcId")],
@@ -1026,6 +1028,17 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         reply = await _call(ctx, keys, service, op, region, f"read {found.name}", **kw)
         return reply[key][0] if key else reply
 
+    async def extra(op, key, **kw):
+        """A second read that only adds to the detail: when refused, its part is left out."""
+        try:
+            return (await _call(ctx, keys, "ec2", op, region, f"read {found.name}", **kw))[key]
+        except KeyError:
+            return []
+        except CloudError as exc:
+            if exc.status in _DENIED:
+                return []
+            raise
+
     sections, facts = [], {}
     if t == "ec2:instance":
         raw = (await one("ec2", "describe_instances", "Reservations", InstanceIds=[rid]))[
@@ -1034,14 +1047,33 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         maps = raw.get("BlockDeviceMappings") or []
         facts["disks"] = len(maps)
         if maps:
-            rows = [[m.get("DeviceName", ""), pick(m, "Ebs.VolumeId") or ""] for m in maps]
-            sections.append(
-                {"title": "Attached disks", "columns": ["Device", "Volume"], "rows": rows}
-            )
+            ids = [i for m in maps if (i := pick(m, "Ebs.VolumeId"))]
+            volumes = await extra("describe_volumes", "Volumes", VolumeIds=ids) if ids else []
+            sizes = {v["VolumeId"]: str(v.get("Size") or "") for v in volumes}
+            rows = [
+                [m.get("DeviceName", ""), vid, sizes.get(vid, "")]
+                for m in maps
+                for vid in [pick(m, "Ebs.VolumeId") or ""]
+            ]
+            columns = ["Device", "Volume", "Size (GiB)"]
+            sections.append({"title": "Attached disks", "columns": columns, "rows": rows})
+        if gids := [g["GroupId"] for g in raw.get("SecurityGroups") or [] if g.get("GroupId")]:
+            groups = await extra("describe_security_groups", "SecurityGroups", GroupIds=gids)
+            sections += firewall_section([row for g in groups for row in _sg_rows(g)])
     elif t == "ec2:volume":
         raw = await one("ec2", "describe_volumes", "Volumes", VolumeIds=[rid])
     elif t == "ec2:vpc":
         raw = await one("ec2", "describe_vpcs", "Vpcs", VpcIds=[rid])
+        rows = []
+        for p in await extra("describe_vpc_peering_connections", "VpcPeeringConnections"):
+            a, b = p.get("RequesterVpcInfo") or {}, p.get("AccepterVpcInfo") or {}
+            if rid in (a.get("VpcId"), b.get("VpcId")):
+                other = b if a.get("VpcId") == rid else a
+                rows.append([p.get("VpcPeeringConnectionId", ""), other.get("VpcId", ""),
+                             other.get("CidrBlock", ""), pick(p, "Status.Code") or ""])  # fmt: skip
+        if rows:
+            columns = ["Peering", "Other VPC", "CIDR", "Status"]
+            sections.append({"title": "Peerings", "columns": columns, "rows": rows})
     elif t == "ec2:subnet":
         raw = await one("ec2", "describe_subnets", "Subnets", SubnetIds=[rid])
     elif t == "ec2:security-group":
@@ -1051,6 +1083,8 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         raw = await one("rds", "describe_db_instances", "DBInstances", DBInstanceIdentifier=rid)
     elif t == "rds:cluster":
         raw = await one("rds", "describe_db_clusters", "DBClusters", DBClusterIdentifier=rid)
+        if str(raw.get("Engine")).startswith("aurora"):
+            raw = {**raw, "AllocatedStorage": None}  # AWS always answers 1 here for Aurora
     elif t == "elasticloadbalancing:loadbalancer":
         raw = await one("elbv2", "describe_load_balancers", "LoadBalancers", LoadBalancerArns=[arn])
         listeners = (await one("elbv2", "describe_listeners", None, LoadBalancerArn=arn))[
@@ -1069,7 +1103,9 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         raw = (await one("eks", "describe_cluster", None, name=rid))["cluster"]
     elif t == "s3:bucket":
         raw, facts = await _bucket(ctx, keys, region, rid, found.name)
-        return Detail(fields_from(raw, [("Region", "region"), ("Public", "public")]), [], facts)
+        wanted = [("Region", "region"), ("Public", "public"), ("Versioning", "versioning"),
+                  ("Encryption", "encryption")]  # fmt: skip
+        return Detail(fields_from(raw, wanted), [], facts)
     else:
         return Detail([], rich=False)
     return Detail(fields_from(raw, _FIELDS[t]), sections, facts)
@@ -1081,13 +1117,15 @@ async def _bucket(ctx, keys, region, name, label):
             return await _call(ctx, keys, "s3", op, region, f"read {label}", Bucket=name, **kw)
         except CloudError as exc:
             if exc.status in (*_DENIED, 404):
-                return {}
+                return None
             raise
 
-    loc = (await tolerant("get_bucket_location")).get("LocationConstraint")
+    loc = (await tolerant("get_bucket_location") or {}).get("LocationConstraint")
     where = "eu-west-1" if loc == "EU" else loc or "us-east-1"
-    block = (await tolerant("get_public_access_block")).get("PublicAccessBlockConfiguration") or {}
-    status = (await tolerant("get_bucket_policy_status")).get("PolicyStatus") or {}
+    block = (await tolerant("get_public_access_block") or {}).get(
+        "PublicAccessBlockConfiguration"
+    ) or {}
+    status = (await tolerant("get_bucket_policy_status") or {}).get("PolicyStatus") or {}
     facts = {"public": None}  # read, and still unknown unless one of these says
     # these two close a public ACL or policy; the other two only stop new public grants
     if block.get("IgnorePublicAcls") and block.get("RestrictPublicBuckets"):
@@ -1095,4 +1133,19 @@ async def _bucket(ctx, keys, region, name, label):
     elif "IsPublic" in status:
         facts["public"] = bool(status["IsPublic"])
     # shortcut: bucket ACLs are not read, so an ACL-only public bucket shows as unknown; add get_bucket_acl if needed
-    return {"region": where, "public": text(facts.get("public"))}, facts
+    versions = await tolerant("get_bucket_versioning")
+    encryption = await tolerant("get_bucket_encryption") or {}
+    return {
+        "region": where,
+        "public": text(facts.get("public")),
+        # None is a refused read: no cell, never "off"
+        "versioning": None
+        if versions is None
+        else "on"
+        if versions.get("Status") == "Enabled"
+        else "off",
+        "encryption": pick(
+            encryption,
+            "ServerSideEncryptionConfiguration.Rules.0.ApplyServerSideEncryptionByDefault.SSEAlgorithm",
+        ),
+    }, facts
