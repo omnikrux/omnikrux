@@ -55,6 +55,7 @@ PREFIXES = {
     "azapi_": "azure",
     "google_": "gcp",
     "hcloud_": "hetzner",
+    "digitalocean_": "digitalocean",
     "oci_": "oci",
 }
 PAGES = 5  # activity-log pages read to reach back to the change

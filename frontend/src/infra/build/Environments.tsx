@@ -5,7 +5,8 @@ import { useNow } from "../../hooks/useNow";
 import { ago, type Overview } from "../api";
 import { Lock, Mark } from "../Landing";
 import { plural } from "../discovery/parts";
-import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useEnvironments, type AdoptRow, type EnvStatus, type Environment } from "./api";
+import { adopt, adoptPreview, createEnvironment, goneText, useAccountRegions, useCosts, useEnvironments, type AdoptRow, type EnvStatus, type Environment, type EnvironmentCost } from "./api";
+import { about, CostNote } from "./Cost";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
@@ -33,6 +34,10 @@ function statusLine(e: Environment, now: Date): [string, string] {
   if (e.status === "drift" && e.drift?.status === "drifted" && e.drift.found_at) lines.drift = `Drifted, found ${ago(e.drift.found_at, now)}`;
   if (e.status === "in_sync" && e.drift?.status === "failed") return [`Applied ${when}`, "info"];
   return [lines[e.status] ?? e.status, STATUS[e.status]?.[1] ?? "info"];
+}
+function CardCost({ cost }: { cost?: EnvironmentCost }) {
+  const text = cost && about(cost);
+  return text ? <small>{text}{cost.monthly_usd !== null && cost.unpriced > 0 && `, ${cost.unpriced} left out`}</small> : null;
 }
 const protectedMark = <span role="img" aria-label="Protected"><Lock /></span>;
 const open = (id: string) => { location.hash = `#/infra/build/${encodeURIComponent(id)}`; };
@@ -89,7 +94,7 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <label className={styles.fl}><span>Region</span>{read.length
           ? <select className={shared.field} required value={v.region} onChange={set("region")}><option value="">Pick a region…</option>{read.map(r => <option key={r} value={r}>{r}</option>)}</select>
-          : <input className={shared.field} required placeholder={o.accounts.find(a => a.id === v.account_id)?.provider === "hetzner" ? "fsn1" : "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
+          : <input className={shared.field} required placeholder={o.accounts.find(a => a.id === v.account_id)?.provider === "hetzner" ? "fsn1" : o.accounts.find(a => a.id === v.account_id)?.provider === "digitalocean" ? "fra1" : "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
         <p className={shared.hint}>prod, production and names starting with prod- or production- start protected. Nothing is created in the cloud until you apply a plan.</p>
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>
@@ -153,6 +158,8 @@ export default function Environments({ o }: { o: Overview }) {
   const now = useNow(30_000);
   const client = useQueryClient();
   const q = useEnvironments();
+  const costs = useCosts().data?.environments ?? [];
+  const priced = costs.filter(c => c.monthly_usd !== null);
   const [creating, setCreating] = useState(false);
   const [adopting, setAdopting] = useState<{ service: string; environment: string } | null>(null);
   useEffect(() => { void client.invalidateQueries({ queryKey: ["infra", "environments"] }); }, [client]);
@@ -180,6 +187,7 @@ export default function Environments({ o }: { o: Overview }) {
                   <a key={e.id} className={styles.card} href={`#/infra/build/${encodeURIComponent(e.id)}`}>
                     <b>{e.name}{e.protected && protectedMark}</b>
                     <small data-tone={statusLine(e, now)[1]}>{statusLine(e, now)[0]}</small>
+                    <CardCost cost={costs.find(c => c.id === e.id)} />
                     {e.account_ids.length > 0 && !o.accounts.some(a => e.account_ids.includes(a.id)) && <small data-tone="warn">login removed</small>}
                     {e.drift?.status === "failed" && <small data-tone="warn">Could not check {ago(e.drift.checked_at, now)}</small>}
                     {snapshotCount(e) > 0 && <small>{snapshotCount(e)} final {snapshotCount(e) === 1 ? "snapshot" : "snapshots"}</small>}
@@ -197,6 +205,7 @@ export default function Environments({ o }: { o: Overview }) {
           ))}
         </>
       )}
+      {priced.length > 0 && <p className={shared.hint}><CostNote listedAt={priced.map(c => c.listed_at).filter(Boolean).sort()[0] ?? null} /></p>}
       {creating && <NewEnvironment o={o} services={services} onClose={() => setCreating(false)} />}
       {adopting && <Adopt key={`${adopting.service}/${adopting.environment}`} {...adopting} onClose={() => setAdopting(null)} />}
     </>

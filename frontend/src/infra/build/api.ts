@@ -54,6 +54,11 @@ export interface GraphNode {
 }
 export interface GraphOut { nodes: GraphNode[]; edges: { from: string; to: string }[]; folded: boolean; notes: string[] }
 
+export interface CostLine { address: string; monthly_usd: number | null; reason: string | null; usage_based: boolean; unit: string | null; note: string | null; link: string | null }
+/** A month at list prices: of an environment, or the change a plan makes. */
+export interface Cost { monthly_usd: number | null; unpriced: number; reason: string | null; link: string | null; usage_based: boolean; listed_at: string | null; lines?: CostLine[] }
+export type EnvironmentCost = Cost & { id: string; service: string; name: string };
+
 const BASE = "/api/infra";
 const enc = encodeURIComponent;
 export const keepSnapshot = (id: string) => postJson<Snapshot>(`${BASE}/snapshots/${enc(id)}/keep`);
@@ -88,6 +93,14 @@ export const useEnvironment = (id: string) => useQuery({
 });
 export const useGraph = (id: string, fold: "auto" | "on" | "off") => useQuery({
   queryKey: ["infra", "environment", id, "graph", fold], queryFn: () => getJson<GraphOut>(`${env(id)}/graph?fold=${fold}`), placeholderData: keepPreviousData, retry: false,
+});
+/** Asked apart from what they price, so no page waits on a price list. */
+export const useCosts = () => useQuery({ queryKey: ["infra", "costs"], queryFn: () => getJson<{ environments: EnvironmentCost[] }>(`${BASE}/costs`), retry: false });
+export const useEnvironmentCost = (id: string) => useQuery({ queryKey: ["infra", "environment", id, "cost"], queryFn: () => getJson<{ cost: Cost | null }>(`${env(id)}/cost`), retry: false });
+/** Once applied the server no longer knows what ran before, so what was read stays. */
+export const usePlanCost = (id: string, status: PlanStatus | undefined) => useQuery({
+  queryKey: ["infra", "plan", id, "cost"], queryFn: () => getJson<{ cost: Cost | null }>(`${BASE}/plans/${enc(id)}/cost`), retry: false, staleTime: Infinity,
+  enabled: status === "ready" || status === "waiting" || status === "failed" || status === "cancelled",
 });
 /** Newest first; refreshed with the environment, so a finished run or check shows up. */
 export const useHistory = (id: string) => useQuery({
