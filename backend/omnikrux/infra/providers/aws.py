@@ -1089,9 +1089,9 @@ async def _bucket(ctx, keys, region, name, label):
     block = (await tolerant("get_public_access_block")).get("PublicAccessBlockConfiguration") or {}
     status = (await tolerant("get_bucket_policy_status")).get("PolicyStatus") or {}
     facts = {"public": None}  # read, and still unknown unless one of these says
-    if "IsPublic" in status:
-        facts["public"] = bool(status["IsPublic"])
-    elif block and all(block.values()):
+    if block and all(block.values()):  # a full block overrides a public policy or ACL
         facts["public"] = False
+    elif "IsPublic" in status:
+        facts["public"] = bool(status["IsPublic"])
     # shortcut: bucket ACLs are not read, so an ACL-only public bucket shows as unknown; add get_bucket_acl if needed
     return {"region": where, "public": text(facts.get("public"))}, facts

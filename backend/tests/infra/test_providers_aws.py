@@ -233,6 +233,21 @@ async def test_bucket_detail_public_from_policy_status():
     assert got.facts == {"public": True} and ("Region", "us-east-1") in got.fields
 
 
+async def test_a_full_public_access_block_wins_over_a_public_policy():
+    # the grade's Fix adds the block and keeps the policy: the finding must close
+    block = dict.fromkeys(("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy",
+                           "RestrictPublicBuckets"), True)  # fmt: skip
+    ctx = make_ctx(CREDS, aws={
+        ("s3", "get_bucket_location"): {"LocationConstraint": None},
+        ("s3", "get_public_access_block"): {"PublicAccessBlockConfiguration": block},
+        ("s3", "get_bucket_policy_status"): {"PolicyStatus": {"IsPublic": True}},
+    })  # fmt: skip
+    got = await aws.detail(
+        ctx, Stored("arn:aws:s3:::logs", "logs", "s3:bucket", "bucket", "1", None)
+    )
+    assert got.facts == {"public": False}
+
+
 async def test_backoff_retries_throttling_then_succeeds():
     ctx = make_ctx(CREDS)
     answers = [CloudError("slow", status=429), CloudError("slow", status=503), "ok"]
