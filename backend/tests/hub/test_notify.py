@@ -323,9 +323,9 @@ def test_the_notice_cap_is_per_app(hub, monkeypatch):
         await store.add("email", "reconnect", None, None, "warning")
         for i in range(6):
             await store.add("calendar", f"event {i}", None, None, "info")
-        return await store.list()
 
-    titles = [n["title"] for n in hub.run(fill())]
+    hub.run(fill())
+    titles = [n["title"] for n in _bell(hub)]
     assert "reconnect" in titles
     assert titles.count("event 5") == 1 and "event 2" not in titles
 
@@ -371,8 +371,18 @@ def test_dismiss_clear_read_and_old_read_ones(hub):
 
 
 def test_a_removed_newest_id_is_not_given_out_again(hub):
+    from sqlalchemy import delete
+
+    from omnikrux.hub.models import NoticeRecord
+
     store = hub.app.state.notices
     first = hub.run(store.add("calendar", "a", None, None, "info"))
     hub.run(asyncio.sleep(0.005))
-    hub.run(store.remove(first))
+
+    async def remove():
+        async with hub.app.state.sessionmaker() as session:
+            await session.execute(delete(NoticeRecord).where(NoticeRecord.id == first))
+            await session.commit()
+
+    hub.run(remove())
     assert hub.run(store.add("calendar", "b", None, None, "info")) > first
