@@ -146,3 +146,14 @@ async def test_one_environments_operator_cannot_reach_into_another(two):
         "/api/infra/environments/stage/definitions", headers=held, json={"definitions": [draft]}
     )
     assert saved.status_code == 403, saved.text
+
+
+async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
+    two.hub.accounts.append({"id": "az2", "provider": "azure", "name": "Elsewhere", "scope": "t"})
+    two.app.state.hub_cloud._listed = None
+    for grants, wanted in ((("viewer", "stage"), False), (("viewer", None), True)):
+        status, body = await get(two, "/overview", grants)
+        assert status == 200, body
+        assert ("Elsewhere" in body) is wanted, (grants, body)
+    status, body = await get(two, "/grade", ("viewer", "stage"))
+    assert status == 200 and "Elsewhere" not in body

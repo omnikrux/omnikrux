@@ -19,6 +19,7 @@ from omnikrux.infra.models import (
     Account,
     Change,
     Detail,
+    Environment,
     Properties,
     Resource,
     Snapshot,
@@ -147,11 +148,17 @@ async def view(request: Request, session: AsyncSession, *, fresh: bool = False) 
         listed = None
     rows = {r.id: r for r in await session.scalars(select(Account))}
     out = View(listed, rows, state)
-    if not scopes(identity_of(request), "infra").all:  # a count of what they see, not of all
+    if not scopes(identity_of(request), "infra").all:
+        # only the accounts that hold something they see, with a count of that, not of all
         counted = await session.execute(
             select(Resource.account_id, func.count()).group_by(Resource.account_id)
         )
-        out.counts = dict(counted.all())
+        counts = dict(counted.all())
+        mine = counts.keys() | {
+            a for e in await session.scalars(select(Environment)) for a in e.account_ids
+        }
+        out = View([a for a in out.listed if a["id"] in mine], rows, state)
+        out.counts = counts
     return out
 
 

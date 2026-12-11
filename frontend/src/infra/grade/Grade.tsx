@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useCan } from "../../api/useCan";
+import { useCanChange } from "../roles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
@@ -23,7 +24,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
   const [asking, setAsking] = useState<boolean | null>(null);
   const [reason, setReason] = useState("");
   const client = useQueryClient();
-  const operator = useCan("infra", "operator", f.environment_id ? { environment: f.environment_id } : undefined);
+  const operator = useCanChange(f.environment_id ? { id: f.environment_id, service: f.environment_service ?? "" } : undefined);
   const act = useMutation({
     mutationFn: () => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, reason.trim())),
     onSuccess: () => onDone(`${f.status === "dismissed" ? "Reopened" : "Dismissed"}: ${f.title} on ${f.resource_name}`),
@@ -46,7 +47,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
-      {operator && f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
+      {operator && f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} service={f.environment_service} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
       {f.status === "open" && asking && (
         <form className={styles.acts} onSubmit={submit} onKeyDown={e => { if (e.key === "Escape") setAsking(false); }}>
           <label className={styles.reason}><span>Why is this fine?</span>

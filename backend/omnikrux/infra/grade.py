@@ -956,7 +956,7 @@ async def grade(
                 service = RULES[rule_id].service if rule_id in RULES else ""
                 why[(service or "scan", reason)] = None
         # An unread service may hold this state's resources too, so a state shows its account's gaps.
-        if resource is None and (environment is None or in_scope):
+        if resource is None and (in_scope or (environment is None and everything)):
             for gap in g.gaps:
                 not_run.update(gap["rules"])
                 why[(gap["service"], gap["reason"])] = None
@@ -1001,6 +1001,7 @@ def finding_out(
         "provider": r.provider, "region": r.region,
         "environment_id": env_id,
         "environment_name": label(envs[env_id]) if env_id in envs else None,
+        "environment_service": envs[env_id].service if env_id in envs else None,
         "found_at": iso(f.found_at), "dismissed_by": f.dismissed_by,
         "dismissed_at": iso(f.dismissed_at), "reason": f.reason,
         "fixable": _fixer(f.rule, address) is not None,
