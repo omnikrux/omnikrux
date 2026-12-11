@@ -53,9 +53,12 @@ async def _written(request, session, accounts: dict, environment: Environment) -
 
 async def _read_sizes(state, session, accounts: dict, rows: list[Resource]) -> None:
     """A resource nobody opened has no size stored yet: read the ones that have a price."""
+    now = state.clock()
     wanted = [
         row for row in rows
         if row.account_id in accounts
+        # one the cloud wouldn't give isn't asked for again on every page load
+        and not (row.id in state.size_misses and now - state.size_misses[row.id] < cost.KEPT)
         and live.TYPES.get(row.provider, {}).get(
             row.type.lower() if row.provider == "azure" else row.type
         ) in _SIZED
@@ -67,7 +70,9 @@ async def _read_sizes(state, session, accounts: dict, rows: list[Resource]) -> N
             return await read_detail(state, accounts[row.account_id], row)
 
     for row, (found, _) in zip(wanted, await asyncio.gather(*map(read, wanted)), strict=True):
-        if found is not None:  # one the cloud wouldn't give says its size is not known
+        if found is None:  # its line says the size is not known
+            state.size_misses[row.id] = now
+        else:
             await save_detail(state, session, row, found)
     await session.commit()
 

@@ -47,6 +47,7 @@ _AZURE = [
     ]),
     ("serviceName eq 'Azure Database for MySQL'", [
         {"productName": "Azure Database for MySQL Flexible Server Memory Optimized Edsv5 Series Compute", "skuName": "Standard_E4d_v5", "meterName": "4 vCore", "retailPrice": 0.572},
+        {"productName": "Azure Database for MySQL Flex Server Storage", "skuName": "Storage", "meterName": "Storage Data Stored", "retailPrice": 0.1369},
     ]),
 ]  # fmt: skip
 
@@ -92,6 +93,9 @@ class Lists:
     def aws_call(self, service, op, action, region, endpoints, keys, **params):
         assert (service, op, region) == ("pricing", "get_products", "us-east-1")
         self._check("aws", f"aws {params['ServiceCode']}")
+        # EKS lists more than one page, with the cluster hour on the second
+        if params["ServiceCode"] == "AmazonEKS" and "NextToken" not in params:
+            return {"PriceList": [_aws_product("EUW1-AutoMode:m5.large", 9.0)], "NextToken": "2"}
         filters = {f["Field"]: f["Value"] for f in params["Filters"]}
         named = [filters.get(k) for k in ("instanceType", "volumeApiName", "volumeType")]
         name = next((n for n in named if n), None)
@@ -104,7 +108,7 @@ class Lists:
             self._check("azure", "azure")
             where = unquote_plus(url)
             rows = next((r for key, r in _AZURE if key in where), [])
-            return {"Items": rows, "NextPageLink": None}
+            return {"Items": [dict(r) for r in rows], "NextPageLink": None}
         if cloud == "Google Cloud":
             self._check("gcp", "gcp")
             assert headers == {"Authorization": "Bearer t"}

@@ -198,6 +198,18 @@ async def test_prices_are_read_once_a_day_and_kept_with_their_date_when_offline(
     assert lines[1]["reason"] == "the price list could not be reached"
 
 
+async def test_vcore_databases_cost_their_cores_and_a_second_page_is_read(priced):
+    wanted = [
+        define("azure", "gp", "database", engine="postgres", size="GP_Standard_D4ds_v5", storage_gb=32),
+        define("azure", "mo", "database", engine="mysql", size="MO_Standard_E4ds_v5", storage_gb=32),
+        define("aws", "k8s", "kubernetes", node_count=0),
+    ]  # fmt: skip
+    lines, _ = await estimate(priced.app.state, accounts(), wanted)
+    assert lines[0]["monthly_usd"] == pytest.approx(0.106 * 4 * 730 + 32 * 0.1369)
+    assert lines[1]["monthly_usd"] == pytest.approx(0.572 * 730 + 32 * 0.1369)
+    assert lines[2]["monthly_usd"] == pytest.approx(0.10 * 730)
+
+
 async def test_what_is_billed_by_use_is_said_not_guessed(priced):
     bucket = define("oci", "files", "bucket")
     zone = define("azure", "zone", "dns_zone")

@@ -2,7 +2,7 @@ import { shortDay } from "../api";
 import type { Cost, CostLine } from "./api";
 import shared from "../Infra.module.css";
 
-const money = (n: number) => `$${Math.abs(n).toLocaleString("en-US", Number.isInteger(n) ? undefined : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** "+$41.61", "-$12.00", "$0": a change needs its sign. */
 export const signed = (n: number) => (Math.abs(n) < 0.005 ? "$0" : `${n > 0 ? "+" : "-"}${money(n)}`);
 /** One environment's month, short enough for a card. Nothing to say gives null. */

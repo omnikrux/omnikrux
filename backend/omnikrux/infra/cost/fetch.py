@@ -20,13 +20,22 @@ async def aws(ctx: Ctx, region: str, keys: list[str]) -> dict[str, float | None]
     found = {}
     for key in keys:
         service, filters, wanted = _aws_query(key)
-        reply = await _call(
-            ctx, secret, "pricing", "get_products", "us-east-1", "read the price list",
-            ServiceCode=service, MaxResults=100,
-            Filters=[{"Type": "TERM_MATCH", "Field": name, "Value": value}
-                     for name, value in (filters | {"regionCode": region}).items()],
-        )  # fmt: skip
-        found[key] = _aws_price(reply, wanted)
+        asked = {
+            "ServiceCode": service,
+            "MaxResults": 100,
+            "Filters": [
+                {"Type": "TERM_MATCH", "Field": name, "Value": value}
+                for name, value in (filters | {"regionCode": region}).items()
+            ],
+        }
+        for _ in range(_PAGES):
+            reply = await _call(
+                ctx, secret, "pricing", "get_products", "us-east-1", "read the price list", **asked
+            )
+            found[key] = _aws_price(reply, wanted)
+            asked["NextToken"] = reply.get("NextToken")
+            if found[key] is not None or not asked["NextToken"]:
+                break
     return found
 
 
@@ -215,8 +224,8 @@ def _gcp_query(key: str) -> tuple[str, str]:
     if kind == "pd":
         return "compute", rf"^{_GCP_DISKS.get(rest, 'no such disk')}( in |$)"
     if kind == "lb":
-        scope = "Global" if rest == "global" else "(?!Global)"
-        return "compute", rf"Forwarding Rule Minimum.*{scope}"
+        scope = ".*Global" if rest == "global" else "(?!.*Global)"
+        return "compute", rf"Forwarding Rule Minimum{scope}"
     if kind == "gke":
         return "gke", r"^(Regional|Zonal) Kubernetes Clusters"
     if kind == "gcs":
