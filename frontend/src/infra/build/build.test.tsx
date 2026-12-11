@@ -820,3 +820,42 @@ describe("Graph", () => {
     expect(await screen.findByText(/This environment has no state yet/)).toBeTruthy();
   });
 });
+
+describe("copy and rebuild", () => {
+  const preview = { fields: [{ key: "web", type: "vm", path: "size", label: "Size", value: null, from: "t3.medium", options: ["Standard_B2s"] }, { key: "web", type: "vm", path: "image", label: "Image", value: null, from: null, options: [] }], not_carried: [{ key: "db", what: "native settings", reason: "They are named differently on another cloud." }], unresolved: ["web: Size"], moving: true };
+
+  it("lists what is not carried over and keeps the copy shut until every size is picked", async () => {
+    routes["POST /api/infra/environments/e1/copy/preview"] = () => [200, preview];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    const dialog = await screen.findByRole("dialog", { name: /Copy orders/ });
+    fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "staging" } });
+    fireEvent.change(within(dialog).getByLabelText("Region"), { target: { value: "eu-west-2" } });
+    expect(await within(dialog).findByText("No equivalent size, pick one")).toBeTruthy();
+    expect(within(dialog).getByLabelText("web image").tagName).toBe("INPUT");
+    expect(within(dialog).getByRole("region", { name: "Not carried over" })).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Copy and review plan" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the refusal of a taken name in words", async () => {
+    routes["POST /api/infra/environments/e1/copy/preview"] = () => [409, { detail: { code: "name_taken", message: "An environment named staging already exists." } }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    const dialog = await screen.findByRole("dialog", { name: /Copy orders/ });
+    fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "staging" } });
+    fireEvent.change(within(dialog).getByLabelText("Region"), { target: { value: "eu-west-2" } });
+    expect(await within(dialog).findByText("An environment named staging already exists.")).toBeTruthy();
+  });
+
+  it("offers Rebuild and Remove the state when everything is gone", async () => {
+    env = environment({ vanished: ["orders-net", "orders-db"], all_vanished: true, removable: true });
+    routes["POST /api/infra/environments/e1/rebuild"] = () => [201, { environment: env, plan: plan({ changes: [] }) }];
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Everything it made is gone from the cloud/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove the state" }));
+    expect(screen.getByRole("button", { name: "Press again to remove the state" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rebuild and review plan" }));
+    await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/rebuild")).toHaveLength(1));
+  });
+});

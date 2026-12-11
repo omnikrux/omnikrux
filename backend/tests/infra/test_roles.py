@@ -157,3 +157,12 @@ async def test_a_scoped_caller_sees_only_accounts_that_hold_what_they_see(two):
         assert ("Elsewhere" in body) is wanted, (grants, body)
     status, body = await get(two, "/grade", ("viewer", "stage"))
     assert status == 200 and "Elsewhere" not in body
+
+
+async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):
+    held = signed_in(("operator", "stage"), ("viewer", "prod"))
+    body = {"name": "copy", "account_id": "az1", "region": "northeurope"}
+    # a copy is a new environment, which belongs to the whole app; prod is only readable
+    for path in ("stage/copy", "prod/copy", "prod/copy/preview", "prod/rebuild"):
+        answer = await two.client.post(f"/api/infra/environments/{path}", headers=held, json=body)
+        assert answer.status_code == 403, path
