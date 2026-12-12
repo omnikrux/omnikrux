@@ -178,7 +178,7 @@ async def test_a_cloud_that_cannot_be_read_is_not_drift_until_three_in_a_row(bui
     assert got["drift"]["status"] == "in_sync" and got["drift"]["failures"] == 0
 
 
-async def test_a_round_that_cannot_read_the_cloud_tells_once_for_all_its_environments(build):
+async def test_a_round_that_cannot_read_the_cloud_tells_once_per_environment(build):
     client, state, hub = build.client, build.app.state, build.hub
     first = await made(client)
     env = await new_env(client, "prod")
@@ -189,14 +189,12 @@ async def test_a_round_that_cannot_read_the_cloud_tells_once_for_all_its_environ
         state.hub_cloud.drop("az1")
         state.drift_asked = "local"
         await drift.tick(state)
-    assert len(hub.notices) == 1, hub.notices  # not one per environment
-    title = hub.notices[0]["title"]
-    assert title.startswith("2 environments could not be checked for drift: ") and len(title) > 50
-    hub.notices.clear()
-    await drift.tell_warned(
-        state, [("a", "a/dev", "Can't reach Azure."), ("b", "b/dev", "Sign in.")]
+    # one notice each, carrying its environment, so a scoped person sees only their own
+    assert len(hub.notices) == 2, hub.notices
+    assert {n["environment"] for n in hub.notices} == {first["id"], env["id"]}
+    assert all(
+        "could not be checked for drift 3 times in a row: " in n["title"] for n in hub.notices
     )
-    assert hub.notices[0]["title"] == "2 environments could not be checked for drift."
     got = (await client.get(f"/api/infra/environments/{first['id']}")).json()
     assert got["drift"]["warned"] is True
 

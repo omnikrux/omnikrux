@@ -84,24 +84,20 @@ async def tick(state) -> None:
 
 
 async def tell_warned(state, warned: list[tuple[str, str, str | None]]) -> None:
-    """One notice for every environment of a round that could not be checked WARN_AFTER times,
-    each (id, name, message); the ones the hub did not take are told next time."""
-    if not warned:
-        return
-    reasons = {m for *_, m in warned if m}
-    reason = reasons.pop() if len(reasons) == 1 else None  # one reason only when all share it
-    why = f": {reason.rstrip('.')}." if reason else "."
-    if len(warned) == 1:
-        environment_id, name, _ = warned[0]
+    """One notice per environment of a round that could not be checked WARN_AFTER times, each
+    (id, name, message), so a scoped person never sees another environment's name; the ones the
+    hub did not take are told next time."""
+    refused = []
+    for environment_id, name, message in warned:
+        why = f": {message.rstrip('.')}." if message else "."
         title = f"{name} could not be checked for drift {WARN_AFTER} times in a row{why}"
         link = f"/#/infra/build/{quote(environment_id, safe='')}"
-    else:
-        title = f"{len(warned)} environments could not be checked for drift{why}"
-        link = "/#/infra/build"
-    if await state.hub_cloud.notify(title, link):
+        if not await state.hub_cloud.notify(title, link, environment_id):
+            refused.append(environment_id)
+    if not refused:
         return
     async with state.sessionmaker() as session:
-        for environment_id, _, _ in warned:
+        for environment_id in refused:
             environment = await session.get(Environment, environment_id)
             if environment is not None and environment.drift:
                 environment.drift = {**environment.drift, "warned": False}
@@ -173,7 +169,7 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
             return
         title = f"{name} drifted from its code: {said(drift['counts'])}."
         link = f"/#/infra/build/{quote(environment_id, safe='')}"
-        if not await state.hub_cloud.notify(title, link):
+        if not await state.hub_cloud.notify(title, link, environment_id):
             environment.drift = drift  # the hub did not take it: the next check tries again
             await session.commit()
 

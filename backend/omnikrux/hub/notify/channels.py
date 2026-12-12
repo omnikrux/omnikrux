@@ -60,6 +60,7 @@ class Channel:
     last_ok: bool | None
     last_message: str | None
     last_sent_at: datetime | None
+    created_by: str | None = None  # who set it up; an email channel needs them to use its account
 
     def out(self) -> dict:
         return {
@@ -158,6 +159,7 @@ def _channel(row: ChannelRecord, secret: dict) -> Channel:
         last_ok=row.last_ok,
         last_message=row.last_message,
         last_sent_at=sent if sent is None or sent.tzinfo else sent.replace(tzinfo=UTC),
+        created_by=row.created_by,
     )
 
 
@@ -197,7 +199,9 @@ class ChannelStore:
             query = select(ChannelRecord.id).where(ChannelRecord.is_default.is_(True))
             return (await session.execute(query)).scalars().first() or BUILTIN
 
-    async def add(self, kind: str, name: str, settings: dict, secret: dict) -> Channel:
+    async def add(
+        self, kind: str, name: str, settings: dict, secret: dict, created_by: str | None = None
+    ) -> Channel:
         async with self._sessionmaker() as session:
             row = ChannelRecord(
                 id=f"ch_{secrets.token_hex(6)}",
@@ -206,17 +210,28 @@ class ChannelStore:
                 settings=settings,
                 secret_enc=self._box.encrypt(json.dumps(secret).encode()) if secret else None,
                 is_default=False,
+                created_by=created_by,
             )
             session.add(row)
             await session.commit()
             return _channel(row, secret)
 
-    async def change(self, channel_id: str, name: str, settings: dict, secret: dict) -> Channel:
+    async def change(
+        self,
+        channel_id: str,
+        name: str,
+        settings: dict,
+        secret: dict,
+        created_by: str | None = None,
+    ) -> Channel:
+        """`created_by`: the person who now answers for the account (given when it changed)."""
         async with self._sessionmaker() as session:
             row = await session.get(ChannelRecord, channel_id)
             if row is None:
                 raise KeyError(channel_id)
             row.name, row.settings = name, settings
+            if created_by is not None:
+                row.created_by = created_by
             row.secret_enc = self._box.encrypt(json.dumps(secret).encode()) if secret else None
             await session.commit()
             return _channel(row, secret)

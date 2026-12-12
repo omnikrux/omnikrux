@@ -21,6 +21,7 @@ from omnikrux.hub.notify.channels import (
 from omnikrux.hub.notify.notifier import Notifier, NotifyRequest
 from omnikrux.hub.notify.senders import Outgoing
 from omnikrux.joinkey import caller
+from omnikrux.security.identity import identity_of
 
 router = APIRouter(dependencies=[Depends(remember_origin)])
 internal = APIRouter(prefix="/internal", include_in_schema=False)
@@ -63,6 +64,11 @@ async def _valid(
     return name, clean, secret
 
 
+async def _maker(request: Request, kind: str) -> str | None:
+    """Whose use of the mail account an email channel rests on: the signed-in person."""
+    return (await request.app.state.accounts.person(request)).id if kind == "email" else None
+
+
 async def _list(request: Request) -> dict[str, Any]:
     store = _store(request)
     return {
@@ -103,7 +109,8 @@ async def add_channel(body: ChannelIn, request: Request) -> dict[str, Any]:
         request, body.kind, body.name, body.settings, body.secrets
     )
     async with audited_change(request, "channel_add", "Channel", name, {"kind": body.kind}):
-        channel = await _store(request).add(body.kind, name, settings, secret)
+        by = await _maker(request, body.kind)
+        channel = await _store(request).add(body.kind, name, settings, secret, by)
     return channel.out()
 
 
@@ -121,7 +128,8 @@ async def change_channel(channel_id: str, body: ChannelPatch, request: Request) 
         stored,
     )
     async with audited_change(request, "channel_change", "Channel", name, {"kind": channel.kind}):
-        changed = await _store(request).change(channel_id, name, settings, secret)
+        by = await _maker(request, channel.kind)
+        changed = await _store(request).change(channel_id, name, settings, secret, by)
     return changed.out()
 
 
@@ -150,7 +158,8 @@ async def test_unsaved(body: ChannelIn, request: Request) -> dict[str, Any]:
     name, settings, secret = await _valid(
         request, body.kind, body.name, body.settings, body.secrets
     )
-    unsaved = Channel("", body.kind, name, settings, False, {}, None, None, None)
+    by = await _maker(request, body.kind)
+    unsaved = Channel("", body.kind, name, settings, False, {}, None, None, None, by)
     reason = await _notifier(request).send(unsaved, secret, _test_out(), actor_of(request))
     return {"ok": reason is None, "message": reason}
 
@@ -168,34 +177,40 @@ async def test_channel(channel_id: str, request: Request) -> dict[str, Any]:
 # --- notices (the bell) --------------------------------------------------------------------
 
 
+async def _reader(request: Request):
+    """The caller and the personal accounts they may use: what decides which notices are theirs."""
+    mine = [a.id for a in await request.app.state.accounts.usable(request)]
+    return identity_of(request), mine
+
+
 @router.get("/api/hub/notices")
 async def list_notices(request: Request, after: Annotated[int | None, Query(ge=0)] = None):
-    mine = [a.id for a in await request.app.state.accounts.usable(request)]
-    return {"notices": await _notifier(request).notices.list(after=after, accounts=mine)}
+    who, mine = await _reader(request)
+    return {"notices": await _notifier(request).notices.list(who, after=after, accounts=mine)}
 
 
 @router.post("/api/hub/notices/read-all", status_code=204)
 async def read_all(request: Request) -> Response:
-    await _notifier(request).notices.mark_read()
+    await _notifier(request).notices.mark_read(*await _reader(request))
     return Response(status_code=204)
 
 
 @router.post("/api/hub/notices/{notice_id}/read", status_code=204)
 async def read_one(notice_id: int, request: Request) -> Response:
-    await _notifier(request).notices.mark_read(notice_id)
+    await _notifier(request).notices.mark_read(*await _reader(request), notice_id)
     return Response(status_code=204)
 
 
 @router.post("/api/hub/notices/clear-read", status_code=204)
 async def clear_read(request: Request) -> Response:
-    await _notifier(request).notices.remove()
+    await _notifier(request).notices.dismiss(*await _reader(request))
     return Response(status_code=204)
 
 
 @router.delete("/api/hub/notices/{notice_id}", status_code=204)
 async def dismiss(notice_id: int, request: Request) -> Response:
-    # Already gone (another tab) is what was asked for, so no 404.
-    await _notifier(request).notices.remove(notice_id)
+    # Already gone (another tab) or not theirs to see is what was asked for, so no 404.
+    await _notifier(request).notices.dismiss(*await _reader(request), notice_id)
     return Response(status_code=204)
 
 
@@ -212,6 +227,10 @@ class NotifyIn(BaseModel):
     late: bool = False
     bell_only: bool = False
     account: str | None = Field(default=None, max_length=100)  # a personal account's notice
+    # Where it happened: only people whose grant covers it see it in the bell
+    cluster: str | None = Field(default=None, max_length=253)
+    namespace: str | None = Field(default=None, max_length=253)
+    environment: str | None = Field(default=None, max_length=100)
 
 
 @internal.get("/channels")
@@ -245,6 +264,9 @@ async def notify(body: NotifyIn, request: Request) -> dict[str, Any]:
         body.late,
         body.bell_only,
         body.account,
+        body.cluster,
+        body.namespace,
+        body.environment,
     )
     return await _notifier(request).notify(
         req, base=await public_address(request.app.state), actor=app

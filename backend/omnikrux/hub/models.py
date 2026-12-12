@@ -83,6 +83,9 @@ class ChannelRecord(Base):
     last_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     last_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The person who set it up (a hub_users id): an email channel sends only while they may use
+    # its account.
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class NoticeRecord(Base):
@@ -95,9 +98,23 @@ class NoticeRecord(Base):
     link: Mapped[str | None] = mapped_column(String, nullable=True)
     level: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # About a personal account: shown only to the people who may use it
     account_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Where it happened, for apps that scope their roles: only people whose grant covers it see it
+    cluster: Mapped[str | None] = mapped_column(String, nullable=True)
+    namespace: Mapped[str | None] = mapped_column(String, nullable=True)
+    environment: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class NoticeState(Base):
+    """One person's read and dismissed state of one notice (a hub_users or token id)."""
+
+    __tablename__ = "hub_notice_states"
+
+    notice_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    person_id: Mapped[str] = mapped_column(String, primary_key=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class UserRecord(Base):
