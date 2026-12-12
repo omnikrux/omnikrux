@@ -177,6 +177,7 @@ export default function Environments({ o }: { o: Overview }) {
         <>
           <div className={styles.listHead}>
             <p>Create and change resources through plans. Every change is written as code and applied only after you confirm.</p>
+            {operator && <a className={shared.btn} href="#/infra/build/templates">Templates</a>}
             {operator && o.accounts.length > 0 && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>}
           </div>
           {o.accounts.length === 0 && <p className={shared.alert}><span>A new environment needs a cloud login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p>}

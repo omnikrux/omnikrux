@@ -118,6 +118,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_environment_change", "Changed a cloud environment"],
   ["infra_environment_remove", "Removed a cloud environment"],
   ["infra_protect", "Changed a cloud environment's protection"],
+  ["infra_template_save", "Saved a cloud template"],
+  ["infra_template_remove", "Deleted a cloud template"],
   ["infra_plan", "Planned a cloud change"],
   ["infra_apply", "Applied a cloud change"],
   ["infra_cancel", "Cancelled a cloud change"],

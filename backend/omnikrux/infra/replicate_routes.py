@@ -149,18 +149,26 @@ async def copy_environment(
         raise fail(422, "pick_needed",
                    f"Pick a value for {first['label']} of {first['key']}: "
                    "there is no equivalent to carry over.")  # fmt: skip
+    return await create_from(request, session, service, body.name, target, made.definitions,
+                             [*left, *made.not_carried],
+                             {"copied_from": label(source)})  # fmt: skip
+
+
+async def create_from(request, session, service, name, target, definitions, not_carried, details):
+    """A new, unprotected-unless-prod environment from definitions, and its plan when nothing
+    stops one. Shared by Copy and Use template."""
     record = await begin(request, "infra_environment_add", "environment",
-                         f"{service}/{body.name}",
-                         {"copied_from": label(source), "cloud": target["provider"],
-                          "region": target["region"]})  # fmt: skip
+                         f"{service}/{name}",
+                         details | {"cloud": target["provider"],
+                                    "region": target["region"]})  # fmt: skip
     environment = Environment(
         id=uuid.uuid4().hex,
         service=service,
-        name=body.name,
+        name=name,
         region=target["region"],
-        protected=rules.protected(body.name),
+        protected=rules.protected(name),
         account_ids=[target["account_id"]],
-        definitions=made.definitions,
+        definitions=definitions,
         created_at=request.app.state.clock(),
     )
     session.add(environment)
@@ -168,9 +176,9 @@ async def copy_environment(
         await session.commit()
     except IntegrityError:
         await finish(request, record, False, "The name was taken.")
-        raise fail(409, "name_taken", f"An environment named {body.name} already exists.") from None
+        raise fail(409, "name_taken", f"An environment named {name} already exists.") from None
     await finish(request, record, True)
-    plan, problems = None, problems_of(request, made.definitions, await account_providers(session))
+    plan, problems = None, problems_of(request, definitions, await account_providers(session))
     if not problems:
         try:
             plan = plan_out(await make_plan(request, session, environment), environment)
@@ -179,7 +187,7 @@ async def copy_environment(
         except Busy:  # cannot happen for a new environment; the user can plan from Build
             pass
     return {"environment": await environment_out(request, session, environment),
-            "plan": plan, "problems": problems, "not_carried": [*left, *made.not_carried]}  # fmt: skip
+            "plan": plan, "problems": problems, "not_carried": not_carried}  # fmt: skip
 
 
 async def elsewhere(request, session, environment, body: RebuildBody):
