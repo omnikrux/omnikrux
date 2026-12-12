@@ -8,8 +8,9 @@ from omnikrux.infra.codegen import hetzner
 
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
-PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean")
+PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean", "cloudflare")
 _BIG = ("aws", "azure", "gcp", "oci")  # the clouds with every neutral type
+_CLOUDFLARE = ("dns_zone", "certificate")
 _HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
@@ -395,10 +396,15 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         problems.append(("type", "OmniKrux cannot build this type."))
     if provider not in PROVIDERS:
         problems.append(
-            ("provider", "Choose AWS, Azure, Google Cloud, Oracle, Hetzner or DigitalOcean.")
+            (
+                "provider",
+                "Choose AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean or Cloudflare.",
+            )
         )
     if provider == "hetzner" and type_ in CORE and type_ not in _HETZNER:
         problems.append(("type", "Hetzner has no such block."))
+    if provider == "cloudflare" and type_ in CORE and type_ not in _CLOUDFLARE:
+        problems.append(("type", "Cloudflare has no such block."))
     if not _text(definition.get("account_id")):
         problems.append(("account_id", "Choose a cloud account."))
     if not _text(definition.get("region")):

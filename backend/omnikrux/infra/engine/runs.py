@@ -54,17 +54,28 @@ HETZNER_WRITE = "Changes need a Hetzner API token with Read & Write."
 DO_WRITE = (
     "Changes need a DigitalOcean token with create, update and delete scopes for what they touch."
 )
+CF_WRITE = (
+    "Changes need a Cloudflare API token with Edit permissions for what they touch: Zone, DNS, "
+    "SSL and Certificates, or Workers R2 Storage."
+)
 _DO_SCOPES = {"droplet": "droplet", "volume": "block_storage", "vpc": "vpc", "firewall": "firewall",
               "database": "database", "domain": "domain", "record": "domain",
               "loadbalancer": "load_balancer", "certificate": "certificate",
               "kubernetes": "kubernetes"}  # fmt: skip
 _DO_REFUSED = re.compile(r"digitalocean_([a-z]+)")
-_FORBIDDEN = re.compile(r"forbidden|insufficient permission|not authorized", re.IGNORECASE)
+_FORBIDDEN = re.compile(
+    r"forbidden|insufficient permission|not authorized|authentication error", re.IGNORECASE
+)
 ONE_ACCOUNT = "An environment uses one account per cloud for now."
 _VARIABLE = re.compile(r'variable\s+"([A-Za-z0-9_]+)"\s*\{')
 _SENSITIVE = re.compile(r"\bsensitive\s*=\s*true\b")
 _SCOPE = re.compile(r'\bdescription\s*=\s*"scope:([^"]+)"')
-SCOPE_ENV = {"azure": "ARM_SUBSCRIPTION_ID", "gcp": "GOOGLE_PROJECT", "oci": "OMNIKRUX_OCI_TENANCY"}
+SCOPE_ENV = {
+    "azure": "ARM_SUBSCRIPTION_ID",
+    "gcp": "GOOGLE_PROJECT",
+    "oci": "OMNIKRUX_OCI_TENANCY",
+    "cloudflare": "OMNIKRUX_CF_ACCOUNT",
+}
 
 log = logging.getLogger(__name__)
 
@@ -419,6 +430,8 @@ class Runs:
                     needs = HETZNER_WRITE if "HCLOUD_TOKEN" in run.env else ""
                     if "DIGITALOCEAN_TOKEN" in run.env:
                         needs = DO_WRITE
+                    if "CLOUDFLARE_API_TOKEN" in run.env:
+                        needs = CF_WRITE
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:

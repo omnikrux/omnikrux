@@ -7,7 +7,7 @@ from typing import Literal
 from omnikrux.clusters.kubeconfig import guess_environment
 from omnikrux.clusters.models import Environment, Provider
 
-CloudProvider = Literal["azure", "aws", "gcp", "oci", "hetzner", "digitalocean"]
+CloudProvider = Literal["azure", "aws", "gcp", "oci", "hetzner", "digitalocean", "cloudflare"]
 
 
 class TokenCloud(StrEnum):
@@ -15,6 +15,7 @@ class TokenCloud(StrEnum):
 
     HETZNER = "hetzner"
     DIGITALOCEAN = "digitalocean"
+    CLOUDFLARE = "cloudflare"
 
 
 KUBE_PROVIDER: dict[CloudProvider, Provider | TokenCloud] = {
@@ -24,6 +25,7 @@ KUBE_PROVIDER: dict[CloudProvider, Provider | TokenCloud] = {
     "oci": Provider.OKE,
     "hetzner": TokenCloud.HETZNER,
     "digitalocean": TokenCloud.DIGITALOCEAN,
+    "cloudflare": TokenCloud.CLOUDFLARE,
 }
 CredentialSourceKind = Literal["cli", "entered", "workload"]
 

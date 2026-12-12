@@ -96,7 +96,7 @@ def test_revoked_grant_expires_once(hub):
             "message": "Google sign-in for ana@example.com expired. Sign in again in Settings.",
         }
     assert len(hub.outside.to(GOOGLE_TOKEN)) == 1  # expired: no more calls to Google
-    notices = hub.run(hub.app.state.notices.list())
+    notices = hub.get("/api/hub/notices").json()["notices"]
     assert [(n["title"], n["level"], n["link"]) for n in notices] == [
         ("Google sign-in for ana@example.com expired", "warning", "/#/settings/mail-accounts")
     ]

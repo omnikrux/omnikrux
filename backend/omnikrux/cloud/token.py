@@ -1,4 +1,4 @@
-"""Clouds whose only login is an API token typed into Settings (Hetzner, DigitalOcean)."""
+"""Clouds whose only login is an API token typed into Settings (Hetzner, DigitalOcean, Cloudflare)."""
 
 from omnikrux.cloud.adapters import (
     AccountIdentity,
@@ -32,6 +32,17 @@ TOKEN_CLOUDS = {
         "/droplets?per_page=1",
         ("droplets", "volumes", "vpcs", "firewalls"),
     ),
+    # the account id (checked to be hex when typed in) is the "project" the user gives
+    "cloudflare": (
+        "Cloudflare",
+        "cloudflare_api",
+        "/zones?per_page=1&account.id={project}",
+        ("zones",),
+    ),
+}
+NEEDS = {
+    "digitalocean": " (it needs droplet:read, block_storage:read, vpc:read and firewall:read)",
+    "cloudflare": " (it needs Zone: Read on this account)",
 }
 
 
@@ -46,32 +57,35 @@ class TokenAdapter:
         raise NotImplementedError("A token cloud has no command line login.")
 
     async def verify(self, account: AccountConfig) -> AccountIdentity:
-        await self._get(account, self._probe)
+        await self._get(account, self._probe.replace("{project}", account.settings["project"]))
         # The API names no project for a token, so the name the user typed is the identity.
         project = account.settings["project"]
-        return AccountIdentity(project.casefold(), project, "API token")
+        return AccountIdentity(
+            project.casefold(), account.settings.get("name") or project, "API token"
+        )
 
     async def _get(self, account: AccountConfig, path: str) -> dict:
         return await self._http.json(
             "GET",
             self._base + path,
             cloud=self._cloud,
-            action="check the API token"
-            + (
-                " (it needs droplet:read, block_storage:read, vpc:read and firewall:read)"
-                if self.provider == "digitalocean"
-                else ""
-            ),
+            action="check the API token" + NEEDS.get(self.provider, ""),
             headers={"Authorization": f"Bearer {account.secret['token']}"},
         )
 
     async def fingerprint(self, account: AccountConfig) -> set[str]:
         """What this token's project owns. Empty for a project with nothing in it yet."""
         # shortcut: the first page of each list, enough to share an id with the same project
+        if (
+            self.provider == "cloudflare"
+        ):  # the account id is its identity; a token can reach several
+            return set()
         found = set()
         for what in self._owned:
             page = await self._get(account, f"/{what}?per_page=50")
-            found.update(f"{what}/{item['id']}" for item in page[what])
+            found.update(
+                f"{what}/{item['id']}" for item in page.get("result") or page.get(what, [])
+            )
         return found
 
     async def discover(self, account: AccountConfig) -> DiscoveryResult:
@@ -86,7 +100,12 @@ class TokenAdapter:
 
     async def lend(self, account: AccountConfig) -> dict:
         """The keys themselves: these clouds mint no short-lived ones. Never stored by the app."""
-        return dict(account.secret)
+        lent = dict(account.secret)
+        if self.provider == "cloudflare":
+            lent["account_id"] = account.settings[
+                "project"
+            ]  # not a secret: the scan and applies need it
+        return lent
 
     def forget(self, account_id: str) -> None:
         pass  # read when needed, nothing cached

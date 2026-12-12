@@ -35,6 +35,7 @@ ACCOUNT_KINDS = {
     "azure": "Azure subscription",
     "hetzner": "Hetzner project",
     "digitalocean": "DigitalOcean team",
+    "cloudflare": "Cloudflare account",
     "aws": "AWS account",
     "gcp": "Google Cloud project",
     "oci": "Oracle Cloud tenancy",

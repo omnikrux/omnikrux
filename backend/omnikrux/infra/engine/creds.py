@@ -76,6 +76,9 @@ async def cloud_env(
             if lent.get("spaces_access_key"):
                 env["SPACES_ACCESS_KEY_ID"] = lent["spaces_access_key"]
                 env["SPACES_SECRET_ACCESS_KEY"] = lent["spaces_secret_key"]
+        elif provider == "cloudflare":
+            env["CLOUDFLARE_API_TOKEN"] = lent["token"]
+            env["OMNIKRUX_CF_ACCOUNT"] = lent["account_id"]  # runs.SCOPE_ENV
         elif provider == "gcp":
             env["GOOGLE_OAUTH_ACCESS_TOKEN"] = lent["token"]
             if lent.get("project"):
