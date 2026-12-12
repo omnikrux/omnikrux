@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -76,8 +77,20 @@ def tofu_init(files: dict[str, str], folder: Path) -> dict[str, str]:
     return env
 
 
+def drop_providers(folder: Path) -> None:
+    """Deletes the provider copies `tofu init` made (the Windows cache copies, never links)."""
+    shutil.rmtree(folder / ".terraform", ignore_errors=True)
+
+
 def validate(files: dict[str, str], folder: Path) -> None:
     """`tofu init` then `tofu validate`: fails with the providers' own words."""
+    try:
+        _validate(files, folder)
+    finally:
+        drop_providers(folder)
+
+
+def _validate(files: dict[str, str], folder: Path) -> None:
     env = tofu_init(files, folder)
     checked = subprocess.run([TOFU, "validate", "-json", "-no-color"], cwd=folder, env=env,
                              capture_output=True, text=True, timeout=600, check=False)  # fmt: skip
@@ -93,6 +106,13 @@ def imports_reach_the_read(text: str, folder: Path, sign_in) -> None:
     run: every id gets past the provider's own parsing to its first read. `sign_in(folder)` gives
     the run's login env, written into the run folder as a real run writes it."""
     head = re.sub(r'(?ms)^(resource|data) "\w+" "\w+" \{\n.*?^\}\n', "", text)
+    try:
+        _imports_reach_the_read(head, folder, sign_in)
+    finally:
+        drop_providers(folder)
+
+
+def _imports_reach_the_read(head: str, folder: Path, sign_in) -> None:
     env = tofu_init({"main.tf": head}, folder)
     env |= asyncio.run(sign_in(folder)) | {"HTTPS_PROXY": DEAD, "HTTP_PROXY": DEAD}
     env |= {f"TF_VAR_{v}": "unused" for v in re.findall(r'(?m)^variable "(\w+)"', head)}

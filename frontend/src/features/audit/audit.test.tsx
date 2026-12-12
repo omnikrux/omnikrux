@@ -83,6 +83,20 @@ function auditWidths(byRow: Record<string, number>, column = 80) {
 }
 
 describe("audit view", () => {
+  it("shows an Email or Calendar record with its app badge, not a cluster one", async () => {
+    const event = record(1, { app: "calendar", action: "calendar_event_create", kind: "event", name: "Work", cluster_id: null as never,
+      cluster_name: null as never, provider: null as never, namespace: null, message: null });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/clusters") return json(CLUSTERS);
+      if (url === "/api/audit/clusters") return json([]);
+      return json({ records: [event], next_before: null });
+    }));
+    render(<QueryClientProvider client={new QueryClient()}><AuditFixture View={AuditView} /></QueryClientProvider>);
+    const row = (await screen.findByText("Work")).closest("[role=row]") as HTMLElement;
+    expect(within(row).getByLabelText("Calendar")).toBeTruthy();
+    expect(row.textContent).not.toContain("K8S");
+  });
+
   it("shows a Cloud record as Cloud, says what the apply planned and links to Build", async () => {
     const cloud = record(1, { app: "infra", action: "infra_apply", kind: "environment", name: "shop/dev", cluster_id: null as never,
       cluster_name: null as never, provider: null as never, namespace: null, message: null, details: { plan: "p1", changes: { create: 1, update: 2 } } });

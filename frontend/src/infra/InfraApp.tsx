@@ -40,12 +40,16 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isConte
 function EmptyState() {
   // Removing the last login must not hide what is still managed: code, plans and billed snapshots.
   const held = useEnvironments().data?.environments.length;
+  // Accounts are added in Settings, which is the administrator's.
+  const admin = useCan("omnikrux", "admin");
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1>Cloud</h1>
       <p>See, search and debug everything you run in AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean, Cloudflare and Proxmox in one place.</p>
       <p className={styles.hint}>OmniKrux reads your clouds with the accounts you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
-      <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud account in Settings</a>
+      {admin
+        ? <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/kubernetes">Add a cloud account in Settings</a>
+        : <p>Ask an administrator to add a cloud account.</p>}
       {!!held && <p><a href="#/infra/build">See your environments in Build</a></p>}
     </section>
   );
