@@ -40,6 +40,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [more, setMore] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [ended, setEnded] = useState<string | null>(null);
 
   if (people.isError) return <p role="alert" className={h.err}>People and grants could not be read. {failure(people.error)}</p>;
   if (!people.data) return <p className={s.notice} role="status">Reading who has access…</p>;
@@ -61,6 +62,18 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     await reload();
   }
 
+  async function endSessions(row: Row) {
+    setMore(null);
+    if (!window.confirm(`Sign ${row.name} out everywhere? Their open pages need a new sign-in.`)) return;
+    setProblem(null);
+    setEnded(null);
+    try {
+      await deleteEmpty(`/api/hub/people/${encodeURIComponent(row.id)}/sessions`);
+      setEnded(`${row.name} is signed out everywhere.`);
+    } catch (e) { setProblem(failure(e)); }
+    await reload();
+  }
+
   return <>
     <div className={a.bar}>
       <div className={a.seg} role="group" aria-label="Show">{VIEWS.map(([id, words]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{words}</button>)}</div>
@@ -68,6 +81,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
       {admin && <button type="button" className={`${a.primary} ${s.push}`} onClick={() => setEditing({ subject: null, chip: null })}>Add grant</button>}
     </div>
     {problem && <p role="alert" className={h.err}>{problem}</p>}
+    {ended && <p role="status" className={h.sm}>{ended}</p>}
     <div className={a.tableCard}><table className={a.table}>
       <thead><tr><th>Who</th><th>What they can do</th><th><span className={s.sr}>Actions</span></th></tr></thead>
       <tbody>
@@ -80,9 +94,12 @@ export function PeopleSection({ admin }: { admin: boolean }) {
               {row.local ? <GrantChip role="admin" words="all apps" /> : chips(row.grants).map(chip => <GrantChip key={chip.key} role={chip.role} words={scopeWords(chip.app, chip.scope, scopes.names)} onClick={admin ? () => setEditing({ subject: row, chip }) : undefined} />)}
               {admin && !row.local && <button type="button" className={a.addGrant} aria-label={`Add grant for ${row.name}`} onClick={() => setEditing({ subject: row, chip: null })}>Add grant</button>}
             </span></td>
-            <td className={a.last}>{admin && row.grants.length > 0 && (more === `${row.kind}-${row.id}`
-              ? <button type="button" onClick={() => void removeAll(row)} onBlur={() => setMore(null)} autoFocus>Remove all grants</button>
-              : <button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} onClick={() => setMore(`${row.kind}-${row.id}`)}>…</button>)}</td>
+            <td className={a.last}>{admin && (row.kind === "user" || row.grants.length > 0) && (more === `${row.kind}-${row.id}`
+              ? <span onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMore(null); }}>
+                {row.kind === "user" && <button type="button" onClick={() => void endSessions(row)} autoFocus>End sessions</button>}
+                {row.grants.length > 0 && <button type="button" onClick={() => void removeAll(row)} autoFocus={row.kind !== "user"}>Remove all grants</button>}
+              </span>
+              :<button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} onClick={() => setMore(`${row.kind}-${row.id}`)}>…</button>)}</td>
           </tr>)}
         </Fragment>)}
       </tbody>

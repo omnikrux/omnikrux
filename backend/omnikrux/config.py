@@ -79,8 +79,13 @@ class Settings(BaseSettings):
     cloud_endpoints: Annotated[str | None, NoDecode] = None
     cloud_discovery_seconds: int = 600
     # OMNIKRUX_AUDIT_KEEP_DAYS: finished audit records older than this many days are deleted
-    # once a day. 0: kept for ever. Set, it wins over the retention chosen in Settings.
+    # once a day. 0: kept for ever. Set, it wins over the retention chosen in Settings; a value
+    # under the floor (90 days) is raised to it.
     audit_keep_days: int | None = Field(default=None, ge=0)
+    # OMNIKRUX_TRUSTED_PROXIES (hub): the addresses or networks (10.0.0.0/8) of the reverse
+    # proxies in front of the hub, comma-separated. Only their X-Forwarded-Proto and
+    # X-Forwarded-For count; unset, no one's do.
+    trusted_proxies: Annotated[list[str], NoDecode] = []
     # OMNIKRUX_ALERT_ENGINE: false turns off OmniKrux's own alert checks (rules that run in
     # Prometheus or Loki keep running there).
     alert_engine: bool = True
@@ -108,11 +113,23 @@ class Settings(BaseSettings):
         keys = {app: getattr(self, f"join_key_{app}") for app in JOIN_KEY_APPS}
         return {app: key for app, key in keys.items() if key}
 
-    @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", mode="before")
+    @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", "trusted_proxies", mode="before")
     @classmethod
     def _split_hosts(cls, value: object) -> object:
         if isinstance(value, str):
             return [h.strip() for h in value.split(",") if h.strip()]
+        return value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _networks(cls, value: list[str]) -> list[str]:
+        for item in value:
+            try:
+                ipaddress.ip_network(item, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"OMNIKRUX_TRUSTED_PROXIES takes IP addresses or networks, not {item!r}."
+                ) from None
         return value
 
     @property
@@ -209,6 +226,11 @@ def load_settings(*, join_key: bool = False) -> Settings:
         settings = get_settings()
     except ValidationError as exc:
         fields = {error["loc"] for error in exc.errors(include_input=False, include_context=False)}
+        if ("trusted_proxies",) in fields:
+            raise SystemExit(
+                "OmniKrux can't start: OMNIKRUX_TRUSTED_PROXIES must list IP addresses or "
+                "networks like 10.0.0.0/8, separated by commas."
+            ) from None
         if ("cloud_discovery_seconds",) in fields:
             raise SystemExit(
                 "OmniKrux can't start: OMNIKRUX_CLOUD_DISCOVERY_SECONDS must be a whole "

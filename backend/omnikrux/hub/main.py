@@ -14,9 +14,10 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from omnikrux.appkit import BodyLimitGuard
-from omnikrux.audit.api import keep_days
+from omnikrux.audit.api import KEEP_MIN, keep_days
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -149,6 +150,13 @@ def create_app(
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
+        if settings.audit_keep_days and settings.audit_keep_days < KEEP_MIN:
+            raised = (
+                f"OMNIKRUX_AUDIT_KEEP_DAYS={settings.audit_keep_days} is under the floor: "
+                f"audit records are kept {KEEP_MIN} days."
+            )
+            log.warning(raised)
+            await notices.add("hub", raised, None, "#/audit", "warning")
         people = People(sessionmaker, box)
         app.state.people = people
         app.state.oidc = Oidc(outside)
@@ -215,6 +223,10 @@ def create_app(
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(BodyLimitGuard)
     app.add_middleware(SignInGate)  # inside the trusted-host check, before any body is read
+    if settings.trusted_proxies:
+        # Inside the host and join-key checks, which judge the real peer; the gate and the
+        # routes see the browser's scheme and address as the trusted proxy reports them.
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
     # shortcut: addresses are learned from the first join-key call, so right after a restart an
     # app address is not yet refused on the public port; resolve the service names at start.
     app_addresses: set[str] = set()

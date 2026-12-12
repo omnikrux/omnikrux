@@ -294,6 +294,12 @@ class People:
             await session.execute(delete(SessionRecord).where(SessionRecord.id == key))
             await session.commit()
 
+    async def end_sessions(self, user_id: str) -> None:
+        """Signs a person out everywhere."""
+        async with self._sessionmaker() as session:
+            await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user_id))
+            await session.commit()
+
     async def _grants(
         self, session: AsyncSession, user: UserRecord, *, groups: bool = True
     ) -> tuple[Grant, ...]:

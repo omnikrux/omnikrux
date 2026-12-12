@@ -177,6 +177,7 @@ Action = Literal[
     "token_revoke",
     "sso_change",
     "session_settings_change",
+    "sessions_end",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"

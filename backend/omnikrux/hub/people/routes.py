@@ -80,6 +80,7 @@ class Failures:
 
     def __init__(self) -> None:
         self._seen: dict[str, deque[float]] = {}
+        self._reported: dict[str, float] = {}  # lockouts already recorded, by key
         # One password check at a time: each scrypt check takes 32 MB, and one at a time keeps
         # the try count exact under a burst. Break-glass is rare, so the wait never matters.
         self.one_at_a_time = asyncio.Lock()
@@ -99,6 +100,15 @@ class Failures:
                 429, "too_many_tries", "Too many wrong tries. Wait 15 minutes and try again."
             )
 
+    def first_refusal(self, key: str) -> bool:
+        """True once per lockout window: the refusal worth one audit record and one notice."""
+        now = time.monotonic()
+        self._reported = {k: t for k, t in self._reported.items() if now - t <= FAILURES_KEPT}
+        if key in self._reported:
+            return False
+        self._reported[key] = now
+        return True
+
     def add(self, *keys: str) -> None:
         now = time.monotonic()
         # Forget keys with no recent failure, so a new user name per try cannot grow this.
@@ -115,9 +125,38 @@ def _address(request: Request) -> str:
 
 
 def _secure(request: Request) -> bool:
-    """Secure cookies whenever the browser came over HTTPS (here or at a proxy in front)."""
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    return request.url.scheme == "https" or forwarded == "https"
+    """Secure cookies whenever the browser came over HTTPS: here, or at a proxy in front listed
+    in OMNIKRUX_TRUSTED_PROXIES (its X-Forwarded-Proto has already set the scheme)."""
+    return request.url.scheme == "https"
+
+
+async def _check_failures(
+    request: Request, key: str, limit: int, method: str, username: str | None = None
+) -> None:
+    """429 past the try limit; the first refusal of a lockout is audited and noticed once."""
+    failures: Failures = request.app.state.failures
+    if failures.under(key, limit):
+        return
+    if failures.first_refusal(key):
+        address = _address(request)
+        who = f"{username} (break-glass)" if username else address
+        await _event(
+            request,
+            who,
+            "sign_in",
+            username,
+            "failed",
+            "Locked out for 15 minutes after too many wrong tries.",
+            {"method": method, "address": address, "lockout": True},
+        )
+        await request.app.state.notices.add(
+            "hub",
+            f"Sign-in locked for 15 minutes after too many wrong tries from {address}",
+            None,
+            "#/audit",
+            "warning",
+        )
+    failures.check(key, limit)
 
 
 def _set_session(response: Response, request: Request, secret: str) -> None:
@@ -226,7 +265,7 @@ async def _check_code(request: Request, code: str) -> None:
     state = request.app.state
     if await _people(request).claimed():
         raise _fail(409, "already_set_up", "OmniKrux is already set up. Sign in instead.")
-    state.failures.check(_address(request))
+    await _check_failures(request, _address(request), MAX_FAILURES, "setup_code")
     if not setup_code_matches(code, state.setup_code):
         state.failures.add(_address(request))
         raise _fail(
@@ -310,11 +349,11 @@ async def sign_in_break_glass(
     known = user is not None and user.subject == username
     # Checked before the line forms, so one guesser cannot keep the real admin waiting, and
     # again inside the lock, so a parallel burst cannot pass it all at once.
-    state.failures.check(address, MAX_ADDRESS_FAILURES)
-    state.failures.check(key)
+    await _check_failures(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+    await _check_failures(request, key, MAX_FAILURES, "break_glass", username)
     async with state.failures.one_at_a_time:
-        state.failures.check(address, MAX_ADDRESS_FAILURES)
-        state.failures.check(key)
+        await _check_failures(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+        await _check_failures(request, key, MAX_FAILURES, "break_glass", username)
         ok = await asyncio.to_thread(
             password_matches, body.password, user.password_hash if known and user else None
         )
@@ -579,6 +618,18 @@ class SubjectGrantIn(GrantIn):
 async def list_people(request: Request) -> dict[str, Any]:
     people = _people(request)
     return {"users": await people.users(), "grants": await people.grants()}
+
+
+@router.delete("/api/hub/people/{user_id}/sessions", status_code=204)
+async def end_sessions(user_id: str, request: Request) -> Response:
+    people = _people(request)
+    who = next((u["name"] for u in await people.users() if u["id"] == user_id), None)
+    if who is None:
+        raise _fail(404, "not_found", "That person doesn't exist.")
+    async with audited_change(request, "sessions_end", "Person", who, {"user": user_id}):
+        await people.end_sessions(user_id)
+    request.app.state.streams.check_soon()  # their open streams close too
+    return Response(status_code=204)
 
 
 @router.get("/api/hub/grants")
