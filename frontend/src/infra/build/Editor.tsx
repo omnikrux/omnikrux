@@ -24,6 +24,7 @@ import CodeSpace from "../code/CodeSpace";
 import { setMode, useMode } from "../code/mode";
 
 const CopyPanel = lazy(() => import("./Replicate").then(m => ({ default: m.CopyPanel })));
+const SaveTemplate = lazy(() => import("./SaveTemplate"));
 const RebuildPanel = lazy(() => import("./Replicate").then(m => ({ default: m.RebuildPanel })));
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
@@ -151,7 +152,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const [acting, setActing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [forgetting, setForgetting] = useState(false);
-  const [replica, setReplica] = useState<"copy" | "rebuild" | null>(null);
+  const [replica, setReplica] = useState<"copy" | "rebuild" | "template" | null>(null);
   // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
   const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
@@ -304,6 +305,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
           </>
         )}
         {!planId && !applying && wholeApp && <button type="button" className={shared.btn} onClick={() => setReplica("copy")}>Copy</button>}
+        {!planId && !applying && wholeApp && <button type="button" className={shared.btn} onClick={() => setReplica("template")}>Save as template</button>}
         {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
         {can && !planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
         {can && !planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
@@ -316,7 +318,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
             onClick={() => (forgetting ? act(async () => { await removeEnvironment(env.id); location.hash = "#/infra/build"; }) : setForgetting(true))}>{forgetting ? "Press again to remove the state" : "Remove the state"}</button>}
         </p>
       )}
-      {replica && <Suspense fallback={null}>{replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
+      {replica && <Suspense fallback={null}>{replica === "template" ? <SaveTemplate env={env} onClose={() => setReplica(null)} /> : replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
