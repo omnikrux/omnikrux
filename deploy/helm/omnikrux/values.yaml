@@ -69,3 +69,7 @@ infra:
 # Allowed Host header values, comma separated, when you reach the hub by a name other than
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.
 allowedHosts: ""
+
+# Servers on your own network that a Proxmox account may reach: host names or IPs,
+# comma-separated. Public addresses need no entry.
+onpremHosts: ""
