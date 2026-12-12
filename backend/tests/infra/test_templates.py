@@ -75,6 +75,7 @@ def test_a_template_of_another_cloud_asks_for_the_picks_a_move_needs():
         "B_Standard_B1ms")  # fmt: skip
 
 
+@needs_tofu
 async def test_save_as_template_use_it_elsewhere_and_delete_it(build):  # noqa: F811
     client = build.client
     env = await new_env(client, "prod")
