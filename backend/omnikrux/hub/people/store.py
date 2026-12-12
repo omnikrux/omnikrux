@@ -489,6 +489,18 @@ class People:
         groups = frozenset(user.groups or []) if fresh else frozenset()
         return Person(user.id, groups, user.kind == "break_glass")
 
+    async def person_by_id(self, user_id: str | None) -> Person | None:
+        """A person by their user id (who set up a channel), or None when gone.
+        shortcut: groups as last seen, not checked for staleness; do that if a channel's
+        maker can keep a group's account after they stopped signing in."""
+        if user_id is None:
+            return None
+        async with self._sessionmaker() as session:
+            user = await session.get(UserRecord, user_id)
+        if user is None:
+            return None
+        return Person(user.id, frozenset(user.groups or []), user.kind == "break_glass")
+
     async def by_id(self, identity: Identity) -> Identity | None:
         """The caller an app named, with their grants as they are now (an app is only told its
         own grants), or None when they are gone."""

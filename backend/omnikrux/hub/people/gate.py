@@ -48,7 +48,6 @@ SETTINGS_READS = (
     "/api/cloud/logins",
 )
 # Hub writes any signed-in person may send.
-# shortcut: notices are read and cleared hub-wide, not per person; make them per person with X43.
 ANYONE_WRITES = (re.compile(r"/api/hub/notices(/.*)?"), re.compile(r"/api/clusters/[^/]+/retry"))
 SIGNED_IN = ("", "")
 # Mail and calendar accounts are personal (the routes check who owns each): Viewer on OmniKrux,

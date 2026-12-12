@@ -5,6 +5,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 
 import httpx
 
@@ -16,6 +17,10 @@ from omnikrux.hub.notify.senders import DeliveryFailed, Outgoing, deliver
 
 log = logging.getLogger(__name__)
 CHANNELS_LINK = "/#/settings/channels"
+NOT_SHARED = (
+    "The mail account is no longer shared with the person who set up this channel. "
+    "Pick another account for it."
+)
 
 
 @dataclass
@@ -29,6 +34,9 @@ class NotifyRequest:
     late: bool = False
     bell_only: bool = False  # stored in the bell, sent to no channel (not even the default)
     account: str | None = None  # about this personal account: in the bell of its people only
+    cluster: str | None = None  # where it happened: in the bell of the people whose grant covers it
+    namespace: str | None = None
+    environment: str | None = None
 
 
 class Notifier:
@@ -47,7 +55,15 @@ class Notifier:
         """`base` is the public address links are made absolute with; `actor` goes in the log."""
         title = f"{req.title} (late)" if req.late else req.title
         notice_id = await self.notices.add(
-            req.app, title, iso(req.when), req.link, req.level, req.account
+            req.app,
+            title,
+            iso(req.when),
+            req.link,
+            req.level,
+            req.account,
+            req.cluster,
+            req.namespace,
+            req.environment,
         )
         if req.bell_only:
             return {"notice_id": notice_id, "results": []}
@@ -82,7 +98,8 @@ class Notifier:
         except AuditUnavailable as exc:
             return f"Not sent: {no_audit_message(exc)}"
         try:
-            await deliver(channel.kind, channel.settings, secret, out, self._http, self._lend)
+            lend = partial(self._lend, channel.created_by)
+            await deliver(channel.kind, channel.settings, secret, out, self._http, lend)
         except DeliveryFailed as exc:
             await self._audit.finish(record, "failed", exc.reason)
             return exc.reason
@@ -93,10 +110,16 @@ class Notifier:
         await self._audit.finish(record, "succeeded")
         return None
 
-    async def _lend(self, account_id: str) -> dict:
+    async def _lend(self, created_by: str | None, account_id: str) -> dict:
+        """Lends for the person who set the channel up, only while they may use the account."""
+        person = await self._accounts.people.person_by_id(created_by)
+        if person is None:  # fail closed: a channel nobody answers for sends nothing
+            raise DeliveryFailed(NOT_SHARED)
         try:
-            return await self._accounts.lend(account_id, "hub", "mail.send")
+            return await self._accounts.lend(account_id, "hub", "mail.send", person)
         except LendError as exc:
+            if exc.code == "account_not_found" and await self._accounts.store.get(account_id):
+                raise DeliveryFailed(NOT_SHARED) from None
             raise DeliveryFailed(exc.message) from None
 
     async def _one(self, channel_id: str, out: Outgoing, actor: str) -> dict:

@@ -72,9 +72,16 @@ class HubCloud:
         """An Oracle login's Customer Secret Key for one run with state in a bucket: never cached."""
         return await self._call("POST", f"/internal/cloud/accounts/{_seg(account_id)}/state-key")
 
-    async def notify(self, title: str, link: str) -> bool:
-        """A bell notice; False when the hub did not take it, so the caller tries next time."""
-        body = {"app": "infra", "title": title[:200], "link": link, "level": "warning"}
+    async def notify(self, title: str, link: str, environment: str) -> bool:
+        """A bell notice for one environment (only people whose grant covers it see it); False
+        when the hub did not take it, so the caller tries next time."""
+        body = {
+            "app": "infra",
+            "title": title[:200],
+            "link": link,
+            "level": "warning",
+            "environment": environment,
+        }
         try:
             await self._hub.call("POST", "/internal/notify", body)
         except (HubUnreachable, HubAnswered) as exc:
