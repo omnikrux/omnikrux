@@ -23,13 +23,12 @@ NOW = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
-def lean_tofu_folders(request):
+def lean_tofu_folders(tmp_path):
     """Real `tofu init` copies whole providers into `.terraform` (up to 6 GB a test): drop
     them when the test ends, pass or fail."""
     yield
-    if "tmp_path" in request.fixturenames:
-        for found in request.getfixturevalue("tmp_path").rglob(".terraform"):
-            shutil.rmtree(found, ignore_errors=True)
+    for found in tmp_path.rglob(".terraform"):
+        shutil.rmtree(found, ignore_errors=True)
 
 
 def signed_in(*grants: tuple[str, str | None]) -> dict:
