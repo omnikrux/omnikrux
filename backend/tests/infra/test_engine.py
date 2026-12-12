@@ -299,6 +299,13 @@ def test_a_run_writes_the_code_byte_for_byte(tmp_path):
         assert run.read("main.tf") == b"a\r\nb\n"
 
 
+def test_a_run_leaves_no_provider_copy_behind(tmp_path):
+    with Run("tofu", tmp_path, {"main.tf": ""}) as run:
+        (run.folder / ".terraform" / "providers").mkdir(parents=True)
+        (run.folder / ".terraform" / "providers" / "plugin").write_bytes(b"x")
+    assert not run.folder.exists()
+
+
 def test_helpers_for_drift_and_adopt():
     state = {"resources": [
         {"mode": "managed", "type": "aws_instance", "name": "web",

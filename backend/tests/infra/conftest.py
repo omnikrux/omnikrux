@@ -1,12 +1,14 @@
 """Cloud's served app against a fake hub and fake cloud readers: no cloud is ever reached."""
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 import pytest_asyncio
 from fastapi import FastAPI, HTTPException
 
@@ -18,6 +20,16 @@ from omnikrux.security.identity import HEADER, Grant, Identity
 from tests.hub.split import KEY, bind, serving
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def lean_tofu_folders(request):
+    """Real `tofu init` copies whole providers into `.terraform` (up to 6 GB a test): drop
+    them when the test ends, pass or fail."""
+    yield
+    if "tmp_path" in request.fixturenames:
+        for found in request.getfixturevalue("tmp_path").rglob(".terraform"):
+            shutil.rmtree(found, ignore_errors=True)
 
 
 def signed_in(*grants: tuple[str, str | None]) -> dict:
