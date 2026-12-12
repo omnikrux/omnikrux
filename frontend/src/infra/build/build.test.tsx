@@ -859,3 +859,52 @@ describe("copy and rebuild", () => {
     await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/rebuild")).toHaveLength(1));
   });
 });
+
+describe("templates", () => {
+  const starters = ["web-service", "postgres"].flatMap(s => ["aws", "azure"].map(c => ({ id: `${s}/${c}`, starter: s, cloud: c, name: s === "postgres" ? "Postgres with backups" : "Web service", description: "A starter.", params: [], prefix: false })));
+  const listed = (templates: unknown[] = []) => { routes["GET /api/infra/templates"] = () => [200, { templates, starters }]; };
+
+  it("shows the starters and one line on how to save a template when none is saved", async () => {
+    listed();
+    open("#/infra/build/templates");
+    expect(await screen.findByText(/No templates saved yet/)).toBeTruthy();
+    expect(screen.getByText(/choose Save as template/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use Postgres with backups on Azure" })).toBeTruthy();
+  });
+
+  it("keeps the plan shut until every missing value is filled, then makes the plan", async () => {
+    listed();
+    const rows = (image: string) => [{ key: "web", path: "extras.image", label: "Image", value: image || null, options: null, missing: !image }];
+    routes["POST /api/infra/templates/use/preview"] = b => [200, { rows: rows(b.values["web:extras.image"] ?? ""), not_carried: [], problems: [] }];
+    routes["POST /api/infra/templates/use/cost"] = () => [200, { cost: { monthly_usd: 31.5, unpriced: 0, reason: null, link: null, usage_based: false, listed_at: null } }];
+    routes["POST /api/infra/templates/use"] = () => [201, { environment: { id: "e9" }, plan: { id: "p9" } }];
+    routes["GET /api/infra/coverage"] = () => [200, { accounts: [{ id: "a1", regions: [{ region: "eu-west-1", enabled: true }] }] }];
+    open("#/infra/build/templates");
+    fireEvent.click(await screen.findByRole("button", { name: "Use Web service on AWS" }));
+    const dialog = await screen.findByRole("dialog", { name: /Use Web service on AWS/ });
+    fireEvent.change(within(dialog).getByLabelText("Service"), { target: { value: "shop" } });
+    fireEvent.change(within(dialog).getByLabelText("Environment name"), { target: { value: "staging" } });
+    fireEvent.change(await within(dialog).findByLabelText("Region"), { target: { value: "eu-west-1" } });
+    const make = within(dialog).getByRole("button", { name: "Make the plan" }) as HTMLButtonElement;
+    fireEvent.change(await within(dialog).findByLabelText("web image"), { target: { value: "ami-1" } });
+    expect(await within(dialog).findByText(/About \$31\.50\/mo/)).toBeTruthy();
+    await waitFor(() => expect(make.disabled).toBe(false));
+    fireEvent.click(make);
+    await waitFor(() => expect(location.hash).toBe("#/infra/build/e9?plan=p9"));
+    expect(sent("POST", "/api/infra/templates/use")[0].body).toMatchObject({ template_id: "web-service/aws", service: "shop", name: "staging", account_id: "a1", region: "eu-west-1", values: { "web:extras.image": "ami-1" } });
+  });
+
+  it("saves an environment as a template with the sizes ticked and refuses a taken name in words", async () => {
+    routes["GET /api/infra/environments/e1/template"] = () => [200, { fields: [{ key: "orders-db", path: "core.size", label: "Size", type: "database", value: "db.t3.micro" }, { key: "orders-db", path: "core.engine", label: "Engine", type: "database", value: "postgres" }], not_carried: [] }];
+    routes["POST /api/infra/environments/e1/template"] = () => [409, { detail: { code: "name_taken", message: "A template named Shop already exists." } }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "Save as template" }));
+    const dialog = await screen.findByRole("dialog", { name: /Save orders/ });
+    fireEvent.change(await within(dialog).findByLabelText("Template name"), { target: { value: "Shop" } });
+    expect((within(dialog).getByLabelText(/orders-db size/) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByLabelText(/orders-db engine/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Save template with/ }));
+    expect(await within(dialog).findByText("A template named Shop already exists.")).toBeTruthy();
+    expect(sent("POST", "/api/infra/environments/e1/template")[0].body.params).toEqual([{ key: "orders-db", path: "core.size" }]);
+  });
+});

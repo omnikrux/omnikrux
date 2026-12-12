@@ -173,6 +173,22 @@ class Price(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class Template(Base):
+    """A saved starting point: neutral definitions (no secrets) and the fields that become
+    parameters when it is used."""
+
+    __tablename__ = "infra_templates"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    description: Mapped[str] = mapped_column(String, default="")
+    provider: Mapped[str] = mapped_column(String)
+    source: Mapped[str] = mapped_column(String)  # "service/environment" it was saved from
+    definitions: Mapped[list] = mapped_column(JSON, default=list)
+    params: Mapped[list] = mapped_column(JSON, default=list)  # [{key, path, label}]
+    prefix: Mapped[bool] = mapped_column(Boolean, default=False)  # ask for a name prefix
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class Spend(Base):
     """What an account really spent on one day, in total (kind "total", name ""), by service or by
     environment (the tags the landing uses); "Untagged" holds what carries none."""

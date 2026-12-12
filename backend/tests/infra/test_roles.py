@@ -194,3 +194,26 @@ async def test_an_environments_operator_cannot_copy_it_or_reach_another(two):
     for path in ("stage/copy", "prod/copy", "prod/copy/preview", "prod/rebuild"):
         answer = await two.client.post(f"/api/infra/environments/{path}", headers=held, json=body)
         assert answer.status_code == 403, path
+
+
+async def test_templates_are_saved_used_and_deleted_only_by_the_whole_apps_operators(two):
+    save = {"name": "T", "description": "", "params": [], "prefix": False}
+    use = {"template_id": "static-site/azure", "service": "s", "name": "n",
+           "account_id": "az1", "region": "northeurope"}  # fmt: skip
+    calls = (("POST", "/environments/stage/template", save), ("POST", "/templates/use", use),
+             ("POST", "/templates/use/preview", use), ("POST", "/templates/use/cost", use),
+             ("DELETE", "/templates/x", None))  # fmt: skip
+    for grants in (("viewer", None), ("operator", "stage"), ("viewer", "prod")):
+        for method, path, body in calls:
+            answer = await two.client.request(
+                method, f"/api/infra{path}", headers=signed_in(grants), json=body
+            )
+            # an environment the caller cannot see is not found rather than refused
+            assert answer.status_code in (403, 404 if "environments" in path else 403), (
+                grants,
+                method,
+                path,
+            )
+    # a whole-app viewer may look, never change
+    assert (await get(two, "/templates", ("viewer", None)))[0] == 200
+    assert (await get(two, "/templates", ("viewer", "stage")))[0] == 403

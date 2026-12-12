@@ -141,6 +141,8 @@ Action = Literal[
     "infra_environment_change",
     "infra_environment_remove",
     "infra_protect",
+    "infra_template_save",
+    "infra_template_remove",
     "infra_plan",
     "infra_apply",
     "infra_cancel",
