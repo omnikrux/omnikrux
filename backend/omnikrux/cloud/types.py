@@ -8,7 +8,7 @@ from omnikrux.clusters.kubeconfig import guess_environment
 from omnikrux.clusters.models import Environment, Provider
 
 CloudProvider = Literal[
-    "azure", "aws", "gcp", "oci", "hetzner", "digitalocean", "cloudflare", "proxmox"
+    "azure", "aws", "gcp", "oci", "hetzner", "digitalocean", "cloudflare", "proxmox", "vsphere"
 ]
 
 
@@ -19,6 +19,7 @@ class TokenCloud(StrEnum):
     DIGITALOCEAN = "digitalocean"
     CLOUDFLARE = "cloudflare"
     PROXMOX = "proxmox"
+    VSPHERE = "vsphere"
 
 
 KUBE_PROVIDER: dict[CloudProvider, Provider | TokenCloud] = {
@@ -30,6 +31,7 @@ KUBE_PROVIDER: dict[CloudProvider, Provider | TokenCloud] = {
     "digitalocean": TokenCloud.DIGITALOCEAN,
     "cloudflare": TokenCloud.CLOUDFLARE,
     "proxmox": TokenCloud.PROXMOX,
+    "vsphere": TokenCloud.VSPHERE,
 }
 CredentialSourceKind = Literal["cli", "entered", "workload"]
 

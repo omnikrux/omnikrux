@@ -46,9 +46,11 @@ GRANT = {
     "digitalocean": "Give the token the scope named above; scanning needs read scopes, changes need create, update and delete too.",
     "cloudflare": "Give the token the permission named above (Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read); changes need the Edit permissions too.",
     "proxmox": "Give the API token the PVEAuditor role on / to scan; changes need the privileges of what they change.",
+    "vsphere": "Give the user the Read-only role on vCenter, with Propagate to children; changes need the privileges of what they change.",
 }
 SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
 NEW_TOKEN = "Replace the API token in Settings, Kubernetes, Cloud accounts."
+NEW_PASSWORD = "Replace the password in Settings, Kubernetes, Cloud accounts."
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +78,7 @@ def failure(exc: CloudError | None, provider: str) -> dict:
         return {"code": code, "message": exc.message, "fix": fix}
     if status == 401 or code == "cloud_login":
         fix = NEW_TOKEN if provider in (*TOKEN_CLOUDS, "proxmox") else SIGN_IN
+        fix = NEW_PASSWORD if provider == "vsphere" else fix
         return {"code": "expired_login", "message": exc.message, "fix": fix}
     if status == 403:
         return {"code": "no_permission", "message": exc.message, "fix": GRANT.get(provider, "")}

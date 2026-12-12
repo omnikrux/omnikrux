@@ -26,6 +26,7 @@ from omnikrux.infra.codegen import (
     hetzner,
     oci,
     proxmox,
+    vsphere,
 )
 from omnikrux.infra.codegen import imported as m
 from omnikrux.infra.engine.creds import cloud_env
@@ -451,6 +452,7 @@ class Codify:
                 "digitalocean": digitalocean.local_env,
                 "cloudflare": cloudflare.local_env,
                 "proxmox": proxmox.local_env,
+                "vsphere": vsphere.local_env,
             }.get(provider, aws.local_env)
             run.env |= local(self.state.endpoints)
         except ValueError as exc:

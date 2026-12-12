@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from omnikrux.infra.codegen.check import _TAKES_FIREWALL
 
 CLOUD_NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
-               "hetzner": "Hetzner", "digitalocean": "DigitalOcean", "proxmox": "Proxmox"}  # fmt: skip
+               "hetzner": "Hetzner", "digitalocean": "DigitalOcean", "proxmox": "Proxmox",
+               "vsphere": "VMware"}  # fmt: skip
 # Hetzner sells six of the ten types (see codegen.check)
 HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 # images are only the same across regions where the cloud shares them
@@ -173,8 +174,9 @@ def convert(definitions: list[dict], target: dict, overrides: dict | None = None
     if to not in providers and len(providers) > 1:
         raise ValueError("This environment uses several clouds. Pick one of them as the target.")
     moving = to not in providers  # a single cloud, becoming another
-    if moving and "proxmox" in providers | {to}:  # your own hardware has no cloud equivalent
-        raise ValueError("Proxmox cannot be copied to or from a cloud. Pick a Proxmox account.")
+    if moving and (mine := ({"proxmox", "vsphere"} & (providers | {to}))):
+        name = CLOUD_NAMES[min(mine)]  # your own hardware has no cloud equivalent
+        raise ValueError(f"{name} cannot be copied to or from a cloud. Pick a {name} account.")
     regions = Counter(
         d["region"] for d in definitions if d.get("region") not in ("", "global", None)
     )

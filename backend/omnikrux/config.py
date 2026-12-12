@@ -64,8 +64,8 @@ class Settings(BaseSettings):
     # OMNIKRUX_APP_HOSTS: extra host names an app may be reached at (apps run at their own service
     # name; this is for the rare other setup).
     app_hosts: Annotated[list[str], NoDecode] = []
-    # OMNIKRUX_ONPREM_HOSTS: host names or IPs on your own network that a Proxmox account may
-    # reach, comma-separated. Public addresses need no entry.
+    # OMNIKRUX_ONPREM_HOSTS: host names or IPs on your own network that a Proxmox or VMware account
+    # may reach, comma-separated. Public addresses need no entry.
     onprem_hosts: Annotated[list[str], NoDecode] = []
     # OMNIKRUX_PORT_FORWARD_PORTS: the local ports port-forwards listen on, first-last.
     port_forward_ports: str = "30000-30019"

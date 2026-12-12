@@ -9,11 +9,13 @@ from omnikrux.infra.codegen import hetzner, proxmox
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
 PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean", "cloudflare",
-             "proxmox")  # fmt: skip
+             "proxmox", "vsphere")  # fmt: skip
+_ONPREM = {"proxmox": "Proxmox", "vsphere": "VMware"}
 _BIG = ("aws", "azure", "gcp", "oci")  # the clouds with every neutral type
 _CLOUDFLARE = ("dns_zone", "certificate")
 _HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
 _PROXMOX = ("vm", "disk", "network", "firewall")
+_VSPHERE = ("vm", "disk", "network")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
@@ -52,15 +54,21 @@ LINKS = {
     "kubernetes": ("network",),
 }
 _NEEDS_NETWORK = {
-    "vm": _BIG,
+    "vm": (*_BIG, "vsphere"),
     "kubernetes": _BIG,
     "load_balancer": ("aws", "oci"),
     "firewall": ("gcp", "oci"),
     "database": ("oci",),
 }
 # where a cloud can really apply a firewall link; elsewhere it would look protected and not be
-_TAKES_FIREWALL = {"vm": PROVIDERS, "database": ("aws",), "load_balancer": ("aws", "oci")}
+_TAKES_FIREWALL = {
+    "vm": tuple(p for p in PROVIDERS if p != "vsphere"),
+    "database": ("aws",),
+    "load_balancer": ("aws", "oci"),
+}
 _NEW_EXTRAS = {
+    ("vsphere", "vm"): ("resource_pool_id", "datastore_id"),
+    ("vsphere", "network"): ("distributed_virtual_switch_uuid",),
     ("azure", "certificate"): ("key_vault_id", "issuer_name"),
     ("oci", "certificate"): ("issuer_certificate_authority_id",),
     ("oci", "kubernetes"): ("node_image_id",),
@@ -316,6 +324,8 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
         _digitalocean(type_, core, problems)
     if provider == "proxmox":
         _proxmox(type_, core, problems)
+    if provider == "vsphere":
+        _vsphere(type_, core, problems)
     if (provider, type_) == ("oci", "database") and core.get("public"):
         problems.append(("core.public", "An Oracle database here has no public address."))
 
@@ -328,6 +338,16 @@ def _proxmox(type_: str, core: dict, problems: list) -> None:
             problems.append(("core.public_ip", "Proxmox hands out no public addresses."))
     if type_ == "disk" and core.get("disk_type") not in ("raw", "qcow2", "vmdk", None):
         problems.append(("core.disk_type", "Choose raw, qcow2 or vmdk."))
+
+
+def _vsphere(type_: str, core: dict, problems: list) -> None:
+    if type_ == "vm":
+        if not proxmox.SIZE.fullmatch(str(core.get("size"))):
+            problems.append(("core.size", "Give cores x GiB of memory, such as 2x4."))
+        if core.get("public_ip"):
+            problems.append(("core.public_ip", "VMware hands out no public addresses."))
+    if type_ == "disk" and core.get("disk_type"):
+        problems.append(("core.disk_type", "A VMware disk takes its format from the datastore."))
 
 
 def _digitalocean(type_: str, core: dict, problems: list) -> None:
@@ -384,7 +404,7 @@ def _subnets(definition: dict, defs: dict, problems: list) -> None:
             continue
         listed = (network.get("core") or {}).get("subnets")
         listed = [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
-        if type_ == "vm" and not listed and provider not in ("digitalocean", "proxmox"):
+        if type_ == "vm" and not listed and provider not in ("digitalocean", *_ONPREM):
             problems.append(("links", "That network has no subnet. Add one to it first."))
         elif type_ == "database" and provider == "aws":
             # a subnet without a zone takes turns, as codegen/aws.py writes them
@@ -412,7 +432,10 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         problems.append(
             (
                 "provider",
-                "Choose AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean, Cloudflare or Proxmox.",
+                (
+                    "Choose AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean, Cloudflare, "
+                    "Proxmox or VMware."
+                ),
             )
         )
     if provider == "hetzner" and type_ in CORE and type_ not in _HETZNER:
@@ -421,9 +444,11 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         problems.append(("type", "Cloudflare has no such block."))
     if provider == "proxmox" and type_ in CORE and type_ not in _PROXMOX:
         problems.append(("type", "Proxmox has no such block."))
-    if provider == "proxmox" and definition.get("adopted_from"):
-        said = "Build creates new Proxmox resources. Take over an existing one with Split, "
-        problems.append(("type", said + "then Write the code."))
+    if provider == "vsphere" and type_ in CORE and type_ not in _VSPHERE:
+        problems.append(("type", "VMware has no such block."))
+    if provider in _ONPREM and definition.get("adopted_from"):
+        said = f"Build creates new {_ONPREM[provider]} resources. Take over an existing one with "
+        problems.append(("type", said + "Split, then Write the code."))
     if not _text(definition.get("account_id")):
         problems.append(("account_id", "Choose a cloud account."))
     if not _text(definition.get("region")):
@@ -443,7 +468,8 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
     for name, (kind, needed) in fields.items():
         value = core.get(name)
         if value is None or value == "":
-            if needed and not adopted:
+            # a VMware port group has no address range of its own
+            if needed and not adopted and (provider, name) != ("vsphere", "cidr"):
                 problems.append((f"core.{name}", "This is needed."))
         else:
             _core(kind, value, f"core.{name}", provider, problems)
@@ -487,6 +513,8 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         if (provider, type_) == ("digitalocean", "database") and unlimited:
             said = "Connect this to a network, so only its addresses may connect."
             problems.append(("links", said))
+        if (provider, type_) == ("vsphere", "disk") and "attach" not in kinds:
+            problems.append(("links", "Attach this to a VM."))
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))
         needed = _NEW_EXTRAS.get((provider, type_), ())

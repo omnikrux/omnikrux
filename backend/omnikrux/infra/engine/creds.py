@@ -67,6 +67,13 @@ async def cloud_env(
                 "PROXMOX_VE_API_TOKEN": lent["token"],
             }
             authorities.append(lent.get("ca_cert"))
+        elif provider == "vsphere":
+            env |= {
+                "VSPHERE_SERVER": lent["endpoint"].removeprefix("https://"),
+                "VSPHERE_USER": lent["username"],
+                "VSPHERE_PASSWORD": lent["password"],
+            }
+            authorities.append(lent.get("ca_cert"))
         elif provider == "oci":
             env |= _oci(lent, folder)
         elif provider == "aws":
@@ -107,7 +114,7 @@ async def cloud_env(
 
 def _trust(authorities: list[str | None], folder: Path, *, alone: bool) -> dict[str, str]:
     """The servers' CA certificates for the providers, which take them only from the process:
-    the Proxmox provider has no setting for one. `init` also trusts what the operator trusts
+    the Proxmox and vSphere providers have no setting for one. `init` also trusts what the operator trusts
     (a corporate proxy, say). When every login of the run has its own CA, nothing else is
     trusted after `init` (tofu.py).
 

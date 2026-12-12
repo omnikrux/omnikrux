@@ -193,6 +193,7 @@ async def infra(tmp_path) -> AsyncIterator[Infra]:
                 "digitalocean",
                 "cloudflare",
                 "proxmox",
+                "vsphere",
             )
         },
     ) as it:

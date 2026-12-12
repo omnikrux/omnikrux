@@ -22,6 +22,7 @@ from omnikrux.infra.codegen import (
     hetzner,
     oci,
     proxmox,
+    vsphere,
 )
 from omnikrux.infra.codegen.hcl import block, quote
 
@@ -164,6 +165,9 @@ TYPES = {
         ("security_group", "virtual_environment_cluster_firewall_security_group"),
         ("cluster_firewall", "virtual_environment_firewall_rules"),
         ("vm_firewall", "virtual_environment_firewall_rules"))},
+    # VMware: imported by inventory path, see import_id
+    "vsphere:vm": ("vsphere_virtual_machine", str),
+    "vsphere:portgroup": ("vsphere_distributed_port_group", str),
     # DigitalOcean: see digitalocean.import_id. An uploaded certificate is not here: its private
     # key is never given back.
     **{f"do:{ours}": (f"digitalocean_{tf}", _did) for ours, tf in (
@@ -245,6 +249,11 @@ STATE_ONLY = {
                         "final_snapshot_identifier"},
     "aws_rds_cluster": {"apply_immediately", "skip_final_snapshot", "final_snapshot_identifier"},
     "aws_lambda_function": {"publish"},
+    "vsphere_virtual_machine": {
+        "force_power_off", "migrate_wait_timeout", "shutdown_wait_timeout", "poweron_timeout",
+        "wait_for_guest_ip_timeout", "wait_for_guest_net_timeout", "wait_for_guest_net_routable",
+        "extra_config_reboot_required", "imported", "replace_trigger",
+    },
     "proxmox_virtual_environment_vm": {
         "migrate", "purge_on_destroy", "delete_unreferenced_disks_on_destroy", "reboot_after_update",
         "stop_on_destroy", "timeout_clone", "timeout_create", "timeout_migrate", "timeout_reboot",
@@ -313,6 +322,8 @@ def tf_type(type_: str) -> str | None:
 def import_id(type_: str, native: str, cells: dict | None = None) -> str:
     if type_ == "Bucket" and (cells or {}).get("path"):
         return cells["path"]  # the oci provider imports a bucket by namespace and name
+    if type_.startswith("vsphere:"):
+        return (cells or {}).get("path") or native  # the provider imports by inventory path
     if type_ in ("pve:vm", "pve:container", "pve:vm_firewall"):  # by the node it is on now
         number = f"{(cells or {}).get('node')}/{TYPES[type_][1](native)}"
         kind = "container" if native.startswith("lxc/") else "vm"
@@ -447,6 +458,13 @@ PVE_KEEP = {
 }  # fmt: skip
 
 
+VSPHERE_KEEP = {
+    "num_cpus", "memory", "guest_id", "firmware", "folder", "scsi_type", "resource_pool_id",
+    "datastore_id", "vlan_id", "distributed_virtual_switch_uuid", "label", "size", "unit_number",
+    "thin_provisioned", "adapter_type",
+}  # fmt: skip
+
+
 def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item]:
     """The least code: what the provider needs and a reader wants. A plan says what else."""
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
@@ -456,6 +474,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
     keep = keep | DO_KEEP if type_.startswith("digitalocean_") else keep
     keep = keep | CF_KEEP if type_.startswith("cloudflare_") else keep
     keep = keep | PVE_KEEP if type_.startswith("proxmox_") else keep
+    keep = keep | VSPHERE_KEEP if type_.startswith("vsphere_") else keep
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -505,7 +524,9 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
     # `user_data` is cloud-init, which can hold anything
     named = (
         OCI_SECRET_NAME
-        if tf.startswith(("oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_"))
+        if tf.startswith(
+            ("oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_", "vsphere_")
+        )
         else SECRET_NAME
     )
     oracle = tf.startswith("oci_")
@@ -775,6 +796,10 @@ def providers(provider: str, region: str, endpoints) -> str:
         required = {"required_providers": [
             {"proxmox": {"source": proxmox.SOURCE, "version": proxmox.VERSION}}]}  # fmt: skip
         return block("terraform", required) + "\n" + block('provider "proxmox"', {})
+    if provider == "vsphere":
+        required = {"required_providers": [
+            {"vsphere": {"source": vsphere.SOURCE, "version": vsphere.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "vsphere"', {})
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -788,7 +813,7 @@ def import_block(piece: Piece, region: str) -> str:
     OCID (or a bucket's path), which already name the place, so no suffix."""
     wanted = piece.import_id
     named = wanted.startswith("/") or piece.tf.startswith(
-        ("google_", "oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_")
+        ("google_", "oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_", "vsphere_")
     )
     if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"

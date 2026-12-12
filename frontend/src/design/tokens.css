@@ -22,6 +22,7 @@
   --digitalocean: #6D4AE8;
   --cloudflare: #F38020;
   --proxmox: #0E8C96;
+  --vsphere: #C2379E;
   --kind: #7DD3FC;
   --onprem: #A3A0B8;
   /* Chart series 7 and 8 (orchid, lime): apart from the series above and from ok, warn and bad. */

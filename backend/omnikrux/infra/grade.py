@@ -631,6 +631,18 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Add it to a backup job in Datacenter, Backup.",
          lambda s: off(s.r.facts.get("backed_up")),
          unread="The token could not read the backup jobs."),
+    Rule("vsphere-old-snapshot", "Snapshot older than 7 days", "reliability", "medium",
+         ("vsphere",), ("vsphere:vm",), "",
+         "A snapshot grows with every write and can fill the datastore, which stops its VMs.",
+         "Delete or consolidate the snapshot in vCenter, then keep copies in a backup instead.",
+         lambda s: None if s.r.facts.get("snapshot_days") is None
+         else s.r.facts["snapshot_days"] > 7),
+    Rule("vsphere-long-off", "Powered off for more than 30 days", "cost", "low",
+         ("vsphere",), ("vsphere:vm",), "",
+         "Its disks still take datastore space.",
+         "Delete the VM if nothing needs it, or export it and delete it from the datastore.",
+         lambda s: None if s.r.facts.get("long_off") is None else s.r.facts["long_off"],
+         unread="vCenter did not give what this rule needs."),
 )}  # fmt: skip
 
 _BY_TYPE: dict[tuple[str, str], list[Rule]] = defaultdict(list)
@@ -648,8 +660,10 @@ def rules_for(r: Resource) -> list[Rule]:
     return _BY_TYPE.get((r.provider, r.type), []) + (_ANY.get(r.provider, []) if r.kind else [])
 
 
-# the Proxmox reads each rule stands on, besides the guests themselves
+# the on-premises reads each rule stands on
 _PVE_READS = {
+    "vsphere-old-snapshot": ("vsphere:vm",),
+    "vsphere-long-off": ("vsphere:vm", "vsphere:event"),
     "pve-firewall-off": ("pve:vm", "pve:container", "pve:vm_firewall", "pve:cluster_firewall",
                          "pve:bridge"),
     "pve-no-backup": ("pve:vm", "pve:container", "pve:backup_job"),
@@ -670,7 +684,7 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
         elif provider in ("gcp", "oci"):  # one search lists every type; a type's own read its rules
             needs = [r.id for r in RULES.values() if provider in r.providers
                      and (c.service in ("cloud-asset", "resource-search") or c.service in r.types)]  # fmt: skip
-        elif provider == "proxmox":
+        elif provider in ("proxmox", "vsphere"):
             needs = [rid for rid, reads in _PVE_READS.items() if c.service in reads]
         elif provider != "aws":
             continue

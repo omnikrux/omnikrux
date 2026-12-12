@@ -57,6 +57,7 @@ PREFIXES = {
     "google_": "gcp",
     "hcloud_": "hetzner",
     "proxmox_": "proxmox",
+    "vsphere_": "vsphere",
     "digitalocean_": "digitalocean",
     "cloudflare_": "cloudflare",
     "oci_": "oci",
