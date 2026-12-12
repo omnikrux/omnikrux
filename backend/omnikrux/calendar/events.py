@@ -157,6 +157,7 @@ class EventsService:
         self._clock = clock
         self._chunks: OrderedDict[tuple[str, str, datetime], Chunk] = OrderedDict()
         self._known: dict[str, list[CalendarInfo]] = {}
+        self._listed: dict[str, datetime] = {}  # by account id, when its calendars were listed
         self._failed: dict[str, tuple[str, str]] = {}  # by account id or calendar key
         self._writes: dict[str, int] = {}  # by calendar key, one more for each change made here
         self._forgotten: dict[str, int] = {}  # by account id, one more for each `forget`
@@ -331,6 +332,7 @@ class EventsService:
         if self._forgotten.get(aid, 0) != forgotten:
             return
         self._known[aid] = infos
+        self._listed[aid] = self._clock()
         self._failed.pop(aid, None)
         ids = {info.id for info in infos}
         for key in [k for k in self._chunks if k[0] == aid and k[1] not in ids]:
@@ -416,7 +418,9 @@ class EventsService:
         """What is kept for this range, and whether the provider is due to be asked again."""
         aid = account["id"]
         old = self._clock() - (FRESH if account.get("provider") == "caldav" else FRESH_NO_TOKEN)
-        calendars, events, due = [], [], False
+        # an account with no calendars yet is asked again, or one made later never shows
+        due = not self._known[aid] and self._listed[aid] < old
+        calendars, events = [], []
         for info in self._known[aid]:
             key = f"{aid}/{info.id}"
             kept = [self._chunks.get((aid, info.id, month)) for month in months]

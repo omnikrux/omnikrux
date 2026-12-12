@@ -453,3 +453,15 @@ async def test_a_repeating_event_without_a_zone_uses_the_saved_one(cal_two):
     assert (await cal_two.client.post("/api/calendar/events", json=body)).status_code == 200
     sent = [c for c in cal_two.google.calls if c[0] == "POST"][-1][3]
     assert sent["start"]["timeZone"] == "Europe/Berlin"
+
+
+async def test_an_account_with_no_calendars_yet_is_asked_again(cal_two):
+    cal_two.google.calendars = []
+    body = (await cal_two.client.get(RANGE)).json()
+    assert [c for c in body["calendars"] if c["account_id"] == "acc_g"] == []
+    cal_two.google.calendars = [{"id": "ops", "summary": "Ops team", "accessRole": "owner"}]
+    await settle_then_later(cal_two, 200)
+    assert (await cal_two.client.get(RANGE)).json()["syncing"] is True
+    await cal_two.app.state.events.settled()
+    body = (await cal_two.client.get(RANGE)).json()
+    assert cal_of(body, "acc_g/ops")["state"] == "ok"
