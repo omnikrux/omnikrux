@@ -7,6 +7,7 @@ import time
 import typing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -400,6 +401,23 @@ def test_grants_check_their_scope_rules(hub):
     assert added.status_code == 201
     assert hub.delete(f"/api/hub/grants/{added.json()['id']}").status_code == 204
     assert ("grant_add", "succeeded") in audited(hub)
+
+
+def test_a_grant_names_a_known_cluster_and_the_audit_names_the_person(hub):
+    people = hub.app.state.people
+    user = hub.run(people.sso_user(ISSUER, "u9", "di@example.com", "Di Person", []))
+    body = {"subject_kind": "user", "subject": user.id, "role": "viewer", "app": "kubernetes"}
+    refused = hub.post("/api/hub/grants", json=body | {"cluster": "kind-dev"})
+    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "unknown_cluster"
+    registry = hub.app.state.registry
+
+    async def known():
+        return [SimpleNamespace(id="c1")]
+
+    registry.list = known
+    assert hub.post("/api/hub/grants", json=body | {"cluster": "c1"}).status_code == 201
+    record = next(r for r in hub.run(hub.app.state.audit.list()).records if r.action == "grant_add")
+    assert "for Di Person" in str(record.__dict__)
 
 
 def test_a_session_ends_after_its_idle_time(hub):
