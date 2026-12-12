@@ -1250,3 +1250,28 @@ it("connects a Cloudflare account with its ID and a token, naming the permission
   expect(await form.findByText("Credentials refused.")).toBeTruthy();
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "cloudflare", source: "entered", project: id, name: "Shop", token: "t".repeat(40) });
 });
+
+it("connects a Proxmox server with its address, token and own CA, never skipping the check", async () => {
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ detail: "Credentials refused." }, 422));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "Proxmox server or cluster" }));
+  expect(form.queryByRole("radio")).toBeNull();
+  expect(form.queryByRole("checkbox")).toBeNull(); // no "skip certificate check"
+  expect(form.getByText(/PVEAuditor on \/ is enough/)).toBeTruthy();
+  const fill = (label: RegExp, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+  fill(/^Address/, "https://pve.lan:8006");
+  fill(/^Token ID/, "omnikrux");
+  fill(/^Token secret/, "1".repeat(36));
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(form.getByText(/looks like user@realm!tokenname/)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fill(/^Token ID/, "omnikrux@pve!read");
+  fill(/^CA certificate/, "-----BEGIN CERTIFICATE-----");
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Credentials refused.")).toBeTruthy();
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "proxmox", source: "entered", endpoint: "https://pve.lan:8006",
+    token_id: "omnikrux@pve!read", token: "1".repeat(36), ca_cert: "-----BEGIN CERTIFICATE-----" });
+});

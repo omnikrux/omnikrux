@@ -14,7 +14,7 @@ import styles from "./Build.module.css";
 
 const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
 const PREFIX = "[a-z](-?[a-z0-9])*";
-const NAMES: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud", hetzner: "Hetzner", digitalocean: "DigitalOcean" };
+const NAMES: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud", hetzner: "Hetzner", digitalocean: "DigitalOcean", proxmox: "Proxmox" };
 const SAVE_HINT = "Open an environment and choose Save as template to keep its design here.";
 
 function Row({ row, value, onChange, disabled }: { row: TemplateRow; value: string | number | boolean | undefined; onChange(v: string | boolean): void; disabled: boolean }) {

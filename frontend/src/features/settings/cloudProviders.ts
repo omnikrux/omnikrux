@@ -9,4 +9,5 @@ export const CLOUD_PROVIDERS = {
   hetzner: { cloud: "Hetzner", account: "Hetzner project", cli: "", kube: "hetzner" },
   digitalocean: { cloud: "DigitalOcean", account: "DigitalOcean team", cli: "", kube: "digitalocean" },
   cloudflare: { cloud: "Cloudflare", account: "Cloudflare account", cli: "", kube: "cloudflare" },
+  proxmox: { cloud: "Proxmox", account: "Proxmox server or cluster", cli: "", kube: "proxmox" },
 } satisfies Record<CloudProvider, { cloud: string; account: string; cli: string; kube: CloudKubeProvider }>;

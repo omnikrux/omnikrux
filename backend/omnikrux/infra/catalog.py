@@ -228,6 +228,18 @@ _OCI = {
 }
 TYPES |= _OCI
 TYPES |= {
+    "pve:node": ("Nodes", "Compute"),
+    "pve:vm": ("Virtual machines", "Compute"),
+    "pve:container": ("Containers", "Compute"),
+    "pve:disk": ("VM disks", "Storage"),
+    "pve:storage": ("Storage", "Storage"),
+    "pve:vnet": ("SDN networks", "Networking"),
+    "pve:subnet": ("Subnets", "Networking"),
+    "pve:bridge": ("Bridges", "Networking"),
+    "pve:cluster_firewall": ("Cluster firewall", "Networking"),
+    "pve:security_group": ("Security groups", "Networking"),
+    "pve:vm_firewall": ("Guest firewalls", "Networking"),
+    "pve:backup_job": ("Backup jobs", "Storage"),
     "hcloud:server": ("Servers", "Compute"),
     "hcloud:image": ("Snapshots and backups", "Compute"),
     "hcloud:placement_group": ("Placement groups", "Compute"),
@@ -402,6 +414,23 @@ _ORACLE = {
     "ClustersCluster": COLUMNS["eks:cluster"][:4],
 }  # fmt: skip
 COLUMNS |= {type_: [*cols, _COMPARTMENT] for type_, cols in _ORACLE.items()}
+
+
+# Proxmox: one server or cluster per account
+_PVE_VM = [("name", "Name"), ("state", "State"), ("instance_type", "Size"), ("node", "Node"),
+           ("private_ip", "Addresses")]  # fmt: skip
+COLUMNS |= {
+    "pve:vm": _PVE_VM + [("security_groups", "Firewall")],
+    "pve:container": _PVE_VM,
+    "pve:disk": [("name", "Name"), ("size", "Size (GiB)"), ("volume_type", "Storage"),
+                 ("attached_to", "Attached to"), ("node", "Node")],
+    "pve:vnet": [("name", "Name"), ("vpc", "Zone"), ("cidr", "Address range")],
+    "pve:subnet": [("name", "Name"), ("cidr", "Address range")],
+    "pve:bridge": [("name", "Name"), ("cidr", "Address"), ("node", "Node")],
+    "pve:security_group": _AZURE["network/networksecuritygroups"],
+    "pve:cluster_firewall": _AZURE["network/networksecuritygroups"],
+    "pve:vm_firewall": _AZURE["network/networksecuritygroups"],
+}  # fmt: skip
 
 
 # Hetzner Cloud: one project per account, so no column says which

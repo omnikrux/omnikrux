@@ -21,3 +21,9 @@
   padding: 0 9px;
   font-size: 13px;
 }
+
+/* Cloud logins with no cluster need their colour on the badge only; in CSS it costs no startup JavaScript. */
+.pv[title="Hetzner"] { --c: var(--hetzner); }
+.pv[title="DigitalOcean"] { --c: var(--digitalocean); }
+.pv[title="Cloudflare"] { --c: var(--cloudflare); }
+.pv[title="Proxmox"] { --c: var(--proxmox); }

@@ -42,8 +42,18 @@ async def test_a_scan_grades_every_rule_on_the_estate(infra):
                           GCP, OCI,
                           {"id": "hz1", "provider": "hetzner", "name": "Shop", "scope": "Shop"},
                           {"id": "d1", "provider": "digitalocean", "name": "Shop", "scope": "Shop"},
-                          {"id": "cf1", "provider": "cloudflare", "name": "Shop", "scope": "Shop"}]  # fmt: skip
-    for provider in ("aws", "azure", "cloudflare", "digitalocean", "gcp", "hetzner", "oci"):
+                          {"id": "cf1", "provider": "cloudflare", "name": "Shop", "scope": "Shop"},
+                          {"id": "pv1", "provider": "proxmox", "name": "Lab", "scope": "pve.lan:8006"}]  # fmt: skip
+    for provider in (
+        "aws",
+        "azure",
+        "cloudflare",
+        "digitalocean",
+        "gcp",
+        "hetzner",
+        "oci",
+        "proxmox",
+    ):
         infra.readers[provider].resources = estate(provider)
     await infra.synced(seconds=30)
     fired = {(f["resource_name"], f["rule"]) for f in await _findings(infra)}

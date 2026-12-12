@@ -45,6 +45,7 @@ GRANT = {
     "hetzner": "Use an API token of this project; Read is enough to scan, changes need Read & Write.",
     "digitalocean": "Give the token the scope named above; scanning needs read scopes, changes need create, update and delete too.",
     "cloudflare": "Give the token the permission named above (Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read); changes need the Edit permissions too.",
+    "proxmox": "Give the API token the PVEAuditor role on / to scan; changes need the privileges of what they change.",
 }
 SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
 NEW_TOKEN = "Replace the API token in Settings, Kubernetes, Cloud accounts."
@@ -67,8 +68,14 @@ def failure(exc: CloudError | None, provider: str) -> dict:
             "message": message,
             "fix": "Check the network, then Refresh.",
         }
+    if code == "certificate":
+        fix = "Replace the CA certificate in Settings, Kubernetes, Cloud accounts."
+        return {"code": code, "message": exc.message, "fix": fix}
+    if code == "refused_host":
+        fix = "Check OMNIKRUX_ONPREM_HOSTS, restart OmniKrux, then Refresh."
+        return {"code": code, "message": exc.message, "fix": fix}
     if status == 401 or code == "cloud_login":
-        fix = NEW_TOKEN if provider in TOKEN_CLOUDS else SIGN_IN
+        fix = NEW_TOKEN if provider in (*TOKEN_CLOUDS, "proxmox") else SIGN_IN
         return {"code": "expired_login", "message": exc.message, "fix": fix}
     if status == 403:
         return {"code": "no_permission", "message": exc.message, "fix": GRANT.get(provider, "")}

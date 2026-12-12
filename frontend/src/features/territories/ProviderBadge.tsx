@@ -12,10 +12,11 @@ export const PROVIDER_CODE: Record<BadgeProvider, string> = {
   hetzner: "HZ",
   digitalocean: "DO",
   cloudflare: "CF",
+  proxmox: "PVE",
 };
 
 // a cloud login has a badge but no cluster
-export const CLOUD_NAME = { hetzner: "Hetzner", digitalocean: "DigitalOcean", cloudflare: "Cloudflare" };
+export const CLOUD_NAME = { hetzner: "Hetzner", digitalocean: "DigitalOcean", cloudflare: "Cloudflare", proxmox: "Proxmox" };
 
 const PROVIDER_NAME: Record<BadgeProvider, string> = {
   ...CLOUD_NAME,

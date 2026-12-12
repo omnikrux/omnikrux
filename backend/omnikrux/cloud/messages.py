@@ -39,6 +39,7 @@ ACCOUNT_KINDS = {
     "aws": "AWS account",
     "gcp": "Google Cloud project",
     "oci": "Oracle Cloud tenancy",
+    "proxmox": "Proxmox server",
 }
 ACCOUNT_REMOVED = (
     "The cloud account this cluster belonged to was removed. "

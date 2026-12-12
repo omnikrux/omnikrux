@@ -13,7 +13,16 @@ import zlib
 from dataclasses import dataclass, field
 
 from omnikrux.infra import catalog
-from omnikrux.infra.codegen import aws, azure, cloudflare, digitalocean, gcp, hetzner, oci
+from omnikrux.infra.codegen import (
+    aws,
+    azure,
+    cloudflare,
+    digitalocean,
+    gcp,
+    hetzner,
+    oci,
+    proxmox,
+)
 from omnikrux.infra.codegen.hcl import block, quote
 
 
@@ -43,6 +52,19 @@ def _did(native: str) -> str:
 
 def _cfid(native: str) -> str:
     return cloudflare.import_id("", native)
+
+
+def _pve(native: str) -> str:
+    """`qemu/100` as VM number 100 (import_id adds the node), `sdn/vnets/v1/subnets/x` as
+    `v1/x`, `nodes/pve/bridges/vmbr0` as `pve:vmbr0`, `groups/web` as `web`."""
+    parts = native.split("/")
+    if parts[0] == "nodes":
+        return f"{parts[1]}:{parts[3]}"
+    if parts[0] == "sdn":
+        return "/".join(parts[2::2])
+    if parts[0] == "cluster":
+        return "cluster"
+    return parts[1]
 
 
 def _ocid(native: str) -> str:
@@ -135,6 +157,13 @@ TYPES = {
         ("floating_ip", "hcloud_floating_ip"), ("primary_ip", "hcloud_primary_ip"),
         ("placement_group", "hcloud_placement_group"),
     )},
+    # Proxmox: see _pve and import_id
+    **{f"pve:{ours}": (f"proxmox_{tf}", _pve) for ours, tf in (
+        ("vm", "virtual_environment_vm"), ("container", "virtual_environment_container"),
+        ("vnet", "sdn_vnet"), ("subnet", "sdn_subnet"), ("bridge", "network_linux_bridge"),
+        ("security_group", "virtual_environment_cluster_firewall_security_group"),
+        ("cluster_firewall", "virtual_environment_firewall_rules"),
+        ("vm_firewall", "virtual_environment_firewall_rules"))},
     # DigitalOcean: see digitalocean.import_id. An uploaded certificate is not here: its private
     # key is never given back.
     **{f"do:{ours}": (f"digitalocean_{tf}", _did) for ours, tf in (
@@ -216,6 +245,15 @@ STATE_ONLY = {
                         "final_snapshot_identifier"},
     "aws_rds_cluster": {"apply_immediately", "skip_final_snapshot", "final_snapshot_identifier"},
     "aws_lambda_function": {"publish"},
+    "proxmox_virtual_environment_vm": {
+        "migrate", "purge_on_destroy", "delete_unreferenced_disks_on_destroy", "reboot_after_update",
+        "stop_on_destroy", "timeout_clone", "timeout_create", "timeout_migrate", "timeout_reboot",
+        "timeout_shutdown_vm", "timeout_start_vm", "timeout_stop_vm",
+    },
+    "proxmox_virtual_environment_container": {
+        "purge_on_destroy", "delete_unreferenced_disks_on_destroy", "timeout_clone",
+        "timeout_create", "timeout_delete", "timeout_start", "timeout_update",
+    },
 }  # fmt: skip
 # Values the cloud never gives back: each is a guided question (spec 9.5).
 NEVER = {
@@ -275,6 +313,10 @@ def tf_type(type_: str) -> str | None:
 def import_id(type_: str, native: str, cells: dict | None = None) -> str:
     if type_ == "Bucket" and (cells or {}).get("path"):
         return cells["path"]  # the oci provider imports a bucket by namespace and name
+    if type_ in ("pve:vm", "pve:container", "pve:vm_firewall"):  # by the node it is on now
+        number = f"{(cells or {}).get('node')}/{TYPES[type_][1](native)}"
+        kind = "container" if native.startswith("lxc/") else "vm"
+        return f"{kind}/{number}" if type_ == "pve:vm_firewall" else number
     return TYPES[type_][1](native)
 
 
@@ -399,6 +441,12 @@ def _flags(schema: dict) -> dict:
     }
 
 
+PVE_KEEP = {
+    "description", "on_boot", "started", "start_on_boot", "vm_id", "alias", "address", "gateway",
+    "ports", "enabled", "unprivileged", "node_name",
+}  # fmt: skip
+
+
 def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item]:
     """The least code: what the provider needs and a reader wants. A plan says what else."""
     attrs, blocks = schema.get("attributes", {}), schema.get("block_types", {})
@@ -407,6 +455,7 @@ def least(type_: str, items: list[Item], schema: dict, region: str) -> list[Item
     keep = keep | HCLOUD_KEEP if type_.startswith("hcloud_") else keep
     keep = keep | DO_KEEP if type_.startswith("digitalocean_") else keep
     keep = keep | CF_KEEP if type_.startswith("cloudflare_") else keep
+    keep = keep | PVE_KEEP if type_.startswith("proxmox_") else keep
     out = []
     for item in items:
         if item.name in DROP.get(type_, ()):
@@ -456,7 +505,7 @@ def secrets(items: list[Item], tf: str = "") -> list[Found]:
     # `user_data` is cloud-init, which can hold anything
     named = (
         OCI_SECRET_NAME
-        if tf.startswith(("oci_", "hcloud_", "digitalocean_", "cloudflare_"))
+        if tf.startswith(("oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_"))
         else SECRET_NAME
     )
     oracle = tf.startswith("oci_")
@@ -661,6 +710,17 @@ class Piece:
 
 def fix(piece: Piece) -> None:
     """Fix rules that are more than keep or drop."""
+    # Proxmox masks a cloud-init password, so no code can say it: leave the sign-in as it is
+    if piece.tf.startswith("proxmox_") and any(
+        child.name == "user_account"
+        for item in piece.generated
+        if item.name == "initialization"
+        for child in item.items or []
+    ):
+        piece.ignore.append("initialization[0].user_account")
+        piece.reasons.append(
+            "The cloud-init user and password stay as they are: Proxmox doesn't give them out."
+        )
     if piece.tf == "aws_lambda_function":
         values = {item.name: item for item in piece.generated}
         package = values.get("package_type")
@@ -711,6 +771,10 @@ def providers(provider: str, region: str, endpoints) -> str:
         required = {"required_providers": [
             {"cloudflare": {"source": cloudflare.SOURCE, "version": cloudflare.VERSION}}]}  # fmt: skip
         return block("terraform", required) + "\n" + block('provider "cloudflare"', {})
+    if provider == "proxmox":
+        required = {"required_providers": [
+            {"proxmox": {"source": proxmox.SOURCE, "version": proxmox.VERSION}}]}  # fmt: skip
+        return block("terraform", required) + "\n" + block('provider "proxmox"', {})
     settings = aws.provider(region, None)
     if endpoints is not None:
         settings |= aws.local(endpoints, settings["region"])
@@ -724,7 +788,7 @@ def import_block(piece: Piece, region: str) -> str:
     OCID (or a bucket's path), which already name the place, so no suffix."""
     wanted = piece.import_id
     named = wanted.startswith("/") or piece.tf.startswith(
-        ("google_", "oci_", "hcloud_", "digitalocean_", "cloudflare_")
+        ("google_", "oci_", "hcloud_", "digitalocean_", "cloudflare_", "proxmox_")
     )
     if piece.region and piece.region not in (region, "global") and not named:
         wanted += f"@{piece.region}"

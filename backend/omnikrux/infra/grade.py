@@ -618,6 +618,19 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "The admin user is one shared password with full push and pull rights.",
          "Turn off the admin user and use role assignments instead.",
          lambda s: on(s.get("adminUserEnabled"))),
+    Rule("pve-firewall-off", "Firewall off on a public bridge", "security", "high", ("proxmox",),
+         ("pve:vm", "pve:container"), "",
+         "Anything on that bridge reaches every port of the guest.",
+         "Turn on the firewall on the network device, add the rules it needs, then turn on the "
+         "guest's firewall.",
+         lambda s: None if s.r.facts.get("firewall_off") is None else bool(s.r.facts["firewall_off"]),
+         unread="The token could not read the guest's configuration."),
+    Rule("pve-no-backup", "No backup job", "reliability", "medium", ("proxmox",),
+         ("pve:vm", "pve:container"), "",
+         "A broken disk or a wrong command loses the guest for good.",
+         "Add it to a backup job in Datacenter, Backup.",
+         lambda s: off(s.r.facts.get("backed_up")),
+         unread="The token could not read the backup jobs."),
 )}  # fmt: skip
 
 _BY_TYPE: dict[tuple[str, str], list[Rule]] = defaultdict(list)
@@ -635,6 +648,14 @@ def rules_for(r: Resource) -> list[Rule]:
     return _BY_TYPE.get((r.provider, r.type), []) + (_ANY.get(r.provider, []) if r.kind else [])
 
 
+# the Proxmox reads each rule stands on, besides the guests themselves
+_PVE_READS = {
+    "pve-firewall-off": ("pve:vm", "pve:container", "pve:vm_firewall", "pve:cluster_firewall",
+                         "pve:bridge"),
+    "pve-no-backup": ("pve:vm", "pve:container", "pve:backup_job"),
+}  # fmt: skip
+
+
 def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
     """The reads this scan missed, each with the rules that needed it. A region AWS has not
     turned on for the account holds nothing to check, so it is no gap."""
@@ -649,6 +670,8 @@ def _gaps(provider: str, rows: list[Coverage]) -> list[dict]:
         elif provider in ("gcp", "oci"):  # one search lists every type; a type's own read its rules
             needs = [r.id for r in RULES.values() if provider in r.providers
                      and (c.service in ("cloud-asset", "resource-search") or c.service in r.types)]  # fmt: skip
+        elif provider == "proxmox":
+            needs = [rid for rid, reads in _PVE_READS.items() if c.service in reads]
         elif provider != "aws":
             continue
         else:

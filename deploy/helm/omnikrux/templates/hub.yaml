@@ -27,6 +27,9 @@ spec:
             {{- if .Values.allowedHosts }}
             - {name: OMNIKRUX_ALLOWED_HOSTS, value: {{ .Values.allowedHosts | quote }}}
             {{- end }}
+            {{- if .Values.onpremHosts }}
+            - {name: OMNIKRUX_ONPREM_HOSTS, value: {{ .Values.onpremHosts | quote }}}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
             - {name: internal, containerPort: 8081}

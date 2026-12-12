@@ -30,13 +30,21 @@ from omnikrux.infra.codegen import imported
 from omnikrux.infra.engine.creds import BIN, cloud_env
 from omnikrux.infra.engine.tofu import run_env
 from omnikrux.infra.models import Environment
-from tests.infra import test_codify_azure, test_codify_gcp, test_codify_hetzner, test_codify_oci
+from tests.infra import (
+    pve_estate,
+    test_codify_azure,
+    test_codify_gcp,
+    test_codify_hetzner,
+    test_codify_oci,
+    test_codify_proxmox,
+)
 from tests.infra.test_codegen import (
     CLOUDS,
     cloudflare_environment,
     digitalocean_environment,
     everything,
     hetzner_environment,
+    proxmox_environment,
 )
 from tests.infra.test_environments import TOFU
 
@@ -260,6 +268,28 @@ async def test_every_hetzner_type_validates_and_its_ids_import(tmp_path):
     token = "t" * 64  # the provider only checks the length before it asks
     await asyncio.to_thread(
         imports_reach_the_read, head + blocks, tmp_path / "ids", login("hetzner", {"token": token})
+    )
+
+
+async def test_every_proxmox_type_validates(tmp_path):
+    await checked([codegen.render(proxmox_environment())], [], tmp_path)
+
+
+async def test_proxmox_write_the_code_validates(tmp_path):
+    async with test_codify_proxmox.written_proxmox(tmp_path) as (it, tofu, _run):
+        codes = await environments(it)
+    await checked(codes, tofu.applied, tmp_path)
+
+
+async def test_proxmox_import_ids_reach_the_read(tmp_path):
+    """One id per type, as Write the code builds them: bpg/proxmox parses each."""
+    head = imported.providers("proxmox", "pve1", None)
+    blocks = "".join(f'import {{\n  to = {tf}.r\n  id = "{id_}"\n}}\n'
+                     for id_, address in test_codify_proxmox.CLOUD.items()
+                     for tf in [address.split(".")[0]] if address.split(".")[1] != "cluster")  # fmt: skip
+    lent = {"endpoint": "https://pve.invalid:8006", "token": pve_estate.TOKEN, "ca_cert": None}
+    await asyncio.to_thread(
+        imports_reach_the_read, head + blocks, tmp_path / "ids", login("proxmox", lent)
     )
 
 

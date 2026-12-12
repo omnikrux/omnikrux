@@ -56,6 +56,7 @@ PREFIXES = {
     "azapi_": "azure",
     "google_": "gcp",
     "hcloud_": "hetzner",
+    "proxmox_": "proxmox",
     "digitalocean_": "digitalocean",
     "cloudflare_": "cloudflare",
     "oci_": "oci",

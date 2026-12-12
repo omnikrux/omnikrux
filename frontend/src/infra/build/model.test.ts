@@ -21,3 +21,10 @@ it("offers Cloudflare only its DNS zone and certificate, and names their code ty
   expect(typeLabel("cloudflare_dns_record")).toBe(typeLabel("aws_route53_zone"));
   expect(typeLabel("cloudflare_certificate_pack")).toBe(typeLabel("aws_acm_certificate"));
 });
+
+it("offers on Proxmox only what it can build", () => {
+  expect(typesFor("proxmox").map(t => t.id).sort()).toEqual(["disk", "firewall", "network", "vm"]);
+  const fields = typesFor("proxmox").find(t => t.id === "vm")!.fields.map(f => f.name);
+  expect(fields).toContain("disk_gb");
+  expect(fields).not.toContain("public_ip");
+});

@@ -203,6 +203,16 @@ class _CloudflareIn(_AccountInput):
     token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
 
 
+class _ProxmoxIn(_AccountInput):
+    provider: Literal["proxmox"]
+    source: Literal["entered"]
+    name: str | None = Field(default=None, pattern=r"^[A-Za-z0-9 _.-]{1,64}$")
+    endpoint: str = Field(min_length=8, max_length=255)
+    token_id: str = Field(pattern=r"^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$")
+    token: Annotated[SecretStr, Field(min_length=16, max_length=256), AfterValidator(_printable)]
+    ca_cert: str | None = Field(default=None, max_length=16384)  # public, not a secret
+
+
 AccountIn = Annotated[
     Annotated[_AzureCliIn | _AzureEnteredIn | _AzureWorkloadIn, Field(discriminator="source")]
     | Annotated[_AwsCliIn | _AwsEnteredIn | _AwsWorkloadIn, Field(discriminator="source")]
@@ -210,7 +220,8 @@ AccountIn = Annotated[
     | Annotated[_OciCliIn | _OciEnteredIn | _OciWorkloadIn, Field(discriminator="source")]
     | _HetznerIn
     | _DigitalOceanIn
-    | _CloudflareIn,
+    | _CloudflareIn
+    | _ProxmoxIn,
     Field(discriminator="provider"),
 ]
 
@@ -395,7 +406,7 @@ async def list_logins(request: Request) -> list[CliLoginOut]:
         *(
             adapter.cli_login()
             for provider, adapter in request.app.state.cloud.adapters.items()
-            if provider not in TOKEN_CLOUDS
+            if provider not in TOKEN_CLOUDS and provider != "proxmox"
         )
     )
     return [
@@ -589,6 +600,11 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         raise HTTPException(status_code=422, detail=messages.KEYS_NOT_ENTERED)
     cloud = request.app.state.cloud
     new = _account_config(body)
+    if (
+        account.provider == "proxmox" and "ca_cert" not in new.settings
+    ):  # public, kept unless replaced
+        stored = (await cloud.store.config(account_id)).settings.get("ca_cert")
+        new.settings |= {"ca_cert": stored} if stored else {}
     try:
         identity = await cloud.adapters[account.provider].verify(new)
     except CloudError as exc:

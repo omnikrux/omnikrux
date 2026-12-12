@@ -16,6 +16,8 @@ const STATUS: Record<EnvStatus, [string, string]> = {
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
+const EXAMPLE_REGION: Record<string, string> = { hetzner: "fsn1", digitalocean: "fra1", cloudflare: "global", proxmox: "pve1" };
+
 export function StatusBadge({ status, unchecked }: { status: EnvStatus; unchecked?: boolean }) {
   // Nothing is "in sync" when the last check could not read the cloud.
   const [text, tone] = unchecked && status === "in_sync" ? ["Applied", "info"] : STATUS[status] ?? [status, "info"];
@@ -95,7 +97,7 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <label className={styles.fl}><span>Region</span>{read.length
           ? <select className={shared.field} required value={v.region} onChange={set("region")}><option value="">Pick a region…</option>{read.map(r => <option key={r} value={r}>{r}</option>)}</select>
-          : <input className={shared.field} required placeholder={o.accounts.find(a => a.id === v.account_id)?.provider === "hetzner" ? "fsn1" : o.accounts.find(a => a.id === v.account_id)?.provider === "digitalocean" ? "fra1" : o.accounts.find(a => a.id === v.account_id)?.provider === "cloudflare" ? "global" : "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
+          : <input className={shared.field} required placeholder={EXAMPLE_REGION[o.accounts.find(a => a.id === v.account_id)?.provider ?? ""] ?? "eu-west-1"} value={v.region} onChange={set("region")} />}</label>
         <p className={shared.hint}>prod, production and names starting with prod- or production- start protected. Nothing is created in the cloud until you apply a plan.</p>
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
         <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !v.account_id}>Create environment</button>

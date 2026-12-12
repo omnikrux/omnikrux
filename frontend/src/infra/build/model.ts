@@ -18,13 +18,17 @@ const per = (hint: Record<Cloud, string>, values: Record<Cloud, string[]>) => (p
 const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text, hetzner: text, digitalocean: text });
 const engines = ["16", "17", "15", "8.4"], kube = ["1.33", "1.34", "1.32"];
 const EXAMPLES: Record<string, (provider: string) => Example | undefined> = {
-  "vm.size": per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape.", hetzner: "The server type.", digitalocean: "The droplet size." },
-    { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: ["cx22", "cx32", "cpx21", "cax11"], digitalocean: ["s-1vcpu-1gb", "s-2vcpu-2gb", "s-2vcpu-4gb", "c-2"] }),
-  "vm.image": per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name.", digitalocean: "An image slug." },
-    { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"], digitalocean: ["ubuntu-24-04-x64", "debian-12-x64"] }),
+  "vm.size": provider => provider === "proxmox"
+    ? { placeholder: "2x4", values: ["1x2", "2x4", "4x8", "8x16"], hint: "Cores x GiB of memory." }
+    : per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape.", hetzner: "The server type.", digitalocean: "The droplet size." },
+    { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: ["cx22", "cx32", "cpx21", "cax11"], digitalocean: ["s-1vcpu-1gb", "s-2vcpu-2gb", "s-2vcpu-4gb", "c-2"] })(provider),
+  "vm.image": provider => provider === "proxmox"
+    ? { placeholder: "9000", values: ["9000", "local:iso/debian-12.img"], hint: "A template VM's ID to clone, or a disk image file on the server." }
+    : per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name.", digitalocean: "An image slug." },
+    { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"], digitalocean: ["ubuntu-24-04-x64", "debian-12-x64"] })(provider),
   "disk.disk_type": provider => provider === "hetzner" || provider === "digitalocean"
     ? { placeholder: "ext4", values: ["ext4", "xfs"], hint: "The file system it is formatted with." }
-    : undefined,
+    : provider === "proxmox" ? { placeholder: "raw", values: ["raw", "qcow2"], hint: "The disk file format. Empty keeps the storage's own." } : undefined,
   "database.version": per(same("The major version, such as 16 for postgres or 8.4 for mysql."), { aws: engines, azure: engines, gcp: engines, oci: engines, hetzner: engines, digitalocean: engines }),
   "database.size": per({ aws: "The instance class.", azure: "The server size with its tier.", gcp: "The machine tier.", oci: "The shape.", hetzner: "", digitalocean: "The database size slug." },
     { aws: ["db.t3.micro", "db.t3.small", "db.t4g.medium", "db.m6g.large"], azure: ["B_Standard_B1ms", "B_Standard_B2s", "GP_Standard_D2s_v3"], gcp: ["db-f1-micro", "db-g1-small", "db-custom-2-7680"], oci: ["MySQL.VM.Standard.E4.1.8GB", "MySQL.VM.Standard.E4.2.32GB"], hetzner: [], digitalocean: ["db-s-1vcpu-1gb", "db-s-1vcpu-2gb", "db-s-2vcpu-4gb"] }),
@@ -55,10 +59,11 @@ const HETZNER: DefType[] = ["network", "firewall", "vm", "disk", "load_balancer"
 const FEWER: Record<string, DefType[]> = {
   hetzner: HETZNER,
   cloudflare: ["dns_zone", "certificate"],
+  proxmox: ["network", "firewall", "vm", "disk"],
   digitalocean: [...HETZNER, "database", "bucket", "dns_zone", "kubernetes"],
 };
 export const typesFor = (provider: string | undefined) => !FEWER[provider ?? ""] ? TYPES
-  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => f.name !== "disk_gb" && !(provider === "digitalocean" && f.name === "public_ip")) }));
+  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => !(f.name === "disk_gb" && provider !== "proxmox") && !(f.name === "public_ip" && (provider === "digitalocean" || provider === "proxmox"))) }));
 
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
 /** The field a problem path such as "core.rules[0].port" belongs to. */

@@ -1,0 +1,100 @@
+"""The Proxmox scan end to end: the real reader, the served app, the lent token and a fake
+server over HTTPS whose certificate only the account's CA vouches for."""
+
+import json
+from contextlib import asynccontextmanager
+
+from omnikrux.infra import rules
+from omnikrux.infra.codegen import imported as m
+from tests.infra.pve_estate import SECRET, TOKEN_SECRET, authority, lend, serve
+
+
+@asynccontextmanager
+async def pve_app(tmp_path, pve):
+    from tests.infra.conftest import served
+
+    async with served(tmp_path / "app", None) as it:
+        lend(it.hub, pve)
+        await it.synced(seconds=20)
+        yield it
+
+
+async def get(it, path):
+    answer = await it.client.get(f"/api/infra/{path}")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def resource(it, native_id):
+    return await get(it, f"resources/{rules.resource_id('p1', native_id)}")
+
+
+async def rows(it, type_):
+    return {r["name"]: r for r in (await get(it, f"inventory/{type_}"))["rows"]}
+
+
+async def test_the_server_is_read_typed_and_judged(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        vms = await rows(it, "pve:vm")
+        assert vms["web"]["cells"]["instance_type"] == "2 vCPU, 4 GiB"
+        assert vms["web"]["cells"]["security_groups"] == "web"
+        assert vms["web"]["cells"]["private_ip"] == "192.168.1.20"
+        assert (await rows(it, "pve:container"))["cache"]["state"] == "running"
+        assert "shop-net" in await rows(it, "pve:vnet")
+        assert "vmbr0 on pve1" in await rows(it, "pve:bridge")
+        assert "8 GiB" not in json.dumps(await rows(it, "pve:disk"))
+        template = (await resource(it, "qemu/9000"))["resource"]["ownership"]
+        assert template["status"] == "cloud_made"
+        detail = await resource(it, "qemu/100")
+        assert "local-lvm:vm-100-disk-0" in json.dumps(detail)
+        findings = (await get(it, "grade/findings"))["items"]
+        everything = json.dumps([vms, detail, findings, await get(it, "overview")])
+    got = {(f["rule"], f["resource_name"]) for f in findings}
+    assert ("pve-firewall-off", "web") in got
+    assert ("pve-no-backup", "web") in got
+    assert ("pve-no-backup", "cache") not in got
+    assert TOKEN_SECRET not in everything and SECRET not in everything
+
+
+async def test_a_refused_read_is_said_and_never_passes_as_empty(tmp_path):
+    async with serve(tmp_path) as pve:
+        pve.refused |= {"cluster/backup"}
+        async with pve_app(tmp_path, pve) as it:
+            findings = (await get(it, "grade/findings"))["items"]
+            coverage = json.dumps(await get(it, "coverage"))
+            grade = json.dumps(await get(it, "grade"))
+    assert not [f for f in findings if f["rule"] == "pve-no-backup"]
+    assert "refused access while trying to read backup jobs" in coverage
+    assert "refused access while trying to read backup jobs" in grade
+
+
+async def test_another_authority_is_a_certificate_error_and_nothing_is_read(tmp_path):
+    async with serve(tmp_path) as pve:
+        pve.ca = authority("Somebody else")[0]
+        async with pve_app(tmp_path, pve) as it:
+            shown = json.dumps(await get(it, "overview"))
+    assert "certificate" in shown.lower()
+    assert not pve.requests  # the handshake failed: the token never left
+
+
+async def test_a_token_that_sees_no_nodes_says_which_role(tmp_path):
+    async with serve(tmp_path) as pve:
+        pve.answers["cluster/resources"] = []
+        async with pve_app(tmp_path, pve) as it:
+            shown = json.dumps(await get(it, "overview"))
+    assert "PVEAuditor" in shown
+
+
+async def test_spend_says_there_is_no_cost_data(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        shown = json.dumps(await get(it, "spend"))
+    assert "No cost data for on-premises" in shown
+
+
+def test_a_cloud_init_login_is_left_as_it_is():
+    account = m.Item("user_account", [], [])
+    piece = m.Piece("r", "pve:vm", "proxmox_virtual_environment_vm", "web", "pve1/100", "pve1")
+    piece.generated = [m.Item("initialization", [], [account])]
+    m.fix(piece)
+    assert piece.ignore == ["initialization[0].user_account"]
+    assert piece.reasons

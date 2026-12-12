@@ -82,6 +82,8 @@ async def spend_page(request: Request, session: Session) -> dict:
         }
         if a["provider"] == "gcp":
             item |= {"state": "unavailable", "message": spend.GOOGLE}
+        elif a["provider"] == "proxmox":
+            item |= {"state": "unavailable", "message": "No cost data for on-premises."}
         elif a["provider"] not in spend.SUPPORTED:
             item |= {"state": "unavailable", "message": spend.LATER}
         else:
