@@ -710,6 +710,17 @@ class Piece:
 
 def fix(piece: Piece) -> None:
     """Fix rules that are more than keep or drop."""
+    # Proxmox masks a cloud-init password, so no code can say it: leave the sign-in as it is
+    if piece.tf.startswith("proxmox_") and any(
+        child.name == "user_account"
+        for item in piece.generated
+        if item.name == "initialization"
+        for child in item.items or []
+    ):
+        piece.ignore.append("initialization[0].user_account")
+        piece.reasons.append(
+            "The cloud-init user and password stay as they are: Proxmox doesn't give them out."
+        )
     if piece.tf == "aws_lambda_function":
         values = {item.name: item for item in piece.generated}
         package = values.get("package_type")

@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager
 
 from omnikrux.infra import rules
+from omnikrux.infra.codegen import imported as m
 from tests.infra.pve_estate import SECRET, TOKEN_SECRET, authority, lend, serve
 
 
@@ -88,3 +89,12 @@ async def test_spend_says_there_is_no_cost_data(tmp_path):
     async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
         shown = json.dumps(await get(it, "spend"))
     assert "No cost data for on-premises" in shown
+
+
+def test_a_cloud_init_login_is_left_as_it_is():
+    account = m.Item("user_account", [], [])
+    piece = m.Piece("r", "pve:vm", "proxmox_virtual_environment_vm", "web", "pve1/100", "pve1")
+    piece.generated = [m.Item("initialization", [], [account])]
+    m.fix(piece)
+    assert piece.ignore == ["initialization[0].user_account"]
+    assert piece.reasons
