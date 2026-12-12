@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { countsText, type Definition, type Environment, type HistoryRow, type Plan, type Snapshot } from "./api";
 import { outcome } from "./History";
+import { admin, grantsFixture } from "../../test/grants";
 import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
 
@@ -707,6 +708,7 @@ describe("the review fixes of the build screens", () => {
     expect(screen.getByText("The instance class.")).toBeTruthy();
   });
   it("sends you to add a login instead of offering a new environment", async () => {
+    grantsFixture.current = [...admin(), { app: "omnikrux", role: "admin", scope: null }];
     routes["GET /api/infra/overview"] = () => [200, { ...overview, accounts: [] }];
     open("#/infra/build");
     expect((await screen.findByRole("link", { name: "Add a cloud account in Settings" })).getAttribute("href")).toBe("#/settings/kubernetes");

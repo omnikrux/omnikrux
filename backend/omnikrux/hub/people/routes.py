@@ -589,12 +589,21 @@ async def list_grants(request: Request) -> list[dict[str, Any]]:
 @router.post("/api/hub/grants", status_code=201)
 async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
     grant = body.checked()
+    if grant.cluster and grant.cluster not in {
+        c.id for c in await request.app.state.registry.list()
+    }:
+        raise _fail(
+            400, "unknown_cluster", "That cluster is not known to OmniKrux. Pick one from the list."
+        )
     where = APP_TITLES.get(grant.app, grant.app)
+    who = next(
+        (u["name"] for u in await _people(request).users() if u["id"] == body.subject), body.subject
+    )
     async with audited_change(
         request,
         "grant_add",
         "Grant",
-        f"{grant.role.title()} on {where} for {body.subject}",
+        f"{grant.role.title()} on {where} for {who}",
         {"subject_kind": body.subject_kind, "subject": body.subject} | grant.out(),
     ):
         out = await _people(request).add_grant(body.subject_kind, body.subject, grant)

@@ -70,11 +70,20 @@ describe("Cloud", () => {
   });
 
   it("explains itself and links to Settings when the hub has no cloud login", async () => {
+    grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }, { app: "infra", role: "admin", scope: {} }];
     ov = overview({ has_logins: false, accounts: [] });
     show();
     const link = await screen.findByRole("link", { name: /Add a cloud account/ });
     expect(link.getAttribute("href")).toBe("#/settings/kubernetes");
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("tells a viewer to ask an administrator instead of linking to Settings", async () => {
+    grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
+    ov = overview({ has_logins: false, accounts: [] });
+    show();
+    expect(await screen.findByText("Ask an administrator to add a cloud account.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Add a cloud account/ })).toBeNull();
   });
 
   it("still reaches the environments in Build when no cloud login is left", async () => {
