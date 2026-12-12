@@ -27,7 +27,7 @@ class NoPrice(Exception):
 def needs(d: dict) -> Needs:
     if d.get("provider") == "hetzner":  # no reader yet, so not even its free types read $0
         return Needs(reason="Hetzner prices are not read yet")
-    if d.get("provider") == "proxmox":  # your own hardware: nothing is billed
+    if d.get("provider") in ("proxmox", "vsphere"):  # your own hardware: nothing is billed
         return Needs(reason="No cost data for on-premises")
     if d.get("provider") == "cloudflare":  # zones, records and certificates are billed per plan
         return Needs(reason="Cloudflare lists no prices through its API")

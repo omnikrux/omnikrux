@@ -7,6 +7,7 @@ from omnikrux.infra.providers import (
     hetzner,
     oci,
     proxmox,
+    vsphere,
 )
 
 READERS = {
@@ -18,4 +19,5 @@ READERS = {
     "hetzner": hetzner,
     "oci": oci,
     "proxmox": proxmox,
+    "vsphere": vsphere,
 }

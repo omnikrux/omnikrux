@@ -37,6 +37,7 @@ from tests.infra import (
     test_codify_hetzner,
     test_codify_oci,
     test_codify_proxmox,
+    test_codify_vsphere,
 )
 from tests.infra.test_codegen import (
     CLOUDS,
@@ -45,6 +46,7 @@ from tests.infra.test_codegen import (
     everything,
     hetzner_environment,
     proxmox_environment,
+    vsphere_environment,
 )
 from tests.infra.test_environments import TOFU
 
@@ -291,6 +293,16 @@ async def test_proxmox_import_ids_reach_the_read(tmp_path):
     await asyncio.to_thread(
         imports_reach_the_read, head + blocks, tmp_path / "ids", login("proxmox", lent)
     )
+
+
+async def test_every_vsphere_type_validates(tmp_path):
+    await checked([codegen.render(vsphere_environment())], [], tmp_path)
+
+
+async def test_vsphere_write_the_code_validates(tmp_path):
+    async with test_codify_vsphere.written_vsphere(tmp_path) as (it, tofu, _run):
+        codes = await environments(it)
+    await checked(codes, tofu.applied, tmp_path)
 
 
 async def test_every_cloudflare_type_validates(tmp_path):

@@ -70,6 +70,6 @@ infra:
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.
 allowedHosts: ""
 
-# Servers on your own network that a Proxmox account may reach: host names or IPs,
+# Servers on your own network that a Proxmox or VMware account may reach: host names or IPs,
 # comma-separated. Public addresses need no entry.
 onpremHosts: ""

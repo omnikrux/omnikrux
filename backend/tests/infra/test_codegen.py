@@ -204,6 +204,35 @@ def test_proxmox_types():
     check_golden("proxmox", codegen.render(environment))
 
 
+def vsphere_environment():
+    def one(key, type_, core, *links, **more):
+        return make("oci", key, type_, core, *links, **({"extras": {}} | more)) | {
+            "provider": "vsphere",
+            "region": "Lab",
+        }
+
+    placed = {"resource_pool_id": "resgroup-8", "datastore_id": "datastore-1"}
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("net", "network", {}, extras={"distributed_virtual_switch_uuid": "50 2a"}),
+            one("web", "vm", {"size": "2x4", "image": "ubuntu-24", "disk_gb": 40},
+                ("net", "network"), extras=placed),
+            one("copy", "vm", {"size": "1x2", "image": "ubuntu-24"}, ("net", "network"),
+                extras=placed),
+            one("data", "disk", {"size_gb": 100}, ("web", "attach")),
+        ],
+    }  # fmt: skip
+
+
+def test_vsphere_types():
+    environment = vsphere_environment()
+    for d in environment["definitions"]:
+        assert codegen.validate(d) == [], d["key"]
+    check_golden("vsphere", codegen.render(environment))
+
+
 def test_hetzner_types():
     environment = hetzner_environment()
     for d in environment["definitions"]:

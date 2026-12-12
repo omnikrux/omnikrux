@@ -55,6 +55,10 @@ PROXMOX_WRITE = (
     "Changes need an API token whose role has the privileges of what it changes, such as "
     "PVEAdmin, not only PVEAuditor."
 )
+VSPHERE_WRITE = (
+    "Changes need a vCenter user whose role has the privileges of what it changes, not only "
+    "Read-only."
+)
 DO_WRITE = (
     "Changes need a DigitalOcean token with create, update and delete scopes for what they touch."
 )
@@ -438,6 +442,8 @@ class Runs:
                         needs = CF_WRITE
                     if "PROXMOX_VE_API_TOKEN" in run.env:
                         needs = PROXMOX_WRITE
+                    if "VSPHERE_PASSWORD" in run.env:
+                        needs = VSPHERE_WRITE
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:

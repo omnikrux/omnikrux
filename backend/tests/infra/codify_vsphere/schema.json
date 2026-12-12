@@ -1,0 +1,1172 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/hashicorp/vsphere": {
+   "resource_schemas": {
+    "vsphere_virtual_machine": {
+     "version": 3,
+     "block": {
+      "attributes": {
+       "alternate_guest_name": {
+        "type": "string",
+        "optional": true
+       },
+       "annotation": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "boot_delay": {
+        "type": "number",
+        "optional": true
+       },
+       "boot_retry_delay": {
+        "type": "number",
+        "optional": true
+       },
+       "boot_retry_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "change_version": {
+        "type": "string",
+        "computed": true
+       },
+       "cpu_hot_add_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "cpu_hot_remove_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "cpu_limit": {
+        "type": "number",
+        "optional": true
+       },
+       "cpu_performance_counters_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "cpu_reservation": {
+        "type": "number",
+        "optional": true
+       },
+       "cpu_share_count": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "cpu_share_level": {
+        "type": "string",
+        "optional": true
+       },
+       "custom_attributes": {
+        "type": [
+         "map",
+         "string"
+        ],
+        "optional": true
+       },
+       "datacenter_id": {
+        "type": "string",
+        "optional": true
+       },
+       "datastore_cluster_id": {
+        "type": "string",
+        "optional": true
+       },
+       "datastore_id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "datastore_path": {
+        "type": "string",
+        "optional": true
+       },
+       "default_ip_address": {
+        "type": "string",
+        "computed": true
+       },
+       "efi_secure_boot_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "enable_disk_uuid": {
+        "type": "bool",
+        "optional": true
+       },
+       "enable_logging": {
+        "type": "bool",
+        "optional": true
+       },
+       "ept_rvi_mode": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "evc_mode": {
+        "type": "string",
+        "optional": true
+       },
+       "extra_config": {
+        "type": [
+         "map",
+         "string"
+        ],
+        "optional": true
+       },
+       "extra_config_reboot_required": {
+        "type": "bool",
+        "optional": true
+       },
+       "firmware": {
+        "type": "string",
+        "optional": true
+       },
+       "folder": {
+        "type": "string",
+        "optional": true
+       },
+       "force_power_off": {
+        "type": "bool",
+        "optional": true
+       },
+       "guest_id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "guest_ip_addresses": {
+        "type": [
+         "list",
+         "string"
+        ],
+        "computed": true
+       },
+       "hardware_version": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "host_system_id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "hv_mode": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "ide_controller_count": {
+        "type": "number",
+        "optional": true
+       },
+       "ignored_guest_ips": {
+        "type": [
+         "list",
+         "string"
+        ],
+        "optional": true
+       },
+       "imported": {
+        "type": "bool",
+        "computed": true
+       },
+       "latency_sensitivity": {
+        "type": "string",
+        "optional": true
+       },
+       "memory": {
+        "type": "number",
+        "optional": true
+       },
+       "memory_hot_add_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "memory_limit": {
+        "type": "number",
+        "optional": true
+       },
+       "memory_reservation": {
+        "type": "number",
+        "optional": true
+       },
+       "memory_reservation_locked_to_max": {
+        "type": "bool",
+        "optional": true
+       },
+       "memory_share_count": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "memory_share_level": {
+        "type": "string",
+        "optional": true
+       },
+       "migrate_wait_timeout": {
+        "type": "number",
+        "optional": true
+       },
+       "moid": {
+        "type": "string",
+        "computed": true
+       },
+       "name": {
+        "type": "string",
+        "required": true
+       },
+       "nested_hv_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "num_cores_per_numa_node": {
+        "type": "number",
+        "optional": true
+       },
+       "num_cores_per_socket": {
+        "type": "number",
+        "optional": true
+       },
+       "num_cpus": {
+        "type": "number",
+        "optional": true
+       },
+       "nvme_controller_count": {
+        "type": "number",
+        "optional": true
+       },
+       "pci_device_id": {
+        "type": [
+         "set",
+         "string"
+        ],
+        "optional": true
+       },
+       "power_state": {
+        "type": "string",
+        "computed": true
+       },
+       "poweron_timeout": {
+        "type": "number",
+        "optional": true
+       },
+       "reboot_required": {
+        "type": "bool",
+        "computed": true
+       },
+       "replace_trigger": {
+        "type": "string",
+        "optional": true
+       },
+       "resource_pool_id": {
+        "type": "string",
+        "required": true
+       },
+       "run_tools_scripts_after_power_on": {
+        "type": "bool",
+        "optional": true
+       },
+       "run_tools_scripts_after_resume": {
+        "type": "bool",
+        "optional": true
+       },
+       "run_tools_scripts_before_guest_reboot": {
+        "type": "bool",
+        "optional": true
+       },
+       "run_tools_scripts_before_guest_shutdown": {
+        "type": "bool",
+        "optional": true
+       },
+       "run_tools_scripts_before_guest_standby": {
+        "type": "bool",
+        "optional": true
+       },
+       "sata_controller_count": {
+        "type": "number",
+        "optional": true
+       },
+       "scsi_bus_sharing": {
+        "type": "string",
+        "optional": true
+       },
+       "scsi_controller_count": {
+        "type": "number",
+        "optional": true
+       },
+       "scsi_type": {
+        "type": "string",
+        "optional": true
+       },
+       "shutdown_wait_timeout": {
+        "type": "number",
+        "optional": true
+       },
+       "storage_policy_id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "swap_placement_policy": {
+        "type": "string",
+        "optional": true
+       },
+       "sync_time_with_host": {
+        "type": "bool",
+        "optional": true
+       },
+       "sync_time_with_host_periodically": {
+        "type": "bool",
+        "optional": true
+       },
+       "tags": {
+        "type": [
+         "set",
+         "string"
+        ],
+        "optional": true
+       },
+       "tools_upgrade_policy": {
+        "type": "string",
+        "optional": true
+       },
+       "uuid": {
+        "type": "string",
+        "computed": true
+       },
+       "vapp_transport": {
+        "type": [
+         "list",
+         "string"
+        ],
+        "computed": true
+       },
+       "vbs_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "vmware_tools_status": {
+        "type": "string",
+        "computed": true
+       },
+       "vmx_path": {
+        "type": "string",
+        "computed": true
+       },
+       "vvtd_enabled": {
+        "type": "bool",
+        "optional": true
+       },
+       "wait_for_guest_ip_timeout": {
+        "type": "number",
+        "optional": true
+       },
+       "wait_for_guest_net_routable": {
+        "type": "bool",
+        "optional": true
+       },
+       "wait_for_guest_net_timeout": {
+        "type": "number",
+        "optional": true
+       }
+      },
+      "block_types": {
+       "cdrom": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "client_device": {
+           "type": "bool",
+           "optional": true
+          },
+          "datastore_id": {
+           "type": "string",
+           "optional": true
+          },
+          "device_address": {
+           "type": "string",
+           "computed": true
+          },
+          "key": {
+           "type": "number",
+           "computed": true
+          },
+          "path": {
+           "type": "string",
+           "optional": true
+          }
+         }
+        },
+        "max_items": 2
+       },
+       "clone": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "linked_clone": {
+           "type": "bool",
+           "optional": true
+          },
+          "ovf_network_map": {
+           "type": [
+            "map",
+            "string"
+           ],
+           "optional": true
+          },
+          "ovf_storage_map": {
+           "type": [
+            "map",
+            "string"
+           ],
+           "optional": true
+          },
+          "template_uuid": {
+           "type": "string",
+           "required": true
+          },
+          "timeout": {
+           "type": "number",
+           "optional": true
+          }
+         },
+         "block_types": {
+          "customization_spec": {
+           "nesting_mode": "list",
+           "block": {
+            "attributes": {
+             "id": {
+              "type": "string",
+              "required": true
+             },
+             "timeout": {
+              "type": "number",
+              "optional": true
+             }
+            }
+           },
+           "max_items": 1
+          },
+          "customize": {
+           "nesting_mode": "list",
+           "block": {
+            "attributes": {
+             "dns_server_list": {
+              "type": [
+               "list",
+               "string"
+              ],
+              "optional": true
+             },
+             "dns_suffix_list": {
+              "type": [
+               "list",
+               "string"
+              ],
+              "optional": true
+             },
+             "ipv4_gateway": {
+              "type": "string",
+              "optional": true
+             },
+             "ipv6_gateway": {
+              "type": "string",
+              "optional": true
+             },
+             "timeout": {
+              "type": "number",
+              "optional": true
+             },
+             "windows_sysprep_text": {
+              "type": "string",
+              "optional": true,
+              "sensitive": true
+             }
+            },
+            "block_types": {
+             "linux_options": {
+              "nesting_mode": "list",
+              "block": {
+               "attributes": {
+                "domain": {
+                 "type": "string",
+                 "required": true
+                },
+                "host_name": {
+                 "type": "string",
+                 "required": true
+                },
+                "hw_clock_utc": {
+                 "type": "bool",
+                 "optional": true
+                },
+                "script_text": {
+                 "type": "string",
+                 "optional": true,
+                 "sensitive": true
+                },
+                "time_zone": {
+                 "type": "string",
+                 "optional": true
+                }
+               }
+              },
+              "max_items": 1
+             },
+             "network_interface": {
+              "nesting_mode": "list",
+              "block": {
+               "attributes": {
+                "dns_domain": {
+                 "type": "string",
+                 "optional": true
+                },
+                "dns_server_list": {
+                 "type": [
+                  "list",
+                  "string"
+                 ],
+                 "optional": true
+                },
+                "ipv4_address": {
+                 "type": "string",
+                 "optional": true
+                },
+                "ipv4_netmask": {
+                 "type": "number",
+                 "optional": true
+                },
+                "ipv6_address": {
+                 "type": "string",
+                 "optional": true
+                },
+                "ipv6_netmask": {
+                 "type": "number",
+                 "optional": true
+                }
+               }
+              }
+             },
+             "windows_options": {
+              "nesting_mode": "list",
+              "block": {
+               "attributes": {
+                "admin_password": {
+                 "type": "string",
+                 "optional": true,
+                 "sensitive": true
+                },
+                "auto_logon": {
+                 "type": "bool",
+                 "optional": true
+                },
+                "auto_logon_count": {
+                 "type": "number",
+                 "optional": true
+                },
+                "computer_name": {
+                 "type": "string",
+                 "required": true
+                },
+                "domain_admin_password": {
+                 "type": "string",
+                 "optional": true,
+                 "sensitive": true
+                },
+                "domain_admin_user": {
+                 "type": "string",
+                 "optional": true
+                },
+                "domain_ou": {
+                 "type": "string",
+                 "optional": true
+                },
+                "full_name": {
+                 "type": "string",
+                 "optional": true
+                },
+                "join_domain": {
+                 "type": "string",
+                 "optional": true
+                },
+                "organization_name": {
+                 "type": "string",
+                 "optional": true
+                },
+                "product_key": {
+                 "type": "string",
+                 "optional": true,
+                 "sensitive": true
+                },
+                "run_once_command_list": {
+                 "type": [
+                  "list",
+                  "string"
+                 ],
+                 "optional": true
+                },
+                "time_zone": {
+                 "type": "number",
+                 "optional": true
+                },
+                "workgroup": {
+                 "type": "string",
+                 "optional": true
+                }
+               }
+              },
+              "max_items": 1
+             }
+            }
+           },
+           "max_items": 1
+          }
+         }
+        },
+        "max_items": 1
+       },
+       "disk": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "attach": {
+           "type": "bool",
+           "optional": true
+          },
+          "controller_type": {
+           "type": "string",
+           "optional": true
+          },
+          "datastore_id": {
+           "type": "string",
+           "optional": true,
+           "computed": true
+          },
+          "device_address": {
+           "type": "string",
+           "computed": true
+          },
+          "disk_mode": {
+           "type": "string",
+           "optional": true
+          },
+          "disk_sharing": {
+           "type": "string",
+           "optional": true
+          },
+          "eagerly_scrub": {
+           "type": "bool",
+           "optional": true
+          },
+          "io_limit": {
+           "type": "number",
+           "optional": true
+          },
+          "io_reservation": {
+           "type": "number",
+           "optional": true
+          },
+          "io_share_count": {
+           "type": "number",
+           "optional": true
+          },
+          "io_share_level": {
+           "type": "string",
+           "optional": true
+          },
+          "keep_on_remove": {
+           "type": "bool",
+           "optional": true
+          },
+          "key": {
+           "type": "number",
+           "computed": true
+          },
+          "label": {
+           "type": "string",
+           "required": true
+          },
+          "path": {
+           "type": "string",
+           "optional": true,
+           "computed": true
+          },
+          "size": {
+           "type": "number",
+           "optional": true
+          },
+          "storage_policy_id": {
+           "type": "string",
+           "optional": true,
+           "computed": true
+          },
+          "thin_provisioned": {
+           "type": "bool",
+           "optional": true
+          },
+          "unit_number": {
+           "type": "number",
+           "optional": true
+          },
+          "uuid": {
+           "type": "string",
+           "computed": true
+          },
+          "write_through": {
+           "type": "bool",
+           "optional": true
+          }
+         }
+        },
+        "max_items": 60
+       },
+       "network_interface": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "adapter_type": {
+           "type": "string",
+           "optional": true
+          },
+          "bandwidth_limit": {
+           "type": "number",
+           "optional": true
+          },
+          "bandwidth_reservation": {
+           "type": "number",
+           "optional": true
+          },
+          "bandwidth_share_count": {
+           "type": "number",
+           "optional": true,
+           "computed": true
+          },
+          "bandwidth_share_level": {
+           "type": "string",
+           "optional": true
+          },
+          "device_address": {
+           "type": "string",
+           "computed": true
+          },
+          "external_port_id": {
+           "type": "string",
+           "optional": true,
+           "computed": true
+          },
+          "key": {
+           "type": "number",
+           "computed": true
+          },
+          "mac_address": {
+           "type": "string",
+           "optional": true,
+           "computed": true
+          },
+          "network_id": {
+           "type": "string",
+           "required": true
+          },
+          "ovf_mapping": {
+           "type": "string",
+           "optional": true
+          },
+          "physical_function": {
+           "type": "string",
+           "optional": true
+          },
+          "use_static_mac": {
+           "type": "bool",
+           "optional": true
+          }
+         }
+        },
+        "max_items": 20
+       },
+       "ovf_deploy": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "allow_unverified_ssl_cert": {
+           "type": "bool",
+           "optional": true
+          },
+          "deployment_option": {
+           "type": "string",
+           "optional": true
+          },
+          "disk_provisioning": {
+           "type": "string",
+           "optional": true
+          },
+          "enable_hidden_properties": {
+           "type": "bool",
+           "optional": true
+          },
+          "ip_allocation_policy": {
+           "type": "string",
+           "optional": true
+          },
+          "ip_protocol": {
+           "type": "string",
+           "optional": true
+          },
+          "local_ovf_path": {
+           "type": "string",
+           "optional": true
+          },
+          "ovf_network_map": {
+           "type": [
+            "map",
+            "string"
+           ],
+           "optional": true
+          },
+          "remote_ovf_url": {
+           "type": "string",
+           "optional": true
+          }
+         }
+        },
+        "max_items": 1
+       },
+       "vapp": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "properties": {
+           "type": [
+            "map",
+            "string"
+           ],
+           "optional": true
+          }
+         }
+        },
+        "max_items": 1
+       },
+       "video_card": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "device_address": {
+           "type": "string",
+           "computed": true
+          },
+          "key": {
+           "type": "number",
+           "computed": true
+          },
+          "num_displays": {
+           "type": "number",
+           "required": true
+          },
+          "total_video_memory": {
+           "type": "number",
+           "required": true
+          }
+         },
+         "block_types": {
+          "graphics_3d": {
+           "nesting_mode": "list",
+           "block": {
+            "attributes": {
+             "memory": {
+              "type": "number",
+              "optional": true
+             },
+             "renderer": {
+              "type": "string",
+              "optional": true
+             }
+            }
+           }
+          }
+         }
+        },
+        "max_items": 1
+       },
+       "vtpm": {
+        "nesting_mode": "list",
+        "block": {
+         "attributes": {
+          "version": {
+           "type": "string",
+           "optional": true
+          }
+         }
+        },
+        "max_items": 1
+       }
+      }
+     }
+    },
+    "vsphere_distributed_port_group": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "active_uplinks": {
+        "type": [
+         "list",
+         "string"
+        ],
+        "optional": true,
+        "computed": true
+       },
+       "allow_forged_transmits": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "allow_mac_changes": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "allow_promiscuous": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "auto_expand": {
+        "type": "bool",
+        "optional": true
+       },
+       "block_all_ports": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "block_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "check_beacon": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "config_version": {
+        "type": "string",
+        "computed": true
+       },
+       "custom_attributes": {
+        "type": [
+         "map",
+         "string"
+        ],
+        "optional": true
+       },
+       "description": {
+        "type": "string",
+        "optional": true
+       },
+       "directpath_gen2_allowed": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "distributed_virtual_switch_uuid": {
+        "type": "string",
+        "required": true
+       },
+       "egress_shaping_average_bandwidth": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "egress_shaping_burst_size": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "egress_shaping_enabled": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "egress_shaping_peak_bandwidth": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "failback": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "id": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "ingress_shaping_average_bandwidth": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "ingress_shaping_burst_size": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "ingress_shaping_enabled": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "ingress_shaping_peak_bandwidth": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "key": {
+        "type": "string",
+        "computed": true
+       },
+       "lacp_enabled": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "lacp_mode": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "live_port_moving_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "name": {
+        "type": "string",
+        "required": true
+       },
+       "netflow_enabled": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "netflow_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "network_resource_pool_key": {
+        "type": "string",
+        "optional": true
+       },
+       "network_resource_pool_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "notify_switches": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "number_of_ports": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "port_config_reset_at_disconnect": {
+        "type": "bool",
+        "optional": true
+       },
+       "port_name_format": {
+        "type": "string",
+        "optional": true
+       },
+       "port_private_secondary_vlan_id": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "security_policy_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "shaping_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "standby_uplinks": {
+        "type": [
+         "list",
+         "string"
+        ],
+        "optional": true,
+        "computed": true
+       },
+       "tags": {
+        "type": [
+         "set",
+         "string"
+        ],
+        "optional": true
+       },
+       "teaming_policy": {
+        "type": "string",
+        "optional": true,
+        "computed": true
+       },
+       "traffic_filter_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "tx_uplink": {
+        "type": "bool",
+        "optional": true,
+        "computed": true
+       },
+       "type": {
+        "type": "string",
+        "optional": true
+       },
+       "uplink_teaming_override_allowed": {
+        "type": "bool",
+        "optional": true
+       },
+       "vlan_id": {
+        "type": "number",
+        "optional": true,
+        "computed": true
+       },
+       "vlan_override_allowed": {
+        "type": "bool",
+        "optional": true
+       }
+      },
+      "block_types": {
+       "vlan_range": {
+        "nesting_mode": "set",
+        "block": {
+         "attributes": {
+          "max_vlan": {
+           "type": "number",
+           "required": true
+          },
+          "min_vlan": {
+           "type": "number",
+           "required": true
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

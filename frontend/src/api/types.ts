@@ -1,6 +1,6 @@
 export type Provider = "aks" | "eks" | "gke" | "oke" | "kind" | "onprem";
 // a cloud login's badge: Hetzner and DigitalOcean find no clusters, so they are not cluster Providers
-export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox";
+export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere";
 export type Environment = "production" | "development" | "unknown";
 /** `absent`: the cluster doesn't serve the watched kind (its message says so); says nothing about the cluster. */
 export type ClusterState = "unknown" | "syncing" | "ready" | "error" | "absent";
@@ -40,8 +40,8 @@ export interface CloudLink {
   resource_id: string;
 }
 
-export type CloudProvider = "azure" | "aws" | "gcp" | "oci" | "hetzner" | "digitalocean" | "cloudflare" | "proxmox";
-export type CloudKubeProvider = Extract<Provider, "aks" | "eks" | "gke" | "oke"> | "hetzner" | "digitalocean" | "cloudflare" | "proxmox";
+export type CloudProvider = "azure" | "aws" | "gcp" | "oci" | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere";
+export type CloudKubeProvider = Extract<Provider, "aks" | "eks" | "gke" | "oke"> | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere";
 
 export interface CloudAccount {
   id: string;
@@ -110,6 +110,7 @@ export type AccountIn =
   | { provider: "digitalocean"; source: "entered"; project: string; token: string; spaces_access_key?: string; spaces_secret_key?: string }
   | { provider: "cloudflare"; source: "entered"; project: string; name?: string; token: string }
   | { provider: "proxmox"; source: "entered"; name?: string; endpoint: string; token_id: string; token: string; ca_cert?: string }
+  | { provider: "vsphere"; source: "entered"; name?: string; endpoint: string; username: string; password: string; ca_cert?: string }
   | { provider: "oci"; source: "cli"; profile?: string; regions?: string[] }
   | { provider: "oci"; source: "entered"; tenancy_ocid: string; user_ocid: string; fingerprint: string; private_key: string; passphrase?: string; regions: string[] };
 

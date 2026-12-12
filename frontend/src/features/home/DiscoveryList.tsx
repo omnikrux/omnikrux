@@ -95,7 +95,7 @@ export function DiscoveryList({ accountId }: { accountId?: string }) {
   const [working, setWorking] = useState<"add" | "dismiss" | null>(null);
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const visible = (Array.isArray(accounts.data) ? accounts.data : []).filter(account => (accountId === undefined || account.id === accountId) && account.provider !== "hetzner" && account.provider !== "proxmox"); // no Kubernetes service there
+  const visible = (Array.isArray(accounts.data) ? accounts.data : []).filter(account => (accountId === undefined || account.id === accountId) && account.provider !== "hetzner" && account.provider !== "proxmox" && account.provider !== "vsphere"); // no Kubernetes service there
   const grouped = new Map(visible.map(account => [account.id, [] as Discovered[]]));
   for (const row of Array.isArray(discovered.data) ? discovered.data : []) grouped.get(row.account_id)?.push(row);
   const selected = [...grouped.values()].flat().filter(row => checked.has(row.id) && canSelect(row));

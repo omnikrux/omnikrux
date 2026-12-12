@@ -15,6 +15,7 @@ NATIVE = {
     "digitalocean": "things/42",
     "cloudflare": "zones/42",
     "proxmox": "qemu/42",
+    "vsphere": "vm/{id}",
 }
 
 
@@ -33,6 +34,7 @@ def row(provider, type_, name="old-thing", **more):
             "hetzner": "Shop",
             "digitalocean": "Shop",
             "proxmox": "pve.lan:8006",
+            "vsphere": "vc.lan",
         }.get(provider, "ocid1.compartment.oc1..aaa"),
         "region": {
             "aws": "eu-central-1",
@@ -41,6 +43,7 @@ def row(provider, type_, name="old-thing", **more):
             "hetzner": "fsn1",
             "digitalocean": "fra1",
             "proxmox": "pve1",
+            "vsphere": "Lab",
         }.get(provider, "eu-frankfurt-1"),
         "tags": {"owner": "ops", "aws:createdBy": "x"},
         "facts": {},
@@ -66,7 +69,7 @@ def test_every_mapped_type_adopts_and_renders(provider, native_type):
     assert definition["adopted_from"] == "r1"
     # all that may be wrong is what could not be read, and it says so
     problems = codegen.validate(definition)
-    if provider == "proxmox":  # Build creates there; taking over goes through Split
+    if provider in ("proxmox", "vsphere"):  # Build creates there; taking over goes through Split
         assert [p["field"] for p in problems] == ["type"]
         return
     assert all(p["field"].startswith("extras.") for p in problems), problems
@@ -89,6 +92,8 @@ def test_every_cloud_covers_the_ten_types():
             missing = {"database", "bucket", "dns_zone", "kubernetes"}
         if provider == "proxmox":  # a disk is part of its guest
             missing = set(codegen.check.CORE) - {"vm", "network", "firewall"}
+        if provider == "vsphere":  # a disk is part of its VM; vCenter has no firewall
+            missing = set(codegen.check.CORE) - {"vm", "network"}
         assert set(types.values()) == set(codegen.check.CORE) - missing
 
 

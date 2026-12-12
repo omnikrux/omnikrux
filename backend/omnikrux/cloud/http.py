@@ -2,6 +2,7 @@ import asyncio
 import errno
 import json
 import ssl as ssl_module
+from collections.abc import Mapping
 from typing import Literal
 
 import aiohttp
@@ -113,6 +114,20 @@ async def _provider_code(response: aiohttp.ClientResponse, cloud: str) -> str | 
     )
 
 
+# vCenter answers a refusal as status 500 with the fault's type in the body
+_VIM_FAULTS = {"InvalidLogin": 401, "NotAuthenticated": 401, "NoPermission": 403,
+               "ManagedObjectNotFound": 404}  # fmt: skip
+
+
+async def _vim_status(response: aiohttp.ClientResponse) -> int:
+    try:
+        fault = json.loads(await response.read())
+    except (ValueError, RecursionError):
+        return response.status
+    name = fault.get("_typeName") if isinstance(fault, dict) else None
+    return _VIM_FAULTS.get(str(name), response.status)
+
+
 class CloudHttp:
     def __init__(self, *, timeout: float = CLOUD_TIMEOUT_SECONDS) -> None:
         self._timeout = aiohttp.ClientTimeout(total=timeout)
@@ -213,6 +228,31 @@ class CloudHttp:
             format="json_page",
         )
 
+    async def vim(
+        self,
+        method: str,
+        url: str,
+        *,
+        action: str,
+        headers: dict | None = None,
+        json_body: object = None,
+        ssl: ssl_module.SSLContext | None = None,
+    ) -> tuple[object, Mapping[str, str]]:
+        """vCenter's API: the reply is any JSON (None when empty), and Login's session id comes
+        in a header."""
+        return await self._request(
+            method,
+            url,
+            cloud="vCenter",
+            action=action,
+            headers=headers,
+            data=None,
+            json_body=json_body,
+            id_label="id",
+            format="vim",
+            ssl=ssl,
+        )
+
     async def _request(
         self,
         method: str,
@@ -224,7 +264,7 @@ class CloudHttp:
         data: dict | bytes | None,
         json_body: object,
         id_label: str,
-        format: Literal["json", "text", "array_page", "json_page"],
+        format: Literal["json", "text", "array_page", "json_page", "vim"],
         ssl: ssl_module.SSLContext | None = None,
     ):
         if self._closed:
@@ -251,15 +291,21 @@ class CloudHttp:
                 ssl=True if ssl is None else ssl,
             ) as response:
                 if not 200 <= response.status < 300:
+                    status = response.status
+                    if format == "vim" and status == 500:
+                        status = await _vim_status(response)
                     raise cloud_error(
                         cloud,
                         action,
-                        status=response.status,
+                        status=status,
                         reason=await _provider_code(response, cloud),
                         id_label=id_label,
                     )
                 if format == "text":
                     return await response.text()
+                if format == "vim":
+                    body = await response.read()
+                    return json.loads(body) if body else None, response.headers
                 payload = json.loads(await response.read())
                 if format == "array_page":
                     if not isinstance(payload, list) or not all(

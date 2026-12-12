@@ -36,6 +36,7 @@ BY_TYPE = (
         r"|google_(compute_instance|container_(cluster|node_pool)|cloudfunctions|cloud_run)"
         r"|oci_(core_instance|containerengine|functions)|hcloud_server"
         r"|proxmox_virtual_environment_(vm|container)(_|$)"
+        r"|vsphere_virtual_machine(_|$)"
         r"|digitalocean_(droplet(_autoscale)?|kubernetes|app)(_|$)")),
     ("network", re.compile(
         r"aws_(vpc|subnet|security_group|iam_|route|internet_gateway|nat_gateway|eip"
@@ -48,6 +49,7 @@ BY_TYPE = (
         r"|security_list)|dns_|identity_)"
         r"|hcloud_(network|firewall|floating_ip|primary_ip|ssh_key|placement_group)"
         r"|proxmox_(sdn_|network_|virtual_environment_(cluster_)?firewall)"
+        r"|vsphere_(distributed_(virtual_switch|port_group)|host_(port_group|virtual_switch))"
         r"|digitalocean_(vpc|firewall|domain|record|reserved_ip|ssh_key|certificate)(_|$)"
         r"|cloudflare_(zone|dns_record|certificate_pack)(_|$)")),
 )  # fmt: skip

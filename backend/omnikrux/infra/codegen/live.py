@@ -56,6 +56,7 @@ TYPES = {
     },
     "cloudflare": {"cf:zone": "dns_zone", "cf:certificate": "certificate"},
     "proxmox": {"pve:vm": "vm", "pve:vnet": "network", "pve:security_group": "firewall"},
+    "vsphere": {"vsphere:vm": "vm", "vsphere:portgroup": "network"},
 }  # fmt: skip
 _RULE = re.compile(r"(Allow|Deny) (\S+)(?: (\d[\d, -]*?))? (?:from|to) (.+)")
 
@@ -321,7 +322,8 @@ def _proxmox(type_, r, f, rules, read):
     return {}, {}
 
 
-_READERS = {"proxmox": _proxmox, "aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
+_READERS = {"proxmox": _proxmox, "vsphere": _proxmox, "aws": _aws, "azure": _azure,
+            "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
             "digitalocean": _digitalocean, "cloudflare": _cloudflare}  # fmt: skip
 _TAGS = {
     "aws": "tags",
@@ -362,8 +364,10 @@ def from_live(resource: dict, detail: dict | None) -> dict:
         if not k.startswith(("aws:", "goog-", "hidden-")) and not (provider == "oci" and "." in k)
     }
     if (
-        tags and provider != "cloudflare" and not (provider == "gcp" and type_ in _NO_LABELS)
-    ):  # Cloudflare has no tags
+        tags
+        and provider not in ("cloudflare", "vsphere")
+        and not (provider == "gcp" and type_ in _NO_LABELS)
+    ):  # Cloudflare has no tags; vSphere tags are a second API, not read
         name = "resource_labels" if provider == "gcp" and type_ == "kubernetes" else _TAGS[provider]
         extras[name] = tags
         if provider in ("digitalocean", "proxmox"):  # plain words there: `service:shop`, or `web`

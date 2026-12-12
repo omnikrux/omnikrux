@@ -13,6 +13,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.cloud.onprem import check_host, normalize_endpoint
 from omnikrux.infra.engine.creds import cloud_env
 from omnikrux.infra.providers.proxmox import _job_covers
+from tests.infra import vc_estate
 from tests.infra.pve_estate import TOKEN, TOKEN_ID, TOKEN_SECRET, authority, serve
 
 
@@ -86,6 +87,52 @@ async def test_connect_checks_the_certificate_and_stores_no_plain_secret(
     stored = b"".join(p.read_bytes() for p in (tmp_path / "app").rglob("*") if p.is_file())
     assert TOKEN_SECRET.encode() not in stored
     assert TOKEN_SECRET not in caplog.text
+
+
+async def test_vcenter_login_is_checked_and_never_stored_plain(tmp_path, tmp_settings, caplog):
+    caplog.set_level(logging.DEBUG)
+    async with vc_estate.serve(tmp_path) as vc:
+        body = {
+            "provider": "vsphere",
+            "source": "entered",
+            "endpoint": vc.url,
+            "username": vc_estate.USER,
+            "password": vc_estate.PASSWORD,
+            "ca_cert": authority("Another CA")[0],
+        }
+        settings = tmp_settings.model_copy(
+            update={"data_dir": tmp_path / "app", "onprem_hosts": ["127.0.0.1"]}
+        )
+        app = main.create_app(settings)
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+                wrong_ca = await http.post("/api/cloud/accounts", json=body)
+                assert wrong_ca.status_code == 422 and "certificate" in wrong_ca.text
+                assert not vc.requests  # the password never left
+                body |= {"ca_cert": vc.ca}
+                bad = await http.post("/api/cloud/accounts", json=body | {"password": "nope"})
+                assert bad.status_code == 422, bad.text
+                right = await http.post("/api/cloud/accounts", json=body)
+                assert right.status_code == 201, right.text
+                listed = await http.get("/api/cloud/accounts")
+                said = wrong_ca.text + bad.text + right.text + listed.text
+                assert vc_estate.PASSWORD not in said
+        assert vc.requests[-1].endswith("/Logout")
+    stored = b"".join(p.read_bytes() for p in (tmp_path / "app").rglob("*") if p.is_file())
+    assert vc_estate.PASSWORD.encode() not in stored
+    assert vc_estate.PASSWORD not in caplog.text and vc_estate.SESSION not in caplog.text
+
+
+async def test_vsphere_run_gets_the_login_and_only_the_account_ca(tmp_path, monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    ca = authority()[0]
+    lent = {"endpoint": "https://vc.lan", "username": "a@vsphere.local", "password": "p",
+            "ca_cert": ca}  # fmt: skip
+    env = await cloud_env(_Hub(lent), {"v1": "vsphere"}, tmp_path)
+    assert env["VSPHERE_SERVER"] == "vc.lan" and env["VSPHERE_PASSWORD"] == "p"
+    assert Path(env["SSL_CERT_FILE"]).parent == tmp_path  # deleted with the run folder
+    assert "VSPHERE_ALLOW_UNVERIFIED_SSL" not in env
 
 
 class _Hub:

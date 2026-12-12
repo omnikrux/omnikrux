@@ -228,6 +228,14 @@ _OCI = {
 }
 TYPES |= _OCI
 TYPES |= {
+    "vsphere:host": ("Hosts", "Compute"),
+    "vsphere:cluster": ("Compute clusters", "Compute"),
+    "vsphere:vm": ("Virtual machines", "Compute"),
+    "vsphere:disk": ("VM disks", "Storage"),
+    "vsphere:datastore": ("Datastores", "Storage"),
+    "vsphere:switch": ("Distributed switches", "Networking"),
+    "vsphere:portgroup": ("Distributed port groups", "Networking"),
+    "vsphere:network": ("Standard port groups", "Networking"),
     "pve:node": ("Nodes", "Compute"),
     "pve:vm": ("Virtual machines", "Compute"),
     "pve:container": ("Containers", "Compute"),
@@ -430,6 +438,22 @@ COLUMNS |= {
     "pve:security_group": _AZURE["network/networksecuritygroups"],
     "pve:cluster_firewall": _AZURE["network/networksecuritygroups"],
     "pve:vm_firewall": _AZURE["network/networksecuritygroups"],
+}  # fmt: skip
+
+
+# VMware: one vCenter per account, a datacenter per region
+COLUMNS |= {
+    "vsphere:vm": [("name", "Name"), ("state", "State"), ("instance_type", "Size"),
+                   ("node", "Host"), ("private_ip", "Addresses"), ("snapshots", "Snapshots")],
+    "vsphere:disk": [("name", "Name"), ("size", "Size (GiB)"), ("volume_type", "Datastore"),
+                     ("attached_to", "Attached to")],
+    "vsphere:portgroup": [("name", "Name"), ("vlan", "VLAN"), ("path", "Inventory path")],
+    "vsphere:network": [("name", "Name"), ("path", "Inventory path")],
+    "vsphere:switch": [("name", "Name"), ("vpc", "Switch UUID")],
+    "vsphere:datastore": [("name", "Name"), ("volume_type", "Type"), ("size", "Size (GiB)"),
+                          ("free", "Free (GiB)")],
+    "vsphere:host": [("name", "Name"), ("state", "State"), ("instance_type", "Hardware")],
+    "vsphere:cluster": [("name", "Name"), ("resource_pool", "Resource pool ID")],
 }  # fmt: skip
 
 

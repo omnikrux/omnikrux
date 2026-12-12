@@ -43,7 +43,8 @@ async def test_a_scan_grades_every_rule_on_the_estate(infra):
                           {"id": "hz1", "provider": "hetzner", "name": "Shop", "scope": "Shop"},
                           {"id": "d1", "provider": "digitalocean", "name": "Shop", "scope": "Shop"},
                           {"id": "cf1", "provider": "cloudflare", "name": "Shop", "scope": "Shop"},
-                          {"id": "pv1", "provider": "proxmox", "name": "Lab", "scope": "pve.lan:8006"}]  # fmt: skip
+                          {"id": "pv1", "provider": "proxmox", "name": "Lab", "scope": "pve.lan:8006"},
+                          {"id": "vc1", "provider": "vsphere", "name": "VC", "scope": "vc.lan"}]  # fmt: skip
     for provider in (
         "aws",
         "azure",
@@ -53,6 +54,7 @@ async def test_a_scan_grades_every_rule_on_the_estate(infra):
         "hetzner",
         "oci",
         "proxmox",
+        "vsphere",
     ):
         infra.readers[provider].resources = estate(provider)
     await infra.synced(seconds=30)

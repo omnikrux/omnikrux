@@ -43,8 +43,8 @@ async def _written(request, session, accounts: dict, environment: Environment) -
     out = []
     for member, row in members:
         address = member.address or row.name
-        if row.provider == "proxmox":  # nothing is billed, so its reason is all a line says
-            out.append((address, {"provider": "proxmox", "key": address, "region": row.region}))
+        if row.provider in ("proxmox", "vsphere"):  # nothing is billed, the reason is the line
+            out.append((address, {"provider": row.provider, "key": address, "region": row.region}))
             continue
         try:
             found = await live_definition(request, session, row)
