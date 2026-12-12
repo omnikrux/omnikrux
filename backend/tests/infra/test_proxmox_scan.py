@@ -82,3 +82,9 @@ async def test_a_token_that_sees_no_nodes_says_which_role(tmp_path):
         async with pve_app(tmp_path, pve) as it:
             shown = json.dumps(await get(it, "overview"))
     assert "PVEAuditor" in shown
+
+
+async def test_spend_says_there_is_no_cost_data(tmp_path):
+    async with serve(tmp_path) as pve, pve_app(tmp_path, pve) as it:
+        shown = json.dumps(await get(it, "spend"))
+    assert "No cost data for on-premises" in shown

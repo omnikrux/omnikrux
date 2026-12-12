@@ -73,7 +73,7 @@ def answers() -> dict:
     node = "pve1"
     rule = {"type": "in", "action": "ACCEPT", "enable": 1}
     # fmt: off
-    return {
+    found = {
         "version": {"version": "8.4.1"},
         "cluster/resources": [
             {"type": "node", "node": node, "status": "online"},
@@ -122,7 +122,12 @@ def answers() -> dict:
         ],
         "cluster/sdn/vnets": [{"vnet": "shopnet", "zone": "shop", "alias": "shop-net"}],
         "cluster/sdn/vnets/shopnet/subnets": [
-            {"subnet": "shop-10.0.0.0-24", "cidr": "10.0.0.0/24", "gateway": "10.0.0.1"}
+            {
+                "subnet": "shop-10.0.0.0-24",
+                "vnet": "shopnet",
+                "cidr": "10.0.0.0/24",
+                "gateway": "10.0.0.1",
+            }
         ],
         "cluster/firewall/options": {"enable": 1},
         "cluster/firewall/rules": [rule | {"proto": "tcp", "dport": "8006"}],
@@ -139,7 +144,8 @@ def answers() -> dict:
             "ostype": "l26",
             "onboot": 1,
             "scsi0": "local-lvm:vm-100-disk-0,size=32G",
-            "ide2": "local:iso/x.iso,media=cdrom",
+            "ide2": "local-lvm:vm-100-cloudinit,media=cdrom",
+            "scsihw": "virtio-scsi-pci",
             "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0",
             "cipassword": SECRET,
             "ipconfig0": "ip=192.168.1.20/24,gw=192.168.1.1",
@@ -155,8 +161,11 @@ def answers() -> dict:
         },
         f"nodes/{node}/qemu/9000/firewall/options": {},
         f"nodes/{node}/qemu/9000/firewall/rules": [],
+        "pools": [],
+        f"nodes/{node}/lxc/101/interfaces": [{"name": "eth0", "inet": "10.0.0.5/24"}],
         f"nodes/{node}/lxc/101/config": {
             "hostname": "cache",
+            "ostype": "debian",
             "cores": 1,
             "memory": 1024,
             "unprivileged": 1,
@@ -165,6 +174,21 @@ def answers() -> dict:
         },
     }
     # fmt: on
+    # the provider also reads single items: each rule, VNet and subnet, and a guest's status
+    for path, value in list(found.items()):
+        if path.endswith("/rules") or path.startswith("cluster/firewall/groups/"):
+            value = found[path] = [{"pos": i} | rule for i, rule in enumerate(value)]
+            # the real API answers a number in the list and text for one rule
+            found |= {f"{path}/{r['pos']}": r | {"pos": str(r["pos"])} for r in value}
+        elif path == "cluster/sdn/vnets":
+            found |= {f"{path}/{vnet['vnet']}": vnet for vnet in value}
+        elif path.endswith("/subnets"):
+            found |= {f"{path}/{subnet['subnet']}": subnet for subnet in value}
+        elif path.endswith("/config"):
+            guest = path.removesuffix("/config")
+            vmid = int(guest.rsplit("/", 1)[1])
+            found[f"{guest}/status/current"] = {"status": "running", "vmid": vmid}
+    return found
 
 
 class FakePve:

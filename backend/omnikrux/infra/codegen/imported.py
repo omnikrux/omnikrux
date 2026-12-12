@@ -245,6 +245,15 @@ STATE_ONLY = {
                         "final_snapshot_identifier"},
     "aws_rds_cluster": {"apply_immediately", "skip_final_snapshot", "final_snapshot_identifier"},
     "aws_lambda_function": {"publish"},
+    "proxmox_virtual_environment_vm": {
+        "migrate", "purge_on_destroy", "delete_unreferenced_disks_on_destroy", "reboot_after_update",
+        "stop_on_destroy", "timeout_clone", "timeout_create", "timeout_migrate", "timeout_reboot",
+        "timeout_shutdown_vm", "timeout_start_vm", "timeout_stop_vm",
+    },
+    "proxmox_virtual_environment_container": {
+        "purge_on_destroy", "delete_unreferenced_disks_on_destroy", "timeout_clone",
+        "timeout_create", "timeout_delete", "timeout_start", "timeout_update",
+    },
 }  # fmt: skip
 # Values the cloud never gives back: each is a guided question (spec 9.5).
 NEVER = {

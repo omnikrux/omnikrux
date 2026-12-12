@@ -42,11 +42,14 @@ async def _written(request, session, accounts: dict, environment: Environment) -
     await _read_sizes(request.app.state, session, accounts, unread)
     out = []
     for member, row in members:
+        address = member.address or row.name
+        if row.provider == "proxmox":  # nothing is billed, so its reason is all a line says
+            out.append((address, {"provider": "proxmox", "key": address, "region": row.region}))
+            continue
         try:
             found = await live_definition(request, session, row)
         except ValueError:  # a type Build cannot edit
             found = None
-        address = member.address or row.name
         out.append((address, found and found | {"key": address}))
     return out
 
