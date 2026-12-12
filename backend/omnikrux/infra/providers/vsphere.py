@@ -23,6 +23,9 @@ LONG_OFF_DAYS = 30
 _READ = {
     "Datacenter": [],
     "Folder": [],
+    # a standalone host and a datastore cluster sit between an object and its datacenter
+    "ComputeResource": [],
+    "StoragePod": [],
     "ClusterComputeResource": ["resourcePool", "summary"],
     "HostSystem": ["summary.hardware", "runtime.connectionState"],
     "Datastore": ["summary"],
@@ -43,6 +46,7 @@ _WHY = {
     "network": "A standard port group is set up on each host; OmniKrux does not write it as code.",
     "uplink": "The switch makes its own uplink port group.",
     "template": "A template is what VMs are copied from, so it is not written as code.",
+    "unreadable": "vCenter could not give this VM's configuration, e.g. its storage is down.",
     "vapp": "This VM is inside a vApp, which code here can't name.",
     "disk": "A disk is part of its VM in vSphere; the VM's code holds it.",
 }
@@ -296,11 +300,15 @@ def _networks(scan: _Scan) -> None:
 async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
     region, path = place(scan.objects, moref)
     hardware = v.get("config.hardware") or {}
+    name = v.get("name") or moref
+    if not hardware:  # inaccessible or orphaned: what it holds is unknown, not gone
+        scan.unread.add(("vsphere:disk", region))
     disks, cards = devices(v)
     host = scan.objects.get(_ref(v.get("runtime.host")) or "") or {}
     state = v.get("runtime.powerState")
     managed = v.get("config.managedBy")
     why = "template" if v.get("config.template") else None if path else "vapp"
+    why = why if hardware else "unreadable"
     stores = [_ref((d.get("backing") or {}).get("datastore")) for d in disks]
     uses = [scan.natives.get(_card_network(c) or "") for c in cards]
     uses += [scan.natives.get(s or "") for s in stores]
@@ -312,7 +320,7 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
         "uses": sorted({u for u in uses if u}),
     }  # fmt: skip
     native = f"vm/{moref}"
-    found = scan.add(native, v["name"], "vsphere:vm", "vm", props, region, why, state=state)
+    found = scan.add(native, name, "vsphere:vm", "vm", props, region, why, state=state)
     if managed and not why:
         found.ownership = "elsewhere"
         found.reason = "A vCenter extension manages this VM."
@@ -323,7 +331,8 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
         if "." in address
     ]
     cpu, memory = hardware.get("numCPU"), hardware.get("memoryMB") or 0
-    found.facts["disks"] = len(disks)
+    if hardware:
+        found.facts["disks"] = len(disks)
     if cpu and memory >= 1024:  # the size as Build writes it, for the drift check
         found.facts["size"] = f"{cpu}x{round(memory / 1024)}"
     if disks:
@@ -333,21 +342,21 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
         found.facts["snapshot_days"] = max(ages, default=0)
         found.facts["long_off"] = await _long_off(scan, call, moref, v)
     found.cells = {k: value for k, value in {
-        "path": path, "folder": _folder(scan.objects, v), "instance_type": f"{cpu} vCPU, {round(memory / 1024, 1):g} GiB",
+        "path": path, "folder": _folder(scan.objects, v), "instance_type": f"{cpu} vCPU, {round(memory / 1024, 1):g} GiB" if cpu else None,
         "private_ip": ", ".join(found.ips) or None, "node": host.get("name"),
         "zone": host.get("name"), "snapshots": len(ages) or None,
     }.items() if value is not None}  # fmt: skip
     for number, disk in enumerate(disks, 1):
         store = scan.objects.get(stores[number - 1] or "") or {}
         child = scan.add(
-            f"{native}/disks/{disk.get('key', number)}", f"{v['name']} disk {number}",
+            f"{native}/disks/{disk.get('key', number)}", f"{name} disk {number}",
             "vsphere:disk", "disk",
             {"size_gib": _gib(disk), "file": (disk.get("backing") or {}).get("fileName"),
              "thin": (disk.get("backing") or {}).get("thinProvisioned"), "uses": [native]},
             region, "disk", parent=native,
         )  # fmt: skip
         child.cells = {"size": _gib(disk), "volume_type": store.get("name"),
-                       "attached_to": v["name"]}  # fmt: skip
+                       "attached_to": name}  # fmt: skip
         if found.ownership:
             child.ownership, child.reason = found.ownership, found.reason
 

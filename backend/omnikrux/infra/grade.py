@@ -642,7 +642,7 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Its disks still take datastore space.",
          "Delete the VM if nothing needs it, or export it and delete it from the datastore.",
          lambda s: None if s.r.facts.get("long_off") is None else s.r.facts["long_off"],
-         unread="The user could not read vCenter's events."),
+         unread="vCenter did not give what this rule needs."),
 )}  # fmt: skip
 
 _BY_TYPE: dict[tuple[str, str], list[Rule]] = defaultdict(list)

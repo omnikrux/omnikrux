@@ -46,7 +46,7 @@ def vm(o: One) -> None:
     disks += [
         {
             "label": f"disk{number}",
-            "unit_number": number,
+            "unit_number": number + (number >= 7),  # 7 is the SCSI controller's own
             "size": (d.get("core") or {}).get("size_gb"),
         }
         for number, d in enumerate(mine, 1)

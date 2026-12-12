@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from omnikrux.infra import rules
 from tests.infra.pve_estate import authority
-from tests.infra.vc_estate import PASSWORD, SESSION, lend, serve
+from tests.infra.vc_estate import PASSWORD, SESSION, lend, obj, serve
 
 
 @asynccontextmanager
@@ -67,6 +67,21 @@ async def test_refused_events_are_said_and_never_pass_as_fine(tmp_path):
             shown = json.dumps(await get(it, "grade"))
     assert not [f for f in findings if f["rule"] == "vsphere-long-off"]
     assert "events" in shown
+
+
+async def test_a_vm_vcenter_cannot_read_is_never_passed_as_fine(tmp_path):
+    async with serve(tmp_path) as vc:
+        # its storage is down: vCenter still names it, and gives none of its configuration
+        vc.objects.append(obj("VirtualMachine", "vm-104", "lost", ("Folder", "group-v3")))
+        vc.objects.append(obj("ComputeResource", "domain-s1", "alone", ("Folder", "group-h5")))
+        vc.objects.append(obj("HostSystem", "host-10", "esx2", ("ComputeResource", "domain-s1")))
+        async with vc_app(tmp_path, vc) as it:
+            lost = (await resource(it, "vm/vm-104"))["resource"]
+            hosts = await rows(it, "vsphere:host")
+            grade = await get(it, "grade/findings")
+    assert "could not give" in lost["ownership"]["reason"]
+    assert hosts["esx2"]["region"] == "Lab"
+    assert "lost" not in {f["resource_name"] for f in grade["items"]}
 
 
 async def test_another_authority_is_a_certificate_error_and_the_password_never_leaves(tmp_path):
