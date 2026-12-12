@@ -30,9 +30,9 @@ from omnikrux.infra.engine.creds import BIN, cloud_env
 from omnikrux.infra.engine.tofu import run_env
 from omnikrux.infra.models import Environment
 from tests.infra import (
+    pve_estate,
     test_codify_azure,
     test_codify_gcp,
-    pve_estate,
     test_codify_hetzner,
     test_codify_oci,
     test_codify_proxmox,

@@ -600,7 +600,9 @@ async def replace_keys(account_id: str, body: AccountIn, request: Request) -> Cl
         raise HTTPException(status_code=422, detail=messages.KEYS_NOT_ENTERED)
     cloud = request.app.state.cloud
     new = _account_config(body)
-    if account.provider == "proxmox" and "ca_cert" not in new.settings:  # public, kept unless replaced
+    if (
+        account.provider == "proxmox" and "ca_cert" not in new.settings
+    ):  # public, kept unless replaced
         stored = (await cloud.store.config(account_id)).settings.get("ca_cert")
         new.settings |= {"ca_cert": stored} if stored else {}
     try:

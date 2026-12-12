@@ -61,9 +61,11 @@ _VAR = re.compile(r"\bvar\.([\w-]+)")
 # local files, other providers and modules, a backend. shortcut: a deny list misses what it
 # doesn't name, upgrade to an allow list of resource types when Code mode outgrows the clouds' own
 _RISKY = re.compile(
-    r'^\s*(?:provisioner|provider|module)\s+"[^"]*"|^\s*terraform\s*\{'
-    r'|^\s*(?:data|resource)\s+"(?:external|http|local_\w*|null_\w*|archive_\w*'
-    r'|terraform_\w*)"'
+    r'^\s*(?:provisioner|provider|module)\s+"?[\w-]+"?|^\s*terraform\s*\{'
+    r'|^\s*(?:data|resource)\s+"?(?:external\b|http\b|local_\w*|null_\w*|archive_\w*'
+    r'|terraform_\w*)"?'
+    # this one uploads a file or URL of the OmniKrux server to Proxmox
+    r'|^\s*resource\s+"?proxmox_(?:virtual_environment_)?file\b"?'
     r"|\b(?:file\w*|templatefile|abspath|pathexpand|nonsensitive)\s*\([^)\n]*"
     r"|^\s*(?:source|source_dir|source_file|filename)\s*=.*",  # with the path: a new one is new
     re.MULTILINE,

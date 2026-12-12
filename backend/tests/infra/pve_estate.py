@@ -28,9 +28,7 @@ def _certificate(name, key, issuer, signer, *extensions):
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - dt.timedelta(days=1))
         .not_valid_after(now + dt.timedelta(days=30))
-        .add_extension(
-            x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
-        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()),
             critical=False,
@@ -74,23 +72,54 @@ def server_context(tmp_path, ca_name, ca_key) -> ssl.SSLContext:
 def answers() -> dict:
     node = "pve1"
     rule = {"type": "in", "action": "ACCEPT", "enable": 1}
+    # fmt: off
     return {
         "version": {"version": "8.4.1"},
         "cluster/resources": [
             {"type": "node", "node": node, "status": "online"},
             {"type": "storage", "node": node, "storage": "local-lvm", "status": "available"},
-            {"type": "qemu", "node": node, "vmid": 100, "name": "web", "status": "running",
-             "maxcpu": 2, "maxmem": 4 * 1024**3, "tags": "env:prod;service:shop"},
-            {"type": "qemu", "node": node, "vmid": 9000, "name": "ubuntu-template",
-             "status": "stopped", "template": 1, "maxcpu": 1, "maxmem": 1024**3},
-            {"type": "lxc", "node": node, "vmid": 101, "name": "cache", "status": "running",
-             "maxcpu": 1, "maxmem": 1024**3, "tags": "env:prod;service:shop"},
-        ],  # fmt: skip
+            {
+                "type": "qemu",
+                "node": node,
+                "vmid": 100,
+                "name": "web",
+                "status": "running",
+                "maxcpu": 2,
+                "maxmem": 4 * 1024**3,
+                "tags": "env:prod;service:shop",
+            },
+            {
+                "type": "qemu",
+                "node": node,
+                "vmid": 9000,
+                "name": "ubuntu-template",
+                "status": "stopped",
+                "template": 1,
+                "maxcpu": 1,
+                "maxmem": 1024**3,
+            },
+            {
+                "type": "lxc",
+                "node": node,
+                "vmid": 101,
+                "name": "cache",
+                "status": "running",
+                "maxcpu": 1,
+                "maxmem": 1024**3,
+                "tags": "env:prod;service:shop",
+            },
+        ],
         f"nodes/{node}/network": [
-            {"type": "bridge", "iface": "vmbr0", "active": 1, "cidr": "192.168.1.10/24",
-             "gateway": "192.168.1.1", "bridge_ports": "eno1"},
+            {
+                "type": "bridge",
+                "iface": "vmbr0",
+                "active": 1,
+                "cidr": "192.168.1.10/24",
+                "gateway": "192.168.1.1",
+                "bridge_ports": "eno1",
+            },
             {"type": "eth", "iface": "eno1", "active": 1},
-        ],  # fmt: skip
+        ],
         "cluster/sdn/vnets": [{"vnet": "shopnet", "zone": "shop", "alias": "shop-net"}],
         "cluster/sdn/vnets/shopnet/subnets": [
             {"subnet": "shop-10.0.0.0-24", "cidr": "10.0.0.0/24", "gateway": "10.0.0.1"}
@@ -104,13 +133,22 @@ def answers() -> dict:
         ],
         "cluster/backup": [{"id": "backup-1", "vmid": "101", "enabled": 1}],
         f"nodes/{node}/qemu/100/config": {
-            "name": "web", "cores": 2, "memory": "4096", "ostype": "l26", "onboot": 1,
-            "scsi0": "local-lvm:vm-100-disk-0,size=32G", "ide2": "local:iso/x.iso,media=cdrom",
-            "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "cipassword": SECRET,
-            "ipconfig0": "ip=192.168.1.20/24,gw=192.168.1.1", "tags": "env:prod;service:shop",
-        },  # fmt: skip
+            "name": "web",
+            "cores": 2,
+            "memory": "4096",
+            "ostype": "l26",
+            "onboot": 1,
+            "scsi0": "local-lvm:vm-100-disk-0,size=32G",
+            "ide2": "local:iso/x.iso,media=cdrom",
+            "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0",
+            "cipassword": SECRET,
+            "ipconfig0": "ip=192.168.1.20/24,gw=192.168.1.1",
+            "tags": "env:prod;service:shop",
+        },
         f"nodes/{node}/qemu/100/firewall/options": {"enable": 0},
         f"nodes/{node}/qemu/100/firewall/rules": [{"type": "group", "action": "web", "enable": 1}],
+        f"nodes/{node}/lxc/101/firewall/options": {},
+        f"nodes/{node}/lxc/101/firewall/rules": [],
         f"nodes/{node}/qemu/9000/config": {
             "name": "ubuntu-template",
             "scsi0": "local-lvm:base-9000-disk-0,size=8G",
@@ -118,11 +156,15 @@ def answers() -> dict:
         f"nodes/{node}/qemu/9000/firewall/options": {},
         f"nodes/{node}/qemu/9000/firewall/rules": [],
         f"nodes/{node}/lxc/101/config": {
-            "hostname": "cache", "cores": 1, "memory": 1024, "unprivileged": 1,
+            "hostname": "cache",
+            "cores": 1,
+            "memory": 1024,
+            "unprivileged": 1,
             "rootfs": "local-lvm:vm-101-disk-0,size=8G",
             "net0": "name=eth0,bridge=shopnet,ip=10.0.0.5/24",
-        },  # fmt: skip
+        },
     }
+    # fmt: on
 
 
 class FakePve:
@@ -140,7 +182,9 @@ class FakePve:
         if request.headers.get("Authorization", "").removeprefix("PVEAPIToken=") not in self.tokens:
             return web.json_response({"data": None, "message": "no such token"}, status=401)
         if path in self.refused:
-            return web.json_response({"data": None, "message": "Permission check failed"}, status=403)
+            return web.json_response(
+                {"data": None, "message": "Permission check failed"}, status=403
+            )
         if path not in self.answers:
             return web.json_response({"data": None}, status=404)
         return web.json_response({"data": self.answers[path]})

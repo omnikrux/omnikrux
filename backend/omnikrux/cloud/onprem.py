@@ -46,6 +46,13 @@ def normalize_endpoint(text: str, default_port: int) -> str:
     return f"https://{f'[{host}]' if ':' in host else host}:{port}"
 
 
+def _real(address):
+    """A NAT64 address counts as global but leads to the IPv4 address inside it."""
+    if address in ipaddress.ip_network("64:ff9b::/96"):
+        return ipaddress.ip_address(int(address) & 0xFFFFFFFF)
+    return address
+
+
 async def check_host(endpoint: str, allowed: list[str]) -> None:
     """A private or loopback address is reached only when the operator listed the host; the
     link-local and cloud metadata addresses never are.
@@ -60,7 +67,7 @@ async def check_host(endpoint: str, allowed: list[str]) -> None:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None)
     except (OSError, UnicodeError):
         raise CloudError(NOT_FOUND.format(host=host)) from None
-    addresses = [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos]
+    addresses = [_real(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])) for info in infos]
     if not all(address.is_global for address in addresses):
         raise CloudError(NOT_ALLOWED.format(host=host), code="refused_host")
 

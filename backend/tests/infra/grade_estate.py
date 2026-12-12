@@ -60,7 +60,14 @@ def cf(name, type_, props=None, *, facts=None) -> Found:
                  dict(facts or {}), dict(props or {"name": name}))  # fmt: skip
 
 
+def pve(name, *, facts) -> Found:
+    return Found(f"qemu/{name}", name, "pve:vm", "vm", "pve.lan:8006", "pve1", "running",
+                 dict(TAGGED), None, [], facts, {"name": name})  # fmt: skip
+
+
 def provider_of(native_id: str) -> str:
+    if native_id.startswith("qemu/"):
+        return "proxmox"
     if native_id.startswith("cf-"):
         return "cloudflare"
     if native_id.startswith("do-"):
@@ -713,6 +720,13 @@ for _rule, _pair in {
                    cf("signed.test", "cf:zone", facts={"dnssec": "active"})),
 }.items():  # fmt: skip
     CASES.setdefault(_rule, []).append(_pair)
+
+
+# Proxmox has only its own two rules
+CASES["pve-firewall-off"] = [(pve("open", facts={"firewall_off": ["vmbr0"]}),
+                              pve("walled", facts={"firewall_off": []}))]  # fmt: skip
+CASES["pve-no-backup"] = [(pve("lost", facts={"backed_up": False}),
+                           pve("kept", facts={"backed_up": True}))]  # fmt: skip
 
 
 def estate(provider: str) -> list[Found]:

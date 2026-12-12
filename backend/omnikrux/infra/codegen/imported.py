@@ -306,7 +306,8 @@ def import_id(type_: str, native: str, cells: dict | None = None) -> str:
         return cells["path"]  # the oci provider imports a bucket by namespace and name
     if type_ in ("pve:vm", "pve:container", "pve:vm_firewall"):  # by the node it is on now
         number = f"{(cells or {}).get('node')}/{TYPES[type_][1](native)}"
-        return f"vm/{number}" if type_ == "pve:vm_firewall" else number
+        kind = "container" if native.startswith("lxc/") else "vm"
+        return f"{kind}/{number}" if type_ == "pve:vm_firewall" else number
     return TYPES[type_][1](native)
 
 

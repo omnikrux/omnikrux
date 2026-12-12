@@ -12,6 +12,7 @@ from omnikrux import main
 from omnikrux.cloud.http import CloudError
 from omnikrux.cloud.onprem import check_host, normalize_endpoint
 from omnikrux.infra.engine.creds import cloud_env
+from omnikrux.infra.providers.proxmox import _job_covers
 from tests.infra.pve_estate import TOKEN, TOKEN_ID, TOKEN_SECRET, authority, serve
 
 
@@ -103,7 +104,32 @@ async def test_run_trusts_only_the_account_ca(tmp_path, monkeypatch):
     ca = authority()[0]
     lent = {"endpoint": "https://pve.lan:8006", "token": TOKEN, "ca_cert": ca}
     env = await cloud_env(_Hub(lent), {"p1": "proxmox"}, tmp_path)
-    assert env["PROXMOX_VE_API_TOKEN"] == TOKEN and env["OMNIKRUX_ONLY_CA"] == "1"
+    assert env["PROXMOX_VE_API_TOKEN"] == TOKEN and env["OMNIKRUX_ONLY_CA"]
     assert Path(env["SSL_CERT_FILE"]).parent == tmp_path  # deleted with the run folder
     assert Path(env["SSL_CERT_FILE"]).read_text().strip() == ca.strip()
     assert "PROXMOX_VE_INSECURE" not in env
+
+
+async def test_init_trusts_the_operator_ca_too_and_plan_does_not(tmp_path, monkeypatch):
+    operator = authority("Office proxy")[0]
+    (tmp_path / "operator.pem").write_text(operator)
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "operator.pem"))
+    ca = authority()[0]
+    lent = {"endpoint": "https://pve.lan:8006", "token": TOKEN, "ca_cert": ca}
+    env = await cloud_env(_Hub(lent), {"p1": "proxmox"}, tmp_path)
+    assert operator.strip() in Path(env["SSL_CERT_FILE"]).read_text()
+    assert Path(env["OMNIKRUX_ONLY_CA"]).read_text().strip() == ca.strip()
+
+
+async def test_a_nat64_address_is_judged_by_the_address_inside(monkeypatch):
+    async def resolve(*args, **kwargs):
+        return [(0, 0, 0, "", ("64:ff9b::a00:1", 8006, 0, 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    with pytest.raises(CloudError):
+        await check_host("https://pve.example.com:8006", [])
+
+
+def test_a_backup_job_of_one_node_does_not_cover_another():
+    covered = _job_covers([{"all": 1, "node": "pve1"}])
+    assert covered(100, None, "pve1") and not covered(100, None, "pve2")

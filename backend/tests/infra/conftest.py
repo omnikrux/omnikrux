@@ -173,7 +173,16 @@ async def infra(tmp_path) -> AsyncIterator[Infra]:
         tmp_path,
         {
             p: FakeReader()
-            for p in ("aws", "azure", "gcp", "hetzner", "oci", "digitalocean", "cloudflare")
+            for p in (
+                "aws",
+                "azure",
+                "gcp",
+                "hetzner",
+                "oci",
+                "digitalocean",
+                "cloudflare",
+                "proxmox",
+            )
         },
     ) as it:
         yield it

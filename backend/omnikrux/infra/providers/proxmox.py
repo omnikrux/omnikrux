@@ -231,36 +231,35 @@ async def _guest(scan: _Scan, listed: dict, backed_up, firewall_on, bridges: dic
             cells={"size": size, "volume_type": disk.get("", "").split(":", 1)[0],
                    "zone": node, "attached_to": name, "node": node},
         )  # fmt: skip
-    if family == "qemu":
-        firewall = await scan.optional("pve:vm_firewall", f"{path}/firewall/options",
-                                       "read a guest's firewall", node)  # fmt: skip
-        rules = await scan.optional("pve:vm_firewall", f"{path}/firewall/rules",
-                                    "read a guest's firewall rules", node)  # fmt: skip
-        # without the cluster switch or the node's bridges, off or on cannot be told
-        known = firewall_on is not None and ("pve:bridge", node) not in scan.unread
-        if firewall is not None and rules is not None:
-            enabled = bool(dict(firewall or {}).get("enable"))
-            walled = enabled and firewall_on and all(c.get("firewall") == "1" for _, c in cards)
-            if known:
-                found.facts["firewall_off"] = [
-                    c["bridge"] for _, c in cards
-                    if not walled and (node, c.get("bridge"), "public") in bridges
-                ]  # fmt: skip
-            cells["security_groups"] = ", ".join(
-                r["action"] for r in rules if r.get("type") == "group" and r.get("enable", 0)
-            ) or ("own rules" if rules else None)
-            uses += [f"groups/{r['action']}" for r in rules if r.get("type") == "group"]
-            if rules:
-                wall = scan.add(
-                    f"{found.native_id}/firewall", f"{name} firewall", "pve:vm_firewall",
-                    "firewall", {"rules": rules, "options": firewall,
-                                 "uses": [found.native_id]}, node,
-                    parent=found.native_id, ownership=found.ownership, reason=found.reason,
-                )  # fmt: skip
-                wall.facts["open_ports"] = open_ports(rules) if walled else []
-                wall.cells = _wall_cells(rules, wall.facts["open_ports"], name) | {"node": node}
+    firewall = await scan.optional("pve:vm_firewall", f"{path}/firewall/options",
+                                   "read a guest's firewall", node)  # fmt: skip
+    rules = await scan.optional("pve:vm_firewall", f"{path}/firewall/rules",
+                                "read a guest's firewall rules", node)  # fmt: skip
+    # without the cluster switch or the node's bridges, off or on cannot be told
+    known = firewall_on is not None and ("pve:bridge", node) not in scan.unread
+    if firewall is not None and rules is not None:
+        enabled = bool(dict(firewall or {}).get("enable"))
+        walled = enabled and firewall_on and all(c.get("firewall") == "1" for _, c in cards)
+        if known:
+            found.facts["firewall_off"] = [
+                c["bridge"] for _, c in cards
+                if not walled and (node, c.get("bridge"), "public") in bridges
+            ]  # fmt: skip
+        cells["security_groups"] = ", ".join(
+            r["action"] for r in rules if r.get("type") == "group" and r.get("enable", 0)
+        ) or ("own rules" if rules else None)
+        uses += [f"groups/{r['action']}" for r in rules if r.get("type") == "group"]
+        if rules:
+            wall = scan.add(
+                f"{found.native_id}/firewall", f"{name} firewall", "pve:vm_firewall",
+                "firewall", {"rules": rules, "options": firewall,
+                             "uses": [found.native_id]}, node,
+                parent=found.native_id, ownership=found.ownership, reason=found.reason,
+            )  # fmt: skip
+            wall.facts["open_ports"] = open_ports(rules) if walled else []
+            wall.cells = _wall_cells(rules, wall.facts["open_ports"], name) | {"node": node}
     if backed_up is not None and not listed.get("template"):
-        found.facts["backed_up"] = backed_up(vmid, listed.get("pool"))
+        found.facts["backed_up"] = backed_up(vmid, listed.get("pool"), node)
     if uses:
         found.props["uses"] = sorted(set(uses))
     found.cells = {k: v for k, v in cells.items() if v is not None}
@@ -277,11 +276,13 @@ def _wall_cells(rules: list[dict], ports: list[int], used: str) -> dict:
 
 
 def _job_covers(jobs: list[dict]):
-    """`backed_up(vmid, pool)`: whether an enabled backup job takes the guest."""
+    """`backed_up(vmid, pool, node)`: whether an enabled backup job takes the guest."""
     live = [j for j in jobs if str(j.get("enabled", 1)) != "0"]
 
-    def backed_up(vmid: int, pool: str | None) -> bool:
+    def backed_up(vmid: int, pool: str | None, node: str) -> bool:
         for job in live:
+            if job.get("node") not in (None, "", node):
+                continue
             named = {x.strip() for x in str(job.get("vmid") or "").split(",")}
             left_out = {x.strip() for x in str(job.get("exclude") or "").split(",")}
             every = str(job.get("all", 0)) == "1" and str(vmid) not in left_out

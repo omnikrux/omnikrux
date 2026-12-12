@@ -252,7 +252,10 @@ async def test_a_code_edit_is_refused_when_stale_unchanged_unnamed_or_holding_a_
     assert stored.json()["detail"]["code"] == "secret_in_code"
     for risky in (('resource "null_resource" "x" {\n  provisioner "local-exec" {\n'
                    '    command = "id"\n  }\n}\n'), 'data "external" "x" {\n}\n',
-                  'module "m" {\n  source = "git::https://example.com/m"\n}\n'):  # fmt: skip
+                  'module "m" {\n  source = "git::https://example.com/m"\n}\n',
+                  'resource "proxmox_virtual_environment_file" "x" {\n}\n',
+                  "resource proxmox_virtual_environment_file x {\n}\n",
+                  "data external x {\n}\n"):  # fmt: skip
         refused = await plan(MAIN + risky)
         assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"
     read = await plan(MAIN.replace('identifier = "shop"', 'identifier = file("/etc/passwd")'))

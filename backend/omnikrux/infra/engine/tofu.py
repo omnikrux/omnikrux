@@ -144,7 +144,8 @@ class Run:
         trusts nothing but those."""
         if args[0] == "init" or "OMNIKRUX_ONLY_CA" not in self.env:
             return self.env
-        return self.env | {"SSL_CERT_DIR": str(self.folder / "no-certificates")}
+        only = {"SSL_CERT_FILE": self.env["OMNIKRUX_ONLY_CA"]}
+        return self.env | only | {"SSL_CERT_DIR": str(self.folder / "no-certificates")}
 
     async def _capture(self, args: list[str]) -> bytes:
         process = await asyncio.create_subprocess_exec(
