@@ -166,6 +166,44 @@ def hetzner_environment():
     }  # fmt: skip
 
 
+def proxmox_environment():
+    def one(key, type_, core, *links, **more):
+        return make("oci", key, type_, core, *links, **more) | {
+            "provider": "proxmox",
+            "region": "pve1",
+            "extras": {},
+        }
+
+    rules = [
+        {"direction": "in", "protocol": "tcp", "ports": "443", "peer": "0.0.0.0/0",
+         "action": "allow"},
+        {"direction": "in", "protocol": "tcp", "ports": "8000-8100", "peer": "net",
+         "action": "allow"},
+        {"direction": "out", "protocol": "all", "ports": "", "peer": "0.0.0.0/0",
+         "action": "deny"},
+    ]  # fmt: skip
+    return {
+        "service": "shop",
+        "name": "staging",
+        "definitions": [
+            one("net", "network",
+                {"cidr": "10.0.0.0/16", "subnets": [{"name": "front", "cidr": "10.0.1.0/24"}]}),
+            one("web-fw", "firewall", {"rules": rules}),
+            one("web", "vm", {"size": "2x4", "image": "local:iso/noble.img", "disk_gb": 30},
+                ("net", "network"), ("web-fw", "firewall")),
+            one("copy", "vm", {"size": "1x2", "image": "9000"}),
+            one("data", "disk", {"size_gb": 100, "disk_type": "raw"}, ("web", "attach")),
+        ],
+    }  # fmt: skip
+
+
+def test_proxmox_types():
+    environment = proxmox_environment()
+    for d in environment["definitions"]:
+        assert codegen.validate(d) == [], d["key"]
+    check_golden("proxmox", codegen.render(environment))
+
+
 def test_hetzner_types():
     environment = hetzner_environment()
     for d in environment["definitions"]:

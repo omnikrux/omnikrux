@@ -139,9 +139,16 @@ class Run:
             if self.on_state is not None:
                 await self.on_state(state)
 
+    def _env(self, args: list[str]) -> dict[str, str]:
+        """After `init` (which needs the registry), a run whose logins all bring their own CA
+        trusts nothing but those."""
+        if args[0] == "init" or "OMNIKRUX_ONLY_CA" not in self.env:
+            return self.env
+        return self.env | {"SSL_CERT_DIR": str(self.folder / "no-certificates")}
+
     async def _capture(self, args: list[str]) -> bytes:
         process = await asyncio.create_subprocess_exec(
-            self.tofu, *args, cwd=self.folder, env=self.env,
+            self.tofu, *args, cwd=self.folder, env=self._env(args),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )  # fmt: skip
         try:
@@ -163,7 +170,7 @@ class Run:
         self.errors = []
         try:
             self.process = await asyncio.create_subprocess_exec(
-                self.tofu, *args, cwd=self.folder, env=self.env,
+                self.tofu, *args, cwd=self.folder, env=self._env(args),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             )  # fmt: skip
         except OSError:

@@ -69,12 +69,13 @@ class ProviderAdapter(Protocol):
 
 
 def make_adapters(
-    http: CloudHttp, endpoints: CloudEndpoints, dirs: CloudDirs
+    http: CloudHttp, endpoints: CloudEndpoints, dirs: CloudDirs, onprem_hosts: list[str] = ()
 ) -> dict[CloudProvider, ProviderAdapter]:
     from omnikrux.cloud.aws import AwsAdapter
     from omnikrux.cloud.azure import AzureAdapter
     from omnikrux.cloud.gcp import GcpAdapter
     from omnikrux.cloud.oci import OciAdapter
+    from omnikrux.cloud.onprem import ProxmoxAdapter
     from omnikrux.cloud.token import TokenAdapter
 
     return {
@@ -85,4 +86,5 @@ def make_adapters(
         "hetzner": TokenAdapter("hetzner", http, endpoints),
         "digitalocean": TokenAdapter("digitalocean", http, endpoints),
         "cloudflare": TokenAdapter("cloudflare", http, endpoints),
+        "proxmox": ProxmoxAdapter(http, list(onprem_hosts)),
     }

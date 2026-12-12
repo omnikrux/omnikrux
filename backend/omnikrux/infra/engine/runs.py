@@ -51,6 +51,10 @@ EDIT = "_edit"
 GOING = ("planning", "waiting", "applying")
 STOPPED = "OmniKrux stopped during this run. Plan again to see where things stand."
 HETZNER_WRITE = "Changes need a Hetzner API token with Read & Write."
+PROXMOX_WRITE = (
+    "Changes need an API token whose role has the privileges of what it changes, such as "
+    "PVEAdmin, not only PVEAuditor."
+)
 DO_WRITE = (
     "Changes need a DigitalOcean token with create, update and delete scopes for what they touch."
 )
@@ -432,6 +436,8 @@ class Runs:
                         needs = DO_WRITE
                     if "CLOUDFLARE_API_TOKEN" in run.env:
                         needs = CF_WRITE
+                    if "PROXMOX_VE_API_TOKEN" in run.env:
+                        needs = PROXMOX_WRITE
                     async with self.init_lock:
                         await run.init()
                     for final in plan.finals or []:

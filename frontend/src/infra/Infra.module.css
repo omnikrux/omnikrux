@@ -73,7 +73,7 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .region { font: 11.5px var(--okx-font-code); white-space: nowrap; }
 .lock { width: 13px; height: 13px; fill: none; stroke: var(--okx-warning); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pv { width: 24px; height: 24px; border-radius: 8px; display: inline-grid; place-items: center; font: 700 9.5px var(--okx-font-ui); flex: none; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
-.pv[data-p="aws"] { --c: var(--eks); } .pv[data-p="azure"] { --c: var(--aks); } .pv[data-p="gcp"] { --c: var(--gke); } .pv[data-p="oci"] { --c: var(--oke); } .pv[data-p="hetzner"] { --c: var(--hetzner); } .pv[data-p="digitalocean"] { --c: var(--digitalocean); } .pv[data-p="cloudflare"] { --c: var(--cloudflare); }
+.pv[data-p="aws"] { --c: var(--eks); } .pv[data-p="azure"] { --c: var(--aks); } .pv[data-p="gcp"] { --c: var(--gke); } .pv[data-p="oci"] { --c: var(--oke); } .pv[data-p="hetzner"] { --c: var(--hetzner); } .pv[data-p="digitalocean"] { --c: var(--digitalocean); } .pv[data-p="cloudflare"] { --c: var(--cloudflare); } .pv[data-p="proxmox"] { --c: var(--proxmox); }
 
 .prov { padding: 8px 0; border-top: 1px solid var(--okx-border); }
 .prov:first-of-type { border-top: 0; }

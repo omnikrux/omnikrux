@@ -126,7 +126,7 @@ def create_app(
         registry = ClusterRegistry(sessionmaker, box, endpoints=endpoints)
         http = CloudHttp()
         store = CloudAccountStore(sessionmaker, box)
-        adapters = make_adapters(http, endpoints, settings.cloud_dirs)
+        adapters = make_adapters(http, endpoints, settings.cloud_dirs, settings.onprem_hosts)
         broker = TokenBroker(registry, store, adapters)
         bridge = ExecBridge(settings.cloud_dirs, endpoints, http)
         connections = ClusterConnections(

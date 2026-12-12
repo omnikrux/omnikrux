@@ -24,6 +24,7 @@ SPLITTABLE = {
     "gcp",
     "hetzner",
     "oci",
+    "proxmox",
 }  # the providers step 2 can split
 
 # the parts of one VPC that stay together
@@ -86,6 +87,10 @@ _HCLOUD_SHARED = {
     "hcloud:ssh_key": "identity",
     "hcloud:certificate": "dns",
 }
+_PVE_SHARED = {
+    t: "network"
+    for t in ("pve:vnet", "pve:subnet", "pve:bridge", "pve:security_group", "pve:cluster_firewall")
+}
 # DigitalOcean foundations, the same way
 _DO_SHARED = {
     "do:vpc": "network",
@@ -144,6 +149,7 @@ def family(type_: str) -> str | None:
         or _HCLOUD_SHARED.get(type_)
         or _DO_SHARED.get(type_)
         or _CF_SHARED.get(type_)
+        or _PVE_SHARED.get(type_)
     )
 
 

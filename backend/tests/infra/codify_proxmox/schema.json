@@ -1,0 +1,1853 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.opentofu.org/bpg/proxmox": {
+   "resource_schemas": {
+    "proxmox_virtual_environment_vm": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "acpi": {
+        "optional": true,
+        "type": "string"
+       },
+       "bios": {
+        "optional": true,
+        "type": "string"
+       },
+       "boot_order": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "delete_unreferenced_disks_on_destroy": {
+        "optional": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "hook_script_file_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "hotplug": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "ipv4_addresses": {
+        "computed": true,
+        "type": "string"
+       },
+       "ipv6_addresses": {
+        "computed": true,
+        "type": "string"
+       },
+       "keyboard_layout": {
+        "optional": true,
+        "type": "string"
+       },
+       "kvm_arguments": {
+        "optional": true,
+        "type": "string"
+       },
+       "mac_addresses": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "machine": {
+        "optional": true,
+        "type": "string"
+       },
+       "migrate": {
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "optional": true,
+        "type": "string"
+       },
+       "network_device": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "network_interface_names": {
+        "computed": true,
+        "type": "string"
+       },
+       "node_name": {
+        "required": true,
+        "type": "string"
+       },
+       "on_boot": {
+        "optional": true,
+        "type": "string"
+       },
+       "pool_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "protection": {
+        "optional": true,
+        "type": "string"
+       },
+       "purge_on_destroy": {
+        "optional": true,
+        "type": "string"
+       },
+       "reboot": {
+        "optional": true,
+        "type": "string"
+       },
+       "reboot_after_update": {
+        "optional": true,
+        "type": "string"
+       },
+       "scsi_hardware": {
+        "optional": true,
+        "type": "string"
+       },
+       "started": {
+        "optional": true,
+        "type": "string"
+       },
+       "stop_on_destroy": {
+        "optional": true,
+        "type": "string"
+       },
+       "tablet_device": {
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": "string"
+       },
+       "template": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_clone": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_create": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_migrate": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_move_disk": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_reboot": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_shutdown_vm": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_start_vm": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_stop_vm": {
+        "optional": true,
+        "type": "string"
+       },
+       "vm_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "agent": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "timeout": {
+           "optional": true,
+           "type": "string"
+          },
+          "trim": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "wait_for_ip": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "cidrs": {
+              "optional": true,
+              "type": "string"
+             },
+             "disabled": {
+              "optional": true,
+              "type": "string"
+             },
+             "interfaces": {
+              "optional": true,
+              "type": "string"
+             },
+             "ipv4": {
+              "optional": true,
+              "type": "string"
+             },
+             "ipv6": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "amd_sev": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "allow_smt": {
+           "optional": true,
+           "type": "string"
+          },
+          "kernel_hashes": {
+           "optional": true,
+           "type": "string"
+          },
+          "no_debug": {
+           "optional": true,
+           "type": "string"
+          },
+          "no_key_sharing": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "audio_device": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "device": {
+           "optional": true,
+           "type": "string"
+          },
+          "driver": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "cdrom": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "file_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "interface": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "clone": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "full": {
+           "optional": true,
+           "type": "string"
+          },
+          "node_name": {
+           "optional": true,
+           "type": "string"
+          },
+          "retries": {
+           "optional": true,
+           "type": "string"
+          },
+          "vm_id": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "cpu": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "affinity": {
+           "optional": true,
+           "type": "string"
+          },
+          "architecture": {
+           "optional": true,
+           "type": "string"
+          },
+          "cores": {
+           "optional": true,
+           "type": "string"
+          },
+          "flags": {
+           "optional": true,
+           "type": "string"
+          },
+          "hotplugged": {
+           "optional": true,
+           "type": "string"
+          },
+          "limit": {
+           "optional": true,
+           "type": "string"
+          },
+          "numa": {
+           "optional": true,
+           "type": "string"
+          },
+          "sockets": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          },
+          "units": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "disk": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "aio": {
+           "optional": true,
+           "type": "string"
+          },
+          "backup": {
+           "optional": true,
+           "type": "string"
+          },
+          "cache": {
+           "optional": true,
+           "type": "string"
+          },
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "discard": {
+           "optional": true,
+           "type": "string"
+          },
+          "file_format": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "file_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "import_from": {
+           "optional": true,
+           "type": "string"
+          },
+          "interface": {
+           "required": true,
+           "type": "string"
+          },
+          "iothread": {
+           "optional": true,
+           "type": "string"
+          },
+          "path_in_datastore": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "queues": {
+           "optional": true,
+           "type": "string"
+          },
+          "replicate": {
+           "optional": true,
+           "type": "string"
+          },
+          "serial": {
+           "optional": true,
+           "type": "string"
+          },
+          "size": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "ssd": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "speed": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "iops_read": {
+              "optional": true,
+              "type": "string"
+             },
+             "iops_read_burstable": {
+              "optional": true,
+              "type": "string"
+             },
+             "iops_write": {
+              "optional": true,
+              "type": "string"
+             },
+             "iops_write_burstable": {
+              "optional": true,
+              "type": "string"
+             },
+             "read": {
+              "optional": true,
+              "type": "string"
+             },
+             "read_burstable": {
+              "optional": true,
+              "type": "string"
+             },
+             "write": {
+              "optional": true,
+              "type": "string"
+             },
+             "write_burstable": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "efi_disk": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "file_format": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "pre_enrolled_keys": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "hostpci": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "device": {
+           "required": true,
+           "type": "string"
+          },
+          "id": {
+           "optional": true,
+           "type": "string"
+          },
+          "mapping": {
+           "optional": true,
+           "type": "string"
+          },
+          "mdev": {
+           "optional": true,
+           "type": "string"
+          },
+          "pcie": {
+           "optional": true,
+           "type": "string"
+          },
+          "rom_file": {
+           "optional": true,
+           "type": "string"
+          },
+          "rombar": {
+           "optional": true,
+           "type": "string"
+          },
+          "xvga": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "initialization": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "file_format": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "interface": {
+           "optional": true,
+           "type": "string"
+          },
+          "meta_data_file_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "network_data_file_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "upgrade": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "user_data_file_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "vendor_data_file_id": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "dns": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "domain": {
+              "optional": true,
+              "type": "string"
+             },
+             "servers": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          },
+          "ip_config": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {},
+            "block_types": {
+             "ipv4": {
+              "nesting_mode": "list",
+              "min_items": 0,
+              "block": {
+               "attributes": {
+                "address": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "gateway": {
+                 "optional": true,
+                 "type": "string"
+                }
+               }
+              }
+             },
+             "ipv6": {
+              "nesting_mode": "list",
+              "min_items": 0,
+              "block": {
+               "attributes": {
+                "address": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "gateway": {
+                 "optional": true,
+                 "type": "string"
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "user_account": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "keys": {
+              "optional": true,
+              "type": "string"
+             },
+             "password": {
+              "optional": true,
+              "type": "string"
+             },
+             "username": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "memory": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "dedicated": {
+           "optional": true,
+           "type": "string"
+          },
+          "floating": {
+           "optional": true,
+           "type": "string"
+          },
+          "hugepages": {
+           "optional": true,
+           "type": "string"
+          },
+          "keep_hugepages": {
+           "optional": true,
+           "type": "string"
+          },
+          "shared": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "numa": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "cpus": {
+           "required": true,
+           "type": "string"
+          },
+          "device": {
+           "required": true,
+           "type": "string"
+          },
+          "hostnodes": {
+           "optional": true,
+           "type": "string"
+          },
+          "memory": {
+           "required": true,
+           "type": "string"
+          },
+          "policy": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "operating_system": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "rng": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "max_bytes": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "period": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "source": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "serial_device": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "device": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "smbios": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "family": {
+           "optional": true,
+           "type": "string"
+          },
+          "manufacturer": {
+           "optional": true,
+           "type": "string"
+          },
+          "product": {
+           "optional": true,
+           "type": "string"
+          },
+          "serial": {
+           "optional": true,
+           "type": "string"
+          },
+          "sku": {
+           "optional": true,
+           "type": "string"
+          },
+          "uuid": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "version": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "startup": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "down_delay": {
+           "optional": true,
+           "type": "string"
+          },
+          "order": {
+           "optional": true,
+           "type": "string"
+          },
+          "up_delay": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "tpm_state": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "version": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "usb": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "host": {
+           "optional": true,
+           "type": "string"
+          },
+          "mapping": {
+           "optional": true,
+           "type": "string"
+          },
+          "usb3": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "vga": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "clipboard": {
+           "optional": true,
+           "type": "string"
+          },
+          "memory": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "virtiofs": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "cache": {
+           "optional": true,
+           "type": "string"
+          },
+          "direct_io": {
+           "optional": true,
+           "type": "string"
+          },
+          "expose_acl": {
+           "optional": true,
+           "type": "string"
+          },
+          "expose_xattr": {
+           "optional": true,
+           "type": "string"
+          },
+          "mapping": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "watchdog": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "action": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "model": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "proxmox_virtual_environment_container": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "delete_unreferenced_disks_on_destroy": {
+        "optional": true,
+        "type": "string"
+       },
+       "description": {
+        "optional": true,
+        "type": "string"
+       },
+       "environment_variables": {
+        "optional": true,
+        "type": "string"
+       },
+       "hook_script_file_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "ipv4": {
+        "computed": true,
+        "type": "string"
+       },
+       "ipv6": {
+        "computed": true,
+        "type": "string"
+       },
+       "migrate": {
+        "optional": true,
+        "type": "string"
+       },
+       "node_name": {
+        "required": true,
+        "type": "string"
+       },
+       "pool_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "protection": {
+        "optional": true,
+        "type": "string"
+       },
+       "purge_on_destroy": {
+        "optional": true,
+        "type": "string"
+       },
+       "start_on_boot": {
+        "optional": true,
+        "type": "string"
+       },
+       "started": {
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": "string"
+       },
+       "template": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_clone": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_create": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_delete": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_migrate": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_start": {
+        "optional": true,
+        "type": "string"
+       },
+       "timeout_update": {
+        "optional": true,
+        "type": "string"
+       },
+       "unprivileged": {
+        "optional": true,
+        "type": "string"
+       },
+       "vm_id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "clone": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "full": {
+           "optional": true,
+           "type": "string"
+          },
+          "node_name": {
+           "optional": true,
+           "type": "string"
+          },
+          "vm_id": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "console": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "tty_count": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "cpu": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "architecture": {
+           "optional": true,
+           "type": "string"
+          },
+          "cores": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "limit": {
+           "optional": true,
+           "type": "string"
+          },
+          "units": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "device_passthrough": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "deny_write": {
+           "optional": true,
+           "type": "string"
+          },
+          "gid": {
+           "optional": true,
+           "type": "string"
+          },
+          "mode": {
+           "optional": true,
+           "type": "string"
+          },
+          "path": {
+           "required": true,
+           "type": "string"
+          },
+          "uid": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "disk": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "acl": {
+           "optional": true,
+           "type": "string"
+          },
+          "datastore_id": {
+           "optional": true,
+           "type": "string"
+          },
+          "mount_options": {
+           "optional": true,
+           "type": "string"
+          },
+          "path_in_datastore": {
+           "computed": true,
+           "type": "string"
+          },
+          "quota": {
+           "optional": true,
+           "type": "string"
+          },
+          "replicate": {
+           "optional": true,
+           "type": "string"
+          },
+          "size": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "features": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "fuse": {
+           "optional": true,
+           "type": "string"
+          },
+          "keyctl": {
+           "optional": true,
+           "type": "string"
+          },
+          "mknod": {
+           "optional": true,
+           "type": "string"
+          },
+          "mount": {
+           "optional": true,
+           "type": "string"
+          },
+          "nesting": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "idmap": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "container_id": {
+           "required": true,
+           "type": "string"
+          },
+          "host_id": {
+           "required": true,
+           "type": "string"
+          },
+          "size": {
+           "required": true,
+           "type": "string"
+          },
+          "type": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "initialization": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "entrypoint": {
+           "optional": true,
+           "type": "string"
+          },
+          "hostname": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "dns": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "domain": {
+              "optional": true,
+              "type": "string"
+             },
+             "server": {
+              "optional": true,
+              "type": "string"
+             },
+             "servers": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          },
+          "ip_config": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {},
+            "block_types": {
+             "ipv4": {
+              "nesting_mode": "list",
+              "min_items": 0,
+              "block": {
+               "attributes": {
+                "address": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "gateway": {
+                 "optional": true,
+                 "type": "string"
+                }
+               }
+              }
+             },
+             "ipv6": {
+              "nesting_mode": "list",
+              "min_items": 0,
+              "block": {
+               "attributes": {
+                "address": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "gateway": {
+                 "optional": true,
+                 "type": "string"
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "user_account": {
+           "nesting_mode": "list",
+           "min_items": 0,
+           "block": {
+            "attributes": {
+             "keys": {
+              "optional": true,
+              "type": "string"
+             },
+             "password": {
+              "optional": true,
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "memory": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "dedicated": {
+           "optional": true,
+           "type": "string"
+          },
+          "swap": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "mount_point": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "acl": {
+           "optional": true,
+           "type": "string"
+          },
+          "backup": {
+           "optional": true,
+           "type": "string"
+          },
+          "mount_options": {
+           "optional": true,
+           "type": "string"
+          },
+          "path": {
+           "required": true,
+           "type": "string"
+          },
+          "path_in_datastore": {
+           "computed": true,
+           "type": "string"
+          },
+          "quota": {
+           "optional": true,
+           "type": "string"
+          },
+          "read_only": {
+           "optional": true,
+           "type": "string"
+          },
+          "replicate": {
+           "optional": true,
+           "type": "string"
+          },
+          "shared": {
+           "optional": true,
+           "type": "string"
+          },
+          "size": {
+           "optional": true,
+           "type": "string"
+          },
+          "volume": {
+           "required": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "network_interface": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "bridge": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "firewall": {
+           "optional": true,
+           "type": "string"
+          },
+          "host_managed": {
+           "optional": true,
+           "type": "string"
+          },
+          "mac_address": {
+           "optional": true,
+           "computed": true,
+           "type": "string"
+          },
+          "mtu": {
+           "optional": true,
+           "type": "string"
+          },
+          "name": {
+           "required": true,
+           "type": "string"
+          },
+          "rate_limit": {
+           "optional": true,
+           "type": "string"
+          },
+          "vlan_id": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "operating_system": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "template_file_id": {
+           "required": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "startup": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "down_delay": {
+           "optional": true,
+           "type": "string"
+          },
+          "order": {
+           "optional": true,
+           "type": "string"
+          },
+          "up_delay": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       },
+       "wait_for_ip": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "cidrs": {
+           "optional": true,
+           "type": "string"
+          },
+          "interfaces": {
+           "optional": true,
+           "type": "string"
+          },
+          "ipv4": {
+           "optional": true,
+           "type": "string"
+          },
+          "ipv6": {
+           "optional": true,
+           "type": "string"
+          },
+          "timeout": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "proxmox_sdn_vnet": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "alias": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "required": true,
+        "type": "string"
+       },
+       "isolate_ports": {
+        "optional": true,
+        "type": "string"
+       },
+       "tag": {
+        "optional": true,
+        "type": "string"
+       },
+       "vlan_aware": {
+        "optional": true,
+        "type": "string"
+       },
+       "zone": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "proxmox_sdn_subnet": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "cidr": {
+        "required": true,
+        "type": "string"
+       },
+       "dhcp_dns_server": {
+        "optional": true,
+        "type": "string"
+       },
+       "dhcp_range": {
+        "optional": true,
+        "type": "string"
+       },
+       "dns_zone_prefix": {
+        "optional": true,
+        "type": "string"
+       },
+       "gateway": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "type": "string"
+       },
+       "snat": {
+        "optional": true,
+        "type": "string"
+       },
+       "vnet": {
+        "required": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "proxmox_network_linux_bridge": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "address": {
+        "optional": true,
+        "type": "string"
+       },
+       "address6": {
+        "optional": true,
+        "type": "string"
+       },
+       "autostart": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "comment": {
+        "optional": true,
+        "type": "string"
+       },
+       "gateway": {
+        "optional": true,
+        "type": "string"
+       },
+       "gateway6": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "type": "string"
+       },
+       "mtu": {
+        "optional": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "node_name": {
+        "required": true,
+        "type": "string"
+       },
+       "ports": {
+        "optional": true,
+        "type": "string"
+       },
+       "reload": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "timeout_reload": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "vids": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "vlan_aware": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       }
+      }
+     }
+    },
+    "proxmox_virtual_environment_cluster_firewall_security_group": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "comment": {
+        "optional": true,
+        "type": "string"
+       },
+       "container_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "node_name": {
+        "optional": true,
+        "type": "string"
+       },
+       "vm_id": {
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "rule": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "action": {
+           "optional": true,
+           "type": "string"
+          },
+          "comment": {
+           "optional": true,
+           "type": "string"
+          },
+          "dest": {
+           "optional": true,
+           "type": "string"
+          },
+          "dport": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "iface": {
+           "optional": true,
+           "type": "string"
+          },
+          "log": {
+           "optional": true,
+           "type": "string"
+          },
+          "macro": {
+           "optional": true,
+           "type": "string"
+          },
+          "pos": {
+           "computed": true,
+           "type": "string"
+          },
+          "proto": {
+           "optional": true,
+           "type": "string"
+          },
+          "security_group": {
+           "optional": true,
+           "type": "string"
+          },
+          "source": {
+           "optional": true,
+           "type": "string"
+          },
+          "sport": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "proxmox_virtual_environment_firewall_rules": {
+     "version": 0,
+     "block": {
+      "attributes": {
+       "container_id": {
+        "optional": true,
+        "type": "string"
+       },
+       "id": {
+        "optional": true,
+        "computed": true,
+        "type": "string"
+       },
+       "node_name": {
+        "optional": true,
+        "type": "string"
+       },
+       "vm_id": {
+        "optional": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "rule": {
+        "nesting_mode": "list",
+        "min_items": 0,
+        "block": {
+         "attributes": {
+          "action": {
+           "optional": true,
+           "type": "string"
+          },
+          "comment": {
+           "optional": true,
+           "type": "string"
+          },
+          "dest": {
+           "optional": true,
+           "type": "string"
+          },
+          "dport": {
+           "optional": true,
+           "type": "string"
+          },
+          "enabled": {
+           "optional": true,
+           "type": "string"
+          },
+          "iface": {
+           "optional": true,
+           "type": "string"
+          },
+          "log": {
+           "optional": true,
+           "type": "string"
+          },
+          "macro": {
+           "optional": true,
+           "type": "string"
+          },
+          "pos": {
+           "computed": true,
+           "type": "string"
+          },
+          "proto": {
+           "optional": true,
+           "type": "string"
+          },
+          "security_group": {
+           "optional": true,
+           "type": "string"
+          },
+          "source": {
+           "optional": true,
+           "type": "string"
+          },
+          "sport": {
+           "optional": true,
+           "type": "string"
+          },
+          "type": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

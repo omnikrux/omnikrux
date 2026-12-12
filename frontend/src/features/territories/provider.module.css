@@ -7,3 +7,4 @@
 .onprem { --c: var(--onprem); }
 .hetzner { --c: var(--hetzner); }
 .digitalocean { --c: var(--digitalocean); }
+.proxmox { --c: var(--proxmox); }

@@ -1,4 +1,13 @@
-from omnikrux.infra.providers import aws, azure, cloudflare, digitalocean, gcp, hetzner, oci
+from omnikrux.infra.providers import (
+    aws,
+    azure,
+    cloudflare,
+    digitalocean,
+    gcp,
+    hetzner,
+    oci,
+    proxmox,
+)
 
 READERS = {
     "aws": aws,
@@ -8,4 +17,5 @@ READERS = {
     "gcp": gcp,
     "hetzner": hetzner,
     "oci": oci,
+    "proxmox": proxmox,
 }

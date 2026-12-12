@@ -49,6 +49,7 @@ async def cloud_env(
     """`accounts` maps account id to provider, one account per provider; `place` is where the
     state lives (None: OmniKrux)."""
     env: dict[str, str] = {}
+    authorities: list[str | None] = []  # per on-premises login, the CA it trusts
     if place and place["kind"] == "oci":  # first: a missing key fails before any other login
         env |= await oci_state_env(hub, accounts)
     for account_id, provider in accounts.items():
@@ -60,7 +61,13 @@ async def cloud_env(
                 lent = await hub.creds(account_id)
         except CloudError as exc:
             raise TofuFailed(exc.message, code=exc.code or "cloud_login") from None
-        if provider == "oci":
+        if provider == "proxmox":
+            env |= {
+                "PROXMOX_VE_ENDPOINT": lent["endpoint"],
+                "PROXMOX_VE_API_TOKEN": lent["token"],
+            }
+            authorities.append(lent.get("ca_cert"))
+        elif provider == "oci":
             env |= _oci(lent, folder)
         elif provider == "aws":
             env |= {
@@ -93,6 +100,27 @@ async def cloud_env(
                 "OMNIKRUX_AZ_TOKEN": str(token_file),
                 "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             }
+    if any(authorities):
+        env |= _trust(authorities, folder, alone=len(authorities) == len(accounts) and not place)
+    return env
+
+
+def _trust(authorities: list[str | None], folder: Path, *, alone: bool) -> dict[str, str]:
+    """The servers' CA certificates for the providers, which take them only from the process:
+    the Proxmox provider has no setting for one. When every login of the run has its own CA,
+    nothing else is trusted after `init` (tofu.py).
+
+    shortcut: OpenTofu on Windows ignores SSL_CERT_FILE; OmniKrux ships as a Linux image."""
+    alone = alone and all(authorities)
+    # what the operator trusts (a corporate proxy, say) stays for the other clouds and `init`
+    operator = os.environ.get("SSL_CERT_FILE") if not alone else None
+    pems = [Path(operator).read_text()] if operator and Path(operator).is_file() else []
+    pems += [pem for pem in authorities if pem]
+    bundle = folder / "authorities.pem"
+    write_private(bundle, ("\n".join(pem.strip() for pem in pems) + "\n").encode())
+    env = {"SSL_CERT_FILE": str(bundle)}
+    if alone:
+        env["OMNIKRUX_ONLY_CA"] = "1"
     return env
 
 

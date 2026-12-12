@@ -55,6 +55,7 @@ TYPES = {
         "do:certificate": "certificate", "do:kubernetes": "kubernetes",
     },
     "cloudflare": {"cf:zone": "dns_zone", "cf:certificate": "certificate"},
+    "proxmox": {"pve:vm": "vm", "pve:vnet": "network", "pve:security_group": "firewall"},
 }  # fmt: skip
 _RULE = re.compile(r"(Allow|Deny) (\S+)(?: (\d[\d, -]*?))? (?:from|to) (.+)")
 
@@ -311,7 +312,16 @@ def _cloudflare(type_, r, f, rules, read):
     return {"domains": facts.get("hosts") or None}, {}
 
 
-_READERS = {"aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
+def _proxmox(type_, r, f, rules, read):
+    facts = r.get("facts") or {}
+    if type_ == "vm":
+        return {"size": facts.get("size"), "disk_gb": facts.get("disk_gb")}, {}
+    if type_ == "firewall":
+        return {"rules": rules or None}, {}
+    return {}, {}
+
+
+_READERS = {"proxmox": _proxmox, "aws": _aws, "azure": _azure, "gcp": _gcp, "oci": _oci, "hetzner": _hetzner,
             "digitalocean": _digitalocean, "cloudflare": _cloudflare}  # fmt: skip
 _TAGS = {
     "aws": "tags",
@@ -320,6 +330,7 @@ _TAGS = {
     "oci": "freeform_tags",
     "hetzner": "labels",
     "digitalocean": "tags",
+    "proxmox": "tags",
 }
 _NO_LABELS = ("network", "firewall", "database")  # Google keeps none on these main resources
 
@@ -355,7 +366,7 @@ def from_live(resource: dict, detail: dict | None) -> dict:
     ):  # Cloudflare has no tags
         name = "resource_labels" if provider == "gcp" and type_ == "kubernetes" else _TAGS[provider]
         extras[name] = tags
-        if provider == "digitalocean":  # plain words there: `service:shop`, or `web`
+        if provider in ("digitalocean", "proxmox"):  # plain words there: `service:shop`, or `web`
             extras[name] = [f"{k}:{v}" if v else k for k, v in tags.items()]
     extras["_import_id"] = resource["native_id"]
     if provider != "aws":

@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import json
+import ssl as ssl_module
 from typing import Literal
 
 import aiohttp
@@ -129,6 +130,7 @@ class CloudHttp:
         data: dict | None = None,
         json_body: object = None,
         id_label: str = "id",
+        ssl: ssl_module.SSLContext | None = None,
     ) -> dict:
         return await self._request(
             method,
@@ -140,6 +142,7 @@ class CloudHttp:
             json_body=json_body,
             id_label=id_label,
             format="json",
+            ssl=ssl,
         )
 
     async def text(
@@ -222,6 +225,7 @@ class CloudHttp:
         json_body: object,
         id_label: str,
         format: Literal["json", "text", "array_page", "json_page"],
+        ssl: ssl_module.SSLContext | None = None,
     ):
         if self._closed:
             raise CloudError(
@@ -244,6 +248,7 @@ class CloudHttp:
                 data=data,
                 json=json_body,
                 allow_redirects=False,
+                ssl=True if ssl is None else ssl,
             ) as response:
                 if not 200 <= response.status < 300:
                     raise cloud_error(
@@ -269,6 +274,13 @@ class CloudHttp:
                 return payload
         except TimeoutError:
             raise cloud_error(cloud, action, timed_out=True) from None
+        except (aiohttp.ClientConnectorCertificateError, aiohttp.ClientSSLError):
+            raise CloudError(
+                f"{cloud}'s certificate couldn't be checked while trying to {action}. Give the "
+                "server's CA certificate (PEM) in the account, and use a name or address the "
+                "certificate was made for.",
+                code="certificate",
+            ) from None
         except aiohttp.ClientConnectorError as exc:
             raise cloud_error(cloud, action, os_error=exc.os_error) from None
         except aiohttp.ClientError:

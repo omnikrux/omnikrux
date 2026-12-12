@@ -47,7 +47,8 @@ TYPES = Literal[
     "vm", "disk", "network", "firewall", "database", "bucket", "dns_zone", "load_balancer",
     "certificate", "kubernetes",
 ]  # fmt: skip
-PROVIDERS = Literal["aws", "azure", "gcp", "hetzner", "oci", "digitalocean", "cloudflare"]
+PROVIDERS = Literal["aws", "azure", "gcp", "hetzner", "oci", "digitalocean", "cloudflare",
+                    "proxmox"]  # fmt: skip
 MAX_DEFINITION = 64 * 1024
 OTHER_IAC = ("terraform", "opentofu", "pulumi", "cloudformation", "crossplane")
 OTHER_TOOL = (

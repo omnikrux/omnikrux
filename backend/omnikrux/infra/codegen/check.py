@@ -4,14 +4,16 @@ passed here first, so this is also where user input is kept from becoming code."
 import ipaddress
 import re
 
-from omnikrux.infra.codegen import hetzner
+from omnikrux.infra.codegen import hetzner, proxmox
 
 # a letter first and single hyphens, so `<key with _>__<suffix>` in the code reads back one way
 KEY = re.compile(r"(?=.{1,40}$)[a-z](-?[a-z0-9])*")
-PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean", "cloudflare")
+PROVIDERS = ("aws", "azure", "gcp", "oci", "hetzner", "digitalocean", "cloudflare",
+             "proxmox")  # fmt: skip
 _BIG = ("aws", "azure", "gcp", "oci")  # the clouds with every neutral type
 _CLOUDFLARE = ("dns_zone", "certificate")
 _HETZNER = ("vm", "disk", "network", "firewall", "load_balancer", "certificate")
+_PROXMOX = ("vm", "disk", "network", "firewall")
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _META = {"provider", "count", "for_each", "depends_on", "lifecycle", "provisioner", "connection",
          "dynamic"}  # fmt: skip
@@ -312,8 +314,20 @@ def _cloud(provider: str, type_: str, core: dict, problems: list) -> None:
                 problems.append(("core.listeners", f"Use {' or '.join(fits)} listeners here."))
     if provider == "digitalocean":
         _digitalocean(type_, core, problems)
+    if provider == "proxmox":
+        _proxmox(type_, core, problems)
     if (provider, type_) == ("oci", "database") and core.get("public"):
         problems.append(("core.public", "An Oracle database here has no public address."))
+
+
+def _proxmox(type_: str, core: dict, problems: list) -> None:
+    if type_ == "vm":
+        if not proxmox.SIZE.fullmatch(str(core.get("size"))):
+            problems.append(("core.size", "Give cores x GiB of memory, such as 2x4."))
+        if core.get("public_ip"):
+            problems.append(("core.public_ip", "Proxmox hands out no public addresses."))
+    if type_ == "disk" and core.get("disk_type") not in ("raw", "qcow2", "vmdk", None):
+        problems.append(("core.disk_type", "Choose raw, qcow2 or vmdk."))
 
 
 def _digitalocean(type_: str, core: dict, problems: list) -> None:
@@ -370,7 +384,7 @@ def _subnets(definition: dict, defs: dict, problems: list) -> None:
             continue
         listed = (network.get("core") or {}).get("subnets")
         listed = [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
-        if type_ == "vm" and not listed and provider != "digitalocean":
+        if type_ == "vm" and not listed and provider not in ("digitalocean", "proxmox"):
             problems.append(("links", "That network has no subnet. Add one to it first."))
         elif type_ == "database" and provider == "aws":
             # a subnet without a zone takes turns, as codegen/aws.py writes them
@@ -398,13 +412,18 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         problems.append(
             (
                 "provider",
-                "Choose AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean or Cloudflare.",
+                "Choose AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean, Cloudflare or Proxmox.",
             )
         )
     if provider == "hetzner" and type_ in CORE and type_ not in _HETZNER:
         problems.append(("type", "Hetzner has no such block."))
     if provider == "cloudflare" and type_ in CORE and type_ not in _CLOUDFLARE:
         problems.append(("type", "Cloudflare has no such block."))
+    if provider == "proxmox" and type_ in CORE and type_ not in _PROXMOX:
+        problems.append(("type", "Proxmox has no such block."))
+    if provider == "proxmox" and definition.get("adopted_from"):
+        said = "Build creates new Proxmox resources. Take over an existing one with Split, "
+        problems.append(("type", said + "then Write the code."))
     if not _text(definition.get("account_id")):
         problems.append(("account_id", "Choose a cloud account."))
     if not _text(definition.get("region")):

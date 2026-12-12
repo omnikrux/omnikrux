@@ -285,11 +285,12 @@ async def test_settings_and_logins_carry_no_secrets(cloud_http):
         "hetzner",
         "digitalocean",
         "cloudflare",
+        "proxmox",
     }  # token only
     assert all(login["state"] == "missing" and login["note"] is None for login in logins.json())
     for adapter in fakes.values():
         assert adapter.cli_login.await_count == (
-            adapter.provider not in ("hetzner", "digitalocean", "cloudflare")
+            adapter.provider not in ("hetzner", "digitalocean", "cloudflare", "proxmox")
         )
 
 
