@@ -233,6 +233,11 @@ def test_vsphere_types():
     check_golden("vsphere", codegen.render(environment))
 
 
+def test_a_vsphere_disk_without_a_vm_says_so():
+    disk = make("oci", "data", "disk", {"size_gb": 10}) | {"provider": "vsphere", "extras": {}}
+    assert {"field": "links", "message": "Attach this to a VM."} in codegen.validate(disk)
+
+
 def test_hetzner_types():
     environment = hetzner_environment()
     for d in environment["definitions"]:

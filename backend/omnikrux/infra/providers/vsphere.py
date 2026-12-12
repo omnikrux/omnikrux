@@ -15,6 +15,7 @@ from omnikrux.infra.providers.base import (
     Found,
     Stored,
     backoff,
+    parse_time,
     text,
 )
 
@@ -324,6 +325,7 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
     if managed and not why:
         found.ownership = "elsewhere"
         found.reason = "A vCenter extension manages this VM."
+    found.created_at = parse_time(v.get("config.createDate"))
     found.ips = [
         address
         for nic in v.get("guest.net") or []
@@ -338,9 +340,9 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
     if disks:
         found.facts["disk_gb"] = _gib(disks[0])
     ages = [age for s in snapshots(v) if (age := _age(s.get("createTime"))) is not None]
-    if not why:
+    if hardware:
         found.facts["snapshot_days"] = max(ages, default=0)
-        found.facts["long_off"] = await _long_off(scan, call, moref, v)
+        found.facts["long_off"] = why != "template" and await _long_off(scan, call, moref, v)
     found.cells = {k: value for k, value in {
         "path": path, "folder": _folder(scan.objects, v), "instance_type": f"{cpu} vCPU, {round(memory / 1024, 1):g} GiB" if cpu else None,
         "private_ip": ", ".join(found.ips) or None, "node": host.get("name"),
@@ -406,11 +408,32 @@ async def collect(ctx: Ctx) -> Collected:
         counts[(found.type, found.region)] = counts.get((found.type, found.region), 0) + 1
     for (type_, region), count in counts.items():
         scan.covered(type_, region, "read", count)
-    return Collected(scan.out, 1, coverage=scan.coverage, unread=scan.unread)
+    regions = [{"region": v.get("name"), "enabled": True} for _, v in scan.of("Datacenter")]
+    return Collected(scan.out, 1, coverage=scan.coverage, unread=scan.unread, regions=regions)
 
 
 _FIELDS = [("Guest operating system", "config.guestId"), ("Firmware", "config.firmware"),
-           ("Created", "config.createDate"), ("Power", "runtime.powerState")]  # fmt: skip
+           ("Power", "runtime.powerState")]  # fmt: skip
+
+
+async def _network_names(ctx: Ctx, call, cards: list[dict]) -> dict[str, str]:
+    """{network key: name} for the cards vCenter does not name itself."""
+    names = {}
+    for card in cards:
+        key = _card_network(card)
+        if not key or key in names or (card.get("backing") or {}).get("deviceName"):
+            continue
+        distributed = "port" in (card.get("backing") or {})
+        type_ = "DistributedVirtualPortgroup" if distributed else "Network"
+        ref = {"_typeName": "ManagedObjectReference", "type": type_, "value": key}
+        spec = {"_typeName": "ObjectSpec", "obj": ref, "skip": False}
+        try:
+            read = await _properties(ctx, call, spec, {type_: []})
+        except CloudError:  # gone or hidden: its id is shown instead
+            continue
+        if name := read.get(key, {}).get("name"):
+            names[key] = name
+    return names
 
 
 async def detail(ctx: Ctx, found: Stored) -> Detail:
@@ -423,6 +446,8 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         read = {"VirtualMachine": _READ["VirtualMachine"]}
         spec = {"_typeName": "ObjectSpec", "obj": ref, "skip": False}
         values = (await _properties(ctx, call, spec, read)).get(moref)
+        if values is not None:
+            names = await _network_names(ctx, call, devices(values)[1])
     if values is None:
         raise CloudError("vCenter no longer has this VM. Refresh the account.", status=404)
     hardware = values.get("config.hardware") or {}
@@ -438,7 +463,8 @@ async def detail(ctx: Ctx, found: Stored) -> Detail:
         sections.append({"title": "Disks", "columns": ["Disk", "Size", "File"], "rows": rows})
     if cards:
         rows = [[str(i), c.get("macAddress") or "",
-                 (c.get("backing") or {}).get("deviceName") or _card_network(c) or ""]
+                 (c.get("backing") or {}).get("deviceName")
+                 or names.get(_card_network(c)) or _card_network(c) or ""]
                 for i, c in enumerate(cards, 1)]  # fmt: skip
         sections.append({"title": "Network cards", "columns": ["Card", "MAC", "Network"],
                          "rows": rows})  # fmt: skip

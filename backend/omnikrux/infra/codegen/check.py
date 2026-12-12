@@ -513,6 +513,8 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
         if (provider, type_) == ("digitalocean", "database") and unlimited:
             said = "Connect this to a network, so only its addresses may connect."
             problems.append(("links", said))
+        if (provider, type_) == ("vsphere", "disk") and "attach" not in kinds:
+            problems.append(("links", "Attach this to a VM."))
         if provider in _NEEDS_NETWORK.get(type_, ()) and "network" not in kinds:
             problems.append(("links", "Connect this to a network."))
         needed = _NEW_EXTRAS.get((provider, type_), ())

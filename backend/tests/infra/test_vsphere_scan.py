@@ -42,6 +42,8 @@ async def test_the_vcenter_is_read_typed_and_judged(tmp_path):
         assert "VM Network" in await rows(it, "vsphere:network")
         assert "fast" in await rows(it, "vsphere:datastore")
         assert "web disk 2" in await rows(it, "vsphere:disk")
+        assert (await resource(it, "vm/vm-101"))["resource"]["created_at"]
+        assert (await get(it, "coverage"))["accounts"][0]["regions"][0]["region"] == "Lab"
         template = (await resource(it, "vm/vm-103"))["resource"]["ownership"]
         assert template["status"] == "cloud_made"
         db = rules.resource_id("v1", "vm/vm-101")
@@ -49,6 +51,10 @@ async def test_the_vcenter_is_read_typed_and_judged(tmp_path):
         assert read.status_code == 200, read.text
         detail = read.text
         assert "before upgrade" in detail and "resgroup-8" in detail
+        assert "VM Network" in detail, detail
+        assert '"Created"' not in detail, detail
+        web = rules.resource_id("v1", "vm/vm-100")
+        assert "shop-net" in (await it.client.get(f"/api/infra/resources/{web}/detail")).text
         findings = (await get(it, "grade/findings"))["items"]
         everything = json.dumps([vms, detail, findings, await get(it, "overview")])
     got = {(f["rule"], f["resource_name"]) for f in findings}
