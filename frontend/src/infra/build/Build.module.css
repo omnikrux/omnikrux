@@ -79,7 +79,8 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 
 .planMain { flex: 1 0 420px; min-height: 420px; display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: minmax(0, 1fr); gap: 10px; }
 .log { flex: none; max-height: 180px; margin: 0; padding: 10px 14px; overflow: auto; border-top: 1px solid var(--okx-border); font: 12px/1.5 var(--okx-font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
-.planSide { display: flex; flex-direction: column; overflow: auto; }
+/* relative: keeps the hidden screen reader text inside this scroll box, not stretching the page */
+.planSide { position: relative; display: flex; flex-direction: column; overflow: auto; }
 .planSide > * { flex: none; }
 .planHead { display: flex; align-items: center; gap: 8px; padding: 14px 18px 0; }
 .planHead h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }

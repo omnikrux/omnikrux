@@ -19,7 +19,8 @@ export function CostNote({ listedAt, unpriced = 0 }: { listedAt: string | null; 
 export function CostHead({ cost, change }: { cost: Cost; change?: boolean }) {
   const text = change && cost.monthly_usd !== null ? `Monthly change: ${signed(cost.monthly_usd)}${cost.usage_based ? " plus usage" : ""} (estimate)` : about(cost);
   if (!text) return null;
-  return <><b>{text}</b><Enable link={cost.link} />{cost.monthly_usd !== null && <small className={shared.hint}><CostNote listedAt={cost.listed_at} unpriced={cost.unpriced} /></small>}</>;
+  const left = cost.monthly_usd !== null && cost.unpriced > 0 ? `, ${cost.unpriced} ${cost.unpriced === 1 ? "resource" : "resources"} not priced` : "";
+  return <><b>{text}{left}</b><Enable link={cost.link} />{cost.monthly_usd !== null && <small className={shared.hint}><CostNote listedAt={cost.listed_at} /></small>}</>;
 }
 
 export function lineText(l: CostLine) {

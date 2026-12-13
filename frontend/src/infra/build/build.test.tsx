@@ -124,8 +124,8 @@ describe("editor", () => {
     routes["GET /api/infra/plans/p1/cost"] = () => [200, { cost: { ...cost, lines: [{ address: "orders-db", monthly_usd: -12.41, reason: null, usage_based: false, unit: null, note: null, link: null }] } }];
     routes["GET /api/infra/environments/e1/cost"] = () => [200, { cost: { ...cost, monthly_usd: 1234.5, unpriced: 2 } }];
     open("#/infra/build/e1");
-    expect(await screen.findByText("About $1,234.50/mo")).toBeTruthy();
-    expect(screen.getByText(/Leaves out 2 resources.*list prices in USD from 11 Dec/)).toBeTruthy();
+    expect(await screen.findByText("About $1,234.50/mo, 2 resources not priced")).toBeTruthy();
+    expect(screen.getByText(/list prices in USD from 11 Dec/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Last plan" }));
     expect(await screen.findByText("Monthly change: -$12.41 (estimate)")).toBeTruthy();
     expect(screen.getByText("-$12.41/mo")).toBeTruthy();
