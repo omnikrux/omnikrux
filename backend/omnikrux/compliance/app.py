@@ -46,7 +46,7 @@ def create_app(
         state.hub = hub_client
         state.audit = RemoteAudit(hub_client, "compliance")
         state.clock = lambda: datetime.now(UTC)
-        state.read_facts = scan.no_facts
+        state.read_facts = scan.read_facts
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         runner = asyncio.create_task(scan.daily(state)) if daily else None
         try:

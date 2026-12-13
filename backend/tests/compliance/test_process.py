@@ -7,12 +7,14 @@ from datetime import UTC, date, datetime, timedelta
 from omnikrux.compliance import scan
 from tests.compliance.test_checks import FRESH
 
+OUTAGE = (503, {"code": "down"})
+
 
 def facts_are(comp, facts):
-    async def read(state, person):
-        return copy.deepcopy(facts) if isinstance(facts, dict) else facts
-
-    comp.app.state.read_facts = read
+    """What the fake hub answers GET /internal/compliance with: facts, or an outage."""
+    comp.hub.facts, comp.hub.facts_refused = (
+        (copy.deepcopy(facts), None) if isinstance(facts, dict) else (None, OUTAGE)
+    )
 
 
 def issue(view: dict, check: str, target=None) -> dict:
@@ -187,7 +189,7 @@ async def test_a_new_blocker_while_on_raises_a_notice_and_a_task(comp, app_for):
 async def test_while_off_a_new_blocker_raises_nothing(comp, app_for):
     facts_are(comp, FRESH)
     await (await app_for()).post("/api/compliance/scans")
-    facts_are(comp, "the hub can't be reached.")
+    facts_are(comp, OUTAGE)
     await scan.run(comp.app.state, scan.DAILY)
     assert comp.hub.notices == []
 
@@ -207,7 +209,7 @@ async def test_an_outage_between_two_scans_raises_no_old_blocker_as_new(comp, ap
     on["on"] = True
     facts_are(comp, on)
     await (await app_for()).post("/api/compliance/scans")
-    facts_are(comp, "the hub can't be reached.")
+    facts_are(comp, OUTAGE)
     await scan.run(comp.app.state, scan.DAILY)  # unread: no notice, no task for the facts
     facts_are(comp, on)
     await scan.run(comp.app.state, scan.DAILY)  # read again: the same blockers, nothing new
@@ -233,6 +235,7 @@ async def test_each_role_may_do_only_its_part(comp, app_for):
         (f"/api/compliance/tasks/{task['id']}/attest", {"note": "n"}, "admin"),
         ("/api/compliance/risks", risk, "admin"),
         ("/api/compliance/risks/nope/end", None, "admin"),
+        ("/api/compliance/on", None, "admin"),
     ]
     order = ["viewer", "auditor", "operator", "admin"]
     for role in ("viewer", "auditor", "operator"):
@@ -256,9 +259,94 @@ async def test_no_audit_no_change_for_every_write(comp, app_for):
         ("/api/compliance/tasks", {"check": "H1"}),
         (f"/api/compliance/tasks/{task['id']}/attest", {"note": "n"}),
         ("/api/compliance/risks", {"check": "H8", "reason": "r", "owner": "o", "expires": expires}),
+        ("/api/compliance/on", None),
     ]:
         assert (await admin.post(path, json=body)).status_code == 503, path
     comp.hub.audit_down = False
     view = (await admin.get("/api/compliance/process")).json()
     assert len(view["scans"]) == 1 and len(view["tasks"]) == 1 and view["risks"] == []
     assert view["tasks"][0]["done_at"] is None
+
+
+async def test_the_scan_reads_the_hub_for_the_person_and_the_daily_scan_alone(comp, app_for):
+    facts_are(comp, FRESH)
+    await (await app_for()).post("/api/compliance/scans")
+    await scan.run(comp.app.state, scan.DAILY)
+    assert comp.hub.fact_reads == [True, False]
+
+
+async def test_a_refused_read_says_why(comp, app_for):
+    message = "Reading compliance facts takes Viewer on OmniKrux."
+    comp.hub.facts_refused = (403, {"code": "forbidden", "message": message})
+    view = (await (await app_for()).post("/api/compliance/scans")).json()
+    assert issue(view, "HUB")["found"] == message
+    facts_are(comp, OUTAGE)
+    view = (await (await app_for()).post("/api/compliance/scans")).json()
+    assert issue(view, "HUB")["found"] == "The hub answered HTTP 503."
+
+
+READY = copy.deepcopy(FRESH)  # every blocker fixed but H19, which a person attests
+for _part, _key, _value in [
+    ("checks", "sso", True),
+    ("checks", "key_source", "environment"),
+    ("checks", "public_address", "https://omnikrux.example"),
+    ("checks", "backup_recent", True),
+    ("checks", "restore_test_recent", True),
+    ("settings", "audit_retention", 400),
+]:
+    next(i for i in READY[_part] if i["id"] == _key)["value"] = _value
+
+
+async def ready(comp, admin):
+    facts_are(comp, READY)
+    await admin.post("/api/compliance/scans")
+    task = (await admin.post("/api/compliance/tasks", json={"check": "H19"})).json()
+    await admin.post(f"/api/compliance/tasks/{task['id']}/attest", json={"note": "Okta asks."})
+
+
+async def test_turning_on_is_refused_while_a_blocker_is_open(comp, app_for):
+    facts_are(comp, FRESH)
+    answer = await (await app_for()).post("/api/compliance/on")
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "open_blockers"
+    assert comp.hub.turned_on == []
+
+
+async def test_turning_on_scans_first_then_asks_the_hub_for_the_person(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    answer = await admin.post("/api/compliance/on")
+    assert answer.status_code == 200, answer.text
+    (call,) = comp.hub.turned_on
+    assert call["person"] is True and call["body"]["open_blockers"] == 0
+    kept = [s["id"] for s in answer.json()["scans"]]
+    assert call["body"]["scan_id"] == kept[1]  # the scan it turned on with, then the one after
+    view = answer.json()
+    assert view["on"] is True and view["open_blockers"] == 0
+
+
+async def test_an_accepted_risk_lets_compliance_mode_turn_on(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    facts_are(comp, with_ready("checks", "sso", False))
+    await admin.post("/api/compliance/scans")
+    expires = (date.today() + timedelta(days=30)).isoformat()
+    risk = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
+    assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 200
+    assert (await admin.post("/api/compliance/on")).status_code == 200
+
+
+def with_ready(part: str, key: str, value) -> dict:
+    facts = copy.deepcopy(READY)
+    next(i for i in facts[part] if i["id"] == key)["value"] = value
+    return facts
+
+
+async def test_the_hubs_refusal_to_turn_on_is_passed_on(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    message = "Compliance mode needs HTTPS: save an https:// public address in Settings."
+    comp.hub.on_refused = (409, {"code": "https_needed", "message": message})
+    answer = await admin.post("/api/compliance/on")
+    assert answer.status_code == 409
+    assert answer.json()["detail"] == {"code": "https_needed", "message": message}

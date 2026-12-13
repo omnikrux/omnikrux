@@ -46,9 +46,19 @@ async def audited(state: Any, actor: str, action: Action, kind: str, name: str, 
     return result
 
 
-async def no_facts(state: Any, person: Identity | None) -> dict | str:
-    """What the scan reads until the hub shares its compliance facts."""
-    return "This hub does not share its compliance facts yet."
+async def read_facts(state: Any, person: Identity | None) -> dict | str:
+    """The hub's compliance facts, for `person` (only the mail accounts they may use), or for the
+    daily scan alone; why not, in words, when they can't be read."""
+    try:
+        return await state.hub.call("GET", "/internal/compliance", person=person)
+    except HubUnreachable:
+        return "The hub can't be reached."
+    except HubAnswered as exc:
+        if exc.status == 404:
+            return "This hub does not share its compliance facts yet."
+        if isinstance(exc.detail, dict) and isinstance(exc.detail.get("message"), str):
+            return exc.detail["message"]
+        return f"The hub answered HTTP {exc.status}."
 
 
 async def read_clusters(state: Any) -> list[dict] | str:

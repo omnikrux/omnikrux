@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from fastapi import FastAPI, HTTPException, Request
 
+from omnikrux.security.identity import HEADER as PERSON
+
 
 @dataclass
 class FakeHub:
@@ -13,6 +15,11 @@ class FakeHub:
     notices: list[dict] = field(default_factory=list)
     clusters: list[dict] = field(default_factory=list)
     audit_down: bool = False
+    facts: dict | None = None  # GET /internal/compliance; None: a hub that does not share them
+    facts_refused: tuple[int, dict] | None = None
+    fact_reads: list[bool] = field(default_factory=list)  # each read: was a person named
+    turned_on: list[dict] = field(default_factory=list)
+    on_refused: tuple[int, dict] | None = None
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -26,6 +33,26 @@ class FakeHub:
         @api.get("/internal/clusters")
         async def clusters() -> list[dict]:
             return hub.clusters
+
+        @api.get("/internal/compliance")
+        async def compliance(request: Request) -> dict:
+            hub.fact_reads.append(PERSON in request.headers)
+            if hub.facts_refused:
+                raise HTTPException(*hub.facts_refused)
+            if hub.facts is None:
+                raise HTTPException(404)
+            return hub.facts
+
+        @api.post("/internal/compliance/on")
+        async def turn_on(request: Request) -> dict:
+            hub.turned_on.append(
+                {"body": await request.json(), "person": PERSON in request.headers}
+            )
+            if hub.on_refused:
+                raise HTTPException(*hub.on_refused)
+            assert hub.facts is not None
+            hub.facts["on"] = True
+            return {"on": True}
 
         @api.post("/internal/audit")
         async def begin(request: Request) -> dict:

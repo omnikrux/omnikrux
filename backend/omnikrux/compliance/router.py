@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
@@ -25,12 +26,13 @@ async def refuse_cross_origin(request: Request) -> None:
         raise fail(403, "cross_origin", "Cross-origin request refused")
 
 
-# Viewer and Auditor read, Operator makes tasks, Admin runs the process, attests and accepts
-# risks: an attestation passes a blocker for a year, so it weighs as much as an accepted risk.
+# Viewer and Auditor read, Operator makes tasks, Admin runs the process, attests, accepts risks
+# and turns compliance mode on (the hub also asks Admin on OmniKrux): an attestation passes a blocker for a year, so it weighs as much as an accepted risk.
 ROLES = role_check(
     "compliance",
     admin=frozenset({"/api/compliance/scans", "/api/compliance/tasks/{task_id}/attest",
-                     "/api/compliance/risks", "/api/compliance/risks/{risk_id}/end"}),
+                     "/api/compliance/risks", "/api/compliance/risks/{risk_id}/end",
+                     "/api/compliance/on"}),
 )  # fmt: skip
 router = APIRouter(
     prefix="/api/compliance", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
@@ -168,6 +170,40 @@ async def _guarded(work):
 @router.post("/scans")  # scan.run holds the writing lock itself
 async def run_scan(request: Request) -> dict:
     await _guarded(scan.run(request.app.state, actor_of(request), identity_of(request)))
+    return await process(request)
+
+
+@router.post("/on")
+async def turn_on(request: Request) -> dict:
+    """The end of the process: a fresh scan with no open blocker, then the hub turns compliance
+    mode on for this person, then a scan that keeps what turning on set."""
+    state, actor, who = request.app.state, actor_of(request), identity_of(request)
+    async with state.writing:
+        made = await _guarded(scan._run(state, actor, who))
+        async with state.sessionmaker() as session:
+            taken = await scan.accepted(session, state.clock().date())
+        left = sum(checks.blocks(r, taken) for r in made.results)
+        if left:
+            raise fail(
+                409,
+                "open_blockers",
+                f"{left} issue{'' if left == 1 else 's'} still block compliance mode: fix each "
+                "one or accept it as a risk first.",
+            )
+        body = {"scan_id": made.id, "open_blockers": 0}
+        try:
+            await state.hub.call("POST", "/internal/compliance/on", body, person=who)
+        except HubUnreachable:
+            raise fail(503, "hub_unreachable", "The hub can't be reached. Try again.") from None
+        except HubAnswered as exc:
+            if isinstance(exc.detail, dict) and "message" in exc.detail:
+                raise HTTPException(exc.status, exc.detail) from None
+            raise fail(exc.status, "hub_refused", f"The hub answered HTTP {exc.status}.") from None
+        try:
+            await scan._run(state, actor, who)
+        except AuditUnavailable as exc:
+            message = f"Compliance mode is on, but the scan after it was not kept: {no_audit_message(exc)}"
+            raise fail(503, "audit_unavailable", message) from None
     return await process(request)
 
 
