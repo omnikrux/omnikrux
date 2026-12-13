@@ -62,6 +62,7 @@ def user_out(user: UserRecord) -> dict[str, Any]:
         "email": user.email,
         "username": user.subject if user.kind == "break_glass" else None,
         "groups": list(user.groups or []),
+        "totp": bool(user.totp_enc),
         "last_seen_at": aware(user.last_seen_at).isoformat() if user.last_seen_at else None,
     }
 

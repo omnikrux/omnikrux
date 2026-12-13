@@ -5,7 +5,7 @@ export type Spec = { role: Role; app: string } & Scope;
 export type Held = { role: Role; app: string; scope: Scope | null };
 export type SubjectKind = "user" | "group";
 export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: string };
-export type Person = { id: string; kind: "sso" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; last_seen_at: string | null };
+export type Person = { id: string; kind: "sso" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
 export type People = { users: Person[]; grants: GrantRow[] };
 
 export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
