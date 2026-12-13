@@ -50,6 +50,15 @@ describe("People and roles", () => {
     ]));
   });
 
+  it("ends a person's sessions after a confirmation", async () => {
+    const sent = serve("admin");
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "End sessions" }));
+    await screen.findByText("bg-admin is signed out everywhere.");
+    expect(sent).toEqual([["DELETE", "/api/hub/people/bg/sessions", null]]);
+  });
+
   it("keeps the drawer open and says why when removing the old grant fails", async () => {
     serve("admin", true);
     fireEvent.click(await screen.findByRole("button", { name: /Operator\s*Monitoring/ }));

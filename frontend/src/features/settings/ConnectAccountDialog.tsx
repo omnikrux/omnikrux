@@ -40,6 +40,8 @@ export function accountInput(provider: CloudProvider, source: Source, form: Form
     case "cloudflare": return { provider, source: "entered", project: field("project").trim().toLowerCase(), ...(field("name") && { name: field("name") }), token: secret.trim() };
     case "proxmox": return { provider, source: "entered", endpoint: field("endpoint"), token_id: field("token_id"), token: secret.trim(),
       ...(field("name") && { name: field("name") }), ...(field("ca_cert") && { ca_cert: field("ca_cert") }) };
+    case "vsphere": return { provider, source: "entered", endpoint: field("endpoint"), username: field("username"), password: secret,
+      ...(field("name") && { name: field("name") }), ...(field("ca_cert") && { ca_cert: field("ca_cert") }) };
     case "oci": {
       const regions = parseRegions();
       return source === "cli" ? { provider, source, profile: field("profile"), regions }
@@ -75,6 +77,14 @@ function LoginChoice({ label, name, login, defaultValue }: {
 const AwsRegions = ({ required }: { required: boolean }) =>
   <TextField label="Regions" name="regions" required={required}><small>Comma-separated, e.g. us-east-1, us-west-2</small></TextField>;
 
+function CaField({ keysOnly, hint }: { keysOnly?: boolean; hint: string }) {
+  return <label className={s.field}>
+    CA certificate (optional)
+    <textarea name="ca_cert" rows={4} className={s.secret} autoComplete="off" spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" />
+    <small>{keysOnly ? "Leave empty to keep the one in use." : `${hint} Only that authority is then trusted. The check is never skipped.`}</small>
+  </label>;
+}
+
 export function AccountFields({ provider, source, login, keysOnly }: { provider: CloudProvider; source: Source; login?: CliLogin; keysOnly?: boolean }) {
   const cli = source === "cli";
   switch (provider) {
@@ -108,11 +118,15 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
         <TextField label="Address" name="endpoint"><small>As https://host:8006. A private address also needs its host in the OMNIKRUX_ONPREM_HOSTS setting.</small></TextField>
       </>}
       <TextField label="Token ID" name="token_id"><small>As user@realm!tokenname, e.g. omnikrux@pve!read.</small></TextField>
-      <label className={s.field}>
-        CA certificate (optional)
-        <textarea name="ca_cert" rows={4} className={s.secret} autoComplete="off" spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" />
-        <small>{keysOnly ? "Leave empty to keep the one in use." : "For a self-signed server: paste /etc/pve/pve-root-ca.pem. Only that authority is then trusted. The check is never skipped."}</small>
-      </label>
+      <CaField keysOnly={keysOnly} hint="For a self-signed server: paste /etc/pve/pve-root-ca.pem." />
+    </>;
+    case "vsphere": return <>
+      {!keysOnly && <>
+        <TextField label="Name" name="name" required={false}><small>What to call it here, e.g. Lab. Without one it shows its address.</small></TextField>
+        <TextField label="Address" name="endpoint"><small>As https://host. A private address also needs its host in the OMNIKRUX_ONPREM_HOSTS setting.</small></TextField>
+      </>}
+      <TextField label="User" name="username"><small>As vCenter signs it in, e.g. omnikrux@vsphere.local.</small></TextField>
+      <CaField keysOnly={keysOnly} hint="For a certificate your computers do not already trust: paste the vCenter's root certificate." />
     </>;
     case "oci": return <>
       {cli ? <LoginChoice label="Profile" name="profile" login={login} defaultValue="DEFAULT" /> : <>
@@ -144,6 +158,10 @@ export function inputProblem(body: AccountIn): string | null {
     if (!/^[\w.-]+@[\w.-]+![\w.-]+$/.test(body.token_id)) return "A token ID looks like user@realm!tokenname.";
     if (body.token.length < 16 || body.token.length > 256) return "That is not a whole token secret. Copy it again from Proxmox.";
   }
+  if (body.source === "entered" && body.provider === "vsphere") {
+    if (!/^https:\/\/\S+$/i.test(body.endpoint)) return "Give the address as https://host or https://host:port.";
+    if (!body.password) return "Enter the password.";
+  }
   if (body.source === "workload" || (body.provider !== "aws" && body.provider !== "oci")) return null;
   const { provider } = body;
   const bad = body.regions?.find(region => !REGION[provider].test(region));
@@ -153,12 +171,13 @@ export function inputProblem(body: AccountIn): string | null {
   return null;
 }
 
-export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token", digitalocean: "Personal access token", cloudflare: "API token", proxmox: "Token secret" };
+export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token", digitalocean: "Personal access token", cloudflare: "API token", proxmox: "Token secret", vsphere: "Password" };
 export const TOKEN_HINT: Partial<Record<CloudProvider, string>> = {
   hetzner: "In the Hetzner Console, open the project, then Security, API tokens. A Read token is enough to scan. Applying changes needs Read & Write.",
   digitalocean: "In DigitalOcean, open API, then Tokens. Read scopes are enough to scan: droplet, block_storage, vpc, firewall, database, domain, load_balancer, certificate, kubernetes, ssh_key, reserved_ip and snapshot. Applying changes also needs create, update and delete for what they touch.",
   cloudflare: "In Cloudflare, open My Profile, API Tokens, then Create Token. Read access is enough to scan: Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read, and Account Settings Read for drift. Applying changes needs Zone Edit, DNS Edit, SSL and Certificates Edit and Workers R2 Storage Edit.",
   proxmox: "In Proxmox, open Datacenter, Permissions, API Tokens. The role PVEAuditor on / is enough to scan. Applying changes needs more on what they touch, e.g. PVEAdmin. With privilege separation on, give the role to the token itself.",
+  vsphere: "In the vSphere Client, give the user the Read-only role on the vCenter, with Propagate to children. That is enough to scan. Applying changes needs a role that may change what they touch, e.g. Administrator.",
 };
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.

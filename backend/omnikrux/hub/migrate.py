@@ -16,9 +16,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import create_engine
 
-from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, upgrade_chain
+from omnikrux.db import HUB_CHAIN, MIGRATIONS_DIR, upgrade_file
 from omnikrux.security.secrets import write_private
 
 DB_NAME = "omnikrux.db"
@@ -58,15 +57,6 @@ def _keep_only(path: Path, keep: Iterable[str], version_table: str, revision: st
         db.execute("VACUUM")  # the dropped tables' pages, and their rows, are gone for good
     finally:
         db.close()
-
-
-def _upgrade(path: Path, chain: Path) -> None:
-    engine = create_engine(f"sqlite:///{path}")
-    try:
-        with engine.begin() as connection:
-            upgrade_chain(connection, chain)
-    finally:
-        engine.dispose()
 
 
 def _has_data(folder: Path) -> bool:
@@ -113,7 +103,7 @@ def migrate(old: Path, hub: Path, monitoring: Path) -> str:
     with tempfile.TemporaryDirectory() as work:
         copy = Path(work) / DB_NAME
         _copy_db(f"{old_db.resolve().as_uri()}?mode=ro", copy, uri=True)
-        _upgrade(copy, MIGRATIONS_DIR)
+        upgrade_file(copy, MIGRATIONS_DIR)
         _check_key(copy, key)
         with sqlite3.connect(copy) as db:
             tables = _tables(db)
@@ -128,7 +118,7 @@ def migrate(old: Path, hub: Path, monitoring: Path) -> str:
             _copy_db(str(copy), hub_db)
             staged.append((hub_db, hub / DB_NAME))
             _keep_only(hub_db, hub_tables, "alembic_version_hub", HUB_BASELINE)
-            _upgrade(hub_db, HUB_CHAIN)
+            upgrade_file(hub_db, HUB_CHAIN)
             monitoring_db = monitoring / f".{DB_NAME}.migrating"
             _copy_db(str(copy), monitoring_db)
             staged.append((monitoring_db, monitoring / DB_NAME))

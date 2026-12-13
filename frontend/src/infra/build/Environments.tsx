@@ -16,7 +16,7 @@ const STATUS: Record<EnvStatus, [string, string]> = {
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
-const EXAMPLE_REGION: Record<string, string> = { hetzner: "fsn1", digitalocean: "fra1", cloudflare: "global", proxmox: "pve1" };
+const EXAMPLE_REGION: Record<string, string> = { hetzner: "fsn1", digitalocean: "fra1", cloudflare: "global", proxmox: "pve1", vsphere: "Datacenter" };
 
 export function StatusBadge({ status, unchecked }: { status: EnvStatus; unchecked?: boolean }) {
   // Nothing is "in sync" when the last check could not read the cloud.

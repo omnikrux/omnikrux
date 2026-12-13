@@ -155,7 +155,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
           </div>
         );
       })}
-      {LINKS[def.type].map(rule => {
+      {LINKS[def.type].filter(rule => typesFor(def.provider).some(t => t.id === rule.to)).map(rule => {
         const options = defs.filter(d => d.type === rule.to && d.key !== def.key);
         const now = def.links.filter(l => l.kind === rule.kind).map(l => l.to);
         if (options.length === 0) return <p key={rule.kind} className={shared.hint}>{rule.label}: add a {labelOf(rule.to).toLowerCase()} first.</p>;

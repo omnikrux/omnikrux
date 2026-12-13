@@ -80,6 +80,7 @@ class Failures:
 
     def __init__(self) -> None:
         self._seen: dict[str, deque[float]] = {}
+        self._reported: dict[str, float] = {}  # lockouts already recorded, by key
         # One password check at a time: each scrypt check takes 32 MB, and one at a time keeps
         # the try count exact under a burst. Break-glass is rare, so the wait never matters.
         self.one_at_a_time = asyncio.Lock()
@@ -99,6 +100,15 @@ class Failures:
                 429, "too_many_tries", "Too many wrong tries. Wait 15 minutes and try again."
             )
 
+    def first_refusal(self, key: str) -> bool:
+        """True once per lockout window: the refusal worth one audit record and one notice."""
+        now = time.monotonic()
+        self._reported = {k: t for k, t in self._reported.items() if now - t <= FAILURES_KEPT}
+        if key in self._reported:
+            return False
+        self._reported[key] = now
+        return True
+
     def add(self, *keys: str) -> None:
         now = time.monotonic()
         # Forget keys with no recent failure, so a new user name per try cannot grow this.
@@ -115,9 +125,48 @@ def _address(request: Request) -> str:
 
 
 def _secure(request: Request) -> bool:
-    """Secure cookies whenever the browser came over HTTPS (here or at a proxy in front)."""
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    return request.url.scheme == "https" or forwarded == "https"
+    """Secure cookies whenever the browser came over HTTPS: here, or at a proxy in front listed
+    in OMNIKRUX_TRUSTED_PROXIES (its X-Forwarded-Proto has already set the scheme)."""
+    return request.url.scheme == "https"
+
+
+async def _lockout(
+    request: Request, key: str, limit: int, method: str, username: str | None = None
+) -> None:
+    """Once the try limit is reached: one audit record and one notice per lockout window.
+    Called right after a failure is counted, so a guesser who stops at the limit still shows."""
+    failures: Failures = request.app.state.failures
+    if failures.under(key, limit):
+        return
+    if failures.first_refusal(key):
+        address = _address(request)
+        who = f"{username} (break-glass)" if username else address
+        await _event(
+            request,
+            who,
+            "sign_in",
+            username,
+            "failed",
+            "Locked out for 15 minutes after too many wrong tries.",
+            {"method": method, "address": address, "lockout": True},
+        )
+        # One notice per window for all lockouts: many addresses can't bury the other warnings.
+        if failures.first_refusal("notice"):
+            await request.app.state.notices.add(
+                "hub",
+                f"Sign-in locked for 15 minutes after too many wrong tries from {address}",
+                None,
+                "#/audit",
+                "warning",
+            )
+
+
+async def _check_failures(
+    request: Request, key: str, limit: int, method: str, username: str | None = None
+) -> None:
+    """429 past the try limit."""
+    await _lockout(request, key, limit, method, username)
+    request.app.state.failures.check(key, limit)
 
 
 def _set_session(response: Response, request: Request, secret: str) -> None:
@@ -226,9 +275,10 @@ async def _check_code(request: Request, code: str) -> None:
     state = request.app.state
     if await _people(request).claimed():
         raise _fail(409, "already_set_up", "OmniKrux is already set up. Sign in instead.")
-    state.failures.check(_address(request))
+    await _check_failures(request, _address(request), MAX_FAILURES, "setup_code")
     if not setup_code_matches(code, state.setup_code):
         state.failures.add(_address(request))
+        await _lockout(request, _address(request), MAX_FAILURES, "setup_code")
         raise _fail(
             403,
             "bad_setup_code",
@@ -310,11 +360,11 @@ async def sign_in_break_glass(
     known = user is not None and user.subject == username
     # Checked before the line forms, so one guesser cannot keep the real admin waiting, and
     # again inside the lock, so a parallel burst cannot pass it all at once.
-    state.failures.check(address, MAX_ADDRESS_FAILURES)
-    state.failures.check(key)
+    await _check_failures(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+    await _check_failures(request, key, MAX_FAILURES, "break_glass", username)
     async with state.failures.one_at_a_time:
-        state.failures.check(address, MAX_ADDRESS_FAILURES)
-        state.failures.check(key)
+        await _check_failures(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+        await _check_failures(request, key, MAX_FAILURES, "break_glass", username)
         ok = await asyncio.to_thread(
             password_matches, body.password, user.password_hash if known and user else None
         )
@@ -332,6 +382,8 @@ async def sign_in_break_glass(
             "Wrong username, password or code.",
             {"method": "break_glass", "address": address},
         )
+        await _lockout(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+        await _lockout(request, key, MAX_FAILURES, "break_glass", username)
         raise _fail(401, "bad_sign_in", "The username, password or code is wrong.")
     identity = identity_of_user(user, "break_glass", (), None)
     await _event(
@@ -581,6 +633,18 @@ async def list_people(request: Request) -> dict[str, Any]:
     return {"users": await people.users(), "grants": await people.grants()}
 
 
+@router.delete("/api/hub/people/{user_id}/sessions", status_code=204)
+async def end_sessions(user_id: str, request: Request) -> Response:
+    people = _people(request)
+    who = next((u["name"] for u in await people.users() if u["id"] == user_id), None)
+    if who is None:
+        raise _fail(404, "not_found", "That person doesn't exist.")
+    async with audited_change(request, "sessions_end", "Person", who, {"user": user_id}):
+        await people.end_sessions(user_id)
+    request.app.state.streams.check_soon()  # their open streams close too
+    return Response(status_code=204)
+
+
 @router.get("/api/hub/grants")
 async def list_grants(request: Request) -> list[dict[str, Any]]:
     return await _people(request).grants()
@@ -595,15 +659,11 @@ async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
         raise _fail(
             400, "unknown_cluster", "That cluster is not known to OmniKrux. Pick one from the list."
         )
-    where = APP_TITLES.get(grant.app, grant.app)
-    who = next(
-        (u["name"] for u in await _people(request).users() if u["id"] == body.subject), body.subject
-    )
     async with audited_change(
         request,
         "grant_add",
         "Grant",
-        f"{grant.role.title()} on {where} for {who}",
+        await _grant_name(request, grant.role, grant.app, body.subject),
         {"subject_kind": body.subject_kind, "subject": body.subject} | grant.out(),
     ):
         out = await _people(request).add_grant(body.subject_kind, body.subject, grant)
@@ -611,10 +671,20 @@ async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
     return out
 
 
+async def _grant_name(request: Request, role: str, app: str, subject: str) -> str:
+    """How the audit names a grant: the role, the app and the person (or group)."""
+    who = next((u["name"] for u in await _people(request).users() if u["id"] == subject), subject)
+    return f"{role.title()} on {APP_TITLES.get(app, app)} for {who}"
+
+
 @router.delete("/api/hub/grants/{grant_id}", status_code=204)
 async def remove_grant(grant_id: str, request: Request) -> Response:
     people = _people(request)
-    async with audited_change(request, "grant_remove", "Grant", grant_id):
+    grant = next((g for g in await people.grants() if g["id"] == grant_id), None)
+    if grant is None:
+        raise _fail(404, "not_found", "That grant doesn't exist.")
+    name = await _grant_name(request, grant["role"], grant["app"], grant["subject"])
+    async with audited_change(request, "grant_remove", "Grant", name, grant):
         removed = await people.remove_grant(grant_id)
         if removed is None:
             raise _fail(404, "not_found", "That grant doesn't exist.")
@@ -678,7 +748,10 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
 @router.delete("/api/hub/tokens/{token_id}", status_code=204)
 async def revoke_token(token_id: str, request: Request) -> Response:
     people = _people(request)
-    async with audited_change(request, "token_revoke", "Token", token_id):
+    token = next((t for t in await people.tokens() if t["id"] == token_id), None)
+    if token is None or token["revoked_at"]:
+        raise _fail(404, "not_found", "No such token, or it was already revoked.")
+    async with audited_change(request, "token_revoke", "Token", token["name"], {"token": token_id}):
         if await people.revoke_token(token_id) is None:
             raise _fail(404, "not_found", "No such token, or it was already revoked.")
     request.app.state.streams.check_soon()

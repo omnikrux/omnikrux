@@ -27,3 +27,4 @@
 .pv[title="DigitalOcean"] { --c: var(--digitalocean); }
 .pv[title="Cloudflare"] { --c: var(--cloudflare); }
 .pv[title="Proxmox"] { --c: var(--proxmox); }
+.pv[title="VMware"] { --c: var(--vsphere); }
