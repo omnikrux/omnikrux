@@ -73,6 +73,18 @@ _NEW_EXTRAS = {
     ("oci", "certificate"): ("issuer_certificate_authority_id",),
     ("oci", "kubernetes"): ("node_image_id",),
 }
+# the plain words for what _NEW_EXTRAS asks for; the form (build/Form.tsx) says the same
+_EXTRA_LABELS = {
+    "resource_pool_id": "Resource pool",
+    "datastore_id": "Datastore",
+    "distributed_virtual_switch_uuid": "Distributed switch",
+    "key_vault_id": "Key Vault id",
+    "issuer_name": "Issuer name",
+    "issuer_certificate_authority_id": "Certificate authority id",
+    "node_image_id": "Node image id",
+    "delegated_subnet_id": "Subnet delegated to the database",
+    "private_dns_zone_id": "Private DNS zone id",
+}
 # what the provider needs of an adopted resource and may not have been read from the cloud
 _ADOPTED_EXTRAS = {
     ("aws", "disk"): ("availability_zone",),
@@ -524,7 +536,7 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
             needed = ("delegated_subnet_id", "private_dns_zone_id")
         for name in needed:
             if not _text(extras.get(name)):
-                problems.append((f"extras.{name}", f"This cloud needs {name}."))
+                problems.append((f"extras.{name}", f"{_EXTRA_LABELS[name]} is needed."))
         if defs and not problems:
             _subnets(definition, defs, problems)
     return [{"field": f, "message": m} for f, m in problems]

@@ -3,10 +3,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AccessSettings from "./AccessSettings";
 import { grantsFixture } from "../../../test/grants";
+import { SignedIn, type Me } from "../../../api/session";
 
 const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "operator", app: "monitoring", scope: null };
 
-function serve(role: "admin" | "viewer", refuseDelete = false) {
+const compliance = {
+  on: true, scan_id: "scan-1", changed_at: "2026-12-12T10:00:00+00:00", changed_by: "compliance", reason: null,
+  settings: [{ id: "idle_timeout", title: "Idle timeout in minutes", value: 30, on_requires: "30 minutes or less" }, { id: "audit_retention", title: "Audit retention in days (0: for ever)", value: 0, on_requires: "For ever, or at least 400 days" }],
+  checks: [{ id: "sso", title: "Single sign-on configured", value: false }],
+  plain_connections: [{ kind: "mail", id: "m1", name: "ana@example.com" }],
+};
+
+function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] = null) {
   grantsFixture.current = [{ role, app: "omnikrux", scope: null }];
   const sent: [string, string, unknown][] = [];
   const answers: Record<string, unknown> = {
@@ -14,9 +22,11 @@ function serve(role: "admin" | "viewer", refuseDelete = false) {
     "/api/hub/people": { users: [{ id: "bg", kind: "break_glass", name: "bg-admin", username: "bg-admin", email: null, groups: [], last_seen_at: null }], grants: [grant] },
     "/api/hub/sso": { configured: false, provider: null, label: null, settings: null, redirect_uri: "https://console.example/api/hub/signin/sso/callback" },
     "/api/hub/tokens": [],
-    "/api/hub/session-settings": { idle_minutes: 60, absolute_hours: 12 },
+    "/api/hub/session-settings": { idle_minutes: 60, absolute_hours: 12, max_idle_minutes: 1440, max_absolute_hours: 720 },
+    "/api/hub/compliance": compliance,
     "/api/hub/apps": { apps: [] },
     "/api/clusters": [],
+    "/api/hub/me/totp/new": { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" },
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -24,7 +34,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false) {
     if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
     return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
-  render(<QueryClientProvider client={new QueryClient()}><AccessSettings /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}><AccessSettings /></SignedIn.Provider></QueryClientProvider>);
   return sent;
 }
 
@@ -57,6 +67,35 @@ describe("People and roles", () => {
     fireEvent.click(screen.getByRole("button", { name: "End sessions" }));
     await screen.findByText("bg-admin is signed out everywhere.");
     expect(sent).toEqual([["DELETE", "/api/hub/people/bg/sessions", null]]);
+  });
+
+  it("shows compliance mode as facts and turns it off only with the typed words and a reason", async () => {
+    const sent = serve("admin");
+    expect(await screen.findByText(/after scan scan-1/)).toBeTruthy();
+    expect(screen.getByText("for ever")).toBeTruthy();
+    expect(screen.getByText("ana@example.com")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Turn off compliance mode" });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "moving clusters" } });
+    fireEvent.change(screen.getByLabelText(/Type turn off/), { target: { value: "turn of" } });
+    expect(button).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText(/Type turn off/), { target: { value: " Turn Off " } });
+    fireEvent.click(button);
+    await waitFor(() => expect(sent).toEqual([["POST", "/api/hub/compliance/off", { confirm: " Turn Off ", reason: "moving clusters" }]]));
+  });
+
+  it("offers no switch to someone who is not an admin, and none to turn it on", async () => {
+    serve("viewer");
+    await screen.findByText(/after scan scan-1/);
+    expect(screen.queryByRole("button", { name: /compliance mode/i })).toBeNull();
+  });
+
+  it("offers a break-glass admin without an authenticator to add one", async () => {
+    const sent = serve("admin", false, { id: "bg", kind: "user", name: "bg-admin", email: null, method: "break_glass", actor: "bg-admin (break-glass)", totp: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Add an authenticator" }));
+    expect(await screen.findByText("ABCD EFGH IJKL MNOP")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("6-digit code from the app"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add authenticator" }));
+    await waitFor(() => expect(sent).toEqual([["POST", "/api/hub/me/totp/new", null], ["PUT", "/api/hub/me/totp", { totp_key: "ABCDEFGHIJKLMNOP", code: "123456" }]]));
   });
 
   it("keeps the drawer open and says why when removing the old grant fails", async () => {

@@ -26,7 +26,7 @@ function rows({ users, grants }: People) {
     const through = u.groups.filter(g => groups.some(r => r.id === g));
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));
-  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Break-glass, TOTP on, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
+  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Break-glass, ${u.totp ? "TOTP on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
   return { groups, people, local };
 }
 

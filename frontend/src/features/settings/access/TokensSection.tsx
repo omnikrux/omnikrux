@@ -7,7 +7,7 @@ import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
 import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
-import { useReload, useScopes } from "./data";
+import { useCompliance, useReload, useScopes } from "./data";
 import { Chips, GrantPicker } from "./GrantPicker";
 import { emptyChoice, specs, type Choice, type Held } from "./model";
 
@@ -53,6 +53,7 @@ function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>
   const reload = useReload();
   const [name, setName] = useState("");
   const [days, setDays] = useState(90);
+  const strict = useCompliance().data?.on; // compliance mode allows 90 days at most
   const [choices, setChoices] = useState<Choice[]>([emptyChoice()]);
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -81,7 +82,7 @@ function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>
   return <Drawer title="Create token" hint="A token can never do more than you can." onClose={onClose}>
     <form className={a.form} onSubmit={e => { e.preventDefault(); void create(); }}>
       <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="deploy pipeline" /></label>
-      <label className={h.field}>Expires after<select value={days} onChange={e => setDays(Number(e.target.value))}>{[30, 90, 180, 366].map(d => <option key={d} value={d}>{d} days</option>)}</select></label>
+      <label className={h.field}>Expires after<select value={days} onChange={e => setDays(Number(e.target.value))}>{(strict ? [30, 90] : [30, 90, 180, 366]).map(d => <option key={d} value={d}>{d} days</option>)}</select></label>
       {choices.map((choice, i) => <div key={i} className={a.form}>
         <GrantPicker value={choice} scopes={scopes} label={choices.length > 1 ? ` of grant ${i + 1}` : ""} onChange={next => setChoices(choices.map((c, j) => j === i ? next : c))} />
         {choices.length > 1 && <button type="button" className={h.btn} onClick={() => setChoices(choices.filter((_, j) => j !== i))}>Remove grant {i + 1}</button>}

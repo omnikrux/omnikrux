@@ -25,7 +25,7 @@ from omnikrux.audit.store import (
     no_audit_message,
 )
 from omnikrux.config import Settings
-from omnikrux.hub.models import HubSetting
+from omnikrux.hub.models import COMPLIANCE_KEY, HubSetting
 
 log = logging.getLogger(__name__)
 
@@ -35,24 +35,40 @@ MAX_LIMIT = 500
 KEEP_KEY = "audit_keep_days"
 KEEP_DEFAULT = 400  # a 12 month SOC 2 period plus margin
 KEEP_MIN = 90
+KEEP_MIN_STRICT = 400  # compliance mode: a 12 month audit period plus margin
 KEEP_MAX = 36500
 KeepSource = Literal["environment", "settings", "default"]
 # A spreadsheet runs a cell that starts with one of these as a formula.
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
+async def open_audit_period_days(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
+    """The longest open audit period, in days.
+    shortcut: always 0 until the Compliance app (G1) records audit periods; read them here then."""
+    return 0
+
+
+async def keep_floor(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
+    """The shortest retention allowed: longer in compliance mode."""
+    async with sessionmaker() as session:
+        row = await session.get(HubSetting, COMPLIANCE_KEY)
+    if row is None or not json.loads(row.value).get("on"):
+        return KEEP_MIN
+    return max(KEEP_MIN_STRICT, await open_audit_period_days(sessionmaker))
+
+
 async def keep_setting(
     settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> tuple[int, KeepSource]:
     """How many days finished records are kept (0: for ever), and where that comes from. A value
-    under the floor (from the environment) is raised to it."""
+    under the floor (the environment's too) is raised to it."""
     if settings.audit_keep_days is not None:
         days, source = settings.audit_keep_days, "environment"
     else:
         async with sessionmaker() as session:
             row = await session.get(HubSetting, KEEP_KEY)
         days, source = (int(row.value), "settings") if row else (KEEP_DEFAULT, "default")
-    return (max(days, KEEP_MIN) if days else 0), source
+    return (max(days, await keep_floor(sessionmaker)) if days else 0), source
 
 
 async def keep_days(settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]) -> int:
@@ -96,10 +112,11 @@ async def put_keep(body: KeepIn, request: Request) -> dict[str, int | str]:
             status_code=409,
             detail="OMNIKRUX_AUDIT_KEEP_DAYS sets the retention. Change it there, or unset it.",
         )
-    if body.days != 0 and not KEEP_MIN <= body.days <= KEEP_MAX:
+    floor = await keep_floor(state.sessionmaker)
+    if body.days != 0 and not floor <= body.days <= KEEP_MAX:
         raise HTTPException(
             status_code=422,
-            detail=f"Keep records for ever, or for {KEEP_MIN} to {KEEP_MAX} days.",
+            detail=f"Keep records for ever, or for {floor} to {KEEP_MAX} days.",
         )
     audit: AuditLog = state.audit
     before, _ = await keep_setting(state.settings, state.sessionmaker)
@@ -127,6 +144,10 @@ async def put_keep(body: KeepIn, request: Request) -> dict[str, int | str]:
         raise
     await audit.finish(record, "succeeded")
     audit.prune_soon()
+    from omnikrux.hub.compliance import security_event  # it reads the retention from here
+
+    kept = "for ever" if body.days == 0 else f"{body.days} days"
+    await security_event(state, f"Audit retention changed to {kept}", bell_when_off=False)
     return await audit_size(request)
 
 

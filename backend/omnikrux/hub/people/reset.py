@@ -1,9 +1,14 @@
-"""`python -m omnikrux.hub reset-break-glass`: a new password and authenticator key for the
-break-glass administrator, from a shell in the hub's container. Ends its sessions; audited."""
+"""Two ways back from a shell in the hub's container, both audited:
+
+`python -m omnikrux.hub reset-break-glass`: a new password and authenticator key for the
+break-glass administrator; ends its sessions.
+`python -m omnikrux.hub compliance-off`: turns compliance mode off, for when nobody can sign in
+to do it (for example over plain HTTP)."""
 
 import asyncio
 import getpass
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from omnikrux.audit.store import AppAuditEntry, AuditLog
 from omnikrux.clusters.registry import ClusterRegistry
@@ -18,6 +23,8 @@ from omnikrux.hub.people.credentials import (
 )
 from omnikrux.hub.people.store import People
 from omnikrux.security.secrets import SecretBox
+
+SHELL = "shell in the hub container"
 
 
 async def reset(settings: Settings, ask: Callable[[str], str], say: Callable[[str], None]) -> int:
@@ -46,9 +53,10 @@ async def reset(settings: Settings, ask: Callable[[str], str], say: Callable[[st
             say("That code doesn't match. Nothing changed.")
             return 1
         audit = AuditLog(sessionmaker, ClusterRegistry(sessionmaker, box))
+        audit.stream = await people.strict()  # setting 5: on, this record goes to stdout too
         record = await audit.begin_app(
             AppAuditEntry(
-                actor="shell in the hub container",
+                actor=SHELL,
                 app="hub",
                 action="break_glass_reset",
                 kind="Sign-in",
@@ -69,13 +77,58 @@ async def reset(settings: Settings, ask: Callable[[str], str], say: Callable[[st
         await engine.dispose()
 
 
+async def compliance_off(
+    settings: Settings, ask: Callable[[str], str], say: Callable[[str], None]
+) -> int:
+    from omnikrux.hub.compliance import CONFIRM, NAME
+
+    engine = make_engine(settings.db_url)
+    try:
+        await init_db(engine, (HUB_CHAIN,))
+        sessionmaker = make_sessionmaker(engine)
+        box = SecretBox.from_settings(settings)
+        people = People(sessionmaker, box)
+        if not await people.strict():
+            say("Compliance mode is already off. Nothing changed.")
+            return 1
+        reason = ask("Why is compliance mode turned off? ").strip()[:500]
+        if not reason:
+            say("Say why. Nothing changed.")
+            return 1
+        if ask(f"Type {CONFIRM} to confirm: ").strip().lower() != CONFIRM:
+            say("Not confirmed. Nothing changed.")
+            return 1
+        audit = AuditLog(sessionmaker, ClusterRegistry(sessionmaker, box))
+        audit.stream = True  # on until this change: its record goes to stdout too
+        entry = AppAuditEntry(SHELL, "hub", "compliance_off", "Setting", NAME, {"reason": reason})
+        record = await audit.begin_app(entry)
+        value = {
+            "on": False,
+            "scan_id": None,
+            "changed_at": datetime.now(UTC).isoformat(),
+            "changed_by": SHELL,
+            "reason": reason,
+        }
+        try:
+            await people.save_compliance(value)
+        except Exception as exc:
+            await audit.finish(record, "failed", f"Couldn't save it ({type(exc).__name__}).")
+            raise
+        await audit.finish(record, "succeeded")
+        say("Done. Restart the hub container so the running hub reads it.")
+        return 0
+    finally:
+        await engine.dispose()
+
+
 def main(
     settings: Settings | None = None,
     ask: Callable[[str], str] = getpass.getpass,
     say: Callable[[str], None] = print,
+    command=reset,
 ) -> int:
     try:
-        return asyncio.run(reset(settings or load_settings(), ask, say))
+        return asyncio.run(command(settings or load_settings(), ask, say))
     except (EOFError, KeyboardInterrupt):  # Ctrl-D, Ctrl-C or no terminal: stop before any change
         say("Cancelled. Nothing changed.")
         return 1

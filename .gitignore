@@ -24,3 +24,6 @@ secret.key
 *.pem
 /kubeconfig
 *.kubeconfig
+
+# Output of scripts/scan.sh (reports and SBOMs)
+scan-out/

@@ -133,11 +133,24 @@ async def change_channel(channel_id: str, body: ChannelPatch, request: Request) 
     return changed.out()
 
 
+STRICT_CHANNEL = "Compliance mode is on: security events go to the default channel."
+
+
+async def _security_channel(request: Request, channel_id: str) -> bool:
+    """Setting 9, while on: the default channel carries security events."""
+    state = request.app.state
+    return await state.people.strict() and await _store(request).default_id() == channel_id
+
+
 @router.delete("/api/hub/channels/{channel_id}", status_code=204)
 async def remove_channel(channel_id: str, request: Request) -> Response:
     channel, _ = await _channel(request, channel_id)
     if channel.kind == "omnikrux":
         raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
+    if await _security_channel(request, channel_id):
+        raise fail(
+            409, "security_channel", f"{STRICT_CHANNEL} Make another channel the default first."
+        )
     details = {"kind": channel.kind}
     async with audited_change(request, "channel_remove", "Channel", channel.name, details):
         await _store(request).remove(channel_id)
@@ -147,6 +160,8 @@ async def remove_channel(channel_id: str, request: Request) -> Response:
 @router.post("/api/hub/channels/{channel_id}/default")
 async def set_default(channel_id: str, request: Request) -> dict[str, str]:
     channel, _ = await _channel(request, channel_id)
+    if channel.kind == "omnikrux" and await request.app.state.people.strict():
+        raise fail(409, "security_channel", f"{STRICT_CHANNEL} Choose a channel outside OmniKrux.")
     details = {"kind": channel.kind}
     async with audited_change(request, "channel_default", "Channel", channel.name, details):
         await _store(request).set_default(channel_id)

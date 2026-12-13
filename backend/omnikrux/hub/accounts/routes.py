@@ -35,6 +35,7 @@ from omnikrux.hub.accounts.service import AccountService, LendError
 from omnikrux.hub.accounts.store import Account, AccountTaken
 from omnikrux.hub.address import is_local, public_address, remember_origin
 from omnikrux.hub.api import audited, audited_change
+from omnikrux.hub.compliance import plain_mail
 from omnikrux.hub.people.gate import opens_accounts
 from omnikrux.joinkey import caller
 
@@ -329,6 +330,16 @@ def _pin_needs_tls(body: PasswordIn) -> None:
         raise fail(422, "bad_server", "A pinned certificate needs an encrypted connection.")
 
 
+async def _refuse_plain(request: Request, imap: dict[str, Any], smtp: dict[str, Any]) -> None:
+    if await request.app.state.people.strict() and plain_mail({"imap": imap, "smtp": smtp}):
+        raise fail(
+            422,
+            "plain_connection",
+            "Compliance mode is on: use an encrypted connection (SSL/TLS or STARTTLS) unless the "
+            "server runs on this machine.",
+        )
+
+
 @router.post("/api/hub/accounts/password/test")
 async def test_password_account(body: PasswordIn, request: Request) -> dict[str, Any]:
     """Each half apart (receiving, sending, calendar), nothing stored."""
@@ -341,6 +352,7 @@ async def test_password_account(body: PasswordIn, request: Request) -> dict[str,
         if pin is not None:
             _pin_needs_tls(body)
         imap, smtp = body.imap.model_dump(), body.smtp.model_dump()
+        await _refuse_plain(request, imap, smtp)
         return {
             "receiving": await _half(check_imap(imap, body.username, body.password, pin)),
             "sending": await _half(check_smtp(smtp, body.username, body.password, pin)),
@@ -371,6 +383,7 @@ async def add_password_account(body: PasswordIn, request: Request) -> dict[str, 
                     422, "use_microsoft_sign_in", "Microsoft accounts sign in with Microsoft."
                 )
             server |= {"imap": body.imap.model_dump(), "smtp": body.smtp.model_dump()}
+            await _refuse_plain(request, server["imap"], server["smtp"])
             if pin is not None:
                 _pin_needs_tls(body)
                 server["pinned"] = True
