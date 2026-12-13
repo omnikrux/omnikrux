@@ -176,11 +176,12 @@ def create_app(
         )
         outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
         notices = Notices(sessionmaker)
+        people = People(sessionmaker, box)
+        app.state.people = people
+        audit.stream = await people.strict()  # from the first record written at this start
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
-        people = People(sessionmaker, box)
-        app.state.people = people
         app.state.oidc = Oidc(outside)
         app.state.streams = streams = Streams(people)
         app.state.failures = Failures()
@@ -217,7 +218,6 @@ def create_app(
             connector=aiohttp.TCPConnector(limit=0),
             timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
         )
-        audit.stream = await people.strict()
         await strict_notices(app.state)
         watcher = asyncio.create_task(watch(app.state))
         try:

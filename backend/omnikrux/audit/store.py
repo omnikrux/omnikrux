@@ -454,13 +454,13 @@ class AuditLog:
             # take turns, each sees the newest head, and the chain never forks.
             await session.execute(update(ChainHead).values(seq=ChainHead.seq))
             head = await session.get(ChainHead, 1)
+            self._streamed = []
             if head is None:
                 head = ChainHead(id=1, seq=0, hash=GENESIS)
                 session.add(head)
                 start = await self._add(session, head, _hub_row("audit_chain_start", None))
                 self._end(head, start, "succeeded", CHAIN_STARTED)
                 head.start_id = start.id
-            self._streamed = []
             result = await work(session, head)
             await session.commit()
             for event in self._streamed if self.stream else ():

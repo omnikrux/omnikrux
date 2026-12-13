@@ -10,16 +10,17 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from omnikrux.audit.api import keep_floor, keep_setting
+from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.hub.address import is_local, public_address
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.models import HubSetting, NoticeRecord
+from omnikrux.hub.notify.channels import BUILTIN
 from omnikrux.hub.notify.notifier import NotifyRequest
 from omnikrux.hub.people.store import MAX_TOKEN_DAYS, STRICT, STRICT_TOKEN_DAYS
 from omnikrux.joinkey import caller
@@ -95,19 +96,10 @@ def plain_mail(server: dict | None) -> bool:
     )
 
 
-def plain_cluster(kubeconfig: dict, server: str) -> bool:
-    """A cluster entry that skips certificate checks to a server not on this machine."""
-    entries = kubeconfig.get("clusters") or []
-    cluster = (entries[0].get("cluster") if entries else None) or {}
-    host = urlsplit(server).hostname or ""
-    return cluster.get("insecure-skip-tls-verify") is True and not is_local(host)
-
-
-async def plain_connections(state: Any) -> list[dict[str, str]]:
+async def plain_connections(state: Any, accounts: list) -> list[dict[str, str]]:
+    """`accounts`: the mail accounts the reader may see."""
     found = [
-        {"kind": "mail", "id": a.id, "name": a.address}
-        for a in await state.accounts.store.list()
-        if plain_mail(a.server)
+        {"kind": "mail", "id": a.id, "name": a.address} for a in accounts if plain_mail(a.server)
     ]
     for info in await state.registry.list():
         try:
@@ -208,10 +200,43 @@ async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict
 
 @router.get("/api/hub/compliance")
 async def read_compliance(request: Request) -> dict[str, Any]:
-    return await _facts(request, _arrived(request))
+    # A Viewer sees only the mail accounts they may use, as /api/hub/accounts shows them.
+    return await _facts(
+        request, _arrived(request), await request.app.state.accounts.usable(request)
+    )
 
 
-async def _facts(request: Request, arrived: str) -> dict[str, Any]:
+async def _access(state: Any) -> dict[str, Any]:
+    """For the Compliance app's scan only (G0 H3, H4, H6, H7, H14): who holds what, the service
+    tokens (never their secrets), who with a grant was not seen in 90 days, and whether security
+    events have a channel beyond the bell."""
+    people = state.people
+    grants, users = await people.grants(), await people.users()
+    since = datetime.now(UTC) - timedelta(days=90)
+
+    def granted(user: dict) -> bool:
+        return user["kind"] == "break_glass" or any(
+            (g["subject_kind"], g["subject"]) == ("user", user["id"])
+            or (g["subject_kind"] == "group" and g["subject"] in user["groups"])
+            for g in grants
+        )
+
+    unseen = [
+        u
+        for u in users
+        if granted(u)
+        and (u["last_seen_at"] is None or datetime.fromisoformat(u["last_seen_at"]) < since)
+    ]
+    return {
+        "grants": grants,
+        "people": users,
+        "tokens": await people.tokens(),
+        "not_seen_90_days": [u["id"] for u in unseen],
+        "default_channel_set": await state.notifier.channels.default_id() != BUILTIN,
+    }
+
+
+async def _facts(request: Request, arrived: str, accounts: list) -> dict[str, Any]:
     """Facts only: each setting's value now and what on requires."""
     state = request.app.state
     people = state.people
@@ -251,7 +276,7 @@ async def _facts(request: Request, arrived: str) -> dict[str, Any]:
             for i, title, v, needs in settings
         ],
         "checks": await _checks(request, arrived, keep_source),
-        "plain_connections": await plain_connections(state),
+        "plain_connections": await plain_connections(state, accounts),
     }
 
 
@@ -278,14 +303,15 @@ async def _scanner(request: Request) -> Identity | None:
 
 @internal.get("/compliance")
 async def internal_compliance(request: Request) -> dict[str, Any]:
-    """Any app may read the switch (settings 13 to 15 are theirs). The Compliance app, asking for
-    a person with Viewer on OmniKrux, gets the facts its scan checks."""
-    if PERSON not in request.headers:
-        return {"on": await request.app.state.people.strict()}
-    who = await _scanner(request)
-    if not can(who, HUB_APP, "viewer"):
+    """Any app may read the switch (settings 13 to 15 are theirs). The Compliance app gets the
+    facts its scan checks: for a person with Viewer on OmniKrux, or alone for its daily re-scan."""
+    state = request.app.state
+    if PERSON not in request.headers and caller(request) != "compliance":
+        return {"on": await state.people.strict()}
+    if PERSON in request.headers and not can(await _scanner(request), HUB_APP, "viewer"):
         raise _fail(403, "forbidden", "Reading compliance facts takes Viewer on OmniKrux.")
-    return await _facts(request, "the internal port")
+    facts = await _facts(request, "the internal port", await state.accounts.store.list())
+    return facts | {"access": await _access(state)}
 
 
 @internal.post("/compliance/on")
@@ -315,9 +341,13 @@ async def turn_on(body: OnIn, request: Request) -> dict[str, bool]:
         "reason": None,
     }
     details = {"scan_id": body.scan_id, "tokens_capped": longer}
-    async with audited_change(request, "compliance_on", "Setting", NAME, details):
-        await people.save_compliance(value, cap_tokens_at=cap)
-    state.audit.stream = True
+    state.audit.stream = True  # the record of turning on is the first one streamed
+    try:
+        async with audited_change(request, "compliance_on", "Setting", NAME, details):
+            await people.save_compliance(value, cap_tokens_at=cap)
+    except BaseException:
+        state.audit.stream = False
+        raise
     await security_event(state, f"Compliance mode is on (scan {body.scan_id})")
     await strict_notices(state)
     return {"on": True}

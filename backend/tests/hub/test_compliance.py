@@ -12,6 +12,7 @@ import pytest
 
 from omnikrux.audit.api import keep_setting
 from omnikrux.audit.store import ChainStatus
+from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.config import Settings
 from omnikrux.hub.compliance import watch_once
 from omnikrux.hub.main import create_app
@@ -200,6 +201,59 @@ def test_only_the_compliance_app_turns_it_on_after_a_clean_scan(hub):
     assert "Compliance mode is on (scan scan-1)" in titles(hub)
 
 
+def test_the_compliance_app_reads_the_facts_alone_for_its_daily_rescan(hub):
+    people = hub.app.state.people
+    ana = hub.run(people.sso_user("https://idp", "ana", "ana@example.com", "Ana", ["ops"]))
+    hub.run(people.add_grant("group", "ops", Grant("admin", "omnikrux")))
+    assert token(hub, "ci", 30).status_code == 201
+    facts = hub.get(INTERNAL + "/internal/compliance", headers={HEADER: KEY}).json()
+    assert {"settings", "checks", "plain_connections", "access"} <= set(facts)
+    access = facts["access"]
+    assert [(g["subject_kind"], g["subject"], g["role"]) for g in access["grants"]] == [
+        ("group", "ops", "admin")
+    ]
+    [made] = access["tokens"]
+    assert made["name"] == "ci" and made["created_by"] and "hash" not in made
+    assert ana.id in access["not_seen_90_days"]  # never signed in
+    assert access["default_channel_set"] is False
+    # Any other app alone reads only the switch, and nobody turns it on without a person.
+    assert hub.internal("GET", "/internal/compliance", app="email").json() == {"on": False}
+    form = {"scan_id": "scan-1", "open_blockers": 0}
+    alone = hub.request(
+        "POST", INTERNAL + "/internal/compliance/on", headers={HEADER: KEY}, json=form
+    )
+    assert alone.status_code == 403
+
+
+def test_a_service_token_behind_the_scan_cannot_turn_it_on(hub):
+    answer = token(hub, "ci", 30, grants=ADMIN)
+    assert answer.status_code == 201, answer.text
+    people = hub.app.state.people
+    identity = hub.run(people.token_identity(answer.json()["token"]))
+    ref = people.ref_of(identity.credential)
+    told = replace(identity.for_app("compliance"), ref=ref).encode()
+    assert turn_on(hub, told).status_code == 403
+
+
+def test_the_hub_hands_the_compliance_app_a_sealed_ref():
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    from omnikrux.hub.proxy import _forward_headers
+    from omnikrux.security.identity import HEADER as TOLD
+    from omnikrux.security.identity import SCOPE_KEY, Identity
+
+    caller = Identity("user", "u1", "Ana", "ana", "sso", (), None, ("session", "s1"))
+    state = SimpleNamespace(people=SimpleNamespace(ref_of=lambda credential: "sealed"))
+    scope = {"type": "http", "headers": [], SCOPE_KEY: caller, "app": SimpleNamespace(state=state)}
+    for app_id, ref in (("compliance", "sealed"), ("email", None)):
+        headers = dict(
+            _forward_headers(Request(scope), SimpleNamespace(id=app_id), "k", skip=set())
+        )
+        assert Identity.decode(headers[TOLD]).ref == ref
+
+
 def test_turning_on_needs_an_admin_behind_the_scan(hub):
     people = hub.app.state.people
     user = hub.run(people.sso_user("https://idp", "ana", "ana@example.com", "Ana", []))
@@ -298,7 +352,13 @@ def test_on_every_audit_event_is_also_a_json_line_on_stdout(hub, capsys):
     hub.put("/api/audit/keep", json={"days": 500})
     assert capsys.readouterr().out == ""  # off: nothing
     assert turn_on(hub).status_code == 200
-    capsys.readouterr()
+    on = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
+    assert [
+        e["audit"]["event"] for e in on if e.get("audit", {}).get("action") == "compliance_on"
+    ] == [
+        "begin",
+        "end",
+    ]
     hub.put("/api/audit/keep", json={"days": 600})
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
     events = [line["audit"] for line in lines if "audit" in line]
@@ -378,6 +438,28 @@ def test_on_loopback_may_use_plain_http(tmp_path):
         assert turn_on(client).status_code == 200
         client._transport.client = ("127.0.0.1", 50000)  # the same browser, on this machine
         assert client.get("/api/hub/people").status_code == 200
+
+
+def test_on_plain_http_passes_only_through_a_trusted_proxy_that_says_https(tmp_path):
+    with start(tmp_path, base="http://testserver", trusted_proxies=["10.0.0.0/8"]) as client:
+        client.secret = sign_in(client)
+        assert turn_on(client).status_code == 200
+        https = {"x-forwarded-proto": "https"}
+        client._transport.client = ("10.1.2.3", 50000)
+        assert client.get("/api/hub/people", headers=https).status_code == 200
+        assert client.get("/api/hub/people").status_code == 401
+        client._transport.client = ("192.0.2.9", 50000)  # not a trusted proxy
+        assert client.get("/api/hub/people", headers=https).status_code == 401
+
+
+def test_a_quoted_true_skips_certificate_checks_too():
+    def config(value):
+        return {"clusters": [{"cluster": {"insecure-skip-tls-verify": value}}]}
+
+    assert plain_cluster(config("true"), "https://10.0.0.5:6443")
+    assert plain_cluster(config(True), "https://far.example")
+    assert not plain_cluster(config(False), "https://10.0.0.5:6443")
+    assert not plain_cluster(config("true"), "https://127.0.0.1:6443")
 
 
 def test_on_https_answers_carry_hsts(hub):

@@ -247,6 +247,21 @@ def _parse_context(
 _CLOUD_ONLY = ("gke-gcloud-auth-plugin", "oci")
 
 
+def skips_tls(cluster: dict) -> bool:
+    """As the Kubernetes client reads it: any true value (a quoted "true" too) turns checks off."""
+    return bool(cluster.get("insecure-skip-tls-verify"))
+
+
+def plain_cluster(kubeconfig: dict, server: str) -> bool:
+    """Compliance mode: a cluster entry that skips certificate checks to a server not on this
+    machine."""
+    entries = kubeconfig.get("clusters") or []
+    cluster = (entries[0].get("cluster") if entries else None) or {}
+    host = (urlsplit(server).hostname or "").lower()
+    local = host in LOOPBACK_HOSTS or host == "host.docker.internal" or host.endswith(".localhost")
+    return skips_tls(cluster) and not local
+
+
 def pasted_problem(cluster: dict, user: dict) -> str | None:
     """Why a pasted (or uploaded) kubeconfig may not use this cluster entry, beyond local files:
     a proxy it names would see the token, and a gke or oke login can't be pinned to its server
@@ -255,7 +270,7 @@ def pasted_problem(cluster: dict, user: dict) -> str | None:
     if "proxy-url" in cluster:
         return "It names a proxy (proxy-url), which a pasted kubeconfig may not use."
     if isinstance(exec_cfg, dict):
-        if cluster.get("insecure-skip-tls-verify") is True:
+        if skips_tls(cluster):
             return (
                 "It signs in with a login command and skips certificate checks "
                 "(insecure-skip-tls-verify), which a pasted kubeconfig may not do."

@@ -9,7 +9,7 @@ from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of, no_audi
 from omnikrux.cloud.messages import missing_from_cloud
 from omnikrux.cloud.types import NodePool
 from omnikrux.clusters.apps import UNKNOWN_STATUS, ClusterStatus
-from omnikrux.clusters.kubeconfig import parse_kubeconfig
+from omnikrux.clusters.kubeconfig import parse_kubeconfig, plain_cluster
 from omnikrux.clusters.models import Environment, Provider
 from omnikrux.clusters.registry import (
     SOURCE_CLOUD,
@@ -19,7 +19,6 @@ from omnikrux.clusters.registry import (
     Source,
 )
 from omnikrux.hub.apps import CLUSTER_APPS
-from omnikrux.hub.compliance import plain_cluster
 from omnikrux.security.identity import HUB_APP, can, identity_of, scopes
 
 router = APIRouter(prefix="/api/clusters")

@@ -37,6 +37,7 @@ from omnikrux.hub.people.credentials import (
 from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE, cookie_of
 from omnikrux.hub.people.oidc import FLOW_SECONDS, OidcError, person_of
 from omnikrux.hub.people.store import (
+    MAX_TIMEOUTS,
     MAX_TOKEN_DAYS,
     STRICT_TOKEN_DAYS,
     People,
@@ -650,8 +651,8 @@ async def put_sso(body: SsoIn | None, request: Request) -> dict[str, Any]:
 
 
 class SessionSettingsIn(BaseModel):
-    idle_minutes: int = Field(ge=5, le=24 * 60)
-    absolute_hours: int = Field(ge=1, le=30 * 24)
+    idle_minutes: int = Field(ge=5, le=MAX_TIMEOUTS["idle_minutes"])
+    absolute_hours: int = Field(ge=1, le=MAX_TIMEOUTS["absolute_hours"])
 
 
 @router.get("/api/hub/session-settings")
