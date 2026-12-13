@@ -12,7 +12,6 @@ import { ScheduledMail } from "./ScheduledMail";
 import { hashView, viewHash } from "./viewAddress";
 import { WhenPicker } from "./WhenPicker";
 import { clock, localZone, whenText } from "./when";
-import { useCan } from "../api/useCan";
 import { useNow } from "../hooks/useNow";
 import s from "./EmailApp.module.css";
 
@@ -37,12 +36,7 @@ function dueText(job: ScheduledJob): string {
   try { return at(job.tz); } catch { return `${at("UTC")} UTC`; }
 }
 
-/** Without a role on Email the hub refuses every request: say so and ask for nothing. */
-export default function EmailApp(props: EmailAppProps) {
-  return useCan("email", "viewer") ? <Mail {...props} /> : <div className={s.empty}><h2>No access to Email yet</h2><p>Ask an administrator to grant you a role on Email.</p></div>;
-}
-
-function Mail({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
+export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
   const client = useQueryClient();
   const now = useNow(60000);  // the list and the alerts only need the minute; FolderPane keeps its own second clock
   const [view, setView] = useState<View>(() => hashView(window.location.hash).view);

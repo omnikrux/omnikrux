@@ -1482,3 +1482,16 @@ it("a Settings tab named in the address wins over the remembered one, from any a
     expect(location.hash).toBe("#/settings/email");
   } finally { hubFixture.current = bothRunning(); }
 });
+
+it.each(["/#/email", "/#/settings/email"])("without a role on Email %s says so instead of loading what the hub refuses", async (address) => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar", { id: "email", title: "Email" } as never)] };
+  try {
+    history.replaceState(null, "", address);
+    renderShell();
+    // The full page is a heading; the Settings tab is a line inside Settings.
+    expect(await screen.findByText(/^No access to Email yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Write" })).toBeNull();
+    expect(screen.queryByText(/Loading Email/)).toBeNull();
+  } finally { hubFixture.current = bothRunning(); }
+});

@@ -50,8 +50,11 @@ function General({ saveProblem }: { saveProblem: string | null }) {
 /** An app's own settings from its image, under the hub's own sections for it. A stopped app says so: no old values. */
 function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general" | "accounts">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
   const hub = useHubApps();
+  const canEmail = useCan("email", "viewer");
   const app = hub.data?.apps.find(a => a.id === id);
   if (!app) return null;
+  // The hub refuses the app's own files without a role on it: say that, not "did not load".
+  if (id === "email" && !canEmail) return <p className={s.notice} role="status">No access to Email yet. Ask an administrator to grant you a role on Email.</p>;
   if (app.state !== "running") return <p className={s.notice} role="status">{app.state === "not_responding"
     ? `${app.title} is not responding. Start its container (for example docker compose start ${app.id}) and this tab comes back.`
     : `${app.title} is not loaded. Update the hub image (see General, Apps) and this tab comes back.`}</p>;

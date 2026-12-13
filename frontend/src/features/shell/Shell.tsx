@@ -23,6 +23,7 @@ import { APPS, appForKey } from "./apps";
 import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from "./browserHistory";
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
+import { useCan } from "../../api/useCan";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
@@ -141,6 +142,7 @@ export function Shell() {
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
   const email = current === "email";
+  const canEmail = useCan("email", "viewer");
   const calendar = current === "calendar";
   // Cloud and Compliance take no props from the shell.
   const infra = current === "infra" || current === "compliance";
@@ -352,7 +354,7 @@ export function Shell() {
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
-              ) : (
+              ) : email && !canEmail ? <AppStop title="No access to Email yet" text="Ask an administrator to grant you a role on Email." /> : (
                 <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
                   onRetry={() => retryApp(current)} onSettings={openSettings}
                   render={(Entry) => kube ? (
