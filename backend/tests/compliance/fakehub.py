@@ -20,6 +20,9 @@ class FakeHub:
     fact_reads: list[bool] = field(default_factory=list)  # each read: was a person named
     turned_on: list[dict] = field(default_factory=list)
     on_refused: tuple[int, dict] | None = None
+    holds: list[dict] = field(default_factory=list)  # audit-period starts told to the hub
+    hold_down: bool = False
+    audit_refused: bool = False  # the person may not read the audit records
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -53,6 +56,19 @@ class FakeHub:
             assert hub.facts is not None
             hub.facts["on"] = True
             return {"on": True}
+
+        @api.post("/internal/compliance/audit-hold")
+        async def hold(request: Request) -> dict:
+            if hub.hold_down:
+                raise HTTPException(503)
+            hub.holds.append(await request.json())
+            return {"ok": True}
+
+        @api.get("/internal/compliance/audit")
+        async def period_audit() -> dict:
+            if hub.audit_refused:
+                raise HTTPException(403)
+            return {"records": [{"id": 1}], "chain": {"intact": True}, "next": None}
 
         @api.post("/internal/audit")
         async def begin(request: Request) -> dict:

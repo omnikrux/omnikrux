@@ -700,6 +700,8 @@ class GrantIn(BaseModel):
             raise _fail(422, "bad_scope", "A namespace needs its cluster.")
         if self.environment and self.app != "infra":
             raise _fail(422, "bad_scope", "Only Cloud grants take an environment.")
+        if self.role == "member" and self.app != "compliance":
+            raise _fail(422, "bad_role", "Member is a Compliance role.")
         assert self.role in ROLES
         return Grant(self.role, self.app, self.cluster, self.namespace, self.environment)
 

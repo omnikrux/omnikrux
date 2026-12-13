@@ -1,0 +1,189 @@
+"""The auditor's download: a zip with a folder per ISO Annex A control, or per SOC 2 criterion,
+holding what an audit period has for it, and the audit records of the period."""
+
+import asyncio
+import csv
+import io
+import json
+import tempfile
+import zipfile
+from datetime import date
+from typing import Literal
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+
+from omnikrux.appkit import HubAnswered, HubUnreachable
+from omnikrux.audit.store import FORMULA_START, actor_of
+from omnikrux.compliance import isms, library, scan
+from omnikrux.compliance.models import Evidence, Record
+from omnikrux.compliance.router import ROLES, fail, refuse_cross_origin
+from omnikrux.security.identity import identity_of, require
+from omnikrux.security.secrets import SecretBox
+
+router = APIRouter(
+    prefix="/api/compliance", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
+)
+LAYOUTS = {"iso": "iso", "soc2": "soc2"}
+CHUNK = 1024 * 1024
+
+
+def _csv(header: list[str], rows: list[list]) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(header)
+    for row in rows:  # a spreadsheet runs a cell that starts with = + - @ as a formula
+        writer.writerow(
+            "'" + v if isinstance(v, str) and v.startswith(FORMULA_START) else v for v in row
+        )
+    return out.getvalue()
+
+
+def folders(controls, layout: str) -> list[str]:
+    """The ISO ids or SOC 2 criteria these controls answer. Some answer the standard's main
+    clauses only (the risk register): they go in "management-system", never nowhere."""
+    wanted = set(controls)
+    ids = {i for c in library.CONTROLS if c.id in wanted for i in getattr(c, LAYOUTS[layout])}
+    named = sorted(f"A.{i}" if layout == "iso" else i for i in ids)
+    return named or (["management-system"] if wanted else [])
+
+
+async def _audit_records(request: Request, start: date, end: date) -> tuple[list, dict | None]:
+    """The period's audit records from the hub. No chain: this person may not read them."""
+    records: list[dict] = []
+    chain, after = None, None
+    while True:
+        query = {"start": start.isoformat(), "end": end.isoformat()}
+        if after:
+            query["after"] = after
+        try:
+            page = await request.app.state.hub.call(
+                "GET",
+                f"/internal/compliance/audit?{urlencode(query)}",
+                person=identity_of(request),
+            )
+        except HubAnswered as exc:
+            if exc.status == 403:
+                return [], None
+            raise fail(502, "hub_unavailable", "The audit records couldn't be read.") from None
+        except HubUnreachable:
+            raise fail(502, "hub_unavailable", "The hub can't be reached.") from None
+        records += page["records"]
+        chain = chain or page.get("chain")
+        after = page["next"]
+        if not after:
+            return records, chain
+
+
+def add_file(out, layout: str, e, blob: bytes, box: SecretBox) -> None:
+    data = box.decrypt(blob)
+    for folder in folders(e.controls, layout):
+        out.writestr(f"{folder}/files/{e.id}-{e.name}", data)
+
+
+def build(out, layout: str, found: dict, soa: list) -> None:
+    """Write the records, policies, checks and statement of applicability into the zip."""
+    by_folder: dict[tuple[str, str], list] = {}
+    for r in found["records"]:
+        kind = isms.KINDS[r.kind]
+        for folder in folders(kind.controls, layout):
+            by_folder.setdefault((folder, kind.id), []).append(r)
+    for (folder, kind_id), rows in by_folder.items():
+        names = [f.name for f in isms.KINDS[kind_id].fields]
+        out.writestr(
+            f"{folder}/records/{kind_id}.csv",
+            _csv(
+                [*names, "created_by", "updated_at"],
+                [
+                    [*(r.fields.get(n, "") for n in names), r.created_by, str(r.updated_at)]
+                    for r in rows
+                ],
+            ),
+        )
+    for v in found["policies"]:
+        doc = isms.POLICIES[v.policy_id]
+        head = f"{doc.title}, version {v.version}, published {v.published_at:%Y-%m-%d} by "
+        text = f"{head}{v.published_by}\n\n{v.body}\n"
+        for folder in folders(doc.controls, layout):
+            out.writestr(f"{folder}/policies/{doc.id}.txt", text)
+    checks: dict[str, list] = {}
+    for s in found["scans"]:
+        for r in s.results:
+            for folder in folders(r["controls"], layout):
+                checks.setdefault(folder, []).append(
+                    [s.id, f"{s.finished_at:%Y-%m-%d %H:%M}", r["check"], r["target"] or "",
+                     r["status"], r["title"], r["found"]]
+                )  # fmt: skip
+    for folder, rows in checks.items():
+        header = ["scan", "when (UTC)", "check", "target", "status", "title", "found"]
+        out.writestr(f"{folder}/omnikrux-checks.csv", _csv(header, rows))
+    if layout == "iso":
+        answers = {r["title"]: r for r in soa}
+        rows = [
+            [f"A.{i}", title, answers.get(i, {}).get("applicable", "not answered"),
+             answers.get(i, {}).get("reason", "")]
+            for i, title in library.ISO.items()
+        ]  # fmt: skip
+        header = ["control", "title", "applies", "why"]
+        out.writestr("statement-of-applicability.csv", _csv(header, rows))
+
+
+@router.get("/export")
+async def export(
+    request: Request, period: str, layout: Literal["iso", "soc2"] = "iso"
+) -> StreamingResponse:
+    require(request, "compliance", "auditor")
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        row, start, end = await isms.period_of(session, period)
+        found = await isms.gather(session, start, end)
+        answered = await session.scalars(select(Record).where(Record.kind == "soa"))
+        soa = [r.fields for r in answered]
+    records, chain = await _audit_records(request, start, end)
+    name = row.fields["title"]
+
+    async def work():
+        file = tempfile.SpooledTemporaryFile(max_size=50 * CHUNK)  # noqa: SIM115
+        with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as out:
+            box = SecretBox.from_settings(state.settings)
+            async with state.sessionmaker() as session:
+                for e in found["evidence"]:  # one file in memory at a time
+                    blob = await session.scalar(select(Evidence.data).where(Evidence.id == e.id))
+                    await asyncio.to_thread(add_file, out, layout, e, blob, box)
+            await asyncio.to_thread(build, out, layout, found, soa)
+            if chain is None:
+                audit = (
+                    "Audit records: NOT included. Reading them takes Auditor on OmniKrux; "
+                    "export again with that role, or use the audit page's export."
+                )
+            else:
+                audit = f"Audit records: {len(records)}, in audit/records.json."
+                out.writestr("audit/records.json", json.dumps({"chain": chain, "records": records}))
+            out.writestr(
+                "README.txt",
+                f"OmniKrux evidence export, {layout}.\n"
+                f"Audit period: {name}, {start} to {end}.\n"
+                f"A folder holds what the period has for that control. A control with no folder "
+                f"has nothing recorded here.\n{audit}\n",
+            )
+        file.seek(0)
+        return file
+
+    details = {"period": row.id, "layout": layout, "audit_records": chain is not None}
+    file = await scan.audited(
+        state, actor_of(request), "compliance_export", "Export", name, details, work
+    )
+
+    def chunks():
+        with file:
+            while part := file.read(CHUNK):
+                yield part
+
+    filename = f"omnikrux-evidence-{layout}-{start}-to-{end}.zip"
+    return StreamingResponse(
+        chunks(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

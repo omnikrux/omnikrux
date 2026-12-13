@@ -23,6 +23,7 @@ import { APPS, appForKey } from "./apps";
 import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from "./browserHistory";
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
+import { useMe } from "../../api/session";
 import { useCan } from "../../api/useCan";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
@@ -135,10 +136,13 @@ export function Shell() {
   // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
   // another one, and the saved tabs come back if it is installed again.
   const hub = useHubApps();
-  const hubApps = hub.data?.apps;
+  // A Member of Compliance with no other role has only that app.
+  const grants = useMe().data?.grants;
+  const memberOnly = !!grants?.length && grants.every(g => g.role === "member");
+  const hubApps = memberOnly ? hub.data?.apps.filter(a => a.id === "compliance") : hub.data?.apps;
   const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
   const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
-  const current: AppId = ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
+  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
   const email = current === "email";

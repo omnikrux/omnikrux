@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
+    FORMULA_START,
     HOW_TO_CHECK,
     AppAuditEntry,
     AuditLog,
@@ -33,28 +34,29 @@ router = APIRouter()
 
 MAX_LIMIT = 500
 KEEP_KEY = "audit_keep_days"
+AUDIT_HOLD_KEY = "audit_period_start"
 KEEP_DEFAULT = 400  # a 12 month SOC 2 period plus margin
 KEEP_MIN = 90
 KEEP_MIN_STRICT = 400  # compliance mode: a 12 month audit period plus margin
 KEEP_MAX = 36500
 KeepSource = Literal["environment", "settings", "default"]
-# A spreadsheet runs a cell that starts with one of these as a formula.
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
 async def open_audit_period_days(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
-    """The longest open audit period, in days.
-    shortcut: always 0 until the Compliance app (G1) records audit periods; read them here then."""
-    return 0
+    """Days since the earliest open audit period began, as the Compliance app last said."""
+    async with sessionmaker() as session:
+        row = await session.get(HubSetting, AUDIT_HOLD_KEY)
+    return (datetime.now(UTC).date() - date.fromisoformat(row.value)).days + 1 if row else 0
 
 
 async def keep_floor(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
     """The shortest retention allowed: longer in compliance mode."""
     async with sessionmaker() as session:
         row = await session.get(HubSetting, COMPLIANCE_KEY)
-    if row is None or not json.loads(row.value).get("on"):
-        return KEEP_MIN
-    return max(KEEP_MIN_STRICT, await open_audit_period_days(sessionmaker))
+    on = row is not None and json.loads(row.value).get("on")
+    # an open period holds its records even after compliance mode is turned off
+    base = KEEP_MIN_STRICT if on else KEEP_MIN
+    return max(base, await open_audit_period_days(sessionmaker))
 
 
 async def keep_setting(

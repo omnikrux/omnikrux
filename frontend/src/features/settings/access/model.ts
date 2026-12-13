@@ -17,7 +17,7 @@ export const ROLES: { id: Role; name: string; words: string }[] = [
   { id: "operator", name: "Operator", words: "Look and act: restart, scale, apply, acknowledge" },
   { id: "viewer", name: "Viewer", words: "Look only" },
   { id: "auditor", name: "Auditor", words: "Look only, plus the audit log and evidence export" },
-  { id: "member", name: "Member", words: "Only their own Compliance tasks. Not available yet." },
+  { id: "member", name: "Member", words: "Only their own Compliance tasks" },
 ];
 export const roleName = (role: Role) => ROLES.find(r => r.id === role)?.name ?? role;
 

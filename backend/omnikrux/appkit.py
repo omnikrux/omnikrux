@@ -358,8 +358,12 @@ MB = 1024 * 1024
 TOO_BIG = "The request is too large."
 BODY_LIMIT = 5 * MB
 # Routes that take more, by path prefix: Email drafts hold attachments (25 MB and the form), a
-# Monitoring import is a file of up to 10 MB as JSON text.
-BODY_LIMITS = (("/api/email/drafts", 30 * MB), ("/api/monitoring/import/", 80 * MB))
+# Monitoring import is a file of up to 10 MB as JSON text, a Compliance evidence file is 25 MB.
+BODY_LIMITS = (
+    ("/api/email/drafts", 30 * MB),
+    ("/api/monitoring/import/", 80 * MB),
+    ("/api/compliance/evidence", 27 * MB),
+)
 
 
 async def limited_body(request: Request, limit: int) -> bytes | None:
