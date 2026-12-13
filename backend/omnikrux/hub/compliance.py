@@ -19,7 +19,7 @@ from sqlalchemy import select
 from omnikrux.audit.api import keep_floor, keep_setting
 from omnikrux.hub.address import is_local, public_address
 from omnikrux.hub.api import audited_change
-from omnikrux.hub.models import NoticeRecord
+from omnikrux.hub.models import HubSetting, NoticeRecord
 from omnikrux.hub.notify.notifier import NotifyRequest
 from omnikrux.hub.people.store import MAX_TOKEN_DAYS, STRICT, STRICT_TOKEN_DAYS
 from omnikrux.joinkey import caller
@@ -157,6 +157,17 @@ def _arrived(request: Request) -> str:
     )
 
 
+async def _last(state: Any, action: str) -> str:
+    """When each app last finished `action`, as the backup tool notes it (last_<action>:<app>)."""
+    like = f"last_{action}:%".replace("_", "\\_")
+    async with state.sessionmaker() as session:
+        rows = await session.scalars(
+            select(HubSetting).where(HubSetting.key.like(like, escape="\\"))
+        )
+        when = {row.key.split(":", 1)[1]: row.value[:16].replace("T", " ") for row in rows}
+    return ", ".join(f"{app} {at} UTC" for app, at in sorted(when.items())) or "none recorded"
+
+
 async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict[str, Any]]:
     state = request.app.state
     user = await state.people.break_glass()
@@ -177,8 +188,8 @@ async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict
         ("totp", "Break-glass authenticator enrolled", bool(user and user.totp_enc)),
         ("chain", "Audit chain", chain),
         ("keep_source", "Audit retention set in", keep_source),
-        # shortcut: no backup records yet, so unknown; read the last backup once B1 keeps them.
-        ("last_backup", "Last backup", "unknown"),
+        ("last_backup", "Last backup", await _last(state, "backup")),
+        ("last_restore_test", "Last restore test", await _last(state, "restore_test")),
     ]
     return [{"id": i, "title": title, "value": value} for i, title, value in facts]
 

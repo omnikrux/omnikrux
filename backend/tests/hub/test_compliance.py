@@ -15,6 +15,7 @@ from omnikrux.audit.store import ChainStatus
 from omnikrux.config import Settings
 from omnikrux.hub.compliance import watch_once
 from omnikrux.hub.main import create_app
+from omnikrux.hub.models import HubSetting
 from omnikrux.hub.people.credentials import _code, new_totp_key
 from omnikrux.hub.people.gate import SESSION_COOKIE
 from omnikrux.joinkey import HEADER
@@ -482,10 +483,22 @@ def test_the_compliance_read_gives_each_setting_and_the_self_checks(hub):
         "chain",
         "keep_source",
         "last_backup",
+        "last_restore_test",
     }
     assert checks["request"] == "https" and checks["totp"] is True
-    assert checks["sso"] is False and checks["last_backup"] == "unknown"
+    assert checks["sso"] is False and checks["last_backup"] == "none recorded"
     assert checks["chain"] == "intact" and checks["key_source"] == "file"
+
+    async def note():  # as the backup tool notes a finished run (X52)
+        async with hub.app.state.sessionmaker() as session:
+            session.add(HubSetting(key="last_backup:hub", value="2026-12-12T10:05:00.5+00:00"))
+            session.add(HubSetting(key="last_backupx:hub", value="not one"))
+            await session.commit()
+
+    hub.run(note())
+    checks = {c["id"]: c["value"] for c in compliance(hub)["checks"]}
+    assert checks["last_backup"] == "hub 2026-12-12 10:05 UTC"
+    assert checks["last_restore_test"] == "none recorded"
 
 
 def test_turning_off_takes_an_admin_a_typed_confirmation_and_a_reason(hub, monkeypatch):
