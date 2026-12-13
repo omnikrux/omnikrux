@@ -3,6 +3,7 @@ import { failure, getJson, postJson } from "../../api/http";
 import { setMode } from "../code/mode";
 import base from "../Infra.module.css";
 import type { Inspected } from "./api";
+import styles from "./Discovery.module.css";
 import { useChange, type Run } from "./codify";
 import { accept, move, propose, type Split } from "./split";
 
@@ -96,8 +97,8 @@ export default function EditAsPlan({ resource: r }: { resource: Target }) {
   return (
     <>
       <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={job.isPending} onClick={() => (written ? openPlan(written) : job.mutate(undefined))}>Edit as a plan</button>
-      {job.isPending && <p className={base.hint} role="status"><span className={base.spin} aria-hidden="true" /> {step} <a href="#/infra/code">Follow it on Code</a></p>}
-      {job.isError && <p className={base.alert} data-tone="bad" role="alert"><span>{failure(job.error)} {r.name} is not in code yet.</span></p>}
+      {job.isPending && <p className={`${base.hint} ${styles.ownRow}`} role="status"><span className={base.spin} aria-hidden="true" /> {step} <a href="#/infra/code">Follow it on Code</a></p>}
+      {job.isError && <p className={`${base.alert} ${styles.ownRow}`} data-tone="bad" role="alert"><span>{failure(job.error)} {r.name} is not in code yet.</span></p>}
     </>
   );
 }
