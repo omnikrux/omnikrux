@@ -65,7 +65,14 @@ def pve(name, *, facts) -> Found:
                  dict(TAGGED), None, [], facts, {"name": name})  # fmt: skip
 
 
+def vc(name, *, facts) -> Found:
+    return Found(f"vm/{name}", name, "vsphere:vm", "vm", "vc.lan", "Lab", "poweredOn",
+                 dict(TAGGED), None, [], facts, {"name": name})  # fmt: skip
+
+
 def provider_of(native_id: str) -> str:
+    if native_id.startswith("vm/"):
+        return "vsphere"
     if native_id.startswith("qemu/"):
         return "proxmox"
     if native_id.startswith("cf-"):
@@ -727,6 +734,11 @@ CASES["pve-firewall-off"] = [(pve("open", facts={"firewall_off": ["vmbr0"]}),
                               pve("walled", facts={"firewall_off": []}))]  # fmt: skip
 CASES["pve-no-backup"] = [(pve("lost", facts={"backed_up": False}),
                            pve("kept", facts={"backed_up": True}))]  # fmt: skip
+
+CASES["vsphere-old-snapshot"] = [(vc("stale", facts={"snapshot_days": 30}),
+                                  vc("fresh", facts={"snapshot_days": 2}))]  # fmt: skip
+CASES["vsphere-long-off"] = [(vc("asleep", facts={"long_off": True}),
+                              vc("awake", facts={"long_off": False}))]  # fmt: skip
 
 
 def estate(provider: str) -> list[Found]:

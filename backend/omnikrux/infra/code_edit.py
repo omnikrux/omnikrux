@@ -66,6 +66,9 @@ _RISKY = re.compile(
     r'|terraform_\w*)"?'
     # this one uploads a file or URL of the OmniKrux server to Proxmox
     r'|^\s*resource\s+"?proxmox_(?:virtual_environment_)?file\b"?'
+    # and these to vCenter
+    r'|^\s*(?:data|resource)\s+"?vsphere_(?:file|content_library_item|ovf_vm_template)\b"?'
+    r"|^\s*(?:ovf_deploy\s*\{|local_ovf_path\s*=)"
     r"|\b(?:file\w*|templatefile|abspath|pathexpand|nonsensitive)\s*\([^)\n]*"
     r"|^\s*(?:source|source_dir|source_file|filename)\s*=.*",  # with the path: a new one is new
     re.MULTILINE,
