@@ -1,6 +1,6 @@
 """The checks of "Make OmniKrux ISO 27001 and SOC 2 compliant". Each reads the facts the hub
-gives (GET /internal/compliance) and passes, fails or could not be read; a fact the hub did not
-give, or gave as unknown, is never a pass. Pure functions: `scan.py` reads the facts and keeps
+gives (GET /internal/compliance) and passes, fails or could not be read; a fact the hub does not
+share yet, or gave as unknown, is never a pass. Pure functions: `scan.py` reads the facts and keeps
 the results. The ids follow the G0 gap report (H: the hub, K: clusters)."""
 
 from collections.abc import Callable
@@ -26,7 +26,7 @@ def _value(facts: dict, part: str, key: str) -> Any:
             if item.get("value") == "unknown":
                 raise Unread(f"OmniKrux could not tell {key.replace('_', ' ')}.")
             return item.get("value")
-    raise Unread(f"OmniKrux did not say {key.replace('_', ' ')}.")
+    raise Unread(f"The hub does not share {key.replace('_', ' ')} yet.")
 
 
 def setting(facts: dict, key: str) -> Any:
@@ -96,7 +96,7 @@ def _stream(f: dict) -> tuple[bool, str]:
 def _https(f: dict) -> tuple[bool, str]:
     address = fact(f, "public_address")
     if not isinstance(address, str) or not address:
-        raise Unread("OmniKrux did not say its public address.")
+        raise Unread("The hub does not share its public address yet.")
     return not needs_https(address), f"The public address is {address}."
 
 
@@ -137,7 +137,7 @@ def _hardening(f: dict) -> tuple[bool, str]:
 
 def _plain(f: dict) -> tuple[bool, str]:
     if "plain_connections" not in f:
-        raise Unread("OmniKrux did not say which connections are unencrypted.")
+        raise Unread("The hub does not share which connections are unencrypted yet.")
     found = [f"{c.get('kind')} {c.get('name')}" for c in f["plain_connections"]]
     return (
         not found,
@@ -148,7 +148,7 @@ def _plain(f: dict) -> tuple[bool, str]:
 def _access(f: dict, key: str) -> Any:
     access = f.get("access")
     if not isinstance(access, dict) or key not in access:
-        raise Unread("OmniKrux did not say who holds what.")
+        raise Unread("The hub does not share who holds what yet.")
     return access[key]
 
 

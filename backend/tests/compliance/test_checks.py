@@ -151,7 +151,7 @@ def test_a_missing_fact_is_unread():
     results = run(facts)
     assert result(results, "H1")["status"] == "unread"
     assert result(results, "H16")["status"] == "unread"
-    assert "did not say" in result(results, "H1")["found"]
+    assert result(results, "H1")["found"] == "The hub does not share sso yet."
 
 
 def test_https_needed_for_an_address_off_this_machine():
@@ -268,9 +268,12 @@ def test_a_default_channel_passes_h14():
     assert result(run(facts), "H14")["status"] == "pass"
 
 
-def test_access_checks_are_unread_when_the_hub_does_not_say_who_holds_what():
+def test_checks_the_hub_does_not_share_yet_are_unread_warnings():
     facts = copy.deepcopy(FRESH)
     del facts["access"]
+    facts["settings"] = [s for s in facts["settings"] if s["id"] != "token_days"]
     results = run(facts)
-    for check in ("H3", "H4", "H7", "H14"):
-        assert result(results, check)["status"] == "unread", check
+    for check in ("H3", "H4", "H6", "H7", "H14"):
+        found = result(results, check)
+        assert (found["status"], found["severity"]) == ("unread", "warning"), check
+        assert "does not share" in found["found"] and "yet" in found["found"], check
