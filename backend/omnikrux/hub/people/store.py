@@ -1,5 +1,6 @@
 """People, their sessions and grants, service tokens and the sign-in settings, in the hub's database."""
 
+import asyncio
 import base64
 import json
 import uuid
@@ -138,6 +139,7 @@ class People:
         self._claimed = False
         self._timeouts: dict[str, int] | None = None
         self._compliance: dict[str, Any] | None = None
+        self.switching = asyncio.Lock()  # turning compliance on or off, and making a token
 
     # The install and its break-glass administrator
 

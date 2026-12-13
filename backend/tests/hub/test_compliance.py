@@ -2,6 +2,7 @@
 Compliance app through the internal port after a clean scan, then settings 2 to 12 of the G0
 report hold; an admin turns it off with a typed confirmation and a reason."""
 
+import asyncio
 import json
 import time
 from dataclasses import replace
@@ -14,11 +15,13 @@ from omnikrux.audit.api import keep_setting
 from omnikrux.audit.store import AppAuditEntry, ChainStatus
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.config import Settings
+from omnikrux.hub.address import save_address
 from omnikrux.hub.compliance import watch_once
 from omnikrux.hub.main import create_app
 from omnikrux.hub.models import HubSetting
 from omnikrux.hub.people.credentials import _code, new_totp_key
 from omnikrux.hub.people.gate import SESSION_COOKIE
+from omnikrux.hub.people.reset import compliance_off, main
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as PERSON
 from omnikrux.security.identity import Grant
@@ -72,6 +75,8 @@ def person(hub, secret: str, ref: str | None = None) -> str:
 
 
 def turn_on(hub, who: str | None = None, **body):
+    """As an install served over HTTPS (here or by a trusted proxy) turns it on."""
+    hub.run(save_address(hub.app.state.sessionmaker, "https://omnikrux.example.com"))
     form = {"scan_id": "scan-1", "open_blockers": 0} | body
     headers = {HEADER: KEY, PERSON: who or person(hub, hub.secret)}
     return hub.request("POST", INTERNAL + "/internal/compliance/on", headers=headers, json=form)
@@ -139,7 +144,7 @@ def test_off_by_default_with_an_optional_authenticator(hub):
     other = hub.internal(
         "GET", "/internal/compliance", app="email", headers={PERSON: headers[PERSON]}
     )
-    assert other.status_code == 403
+    assert other.json() == {"on": False}  # any other app reads only the switch
 
 
 def test_setup_and_sign_in_work_with_a_password_only_while_off(plain_hub):
@@ -216,8 +221,11 @@ def test_the_compliance_app_reads_the_facts_alone_for_its_daily_rescan(hub):
     assert made["name"] == "ci" and made["created_by"] and "hash" not in made
     assert ana.id in access["not_seen_90_days"]  # never signed in
     assert access["default_channel_set"] is False
-    # Any other app alone reads only the switch, and nobody turns it on without a person.
+    # Any other app reads only the switch, with a person or without; nobody turns it on alone.
     assert hub.internal("GET", "/internal/compliance", app="email").json() == {"on": False}
+    who = {PERSON: person(hub, hub.secret)}
+    with_person = hub.internal("GET", "/internal/compliance", app="kubernetes", headers=who)
+    assert with_person.json() == {"on": False}
     form = {"scan_id": "scan-1", "open_blockers": 0}
     alone = hub.request(
         "POST", INTERNAL + "/internal/compliance/on", headers={HEADER: KEY}, json=form
@@ -516,6 +524,13 @@ def test_on_plain_connections_are_refused_for_new_ones_and_listed_for_old_ones(h
     cookie = {"cookie": f"{SESSION_COOKIE}={hub.run(people.start_session(bo.id, 'sso'))}"}
     seen = hub.get("/api/hub/compliance", headers=cookie).json()["plain_connections"]
     assert [(c["kind"], c["name"]) for c in seen] == [("cluster", "far")]
+    # So does the Compliance app asking for that Viewer; alone, for its re-scan, it sees all.
+    secret = cookie["cookie"].split("=", 1)[1]
+    asked = {HEADER: KEY, PERSON: person(hub, secret)}
+    seen = hub.get(INTERNAL + "/internal/compliance", headers=asked).json()["plain_connections"]
+    assert [(c["kind"], c["name"]) for c in seen] == [("cluster", "far")]
+    seen = hub.get(INTERNAL + "/internal/compliance", headers={HEADER: KEY}).json()
+    assert len(seen["plain_connections"]) == 2
 
 
 def test_a_local_mail_server_without_encryption_is_not_a_plain_connection(hub):
@@ -580,21 +595,147 @@ def test_the_compliance_read_gives_each_setting_and_the_self_checks(hub):
     assert checks["sso"] is False and checks["last_backup"] == "none recorded"
     assert checks["chain"] == "intact" and checks["key_source"] == "file"
 
+    async def note_email():
+        async with hub.app.state.sessionmaker() as session:
+            for action in ("backup", "restore_test"):
+                await session.merge(
+                    HubSetting(key=f"last_{action}:email", value=recent.isoformat())
+                )
+            await session.commit()
+
     async def note():  # as the backup tool notes a finished run (X52)
         async with hub.app.state.sessionmaker() as session:
             session.add(HubSetting(key="last_backup:hub", value=recent.isoformat()))
             session.add(HubSetting(key="last_backup:email", value="2025-01-02T03:04:00+00:00"))
             session.add(HubSetting(key="last_restore_test:hub", value=recent.isoformat()))
             session.add(HubSetting(key="last_backupx:hub", value="not one"))
+            session.add(HubSetting(key="last_backup:calendar", value="2025-01-02T03:04:00+00:00"))
             await session.commit()
 
     assert checks["backup_recent"] is False and checks["restore_test_recent"] is False
+    hub.register("email")  # installed, with a database: its backup counts
+    hub.register("kubernetes")  # installed, no database of its own: it doesn't
     recent = datetime.now(UTC) - timedelta(days=1)
     hub.run(note())
     checks = {c["id"]: c["value"] for c in compliance(hub)["checks"]}
     assert checks["last_backup"] == f"email 2025-01-02 03:04 UTC, hub {recent:%Y-%m-%d %H:%M} UTC"
-    assert checks["backup_recent"] is False  # email's is too old
-    assert checks["restore_test_recent"] is True
+    assert checks["backup_recent"] is False  # email's is too old; calendar's is not installed
+    assert checks["restore_test_recent"] is False  # email has none
+    hub.run(note_email())
+    checks = {c["id"]: c["value"] for c in compliance(hub)["checks"]}
+    assert checks["backup_recent"] is True and checks["restore_test_recent"] is True
+
+
+def test_the_shell_turns_it_off_when_nobody_can_sign_in(tmp_path, capsys):
+    with start(tmp_path, base="http://testserver") as client:
+        client.secret = sign_in(client)
+        assert turn_on(client).status_code == 200
+        client.cookies.clear()
+        form = {"username": USERNAME, "password": PASSWORD, "code": now_code(TOTP_KEY, 1)}
+        assert client.post("/api/hub/signin/break-glass", json=form).status_code == 403
+        settings = client.app.state.settings
+        said: list[str] = []
+
+        def answers(*given):
+            replies = iter(given)
+
+            def ask(prompt: str) -> str:
+                try:
+                    return next(replies)
+                except StopIteration:
+                    raise EOFError from None  # no terminal, or Ctrl-D
+
+            return ask
+
+        assert client.run(compliance_off(settings, answers("", "turn off"), said.append)) == 1
+        assert client.run(compliance_off(settings, answers("x", "off"), said.append)) == 1
+        assert main(settings, answers(), said.append, command=compliance_off) == 1  # no input
+        assert said == ["Say why. Nothing changed.", "Not confirmed. Nothing changed.",
+                        "Cancelled. Nothing changed."]  # fmt: skip
+        capsys.readouterr()
+        given = answers("Served over plain HTTP by mistake", " Turn Off ")
+        assert client.run(compliance_off(settings, given, said.append)) == 0
+        streamed = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x]
+        assert any(x.get("audit", {}).get("action") == "compliance_off" for x in streamed)
+        [record] = records(client, "compliance_off")
+        assert record.actor == "shell in the hub container" and record.outcome == "succeeded"
+        assert record.details == {"reason": "Served over plain HTTP by mistake"}
+        assert client.run(compliance_off(settings, answers(), said.append)) == 1  # already off
+    with start(tmp_path, base="http://testserver") as client:  # the restart the shell asks for
+        assert client.post("/api/hub/signin/break-glass", json=form).status_code == 200
+        assert compliance(client)["changed_by"] == "shell in the hub container"
+
+
+def test_turning_on_needs_an_https_address(hub):
+    form = {"scan_id": "scan-1", "open_blockers": 0}
+    headers = {HEADER: KEY, PERSON: person(hub, hub.secret)}
+
+    def on():
+        return hub.request("POST", INTERNAL + "/internal/compliance/on", headers=headers, json=form)
+
+    for address in (None, "http://127.0.0.1:9998"):  # the default, and a saved plain one
+        hub.run(save_address(hub.app.state.sessionmaker, address))
+        answer = on()
+        assert answer.status_code == 409 and answer.json()["detail"]["code"] == "https_needed"
+    assert compliance(hub)["on"] is False
+    hub.run(save_address(hub.app.state.sessionmaker, "https://omnikrux.example.com"))
+    assert on().status_code == 200
+
+
+def test_on_the_default_channel_stays_one_outside_omnikrux(hub):
+    store = hub.app.state.notifier.channels
+    hook = hub.run(store.add("ntfy", "Phones", {"url": "https://ntfy.example.com/x"}, {}))
+    assert hub.post(f"/api/hub/channels/{hook.id}/default").status_code == 200
+    assert turn_on(hub).status_code == 200
+    builtin = hub.post("/api/hub/channels/ch_omnikrux/default")
+    assert builtin.status_code == 409 and builtin.json()["detail"]["code"] == "security_channel"
+    assert hub.delete(f"/api/hub/channels/{hook.id}").status_code == 409
+    other = hub.run(store.add("ntfy", "Desk", {"url": "https://ntfy.example.com/y"}, {}))
+    assert hub.post(f"/api/hub/channels/{other.id}/default").status_code == 200
+    assert hub.delete(f"/api/hub/channels/{hook.id}").status_code == 204
+
+
+def test_turning_off_ends_the_stream_and_warns_even_if_its_record_fails(hub, monkeypatch):
+    assert turn_on(hub).status_code == 200
+    sent = recorder(hub, monkeypatch)
+    people = hub.app.state.people
+    save = people.save_compliance
+
+    async def saved_then_failed(value, **kwargs):
+        await save(value, **kwargs)
+        raise RuntimeError("the record failed after the save")
+
+    monkeypatch.setattr(people, "save_compliance", saved_then_failed)
+    with pytest.raises(RuntimeError):
+        hub.post("/api/hub/compliance/off", json=OFF)
+    assert hub.app.state.audit.stream is False
+    assert sent == [(f"Compliance mode was turned off by {USERNAME} (break-glass)", "warning")]
+
+
+def test_two_turn_ons_at_once_turn_it_on_once(hub):
+    hub.run(save_address(hub.app.state.sessionmaker, "https://omnikrux.example.com"))
+    people = hub.app.state.people
+    save = people.save_compliance
+    saves = []
+
+    async def slow(value, **kwargs):
+        saves.append(value["on"])
+        await asyncio.sleep(0.05)  # the other turn-on arrives meanwhile
+        await save(value, **kwargs)
+
+    people.save_compliance = slow
+    transport = httpx.ASGITransport(app=hub.app, client=("127.0.0.1", 1))
+    headers = {HEADER: KEY, PERSON: person(hub, hub.secret)}
+    form = {"scan_id": "scan-1", "open_blockers": 0}
+
+    async def both():
+        async with httpx.AsyncClient(transport=transport, base_url=INTERNAL) as client:
+            one = client.post("/internal/compliance/on", headers=headers, json=form)
+            two = client.post("/internal/compliance/on", headers=headers, json=form)
+            return sorted(r.status_code for r in await asyncio.gather(one, two))
+
+    assert hub.run(both()) == [200, 409]
+    assert saves == [True]
 
 
 def test_turning_off_takes_an_admin_a_typed_confirmation_and_a_reason(hub, monkeypatch):

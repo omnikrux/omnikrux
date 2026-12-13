@@ -815,22 +815,23 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
             f"{first.cluster or first.environment or APP_TITLES.get(first.app, first.app)}.",
         )
     people = _people(request)
-    strict = await people.strict()
-    if strict and body.expires_in_days > STRICT_TOKEN_DAYS:
-        raise _fail(
-            422,
-            "token_too_long",
-            f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
-        )
-    expires = utcnow() + timedelta(days=body.expires_in_days)
-    async with audited_change(
-        request,
-        "token_create",
-        "Token",
-        body.name,
-        {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
-    ):
-        secret, out = await people.create_token(body.name, maker, expires, grants)
+    async with people.switching:  # turning on caps tokens: none made meanwhile may escape it
+        strict = await people.strict()
+        if strict and body.expires_in_days > STRICT_TOKEN_DAYS:
+            raise _fail(
+                422,
+                "token_too_long",
+                f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
+            )
+        expires = utcnow() + timedelta(days=body.expires_in_days)
+        async with audited_change(
+            request,
+            "token_create",
+            "Token",
+            body.name,
+            {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
+        ):
+            secret, out = await people.create_token(body.name, maker, expires, grants)
     if strict and any(g.role == "admin" for g in grants):
         await security_event(
             request.app.state, f"Token {body.name} was made with Admin", bell_when_off=False
