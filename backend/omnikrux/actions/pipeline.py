@@ -606,14 +606,15 @@ async def make_plan(
         actor=actor,
         checked=identity is not None,
     )
+    # Before the plan is stored: an unreachable hub must not leave it holding a place.
+    production = cluster.environment == Environment.PRODUCTION
+    needs_reason = production and await compliance.is_on(state)
     plans: PlanStore = state.plans
     plan_id = plans.put(stored, limit=limit)
     if plan_id is None:  # other reviews filled the last places while this one was made
         raise HTTPException(
             status_code=429, detail=OPEN_DELETES_LIMIT if limit is not None else TOO_MANY_PLANS
         )
-    production = cluster.environment == Environment.PRODUCTION
-    needs_reason = production and await compliance.is_on(state)
     return PlanOut(
         needs_reason=needs_reason,
         plan_id=plan_id,

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { failure } from "../../api/http";
+import { failure, needsReason } from "../../api/http";
 import type { ActionTarget, Plan } from "../../api/types";
 import { DialogShell } from "../dock/ConfirmDialog";
 import cd from "../dock/ConfirmDialog.module.css";
@@ -98,6 +98,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
           const out = await actions.apply(item.plan.plan_id, confirm, item.plan.needs_reason ? reason : undefined);
           return { key: selection.key, ok: true, message: out.message };
         } catch (err) {
+          if (needsReason(err)) open.current.add(item.plan.plan_id); // not used up: discard it on close
           return { key: selection.key, ok: false, message: failure(err, "confirm deletion") };
         }
       })));

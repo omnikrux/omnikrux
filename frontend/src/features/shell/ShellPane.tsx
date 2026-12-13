@@ -197,7 +197,8 @@ export function ShellPane({
 
   /** `why`: a reason just given, which reconnects this same pod. */
   const fresh = (why?: string) => {
-    if (onRestart && why === undefined) {
+    // A node shell's pod is gone once its socket closed: it restarts even with a reason given.
+    if (onRestart && (why === undefined || session.cleanupPod)) {
       onRestart();
       return;
     }
