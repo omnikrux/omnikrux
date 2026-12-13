@@ -11,7 +11,7 @@ describe("provider badge contrast", () => {
     const pv = badge.match(/\.pv\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(pv).toMatch(/(^|[\s;])color:\s*#0b0e17/);
   });
-  it.each(["aks", "eks", "gke", "oke", "kind", "onprem"])("%s does not override the text colour", (p) => {
+  it.each(["aks", "eks", "aws", "gke", "oke", "kind", "onprem"])("%s does not override the text colour", (p) => {
     const rule = providers.match(new RegExp(`\\.${p}\\s*\\{([^}]*)\\}`))?.[1];
     expect(rule).toBeDefined();
     expect(rule).not.toMatch(/ink|(^|[\s;])color:/);

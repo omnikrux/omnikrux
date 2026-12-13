@@ -1,6 +1,6 @@
 export type Provider = "aks" | "eks" | "gke" | "oke" | "kind" | "onprem";
 // a cloud login's badge: Hetzner and DigitalOcean find no clusters, so they are not cluster Providers
-export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere";
+export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere" | "aws";
 export type Environment = "production" | "development" | "unknown";
 /** `absent`: the cluster doesn't serve the watched kind (its message says so); says nothing about the cluster. */
 export type ClusterState = "unknown" | "syncing" | "ready" | "error" | "absent";
