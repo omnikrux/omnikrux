@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -186,7 +187,8 @@ def stage(backup: Path, target: Path) -> dict:
     source = backup / DB_FILE
     if not source.is_file() or _sha256(source) != manifest.get("sha256"):
         raise Refused("The backup's database is missing or damaged (its checksum differs).")
-    write_private(target, source.read_bytes())
+    write_private(target, b"")  # private before anything is in it
+    shutil.copyfile(source, target)  # in pieces: the app may share the memory limit
     with closing(sqlite3.connect(target)) as con:
         if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise Refused("The backup's database is damaged.")
@@ -307,6 +309,8 @@ async def restore_test(
     database = _database(settings)
     if database.is_file() and _own_app(database) != app:
         raise Refused(f"This is a {app} backup: run the command in the {app} container.")
+    if app == "hub" and not database.is_file():  # it would create one with nowhere to record
+        raise Refused("There is no hub database here to record the test in: restore first.")
     async with _audit(settings, app, database) as (audit, sessions):
         record = await audit.begin_app(_entry(app, actor, "restore_test", backup.name))
         try:
@@ -379,7 +383,12 @@ def _place_key(settings: Settings, key: bytes, stamp: str) -> Callable[[], None]
         if path.read_bytes().strip() == key:
             return lambda: None
         os.replace(path, kept)
-    write_private(path, key)
+    try:
+        write_private(path, key)
+    except OSError:
+        if kept.exists():
+            os.replace(kept, path)
+        raise
 
     def undo() -> None:
         path.unlink()
@@ -402,7 +411,7 @@ async def restore(
     database = _database(settings)
     database.parent.mkdir(parents=True, exist_ok=True)
     stamp = _stamp()
-    exists = database.is_file()
+    exists = database.is_file() and database.stat().st_size > 0
     if exists:
         try:
             own = _own_app(database)
@@ -475,7 +484,10 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
         raise
     async with _audit(settings, "hub", database) as (audit, _):
         await audit.finish(record, "succeeded", message)
-    return message
+    return (
+        f"{message} Review users, grants and service tokens: "
+        "changes made after the backup are undone."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -92,8 +92,10 @@ async def test_backup_is_consistent_while_writing_and_holds_no_key(tmp_path, hub
 
 
 async def test_restore_needs_the_flag_and_keeps_the_old_database(tmp_path, hub):
-    made = await backed_up(hub, tmp_path / "out")
     database = hub.data_dir / "omnikrux.db"
+    session = "('s', 'u', 'password', '2026-01-01', '2026-01-01')"
+    run(database, f"INSERT INTO hub_sessions VALUES {session}")
+    made = await backed_up(hub, tmp_path / "out")
     run(database, "UPDATE hub_settings SET value='after' WHERE key='colour'")
 
     with pytest.raises(backup.Refused, match="--overwrite"):
@@ -103,6 +105,7 @@ async def test_restore_needs_the_flag_and_keeps_the_old_database(tmp_path, hub):
 
     message = await backup.restore(hub, made, ACTOR, overwrite=True)
     assert colour(hub) == [("before",)]
+    assert rows(database, "SELECT * FROM hub_sessions") == []  # everyone signs in again
     [kept] = hub.data_dir.glob("omnikrux.replaced-*.db")
     assert kept.name in message
     assert rows(kept, "SELECT value FROM hub_settings WHERE key='colour'") == [("after",)]
@@ -235,3 +238,16 @@ async def test_an_app_without_the_hub_address_changes_nothing(tmp_path):
     with pytest.raises(backup.Refused):
         await backup.backup_command(settings_for(data), tmp_path / "out", ACTOR)
     assert not (tmp_path / "out").exists()
+
+
+async def test_testing_on_an_empty_volume_does_not_block_the_restore(tmp_path, hub):
+    made = await backed_up(hub, tmp_path / "out")
+    empty = settings_for(tmp_path / "new")
+    empty.data_dir.mkdir()
+    key = hub.data_dir / "secret.key"
+    with pytest.raises(backup.Refused, match="restore first"):
+        await backup.restore_test(empty, made, ACTOR, key_file=key)
+    assert not (empty.data_dir / "omnikrux.db").exists()
+    (empty.data_dir / "omnikrux.db").touch()  # an empty file left behind is no database
+    await backup.restore(empty, made, ACTOR, key_file=key)
+    assert colour(empty) == [("before",)]
