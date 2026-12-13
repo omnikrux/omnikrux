@@ -7,11 +7,13 @@ import json
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
-from omnikrux.audit.api import keep_setting
+from omnikrux.audit.api import keep_floor, keep_setting
 from omnikrux.audit.store import AppAuditEntry, ChainStatus
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.config import Settings
@@ -20,11 +22,12 @@ from omnikrux.hub.compliance import watch_once
 from omnikrux.hub.main import create_app
 from omnikrux.hub.models import HubSetting
 from omnikrux.hub.people.credentials import _code, new_totp_key
-from omnikrux.hub.people.gate import SESSION_COOKIE
+from omnikrux.hub.people.gate import SESSION_COOKIE, needs
 from omnikrux.hub.people.reset import compliance_off, main
+from omnikrux.hub.people.routes import GrantIn
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as PERSON
-from omnikrux.security.identity import Grant
+from omnikrux.security.identity import SATISFIES, Grant
 from tests.hub.conftest import INTERNAL, FakeOutside, HubClient
 from tests.hub.split import HUB_KEYS
 from tests.signin import PASSWORD, PASSWORD_HASH, TOTP_KEY, USERNAME, sign_in
@@ -785,3 +788,67 @@ def test_a_break_glass_reset_still_works_when_on(plain_hub):
     plain_hub.cookies.clear()
     form = {"username": USERNAME, "password": PASSWORD, "code": now_code(key)}
     assert plain_hub.post("/api/hub/signin/break-glass", json=form).json() == {"ok": True}
+
+
+def hold(hub, start, app="compliance"):
+    key = KEY if app == "compliance" else HUB_KEYS[f"join_key_{app}"]
+    return hub.request(
+        "POST", INTERNAL + "/internal/compliance/audit-hold", headers={HEADER: key},
+        json={"start": start},
+    )  # fmt: skip
+
+
+def test_an_open_audit_period_holds_the_retention(hub):
+    assert hold(hub, "2000-01-01", app="email").status_code == 403
+    assert turn_on(hub).status_code == 200
+    floor = lambda: hub.run(keep_floor(hub.app.state.sessionmaker))
+    assert floor() == 400
+    started = datetime.now(UTC).date() - timedelta(days=499)
+    assert hold(hub, started.isoformat()).status_code == 200
+    assert floor() == 500
+    assert hold(hub, None).status_code == 200
+    assert floor() == 400
+    hold(hub, started.isoformat())
+    off = hub.post("/api/hub/compliance/off", json=OFF)
+    assert off.status_code == 200, off.text
+    assert floor() == 500
+
+
+def test_the_compliance_app_reads_a_periods_records_for_an_auditor(hub):
+    today = datetime.now(UTC).date().isoformat()
+    path = f"{INTERNAL}/internal/compliance/audit?start={today}&end={today}"
+    assert hub.get(path, headers={HEADER: KEY}).status_code == 403  # no person
+    headers = {HEADER: KEY, PERSON: person(hub, hub.secret)}
+    first = hub.get(path, headers=headers).json()
+    assert first["records"] and first["next"] is None and "intact" in first["chain"]
+    [record] = records(hub, "audit_export")
+    assert record.actor == f"{USERNAME} (break-glass)" and record.outcome == "succeeded"
+
+
+def test_the_periods_records_come_in_pages(hub, monkeypatch):
+    monkeypatch.setattr("omnikrux.hub.compliance.AUDIT_PAGE", 1)
+    today = datetime.now(UTC).date().isoformat()
+    headers = {HEADER: KEY, PERSON: person(hub, hub.secret)}
+    seen, after = [], {}
+    while True:
+        params = {"start": today, "end": today} | after
+        page = hub.get(
+            INTERNAL + "/internal/compliance/audit", params=params, headers=headers
+        ).json()
+        seen += [r["id"] for r in page["records"]]
+        if page["next"] is None:
+            break
+        after = {"after": page["next"]}
+    assert seen == sorted(set(seen)) and len(seen) > 1
+    assert len(records(hub, "audit_export")) == 1
+
+
+def test_only_compliance_paths_admit_a_member():
+    owner = SimpleNamespace(id="compliance")
+    directory = SimpleNamespace(owner=lambda path: owner)
+    assert needs("GET", "/api/compliance/me", directory) == ("compliance", "member")
+    owner.id = "email"
+    assert needs("GET", "/api/email/x", directory) == ("email", "viewer")
+    assert "member" in SATISFIES["viewer"] and "viewer" not in SATISFIES["member"]
+    with pytest.raises(HTTPException):
+        GrantIn(role="member", app="email").checked()
