@@ -24,6 +24,10 @@ OmniKrux is in early alpha. Fixes go into `main` and the next release of each ap
 
 These help you meet common security controls; they do not make an install certified on their own. The full picture is on [omnikrux.com/docs/developer/security](https://omnikrux.com/docs/developer/security).
 
+## Scanning
+
+`bash scripts/scan.sh` audits the backend and frontend dependencies, scans the built images and writes an SBOM for each. It is run by hand, also before a release.
+
 ## Known limits
 
 - Importing a kubeconfig runs its `exec` credential command on every connection. Import only kubeconfigs you trust.

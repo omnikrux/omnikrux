@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     @property
     def app_join_keys(self) -> dict[str, str]:
         """Each app's join key (hub), the ones that are set."""
-        keys = {app: getattr(self, f"join_key_{app}") for app in JOIN_KEY_APPS}
+        keys = {app: getattr(self, f"join_key_{app}") for app in (*JOIN_KEY_APPS, "compliance")}
         return {app: key for app, key in keys.items() if key}
 
     @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", "trusted_proxies", mode="before")
@@ -210,7 +210,8 @@ def join_key_problem(settings: Settings) -> str | None:
             f"{names} for the hub, and give each app its own one as OMNIKRUX_JOIN_KEY "
             f"({MAKE_KEY}). The single shared OMNIKRUX_JOIN_KEY is no longer used by the hub."
         )
-    short = [app for app in JOIN_KEY_APPS if len(keys.get(app, "")) < MIN_JOIN_KEY]
+    required = (*JOIN_KEY_APPS, *(["compliance"] if settings.join_key_compliance else []))
+    short = [app for app in required if len(keys.get(app, "")) < MIN_JOIN_KEY]
     if short:
         missing = ", ".join(f"OMNIKRUX_JOIN_KEY_{app.upper()}" for app in short)
         return f"{missing} must be set to at least {MIN_JOIN_KEY} characters ({MAKE_KEY})."

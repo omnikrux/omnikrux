@@ -42,6 +42,9 @@ class HubSetting(Base):
     value: Mapped[str] = mapped_column(Text)
 
 
+COMPLIANCE_KEY = "compliance"  # the compliance mode switch, JSON
+
+
 class OAuthClientRecord(Base):
     __tablename__ = "hub_oauth_clients"
 

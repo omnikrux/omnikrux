@@ -11,6 +11,14 @@ export type Sso = {
   settings: { provider: string; issuer: string; client_id: string; allowed_domain: string | null; label: string | null } | null;
 };
 
+export type Compliance = {
+  on: boolean; scan_id: string | null; changed_at?: string; changed_by?: string; reason: string | null;
+  settings: { id: string; title: string; value: string | number | boolean; on_requires: string }[];
+  checks: { id: string; title: string; value: string | number | boolean }[];
+  plain_connections: { kind: "mail" | "cluster"; id: string; name: string }[];
+};
+
+export const useCompliance = () => useQuery({ queryKey: ["access", "compliance"], queryFn: () => getJson<Compliance>("/api/hub/compliance"), retry: false });
 export const usePeople = () => useQuery({ queryKey: ["access", "people"], queryFn: () => getJson<People>("/api/hub/people"), retry: false });
 export const useSso = () => useQuery({ queryKey: ["access", "sso"], queryFn: () => getJson<Sso>("/api/hub/sso"), retry: false });
 

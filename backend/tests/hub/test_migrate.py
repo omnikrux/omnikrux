@@ -166,7 +166,7 @@ def test_a_hub_that_started_meanwhile_keeps_its_database(volumes, monkeypatch, c
         upgrade(path, chain)
         (hub / "omnikrux.db").write_bytes(b"the hub's own")
 
-    monkeypatch.setattr(migrate, "_upgrade", hub_starts)
+    monkeypatch.setattr(migrate, "upgrade_file", hub_starts)
     assert run(old, hub, monitoring) == 1
     capsys.readouterr()
     assert [f.name for f in hub.iterdir()] == ["omnikrux.db"]
