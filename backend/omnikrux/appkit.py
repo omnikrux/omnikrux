@@ -65,6 +65,15 @@ class HubClient:
         self._join_key = join_key
         self._http: aiohttp.ClientSession | None = None
 
+    async def compliance_on(self) -> bool:
+        """The hub's compliance switch. 503 when it can't be read: unknown is never off."""
+        try:
+            return bool((await self.call("GET", "/internal/compliance"))["on"])
+        except (HubUnreachable, HubAnswered) as exc:
+            message = "OmniKrux couldn't check whether compliance mode is on. Try again."
+            detail = {"code": "compliance_unknown", "message": message}
+            raise HTTPException(status_code=503, detail=detail) from exc
+
     async def call(
         self, method: str, path: str, body: Any = None, *, person: Identity | None = None
     ) -> Any:

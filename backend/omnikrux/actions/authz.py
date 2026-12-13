@@ -65,12 +65,13 @@ async def authorize(
     namespace: str | None,
     kind_key: str | None,
     name: str | None,
+    role: str = "operator",
 ) -> None:
-    """Raise NotAllowed unless `identity` holds Operator where `action` lands (`namespace` None:
+    """Raise NotAllowed unless `identity` holds Operator (or `role`) where `action` lands (`namespace` None:
     a cluster-wide object, a node or a Namespace itself, needs the whole cluster)."""
-    if identity is None or can(identity, APP, "operator", cluster=cluster_id, namespace=namespace):
+    if identity is None or can(identity, APP, role, cluster=cluster_id, namespace=namespace):
         return
-    raise await _refusal(identity, registry, "operator", cluster_id, namespace)
+    raise await _refusal(identity, registry, role, cluster_id, namespace)
 
 
 async def check_read(conn: HTTPConnection, cluster_id: str, namespace: str | None) -> None:

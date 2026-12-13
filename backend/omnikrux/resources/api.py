@@ -25,6 +25,7 @@ from omnikrux.audit.store import (
     AuditUnavailable,
     actor_of,
 )
+from omnikrux.clusters.models import Environment
 from omnikrux.exec.debug import (
     NODE_SHELL_NAMESPACE,
     DebugError,
@@ -54,6 +55,7 @@ from omnikrux.resources.kinds import (
     target_problem,
 )
 from omnikrux.resources.yaml_out import dump_yaml, is_secret_resource
+from omnikrux.security import compliance
 from omnikrux.security.identity import identity_of, scopes
 
 log = logging.getLogger(__name__)
@@ -317,7 +319,7 @@ async def pod_yaml(cluster_id: str, namespace: str, name: str, request: Request)
     return await _call(request, cluster_id, f"read pod {namespace}/{name} as YAML", run)
 
 
-class DebugRequest(BaseModel):
+class DebugRequest(compliance.ReasonIn):
     target: str | None = None  # the container whose processes the debug container sees
 
 
@@ -335,13 +337,20 @@ async def _begin_audit(
     object_name: str,
     *,
     refused: str = NO_AUDIT,
+    reason: str | None = None,
+    reason_on: Literal["every", "production"] = "every",
 ) -> int:
     """Check the cluster and the actor, then write the `started` record (no audit, no change).
-    `object_kind`/`object_name`: what is authorized (a node shell is authorized on its node)."""
+    `object_kind`/`object_name`: what is authorized (a node shell is authorized on its node).
+    While compliance mode is on a node shell needs Admin, and `reason` must be given (on every
+    cluster, or only production ones: `reason_on`)."""
     try:
-        await request.app.state.registry.get(entry.cluster_id)
+        cluster = await request.app.state.registry.get(entry.cluster_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
+    asks = reason_on == "every" or cluster.environment == Environment.PRODUCTION
+    on = asks and await compliance.is_on(request.app.state)
+    role = {"role": "admin"} if on and entry.action == "node_shell" else {}
     try:
         await authz.authorize(
             identity_of(request),
@@ -351,9 +360,11 @@ async def _begin_audit(
             None if object_kind == "nodes" else entry.namespace,
             object_kind,
             object_name,
+            **role,
         )
     except NotAllowed as exc:
         raise exc.http() from exc
+    entry.details = entry.details | compliance.reason_details(on, reason)
     try:
         return await request.app.state.audit.begin(entry)
     except AuditUnavailable as exc:
@@ -394,7 +405,9 @@ async def debug_container(
         name=name,
         details={"container": container, "target": body.target},
     )
-    audit_id = await _begin_audit(request, entry, "pods", name)
+    audit_id = await _begin_audit(
+        request, entry, "pods", name, reason=body.reason, reason_on="production"
+    )
 
     async def run(api: ApiClient) -> DebugOut:
         added, target = await add_debug_container(
@@ -413,7 +426,9 @@ async def debug_container(
 
 
 @router.post("/nodes/{node}/shell")
-async def node_shell(cluster_id: str, node: str, request: Request) -> dict[str, str]:
+async def node_shell(
+    cluster_id: str, node: str, request: Request, body: compliance.ReasonIn | None = None
+) -> dict[str, str]:
     """The pod's audit record stays `started` while the pod exists: the shell session's cleanup
     finishes it when it deletes the pod (see `exec.api`)."""
     image = request.app.state.settings.debug_image
@@ -427,7 +442,8 @@ async def node_shell(cluster_id: str, node: str, request: Request) -> dict[str, 
         name=pod_name,
         details={"node": node},
     )
-    audit_id = await _begin_audit(request, entry, "nodes", node)
+    reason = body.reason if body else None
+    audit_id = await _begin_audit(request, entry, "nodes", node, reason=reason)
 
     async def run(api: ApiClient) -> dict[str, str]:
         namespace, pod, container = await create_node_shell_pod(
@@ -442,6 +458,7 @@ class RevealIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     key: str = Field(min_length=1)
+    reason: str | None = Field(default=None, max_length=compliance.REASON_MAX)
 
 
 class RevealOut(BaseModel):
@@ -481,7 +498,9 @@ async def reveal_secret(
     if (problem := object_name_problem(name, namespace)) is not None:
         raise HTTPException(status_code=422, detail=problem)
     audit: AuditLog = request.app.state.audit
-    audit_id = await _begin_audit(request, entry, "secrets", name, refused=NO_REVEAL)
+    audit_id = await _begin_audit(
+        request, entry, "secrets", name, refused=NO_REVEAL, reason=body.reason
+    )
 
     async def run(api: ApiClient) -> str | None:
         secret = await _get_json(api, f"/api/v1/namespaces/{namespace}/secrets/{name}")

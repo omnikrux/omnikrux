@@ -55,7 +55,7 @@ SCOPED_READS = frozenset(
     ]
 )
 # v1 only (`api_v1.py`): the accounts that hold what the caller sees, and the schema
-SCOPED_READS |= {"/accounts", "/openapi.json"}
+SCOPED_READS |= {"/accounts", "/compliance", "/openapi.json"}
 VIEWER_WRITES = frozenset({"/paths"})  # a question, asked with a body
 OPERATOR_WRITES = frozenset(
     [
