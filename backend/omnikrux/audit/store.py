@@ -177,6 +177,10 @@ Action = Literal[
     "token_revoke",
     "sso_change",
     "session_settings_change",
+    "backup",
+    "restore",
+    "restore_test",
+    "key_export",
     "sessions_end",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
