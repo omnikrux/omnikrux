@@ -483,7 +483,9 @@ def test_the_compliance_read_gives_each_setting_and_the_self_checks(hub):
         "chain",
         "keep_source",
         "last_backup",
+        "backup_recent",
         "last_restore_test",
+        "restore_test_recent",
     }
     assert checks["request"] == "https" and checks["totp"] is True
     assert checks["sso"] is False and checks["last_backup"] == "none recorded"
@@ -491,14 +493,19 @@ def test_the_compliance_read_gives_each_setting_and_the_self_checks(hub):
 
     async def note():  # as the backup tool notes a finished run (X52)
         async with hub.app.state.sessionmaker() as session:
-            session.add(HubSetting(key="last_backup:hub", value="2026-12-12T10:05:00.5+00:00"))
+            session.add(HubSetting(key="last_backup:hub", value=recent.isoformat()))
+            session.add(HubSetting(key="last_backup:email", value="2025-01-02T03:04:00+00:00"))
+            session.add(HubSetting(key="last_restore_test:hub", value=recent.isoformat()))
             session.add(HubSetting(key="last_backupx:hub", value="not one"))
             await session.commit()
 
+    assert checks["backup_recent"] is False and checks["restore_test_recent"] is False
+    recent = datetime.now(UTC) - timedelta(days=1)
     hub.run(note())
     checks = {c["id"]: c["value"] for c in compliance(hub)["checks"]}
-    assert checks["last_backup"] == "hub 2026-12-12 10:05 UTC"
-    assert checks["last_restore_test"] == "none recorded"
+    assert checks["last_backup"] == f"email 2025-01-02 03:04 UTC, hub {recent:%Y-%m-%d %H:%M} UTC"
+    assert checks["backup_recent"] is False  # email's is too old
+    assert checks["restore_test_recent"] is True
 
 
 def test_turning_off_takes_an_admin_a_typed_confirmation_and_a_reason(hub, monkeypatch):

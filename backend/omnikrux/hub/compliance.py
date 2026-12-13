@@ -157,15 +157,24 @@ def _arrived(request: Request) -> str:
     )
 
 
-async def _last(state: Any, action: str) -> str:
+async def _last(state: Any, action: str) -> dict[str, datetime]:
     """When each app last finished `action`, as the backup tool notes it (last_<action>:<app>)."""
     like = f"last_{action}:%".replace("_", "\\_")
     async with state.sessionmaker() as session:
         rows = await session.scalars(
             select(HubSetting).where(HubSetting.key.like(like, escape="\\"))
         )
-        when = {row.key.split(":", 1)[1]: row.value[:16].replace("T", " ") for row in rows}
-    return ", ".join(f"{app} {at} UTC" for app, at in sorted(when.items())) or "none recorded"
+        return {row.key.split(":", 1)[1]: datetime.fromisoformat(row.value) for row in rows}
+
+
+def _said(when: dict[str, datetime]) -> str:
+    return ", ".join(f"{app} {at:%Y-%m-%d %H:%M} UTC" for app, at in sorted(when.items()))
+
+
+def _within(when: dict[str, datetime], days: int) -> bool:
+    """G0 H13: the hub and every app that keeps backups did one within `days`."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    return all(app in when and when[app] >= since for app in {"hub", *when})
 
 
 async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict[str, Any]]:
@@ -176,6 +185,7 @@ async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict
         chain = "intact" if status.intact else f"broken at record {status.broken_id}"
     except Exception:  # noqa: BLE001 (a fact we can't read is said so)
         chain = "unknown"
+    backups, tests = await _last(state, "backup"), await _last(state, "restore_test")
     facts = [
         ("uid", "Process user id", os.getuid() if hasattr(os, "getuid") else "unknown"),
         ("capabilities", "Effective capabilities", _cap_eff()),
@@ -188,8 +198,10 @@ async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict
         ("totp", "Break-glass authenticator enrolled", bool(user and user.totp_enc)),
         ("chain", "Audit chain", chain),
         ("keep_source", "Audit retention set in", keep_source),
-        ("last_backup", "Last backup", await _last(state, "backup")),
-        ("last_restore_test", "Last restore test", await _last(state, "restore_test")),
+        ("last_backup", "Last backup", _said(backups) or "none recorded"),
+        ("backup_recent", "Backup in the last 7 days", _within(backups, 7)),
+        ("last_restore_test", "Last restore test", _said(tests) or "none recorded"),
+        ("restore_test_recent", "Restore test in the last 12 months", _within(tests, 365)),
     ]
     return [{"id": i, "title": title, "value": value} for i, title, value in facts]
 
