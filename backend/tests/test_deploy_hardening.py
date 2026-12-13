@@ -107,7 +107,9 @@ def check_keys_and_policies(docs: list[dict]) -> None:
             else:
                 assert env == {"OMNIKRUX_JOIN_KEY": f"join-key-{container['name']}"}
     [secret] = [d for d in docs if d and d["kind"] == "Secret"]
-    assert secret_keys <= set(secret["data"]) and len({secret["data"][k] for k in secret_keys}) == 4
+    assert secret_keys <= set(secret["data"]) and len(
+        {secret["data"][k] for k in secret_keys}
+    ) == len(secret_keys)
     policies = {
         d["metadata"]["name"]: d["spec"] for d in docs if d and d["kind"] == "NetworkPolicy"
     }
@@ -142,7 +144,7 @@ def helm_template(*sets: str) -> subprocess.CompletedProcess:
 
 @pytest.mark.helm
 def test_helm_chart_hardens_every_container():
-    done = helm_template("email.enabled=true", "calendar.enabled=true", "joinKey=" + "k" * 40)
+    done = helm_template(*(f"{app}.enabled=true" for app in APPS), "joinKey=" + "k" * 40)
     assert done.returncode == 0, done.stderr
     docs = list(yaml.safe_load_all(done.stdout))
     check_rendered_chart(docs)

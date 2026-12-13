@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-HELM_VERSION = "4.3.1"
+HELM_VERSION = "4.3.2"
 
 ChartKey = Literal["kube-prometheus-stack", "loki", "alloy"]
 

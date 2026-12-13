@@ -35,10 +35,10 @@ LOKI_CHART_SHA256="$(pin LOKI_CHART_SHA256)"
 ALLOY_CHART_SHA256="$(pin ALLOY_CHART_SHA256)"
 
 # Helm for the host. The Windows sum is from
-# https://get.helm.sh/helm-v4.3.1-windows-amd64.zip.sha256sum; the Linux sums are the image's.
+# https://get.helm.sh/helm-v4.3.2-windows-amd64.zip.sha256sum; the Linux sums are the image's.
 # A host without a sum here stops with a pointer to the release's .sha256sum file.
-HELM_DEV_VERSION="4.3.1"
-HELM_DEV_SHA256_windows_amd64=fcfd7b796dcf0f225abc40b5636a3b01f55f3de2fb1dfb18475df94e62c14112
+HELM_DEV_VERSION="4.3.2"
+HELM_DEV_SHA256_windows_amd64=77c5c782aaef1abbfafe75b88412d2b6df8e4a36d14522273397f0d02c6ecc29
 HELM_DEV_SHA256_linux_amd64="$(pin HELM_AMD64_SHA256)"
 HELM_DEV_SHA256_linux_arm64="$(pin HELM_ARM64_SHA256)"
 HELM_DEV_SHA256_darwin_arm64=""
