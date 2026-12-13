@@ -15,6 +15,8 @@ CACHE=omnikrux-scan-cache
 cd "$(dirname "$0")/.." || exit 2
 out=scan-out
 rm -rf "$out" && mkdir -p "$out" || exit 2
+# Findings with no release to move to yet, each with a reason and an expiry date.
+cp .trivyignore.yaml "$out/" || exit 2
 # Git Bash: give Docker a Windows path and keep it from rewriting container paths.
 host_out="$(cd "$out" && (pwd -W 2>/dev/null || pwd))"
 uv() { python -m uv "$@"; }
@@ -80,7 +82,8 @@ fi
 # Trivy reads a saved copy of each image, so it never gets the Docker socket.
 trivy() {
   MSYS_NO_PATHCONV=1 docker run --rm -v "$CACHE:/root/.cache/trivy" -v "$host_out:/out" "$TRIVY" \
-    image --input /out/image.tar --scanners vuln --no-progress --timeout 30m "$@"
+    image --input /out/image.tar --scanners vuln --no-progress --timeout 30m \
+    --ignorefile /out/.trivyignore.yaml "$@"
 }
 
 for image in "${images[@]}"; do

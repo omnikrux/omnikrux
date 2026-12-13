@@ -1,0 +1,41 @@
+# Findings scripts/scan.sh leaves out: no release to move to had the fix on 2026-12-13.
+# Each entry names the binary it covers and expires: then the scan fails until it is rechecked.
+vulnerabilities:
+  - id: CVE-2026-116587
+    paths:
+      - usr/local/bin/tofu
+    expired_at: 2027-01-15
+    statement: "go-jose: no OpenTofu release at least two weeks old has the fix"
+  - id: CVE-2026-116591
+    paths:
+      - usr/local/bin/tofu
+    expired_at: 2027-01-15
+    statement: "klauspost/compress: no OpenTofu release at least two weeks old has the fix"
+  - id: CVE-2026-56864
+    paths:
+      - usr/local/bin/tofu
+    expired_at: 2027-01-15
+    statement: "x/mod: no OpenTofu release at least two weeks old has the fix"
+  - id: CVE-2026-56865
+    paths:
+      - usr/local/bin/tofu
+    expired_at: 2027-01-15
+    statement: "x/mod: no OpenTofu release at least two weeks old has the fix"
+  - id: CVE-2026-84445
+    paths:
+      - usr/local/bin/tofu
+    expired_at: 2027-01-15
+    statement: "grpc: no OpenTofu release at least two weeks old has the fix"
+  - id: CVE-2026-78661
+    paths:
+      - usr/local/bin/tofu
+      - usr/local/bin/kubelogin
+      - usr/local/bin/gke-gcloud-auth-plugin
+    expired_at: 2027-01-15
+    statement: "x/net: no OpenTofu release at least two weeks old has the fix; no kubelogin release has the fix; no plugin build at least two weeks old is newer than the pinned one"
+  - id: CVE-2026-78669
+    paths:
+      - usr/local/bin/tofu
+      - usr/local/bin/kubelogin
+    expired_at: 2027-01-15
+    statement: "x/net http2: no OpenTofu release at least two weeks old has the fix; no kubelogin release has the fix"
