@@ -20,6 +20,7 @@ from omnikrux.audit.store import (
     AuditUnavailable,
     Outcome,
 )
+from omnikrux.backup import note_backup
 from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
@@ -344,7 +345,13 @@ async def audit_finish(record_id: int, body: FinishIn, request: Request) -> dict
         return {"finished": False}
     if opener != caller(request):
         raise not_yours("An app finishes only the audit records it opened.")
-    return {"finished": await audit.finish(record_id, body.outcome, body.message)}
+    finished = await audit.finish(record_id, body.outcome, body.message)
+    if finished:
+        try:
+            await note_backup(request.app.state.sessionmaker, record_id)
+        except Exception as exc:  # noqa: BLE001 (the record is written; only the time is missed)
+            log.warning("Could not keep the backup time (%s)", type(exc).__name__)
+    return {"finished": finished}
 
 
 class FinishOpenIn(BaseModel):
