@@ -14,6 +14,7 @@ export const PROVIDER_CODE: Record<BadgeProvider, string> = {
   cloudflare: "CF",
   proxmox: "PVE",
   vsphere: "VMW",
+  aws: "AWS",
 };
 
 // a cloud login has a badge but no cluster
@@ -21,6 +22,7 @@ export const CLOUD_NAME = { hetzner: "Hetzner", digitalocean: "DigitalOcean", cl
 
 const PROVIDER_NAME: Record<BadgeProvider, string> = {
   ...CLOUD_NAME,
+  aws: "Amazon Web Services",
   aks: "Azure Kubernetes Service",
   eks: "Amazon Elastic Kubernetes Service",
   gke: "Google Kubernetes Engine",
@@ -31,11 +33,11 @@ const PROVIDER_NAME: Record<BadgeProvider, string> = {
 
 /** Falls back to the generic K8S identity for anything the backend did not classify. */
 export function knownProvider(p: string): Provider {
-  return !(p in CLOUD_NAME) && p in PROVIDER_CODE ? (p as Provider) : "onprem";
+  return p !== "aws" && !(p in CLOUD_NAME) && p in PROVIDER_CODE ? (p as Provider) : "onprem";
 }
 
 /** Like knownProvider, but also for a cloud login, which has no cluster. */
-export const badgeProvider = (p: string): BadgeProvider => p in CLOUD_NAME ? (p as BadgeProvider) : knownProvider(p);
+export const badgeProvider = (p: string): BadgeProvider => p === "aws" || p in CLOUD_NAME ? (p as BadgeProvider) : knownProvider(p);
 
 export function ProviderBadge({ provider, large = false }: { provider: BadgeProvider; large?: boolean }) {
   const p = badgeProvider(provider);

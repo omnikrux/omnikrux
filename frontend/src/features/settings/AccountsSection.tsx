@@ -14,6 +14,9 @@ import { CLOUD_PROVIDERS } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
 import settings from "./SettingsView.module.css";
 
+// an AWS account is not an EKS cluster
+const accountBadge = (a: CloudAccount) => a.provider === "aws" ? "aws" : a.kube_provider;
+
 function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount; now: Date; onEdit: () => void; onRemove: () => void }) {
   const client = useQueryClient();
   const [checking, setChecking] = useState(false);
@@ -36,7 +39,7 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
 
   return <li className={s.item}>
     <div className={s.details}>
-      <div className={s.identity}><ProviderBadge provider={account.kube_provider} /><strong>{account.name}</strong></div>
+      <div className={s.identity}><ProviderBadge provider={accountBadge(account)} /><strong>{account.name}</strong></div>
       <p>{account.principal}</p>
       <p>{source}</p>
       {account.regions?.length ? <p className={s.muted}>Regions: {account.regions.join(", ")}</p> : null}
@@ -82,7 +85,7 @@ export function AccountsSection() {
     </ul>}
     {connecting && <ConnectAccountDialog logins={logins.data ?? []} onClose={() => setConnecting(false)} />}
     {accounts.data?.find(a => a.id === editing) && <EditAccountDialog account={accounts.data.find(a => a.id === editing)!} onClose={() => setEditing(null)} />}
-    {target && <SettingsRemovalDialog provider={target.kube_provider}
+    {target && <SettingsRemovalDialog provider={accountBadge(target)}
       title={`Remove the ${CLOUD_PROVIDERS[target.provider].account} ${target.name}?`}
       onRemove={() => removeAccount(client, target.id)} onClose={() => setRemoving(null)} focusAfterRemoval={heading}>
       {target.counts.added > 0 && <p>Its {target.counts.added} {target.counts.added === 1 ? "cluster leaves" : "clusters leave"} OmniKrux too.</p>}

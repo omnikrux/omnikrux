@@ -528,6 +528,8 @@ it("audit shows cluster and account verbs", async () => {
   }
   const connected = await screen.findByRole("row", { name: /Connected a cloud account/ });
   expect(within(connected).getByText("Cloud account")).toBeTruthy();
+  expect(within(connected).getByText("AWS")).toBeTruthy();
+  expect(within(connected).queryByText("EKS")).toBeNull();
 });
 
 describe("monitoring entries", () => {
