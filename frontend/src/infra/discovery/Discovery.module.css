@@ -39,7 +39,7 @@
 .bar i, .prog b { display: block; height: 100%; background: var(--eks); border-radius: 3px; }
 
 /* Dense tables */
-.wrapTable { overflow: auto; }
+.wrapTable { overflow: auto; container-type: inline-size; }
 .tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .tbl th, .tbl td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--okx-border); white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .tbl thead th { font-weight: 600; color: var(--okx-text-muted); border-bottom-color: var(--okx-border-strong); }
@@ -54,6 +54,13 @@
 .tbl th small[data-tone="warn"] { color: var(--okx-warning); }
 .tbl th small[data-tone="bad"] { color: var(--okx-danger); }
 .tbl tbody tr:has(button[data-row]) { cursor: pointer; }
+/* A narrower table wraps long names and values instead of scrolling sideways; narrower still, a table with
+   many columns leaves the less useful ones to the Inspector. */
+@container (max-width: 1700px) { .tbl th:first-child, .tbl td:not([data-col="state"]) { white-space: normal; overflow-wrap: anywhere; } }
+@container (max-width: 900px) {
+  .tbl th, .tbl td { padding-inline: 6px; }
+  .tbl[data-many] :is([data-col="zone"], [data-col="security_groups"], [data-col="age"], [data-col="owner"]) { display: none; }
+}
 .missing { white-space: normal !important; max-width: none !important; }
 .missing code { font: 12px var(--okx-font-code); }
 .none { color: var(--okx-text-faint); }

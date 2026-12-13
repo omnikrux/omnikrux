@@ -187,6 +187,12 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
   const onIds = new Set(drawn?.nodes.map(n => n.id));
   const st = (b: Block): State => (badIds.has(b.id) ? "bad" : onIds.has(b.id) ? "path" : undefined);
 
+  const taken = [...solid]; // each line label placed also keeps the next ones off itself
+  const place = (x: number, y: number, chars: number) => {
+    const at = labelY(x, y, chars, taken);
+    taken.push([{ x: x - chars * 3.4 - 8, y: at - 9, w: chars * 6.8 + 16, h: 18 }, false]);
+    return at;
+  };
   return (
     <aside ref={root} className={styles.cvPanel} role="dialog" aria-label={`Canvas ${d?.title ?? title}`} tabIndex={-1} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className={styles.panelHead}>
@@ -223,7 +229,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 const a = lay.boxes.get(l.a), b = lay.boxes.get(l.b);
                 if (!a || !b) return null;
                 const c = curve(a, b);
-                const ly = l.label ? labelY(c.mx, c.my, l.label.length, solid) : c.my;
+                const ly = l.label ? place(c.mx, c.my, l.label.length) : c.my;
                 return (
                   <g key={i} className={styles.lineG} data-faint={drawn ? true : undefined}>
                     <path d={c.d} className={`${styles.ln} ${l.kind === "peering" || l.kind === "dns" ? styles.dash : ""}`} data-kind={l.kind} />
@@ -241,7 +247,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 const a = i > 0 && lay.boxes.get(drawn!.nodes[i - 1].id), b = i > 0 && lay.boxes.get(drawn!.nodes[i].id);
                 if (!a || !b || !drawn?.why) return null;
                 const { mx, my } = curve(a, b), said = clip(drawn.why, 60);
-                const ly = labelY(mx, my, said.length, solid);
+                const ly = place(mx, my, said.length);
                 return <g className={styles.pl}><title>{drawn.why}</title><rect x={mx - said.length * 3.4 - 8} y={ly - 9} width={said.length * 6.8 + 16} height={18} rx={9} /><text x={mx} y={ly + 4} textAnchor="middle">{said}</text></g>;
               })()}
             </g>

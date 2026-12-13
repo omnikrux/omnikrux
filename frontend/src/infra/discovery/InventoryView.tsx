@@ -90,12 +90,12 @@ function Home({ inv, filter }: { inv: Inventory; filter: string }) {
 }
 
 /** A header that sorts on the server; the choice lives in the address, so Back and a shared link keep it. */
-function SortTh({ type, k, label, sort = "name", dir, flip }: { type: string; k: SortKey; label: string; sort?: SortKey; dir?: "desc"; flip?: boolean }) {
+function SortTh({ type, k, col, label, sort = "name", dir, flip }: { type: string; k: SortKey; col?: string; label: string; sort?: SortKey; dir?: "desc"; flip?: boolean }) {
   const on = sort === k;
   // Age runs against the created date: the oldest first is the highest age, so its arrow and first click are turned round.
   const down = flip ? !dir : !!dir;
   return (
-    <th scope="col" aria-sort={on ? (down ? "descending" : "ascending") : "none"}>
+    <th scope="col" data-col={col} aria-sort={on ? (down ? "descending" : "ascending") : "none"}>
       <button type="button" onClick={() => { location.hash = inventoryHash(type, k, on ? (dir ? undefined : "desc") : flip ? "desc" : undefined); }}>
         {label}<span aria-hidden="true">{on ? (down ? " ▼" : " ▲") : ""}</span>
       </button>
@@ -138,8 +138,8 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
       {first && rows.length === 0 && <p className={base.hint}>{q ? "Nothing matches. Try a name, an id or a tag value." : region ? "None of this type was found in this region." : "None of this type was found here."}</p>}
       {rows.length > 0 && (
         <div className={`${base.island} ${styles.wrapTable}`}>
-          <table className={styles.tbl}>
-            <thead><tr><SortTh type={type} k="name" label="Name" sort={sort} dir={dir} />{columns.map(c => SORTABLE[c.key] ? <SortTh key={c.key} type={type} k={SORTABLE[c.key]} flip={c.key === "age"} label={c.label} sort={sort} dir={dir} /> : <th key={c.key} scope="col">{c.label}</th>)}<SortTh type={type} k="ownership" label="Ownership" sort={sort} dir={dir} /></tr></thead>
+          <table className={styles.tbl} data-many={columns.length > 6 || undefined}>
+            <thead><tr><SortTh type={type} k="name" label="Name" sort={sort} dir={dir} />{columns.map(c => SORTABLE[c.key] ? <SortTh key={c.key} type={type} k={SORTABLE[c.key]} col={c.key} flip={c.key === "age"} label={c.label} sort={sort} dir={dir} /> : <th key={c.key} scope="col" data-col={c.key}>{c.label}</th>)}<SortTh type={type} k="ownership" label="Ownership" sort={sort} dir={dir} /></tr></thead>
             <tbody onKeyDown={onKey}>
               {rows.map(r => (
                 <tr key={r.id} data-on={r.id === openId || undefined} data-tone={r.looks.some(l => l.tone === "bad") ? "bad" : r.looks.length ? "warn" : undefined} onClick={() => onOpen(r.id)}>
@@ -151,7 +151,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
                   {columns.map(c => {
                     const v = valueOf(type, c.key, r.cells[c.key]);
                     const text = c.key === "tags" && Array.isArray(v) && v.length > TAGS_SHOWN ? `${v.slice(0, TAGS_SHOWN).join(", ")} +${v.length - TAGS_SHOWN}` : cellText(v);
-                    return <td key={c.key} title={cellText(v)}>{text}</td>;
+                    return <td key={c.key} data-col={c.key} title={cellText(v)}>{text}</td>;
                   })}
                   <td><Own status={r.ownership.status} />{r.status && <> <Coded status={r.status} /></>}</td>
                 </tr>
