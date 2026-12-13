@@ -67,10 +67,15 @@ async def ready_plan(cloud, env_id: str) -> str:
     return plan_id
 
 
+WHY = "Price change for the sale"
+
+
 async def ask(cloud, name: str = "prod", **headers) -> tuple[dict, str]:
+    """A ready plan applied with a compliance reason."""
     env = await environment(cloud, name)
     plan_id = await ready_plan(cloud, env["id"])
-    answer = await cloud.client.post(f"/api/infra/plans/{plan_id}/apply", json={}, headers=headers)
+    url = f"/api/infra/plans/{plan_id}/apply"
+    answer = await cloud.client.post(url, json={"reason": WHY}, headers=headers)
     assert answer.status_code == 200, answer.text
     return env, answer.json()
 
@@ -102,7 +107,8 @@ async def test_a_protected_apply_waits_for_a_second_person(cloud):
         "succeeded",
         "Waiting for a second person.",
     )
-    assert request["details"]["plan"] == plan["id"]
+    assert (request["details"]["plan"], request["details"]["reason"]) == (plan["id"], WHY)
+    assert approval["requester_reason"] == WHY
     [notice] = cloud.hub.notices
     assert notice["title"] == "Tester asks for approval: apply to shop/prod"
     assert notice["environment"] == env["id"]
@@ -122,6 +128,7 @@ async def test_a_protected_apply_waits_for_a_second_person(cloud):
     [change] = records(cloud, "infra_apply")
     assert change["actor"] == "tester"
     assert change["details"]["approved_by"] == "sam"
+    assert (change["details"]["reason"], change["details"]["approver_reason"]) == (WHY, "Checked")
     [review] = records(cloud, "change_review")
     assert review["actor"] == "sam"
     assert review["details"] == {
@@ -215,7 +222,7 @@ async def test_an_unknown_switch_refuses(cloud):
 async def test_the_versioned_api_waits_too(cloud):
     env = await environment(cloud)
     plan_id = await ready_plan(cloud, env["id"])
-    answer = await cloud.client.post(f"/api/infra/v1/plans/{plan_id}/apply", json={})
+    answer = await cloud.client.post(f"/api/infra/v1/plans/{plan_id}/apply", json={"reason": WHY})
     assert answer.status_code == 200, answer.text
     assert answer.json()["status"] == "approval" and cloud.started == []
     shown = await cloud.client.get(f"/api/infra/v1/plans/{plan_id}")

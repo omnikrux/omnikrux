@@ -59,10 +59,6 @@ from omnikrux.web_security import CrossOriginWriteGuard
 log = logging.getLogger(__name__)
 
 
-async def _no_compliance() -> bool:
-    return False  # no hub, no switch
-
-
 def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = load_settings()
@@ -148,7 +144,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         metrics = app.state.metrics = MetricsCache(connections)
         app.state.plans = PlanStore()
         app.state.approvals = ApprovalStore()  # never used without a hub: no identity, no switch
-        app.state.compliance_on = _no_compliance
         jobs = app.state.jobs = JobRunner(audit)
         app.state.forwards = forwards
         app.state.streams = streams

@@ -12,7 +12,7 @@ import asyncio
 import logging
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -75,8 +75,9 @@ class ChangeRequest:
     status: Status = "waiting"
     decided_by: str | None = None  # the decider's name, for the screen
     decided_at: datetime | None = None
-    reason: str | None = None
+    reason: str | None = None  # the decider's
     message: str | None = None  # what the approved change answered, or why it failed
+    why: dict = field(default_factory=dict)  # the requester's compliance reason, for both records
 
 
 class RequestOut(BaseModel):
@@ -89,6 +90,7 @@ class RequestOut(BaseModel):
     cluster: ClusterRef
     diff: Diff | None
     requester: str
+    requester_reason: str | None
     requested_at: datetime
     expires_at: datetime
     status: Status
@@ -149,6 +151,7 @@ class ApprovalStore:
         stored: StoredPlan,
         identity: Identity,
         *,
+        why: dict,
         put_back: Callable[[], None],
     ) -> ApplyOut:
         """Keep the requester's used-up plan as a waiting request; audited first."""
@@ -171,7 +174,12 @@ class ApprovalStore:
                     stored,
                     identity.actor,
                     "change_request",
-                    {"request": request_id, "title": planned.title, "summary": planned.summary},
+                    {
+                        "request": request_id,
+                        "title": planned.title,
+                        "summary": planned.summary,
+                        **why,
+                    },
                     diff,
                 ),
                 WAITING,
@@ -188,6 +196,7 @@ class ApprovalStore:
             requester=identity,
             requested_at=now,
             expires_at=now + timedelta(seconds=REQUEST_TTL_SECONDS),
+            why=why,
         )
         await send_notice(
             state, f"{identity.name} asks for approval: {planned.title}", stored.target
@@ -303,6 +312,7 @@ async def list_requests(request: Request) -> list[RequestOut]:
                 cluster=plan.cluster,
                 diff=plan.diff,
                 requester=req.requester.name,
+                requester_reason=req.why.get("reason"),
                 requested_at=req.requested_at,
                 expires_at=req.expires_at,
                 status="expired"
@@ -338,7 +348,12 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
             state,
             req.plan,
             actor=req.requester.actor,
-            details={"approved_by": approver.actor, "request": req.id, "reason": reason},
+            details={
+                **req.why,
+                "approved_by": approver.actor,
+                "request": req.id,
+                "approver_reason": reason,
+            },
             not_started=not_started,
         )
     except BaseException as exc:

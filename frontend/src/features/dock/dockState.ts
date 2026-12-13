@@ -23,6 +23,8 @@ export interface Session {
   selector?: string;
   /** Shells: the node-shell pod is deleted by the server when the session ends. */
   cleanupPod?: boolean;
+  /** Compliance mode: why the shell is opened. */
+  reason?: string;
   /** Node shells: the node, so starting again can make a new node-shell pod there. */
   node?: string;
   /** Debug shells: the container asked for as target, and the one the server attached to (null: none). */
@@ -282,6 +284,7 @@ export function toShellSession(s: Session): ShellSession {
     pod: s.pod,
     container: s.container,
     cleanupPod: s.cleanupPod ?? false,
+    reason: s.reason,
   };
 }
 

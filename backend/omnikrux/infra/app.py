@@ -13,9 +13,7 @@ from fastapi import FastAPI
 
 from omnikrux.appkit import (
     AppIdentity,
-    HubAnswered,
     HubClient,
-    HubUnreachable,
     RemoteAudit,
     heartbeat,
     mount_ui,
@@ -39,7 +37,7 @@ from omnikrux.infra.providers import (
     gcp_debug,
     oci_debug,
 )
-from omnikrux.infra.routes import fail, router
+from omnikrux.infra.routes import router
 from omnikrux.infra.split_routes import Job
 from omnikrux.infra.sync import Syncer
 from omnikrux.infra.watch import Watcher
@@ -48,7 +46,6 @@ from omnikrux.security.secrets import SecretBox
 INFRA_VERSION = "0.1.0"
 PORT = 8086
 NEEDS_HUB = "0.2.0"
-COMPLIANCE_UNKNOWN = "OmniKrux can't tell whether compliance mode is on: the hub can't be reached."
 PREFIXES = ["/api/infra"]
 DEBUGGERS = {
     "aws": aws_debug,
@@ -84,13 +81,6 @@ def create_app(
         state.clock = lambda: datetime.now(UTC)
         state.hub_cloud = HubCloud(hub_client, lambda: state.clock())
 
-        async def compliance_on() -> bool:
-            try:
-                return bool((await hub_client.call("GET", "/internal/compliance"))["on"])
-            except (HubUnreachable, HubAnswered) as exc:  # unknown: change nothing
-                raise fail(503, "compliance_unknown", COMPLIANCE_UNKNOWN) from exc
-
-        state.compliance_on = compliance_on
         state.http = CloudHttp()
         state.endpoints = endpoints
         state.aws_call = aws_call
@@ -101,6 +91,7 @@ def create_app(
         state.splitter = Job()
         state.box = SecretBox.from_settings(settings)
         state.audit = RemoteAudit(hub_client, "infra")
+        state.compliance_on = hub_client.compliance_on
         state.codegen = (
             None  # `omnikrux.infra.codegen`, imported on first use; tests set a stand-in
         )

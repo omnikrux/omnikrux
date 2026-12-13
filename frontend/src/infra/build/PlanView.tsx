@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useCanChange } from "../roles";
-import { failure, HttpError } from "../../api/http";
+import { failure, HttpError, needsReason } from "../../api/http";
+import { ReasonField } from "../../features/actions/ReasonField";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { applyPlan, approvePlan, cancelPlan, rejectPlan, chooseDrift, getPlan, planOutput, startPlan, usePlanCost, type Action, type Environment, type Plan } from "./api";
@@ -75,6 +76,7 @@ function ApprovalBox({ approval, now, sending, onBack, backLabel, decide, cancel
   return (
     <div role="group" aria-label="Waiting for approval">
       <p><b>Waiting for approval.</b> {approval.requested_by} asked {ago(approval.requested_at, now)}. It ends in <Countdown to={approval.expires_at} />.</p>
+      {approval.requester_reason && <p>Their reason: {approval.requester_reason}</p>}
       {approval.mine && <p>Waiting for a second person.</p>}
       {approval.can_decide && (
         <label className={styles.typeName}>
@@ -104,13 +106,14 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
   const costs = new Map(cost?.lines?.map(l => [l.address, l]));
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
+  const [reason, setReason] = useState<string | null>(null); // null: none asked
   const [refused, setRefused] = useState<string | null>(null);
   const can = useCanChange(env);
   const log = useRef<HTMLPreElement>(null);
   const pressed = useRef(false);
   const done = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { setTyped(""); setRefused(null); pressed.current = false; }, [planId]);
+  useEffect(() => { setTyped(""); setRefused(null); setReason(null); pressed.current = false; }, [planId]);
   // The button that was pressed is gone with the state it was in, so what came of it takes the focus.
   useEffect(() => { if (pressed.current) done.current?.focus(); }, [plan?.status]);
   // Opening a plan replaces the button that opened it.
@@ -119,7 +122,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
   useEffect(() => { if (plan) onRun(); }, [plan?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [lines]);
 
-  const act = (fn: () => Promise<void>) => { setSending(true); setRefused(null); fn().catch(err => setRefused(failure(err))).finally(() => setSending(false)); };
+  const act = (fn: () => Promise<void>) => { setSending(true); setRefused(null); fn().catch(err => { if (needsReason(err)) setReason(r => r ?? ""); else setRefused(failure(err)); }).finally(() => setSending(false)); };
   const changes = plan ? real(plan.changes) : [];
   const gone = destructive(changes);
   const adopting = !!plan?.adopt || changes.some(c => c.action === "import");
@@ -209,10 +212,11 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
                   <input className={shared.field} value={typed} spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
                 </label>
               )}
+              {reason !== null && <ReasonField value={reason} onChange={setReason} disabled={sending} />}
               <div className={styles.buttons}>
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-                {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
-                  onClick={() => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined)); })}>
+                {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name) || reason?.trim() === ""}
+                  onClick={() => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined, reason?.trim())); })}>
                   {plan.asks_approval ? "Ask for approval" : `Apply ${changes.length} ${changes.length === 1 ? "change" : "changes"}`}
                 </button>}
               </div>

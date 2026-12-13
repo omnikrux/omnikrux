@@ -42,6 +42,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
 from omnikrux.infra.snapshots import KEPT, OPEN, ctx_for, removes_day, still_there
 from omnikrux.infra.sync import CODABLE
+from omnikrux.security import compliance
 from omnikrux.security.identity import identity_of, require, scopes
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -120,7 +121,7 @@ class Definitions(BaseModel):
     definitions: list[Definition] = Field(max_length=500)
 
 
-class Confirm(BaseModel):
+class Confirm(compliance.ReasonIn):
     confirm_name: str | None = Field(default=None, max_length=100)
 
 
@@ -902,6 +903,9 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
         raise fail(422, "confirm_name",
                    f"Type {environment.name} to confirm: this deletes or replaces resources.")  # fmt: skip
     mode = await approvals.mode(request, environment)  # before anything: the hub may not answer
+    why: dict = {}
+    if environment.protected:
+        why = compliance.reason_details(await compliance.is_on(request.app.state), body.reason)
     state, runs = request.app.state, request.app.state.runs
     try:
         runs.claim(environment.id)
@@ -913,11 +917,11 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
             raise fail(409, "plan_not_ready", "This plan can't be applied now. Plan again.")
         await still_current(session, plan, environment)
         plan.actor = actor_of(request)
-        details = {"plan": plan.id, "changes": counts_of(plan)}
+        details = {"plan": plan.id, "changes": counts_of(plan), **why}
         if mode == "wait":
             await approvals.record(state, plan.actor, "change_request", label(environment),
                                    details, approvals.WAITING)  # fmt: skip
-            approvals.ask(state, plan, identity_of(request))
+            approvals.ask(state, plan, identity_of(request), why.get("reason"))
         else:
             if mode == "break_glass":
                 details["approval"] = approvals.BREAK_GLASS
@@ -987,7 +991,9 @@ async def approve_plan(
         approvals.decider(request, plan, environment, state.clock())
         await still_current(session, plan, environment)
         details = {"plan": plan.id, "changes": counts_of(plan), "approved_by": who.actor,
-                   "request": plan.id, "reason": reason}  # fmt: skip
+                   "request": plan.id, "approver_reason": reason}  # fmt: skip
+        if asked := plan.approval.get("requester_reason"):
+            details["reason"] = asked
         await begin_apply(request, plan, environment, details)
         approvals.decide(plan, "approved", who.name, reason)
         await session.commit()
@@ -1395,13 +1401,17 @@ def put(target: dict, field: str, value) -> None:
 
 
 @router.post("/secrets/{secret_id}/reveal")
-async def reveal_secret(secret_id: str, request: Request, session: Session) -> dict:
+async def reveal_secret(
+    secret_id: str, request: Request, session: Session, body: compliance.ReasonIn | None = None
+) -> dict:
     row = await session.get(Secret, secret_id)
     if row is None:
         raise fail(404, "not_found", "This secret no longer exists.")
     environment = await environment_or_404(session, row.environment_id)
+    on = await compliance.is_on(request.app.state)
+    why = compliance.reason_details(on, body.reason if body else None)
     record = await begin(request, "secret_reveal", "secret", f"{label(environment)}/{row.variable}",
-                         {"environment": environment.id})  # fmt: skip
+                         {"environment": environment.id, **why})  # fmt: skip
     value = request.app.state.box.decrypt(row.value).decode()
     await finish(request, record, True)
     return {"value": value}

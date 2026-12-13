@@ -92,7 +92,8 @@ const AuditRow = memo(function AuditRow({
   const what = whatOf(record);
   const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
-  const provider = badgeProvider(record.provider);
+  // an account is AWS, not an EKS cluster; the record keeps what the hash chain was written with
+  const provider = badgeProvider(record.kind === "cloud-account" && record.provider === "eks" ? "aws" : record.provider);
   const app = APP_NAMES[record.app] ?? null;
   return (
     <div

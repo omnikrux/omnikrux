@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("components", () => {
-  it.each([["aks", "AKS"], ["oke", "OKE"], ["kind", "KIND"], ["onprem", "K8S"]])("badge %s", (p, txt) => {
+  it.each([["aks", "AKS"], ["oke", "OKE"], ["kind", "KIND"], ["onprem", "K8S"], ["aws", "AWS"]])("badge %s", (p, txt) => {
     render(<ProviderBadge provider={p as any} />); expect(screen.getByText(txt)).toBeTruthy();
   });
   it("ClusterBand shows error and retry", () => {

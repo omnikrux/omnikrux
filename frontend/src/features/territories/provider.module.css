@@ -1,6 +1,7 @@
 /* Sets --c to the provider colour; badges, bands and row stripes read it. */
 .aks { --c: var(--aks); }
 .eks { --c: var(--eks); }
+.aws { --c: var(--eks); }
 .gke { --c: var(--gke); }
 .oke { --c: var(--oke); }
 .kind { --c: var(--kind); }

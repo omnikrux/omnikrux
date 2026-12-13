@@ -42,7 +42,7 @@ export type Action = "create" | "update" | "replace" | "delete" | "import" | "no
 export interface Change { key: string; action: Action; type?: string; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
 export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "approval" | "applied" | "failed" | "cancelled";
 export interface Approval {
-  requested_by: string; requested_at: string; expires_at: string; decision: null | "approved" | "rejected" | "withdrawn" | "expired";
+  requested_by: string; requester_reason?: string | null; requested_at: string; expires_at: string; decision: null | "approved" | "rejected" | "withdrawn" | "expired";
   decided_by: string | null; reason: string | null; mine: boolean; can_decide: boolean;
 }
 export interface Plan {
@@ -85,7 +85,8 @@ export const previewRebuild = (id: string, body: Partial<Placement> & { override
 export const rebuildEnvironment = (id: string, body: Partial<Placement> & { overrides: Picks }) => postJson<{ environment: Environment; plan: Plan }>(`${env(id)}/rebuild`, body);
 export const startPlan = (id: string) => postJson<Plan>(`${env(id)}/plans`);
 export const getPlan = (id: string) => getJson<Plan>(plan(id));
-export const applyPlan = (id: string, confirm_name?: string) => postJson<Plan>(`${plan(id)}/apply`, confirm_name === undefined ? {} : { confirm_name });
+export const applyPlan = (id: string, confirm_name?: string, reason?: string) =>
+  postJson<Plan>(`${plan(id)}/apply`, { ...(confirm_name !== undefined && { confirm_name }), ...(reason && { reason }) });
 export const approvePlan = (id: string, reason?: string) => postJson<Plan>(`${plan(id)}/approve`, reason ? { reason } : {});
 export const rejectPlan = (id: string, reason: string) => postJson<Plan>(`${plan(id)}/reject`, { reason });
 export const cancelPlan = (id: string) => postJson<Plan>(`${plan(id)}/cancel`);
@@ -94,7 +95,7 @@ export const adoptPreview = (service: string, environment: string) => postJson<{
 export const adopt = (service: string, environment: string, include: string[]) => postJson<{ environment: Environment; plan: Plan }>(`${BASE}/environments/adopt`, { service, environment, include });
 export const chooseDrift = (id: string, key: string, choice: "keep" | "revert") => postJson<{ environment: Environment; plan: Plan | null }>(`${env(id)}/drift/${enc(key)}`, { choice });
 export const getHistoryItem = (id: string) => getJson<HistoryItem>(`${BASE}/history/${enc(id)}`);
-export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`);
+export const reveal = (id: string, reason?: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`, reason ? { reason } : undefined);
 
 export interface Suggested { service: string; environment: string; resources: number }
 export const useEnvironments = () => useQuery({

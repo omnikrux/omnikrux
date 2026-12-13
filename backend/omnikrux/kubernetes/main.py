@@ -9,7 +9,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
 
 from omnikrux.actions.approvals import ApprovalStore, sweep_forever
@@ -19,10 +19,8 @@ from omnikrux.actions.pipeline import PlanStore
 from omnikrux.actions.pipeline import router as actions_router
 from omnikrux.appkit import (
     AppIdentity,
-    HubAnswered,
     HubClient,
     HubClusters,
-    HubUnreachable,
     RemoteAudit,
     heartbeat,
     mount_ui,
@@ -52,7 +50,6 @@ from omnikrux.watch.hub import WatchHub
 log = logging.getLogger(__name__)
 
 PORT = 8082
-COMPLIANCE_UNKNOWN = "OmniKrux can't tell whether compliance mode is on: the hub can't be reached."
 NEEDS_HUB = "0.1.0"
 PREFIXES = [
     "/api/watch",
@@ -170,6 +167,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub_client = HubClient(settings.hub_url, settings.join_key or "")
+        app.state.compliance_on = hub_client.compliance_on
         clusters = HubClusters(hub_client)
         connections = ClusterConnections(clusters, tokens_for=clusters.tokens_for)
         catalog = KindCatalog(connections, clusters, is_cloud=clusters.is_cloud)
@@ -229,16 +227,9 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         app.state.plans = PlanStore()
         app.state.approvals = ApprovalStore()
 
-        async def compliance_on() -> bool:
-            try:
-                return bool((await hub_client.call("GET", "/internal/compliance"))["on"])
-            except (HubUnreachable, HubAnswered) as exc:  # unknown: change nothing
-                raise HTTPException(status_code=503, detail=COMPLIANCE_UNKNOWN) from exc
-
         async def notify(body: dict) -> None:
             await hub_client.call("POST", "/internal/notify", body)
 
-        app.state.compliance_on = compliance_on
         app.state.notify = notify
         app.state.jobs = jobs
         app.state.forwards = forwards

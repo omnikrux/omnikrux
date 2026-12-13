@@ -16,6 +16,7 @@ from sqlalchemy import select
 from omnikrux.audit.store import SYSTEM_ACTOR, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.infra.engine.runs import Busy
 from omnikrux.infra.models import Environment, Plan
+from omnikrux.security import compliance
 from omnikrux.security.identity import Identity, can, identity_of
 
 log = logging.getLogger(__name__)
@@ -46,7 +47,11 @@ async def mode(request: Request, environment: Environment) -> Literal["wait", "b
     """None: apply at once as always. The switch is read from the hub each time (503 when it
     can't answer); a caller without an identity (an internal call) never waits."""
     identity = identity_of(request)
-    if identity is None or not environment.protected or not await request.app.state.compliance_on():
+    if (
+        identity is None
+        or not environment.protected
+        or not await compliance.is_on(request.app.state)
+    ):
         return None
     return "break_glass" if identity.method == "break_glass" else "wait"
 
@@ -127,13 +132,16 @@ async def record(state, actor: str, action, name: str, details: dict, message: s
     await state.audit.finish(rid, "succeeded", message)
 
 
-def ask(state, plan: Plan, identity: Identity) -> None:
-    """Makes the plan a request (the caller has written its `change_request` record)."""
+def ask(state, plan: Plan, identity: Identity, requester_reason: str | None) -> None:
+    """Makes the plan a request (the caller has written its `change_request` record).
+    `requester_reason`: the compliance reason given with the apply, for the approver and the
+    apply's record."""
     now = state.clock()
     plan.status = "approval"
     plan.approval = {
         "requested_by": identity.name,
         "requested_by_id": identity.id,
+        "requester_reason": requester_reason,
         "requested_at": now.isoformat(),
         "expires_at": (now + REQUEST_TTL).isoformat(),
         "decision": None,

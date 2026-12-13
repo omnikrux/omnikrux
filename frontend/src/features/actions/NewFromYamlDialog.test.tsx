@@ -113,4 +113,17 @@ describe("New from YAML", () => {
     open();
     expect(((await editor()) as HTMLTextAreaElement).value).toBe("# Paste one or more documents, separated by ---\n");
   });
+
+  it("compliance mode: creating waits for a reason", async () => {
+    const calls = server([row("web", "ready", { needs_reason: true })]);
+    open();
+    await review();
+    const create = await screen.findByRole("button", { name: "Create 1 resource" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "ticket 42" } });
+    await userEvent.click(create);
+    await screen.findByRole("heading", { name: "Created" });
+    expect(vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith("/apply"))?.[1]?.body).toBe('{"reason":"ticket 42"}');
+    expect(calls.filter((c) => c.includes("/apply"))).toHaveLength(1);
+  });
 });

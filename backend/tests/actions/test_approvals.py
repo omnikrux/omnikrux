@@ -45,15 +45,21 @@ def operator(env, pid: str, cluster: str = "prod-east", **kw) -> Identity:
     return person(pid, Grant("operator", "kubernetes", env.ids[cluster]), **kw)
 
 
+WHY = "Load test at noon"
+
+
 async def ask(env, who: Identity, cluster: str = "prod-east", replicas: int = 3):
-    """Plan a scale of demo/web and apply it as `who`; the plan and apply answers."""
+    """Plan a scale of demo/web and apply it as `who` (with a compliance reason); the plan and
+    apply answers."""
     body = {"action": "scale", "target": target(env, cluster), "params": {"replicas": replicas}}
     async with as_caller(env, who) as client:
         planned = await client.post("/api/actions/plan", json=body)
         assert planned.status_code == 200, planned.text
         plan_id = planned.json()["plan_id"]
         confirm = planned.json()["confirm_text"]
-        applied = await client.post(f"/api/actions/{plan_id}/apply", json={"confirm_text": confirm})
+        applied = await client.post(
+            f"/api/actions/{plan_id}/apply", json={"confirm_text": confirm, "reason": WHY}
+        )
     return planned.json(), applied
 
 
@@ -81,7 +87,7 @@ async def test_nothing_waits_outside_compliance_production(env, switch, case):
     if case == "no identity":  # the all-in-one process: as before sign-in
         body = {"action": "scale", "target": target(env, "prod-east"), "params": {"replicas": 3}}
         planned = (await env.client.post("/api/actions/plan", json=body)).json()
-        r = await env.client.post(f"/api/actions/{planned['plan_id']}/apply", json={})
+        r = await env.client.post(f"/api/actions/{planned['plan_id']}/apply", json={"reason": WHY})
         assert r.json()["outcome"] == "succeeded"
         return
     cluster = "dev-a" if case == "development" else "prod-east"
@@ -113,6 +119,7 @@ async def test_production_change_waits_for_a_second_person(env, switch):
     )
     assert request.message == "Waiting for a second person."
     assert request.details["request"] == out["request_id"]
+    assert request.details["reason"] == WHY
     [notice] = switch["notices"]
     assert notice["title"].startswith("Pat asks for approval: ")
     assert notice["cluster"] == env.ids["prod-east"] and notice["namespace"] == "demo"
@@ -122,6 +129,7 @@ async def test_production_change_waits_for_a_second_person(env, switch):
     assert (mine["status"], mine["mine"], mine["can_decide"]) == ("waiting", True, False)
     [theirs] = await listed(env, sam)
     assert (theirs["mine"], theirs["can_decide"], theirs["requester"]) == (False, True, "Pat")
+    assert theirs["requester_reason"] == WHY
     assert theirs["diff"]["after"]  # the reviewer sees what they approve
 
     r = await decide(env, sam, out["request_id"], "approve", "Looks right")
@@ -143,6 +151,7 @@ async def test_production_change_waits_for_a_second_person(env, switch):
         "succeeded",
     )
     assert change.details["approved_by"] == "sam@example.test"
+    assert (change.details["reason"], change.details["approver_reason"]) == (WHY, "Looks right")
     assert change.details["request"] == out["request_id"]
     [mine] = await listed(env, pat)
     assert (mine["status"], mine["decided_by"]) == ("approved", "Sam")

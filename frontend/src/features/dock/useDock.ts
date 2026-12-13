@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Dispatch } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "../../api/clusterLifecycle";
-import { failure, postJson } from "../../api/http";
+import { failure, needsReason, postJson } from "../../api/http";
 import type { Cluster, ContainerInfo, DebugContainer, NodeShellPod, OwnerRef, PodDescribe, ResourceRow } from "../../api/types";
 import { describeQuery, podPath } from "../inspector/useDescribe";
 import { isContainerStates } from "../territories/ContainerBullets";
@@ -37,7 +37,10 @@ export interface Ask {
   where: string;
   busy: boolean;
   error: string | null;
-  run: () => Promise<void>;
+  /** Compliance mode: the server asked why. */
+  needsReason?: boolean;
+  reason?: string;
+  run: (reason?: string) => Promise<void>;
 }
 
 export type ShellChoice = {
@@ -81,6 +84,7 @@ export interface DockApi {
   ask: Ask | null;
   shellChoice: ShellChoice | null;
   confirm: () => void;
+  setReason: (reason: string) => void;
   cancel: () => void;
 }
 
@@ -409,7 +413,7 @@ export function useDock(clusters: Cluster[]): DockApi {
   );
 
   /** Shows the question; `act` runs on yes, and its failure stays in the dialog in plain words. */
-  const confirmFirst = (question: Omit<Ask, "busy" | "error" | "run">, act: () => Promise<void>) => {
+  const confirmFirst = (question: Omit<Ask, "busy" | "error" | "run">, act: (reason?: string) => Promise<void>) => {
     if (shellPending.current) nextOpen();
     setAsk({ ...question, busy: false, error: null, run: act });
   };
@@ -424,13 +428,14 @@ export function useDock(clusters: Cluster[]): DockApi {
         cluster,
         where: `${cluster.name} / ${node}`,
       },
-      async () => {
+      async (reason) => {
         const request = nextOpen();
         const started = lifecycle.startChange();
         await prefetchShellPane(); // before the pod exists: a terminal that can't load stops here
         if (lifecycle.wasRemovedSince(cluster.id, started)) return;
         const out = await postJson<NodeShellPod>(
           `/api/clusters/${encodeURIComponent(cluster.id)}/nodes/${encodeURIComponent(node)}/shell`,
+          reason ? { reason } : undefined,
         );
         if (lifecycle.wasRemovedSince(cluster.id, started)) return;
         const session: Session = {
@@ -443,6 +448,7 @@ export function useDock(clusters: Cluster[]): DockApi {
           containers: [out.container],
           cleanupPod: true,
           node,
+          reason,
         };
         const focus = request === latestOpen.current;
         dispatch(replacing ? { type: "replace", id: replacing, session, focus } : { type: "open", session, focus });
@@ -465,13 +471,14 @@ export function useDock(clusters: Cluster[]): DockApi {
         cluster: s.cluster,
         where: `${s.cluster.name} / ${s.namespace} / ${s.pod}`,
       },
-      async () => {
+      async (reason) => {
         const request = nextOpen();
         const started = lifecycle.startChange();
         await prefetchShellPane(); // before the container exists, as it can't be removed
         if (lifecycle.wasRemovedSince(s.cluster.id, started)) return;
         const out = await postJson<DebugContainer>(`${podPath(s.cluster.id, s.namespace, s.pod)}/debug`, {
           target: s.container,
+          ...(reason && { reason }),
         });
         if (lifecycle.wasRemovedSince(s.cluster.id, started)) return;
         dispatch({
@@ -486,6 +493,7 @@ export function useDock(clusters: Cluster[]): DockApi {
             container: out.container,
             containers: [...s.containers, out.container],
             debug: { requested: s.container, target: out.target },
+            reason,
           },
         });
       },
@@ -500,11 +508,14 @@ export function useDock(clusters: Cluster[]): DockApi {
     const current = ask;
     if (!current || current.busy) return;
     if (lifecycle.isRemoved(current.cluster.id)) return;
+    if (current.needsReason && !current.reason?.trim()) return;
     const busy = { ...current, busy: true, error: null };
     setAsk(busy);
-    current.run().then(
+    current.run(current.reason?.trim()).then(
       () => setAsk(a => a === busy ? null : a),
-      (err: unknown) => setAsk(a => a === busy ? { ...a, busy: false, error: failure(err) } : a),
+      (err: unknown) => setAsk(a => a !== busy ? a
+        : needsReason(err) ? { ...a, busy: false, needsReason: true }
+        : { ...a, busy: false, error: failure(err) }),
     );
   };
 
@@ -516,14 +527,17 @@ export function useDock(clusters: Cluster[]): DockApi {
   };
 
   // Keep the table's callbacks stable as the dock's sessions and dialogs change.
-  const stable = useRef({ askNodeShell, askDebug, askRestart, confirm, cancel });
-  stable.current = { askNodeShell, askDebug, askRestart, confirm, cancel };
+  const setReason = (reason: string) => setAsk((a) => (a ? { ...a, reason } : a));
+
+  const stable = useRef({ askNodeShell, askDebug, askRestart, confirm, cancel, setReason });
+  stable.current = { askNodeShell, askDebug, askRestart, confirm, cancel, setReason };
   const fns = useMemo(
     () => ({
       askNodeShell: (c: string, n: string) => stable.current.askNodeShell(c, n),
       askDebug: (s: Session) => stable.current.askDebug(s),
       askRestart: (s: Session) => stable.current.askRestart(s),
       confirm: () => stable.current.confirm(),
+      setReason: (reason: string) => stable.current.setReason(reason),
       cancel: () => stable.current.cancel(),
     }),
     [],

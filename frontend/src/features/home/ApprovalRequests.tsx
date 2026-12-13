@@ -7,7 +7,7 @@ import s from "./ApprovalRequests.module.css";
 
 export interface ChangeRequest {
   id: string; action: string; title: string; summary: string[]; target: Plan["target"]; kind: string; cluster: Plan["cluster"];
-  diff: Plan["diff"]; requester: string; requested_at: string; expires_at: string;
+  diff: Plan["diff"]; requester: string; requester_reason: string | null; requested_at: string; expires_at: string;
   status: "waiting" | "deciding" | "approved" | "rejected" | "withdrawn" | "expired" | "failed";
   decided_by: string | null; reason: string | null; message: string | null; mine: boolean; can_decide: boolean;
 }
@@ -49,6 +49,7 @@ function Row({ r, now }: { r: ChangeRequest; now: Date }) {
   return <li className={s.request}>
     <div><b>{r.title}</b> <span className={s.requestMeta}>{r.cluster.name} / {r.target.namespace ?? "no namespace"}</span></div>
     <div className={s.requestMeta}>{r.requester} asked {asked(r.requested_at, now)}</div>
+    {r.requester_reason && <p>Their reason: {r.requester_reason}</p>}
     {r.summary.length > 0 && <ul>{r.summary.map(line => <li key={line}>{line}</li>)}</ul>}
     {r.diff && <details><summary>Show change</summary><div className={s.diff}><pre aria-label="Before">{r.diff.before}</pre><pre aria-label="After">{r.diff.after}</pre></div></details>}
     {done && <p className={s.requestMeta} role="status">{done}</p>}

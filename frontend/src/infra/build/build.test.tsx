@@ -402,6 +402,20 @@ describe("plan", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel the delete" }));
     expect(await screen.findByText("Cancelled.")).toBeTruthy();
   });
+  it("asks for a reason when compliance mode wants one, then applies with it", async () => {
+    env = environment({ status: "plan_waiting", plan_id: "p1", protected: false });
+    routes["POST /api/infra/plans/p1/apply"] = () => [422, { detail: { code: "reason_required", message: "Compliance mode is on: give a short reason for this." } }];
+    open("#/infra/build/e1");
+    const apply = await screen.findByRole("button", { name: "Apply 1 change" }) as HTMLButtonElement;
+    fireEvent.click(apply);
+    const field = await screen.findByLabelText(/^Reason/);
+    expect(apply.disabled).toBe(true);
+    routes["POST /api/infra/plans/p1/apply"] = () => { current = { ...current, status: "applied" }; return [200, current]; };
+    fireEvent.change(field, { target: { value: "ticket 42" } });
+    fireEvent.click(apply);
+    expect(await screen.findByText("Applied.")).toBeTruthy();
+    expect(sent("POST", "/api/infra/plans/p1/apply")[1].body).toEqual({ reason: "ticket 42" });
+  });
   it("says why a second apply is refused", async () => {
     env = environment({ status: "plan_waiting", plan_id: "p1", protected: false });
     routes["POST /api/infra/plans/p1/apply"] = () => [409, { detail: { code: "running", message: "A run is already going in this environment." } }];
@@ -428,12 +442,13 @@ describe("plan", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
   it("lets a second person approve, or reject with a reason", async () => {
-    current = plan({ status: "approval", approval: approval() });
+    current = plan({ status: "approval", approval: approval({ requester_reason: "Price change for the sale" }) });
     routes["POST /api/infra/plans/p1/approve"] = () => { current = plan({ status: "applying", approval: approval({ decision: "approved", decided_by: "Sam", reason: "Checked" }) }); return [200, current]; };
     routes["POST /api/infra/plans/p1/reject"] = () => { current = plan({ status: "cancelled", approval: approval({ decision: "rejected", decided_by: "Sam", reason: "Not in the freeze" }) }); return [200, current]; };
     open("#/infra/build/e1");
     expect(await screen.findByText(/Ana asked/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByText("Their reason: Price change for the sale")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     const reject = screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement;
     expect(reject.disabled).toBe(true);

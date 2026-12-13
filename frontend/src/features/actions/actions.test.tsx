@@ -237,6 +237,20 @@ describe("action dialog", () => {
     expect(screen.queryByText("This is a production cluster.")).toBeNull();
   });
 
+  it("compliance mode: a reason is required and sent with the apply", async () => {
+    const calls = serve({ "POST /api/actions/p1/apply": [ok({ result: "done", job_id: null })] });
+    const onDone = vi.fn();
+    wrap(<ActionDialog plan={plan({ needs_reason: true })} onDone={onDone} onReview={vi.fn()} />);
+    const apply = button("Restart", dialog());
+    const field = screen.getByLabelText(/^Reason/);
+    fireEvent.change(field, { target: { value: "  " } });
+    expect(apply.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "ticket 42" } });
+    fireEvent.click(apply);
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(calls[0].body).toEqual({ reason: "ticket 42" });
+  });
+
   it("blocked plan can't be applied", () => {
     const blocked = plan({ action: "scale", apply_label: "Scale", blocked: ["Nothing changes: web already runs 3 replicas."] });
     wrap(<ActionDialog plan={blocked} onDone={vi.fn()} onReview={vi.fn()} />);
