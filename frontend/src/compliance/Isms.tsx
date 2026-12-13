@@ -158,6 +158,7 @@ function PolicyRow({ policy: p, people }: { policy: Policy; people: number | nul
   const [dirty, setDirty] = useState(false);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    publish.reset();
     save.mutate({ id: p.id, draft: field(e, "draft"), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => setDirty(false) });
   };
   return (
@@ -166,7 +167,7 @@ function PolicyRow({ policy: p, people }: { policy: Policy; people: number | nul
         <summary>
           <span className={s.badge} data-g={p.version ? p.unpublished ? "warn" : "done" : undefined}>{p.version ? p.unpublished ? "Edited" : "Published" : "Template"}</span>
           <b>{p.title}</b>
-          <span className={s.r}>{p.version && p.accepted_by_people && p.accepted !== null ? `Accepted by ${p.accepted} of ${people} people` : ""}</span>
+          <span className={s.r}>{p.version && p.accepted_by_people && p.accepted !== null ? `Accepted by ${p.accepted} of ${people} ${people === 1 ? "person" : "people"}` : ""}</span>
         </summary>
         <div className={s.fix}>
           <ControlLinks ids={p.controls} />
@@ -177,7 +178,7 @@ function PolicyRow({ policy: p, people }: { policy: Policy; people: number | nul
               <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
               <button className={s.btn} disabled={save.isPending}>Save</button>
-              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || publish.isPending} onClick={() => publish.mutate(p.id)}>Publish</button>}
+              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || publish.isPending} onClick={() => { save.reset(); publish.mutate(p.id); }}>Publish</button>}
               {admin && dirty && <span className={s.hint}>Save before publishing.</span>}
               <Failed error={save.error ?? publish.error} />
             </form>
@@ -213,7 +214,7 @@ export function Evidence({ library }: { library: Library }) {
       <Load q={q} what="The evidence">{() => q.data!.length === 0 ? <p className={s.empty}>No file has been uploaded.</p> : (
         <ul className={s.list}>{q.data!.map(f => (
           <li key={f.id} className={s.risk}>
-            <div><a href={`/api/compliance/evidence/${encodeURIComponent(f.id)}/file`} download><b>{f.name}</b></a>{f.note && <p>{f.note}</p>}<span className={s.hint}>Dated {day(f.evidence_date)}, {size(f.size)}, added by {f.added_by}.</span></div>
+            <div><a href={`/api/compliance/evidence/${encodeURIComponent(f.id)}/file`} download><b>{f.name}</b></a>{f.note && <p>{f.note}</p>}<div className={s.hint}>Dated {day(f.evidence_date)}, {size(f.size)}, added by {f.added_by}.</div></div>
             <ControlLinks ids={f.controls} />
           </li>
         ))}</ul>

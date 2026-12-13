@@ -72,6 +72,10 @@ async def test_a_member_accepts_the_published_version_once(comp, app_for):
     template = next(p for p in documents.POLICIES if p.id == "access-control").body
     await admin.put(policy, json={"draft": template})
     assert (await admin.post(f"{policy}/publish")).status_code == 409  # still says [Company]
+    security = next(p for p in documents.POLICIES if p.id == "information-security").body
+    other = "/api/compliance/policies/information-security"
+    await admin.put(other, json={"draft": security.replace("[Company]", "Acme")})
+    assert (await admin.post(f"{other}/publish")).status_code == 409  # other placeholders too
     await admin.put(policy, json={"draft": "Acme gives the least access."})
     operator = await app_for("operator")
     assert (await operator.post(f"{policy}/publish")).status_code == 403
@@ -130,4 +134,5 @@ async def test_coverage_and_export_hold_what_the_period_has(comp, app_for):
     answer = await admin.get(f"/api/compliance/export?period={period}")
     with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
         assert "NOT included" in z.read("README.txt").decode()
+        assert "management-system/records/risk.csv" in z.namelist()  # no Annex A id
         assert "statement-of-applicability.csv" in z.namelist()

@@ -42,10 +42,12 @@ def _csv(header: list[str], rows: list[list]) -> str:
 
 
 def folders(controls, layout: str) -> list[str]:
-    """The ISO ids or SOC 2 criteria these controls answer."""
+    """The ISO ids or SOC 2 criteria these controls answer. Some answer the standard's main
+    clauses only (the risk register): they go in "management-system", never nowhere."""
     wanted = set(controls)
     ids = {i for c in library.CONTROLS if c.id in wanted for i in getattr(c, LAYOUTS[layout])}
-    return sorted(f"A.{i}" if layout == "iso" else i for i in ids)
+    named = sorted(f"A.{i}" if layout == "iso" else i for i in ids)
+    return named or (["management-system"] if wanted else [])
 
 
 async def _audit_records(request: Request, start: date, end: date) -> tuple[list, dict | None]:

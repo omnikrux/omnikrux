@@ -3,6 +3,7 @@ coverage over an audit period, and each person's own tasks. Viewers read, Operat
 Admins publish and delete. No audit record, no change."""
 
 import hashlib
+import re
 from dataclasses import asdict
 from datetime import date
 from typing import Annotated
@@ -314,8 +315,9 @@ async def publish(policy_id: str, request: Request) -> dict:
         v = (await _published(session)).get(policy_id)
         if row is None:
             raise fail(409, "not_saved", "Adapt the template and save it first.")
-        if "[Company]" in row.draft:
-            raise fail(409, "placeholders", "Replace [Company] with your company's name first.")
+        left = [p for p in re.findall(r"\[[A-Z][^\]]*\]", doc.body) if p in row.draft]
+        if left:
+            raise fail(409, "placeholders", f"Replace {left[0]} with your own words first.")
         if v and v.body == row.draft:
             raise fail(409, "unchanged", "Nothing changed since the published version.")
         new = PolicyVersion(
