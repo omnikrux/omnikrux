@@ -7,8 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from omnikrux.hub.address import needs_https
-
 Status = Literal["pass", "fail", "unread"]
 Severity = Literal["blocker", "warning", "task"]
 
@@ -37,6 +35,14 @@ def fact(facts: dict, key: str) -> Any:
     return _value(facts, "checks", key)
 
 
+def number(facts: dict, key: str) -> int:
+    """A setting that counts: a whole number, never a bool (False == 0 would read as for ever)."""
+    value = setting(facts, key)
+    if type(value) is not int:
+        raise TypeError(key)
+    return value
+
+
 @dataclass(frozen=True)
 class Check:
     id: str
@@ -62,17 +68,17 @@ def _totp(f: dict) -> tuple[bool, str]:
 
 
 def _timeouts(f: dict) -> tuple[bool, str]:
-    idle, hours = setting(f, "idle_timeout"), setting(f, "session_length")
+    idle, hours = number(f, "idle_timeout"), number(f, "session_length")
     return idle <= 30 and hours <= 12, f"Idle timeout {idle} minutes, sessions last {hours} hours."
 
 
 def _tokens(f: dict) -> tuple[bool, str]:
-    days = setting(f, "token_days")
+    days = number(f, "token_days")
     return days <= 90, f"Service tokens may last up to {days} days."
 
 
 def _retention(f: dict) -> tuple[bool, str]:
-    days = setting(f, "audit_retention")
+    days = number(f, "audit_retention")
     if days == 0:
         return True, "Audit records are kept for ever."
     return days >= 400, f"Audit records are kept {days} days."
@@ -97,7 +103,7 @@ def _https(f: dict) -> tuple[bool, str]:
     address = fact(f, "public_address")
     if not isinstance(address, str) or not address:
         raise Unread("The hub does not share its public address yet.")
-    return not needs_https(address), f"The public address is {address}."
+    return address.startswith("https://"), f"The public address is {address}."  # as the hub asks
 
 
 def _key(f: dict) -> tuple[bool, str]:
@@ -334,13 +340,15 @@ def evaluate(facts: dict | str, clusters: list[dict] | str, attested: set[str]) 
                 results.append(_result(check, "pass" if ok else "fail", found))
             except Unread as exc:
                 results.append(_result(check, "unread", str(exc)))
-            except (TypeError, ValueError):  # a value of the wrong type is not a pass either
+            except (TypeError, ValueError, AttributeError, KeyError):  # a wrong shape never passes
                 results.append(_result(check, "unread", "OmniKrux gave a value this can't read."))
     if isinstance(facts, str):
         results.insert(0, _result(HUB, "unread", facts))
     if isinstance(clusters, str):
         results.append(_result(K0, "unread", f"The cluster list could not be read: {clusters}"))
     for cluster in clusters if isinstance(clusters, list) else ():
+        if not isinstance(cluster, dict) or not isinstance(cluster.get("id"), str):
+            continue
         title = f"Cluster {cluster.get('name') or cluster['id']}"
         results.append(
             _result(K0, "unread", "Cluster checks are not built yet.", cluster["id"], title)

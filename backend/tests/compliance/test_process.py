@@ -49,8 +49,8 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     facts_are(comp, FRESH)
     client = await app_for()
     view = (await client.post("/api/compliance/scans")).json()
-    assert view["open_blockers"] == 5  # H1, H8, H12, H13, H19
-    assert {p["check"] for p in view["passed"]} == {"H4", "H7", "H9", "H11", "H15", "H16"}
+    assert view["open_blockers"] == 6  # H1, H8, H11, H12, H13, H19
+    assert {p["check"] for p in view["passed"]} == {"H4", "H7", "H9", "H15", "H16"}
     kept = (
         await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
     ).json()
@@ -128,7 +128,7 @@ async def test_an_attestation_passes_its_check_at_the_next_scan(comp, app_for):
     assert comp.hub.audit[-1]["action"] == "compliance_attest"
     view = (await admin.post("/api/compliance/scans")).json()
     assert "H19" in {p["check"] for p in view["passed"]}
-    assert view["open_blockers"] == 4
+    assert view["open_blockers"] == 5
 
 
 async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app_for):
@@ -150,7 +150,7 @@ async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app
     assert record["details"]["reason"] == "Backups start with B1."
     assert (await admin.post("/api/compliance/risks", json=body)).status_code == 409
     view = (await admin.get("/api/compliance/process")).json()
-    assert view["open_blockers"] == 4
+    assert view["open_blockers"] == 5
     assert issue(view, "H13")["risk"]["owner"] == "CTO"
     assert view["risks"][0]["active"] is True
 
@@ -158,7 +158,7 @@ async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app
     assert ended.status_code == 200 and ended.json()["active"] is False
     assert comp.hub.audit[-1]["action"] == "compliance_exception_end"
     view = (await admin.get("/api/compliance/process")).json()
-    assert view["open_blockers"] == 5
+    assert view["open_blockers"] == 6
     assert (await admin.post(f"/api/compliance/risks/{risk.json()['id']}/end")).status_code == 404
 
 
@@ -268,11 +268,12 @@ async def test_no_audit_no_change_for_every_write(comp, app_for):
     assert view["tasks"][0]["done_at"] is None
 
 
-async def test_the_scan_reads_the_hub_for_the_person_and_the_daily_scan_alone(comp, app_for):
+async def test_every_scan_reads_the_whole_install_as_the_daily_scan_does(comp, app_for):
+    # A person's read would leave out mail accounts they can't use, so a plain one could pass.
     facts_are(comp, FRESH)
     await (await app_for()).post("/api/compliance/scans")
     await scan.run(comp.app.state, scan.DAILY)
-    assert comp.hub.fact_reads == [True, False]
+    assert comp.hub.fact_reads == [False, False]
 
 
 async def test_a_refused_read_says_why(comp, app_for):
@@ -318,7 +319,7 @@ async def test_turning_on_scans_first_then_asks_the_hub_for_the_person(comp, app
     answer = await admin.post("/api/compliance/on")
     assert answer.status_code == 200, answer.text
     (call,) = comp.hub.turned_on
-    assert call["person"] is True and call["body"]["open_blockers"] == 0
+    assert call["person"] is True and call["body"]["open_blockers"] == 0  # the hub checks Admin
     kept = [s["id"] for s in answer.json()["scans"]]
     assert call["body"]["scan_id"] == kept[1]  # the scan it turned on with, then the one after
     view = answer.json()
@@ -350,3 +351,65 @@ async def test_the_hubs_refusal_to_turn_on_is_passed_on(comp, app_for):
     answer = await admin.post("/api/compliance/on")
     assert answer.status_code == 409
     assert answer.json()["detail"] == {"code": "https_needed", "message": message}
+
+
+async def test_unread_facts_take_no_task_or_risk_and_never_turn_on(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    facts_are(comp, OUTAGE)
+    await admin.post("/api/compliance/scans")
+    expires = (date.today() + timedelta(days=30)).isoformat()
+    risk = {"check": "HUB", "reason": "r", "owner": "o", "expires": expires}
+    assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 409
+    assert (await admin.post("/api/compliance/tasks", json={"check": "HUB"})).status_code == 409
+    answer = await admin.post("/api/compliance/on")
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "facts_unread"
+    assert comp.hub.turned_on == []
+
+
+async def test_a_risk_that_ends_while_on_raises_its_blocker_as_new(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    facts_are(comp, with_ready("checks", "sso", False))
+    await admin.post("/api/compliance/scans")
+    expires = (date.today() + timedelta(days=30)).isoformat()
+    body = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
+    risk = (await admin.post("/api/compliance/risks", json=body)).json()
+    assert (await admin.post("/api/compliance/on")).status_code == 200
+    assert comp.hub.notices == []
+    await admin.post(f"/api/compliance/risks/{risk['id']}/end")
+    await scan.run(comp.app.state, scan.DAILY)
+    assert len(comp.hub.notices) == 1
+    view = (await admin.get("/api/compliance/process")).json()
+    assert issue(view, "H1")["task"]["created_by"] == scan.DAILY
+
+
+async def test_on_stays_on_screen_when_the_scan_after_it_is_not_kept(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    real = comp.app.state.audit.begin_app
+    calls = 0
+
+    async def second_fails(entry):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            from omnikrux.audit.store import AuditUnavailable
+
+            raise AuditUnavailable("full")
+        return await real(entry)
+
+    comp.app.state.audit.begin_app = second_fails
+    answer = await admin.post("/api/compliance/on")
+    assert answer.status_code == 503 and "is on" in answer.json()["detail"]["message"]
+    comp.app.state.audit.begin_app = real
+    assert (await admin.get("/api/compliance/process")).json()["on"] is True
+
+
+async def test_a_hub_failure_reaches_the_browser_as_bad_gateway(comp, app_for):
+    admin = await app_for()
+    await ready(comp, admin)
+    for status in (401, 500):
+        comp.hub.on_refused = (status, {"code": "x"})
+        answer = await admin.post("/api/compliance/on")
+        assert answer.status_code == 502, status

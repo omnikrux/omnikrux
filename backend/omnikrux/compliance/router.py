@@ -139,7 +139,7 @@ async def process(request: Request) -> dict:
         if r["status"] != "pass"
     ]
     return {
-        "on": last.facts.get("on") if last else None,
+        "on": True if state.switched_on else (last.facts.get("on") if last else None),
         "scan": _scan(last) if last else None,
         "open_blockers": sum(checks.blocks(r, set(active)) for r in results),
         "issues": issues,
@@ -169,7 +169,7 @@ async def _guarded(work):
 
 @router.post("/scans")  # scan.run holds the writing lock itself
 async def run_scan(request: Request) -> dict:
-    await _guarded(scan.run(request.app.state, actor_of(request), identity_of(request)))
+    await _guarded(scan.run(request.app.state, actor_of(request)))
     return await process(request)
 
 
@@ -179,7 +179,9 @@ async def turn_on(request: Request) -> dict:
     mode on for this person, then a scan that keeps what turning on set."""
     state, actor, who = request.app.state, actor_of(request), identity_of(request)
     async with state.writing:
-        made = await _guarded(scan._run(state, actor, who))
+        made = await _guarded(scan._run(state, actor))
+        if "unread" in made.facts:
+            raise fail(409, "facts_unread", f"{made.facts['unread']} Compliance mode stays off.")
         async with state.sessionmaker() as session:
             taken = await scan.accepted(session, state.clock().date())
         left = sum(checks.blocks(r, taken) for r in made.results)
@@ -196,11 +198,18 @@ async def turn_on(request: Request) -> dict:
         except HubUnreachable:
             raise fail(503, "hub_unreachable", "The hub can't be reached. Try again.") from None
         except HubAnswered as exc:
-            if isinstance(exc.detail, dict) and "message" in exc.detail:
+            # 401 is this app's join key and 5xx the hub's own fault: neither is the browser's.
+            if (
+                exc.status != 401
+                and exc.status < 500
+                and isinstance(exc.detail, dict)
+                and "message" in exc.detail
+            ):
                 raise HTTPException(exc.status, exc.detail) from None
-            raise fail(exc.status, "hub_refused", f"The hub answered HTTP {exc.status}.") from None
+            raise fail(502, "hub_refused", f"The hub answered HTTP {exc.status}.") from None
+        state.switched_on = True
         try:
-            await scan._run(state, actor, who)
+            await scan._run(state, actor)
         except AuditUnavailable as exc:
             message = f"Compliance mode is on, but the scan after it was not kept: {no_audit_message(exc)}"
             raise fail(503, "audit_unavailable", message) from None
@@ -209,6 +218,8 @@ async def turn_on(request: Request) -> dict:
 
 async def _issue(request: Request, check: str, target: str | None) -> dict:
     """The issue in the latest scan that a task or a risk is for."""
+    if check == checks.HUB.id:  # the scan closes it on its own once the facts are read
+        raise fail(409, "facts_unread", "This issue goes away once the hub's facts can be read.")
     async with request.app.state.sessionmaker() as session:
         last = await scan.latest(session)
     for result in last.results if last else ():

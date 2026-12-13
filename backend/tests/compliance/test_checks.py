@@ -84,7 +84,7 @@ def test_a_fresh_install_fails_what_the_switch_and_the_company_must_fix():
         "H8": "fail",  # 90 days retention
         "H9": "pass",  # chain intact
         "H10": "fail",  # no audit stream
-        "H11": "pass",  # on this machine only
+        "H11": "fail",  # http://, even on this machine: on needs https://
         "H12": "fail",  # key in the data folder
         "H13": "fail",  # no backup recorded
         "H15": "pass",  # hardened container
@@ -161,6 +161,8 @@ def test_https_needed_for_an_address_off_this_machine():
     assert result(run(with_("checks", "public_address", "http://ok.example")), "H11")["status"] == (
         "fail"
     )
+    for address in ("http://localhost:9998", "ftp://ok.example"):
+        assert result(run(with_("checks", "public_address", address)), "H11")["status"] == "fail"
 
 
 def test_plain_connections_are_named():
@@ -198,9 +200,10 @@ def test_each_cluster_is_an_issue_until_clusters_are_checked():
 def test_open_blockers_leave_out_what_turning_on_fixes_and_accepted_issues():
     results = run()
     blockers = {r["check"] for r in results if checks.blocks(r, accepted=set())}
-    assert blockers == {"H1", "H8", "H12", "H13", "H19"}
+    assert blockers == {"H1", "H8", "H11", "H12", "H13", "H19"}
     assert {r["check"] for r in results if checks.blocks(r, accepted={("H1", None)})} == {
         "H8",
+        "H11",
         "H12",
         "H13",
         "H19",
@@ -277,3 +280,22 @@ def test_checks_the_hub_does_not_share_yet_are_unread_warnings():
         found = result(results, check)
         assert (found["status"], found["severity"]) == ("unread", "warning"), check
         assert "does not share" in found["found"] and "yet" in found["found"], check
+
+
+def test_a_value_of_the_wrong_shape_is_unread_never_a_crash_or_a_pass():
+    for part, key, value in [
+        ("settings", "audit_retention", False),  # False == 0 would read as "kept for ever"
+        ("settings", "idle_timeout", True),
+        ("settings", "token_days", "90"),
+    ]:
+        found = result(
+            run(with_(part, key, value)),
+            {"audit_retention": "H8", "idle_timeout": "H5", "token_days": "H6"}[key],
+        )
+        assert found["status"] == "unread", key
+    facts = copy.deepcopy(FRESH)
+    facts["plain_connections"] = ["not a dict"]
+    facts["access"]["people"] = [7]
+    results = checks.evaluate(facts, [{"name": "no id"}], set())
+    assert result(results, "H16")["status"] == "unread"
+    assert result(results, "H4")["status"] == "unread"

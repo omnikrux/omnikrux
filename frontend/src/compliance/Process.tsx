@@ -106,7 +106,7 @@ function TurnOn() {
     <div className={s.form} role="group" aria-label="Turn compliance mode on">
       <p className={`${s.lede} ${s.wide}`}>OmniKrux scans once more, then the hub turns it on. From then on the break-glass account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched. Turning it off again takes an Admin of OmniKrux and a reason.</p>
       <div className={s.act}>
-        <button type="button" className={`${s.btn} ${s.primary}`} disabled={on.isPending} onClick={() => on.mutate()}>{on.isPending ? "Turning on…" : "Turn it on"}</button>
+        <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={on.isPending} onClick={() => on.mutate()}>{on.isPending ? "Turning on…" : "Turn it on"}</button>
         <button type="button" className={s.btn} disabled={on.isPending} onClick={() => setAsked(false)}>Cancel</button>
       </div>
       <Failed error={on.error} />
@@ -133,9 +133,9 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
           {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} />}
-          {operator && fix.kind !== "switch" && !i.task && !i.risk && <TaskForm issue={i} />}
+          {operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk && <TaskForm issue={i} />}
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
-          {admin && fix.kind !== "switch" && !i.risk && <RiskForm issue={i} />}
+          {admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk && <RiskForm issue={i} />}
         </div>
       </details>
     </li>

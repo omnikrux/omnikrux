@@ -15,7 +15,6 @@ from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
 from omnikrux.compliance import checks
 from omnikrux.compliance.models import Risk, Scan, Task, utc
-from omnikrux.security.identity import Identity
 
 log = logging.getLogger(__name__)
 
@@ -46,11 +45,12 @@ async def audited(state: Any, actor: str, action: Action, kind: str, name: str, 
     return result
 
 
-async def read_facts(state: Any, person: Identity | None) -> dict | str:
-    """The hub's compliance facts, for `person` (only the mail accounts they may use), or for the
-    daily scan alone; why not, in words, when they can't be read."""
+async def read_facts(state: Any) -> dict | str:
+    """The hub's compliance facts for the whole install, as the app itself: a person's read would
+    leave out the mail accounts they can't use, so a plain one could pass. Why not, in words, when
+    they can't be read."""
     try:
-        return await state.hub.call("GET", "/internal/compliance", person=person)
+        return await state.hub.call("GET", "/internal/compliance")
     except HubUnreachable:
         return "The hub can't be reached."
     except HubAnswered as exc:
@@ -101,18 +101,32 @@ def _on(scan: Scan | None) -> bool | None:
     return None if scan is None else scan.facts.get("on")
 
 
-async def run(state: Any, actor: str, person: Identity | None = None) -> Scan:
+async def run(state: Any, actor: str) -> Scan:
     """One scan at a time (`state.writing`), so a manual and the daily scan never both raise."""
     async with state.writing:
-        return await _run(state, actor, person)
+        return await _run(state, actor)
 
 
-async def _run(state: Any, actor: str, person: Identity | None) -> Scan:
+async def blocking_then(session, scan: Scan | None) -> set[tuple[str, str | None]]:
+    """What blocked when `scan` ran: a risk that ended or lapsed since makes its issue new again."""
+    if scan is None:
+        return set()
+    then = utc(scan.finished_at)
+    taken = {
+        (r.check_id, r.target)
+        for r in await session.scalars(select(Risk).where(Risk.created_at <= then))
+        if r.expires >= then.date() and (r.ended_at is None or utc(r.ended_at) > then)
+    }
+    return {(r["check"], r["target"]) for r in scan.results if checks.blocks(r, taken)}
+
+
+async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
-    facts = await state.read_facts(state, person)
+    facts = await state.read_facts(state)
     clusters = await read_clusters(state)
     async with state.sessionmaker() as session:
         before = await latest_read(session)
+        was = await blocking_then(session, before)
         taken = await accepted(session, started.date())
         results = checks.evaluate(facts, clusters, await attested(session, started))
     scan = Scan(
@@ -124,11 +138,6 @@ async def _run(state: Any, actor: str, person: Identity | None) -> Scan:
         results=results,
     )
     on = scan.facts.get("on") if isinstance(facts, dict) else _on(before)
-    was = {
-        (r["check"], r["target"])
-        for r in (before.results if before else ())
-        if r["status"] != "pass"
-    }
     new = [r for r in results if checks.blocks(r, taken) and (r["check"], r["target"]) not in was]
     # Unread facts raise nothing: the facts result would be a task no later scan could close.
     raise_new = bool(on and before and isinstance(facts, dict))
@@ -136,6 +145,8 @@ async def _run(state: Any, actor: str, person: Identity | None) -> Scan:
     details = {"blockers": blockers, "new_blockers": len(new) if raise_new else 0}
 
     async def keep() -> Scan:
+        if isinstance(facts, dict):
+            state.switched_on = False  # this scan says whether it is on
         async with state.sessionmaker() as session:
             session.add(scan)
             passed = {(r["check"], r["target"]) for r in results if r["status"] == "pass"}
