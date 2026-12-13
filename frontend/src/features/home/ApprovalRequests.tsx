@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson } from "../../api/http";
 import type { Plan } from "../../api/types";
-import home from "./KubernetesHome.module.css";
 import s from "./ApprovalRequests.module.css";
 
 export interface ChangeRequest {
@@ -53,7 +52,7 @@ function Row({ r, now }: { r: ChangeRequest; now: Date }) {
     {r.summary.length > 0 && <ul>{r.summary.map(line => <li key={line}>{line}</li>)}</ul>}
     {r.diff && <details><summary>Show change</summary><div className={s.diff}><pre aria-label="Before">{r.diff.before}</pre><pre aria-label="After">{r.diff.after}</pre></div></details>}
     {done && <p className={s.requestMeta} role="status">{done}</p>}
-    {act.isError && <p role="alert" className={home.notice}>{failure(act.error)}</p>}
+    {act.isError && <p role="alert" className={s.notice}>{failure(act.error)}</p>}
     {waiting && <div className={s.requestButtons}>
       {r.can_decide && <button type="button" disabled={act.isPending} onClick={() => run("approve", {})}>Approve</button>}
       {r.can_decide && !rejecting && <button type="button" onClick={() => setRejecting(true)}>Reject</button>}

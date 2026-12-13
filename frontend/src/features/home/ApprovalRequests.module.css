@@ -11,3 +11,4 @@
 .requestButtons button:disabled { opacity:.5; cursor:default; }
 .diff { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:8px; margin-top:6px; }
 .diff pre { margin:0; padding:8px; border:1px solid var(--rule); border-radius:6px; background:var(--surf-2); font-size:12px; overflow:auto; max-height:240px; }
+.notice { margin:6px 0 0; color:var(--warn); font-size:13px; line-height:1.5; }
