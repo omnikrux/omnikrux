@@ -12,6 +12,7 @@ It runs in the app's own container, and every run is written to the hub's audit 
 
 import argparse
 import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -152,6 +153,21 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def _sync(path: Path) -> None:
+    """Make a file, or a folder's list of names, survive a power cut."""
+    folder = path.is_dir()
+    if folder and os.name == "nt":  # Windows can't open a folder
+        return
+    fd = os.open(path, os.O_RDONLY if folder else os.O_RDWR)
+    try:
+        os.fsync(fd)
+    except OSError as exc:  # some network filesystems can't sync a folder
+        if not folder or exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+            raise
+    finally:
+        os.close(fd)
+
+
 def make_backup(settings: Settings, folder: Path) -> Path:
     """A consistent copy of the database while the app runs, in `folder`/<app>-<time>/. It is
     built under another name, so a backup that stopped halfway never looks like one."""
@@ -165,6 +181,7 @@ def make_backup(settings: Settings, folder: Path) -> Path:
         with closing(sqlite3.connect(source, timeout=30)) as con:
             con.execute("VACUUM INTO ?", (str(copy),))  # one read transaction: consistent
         os.chmod(copy, 0o600)
+        _sync(copy)
         manifest = {
             "app": app,
             "made_at": datetime.now(UTC).isoformat(),
@@ -173,12 +190,15 @@ def make_backup(settings: Settings, folder: Path) -> Path:
             "key_fingerprint": _fingerprint(_key(settings)),
         }
         write_private(partial / MANIFEST, json.dumps(manifest, indent=2).encode())
+        _sync(partial / MANIFEST)
+        _sync(partial)
         partial.rename(target)
     except BaseException:
         for file in partial.glob("*"):
             file.unlink()
         partial.rmdir()
         raise
+    _sync(folder)
     return target
 
 
@@ -226,6 +246,9 @@ async def note_backup(sessionmaker, record_id: int) -> None:
         async with sessionmaker() as session:
             row = await session.get(AuditRecord, record_id)
             if row is None or row.outcome != "succeeded" or row.action not in NOTED:
+                return
+            # Only the app's own run counts: nobody records another app's backup for it.
+            if row.app not in CHAINS or row.opened_by != (None if row.app == "hub" else row.app):
                 return
             finished = row.finished_at.replace(tzinfo=UTC).isoformat()
             await session.merge(HubSetting(key=f"last_{row.action}:{row.app}", value=finished))
@@ -331,6 +354,13 @@ async def restore_test(
     async with _audit(settings, app, database) as (audit, sessions):
         record = await audit.begin_app(_entry(app, actor, "restore_test", backup.name))
         try:
+            copy = backup / DB_FILE  # the scratch copy lands on the app's own volume
+            need = 2 * copy.stat().st_size if copy.is_file() else 0
+            if (free := shutil.disk_usage(database.parent).free) < need:
+                raise Refused(
+                    f"Not enough free space next to the database: the test needs about "
+                    f"{need // 2**20 + 1} MB and {free // 2**20} MB are free."
+                )
             with tempfile.TemporaryDirectory(dir=database.parent, prefix=".restore-test-") as work:
                 scratch = Path(work) / DB_FILE
                 stage(backup, scratch)
@@ -359,12 +389,14 @@ async def _check_chain(database: Path) -> None:
 
 
 def _in_use(database: Path) -> bool:
-    """Whether another connection has the database open (the app is still running)."""
+    """Whether another connection has the database open (the app is still running). If not,
+    its write-ahead log is folded into it, so no old log is left to move."""
     with closing(sqlite3.connect(database, timeout=0, isolation_level=None)) as con:
         try:
             con.execute("PRAGMA locking_mode=EXCLUSIVE")
             con.execute("BEGIN EXCLUSIVE")
             con.execute("ROLLBACK")
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except sqlite3.OperationalError as exc:
             return "locked" in str(exc) or "busy" in str(exc)
         except sqlite3.DatabaseError:  # damaged: a reason to restore, not to refuse
@@ -372,9 +404,17 @@ def _in_use(database: Path) -> bool:
     return False
 
 
-def _swap(staged: Path, database: Path, stamp: str) -> Path | None:
+def _flush(database: Path) -> None:
+    """Fold the write-ahead log into the file, which is about to be moved on its own."""
+    with closing(sqlite3.connect(database)) as con:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    if database.with_name(database.name + "-wal").exists():
+        raise Refused("The restored database couldn't be written out. Nothing was replaced.")
+
+
+def _swap(staged: Path, database: Path, stamp: str) -> tuple[Path | None, Callable[[], None]]:
     """Put `staged` where the database is; the old one, with its write-ahead log, is kept next
-    to it. Returns where it went."""
+    to it. Returns where it went and the undo."""
     kept = database.with_name(f"{database.stem}.replaced-{stamp}{database.suffix}")
     moved: list[tuple[Path, Path]] = []
     try:
@@ -389,16 +429,22 @@ def _swap(staged: Path, database: Path, stamp: str) -> Path | None:
         for old, new in moved:
             os.replace(new, old)
         raise
-    return kept if moved else None
+
+    def undo() -> None:
+        os.replace(database, staged)
+        for old, new in moved:
+            os.replace(new, old)
+
+    return kept if moved else None, undo
 
 
-def _place_key(settings: Settings, key: bytes, stamp: str) -> Callable[[], None]:
-    """Write the exported key into the volume, keeping one it replaces; returns the undo."""
+def _place_key(settings: Settings, key: bytes, stamp: str) -> None:
+    """Write the exported key into the volume, keeping one it replaces."""
     path = settings.data_dir / "secret.key"
     kept = path.with_name(f"secret.replaced-{stamp}.key")
     if path.is_file():
         if path.read_bytes().strip() == key:
-            return lambda: None
+            return
         os.replace(path, kept)
     try:
         write_private(path, key)
@@ -406,13 +452,6 @@ def _place_key(settings: Settings, key: bytes, stamp: str) -> Callable[[], None]
         if kept.exists():
             os.replace(kept, path)
         raise
-
-    def undo() -> None:
-        path.unlink()
-        if kept.exists():
-            os.replace(kept, path)
-
-    return undo
 
 
 async def restore(
@@ -449,13 +488,16 @@ async def restore(
         return key if key_file is not None and not settings.secret_key else None
 
     def replace(staged: Path, key: bytes | None) -> str:
-        undo = _place_key(settings, key, stamp) if key is not None else None
-        try:
-            kept = _swap(staged, database, stamp)
-        except OSError:
-            if undo:
+        # Staging takes a while: the app may have been started since the first look.
+        if database.is_file() and _in_use(database):
+            raise Refused("The database is in use. Stop the app first, then restore.")
+        kept, undo = _swap(staged, database, stamp)
+        if key is not None:  # after the database: a stop in between leaves the old key in place
+            try:
+                _place_key(settings, key, stamp)
+            except OSError:
                 undo()
-            raise
+                raise
         note = f" The replaced database is kept as {kept.name}." if kept else ""
         return f"Restored {backup.name}.{note}"
 
@@ -484,6 +526,7 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
             con.commit()
         async with _audit(settings, "hub", staged) as (audit, _):
             record = await audit.begin_app(entry)
+        _flush(staged)
         message = replace(staged, key)
     except Exception as exc:
         if database.is_file():

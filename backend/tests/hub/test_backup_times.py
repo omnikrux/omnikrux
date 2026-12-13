@@ -19,4 +19,15 @@ def test_the_hub_keeps_when_an_app_was_last_backed_up(hub):
         hub.internal(
             "POST", f"/internal/audit/{record}/finish", app="email", json={"outcome": outcome}
         )
+    # A cluster record from an app that reads clusters says nothing about a backup.
+    entry = {"by": "kubernetes", "scope": "cluster", "actor": "x", "action": "backup"}
+    entry |= {"cluster_id": "", "kind": "Backup"}
+    record = hub.internal("POST", "/internal/audit", app="kubernetes", json=entry).json()["id"]
+    finished = hub.internal(
+        "POST",
+        f"/internal/audit/{record}/finish",
+        app="kubernetes",
+        json={"outcome": "succeeded"},
+    )
+    assert finished.json() == {"finished": True}
     assert noted() == ["last_restore_test:email"]

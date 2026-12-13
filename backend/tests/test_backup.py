@@ -2,6 +2,7 @@ import json
 import sqlite3
 import threading
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
@@ -261,3 +262,81 @@ async def test_a_half_made_database_can_be_restored_over(tmp_path, hub):
     run(database, "CREATE TABLE left_over (x)")
     await backup.restore(hub, made, ACTOR, overwrite=True)
     assert colour(hub) == [("before",)]
+
+
+async def test_restore_looks_again_for_a_running_app_before_replacing(tmp_path, hub, monkeypatch):
+    made = await backed_up(hub, tmp_path / "out")
+    database = hub.data_dir / "omnikrux.db"
+    run(database, "UPDATE hub_settings SET value='after' WHERE key='colour'")
+    stage, started = backup.stage, []
+
+    def stage_then_start_the_app(source, target):
+        manifest = stage(source, target)
+        started.append(sqlite3.connect(database))
+        started[0].execute("SELECT * FROM hub_settings").fetchall()
+        return manifest
+
+    monkeypatch.setattr(backup, "stage", stage_then_start_the_app)
+    try:
+        with pytest.raises(backup.Refused, match="Stop the app"):
+            await backup.restore(hub, made, ACTOR, overwrite=True)
+    finally:
+        started[0].close()
+    assert colour(hub) == [("after",)]
+    assert not list(hub.data_dir.glob("omnikrux.replaced-*"))
+
+
+async def test_restore_test_refuses_a_nearly_full_volume(tmp_path, hub, monkeypatch):
+    made = await backed_up(hub, tmp_path / "out")
+    size = (made / "omnikrux.db").stat().st_size
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: SimpleNamespace(free=size))
+    with pytest.raises(backup.Refused, match="free space"):
+        await backup.restore_test(hub, made, ACTOR)
+    assert audit_rows(hub)[-1][:2] == ("restore_test", "failed")
+    assert not list(hub.data_dir.glob(".restore-test-*"))
+
+
+async def test_a_backup_is_synced_to_disk_before_it_gets_its_name(tmp_path, hub, monkeypatch):
+    synced = []
+    sync = backup._sync
+
+    def record(path):
+        synced.append(path.name)
+        sync(path)
+
+    monkeypatch.setattr(backup, "_sync", record)
+    made = backup.make_backup(hub, tmp_path / "out")
+    assert synced == ["omnikrux.db", "manifest.json", f".{made.name}.partial", "out"]
+
+
+def test_a_log_that_stays_stops_the_swap(tmp_path):
+    database = tmp_path / "omnikrux.db"
+    run(database, "PRAGMA journal_mode=WAL")
+    with closing(sqlite3.connect(database)) as other:
+        other.execute("CREATE TABLE t (x)")
+        other.commit()
+        with pytest.raises(backup.Refused, match="Nothing was replaced"):
+            backup._flush(database)
+
+
+async def test_a_key_that_cannot_be_written_leaves_the_database_as_it_was(
+    tmp_path, hub, monkeypatch
+):
+    made = await backed_up(hub, tmp_path / "out")
+    keyfile = tmp_path / "hub.key"
+    keyfile.write_bytes((hub.data_dir / "secret.key").read_bytes())
+    (hub.data_dir / "secret.key").unlink()
+    run(hub.data_dir / "omnikrux.db", "UPDATE hub_settings SET value='after' WHERE key='colour'")
+    write = backup.write_private
+
+    def no_key(path, data):
+        if path.name == "secret.key":
+            raise OSError("disk full")
+        write(path, data)
+
+    monkeypatch.setattr(backup, "write_private", no_key)
+    with pytest.raises(OSError, match="disk full"):
+        await backup.restore(hub, made, ACTOR, overwrite=True, key_file=keyfile)
+    assert colour(hub) == [("after",)]
+    assert not (hub.data_dir / "secret.key").exists()
+    assert not list(hub.data_dir.glob("omnikrux.replaced-*"))
