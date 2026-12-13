@@ -13,7 +13,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "deploy" / "helm" / "omnikrux"
-IMAGES = ("hub", "kubernetes", "monitoring", "email", "calendar", "infra")
+IMAGES = ("hub", "kubernetes", "monitoring", "email", "calendar", "infra", "compliance")
 APPS = IMAGES[1:]
 # Each app's own join key (OMNIKRUX_JOIN_KEY_<APP>), for rendering.
 KEYS = {f"OMNIKRUX_JOIN_KEY_{app.upper()}": app[0] * 40 for app in APPS}

@@ -130,6 +130,7 @@ async def test_an_app_cannot_take_another_apps_paths(directory):
 
 async def test_each_apps_real_prefixes_are_accepted(directory):
     from omnikrux.calendar.app import PREFIXES as calendar
+    from omnikrux.compliance.app import PREFIXES as compliance
     from omnikrux.email.app import PREFIXES as email
     from omnikrux.infra.app import PREFIXES as infra
     from omnikrux.kubernetes.main import PREFIXES as kubernetes
@@ -141,6 +142,7 @@ async def test_each_apps_real_prefixes_are_accepted(directory):
         ("email", email),
         ("calendar", calendar),
         ("infra", infra),
+        ("compliance", compliance),
     ):
         await directory.heartbeat(beat(app_id, prefixes))
 

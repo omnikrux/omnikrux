@@ -272,7 +272,9 @@ class AuditIn(BaseModel):
     diff: str | None = Field(default=None, max_length=200_000)
     cluster_name: str | None = Field(default=None, max_length=200)
     provider: str | None = Field(default=None, max_length=200)
-    app: Literal["monitoring", "email", "calendar", "infra"] | None = None  # for scope "app"
+    app: Literal["monitoring", "email", "calendar", "infra", "compliance"] | None = (
+        None  # for scope "app"
+    )
 
     @field_validator("details")
     @classmethod

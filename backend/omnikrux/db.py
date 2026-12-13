@@ -21,12 +21,14 @@ MONITORING_CHAIN = Path(__file__).parent / "monitoring" / "migrations"
 EMAIL_CHAIN = Path(__file__).parent / "email" / "migrations"
 CALENDAR_CHAIN = Path(__file__).parent / "calendar" / "migrations"
 INFRA_CHAIN = Path(__file__).parent / "infra" / "migrations"
+COMPLIANCE_CHAIN = Path(__file__).parent / "compliance" / "migrations"
 _VERSION_TABLES = {
     HUB_CHAIN: "alembic_version_hub",
     MONITORING_CHAIN: "alembic_version_monitoring",
     EMAIL_CHAIN: "alembic_version_email",
     CALENDAR_CHAIN: "alembic_version_calendar",
     INFRA_CHAIN: "alembic_version_infra",
+    COMPLIANCE_CHAIN: "alembic_version_compliance",
 }
 
 

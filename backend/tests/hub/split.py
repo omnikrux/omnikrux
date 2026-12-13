@@ -10,6 +10,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from omnikrux.calendar.app import create_app as create_calendar
+from omnikrux.compliance.app import create_app as create_compliance
 from omnikrux.config import Settings
 from omnikrux.email.app import create_app as create_email
 from omnikrux.hub.main import create_app as create_hub
@@ -25,6 +26,7 @@ KEYS = {
     "email": "e" * 40,
     "calendar": "c" * 40,
     "infra": "i" * 40,
+    "compliance": "g" * 40,
 }
 KEY = KEYS["kubernetes"]
 HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
@@ -95,6 +97,7 @@ async def split(
             "email": create_email,
             "calendar": create_calendar,
             "infra": create_infra,
+            "compliance": create_compliance,
         }
         for app_id in apps:
             sock = bind()

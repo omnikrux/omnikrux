@@ -1,12 +1,13 @@
 # OmniKrux: the hub plus the apps you choose.
-#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email, Calendar, Cloud
+#   docker compose --profile all up -d          the hub, Kubernetes, Monitoring, Email, Calendar, Cloud, Compliance
 #   docker compose --profile kubernetes up -d   the hub and Kubernetes only
 #   docker compose --profile monitoring up -d   the hub and Monitoring only
 #   docker compose --profile email up -d        the hub and Email only
 #   docker compose --profile calendar up -d     the hub and Calendar only
 #   docker compose --profile infra up -d        the hub and Cloud only
+#   docker compose --profile compliance up -d   the hub and Compliance only
 # Needs one join key per app in a .env file next to this one (see the README):
-# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR and _INFRA, each different.
+# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA and _COMPLIANCE, each different.
 # Only the hub's port is published; the apps are reached through it. At first start the hub
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
@@ -34,13 +35,14 @@ x-keys:
   email: &key-email "${OMNIKRUX_JOIN_KEY_EMAIL:?Set OMNIKRUX_JOIN_KEY_EMAIL in .env (openssl rand -hex 32)}"
   calendar: &key-calendar "${OMNIKRUX_JOIN_KEY_CALENDAR:?Set OMNIKRUX_JOIN_KEY_CALENDAR in .env (openssl rand -hex 32)}"
   infra: &key-infra "${OMNIKRUX_JOIN_KEY_INFRA:?Set OMNIKRUX_JOIN_KEY_INFRA in .env (openssl rand -hex 32)}"
+  compliance: &key-compliance "${OMNIKRUX_JOIN_KEY_COMPLIANCE:?Set OMNIKRUX_JOIN_KEY_COMPLIANCE in .env (openssl rand -hex 32)}"
 
 services:
   hub:
     <<: *app
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, email, calendar, infra, all]
+    profiles: [kubernetes, monitoring, email, calendar, infra, compliance, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -49,12 +51,13 @@ services:
       OMNIKRUX_JOIN_KEY_EMAIL: *key-email
       OMNIKRUX_JOIN_KEY_CALENDAR: *key-calendar
       OMNIKRUX_JOIN_KEY_INFRA: *key-infra
+      OMNIKRUX_JOIN_KEY_COMPLIANCE: *key-compliance
       # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
       # A TLS proxy in front of the hub: its IPs or networks, comma-separated. Only these may
       # say the browser came over HTTPS (X-Forwarded-Proto) and from which address.
       OMNIKRUX_TRUSTED_PROXIES: ${OMNIKRUX_TRUSTED_PROXIES:-}
-    networks: [kubernetes, monitoring, email, calendar, infra]
+    networks: [kubernetes, monitoring, email, calendar, infra, compliance]
     volumes:
       - ~/.kube:/kube:ro
       - hub-data:/data
@@ -137,6 +140,20 @@ services:
     volumes:
       - infra-data:/data
 
+  # Compliance: reads facts from the hub only; it holds no cluster or cloud login.
+  compliance:
+    <<: *app
+    build: {context: ., target: compliance}
+    image: omnikrux-compliance:dev
+    profiles: [compliance, all]
+    networks: [compliance]
+    environment:
+      OMNIKRUX_JOIN_KEY: *key-compliance
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://compliance:8087
+    volumes:
+      - compliance-data:/data
+
   # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
   #   docker compose --profile migrate run --rm migrate
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
@@ -157,6 +174,7 @@ networks:
   email:
   calendar:
   infra:
+  compliance:
 
 volumes:
   hub-data:
@@ -164,6 +182,7 @@ volumes:
   email-data:
   calendar-data:
   infra-data:
+  compliance-data:
   old-data:
     external: true
     name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

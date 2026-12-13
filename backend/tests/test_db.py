@@ -45,8 +45,10 @@ async def test_migration_matches_orm_model(tmp_settings):
     from omnikrux.calendar import models as calendar_models  # noqa: F401
     from omnikrux.cloud import models as cloud_models  # noqa: F401
     from omnikrux.clusters import models  # noqa: F401
+    from omnikrux.compliance import models as compliance_models  # noqa: F401
     from omnikrux.db import (
         CALENDAR_CHAIN,
+        COMPLIANCE_CHAIN,
         EMAIL_CHAIN,
         HUB_CHAIN,
         INFRA_CHAIN,
@@ -62,7 +64,10 @@ async def test_migration_matches_orm_model(tmp_settings):
         return not (type_ == "table" and name.startswith("alembic_version"))
 
     engine = make_engine(tmp_settings.db_url)
-    await init_db(engine, (HUB_CHAIN, MONITORING_CHAIN, EMAIL_CHAIN, CALENDAR_CHAIN, INFRA_CHAIN))
+    await init_db(
+        engine,
+        (HUB_CHAIN, MONITORING_CHAIN, EMAIL_CHAIN, CALENDAR_CHAIN, INFRA_CHAIN, COMPLIANCE_CHAIN),
+    )
     async with engine.connect() as conn:
         diff = await conn.run_sync(
             lambda c: compare_metadata(
