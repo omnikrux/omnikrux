@@ -58,6 +58,27 @@ async def test_the_account_is_read_typed_owned_and_judged(tmp_path, fake_cloud):
     assert CF_TOKEN not in shown
 
 
+async def test_buckets_of_every_jurisdiction_are_read_and_a_refused_one_keeps_its_rows(
+    tmp_path, fake_cloud
+):
+    estate(fake_cloud)
+    async with cloudflare_app(tmp_path, fake_cloud) as it:
+        rows = {r["name"]: r for r in (await get(it, "inventory/r2:bucket"))["rows"]}
+        assert {n: r["cells"]["jurisdiction"] for n, r in rows.items()} == {
+            "assets": "default",
+            "private-logs": "default",
+            "eu-data": "eu",
+            "gov-data": "fedramp",
+        }
+        fake_cloud.cloudflare.refused = {"eu"}
+        fake_cloud.cloudflare.buckets.pop()  # private-logs is gone, so its row goes
+        await it.synced(seconds=20)
+        names = {r["name"] for r in (await get(it, "inventory/r2:bucket"))["rows"]}
+        coverage = json.dumps(await get(it, "coverage"))
+    assert names == {"assets", "eu-data", "gov-data"}
+    assert "Workers R2 Storage: Read for the eu jurisdiction" in coverage
+
+
 async def test_a_missing_permission_is_named_and_dnssec_stays_unknown(tmp_path, fake_cloud):
     estate(fake_cloud)
     fake_cloud.cloudflare.forbidden = {"/dnssec", "/r2/"}

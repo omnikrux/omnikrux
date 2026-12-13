@@ -65,6 +65,10 @@ def estate(cloud) -> None:
         },
         {"name": "private-logs", "creation_date": CREATED, "location": "WEUR"},
     ]
+    c.elsewhere = {
+        "eu": [{"name": "eu-data", "creation_date": CREATED, "location": "WEUR"}],
+        "fedramp": [{"name": "gov-data", "creation_date": CREATED, "location": "ENAM"}],
+    }
     c.managed = {"assets": {"enabled": True, "bucketId": "b1", "domain": "pub-1.r2.dev"}}
     c.custom = {"private-logs": {"domains": []}}
 

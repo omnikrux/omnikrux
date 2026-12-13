@@ -1006,7 +1006,9 @@ class FakeCloudflare:
         self.records: dict[str, list[dict]] = {}  # by zone id
         self.packs: dict[str, list[dict]] = {}
         self.dnssec: dict[str, dict] = {}
-        self.buckets: list[dict] = []
+        self.buckets: list[dict] = []  # the default jurisdiction
+        self.elsewhere: dict[str, list[dict]] = {}  # buckets by jurisdiction header
+        self.refused: set[str] = set()  # jurisdictions the token cannot read
         self.managed: dict[str, dict] = {}  # by bucket name
         self.custom: dict[str, dict] = {}
         self.forbidden: set[str] = set()  # path parts the token has no permission for
@@ -1037,11 +1039,15 @@ class FakeCloudflare:
         if parts[0] == "accounts" and parts[2:] == ["audit_logs"]:
             return self._page(request, self.audit)
         if parts[0] == "accounts" and parts[2:] == ["r2", "buckets"]:
+            where = request.headers.get("cf-r2-jurisdiction", "default")
+            if where in self.refused:
+                return _cf_error(403, "no access to this jurisdiction")
+            buckets = self.buckets if where == "default" else self.elsewhere.get(where, [])
             start = int(request.query.get("cursor", 0))
             size = min(int(request.query.get("per_page", 20)), self.page_size)
-            more = start + size < len(self.buckets)
+            more = start + size < len(buckets)
             return web.json_response({"success": True, "errors": [], "result":
-                {"buckets": self.buckets[start : start + size]},
+                {"buckets": buckets[start : start + size]},
                 "result_info": {"cursor": str(start + size)} if more else {}})  # fmt: skip
         if parts[0] == "accounts" and parts[2:3] == ["r2"] and parts[-2:-1] == ["domains"]:
             table = self.managed if parts[-1] == "managed" else self.custom

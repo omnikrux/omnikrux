@@ -18,6 +18,8 @@ _CLOUD = "Cloudflare"
 PAGES = 200  # a runaway list stops here rather than looping
 # the zone's own name servers come and go with the zone
 _OWN = ("NS",)
+# R2 lists one jurisdiction at a time, chosen by a request header (none for the default one)
+_JURISDICTIONS = ("default", "eu", "fedramp")
 READ_ZONES = "Zone: Read"
 READ_DNS = "DNS: Read"
 READ_CERTS = "SSL and Certificates: Read"
@@ -25,7 +27,7 @@ READ_R2 = "Workers R2 Storage: Read"
 READ_AUDIT = "Account Settings: Read"
 
 
-async def _get(ctx: Ctx, path: str, what: str, permission: str) -> dict:
+async def _get(ctx: Ctx, path: str, what: str, permission: str, more: dict | None = None) -> dict:
     async def go():
         creds = await ctx.creds()
         return await ctx.http.json(
@@ -33,7 +35,7 @@ async def _get(ctx: Ctx, path: str, what: str, permission: str) -> dict:
             f"{ctx.endpoints.url('cloudflare_api')}/{path}",
             cloud=_CLOUD,
             action=f"read {what} (token permission {permission})",
-            headers={"Authorization": f"Bearer {creds['token']}"},
+            headers={"Authorization": f"Bearer {creds['token']}"} | (more or {}),
         )
 
     return await backoff(ctx, go)
@@ -178,36 +180,48 @@ async def collect(ctx: Ctx) -> Collected:
 
 async def _buckets(ctx: Ctx, account: str, covered, unread: set) -> list[Found]:
     ctx.step("r2:bucket", "global", "reading", None)
-    try:
-        listed, cursor = [], ""
-        for _ in range(PAGES):
-            reply = await _get(
-                ctx, f"accounts/{account}/r2/buckets?per_page=1000{cursor}", "R2 buckets", READ_R2
-            )
-            listed += (reply.get("result") or {}).get("buckets") or []
-            after = (reply.get("result_info") or {}).get("cursor")
-            if not after:
-                break
-            cursor = f"&cursor={after}"
-        out = [await _bucket(ctx, account, b) for b in listed]
-    except CloudError as exc:
-        if exc.status not in (401, 403):
-            raise
-        unread.add(("r2", None))
-        covered("r2:bucket", 0, "denied", f"a token with {READ_R2}")
-        return []
-    covered("r2:bucket", len(out))
+    out: list[Found] = []
+    denied = []
+    for jurisdiction in _JURISDICTIONS:
+        header = {} if jurisdiction == "default" else {"cf-r2-jurisdiction": jurisdiction}
+        try:
+            out += await _jurisdiction(ctx, account, jurisdiction, header)
+        except CloudError as exc:
+            # an account without EU or FedRAMP is refused in several ways: never fail the sync
+            skip = (401, 403) if jurisdiction == "default" else (400, 401, 403, 404)
+            if exc.status not in skip:
+                raise
+            unread.add(("r2", jurisdiction))  # its earlier rows are kept, the others are not
+            denied.append(jurisdiction)
+    if denied:
+        where = "" if "default" in denied else f" for the {' and '.join(denied)} jurisdiction"
+        covered("r2:bucket", len(out), "denied", f"a token with {READ_R2}{where}")
+    else:
+        covered("r2:bucket", len(out))
     return out
 
 
-async def _bucket(ctx: Ctx, account: str, doc: dict) -> Found:
+async def _jurisdiction(ctx: Ctx, account: str, jurisdiction: str, header: dict) -> list[Found]:
+    listed, cursor = [], ""
+    for _ in range(PAGES):
+        path = f"accounts/{account}/r2/buckets?per_page=1000{cursor}"
+        reply = await _get(ctx, path, "R2 buckets", READ_R2, header)
+        listed += (reply.get("result") or {}).get("buckets") or []
+        after = (reply.get("result_info") or {}).get("cursor")
+        if not after:
+            break
+        cursor = f"&cursor={after}"
+    return [await _bucket(ctx, account, b, jurisdiction, header) for b in listed]
+
+
+async def _bucket(ctx: Ctx, account: str, doc: dict, jurisdiction: str, header: dict) -> Found:
     name = doc["name"]
     base = f"accounts/{account}/r2/buckets/{name}/domains"
-    managed = (await _get(ctx, f"{base}/managed", "R2 bucket access", READ_R2)).get("result") or {}
-    custom = (await _get(ctx, f"{base}/custom", "R2 bucket access", READ_R2)).get("result") or {}
+    reply = await _get(ctx, f"{base}/managed", "R2 bucket access", READ_R2, header)
+    managed = reply.get("result") or {}
+    reply = await _get(ctx, f"{base}/custom", "R2 bucket access", READ_R2, header)
+    custom = reply.get("result") or {}
     public = bool(managed.get("enabled")) or bool(custom.get("domains"))
-    # shortcut: the default jurisdiction only; EU and FedRAMP buckets need their own header
-    jurisdiction = doc.get("jurisdiction") or "default"
     return Found(
         native_id=f"buckets/{account}/{name}/{jurisdiction}",
         name=name,
@@ -217,14 +231,14 @@ async def _bucket(ctx: Ctx, account: str, doc: dict) -> Found:
         region=(doc.get("location") or "global").lower(),
         tags={},
         created_at=parse_time(doc.get("creation_date")),
-        facts={"public": public},
+        facts={"public": public, "jurisdiction": jurisdiction},
         props={
             "name": name,
             "public": public,
             "storage_class": doc.get("storage_class"),
             "jurisdiction": jurisdiction,
         },
-        cells={"public": "Yes" if public else "No"},
+        cells={"public": "Yes" if public else "No", "jurisdiction": jurisdiction},
     )
 
 
