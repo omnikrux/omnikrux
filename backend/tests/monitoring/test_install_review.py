@@ -13,7 +13,7 @@ from omnikrux.config import Settings
 from omnikrux.monitoring.install.action import same_size
 from omnikrux.monitoring.install.facts import decode_release
 from omnikrux.monitoring.install.helm import HelmResult
-from omnikrux.monitoring.install.pins import CHARTS
+from omnikrux.monitoring.install.pins import CHARTS, HELM_VERSION
 from omnikrux.monitoring.install.settings import InstallSettings
 from omnikrux.monitoring.install.tools import ToolsCheck, ToolsStatus
 from tests.actions.clusters import kubeconfig_named
@@ -648,7 +648,7 @@ async def test_tools_route_lists_the_pinned_charts(env):
     assert r.status_code == 200
     body = r.json()
     assert body["available"] is True and body["message"] is None
-    assert body["helm_version"] == "v4.3.1"
+    assert body["helm_version"] == f"v{HELM_VERSION}"
     assert body["charts"] == [
         {"key": key, "version": pin.version, "app_version": pin.app_version}
         for key, pin in CHARTS.items()

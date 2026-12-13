@@ -62,11 +62,11 @@ RUN set -eu; \
 
 FROM fetch AS monitoring-tools
 ARG TARGETARCH
-# Helm 4.3.1, from the release's linux archive .sha256sum files:
-# https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz.sha256sum (and -linux-arm64)
-ARG HELM_VERSION=4.3.1
-ARG HELM_AMD64_SHA256=0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
-ARG HELM_ARM64_SHA256=8cf8f66ecbc252ac8f7f06cca68aba88508ddfde3a6a34feb1678ad1694b4f88
+# Helm 4.3.2, from the release's linux archive .sha256sum files:
+# https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum (and -linux-arm64)
+ARG HELM_VERSION=4.3.2
+ARG HELM_AMD64_SHA256=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+ARG HELM_ARM64_SHA256=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
 # kube-prometheus-stack 93.1.1 (app v0.95.1), the archive's digest in
 # https://prometheus-community.github.io/helm-charts/index.yaml
 ARG KPS_CHART_VERSION=93.1.1
@@ -135,8 +135,11 @@ RUN --mount=type=cache,target=/root/.cache/uv set -eu; \
 
 # The runtime base every image starts from. tini is PID 1: it forwards signals and reaps the
 # helm and cloud plugin child processes. pip is dropped: nothing installs at run time.
+# apk upgrade takes Alpine's security fixes that are newer than the pinned base image. A cached
+# layer keeps the old packages: when scripts/scan.sh reports them, build with --no-cache.
 FROM ${PYTHON_IMAGE} AS python
 RUN set -eu; \
+    apk upgrade --no-cache; \
     apk add --no-cache tini; \
     rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
     addgroup -g 10001 -S omnikrux; \
