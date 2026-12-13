@@ -78,6 +78,7 @@ export function parseHash(hash: string): HashTarget {
   if (hash === "#/email" || hash.startsWith("#/email/")) return { app: "email" };
   if (hash === "#/calendar" || hash.startsWith("#/calendar/")) return { app: "calendar" };
   if (hash === "#/infra" || hash.startsWith("#/infra/")) return { app: "infra" };
+  if (hash === "#/compliance" || hash.startsWith("#/compliance/")) return { app: "compliance" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }
   const kind = /^#kind=(.+)$/.exec(hash);
