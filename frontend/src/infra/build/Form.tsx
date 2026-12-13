@@ -61,21 +61,30 @@ function Rows({ f, value, onChange, certificates, path, provider }: { f: Field; 
 }
 
 /** Native provider arguments, passed through. A value that reads as JSON is kept as JSON. */
-function Extras({ value, provider, onChange }: { value: Rec; provider: string; onChange(v: Rec): void }) {
+// the plain words for the extras a cloud asks for (codegen/check.py says the same)
+const EXTRA_LABELS: Record<string, string> = {
+  resource_pool_id: "Resource pool", datastore_id: "Datastore", distributed_virtual_switch_uuid: "Distributed switch",
+  key_vault_id: "Key Vault id", issuer_name: "Issuer name", issuer_certificate_authority_id: "Certificate authority id",
+  node_image_id: "Node image id", delegated_subnet_id: "Subnet delegated to the database", private_dns_zone_id: "Private DNS zone id",
+};
+
+function Extras({ value, provider, needed, onChange }: { value: Rec; provider: string; needed: string[]; onChange(v: Rec): void }) {
   const [name, setName] = useState("");
   const parse = (s: string) => { try { return JSON.parse(s) as unknown; } catch { return s; } };
   const add = () => { const n = name.trim(); if (n && !n.startsWith("_") && !(n in value)) onChange({ ...value, [n]: "" }); setName(""); };
   // Names starting with _ belong to OmniKrux (the import id): not shown, kept on save.
-  const shown = Object.entries(value).filter(([k]) => !k.startsWith("_"));
+  // What the cloud still needs has its own row, so nobody has to know the argument's name.
+  const shown: [string, unknown][] = [...Object.entries(value).filter(([k]) => !k.startsWith("_")), ...needed.filter(k => !(k in value)).map(k => [k, ""] as [string, unknown])];
   return (
     <details className={styles.extras} open={shown.length > 0 || undefined}>
       <summary>Extras for {providerOf(provider).label} <small>only used there</small></summary>
       {shown.map(([k, v]) => {
         const text = typeof v === "string" ? v : JSON.stringify(v);
+        const label = EXTRA_LABELS[k] ?? k;
         return (
           <div key={k} className={styles.extra}>
-            <label className={styles.fl}><span>{k}</span><input className={shared.field} key={text} defaultValue={text} spellCheck={false} onBlur={e => { if (e.target.value !== text) onChange({ ...value, [k]: parse(e.target.value) }); }} /></label>
-            <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${k}`} onClick={() => onChange(Object.fromEntries(Object.entries(value).filter(([x]) => x !== k)))}>Remove</button>
+            <label className={styles.fl}><span>{label}</span><input className={shared.field} key={text} defaultValue={text} spellCheck={false} onBlur={e => { if (e.target.value !== text) onChange({ ...value, [k]: parse(e.target.value) }); }} /></label>
+            {k in value && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${label}`} onClick={() => onChange(Object.fromEntries(Object.entries(value).filter(([x]) => x !== k)))}>Remove</button>}
           </div>
         );
       })}
@@ -176,7 +185,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
             </label>
           );
       })}
-      <Extras value={def.extras} provider={def.provider} onChange={extras => onChange({ ...def, extras })} />
+      <Extras value={def.extras} provider={def.provider} needed={mine.map(p => p.field.split(".")).filter(([top, name]) => top === "extras" && name in EXTRA_LABELS).map(([, name]) => name)} onChange={extras => onChange({ ...def, extras })} />
       {secrets.length > 0 && <div><h3>Secrets</h3>{secrets.map(s => <Secret key={s.id} id={s.id} name={s.name} />)}</div>}
       <button type="button" className={`${shared.btn} ${styles.removeDef}`} onClick={onDelete}>Remove from environment</button>
     </>

@@ -233,6 +233,17 @@ def test_vsphere_types():
     check_golden("vsphere", codegen.render(environment))
 
 
+def test_vsphere_says_what_is_missing_in_plain_words():
+    empty = [d | {"core": {}, "links": []} for d in proxmox_environment()["definitions"]]
+    said = [
+        p["message"]
+        for d in vsphere_environment()["definitions"] + empty
+        for p in codegen.validate(d | {"extras": {}})
+    ]
+    assert {"Resource pool is needed.", "Datastore is needed."} <= set(said)
+    assert not [m for m in said if "_" in m]
+
+
 def test_a_vsphere_disk_without_a_vm_says_so():
     disk = make("oci", "data", "disk", {"size_gb": 10}) | {"provider": "vsphere", "extras": {}}
     assert {"field": "links", "message": "Attach this to a VM."} in codegen.validate(disk)
