@@ -56,6 +56,8 @@ async def test_an_open_period_is_told_to_the_hub_before_it_is_saved(comp, app_fo
     assert comp.hub.holds[-1] == {"start": "2026-01-01"}
     await admin.put(f"{path}/{made['id']}", json={"fields": PERIOD | {"status": "closed"}})
     assert comp.hub.holds[-1] == {"start": None}
+    operator = await app_for("operator")
+    assert (await operator.put(f"{path}/{made['id']}", json={"fields": PERIOD})).status_code == 403
     comp.hub.hold_down = True
     assert (await admin.post(path, json={"fields": PERIOD})).status_code == 503
     assert len((await admin.get(path)).json()) == 1

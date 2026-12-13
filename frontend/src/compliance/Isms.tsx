@@ -58,7 +58,8 @@ function Delete({ kind, record }: { kind: string; record: Rec }) {
 
 function RecordList({ kind }: { kind: RecordKind }) {
   const q = useRecords(kind.id);
-  const operator = useCan("compliance", "operator");
+  // changing an audit period can lift the retention hold, so it takes Admin
+  const operator = useCan("compliance", kind.id === "audit-period" ? "admin" : "operator");
   return (
     <>
       <p className={s.lede}>{kind.hint}</p>

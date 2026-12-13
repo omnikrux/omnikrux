@@ -54,9 +54,10 @@ async def keep_floor(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
     """The shortest retention allowed: longer in compliance mode."""
     async with sessionmaker() as session:
         row = await session.get(HubSetting, COMPLIANCE_KEY)
-    if row is None or not json.loads(row.value).get("on"):
-        return KEEP_MIN
-    return max(KEEP_MIN_STRICT, await open_audit_period_days(sessionmaker))
+    on = row is not None and json.loads(row.value).get("on")
+    # an open period holds its records even after compliance mode is turned off
+    base = KEEP_MIN_STRICT if on else KEEP_MIN
+    return max(base, await open_audit_period_days(sessionmaker))
 
 
 async def keep_setting(

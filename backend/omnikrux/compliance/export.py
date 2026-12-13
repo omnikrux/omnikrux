@@ -1,6 +1,7 @@
 """The auditor's download: a zip with a folder per ISO Annex A control, or per SOC 2 criterion,
 holding what an audit period has for it, and the audit records of the period."""
 
+import asyncio
 import csv
 import io
 import json
@@ -18,7 +19,7 @@ from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.api import FORMULA_START
 from omnikrux.audit.store import actor_of
 from omnikrux.compliance import isms, library, scan
-from omnikrux.compliance.models import Record
+from omnikrux.compliance.models import Evidence, Record
 from omnikrux.compliance.router import ROLES, fail, refuse_cross_origin
 from omnikrux.security.identity import identity_of, require
 from omnikrux.security.secrets import SecretBox
@@ -75,12 +76,14 @@ async def _audit_records(request: Request, start: date, end: date) -> tuple[list
             return records, chain
 
 
-def build(out, layout: str, period: dict, found: dict, soa: list, box: SecretBox) -> None:
-    """Write everything but the audit records into the zip."""
-    for e in found["evidence"]:
-        data = box.decrypt(e.data)
-        for folder in folders(e.controls, layout):
-            out.writestr(f"{folder}/files/{e.id}-{e.name}", data)
+def add_file(out, layout: str, e, blob: bytes, box: SecretBox) -> None:
+    data = box.decrypt(blob)
+    for folder in folders(e.controls, layout):
+        out.writestr(f"{folder}/files/{e.id}-{e.name}", data)
+
+
+def build(out, layout: str, found: dict, soa: list) -> None:
+    """Write the records, policies, checks and statement of applicability into the zip."""
     by_folder: dict[tuple[str, str], list] = {}
     for r in found["records"]:
         kind = isms.KINDS[r.kind]
@@ -135,8 +138,6 @@ async def export(
     async with state.sessionmaker() as session:
         row, start, end = await isms.period_of(session, period)
         found = await isms.gather(session, start, end)
-        for e in found["evidence"]:
-            await session.refresh(e, ["data"])
         answered = await session.scalars(select(Record).where(Record.kind == "soa"))
         soa = [r.fields for r in answered]
     records, chain = await _audit_records(request, start, end)
@@ -145,7 +146,12 @@ async def export(
     async def work():
         file = tempfile.SpooledTemporaryFile(max_size=50 * CHUNK)  # noqa: SIM115
         with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as out:
-            build(out, layout, row.fields, found, soa, SecretBox.from_settings(state.settings))
+            box = SecretBox.from_settings(state.settings)
+            async with state.sessionmaker() as session:
+                for e in found["evidence"]:  # one file in memory at a time
+                    blob = await session.scalar(select(Evidence.data).where(Evidence.id == e.id))
+                    await asyncio.to_thread(add_file, out, layout, e, blob, box)
+            await asyncio.to_thread(build, out, layout, found, soa)
             if chain is None:
                 audit = (
                     "Audit records: NOT included. Reading them takes Auditor on OmniKrux; "

@@ -130,6 +130,8 @@ async def _hold(state, session, changed: str, fields: dict | None) -> None:
 
 
 async def _save(request: Request, kind: str, record_id: str | None, given: dict) -> dict:
+    if kind == "audit-period":  # changing one can lift the retention hold
+        require(request, "compliance", "admin")
     state = request.app.state
     found = _kind(kind)
     fields = clean(found, given)

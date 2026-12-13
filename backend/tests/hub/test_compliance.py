@@ -798,7 +798,7 @@ def hold(hub, start, app="compliance"):
     )  # fmt: skip
 
 
-def test_an_open_audit_period_holds_the_retention_while_on(hub):
+def test_an_open_audit_period_holds_the_retention(hub):
     assert hold(hub, "2000-01-01", app="email").status_code == 403
     assert turn_on(hub).status_code == 200
     floor = lambda: hub.run(keep_floor(hub.app.state.sessionmaker))
@@ -808,6 +808,10 @@ def test_an_open_audit_period_holds_the_retention_while_on(hub):
     assert floor() == 500
     assert hold(hub, None).status_code == 200
     assert floor() == 400
+    hold(hub, started.isoformat())
+    off = hub.post("/api/hub/compliance/off", json=OFF)
+    assert off.status_code == 200, off.text
+    assert floor() == 500
 
 
 def test_the_compliance_app_reads_a_periods_records_for_an_auditor(hub):
