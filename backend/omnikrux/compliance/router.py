@@ -118,7 +118,7 @@ async def process(request: Request) -> dict:
         "scan": _scan(last) if last else None,
         "open_blockers": sum(checks.blocks(r, set(active)) for r in results),
         "issues": issues,
-        "passed": [{"check": r["check"], "title": r["title"], "found": r["found"]} for r in results if r["status"] == "pass"],
+        "passed": [{"check": r["check"], "title": r["title"], "found": r["found"], "controls": r["controls"]} for r in results if r["status"] == "pass"],
         "tasks": [_task(t) for t in tasks],
         "risks": [_risk(r, today) for r in risks],
         "scans": [_scan(s) for s in scans],

@@ -1,0 +1,218 @@
+import { type FormEvent, type ReactNode } from "react";
+import { failure } from "../api/http";
+import { useCan } from "../api/useCan";
+import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result } from "./api";
+import s from "./Compliance.module.css";
+
+export const PROCESS_TITLE = "Make OmniKrux ISO 27001 and SOC 2 compliant";
+export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
+const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
+// Local calendar dates for date inputs: toISOString would shift them across midnight.
+const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const field = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
+
+type Group = "blocks" | "switch" | "warn" | "risk";
+const GROUPS: { id: Group; title: string; lede: string }[] = [
+  { id: "blocks", title: "Blocks compliance mode", lede: "Fix each one, or accept it as a risk with a reason, an owner and an end date." },
+  { id: "switch", title: "Set when compliance mode is turned on", lede: "Turning compliance mode on changes these settings for every person." },
+  { id: "warn", title: "Worth fixing", lede: "These do not block compliance mode, but an auditor may ask about them." },
+  { id: "risk", title: "Accepted as risks", lede: "Kept in the risk register until they end or expire." },
+];
+const groupOf = (i: Issue): Group => i.risk ? "risk" : i.fix.kind === "switch" ? "switch" : i.severity === "blocker" ? "blocks" : "warn";
+const BADGE: Record<Group, string> = { blocks: "Blocker", switch: "Turn on", warn: "Warning", risk: "Accepted" };
+
+function Failed({ error }: { error: unknown }) {
+  return error ? <p className={s.err} role="alert">{failure(error)}</p> : null;
+}
+export function ControlLinks({ ids }: { ids: string[] }) {
+  return <span className={s.maps}>{ids.map(id => <a key={id} href={controlHash(id)}>{id}</a>)}</span>;
+}
+function Load({ q, what, children }: { q: { isError: boolean; error: unknown; data?: unknown; refetch: () => unknown }; what: string; children: () => ReactNode }) {
+  if (q.isError) return <div className={s.alert} role="alert"><div><b>{what} could not be loaded</b>{failure(q.error)}</div><button type="button" className={s.btn} onClick={() => void q.refetch()}>Try again</button></div>;
+  if (!q.data) return <p className={s.hint} role="status">Loading…</p>;
+  return <>{children()}</>;
+}
+
+export function Overview() {
+  const q = useProcess();
+  const admin = useCan("compliance", "admin");
+  const scan = useChange(runScan);
+  return (
+    <>
+      <section className={`${s.island} ${s.hero}`} aria-labelledby="cmp-process">
+        <h2 id="cmp-process">{PROCESS_TITLE}</h2>
+        <div className={s.three}>
+          <div><h3>What it checks</h3><p>How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections.</p></div>
+          <div><h3>What it changes</h3><p>No setting on its own. You apply each fix, and turning compliance mode on sets the strict sign-in and session rules. Every change is written to the audit trail.</p></div>
+          <div><h3>What stays your company’s work</h3><p>Policies, people, suppliers, the identity provider’s own MFA and the audit itself. These become tasks with an owner, and attestations you sign.</p></div>
+        </div>
+        <p className={s.note}>OmniKrux helps you meet ISO 27001 and SOC 2 controls and keeps each scan as dated evidence. Only an accredited auditor certifies a company.</p>
+        <div className={s.act}>
+          {admin && <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>}
+          {q.data?.scan ? <span className={s.hint}>Last scan {when(q.data.scan.finished_at)} by {q.data.scan.started_by}. OmniKrux scans again every day.</span>
+            : q.data && <span className={s.hint}>{admin ? "Nothing has been checked yet." : "Nothing has been checked yet. An admin of Compliance runs the first scan."}</span>}
+        </div>
+        <Failed error={scan.error} />
+      </section>
+      <Load q={q} what="The process">{() => <Results view={q.data as ProcessView} />}</Load>
+    </>
+  );
+}
+
+function Results({ view }: { view: ProcessView }) {
+  if (!view.scan) return null;
+  const by = (g: Group) => view.issues.filter(i => groupOf(i) === g);
+  return (
+    <>
+      {view.scan.unread && <div className={s.alert} role="alert"><div><b>Most checks could not run</b>{view.scan.unread} The results below say what could not be read.</div></div>}
+      <section className={s.island} aria-labelledby="cmp-state">
+        <h2 id="cmp-state" className={s.state} data-open={view.open_blockers > 0}>
+          {view.open_blockers === 0 ? "Nothing blocks compliance mode." : `${view.open_blockers} ${view.open_blockers === 1 ? "issue blocks" : "issues block"} compliance mode.`}
+        </h2>
+        <p className={s.lede}>Compliance mode is {view.on ? "on" : view.on === false ? "off" : "in an unknown state"}. {view.issues.length} of {view.issues.length + view.passed.length} checks need something.</p>
+        {GROUPS.map(g => { const list = by(g.id); return list.length > 0 && (
+          <div key={g.id} className={s.group}>
+            <h3>{g.title}<span>{list.length}</span></h3>
+            <p className={s.hint}>{g.lede}</p>
+            <ul className={s.list}>{list.map(i => <IssueRow key={`${i.check}:${i.target ?? ""}`} issue={i} group={g.id} />)}</ul>
+          </div>
+        ); })}
+        {view.passed.length > 0 && (
+          <div className={s.group}>
+            <h3>Passed<span>{view.passed.length}</span></h3>
+            <ul className={s.list}>{view.passed.map(p => <li key={p.check} className={s.pass}><b>{p.title}</b><span className={s.hint}>{p.found}</span><ControlLinks ids={p.controls} /></li>)}</ul>
+          </div>
+        )}
+      </section>
+      <section className={s.island} aria-labelledby="cmp-evidence">
+        <h2 id="cmp-evidence" className={s.h2}>Evidence</h2>
+        <p className={s.lede}>Each scan is kept as it ran: what OmniKrux said about itself and every result.</p>
+        <ul className={s.list}>{view.scans.map(x => <li key={x.id}><a className={s.scan} href={scanHash(x.id)}><b>{when(x.finished_at)}</b><span>{x.started_by}</span><span className={s.r}>{x.unread ? "Could not read the facts" : x.issues === 0 ? "No issues" : `${x.issues} ${x.issues === 1 ? "issue" : "issues"}`}</span></a></li>)}</ul>
+      </section>
+    </>
+  );
+}
+
+function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
+  const operator = useCan("compliance", "operator");
+  const admin = useCan("compliance", "admin");
+  const fix = i.fix;
+  return (
+    <li>
+      <details className={s.issue}>
+        <summary>
+          <span className={s.badge} data-g={group}>{i.status === "unread" ? "Not checked" : BADGE[group]}</span>
+          <b>{i.title}</b>
+          <span className={s.r}>{i.task ? (i.task.due ? `Task due ${day(i.task.due)}` : "Task open") : ""}</span>
+        </summary>
+        <div className={s.fix}>
+          <p>{i.found}</p>
+          <ControlLinks ids={i.controls} />
+          {fix.steps.length > 0 && <ol>{fix.steps.map(step => <li key={step}>{step}</li>)}</ol>}
+          {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
+          {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
+          {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} />}
+          {operator && fix.kind !== "switch" && !i.task && !i.risk && <TaskForm issue={i} />}
+          {operator && i.attest && i.task && <AttestForm id={i.task.id} />}
+          {admin && fix.kind !== "switch" && !i.risk && <RiskForm issue={i} />}
+        </div>
+      </details>
+    </li>
+  );
+}
+
+function Apply({ fix }: { fix: Extract<Result["fix"], { kind: "apply" }> }) {
+  const m = useChange(applyFix);
+  return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} disabled={m.isPending} onClick={() => m.mutate(fix)}>{m.isPending ? "Applying…" : fix.label}</button><span className={s.hint}>Changes the setting as you, audited, then scans again.</span><Failed error={m.error} /></div>;
+}
+
+function TaskForm({ issue }: { issue: Issue }) {
+  const m = useChange(addTask);
+  return (
+    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner: field(e, "owner"), due: field(e, "due") || null }); }}>
+      <label>Owner<input name="owner" maxLength={200} placeholder="Who does it" /></label>
+      <label>Due<input name="due" type="date" min={inDays(0)} defaultValue={inDays(14)} /></label>
+      <button className={s.btn} disabled={m.isPending}>Make a task</button>
+      <Failed error={m.error} />
+    </form>
+  );
+}
+
+function AttestForm({ id }: { id: string }) {
+  const m = useChange(attest);
+  return (
+    <form className={s.form} aria-label="Attest" onSubmit={e => { e.preventDefault(); m.mutate({ id, note: field(e, "note") }); }}>
+      <label className={s.wide}>What you checked, and where the proof is<textarea name="note" required maxLength={2000} rows={2} /></label>
+      <button className={s.btn} disabled={m.isPending}>Attest</button>
+      <span className={s.hint}>Counts for a year, then the check asks again.</span>
+      <Failed error={m.error} />
+    </form>
+  );
+}
+
+function RiskForm({ issue }: { issue: Issue }) {
+  const m = useChange(acceptRisk);
+  return (
+    <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
+      <label className={s.wide}>Why the company accepts it<textarea name="reason" required maxLength={2000} rows={2} /></label>
+      <label>Owner<input name="risk-owner" required maxLength={200} /></label>
+      <label>Ends<input name="expires" type="date" required min={inDays(1)} max={inDays(365)} defaultValue={inDays(90)} /></label>
+      <button className={s.btn} disabled={m.isPending}>Accept as a risk</button>
+      <Failed error={m.error} />
+    </form>
+  );
+}
+
+export function Risks() {
+  const q = useProcess();
+  const admin = useCan("compliance", "admin");
+  const end = useChange(endRisk);
+  return (
+    <section className={s.island} aria-labelledby="cmp-risks">
+      <h2 id="cmp-risks" className={s.h2}>Risk register</h2>
+      <p className={s.lede}>Issues the company chose to accept, each with a reason, an owner and an end date. An ended or expired risk stays here as a record.</p>
+      <Failed error={end.error} />
+      <Load q={q} what="The risk register">{() => { const risks = (q.data as ProcessView).risks; return risks.length === 0
+        ? <p className={s.empty}>No risk has been accepted. Accept one from an issue on the <a href="#/compliance">Overview</a>.</p>
+        : <ul className={s.list}>{risks.map(r => (
+          <li key={r.id} className={s.risk}>
+            <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
+            <span className={s.badge} data-g={r.active ? "risk" : "done"}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
+            {admin && r.active && <button type="button" className={s.btn} disabled={end.isPending} onClick={() => end.mutate(r.id)}>End</button>}
+          </li>
+        ))}</ul>; }}</Load>
+    </section>
+  );
+}
+
+export function ScanPage({ id }: { id: string }) {
+  const q = useEvidence(id);
+  return <Load q={q} what="This scan">{() => { const x = q.data!; const facts = [...x.facts.settings ?? [], ...x.facts.checks ?? []]; return (
+    <>
+      <section className={`${s.island} ${s.hero}`}>
+        <div className={s.crumb}><a href="#/compliance">Overview</a> / Evidence</div>
+        <h2>Scan of {when(x.finished_at)}</h2>
+        <span className={s.hint}>Started by {x.started_by}. Id {x.id}.</span>
+      </section>
+      {x.facts.unread && <div className={s.alert}><div><b>The facts could not be read</b>{x.facts.unread}</div></div>}
+      <section className={`${s.island} ${s.card}`}><h3>Results</h3>
+        <ul className={s.plain}>{x.results.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.status === "pass" ? "done" : r.status === "unread" ? "warn" : r.severity === "blocker" ? "blocks" : "warn"}>{r.status === "pass" ? "Passed" : r.status === "unread" ? "Not checked" : "Failed"}</span><span><b>{r.title}</b><br /><span className={s.hint}>{r.found}</span></span><ControlLinks ids={r.controls} /></li>)}</ul>
+      </section>
+      {facts.length > 0 && <section className={`${s.island} ${s.card}`}><h3>What OmniKrux said about itself</h3>
+        <ul className={s.plain}>{facts.map(f => <li key={f.id} className={s.li}><span className={s.id}>{f.id}</span><span>{f.title}</span><span className={s.r}>{typeof f.value === "string" ? f.value : JSON.stringify(f.value)}</span></li>)}</ul>
+      </section>}
+    </>
+  ); }}</Load>;
+}
+
+/** The latest scan's results for one control, for its Evidence card. */
+export function ControlEvidence({ id }: { id: string }) {
+  const q = useProcess();
+  const v = q.data;
+  const rows = v ? [...v.issues.map(i => ({ ...i, ok: false })), ...v.passed.map(p => ({ ...p, target: null, ok: true }))].filter(r => r.controls.includes(id)) : [];
+  if (!v?.scan) return <p className={s.hint}>No scan has run yet. <a href="#/compliance">Run the process</a> to keep evidence.</p>;
+  if (rows.length === 0) return <p className={s.hint}>No OmniKrux check covers this control. Its evidence is your company’s own work.</p>;
+  return <ul className={s.plain}>{rows.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.ok ? "done" : "blocks"}>{r.ok ? "Passed" : "Open"}</span><span>{r.title}</span><a className={s.r} href={scanHash(v.scan!.id)}>Scan of {when(v.scan!.finished_at)}</a></li>)}</ul>;
+}

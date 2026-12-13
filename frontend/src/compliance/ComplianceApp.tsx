@@ -2,14 +2,21 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { failure } from "../api/http";
 import { useLibrary, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
+import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
 // Annex A's four themes, by the first digit of the id.
 const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
-const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
-const openOf = (hash: string) => { const m = /^#\/compliance\/controls\/([^/?]+)/.exec(hash); return m ? decodeURIComponent(m[1]) : null; };
+type Page = { page: "overview" | "controls" | "risks" } | { page: "control" | "scan"; id: string };
+function pageOf(hash: string): Page {
+  const m = /^#\/compliance\/(controls|scans|risks)(?:\/([^/?]+))?/.exec(hash);
+  if (!m) return { page: "overview" };
+  if (m[1] === "risks") return { page: "risks" };
+  if (!m[2]) return { page: m[1] === "controls" ? "controls" : "overview" };
+  return { page: m[1] === "controls" ? "control" : "scan", id: decodeURIComponent(m[2]) };
+}
 
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
@@ -22,22 +29,25 @@ export default function ComplianceApp() {
     return () => removeEventListener("hashchange", on);
   }, []);
   const library = useLibrary();
-  const open = openOf(hash);
+  const at = pageOf(hash);
+  const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
   return (
     <div className={s.app}>
       <header className={s.top}><h1>Compliance</h1></header>
       <div className={s.body}>
         <nav className={`${s.island} ${s.side}`} aria-label="Compliance menu">
+          <a href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
           <h3>Compliance</h3>
-          <a href="#/compliance/controls" aria-current="page">Controls{library.data && <b>{library.data.controls.length}</b>}</a>
+          <a href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b>{library.data.controls.length}</b>}</a>
+          <a href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
         </nav>
         <div className={s.main}>
-          {library.isError ? (
+          {at.page === "overview" ? <Overview /> : at.page === "risks" ? <Risks /> : at.page === "scan" ? <ScanPage id={at.id} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (
             <p className={s.hint} role="status">Loading the controls…</p>
-          ) : open ? (
-            <ControlPage library={library.data} id={open} />
+          ) : at.page === "control" ? (
+            <ControlPage library={library.data} id={at.id} />
           ) : (
             <Controls library={library.data} />
           )}
@@ -128,7 +138,7 @@ function ControlPage({ library, id }: { library: Library; id: string }) {
           </ul>
         </section>
       </div>
-      <section className={`${s.island} ${s.card}`}><h3>Evidence</h3><p className={s.hint}>No evidence is kept for this control yet.</p></section>
+      <section className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
     </>
   );
 }
