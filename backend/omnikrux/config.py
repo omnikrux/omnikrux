@@ -15,7 +15,7 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "*.localhost")
 
 # The apps that join the hub, each with its own join key (OMNIKRUX_JOIN_KEY_<APP>).
-JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra")
+JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra", "compliance")
 
 _PORT_RANGE = re.compile(r"^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$")
 
@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     join_key_email: str | None = None
     join_key_calendar: str | None = None
     join_key_infra: str | None = None
-    join_key_compliance: str | None = None  # optional until the Compliance app (G1) is installed
+    join_key_compliance: str | None = None
     # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
     hub_url: str = "http://127.0.0.1:8081"
     # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
@@ -210,8 +210,7 @@ def join_key_problem(settings: Settings) -> str | None:
             f"{names} for the hub, and give each app its own one as OMNIKRUX_JOIN_KEY "
             f"({MAKE_KEY}). The single shared OMNIKRUX_JOIN_KEY is no longer used by the hub."
         )
-    required = (*JOIN_KEY_APPS, *(["compliance"] if settings.join_key_compliance else []))
-    short = [app for app in required if len(keys.get(app, "")) < MIN_JOIN_KEY]
+    short = [app for app in JOIN_KEY_APPS if len(keys.get(app, "")) < MIN_JOIN_KEY]
     if short:
         missing = ", ".join(f"OMNIKRUX_JOIN_KEY_{app.upper()}" for app in short)
         return f"{missing} must be set to at least {MIN_JOIN_KEY} characters ({MAKE_KEY})."

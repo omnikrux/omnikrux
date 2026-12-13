@@ -8,7 +8,7 @@
 # secret store) or existingJoinKeySecret, or every sync makes new keys.
 joinKey: ""
 # Or name your own Secret, with one key per app: join-key-kubernetes, join-key-monitoring,
-# join-key-email, join-key-calendar and join-key-infra (each at least 32 characters, all different).
+# join-key-email, join-key-calendar, join-key-infra and join-key-compliance (each at least 32 characters, all different).
 existingJoinKeySecret: ""
 
 # Only the hub reaches the apps, and only the apps reach the hub's internal port. The hub's
@@ -65,6 +65,14 @@ infra:
   resources:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 1536Mi}  # OpenTofu and a cloud provider run beside the app during a plan
+# Compliance: the ISO 27001 and SOC 2 controls and the process that checks OmniKrux against them.
+compliance:
+  enabled: false
+  image: {repository: omnikrux-compliance, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 256Mi}
 
 # Allowed Host header values, comma separated, when you reach the hub by a name other than
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.

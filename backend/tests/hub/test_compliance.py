@@ -40,8 +40,7 @@ def start(tmp_path, base="https://testserver", **extra):
         data_dir=tmp_path,
         kubeconfig="",
         in_container=False,
-        join_key_compliance=KEY,
-        **HUB_KEYS,
+        **(HUB_KEYS | {"join_key_compliance": KEY}),
         **extra,
     )
     outside = httpx.AsyncClient(transport=httpx.MockTransport(FakeOutside().handle))
