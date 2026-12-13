@@ -75,6 +75,6 @@ allowedHosts: ""
 # which makes the session cookie Secure. Empty: no proxy header counts.
 trustedProxies: ""
 
-# Servers on your own network that a Proxmox account may reach: host names or IPs,
+# Servers on your own network that a Proxmox or VMware account may reach: host names or IPs,
 # comma-separated. Public addresses need no entry.
 onpremHosts: ""

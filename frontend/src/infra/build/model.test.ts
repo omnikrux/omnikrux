@@ -22,6 +22,14 @@ it("offers Cloudflare only its DNS zone and certificate, and names their code ty
   expect(typeLabel("cloudflare_certificate_pack")).toBe(typeLabel("aws_acm_certificate"));
 });
 
+it("offers on VMware only what it can build", () => {
+  expect(typesFor("vsphere").map(t => t.id).sort()).toEqual(["disk", "network", "vm"]);
+  const names = (id: string) => typesFor("vsphere").find(t => t.id === id)!.fields.map(f => f.name);
+  expect(names("vm")).toEqual(["size", "image", "disk_gb"]);
+  expect(names("disk")).toEqual(["size_gb"]);
+  expect(names("network")).toEqual([]);
+});
+
 it("offers on Proxmox only what it can build", () => {
   expect(typesFor("proxmox").map(t => t.id).sort()).toEqual(["disk", "firewall", "network", "vm"]);
   const fields = typesFor("proxmox").find(t => t.id === "vm")!.fields.map(f => f.name);

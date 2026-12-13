@@ -25,6 +25,7 @@ SPLITTABLE = {
     "hetzner",
     "oci",
     "proxmox",
+    "vsphere",
 }  # the providers step 2 can split
 
 # the parts of one VPC that stay together
@@ -91,6 +92,7 @@ _PVE_SHARED = {
     t: "network"
     for t in ("pve:vnet", "pve:subnet", "pve:bridge", "pve:security_group", "pve:cluster_firewall")
 }
+_VSPHERE_SHARED = {t: "network" for t in ("vsphere:switch", "vsphere:portgroup", "vsphere:network")}
 # DigitalOcean foundations, the same way
 _DO_SHARED = {
     "do:vpc": "network",
@@ -115,7 +117,9 @@ class Item:
     region: str | None
     service: str | None  # from tags, as the scan read them
     environment: str | None
-    resource_group: str | None = None  # Azure's group, Google's project, Oracle's compartment
+    resource_group: str | None = (
+        None  # Azure's group, Google's project, Oracle's compartment, vSphere's VM folder
+    )
 
 
 @dataclass
@@ -150,6 +154,7 @@ def family(type_: str) -> str | None:
         or _DO_SHARED.get(type_)
         or _CF_SHARED.get(type_)
         or _PVE_SHARED.get(type_)
+        or _VSPHERE_SHARED.get(type_)
     )
 
 
@@ -260,6 +265,9 @@ def propose(
             why = f"Compartment {item.resource_group}"
             why += f", tag service={item.service}" if item.service else ""
             out[item.id] = Placed(home, why)
+        elif item.resource_group and item.type == "vsphere:vm":
+            home = ("service", item.resource_group, item.environment, item.region)
+            out[item.id] = Placed(home, f"Folder {item.resource_group}")
         elif item.resource_group and item.type not in _AZ_PLUMBING:
             # Azure: the resource group is the grouping, service/env tags refine it when present
             home = ("service", item.service or item.resource_group, item.environment, item.region)

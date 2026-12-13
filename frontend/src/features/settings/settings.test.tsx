@@ -1275,3 +1275,29 @@ it("connects a Proxmox server with its address, token and own CA, never skipping
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "proxmox", source: "entered", endpoint: "https://pve.lan:8006",
     token_id: "omnikrux@pve!read", token: "1".repeat(36), ca_cert: "-----BEGIN CERTIFICATE-----" });
 });
+
+it("connects a vCenter with its address, user, password and own CA, never skipping the check", async () => {
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ detail: "Credentials refused." }, 422));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = await openConnect(user);
+  await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "vCenter" }));
+  expect(form.queryByRole("radio")).toBeNull();
+  expect(form.queryByRole("checkbox")).toBeNull(); // no "skip certificate check"
+  expect(form.getByText(/Read-only role on the vCenter/)).toBeTruthy();
+  const fill = (label: RegExp, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+  fill(/^Address/, "http://vc.lan");
+  fill(/^User/, "omnikrux@vsphere.local");
+  fill(/^Password/, "p");
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(form.getByText(/Give the address as https/)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fill(/^Address/, "https://vc.lan");
+  fill(/^Password/, "p");
+  fill(/^CA certificate/, "-----BEGIN CERTIFICATE-----");
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  expect(await form.findByText("Credentials refused.")).toBeTruthy();
+  expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "vsphere", source: "entered", endpoint: "https://vc.lan",
+    username: "omnikrux@vsphere.local", password: "p", ca_cert: "-----BEGIN CERTIFICATE-----" });
+});

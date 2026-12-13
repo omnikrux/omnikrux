@@ -40,6 +40,7 @@ ACCOUNT_KINDS = {
     "gcp": "Google Cloud project",
     "oci": "Oracle Cloud tenancy",
     "proxmox": "Proxmox server",
+    "vsphere": "vCenter",
 }
 ACCOUNT_REMOVED = (
     "The cloud account this cluster belonged to was removed. "
