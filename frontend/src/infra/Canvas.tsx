@@ -96,7 +96,8 @@ export function labelY(x: number, y: number, chars: number, boxes: Iterable<[Box
   const free = (at: number) => at >= 9 && all.every(([b, container]) =>
     x + half <= b.x || x - half >= b.x + b.w || at + 9 <= b.y || at - 9 >= b.y + b.h
     || (container && x - half >= b.x && x + half <= b.x + b.w && at - 9 >= b.y + HEAD && at + 9 <= b.y + b.h));
-  for (let step = 0; step <= 2000; step += 4) {
+  // Never far from its line: a slight overlap reads better than a label that belongs to nothing.
+  for (let step = 0; step <= 60; step += 4) {
     if (free(y + step)) return y + step;
     if (free(y - step)) return y - step;
   }

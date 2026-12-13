@@ -253,7 +253,7 @@ describe("Cloud discovery", () => {
     show("#/infra/inventory/sqs%3Aqueue");
     await screen.findByRole("option", { name: /Ireland|eu-west-1/ });
     fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "eu-west-1" } });
-    expect(await screen.findByText(/The region filter leaves out 2 resources with no region/)).toBeTruthy();
+    expect(await screen.findByText(/The region filter leaves out 2 resources that are global or have no region/)).toBeTruthy();
   });
 
   it("lists a fact once when the live read holds it, and drops an empty bucket Region column", async () => {

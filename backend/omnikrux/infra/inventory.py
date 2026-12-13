@@ -74,13 +74,17 @@ async def inventory(
             select(Resource.ownership, func.count()).where(where).group_by(Resource.ownership)
         )).all()
     )  # fmt: skip
-    # what the region filter leaves out because it has no region at all, per type
+    # what the region filter leaves out because it has no region, or is global, per type
     left_out = {}
     if region:
         left_out = dict(
             (await session.execute(
                 select(Resource.type, func.count())
-                .where(_where(ids, None) & Resource.region.is_(None))
+                .where(
+                    _where(ids, None)
+                    & (Resource.region.is_(None) | (Resource.region == "global"))
+                    & (Resource.region.is_(None) | (Resource.region != region))
+                )
                 .group_by(Resource.type)
             )).all()
         )  # fmt: skip

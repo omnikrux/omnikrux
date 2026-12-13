@@ -195,7 +195,7 @@ export default function InventoryView({ type, sort, dir, ...p }: ViewProps & { t
         {inv && <ReadAt at={inv.read_at} now={p.now} scanning={inv.scanning} />}
       </div>
       {inventory.isError && <Failed error={inventory.error} kept={!!inv} retry={() => void inventory.refetch()} />}
-      {leftOut > 0 && <p className={base.hint} role="status">The region filter leaves out {plural(leftOut, "resource")} with no region, such as global ones. Pick All regions to see {leftOut === 1 ? "it" : "them"}.</p>}
+      {leftOut > 0 && <p className={base.hint} role="status">The region filter leaves out {plural(leftOut, "resource")} that are global or have no region. Pick All regions to see {leftOut === 1 ? "it" : "them"}.</p>}
       {inventory.isPending && <Skeleton what="the inventory" lines={10} />}
       {inv && inv.totals.resources === 0 && (
         <section className={`${base.island} ${base.empty}`}>
