@@ -70,6 +70,12 @@ infra:
 # localhost (for example through an Ingress you add yourself). Empty: the hub's defaults.
 allowedHosts: ""
 
+# The Ingress controller (or other TLS proxy) in front of the hub: its pod IPs, or the
+# narrowest CIDR that holds them, comma-separated. Every address listed can set
+# X-Forwarded-For and claim the browser came over HTTPS (which makes the session cookie
+# Secure), so never list a whole cluster or node network. Empty: no proxy header counts.
+trustedProxies: ""
+
 # Servers on your own network that a Proxmox or VMware account may reach: host names or IPs,
 # comma-separated. Public addresses need no entry.
 onpremHosts: ""

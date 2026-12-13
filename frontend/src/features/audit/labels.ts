@@ -114,6 +114,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["token_revoke", "Revoked a service token"],
   ["sso_change", "Changed single sign-on"],
   ["session_settings_change", "Changed session timeouts"],
+  ["sessions_end", "Ended a person's sessions"],
   ["infra_environment_add", "Added a cloud environment"],
   ["infra_environment_change", "Changed a cloud environment"],
   ["infra_environment_remove", "Removed a cloud environment"],

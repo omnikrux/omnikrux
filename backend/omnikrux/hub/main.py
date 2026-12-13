@@ -10,13 +10,15 @@ import aiohttp
 import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy import select
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from omnikrux.appkit import BodyLimitGuard
-from omnikrux.audit.api import keep_days
+from omnikrux.audit.api import KEEP_MIN, keep_days
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -38,6 +40,7 @@ from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.internal import router as internal_router
+from omnikrux.hub.models import NoticeRecord
 from omnikrux.hub.notify.channels import ChannelStore
 from omnikrux.hub.notify.notices import Notices
 from omnikrux.hub.notify.notifier import Notifier
@@ -61,6 +64,32 @@ from omnikrux.web import mount_spa
 from omnikrux.web_security import CrossOriginWriteGuard, SecurityHeaders
 
 log = logging.getLogger(__name__)
+
+
+class UntrustedProxyWarning:
+    """Logs once when a peer outside OMNIKRUX_TRUSTED_PROXIES says the browser came over HTTPS:
+    its header is ignored, so the session cookie loses Secure until the variable is set."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.warned = False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            not self.warned
+            and scope["type"] in ("http", "websocket")
+            and scope["scheme"] not in ("https", "wss")
+            and b"https" in dict(scope["headers"]).get(b"x-forwarded-proto", b"").lower()
+        ):
+            self.warned = True
+            peer = (scope.get("client") or ("unknown",))[0]
+            log.warning(
+                "%s sent X-Forwarded-Proto: https but is not in OMNIKRUX_TRUSTED_PROXIES, so the "
+                "header is ignored and session cookies are not marked Secure. Add the proxy's "
+                "address to OMNIKRUX_TRUSTED_PROXIES.",
+                peer,
+            )
+        await self.app(scope, receive, send)
 
 
 class PublicTrustedHost(TrustedHostMiddleware):
@@ -149,6 +178,18 @@ def create_app(
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
+        if settings.audit_keep_days and settings.audit_keep_days < KEEP_MIN:
+            raised = (
+                f"OMNIKRUX_AUDIT_KEEP_DAYS={settings.audit_keep_days} is under the floor: "
+                f"audit records are kept {KEEP_MIN} days."
+            )
+            log.warning(raised)
+            async with sessionmaker() as session:  # one notice, not one per restart
+                shown = await session.scalar(
+                    select(NoticeRecord.id).where(NoticeRecord.title == raised).limit(1)
+                )
+            if shown is None:
+                await notices.add("hub", raised, None, "#/audit", "warning")
         people = People(sessionmaker, box)
         app.state.people = people
         app.state.oidc = Oidc(outside)
@@ -215,6 +256,11 @@ def create_app(
     app.add_middleware(CrossOriginWriteGuard)
     app.add_middleware(BodyLimitGuard)
     app.add_middleware(SignInGate)  # inside the trusted-host check, before any body is read
+    app.add_middleware(UntrustedProxyWarning)  # inside the proxy headers: sees what they set
+    if settings.trusted_proxies:
+        # Inside the host and join-key checks, which judge the real peer; the gate and the
+        # routes see the browser's scheme and address as the trusted proxy reports them.
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
     # shortcut: addresses are learned from the first join-key call, so right after a restart an
     # app address is not yet refused on the public port; resolve the service names at start.
     app_addresses: set[str] = set()

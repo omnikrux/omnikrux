@@ -272,7 +272,7 @@ async def test_retention_is_a_hub_setting_and_is_audited(http):
     assert first.details == {"days": 90, "was": 400} and second.details == {"days": 0, "was": 90}
 
 
-async def test_retention_from_the_environment_wins(tmp_path):
+async def test_retention_from_the_environment_wins_but_not_under_the_floor(tmp_path):
     app = create_app(
         Settings(data_dir=tmp_path, kubeconfig="", in_container=False, audit_keep_days=30)
     )
@@ -280,7 +280,8 @@ async def test_retention_from_the_environment_wins(tmp_path):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             body = (await client.get("/api/audit/size")).json()
-            assert (body["keep_days"], body["keep_source"]) == (30, "environment")
+            # 30 days asked, the 90 day floor kept: records are not deleted sooner.
+            assert (body["keep_days"], body["keep_source"]) == (90, "environment")
             assert (await client.put("/api/audit/keep", json={"days": 90})).status_code == 409
 
 
