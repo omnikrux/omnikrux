@@ -57,6 +57,7 @@ from omnikrux.resources.yaml_out import (
     mask_env_values,
     to_yaml,
 )
+from omnikrux.security import compliance
 from omnikrux.security.identity import Identity, identity_of
 
 log = logging.getLogger(__name__)
@@ -157,12 +158,15 @@ class PlanOut(BaseModel):
     confirm_text: str | None  # the text to type before applying; None: no typing
     apply_label: str
     expires_at: datetime
+    needs_reason: bool = False  # compliance mode, on a production cluster
 
 
 class ApplyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirm_text: str | None = None
+    # asked for on production clusters while compliance mode is on
+    reason: str | None = Field(default=None, max_length=compliance.REASON_MAX)
 
 
 class ApplyOut(BaseModel):
@@ -602,6 +606,9 @@ async def make_plan(
         actor=actor,
         checked=identity is not None,
     )
+    # Before the plan is stored: an unreachable hub must not leave it holding a place.
+    production = cluster.environment == Environment.PRODUCTION
+    needs_reason = production and await compliance.is_on(state)
     plans: PlanStore = state.plans
     plan_id = plans.put(stored, limit=limit)
     if plan_id is None:  # other reviews filled the last places while this one was made
@@ -609,6 +616,7 @@ async def make_plan(
             status_code=429, detail=OPEN_DELETES_LIMIT if limit is not None else TOO_MANY_PLANS
         )
     return PlanOut(
+        needs_reason=needs_reason,
         plan_id=plan_id,
         action=action,
         target=target,
@@ -650,6 +658,9 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None
     await _authorize(state, identity, seen.action, seen.target)
+    why: dict = {}
+    if seen.cluster.environment == Environment.PRODUCTION:
+        why = compliance.reason_details(await compliance.is_on(state), body.reason)
     stored = plans.take(plan_id)  # the one use: of concurrent applies, exactly one gets it
     if stored is None:
         raise HTTPException(status_code=404, detail=EXPIRED)
@@ -668,7 +679,7 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         namespace=target.namespace,
         kind=target.kind_key,
         name=target.name,
-        details={"title": planned.title, "summary": list(planned.summary)},
+        details={"title": planned.title, "summary": list(planned.summary), **why},
         diff=audit_diff,
     )
     begun: list[int] = []

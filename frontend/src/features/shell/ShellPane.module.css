@@ -92,6 +92,12 @@
 
 /* The words take the room; in a narrow pane the hint and buttons wrap under them rather than
    squeezing them to nothing. */
+/* The reason field of compliance mode, at the dialogs' width. */
+form.note > div {
+  flex: 0 1 32em;
+  margin-top: 0;
+}
+
 .note > span {
   min-width: 0;
   flex: 1 1 14em;

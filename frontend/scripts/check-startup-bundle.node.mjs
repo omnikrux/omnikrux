@@ -20,7 +20,7 @@ function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "node_modules/.cache/omnikrux"), { recursive: true });
-  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
+  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra", "compliance"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
   const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
   const graphs = {
     hub: [
@@ -34,6 +34,7 @@ function fixture(t) {
     email: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/email/entry.tsx", "/src/email/EmailApp.tsx"] })],
     calendar: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/calendar/entry.tsx", "/src/calendar/CalendarApp.tsx"] })],
     infra: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/infra/entry.tsx", "/src/infra/InfraApp.tsx"] })],
+    compliance: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/compliance/entry.tsx", "/src/compliance/ComplianceApp.tsx"] })],
   };
   const state = { graphs, preload: "/assets/shared-x.js" };
   const write = () => {
@@ -55,8 +56,8 @@ test("measures the hub's initial files plus the Kubernetes entry and what it imp
   const { run, size } = fixture(t);
   // index, shared-x (preloaded and imported), shared-react (only through the Kubernetes entry), kubernetes/entry.js: 4 files of 1 byte.
   assert.match(run(), /Initial JavaScript \(raw\/gzip\) 4 84/);
-  size("kubernetes", "entry.js", 545000);
-  fails(run, /is over 545000/);
+  size("kubernetes", "entry.js", 560000);
+  fails(run, /is over 560000/);
 });
 
 test("a preload or import the build did not emit fails the check", t => {

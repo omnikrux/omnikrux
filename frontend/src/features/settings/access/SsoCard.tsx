@@ -31,7 +31,7 @@ export function SsoCard({ admin }: { admin: boolean }) {
     <dl className={a.facts}>
       {configured && <><div><dt>Last sign-in</dt><dd>{latest ? `${clock(latest.last_seen_at!)}, ${latest.name}` : "None yet"}</dd></div>
         <div><dt>Groups seen</dt><dd>{new Set(members.flatMap(u => u.groups)).size}</dd></div></>}
-      {breakGlass && <div><dt>Break-glass admin</dt><dd>{breakGlass.username ?? breakGlass.name}, TOTP on</dd></div>}
+      {breakGlass && <div><dt>Break-glass admin</dt><dd>{breakGlass.username ?? breakGlass.name}, {breakGlass.totp ? "TOTP on" : "password only"}</dd></div>}
     </dl>
     {admin && <div className={a.actions}>
       {configured && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener">Test connection</a>}

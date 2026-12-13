@@ -87,6 +87,35 @@ describe("gate", () => {
     const call = f.mock.calls.find(([u]) => u === "/api/hub/signin/break-glass")!;
     expect(JSON.parse(String(call[1]?.body))).toEqual({ username: "bg", password: "pw", code: "123456" });
   });
+  it("break-glass asks for an authenticator when the server says to enrol, then sends the key", async () => {
+    window.location.hash = "#/signin/break-glass";
+    let n = 0;
+    const { f } = mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass"
+      ? (n++ === 0 ? json(200, { enrol: { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" } }) : json(401, { detail: { code: "bad_sign_in", message: "Wrong code." } }))
+      : undefined);
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("ABCD EFGH IJKL MNOP")).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("6-digit code from the app"), "654321");
+    await userEvent.click(screen.getByRole("button", { name: "Add and sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Wrong code.");
+    const calls = f.mock.calls.filter(([u]) => u === "/api/hub/signin/break-glass").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(calls).toEqual([{ username: "bg", password: "pw", code: "" }, { username: "bg", password: "pw", code: "654321", totp_key: "ABCDEFGHIJKLMNOP" }]);
+  });
+  it("setup without an authenticator code sends no key", async () => {
+    const { f } = mount(me({ setup: "needed", user: null, grants: [] }), (url) =>
+      url === "/api/hub/setup/check" ? json(200, { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" })
+      : url === "/api/hub/setup" ? json(422, { detail: { code: "weak_password", message: "Use a longer password." } }) : undefined);
+    await userEvent.type(await screen.findByLabelText("Setup code"), "AAAA-BBBB-CCCC");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "short-but-long-enough");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await screen.findByRole("alert");
+    const call = f.mock.calls.find(([u]) => u === "/api/hub/setup")!;
+    expect(JSON.parse(String(call[1]?.body))).toEqual({ code: "AAAA-BBBB-CCCC", username: "bg", password: "short-but-long-enough" });
+  });
   it("setup checks the code, then creates the account", async () => {
     const { f } = mount(me({ setup: "needed", user: null, grants: [] }), (url) =>
       url === "/api/hub/setup/check" ? json(200, { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" })

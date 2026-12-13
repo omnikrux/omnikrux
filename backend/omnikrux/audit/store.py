@@ -164,6 +164,11 @@ Action = Literal[
     "infra_git_commit",
     "infra_git_pull",
     "infra_state_move",
+    "compliance_scan",
+    "compliance_task_add",
+    "compliance_attest",
+    "compliance_exception_add",
+    "compliance_exception_end",
     "audit_chain_start",
     "audit_prune",
     "audit_export",
@@ -182,8 +187,11 @@ Action = Literal[
     "restore_test",
     "key_export",
     "sessions_end",
+    "totp_enrol",
+    "compliance_on",
+    "compliance_off",
 ]
-App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
+App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "hub"]
 ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
@@ -256,7 +264,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring", "email", "calendar", "infra", "hub"]
+    app: Literal["monitoring", "email", "calendar", "infra", "compliance", "hub"]
     action: Action
     kind: str
     name: str | None
@@ -437,6 +445,8 @@ class AuditLog:
         self._lock = asyncio.Lock()  # this process's writers queue here, not in SQLite
         self._check_lock = asyncio.Lock()  # one chain check at a time
         self.wake = asyncio.Event()  # set: the keeper prunes now
+        self.stream = False  # compliance mode: every event is also a JSON line on stdout
+        self._streamed: list[dict[str, Any]] = []
 
     def prune_soon(self) -> None:
         self.wake.set()
@@ -449,6 +459,7 @@ class AuditLog:
             # take turns, each sees the newest head, and the chain never forks.
             await session.execute(update(ChainHead).values(seq=ChainHead.seq))
             head = await session.get(ChainHead, 1)
+            self._streamed = []
             if head is None:
                 head = ChainHead(id=1, seq=0, hash=GENESIS)
                 session.add(head)
@@ -457,7 +468,15 @@ class AuditLog:
                 head.start_id = start.id
             result = await work(session, head)
             await session.commit()
+            for event in self._streamed if self.stream else ():
+                print(json.dumps({"audit": event}, default=str), flush=True)
             return result
+
+    async def head(self) -> dict[str, Any]:
+        """The chain's newest event."""
+        async with self._sessionmaker() as session:
+            head = await session.get(ChainHead, 1)
+        return {"seq": head.seq, "hash": head.hash} if head else {"seq": 0, "hash": GENESIS}
 
     async def _add(self, session: AsyncSession, head: ChainHead, row: AuditRecord) -> AuditRecord:
         """Insert `row` as the chain's next event (its begin)."""
@@ -467,6 +486,7 @@ class AuditLog:
         head.seq += 1
         row.seq, row.prev = head.seq, head.hash
         row.hash = head.hash = begin_hash(fields(row))
+        self._streamed.append(fields(row) | {"event": "begin"})
         return row
 
     def _end(
@@ -484,6 +504,7 @@ class AuditLog:
         head.seq += 1
         row.end_seq, row.end_prev = head.seq, head.hash
         row.end_hash = head.hash = end_hash(fields(row))
+        self._streamed.append(fields(row) | {"event": "end"})
 
     async def start_chain(self) -> None:
         """At startup: start the chain if this database has none yet."""

@@ -119,6 +119,9 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["restore_test", "Ran a restore test"],
   ["key_export", "Exported a secret key"],
   ["sessions_end", "Ended a person's sessions"],
+  ["totp_enrol", "Added a break-glass authenticator"],
+  ["compliance_on", "Turned compliance mode on"],
+  ["compliance_off", "Turned compliance mode off"],
   ["infra_environment_add", "Added a cloud environment"],
   ["infra_environment_change", "Changed a cloud environment"],
   ["infra_environment_remove", "Removed a cloud environment"],
@@ -146,6 +149,11 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_codify_change", "Changed an answer to a cloud code question"],
   ["infra_secret_add", "Added a cloud secret by hand"],
   ["infra_import", "Imported into state, nothing changed in the cloud"],
+  ["compliance_scan", "Ran the compliance scan"],
+  ["compliance_task_add", "Made a compliance task"],
+  ["compliance_attest", "Attested a compliance check"],
+  ["compliance_exception_add", "Accepted a compliance risk"],
+  ["compliance_exception_end", "Ended an accepted compliance risk"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);
@@ -154,6 +162,7 @@ const BY_ACTION = new Map(ACTION_LABELS);
 const GROUP_STARTS: Record<string, string> = {
   scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
   calendar_event_add: "Calendar", account_connect: "Console", sign_in: "Sign-in", infra_environment_add: "Cloud",
+  compliance_scan: "Compliance",
 };
 export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
   if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });

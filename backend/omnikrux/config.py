@@ -15,7 +15,7 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "*.localhost")
 
 # The apps that join the hub, each with its own join key (OMNIKRUX_JOIN_KEY_<APP>).
-JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra")
+JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra", "compliance")
 
 _PORT_RANGE = re.compile(r"^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$")
 
@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     join_key_email: str | None = None
     join_key_calendar: str | None = None
     join_key_infra: str | None = None
+    join_key_compliance: str | None = None
     # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
     hub_url: str = "http://127.0.0.1:8081"
     # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
@@ -110,7 +111,7 @@ class Settings(BaseSettings):
     @property
     def app_join_keys(self) -> dict[str, str]:
         """Each app's join key (hub), the ones that are set."""
-        keys = {app: getattr(self, f"join_key_{app}") for app in JOIN_KEY_APPS}
+        keys = {app: getattr(self, f"join_key_{app}") for app in (*JOIN_KEY_APPS, "compliance")}
         return {app: key for app, key in keys.items() if key}
 
     @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", "trusted_proxies", mode="before")

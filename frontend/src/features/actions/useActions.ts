@@ -20,7 +20,7 @@ export interface Actions {
    * Applies a plan by its id. The body is `{}` or `{"confirm_text": …}`: the cluster, the object
    * and the change itself come only from the plan the server keeps.
    */
-  apply: (planId: string, confirmText?: string) => Promise<ApplyResult>;
+  apply: (planId: string, confirmText?: string, reason?: string) => Promise<ApplyResult>;
 }
 
 export function useActions(): Actions {
@@ -30,8 +30,8 @@ export function useActions(): Actions {
     [],
   );
   const apply = useCallback(
-    async (planId: string, confirmText?: string) => {
-      const body = confirmText === undefined ? {} : { confirm_text: confirmText };
+    async (planId: string, confirmText?: string, reason?: string) => {
+      const body = { ...(confirmText !== undefined && { confirm_text: confirmText }), ...(reason && { reason }) };
       const out = await postJson<ApplyResult>(`/api/actions/${encodeURIComponent(planId)}/apply`, body);
       invalidateAfterChange(queryClient);
       return out;

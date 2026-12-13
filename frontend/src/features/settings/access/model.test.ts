@@ -8,7 +8,7 @@ describe("access model", () => {
   it("merges a role on every app into one chip", () => {
     const held = Object.keys(APPS).map(app => grant(app, app));
     expect(chips(held)).toEqual([{ key: "all-viewer", role: "viewer", app: ALL_APPS, scope: null, ids: Object.keys(APPS) }]);
-    expect(chips(held.slice(1))).toHaveLength(5);
+    expect(chips(held.slice(1))).toHaveLength(6);
   });
 
   it("never widens 'only some namespaces' with none picked", () => {

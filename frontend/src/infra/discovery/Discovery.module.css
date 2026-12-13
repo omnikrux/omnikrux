@@ -77,6 +77,7 @@
 .inspTitle h2 { flex: 1; min-width: 0; margin: 0; font-family: var(--okx-font-brand); font-size: 16px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ids { display: flex; gap: 8px; align-items: center; color: var(--okx-text-muted); overflow-wrap: anywhere; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ownRow { flex-basis: 100%; order: 1; } /* a message under the buttons, not between them */
 .insp [role="tablist"] { flex-wrap: wrap; overflow: visible; }
 .inspBody { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px 20px; }
 .rel { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--okx-border); }

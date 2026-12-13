@@ -800,6 +800,8 @@ it("remove account confirms with its added cluster count", async () => {
   expect(dialog.getByText(/Remove the AWS account Engineering\?/i)).toBeTruthy();
   expect(dialog.getByText(/Its 2 clusters leave OmniKrux too\./)).toBeTruthy();
   expect(dialog.getByText(/forgets this account's resources.*Nothing changes in AWS\./)).toBeTruthy();
+  expect(screen.getAllByText("AWS", { selector: "span[title]" })).toHaveLength(2);
+  expect(screen.queryByText("EKS")).toBeNull();
 });
 
 it("removing an account replaces a pending initial cluster read and moves focus to Cloud accounts", async () => {

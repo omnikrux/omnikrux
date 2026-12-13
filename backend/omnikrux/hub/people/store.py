@@ -1,5 +1,6 @@
 """People, their sessions and grants, service tokens and the sign-in settings, in the hub's database."""
 
+import asyncio
 import base64
 import json
 import uuid
@@ -13,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.hub import KNOWN_APPS
 from omnikrux.hub.apps import utcnow
-from omnikrux.hub.models import GrantRecord, HubSetting, SessionRecord, TokenRecord, UserRecord
+from omnikrux.hub.models import (
+    COMPLIANCE_KEY,
+    GrantRecord,
+    HubSetting,
+    SessionRecord,
+    TokenRecord,
+    UserRecord,
+)
 from omnikrux.hub.people.credentials import TOKEN_PREFIX, digest, new_secret, new_token
 from omnikrux.security.identity import HUB_APP, SCOPE_FIELDS, Grant, Identity, can
 from omnikrux.security.secrets import SecretBox
@@ -22,6 +30,11 @@ LOCAL_ISSUER = "local"  # the break-glass administrator's issuer
 SSO_KEY = "sso"
 TIMEOUTS_KEY = "session_timeouts"
 DEFAULT_TIMEOUTS = {"idle_minutes": 60, "absolute_hours": 12}
+MAX_TIMEOUTS = {"idle_minutes": 1440, "absolute_hours": 720}
+STRICT = {"idle_minutes": 30, "absolute_hours": 12}  # compliance mode's ceilings
+MAX_TOKEN_DAYS = 366
+STRICT_TOKEN_DAYS = 90
+COMPLIANCE_OFF = {"on": False}
 SEEN_EVERY = timedelta(seconds=60)  # last-seen writes, at most once a minute per session
 # The break-glass administrator is Admin everywhere, so an emergency sign-in sees everything.
 BREAK_GLASS_GRANTS = tuple(Grant("admin", app) for app in (HUB_APP, *KNOWN_APPS))
@@ -50,6 +63,7 @@ def user_out(user: UserRecord) -> dict[str, Any]:
         "email": user.email,
         "username": user.subject if user.kind == "break_glass" else None,
         "groups": list(user.groups or []),
+        "totp": bool(user.totp_enc),
         "last_seen_at": aware(user.last_seen_at).isoformat() if user.last_seen_at else None,
     }
 
@@ -124,6 +138,8 @@ class People:
         self._clock = clock
         self._claimed = False
         self._timeouts: dict[str, int] | None = None
+        self._compliance: dict[str, Any] | None = None
+        self.switching = asyncio.Lock()  # turning compliance on or off, and making a token
 
     # The install and its break-glass administrator
 
@@ -140,7 +156,7 @@ class People:
             )
 
     async def create_break_glass(
-        self, username: str, password_hash: str, totp_key: str, step: int
+        self, username: str, password_hash: str, totp_key: str | None, step: int
     ) -> UserRecord:
         user = UserRecord(
             id=uuid.uuid4().hex,
@@ -151,7 +167,7 @@ class People:
             name=username,
             groups=[],
             password_hash=password_hash,
-            totp_enc=self._box.encrypt(totp_key.encode()),
+            totp_enc=None if totp_key is None else self._box.encrypt(totp_key.encode()),
             totp_step=step,
             created_at=self._clock(),
         )
@@ -179,9 +195,21 @@ class People:
             await session.commit()
             return user
 
-    def totp_key(self, user: UserRecord) -> str:
-        assert user.totp_enc is not None
-        return self._box.decrypt(user.totp_enc).decode()
+    def totp_key(self, user: UserRecord) -> str | None:
+        """The authenticator key, or None when none is enrolled (allowed while compliance mode
+        is off)."""
+        return None if user.totp_enc is None else self._box.decrypt(user.totp_enc).decode()
+
+    async def set_totp(self, user_id: str, totp_key: str, step: int) -> bool:
+        """Enrols an authenticator once: False when one is enrolled already."""
+        async with self._sessionmaker() as session:
+            done = await session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id, UserRecord.totp_enc.is_(None))
+                .values(totp_enc=self._box.encrypt(totp_key.encode()), totp_step=step)
+            )
+            await session.commit()
+        return done.rowcount == 1
 
     async def use_step(self, user_id: str, step: int) -> bool:
         """Takes the authenticator step once: a code seen before (or an older one) is refused."""
@@ -227,11 +255,46 @@ class People:
     # Sessions
 
     async def timeouts(self) -> dict[str, int]:
+        """The saved limits, held under compliance mode's ceilings while it is on."""
         if self._timeouts is None:
             async with self._sessionmaker() as session:
                 row = await session.get(HubSetting, TIMEOUTS_KEY)
             self._timeouts = DEFAULT_TIMEOUTS | (json.loads(row.value) if row else {})
-        return self._timeouts
+        if not await self.strict():
+            return self._timeouts
+        return {k: min(v, STRICT[k]) for k, v in self._timeouts.items()}
+
+    async def max_timeouts(self) -> dict[str, int]:
+        return STRICT if await self.strict() else MAX_TIMEOUTS
+
+    # Compliance mode
+
+    async def compliance(self) -> dict[str, Any]:
+        """The switch: {"on": False}, or who turned it on or off, when, and why."""
+        if self._compliance is None:
+            async with self._sessionmaker() as session:
+                row = await session.get(HubSetting, COMPLIANCE_KEY)
+            self._compliance = json.loads(row.value) if row else COMPLIANCE_OFF
+        return self._compliance
+
+    async def strict(self) -> bool:
+        return bool((await self.compliance())["on"])
+
+    async def save_compliance(
+        self, value: dict[str, Any], *, cap_tokens_at: datetime | None = None
+    ) -> None:
+        """Saves the switch; `cap_tokens_at` cuts every live token that lasts longer to it, in
+        the same transaction."""
+        async with self._sessionmaker() as session:
+            await session.merge(HubSetting(key=COMPLIANCE_KEY, value=json.dumps(value)))
+            if cap_tokens_at is not None:
+                await session.execute(
+                    update(TokenRecord)
+                    .where(TokenRecord.revoked_at.is_(None), TokenRecord.expires_at > cap_tokens_at)
+                    .values(expires_at=cap_tokens_at)
+                )
+            await session.commit()
+        self._compliance = value
 
     async def save_timeouts(self, idle_minutes: int, absolute_hours: int) -> dict[str, int]:
         value = {"idle_minutes": idle_minutes, "absolute_hours": absolute_hours}
@@ -277,6 +340,7 @@ class People:
             user = await session.get(UserRecord, row.user_id)
             if (
                 user is None
+                or (user.kind == "break_glass" and user.totp_enc is None and await self.strict())
                 or now - seen > timedelta(minutes=limits["idle_minutes"])
                 or now - aware(row.created_at) > timedelta(hours=limits["absolute_hours"])
             ):
@@ -437,7 +501,9 @@ class People:
         if touch and (row.last_used_at is None or now - aware(row.last_used_at) > SEEN_EVERY):
             row.last_used_at = now
         maker = await session.get(UserRecord, row.created_by_id)
-        if maker is None:
+        if maker is None or (
+            maker.kind == "break_glass" and maker.totp_enc is None and await self.strict()
+        ):
             return None
         # Groups are refreshed only at sign-in; someone who stopped signing in may have left
         # them, so their group grants stop counting for their tokens.

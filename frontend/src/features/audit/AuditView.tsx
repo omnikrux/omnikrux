@@ -43,7 +43,7 @@ const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** Apps with no cluster show their own name in Where. */
-const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", hub: "OmniKrux" };
+const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", compliance: "Compliance", hub: "OmniKrux" };
 
 function localTime(at: string | null, format: Intl.DateTimeFormat): string {
   if (!at) return "—";
@@ -92,7 +92,8 @@ const AuditRow = memo(function AuditRow({
   const what = whatOf(record);
   const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
-  const provider = badgeProvider(record.provider);
+  // an account is AWS, not an EKS cluster; the record keeps what the hash chain was written with
+  const provider = badgeProvider(record.kind === "cloud-account" && record.provider === "eks" ? "aws" : record.provider);
   const app = APP_NAMES[record.app] ?? null;
   return (
     <div

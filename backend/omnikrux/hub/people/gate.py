@@ -8,6 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
+from omnikrux.hub.address import is_local
 from omnikrux.hub.apps import AppDirectory
 from omnikrux.hub.people.store import People
 from omnikrux.joinkey import CALLER
@@ -27,6 +28,11 @@ SETUP_NEEDED = {
     "code": "setup_needed",
     "message": "OmniKrux is not set up yet. Enter the setup code from the container log.",
 }
+HTTPS_REQUIRED = {
+    "code": "https_required",
+    "message": "Compliance mode is on: sign in over HTTPS, or from this machine.",
+}
+HSTS = (b"strict-transport-security", b"max-age=31536000")
 NO_ACCESS = {
     "code": "no_access",
     "message": "Your account has no OmniKrux access. Ask an administrator to add you.",
@@ -44,6 +50,7 @@ SETTINGS_READS = (
     "/api/hub/tokens",
     "/api/hub/sso",
     "/api/hub/session-settings",
+    "/api/hub/compliance",
     "/api/settings",
     "/api/cloud/logins",
 )
@@ -102,13 +109,19 @@ def cookie_of(scope: Scope, name: str) -> str | None:
     return HTTPConnection(scope).cookies.get(name)
 
 
-async def identify(scope: Scope, people: People) -> Identity | None:
+async def identify(scope: Scope, people: People, *, cookies: bool = True) -> Identity | None:
     """A bearer token wins over a cookie: a script never rides on someone's browser session."""
     token = bearer_of(scope)
     if token is not None:
         return await people.token_identity(token)
-    secret = cookie_of(scope, SESSION_COOKIE)
+    secret = cookie_of(scope, SESSION_COOKIE) if cookies else None
     return await people.session_identity(secret) if secret else None
+
+
+def _secure(scope: Scope) -> bool:
+    """Over HTTPS (here, or at a trusted proxy), or from this machine."""
+    client = scope.get("client")
+    return scope.get("scheme") in ("https", "wss") or bool(client and is_local(client[0]))
 
 
 async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detail, code: int):
@@ -119,6 +132,15 @@ async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detai
         await websocket.close(code)
         return
     await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
+
+
+def _with_hsts(send: Send) -> Send:
+    async def sending(message) -> None:
+        if message["type"] == "http.response.start":
+            message["headers"] = [*message.get("headers", []), HSTS]
+        await send(message)
+
+    return sending
 
 
 class SignInGate:
@@ -136,13 +158,21 @@ class SignInGate:
         state = scope["app"].state
         people: People = state.people
         path: str = scope["path"]
+        strict = await people.strict()
+        if strict and scope.get("scheme") == "https":
+            send = _with_hsts(send)
         if not guarded(path):
             await self.app(scope, receive, send)
             return
-        identity = await identify(scope, people)
+        # Compliance mode on: no session cookie and no sign-in over plain HTTP from elsewhere.
+        plain = strict and not _secure(scope)
+        identity = await identify(scope, people, cookies=not plain)
         if identity is not None:
             scope[SCOPE_KEY] = identity
         if path in OPEN or path.startswith(OPEN_PREFIXES):
+            if plain and path.startswith(OPEN_PREFIXES):
+                await _refuse(scope, receive, send, 403, HTTPS_REQUIRED, 4403)
+                return
             await self.app(scope, receive, send)
             return
         if not await people.claimed():

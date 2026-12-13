@@ -1,0 +1,447 @@
+"""Compliance mode (X49): one hub switch that holds the stricter settings 2 to 12 of the G0
+report. The Compliance app turns it on through the internal port after a clean scan; an admin
+turns it off here with a typed confirmation and a reason. It helps you meet a framework's
+controls; it never makes an install certified."""
+
+import asyncio
+import json
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from omnikrux.audit.api import keep_floor, keep_setting
+from omnikrux.backup import CHAINS
+from omnikrux.clusters.kubeconfig import plain_cluster
+from omnikrux.hub.address import is_local, public_address
+from omnikrux.hub.api import audited_change
+from omnikrux.hub.models import HubSetting, NoticeRecord
+from omnikrux.hub.notify.channels import BUILTIN
+from omnikrux.hub.notify.notifier import NotifyRequest
+from omnikrux.hub.people.store import MAX_TOKEN_DAYS, STRICT, STRICT_TOKEN_DAYS
+from omnikrux.joinkey import caller
+from omnikrux.security.identity import HEADER as PERSON
+from omnikrux.security.identity import HUB_APP, SCOPE_KEY, Identity, can, require
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+internal = APIRouter(prefix="/internal", include_in_schema=False)
+
+NAME = "Compliance mode"
+CONFIRM = "turn off"
+WATCH_SECONDS = 3600  # the chain head goes to the log every hour
+FULL_CHECK_EVERY = 24  # and the whole chain is checked every 24th time: daily
+
+
+def _fail(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+async def security_event(
+    state: Any, title: str, *, level: str = "warning", bell_when_off: bool = True, always=False
+) -> None:
+    """Setting 9: on (or `always`), a security event goes to the bell and the default channel;
+    off, to the bell only (or nowhere without `bell_when_off`)."""
+    people = getattr(state, "people", None)
+    if people is None:  # the one-process Kubernetes app (omnikrux.main) has no people or channels
+        return
+    if always or await people.strict():
+        request = NotifyRequest("hub", title, link="#/audit", level=level)
+        await state.notifier.notify(request, base=await public_address(state), actor="hub")
+    elif bell_when_off:
+        await state.notices.add("hub", title, None, "#/audit", level)
+
+
+async def strict_notices(state: Any) -> None:
+    """What only the environment can change: a retention under the floor (raised to it), and,
+    when on, a secret key read from its file (setting 12)."""
+    settings = state.settings
+    days = settings.audit_keep_days
+    floor = await keep_floor(state.sessionmaker)
+    notes = []
+    if days and days < floor:
+        notes.append(
+            f"OMNIKRUX_AUDIT_KEEP_DAYS={days} is under the floor: audit records are kept "
+            f"{floor} days."
+        )
+    if await state.people.strict() and not settings.secret_key:
+        notes.append(
+            "The secret key is read from its file in the data folder. Keep it in a secret store "
+            "and pass it as OMNIKRUX_SECRET_KEY instead."
+        )
+    for note in notes:
+        log.warning(note)
+        async with state.sessionmaker() as session:  # one notice, not one per restart
+            shown = await session.scalar(
+                select(NoticeRecord.id).where(NoticeRecord.title == note).limit(1)
+            )
+        if shown is None:
+            await state.notices.add("hub", note, None, "#/settings", "warning")
+
+
+# Setting 11: plain connections
+
+
+def plain_mail(server: dict | None) -> bool:
+    """A mail account that sends its password without encryption to another machine."""
+    return any(
+        isinstance(half := (server or {}).get(part), dict)
+        and half.get("security") == "none"
+        and not is_local(str(half.get("host", "")))
+        for part in ("imap", "smtp")
+    )
+
+
+async def plain_connections(state: Any, accounts: list) -> list[dict[str, str]]:
+    """`accounts`: the mail accounts the reader may see."""
+    found = [
+        {"kind": "mail", "id": a.id, "name": a.address} for a in accounts if plain_mail(a.server)
+    ]
+    for info in await state.registry.list():
+        try:
+            config = await state.registry.get_kubeconfig(info.id)
+        except Exception:  # noqa: BLE001, S112 (a cluster OmniKrux won't use is not a connection)
+            continue
+        if plain_cluster(config, info.original_server or info.server):
+            found.append({"kind": "cluster", "id": info.id, "name": info.name})
+    return found
+
+
+# The read: each setting, what on requires, and facts about this install
+
+
+def _cap_eff() -> str:
+    try:
+        lines = Path("/proc/self/status").read_text().splitlines()
+    except OSError:
+        return "unknown"
+    for line in lines:
+        if line.startswith("CapEff:"):
+            value = line.split()[1]
+            return "none" if int(value, 16) == 0 else value
+    return "unknown"
+
+
+def _read_only_root() -> bool | str:
+    try:
+        mounts = Path("/proc/self/mounts").read_text().splitlines()
+    except OSError:
+        return "unknown"
+    found: bool | str = "unknown"
+    for line in mounts:
+        parts = line.split()
+        if len(parts) > 3 and parts[1] == "/":
+            found = "ro" in parts[3].split(",")  # the last mount on / is the one in use
+    return found
+
+
+def _arrived(request: Request) -> str:
+    if request.url.scheme == "https":
+        return "https"
+    return (
+        "http from this machine"
+        if is_local(request.client.host if request.client else "")
+        else "http"
+    )
+
+
+async def _last(state: Any, action: str) -> dict[str, datetime]:
+    """When each app last finished `action`, as the backup tool notes it (last_<action>:<app>)."""
+    like = f"last_{action}:%".replace("_", "\\_")
+    async with state.sessionmaker() as session:
+        rows = await session.scalars(
+            select(HubSetting).where(HubSetting.key.like(like, escape="\\"))
+        )
+        return {row.key.split(":", 1)[1]: datetime.fromisoformat(row.value) for row in rows}
+
+
+def _said(when: dict[str, datetime]) -> str:
+    return ", ".join(f"{app} {at:%Y-%m-%d %H:%M} UTC" for app, at in sorted(when.items()))
+
+
+def _within(when: dict[str, datetime], days: int, kept: set[str]) -> bool:
+    """G0 H13: the hub and every installed app with a database did one within `days`."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    return all(app in when and when[app] >= since for app in kept)
+
+
+async def _checks(request: Request, arrived: str, keep_source: str) -> list[dict[str, Any]]:
+    state = request.app.state
+    user = await state.people.break_glass()
+    try:
+        status = await state.audit.chain_status()
+        chain = "intact" if status.intact else f"broken at record {status.broken_id}"
+    except Exception:  # noqa: BLE001 (a fact we can't read is said so)
+        chain = "unknown"
+    # Rows of removed apps don't count; an installed app with a database and no row does.
+    kept = {"hub"} | {a.id for a in state.directory.apps() if a.id in CHAINS}
+    backups, tests = await _last(state, "backup"), await _last(state, "restore_test")
+    backups = {app: at for app, at in backups.items() if app in kept}
+    tests = {app: at for app, at in tests.items() if app in kept}
+    facts = [
+        ("uid", "Process user id", os.getuid() if hasattr(os, "getuid") else "unknown"),
+        ("capabilities", "Effective capabilities", _cap_eff()),
+        ("read_only_root", "Read-only root filesystem", _read_only_root()),
+        ("key_source", "Secret key from", "environment" if state.settings.secret_key else "file"),
+        ("request", "This request arrived over", arrived),
+        ("public_address", "Public address", await public_address(state)),
+        ("trusted_proxies", "Trusted proxies set", bool(state.settings.trusted_proxies)),
+        ("sso", "Single sign-on configured", await state.people.sso() is not None),
+        ("totp", "Break-glass authenticator enrolled", bool(user and user.totp_enc)),
+        ("chain", "Audit chain", chain),
+        ("keep_source", "Audit retention set in", keep_source),
+        ("last_backup", "Last backup", _said(backups) or "none recorded"),
+        ("backup_recent", "Backup in the last 7 days", _within(backups, 7, kept)),
+        ("last_restore_test", "Last restore test", _said(tests) or "none recorded"),
+        ("restore_test_recent", "Restore test in the last 12 months", _within(tests, 365, kept)),
+    ]
+    return [{"id": i, "title": title, "value": value} for i, title, value in facts]
+
+
+@router.get("/api/hub/compliance")
+async def read_compliance(request: Request) -> dict[str, Any]:
+    # A Viewer sees only the mail accounts they may use, as /api/hub/accounts shows them.
+    return await _facts(
+        request, _arrived(request), await request.app.state.accounts.usable(request)
+    )
+
+
+async def _access(state: Any) -> dict[str, Any]:
+    """For the Compliance app's scan only (G0 H3, H4, H6, H7, H14): who holds what, the service
+    tokens (never their secrets), who with a grant was not seen in 90 days, and whether security
+    events have a channel beyond the bell."""
+    people = state.people
+    grants, users = await people.grants(), await people.users()
+    since = datetime.now(UTC) - timedelta(days=90)
+
+    def granted(user: dict) -> bool:
+        return user["kind"] == "break_glass" or any(
+            (g["subject_kind"], g["subject"]) == ("user", user["id"])
+            or (g["subject_kind"] == "group" and g["subject"] in user["groups"])
+            for g in grants
+        )
+
+    unseen = [
+        u
+        for u in users
+        if granted(u)
+        and (u["last_seen_at"] is None or datetime.fromisoformat(u["last_seen_at"]) < since)
+    ]
+    return {
+        "grants": grants,
+        "people": users,
+        "tokens": await people.tokens(),
+        "not_seen_90_days": [u["id"] for u in unseen],
+        "default_channel_set": await state.notifier.channels.default_id() != BUILTIN,
+    }
+
+
+async def _facts(request: Request, arrived: str, accounts: list) -> dict[str, Any]:
+    """Facts only: each setting's value now and what on requires."""
+    state = request.app.state
+    people = state.people
+    value = await people.compliance()
+    on = value["on"]
+    limits = await people.timeouts()
+    days, keep_source = await keep_setting(state.settings, state.sessionmaker)
+    settings = [
+        ("totp", "Break-glass authenticator", "required" if on else "optional",
+         "Required: an account without one enrols at its next sign-in"),
+        ("idle_timeout", "Idle timeout in minutes", limits["idle_minutes"],
+         f"{STRICT['idle_minutes']} minutes or less"),
+        ("session_length", "Session length in hours", limits["absolute_hours"],
+         f"{STRICT['absolute_hours']} hours or less"),
+        ("token_days", "Longest service token in days", STRICT_TOKEN_DAYS if on else MAX_TOKEN_DAYS,
+         f"{STRICT_TOKEN_DAYS} days or less; longer ones are cut to {STRICT_TOKEN_DAYS} days"),
+        ("audit_retention", "Audit retention in days (0: for ever)", days,
+         "For ever, or at least 400 days and the longest open audit period"),
+        ("audit_stream", "Audit events to the hub's output", on,
+         "Every event is also a JSON line on stdout, and the chain head every hour"),
+        ("chain_watch", "Daily audit chain check", on,
+         "A break raises a danger notice and a channel message"),
+        ("security_events", "Security events to the default channel", on,
+         ("Break-glass sign-ins, lockouts, chain breaks, switch changes, Admin tokens and "
+          "retention changes")),
+        ("https", "Require HTTPS", on,
+         "Sign-in and sessions only over HTTPS (here or at a trusted proxy) or on this machine"),
+        ("plain_connections", "Plain connections", "refused" if on else "allowed",
+         ("New mail accounts without encryption and clusters that skip certificate checks are "
+          "refused; old ones are listed")),
+        ("secret_key", "Secret key from", "environment" if state.settings.secret_key else "file",
+         "The environment (OMNIKRUX_SECRET_KEY), from a secret store"),
+    ]  # fmt: skip
+    return value | {
+        "settings": [
+            {"id": i, "title": title, "value": v, "on_requires": needs}
+            for i, title, v, needs in settings
+        ],
+        "checks": await _checks(request, arrived, keep_source),
+        "plain_connections": await plain_connections(state, accounts),
+    }
+
+
+# Turning on (the Compliance app) and off (an admin)
+
+
+class OnIn(BaseModel):
+    scan_id: str = Field(min_length=1, max_length=100)
+    open_blockers: int = Field(ge=0)
+
+
+async def _scanner(request: Request) -> Identity | None:
+    """The person the Compliance app acts for, from the identity header the hub sent it. The hub
+    opens the sealed `ref` in it: the app can name only someone whose session or token it was
+    handed, while that still lives."""
+    if caller(request) != "compliance":
+        raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
+    try:
+        ref = Identity.decode(request.headers.get(PERSON, "")).ref
+    except (ValueError, TypeError, KeyError):
+        ref = None
+    who = ref and await request.app.state.people.by_ref(ref)
+    return None if not who or who.kind == "token" else who
+
+
+@internal.get("/compliance")
+async def internal_compliance(request: Request) -> dict[str, Any]:
+    """Any app may read the switch (settings 13 to 15 are theirs). The Compliance app gets the
+    facts its scan checks: for a person with Viewer on OmniKrux (only the mail accounts they may
+    use, as the public read), or alone for its daily re-scan (every account)."""
+    state = request.app.state
+    if caller(request) != "compliance":
+        return {"on": await state.people.strict()}
+    accounts = await state.accounts.store.list()
+    if PERSON in request.headers:
+        who = await _scanner(request)
+        if not can(who, HUB_APP, "viewer"):
+            raise _fail(403, "forbidden", "Reading compliance facts takes Viewer on OmniKrux.")
+        person = await state.people.person_of(who)
+        accounts = [a for a in accounts if person is not None and a.usable_by(person)]
+    facts = await _facts(request, "the internal port", accounts)
+    return facts | {"access": await _access(state)}
+
+
+@internal.post("/compliance/on")
+async def turn_on(body: OnIn, request: Request) -> dict[str, bool]:
+    state = request.app.state
+    people = state.people
+    who = await _scanner(request)
+    if body.open_blockers:
+        raise _fail(409, "open_blockers", "The scan still has open blockers. Fix them first.")
+    if who is None or not can(who, HUB_APP, "admin"):
+        raise _fail(403, "forbidden", "Turning compliance mode on takes Admin on OmniKrux.")
+    if not (await public_address(state)).startswith("https://"):
+        # On, sign-in needs HTTPS: over plain HTTP nobody could sign in again to turn it off.
+        raise _fail(
+            409,
+            "https_needed",
+            "Compliance mode needs HTTPS: save an https:// public address in Settings, served "
+            "here or by a trusted proxy, before turning it on.",
+        )
+    async with people.switching:
+        return await _turn_on(request, body, who)
+
+
+async def _turn_on(request: Request, body: OnIn, who: Identity) -> dict[str, bool]:
+    state = request.app.state
+    people = state.people
+    if await people.strict():
+        raise _fail(409, "already_on", "Compliance mode is already on.")
+    request.scope[SCOPE_KEY] = who  # the record names the admin behind the scan
+    now = datetime.now(UTC)
+    cap = now + timedelta(days=STRICT_TOKEN_DAYS)
+    longer = [
+        t["name"]
+        for t in await people.tokens()
+        if not t["revoked_at"] and datetime.fromisoformat(t["expires_at"]) > cap
+    ]
+    value = {
+        "on": True,
+        "scan_id": body.scan_id,
+        "changed_at": now.isoformat(),
+        "changed_by": who.actor,
+        "reason": None,
+    }
+    details = {"scan_id": body.scan_id, "tokens_capped": longer}
+    state.audit.stream = True  # the record of turning on is the first one streamed
+    try:
+        async with audited_change(request, "compliance_on", "Setting", NAME, details):
+            await people.save_compliance(value, cap_tokens_at=cap)
+    finally:  # the switch may be saved even if its record failed to finish
+        state.audit.stream = on = await people.strict()
+        if on:
+            await security_event(state, f"Compliance mode is on (scan {body.scan_id})")
+            await strict_notices(state)
+    return {"on": True}
+
+
+class OffIn(BaseModel):
+    confirm: str = Field(max_length=40)
+    reason: str = Field(max_length=500)
+
+
+@router.post("/api/hub/compliance/off")
+async def turn_off(body: OffIn, request: Request) -> dict[str, bool]:
+    state = request.app.state
+    who = require(request, HUB_APP, "admin")
+    if who.kind == "token":
+        raise _fail(403, "forbidden", "A person turns compliance mode off, not a service token.")
+    if body.confirm.strip().lower() != CONFIRM:
+        raise _fail(422, "not_confirmed", f"Type {CONFIRM} to confirm.")
+    reason = body.reason.strip()
+    if not reason:
+        raise _fail(422, "no_reason", "Say why compliance mode is turned off.")
+    async with state.people.switching:
+        return await _turn_off(request, who, reason)
+
+
+async def _turn_off(request: Request, who: Identity, reason: str) -> dict[str, bool]:
+    state = request.app.state
+    if not await state.people.strict():
+        raise _fail(409, "already_off", "Compliance mode is already off.")
+    value = {
+        "on": False,
+        "scan_id": None,
+        "changed_at": datetime.now(UTC).isoformat(),
+        "changed_by": who.actor,
+        "reason": reason,
+    }
+    try:
+        async with audited_change(request, "compliance_off", "Setting", NAME, {"reason": reason}):
+            await state.people.save_compliance(value)
+    finally:  # the switch may be saved even if its record failed to finish
+        state.audit.stream = on = await state.people.strict()
+        if not on:
+            title = f"Compliance mode was turned off by {who.actor}"
+            await security_event(state, title, always=True)
+    return {"on": False}
+
+
+# Settings 7 and 8: the chain head every hour, the whole chain every day
+
+
+async def watch_once(state: Any, *, full: bool) -> None:
+    if not await state.people.strict():
+        return
+    print(json.dumps({"chain_head": await state.audit.head()}), flush=True)
+    if full:
+        status = await state.audit.check()
+        if not status.intact:
+            title = f"The audit chain is broken at record {status.broken_id}"
+            await security_event(state, title, level="danger")
+
+
+async def watch(state: Any) -> None:
+    tick = 0
+    while True:
+        await asyncio.sleep(WATCH_SECONDS)
+        try:
+            await watch_once(state, full=tick % FULL_CHECK_EVERY == 0)
+        except Exception as exc:  # noqa: BLE001 (the watch keeps going)
+            log.warning("The compliance watch failed (%s)", type(exc).__name__)
+        tick += 1

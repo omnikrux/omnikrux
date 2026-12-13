@@ -153,6 +153,7 @@ class Row(BaseModel):
     state: Literal["ready", "exists", "problem"] = "problem"
     message: str | None = None
     plan_id: str | None = None
+    needs_reason: bool = False  # as on the plan
 
 
 class ReviewOut(BaseModel):
@@ -305,6 +306,7 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
             row.message = detail["message"] if isinstance(detail, dict) else str(detail)
             return
         row.state, row.plan_id = "ready", out.plan_id
+        row.needs_reason = out.needs_reason
         row.message = next((w for w in out.warnings if w != PRODUCTION), None)
 
     done = await asyncio.gather(*(plan(*item) for item in wanted), return_exceptions=True)

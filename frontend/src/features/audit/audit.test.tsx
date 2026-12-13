@@ -116,8 +116,8 @@ describe("audit view", () => {
     expect(await screen.findByText("The plan: 1 to add, 2 to change.")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
     const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
-    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud"]);
-    expect(ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("infra_"))).toBe(true);
+    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance"]);
+    expect(ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("infra_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("compliance_"))).toBe(true);
   });
 
   it("reads an apply cancelled in its wait as Cancelled, not as done work", () => {
@@ -518,7 +518,7 @@ it("audit shows cluster and account verbs", async () => {
   serve(() => ({ records: [
     record(4, { action: "cloud_account_remove", cluster_id: "", cluster_name: "Engineering", provider: "eks", namespace: null, kind: "cloud-account", name: "Engineering", message: null }),
     record(3, { action: "cloud_account_add", cluster_id: "", cluster_name: "Engineering", provider: "eks", namespace: null, kind: "cloud-account", name: "Engineering", message: null }),
-    record(2, { action: "cluster_remove", namespace: null, kind: "clusters", name: "prod-gke", message: null }),
+    record(2, { action: "cluster_remove", provider: "eks", namespace: null, kind: "clusters", name: "prod-gke", message: null }),
     record(1, { action: "cluster_add", cluster_id: "", namespace: null, kind: "clusters", name: "prod-gke", message: null }),
   ], next_before: null }));
   show();
@@ -528,6 +528,9 @@ it("audit shows cluster and account verbs", async () => {
   }
   const connected = await screen.findByRole("row", { name: /Connected a cloud account/ });
   expect(within(connected).getByText("Cloud account")).toBeTruthy();
+  expect(within(connected).getByText("AWS")).toBeTruthy();
+  expect(within(connected).queryByText("EKS")).toBeNull();
+  expect(within(screen.getByRole("row", { name: /Removed a cluster/ })).getByText("EKS")).toBeTruthy();
 });
 
 describe("monitoring entries", () => {

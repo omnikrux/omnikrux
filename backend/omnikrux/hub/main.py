@@ -10,7 +10,6 @@ import aiohttp
 import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy import select
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse
@@ -18,7 +17,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from omnikrux.appkit import BodyLimitGuard
-from omnikrux.audit.api import KEEP_MIN, keep_days
+from omnikrux.audit.api import keep_days
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
 from omnikrux.cloud.adapters import make_adapters
@@ -39,8 +38,10 @@ from omnikrux.hub.accounts.service import AccountService
 from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
+from omnikrux.hub.compliance import internal as compliance_internal
+from omnikrux.hub.compliance import router as compliance_router
+from omnikrux.hub.compliance import strict_notices, watch
 from omnikrux.hub.internal import router as internal_router
-from omnikrux.hub.models import NoticeRecord
 from omnikrux.hub.notify.channels import ChannelStore
 from omnikrux.hub.notify.notices import Notices
 from omnikrux.hub.notify.notifier import Notifier
@@ -175,23 +176,12 @@ def create_app(
         )
         outside = outside_http or httpx.AsyncClient(timeout=15, follow_redirects=False)
         notices = Notices(sessionmaker)
+        people = People(sessionmaker, box)
+        app.state.people = people
+        audit.stream = await people.strict()  # from the first record written at this start
         await audit.start_chain()
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
-        if settings.audit_keep_days and settings.audit_keep_days < KEEP_MIN:
-            raised = (
-                f"OMNIKRUX_AUDIT_KEEP_DAYS={settings.audit_keep_days} is under the floor: "
-                f"audit records are kept {KEEP_MIN} days."
-            )
-            log.warning(raised)
-            async with sessionmaker() as session:  # one notice, not one per restart
-                shown = await session.scalar(
-                    select(NoticeRecord.id).where(NoticeRecord.title == raised).limit(1)
-                )
-            if shown is None:
-                await notices.add("hub", raised, None, "#/audit", "warning")
-        people = People(sessionmaker, box)
-        app.state.people = people
         app.state.oidc = Oidc(outside)
         app.state.streams = streams = Streams(people)
         app.state.failures = Failures()
@@ -228,6 +218,8 @@ def create_app(
             connector=aiohttp.TCPConnector(limit=0),
             timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
         )
+        await strict_notices(app.state)
+        watcher = asyncio.create_task(watch(app.state))
         try:
             for cluster_id in await import_kubeconfig_files(settings, registry):
                 await apps.forget(cluster_id)
@@ -235,7 +227,8 @@ def create_app(
             yield
         finally:
             checker.cancel()
-            await asyncio.gather(checker, return_exceptions=True)
+            watcher.cancel()
+            await asyncio.gather(checker, watcher, return_exceptions=True)
             await streams.close()
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
@@ -283,6 +276,8 @@ def create_app(
         SecurityHeaders, static_dir=settings.static_dir
     )  # on every answer, refusals included
     app.include_router(internal_router)
+    app.include_router(compliance_internal)
+    app.include_router(compliance_router)
     app.include_router(people_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)

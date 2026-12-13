@@ -5,7 +5,7 @@
 import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { build } from "vite";
 
-const APPS = ["kubernetes", "monitoring", "email", "calendar", "infra"];
+const APPS = ["kubernetes", "monitoring", "email", "calendar", "infra", "compliance"];
 const CACHE = "node_modules/.cache/omnikrux";
 const PACKAGES = {
   react: true, "react/jsx-runtime": true, "react-dom": true, "react-dom/client": true, "@tanstack/react-query": false,

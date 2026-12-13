@@ -1,6 +1,6 @@
 export type Provider = "aks" | "eks" | "gke" | "oke" | "kind" | "onprem";
 // a cloud login's badge: Hetzner and DigitalOcean find no clusters, so they are not cluster Providers
-export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere";
+export type BadgeProvider = Provider | "hetzner" | "digitalocean" | "cloudflare" | "proxmox" | "vsphere" | "aws";
 export type Environment = "production" | "development" | "unknown";
 /** `absent`: the cluster doesn't serve the watched kind (its message says so); says nothing about the cluster. */
 export type ClusterState = "unknown" | "syncing" | "ready" | "error" | "absent";
@@ -379,6 +379,7 @@ export interface ResourceYaml {
 
 /** The body of `POST …/secrets/{ns}/{name}/reveal`: one key. */
 export interface RevealIn {
+  reason?: string;
   key: string;
 }
 
@@ -463,6 +464,8 @@ export interface ShellSession {
   container: string | null;
   /** True for node shells: the server deletes the pod when the session ends. */
   cleanupPod: boolean;
+  /** Compliance mode: why this shell is opened, asked once and kept for reconnects. */
+  reason?: string;
 }
 
 /* Metrics — mirrors backend/omnikrux/metrics/models.py. */
@@ -577,6 +580,8 @@ export interface Plan {
   confirm_text: string | null;
   apply_label: string;
   expires_at: string;
+  /** Compliance mode is on and the cluster is production: apply needs a reason. */
+  needs_reason?: boolean;
 }
 
 /** The answer to `POST /api/actions/{plan_id}/apply`; `started`: a job carries on (`job_id`). */
@@ -689,7 +694,7 @@ export interface AuditRecord {
   actor: string;
   action: AuditAction | string;
   /** Which app made the change; Monitoring entries have no cluster or provider. */
-  app: "kubernetes" | "monitoring" | "infra" | "email" | "calendar" | "hub";
+  app: "kubernetes" | "monitoring" | "infra" | "email" | "calendar" | "compliance" | "hub";
   cluster_id: string;
   cluster_name: string;
   provider: string;
