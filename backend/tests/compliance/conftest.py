@@ -39,7 +39,7 @@ async def start(stack: AsyncExitStack, tmp_path) -> Comp:
         hub_url=f"http://127.0.0.1:{hub_sock.getsockname()[1]}",
         app_url=f"http://127.0.0.1:{port}",
     )
-    app = create_app(settings, port=port)
+    app = create_app(settings, port=port, daily=False)
     await stack.enter_async_context(serving(app, [sock]))
     for _ in range(200):
         if hub.heartbeats:

@@ -1,0 +1,200 @@
+"""The process through the API: scan, issues, tasks, attestations, the risk register, the daily
+re-scan, and an audit record for each change."""
+
+import copy
+from datetime import UTC, date, datetime, timedelta
+
+from omnikrux.compliance import scan
+from tests.compliance.test_checks import FRESH
+
+
+def facts_are(comp, facts):
+    async def read(state, person):
+        return copy.deepcopy(facts) if isinstance(facts, dict) else facts
+
+    comp.app.state.read_facts = read
+
+
+def issue(view: dict, check: str, target=None) -> dict:
+    return next(i for i in view["issues"] if i["check"] == check and i["target"] == target)
+
+
+async def test_nothing_is_scanned_until_an_admin_runs_the_process(comp, app_for):
+    view = (await (await app_for("viewer")).get("/api/compliance/process")).json()
+    assert view["scan"] is None and view["issues"] == [] and view["on"] is None
+    refused = await (await app_for("operator")).post("/api/compliance/scans")
+    assert refused.status_code == 403
+    assert comp.hub.audit == []
+
+
+async def test_without_the_hubs_facts_the_scan_says_so(comp, app_for):
+    comp.hub.clusters = [{"id": "c1", "name": "prod"}]
+    view = (await (await app_for()).post("/api/compliance/scans")).json()
+    hub = issue(view, "HUB")
+    assert hub["status"] == "unread" and "does not share" in hub["found"]
+    assert issue(view, "K0", "c1")["severity"] == "warning"
+    assert view["scan"]["unread"] and view["open_blockers"] == 2  # the facts and H19
+    record = comp.hub.audit[-1]
+    assert (record["action"], record["app"], record["actor"]) == (
+        "compliance_scan",
+        "compliance",
+        "u-ada",
+    )
+    assert comp.hub.finished[-1]["outcome"] == "succeeded"
+
+
+async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
+    facts_are(comp, FRESH)
+    client = await app_for()
+    view = (await client.post("/api/compliance/scans")).json()
+    assert view["open_blockers"] == 5  # H1, H8, H12, H13, H19
+    assert {p["check"] for p in view["passed"]} == {"H9", "H11", "H15", "H16"}
+    kept = (
+        await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
+    ).json()
+    assert kept["facts"] == FRESH
+    assert len(kept["results"]) == 13
+    assert kept["finished_at"]
+    assert (await client.get("/api/compliance/scans/nope")).status_code == 404
+
+
+async def test_no_audit_no_scan(comp, app_for):
+    comp.hub.audit_down = True
+    answer = await (await app_for()).post("/api/compliance/scans")
+    assert answer.status_code == 503
+    assert answer.json()["detail"]["code"] == "audit_unavailable"
+    comp.hub.audit_down = False
+    assert (await (await app_for()).get("/api/compliance/process")).json()["scan"] is None
+
+
+async def test_a_task_closes_when_its_check_passes(comp, app_for):
+    facts_are(comp, FRESH)
+    admin, operator = await app_for(), await app_for("operator")
+    await admin.post("/api/compliance/scans")
+    due = (date.today() + timedelta(days=7)).isoformat()
+    made = await operator.post(
+        "/api/compliance/tasks", json={"check": "H12", "owner": "Platform", "due": due}
+    )
+    assert made.status_code == 200, made.text
+    assert comp.hub.audit[-1]["action"] == "compliance_task_add"
+    again = await operator.post("/api/compliance/tasks", json={"check": "H12"})
+    assert again.status_code == 409
+    view = (await admin.get("/api/compliance/process")).json()
+    assert issue(view, "H12")["task"]["owner"] == "Platform"
+    # not attestable: OmniKrux checks it itself
+    refused = await operator.post(
+        f"/api/compliance/tasks/{made.json()['id']}/attest", json={"note": "done"}
+    )
+    assert refused.status_code == 409
+
+    fixed = copy.deepcopy(FRESH)
+    for item in fixed["checks"]:
+        if item["id"] == "key_source":
+            item["value"] = "environment"
+    facts_are(comp, fixed)
+    view = (await admin.post("/api/compliance/scans")).json()
+    task = next(t for t in view["tasks"] if t["id"] == made.json()["id"])
+    assert task["done_at"] and task["done_by"].startswith("the scan ")
+    assert "H12" in {p["check"] for p in view["passed"]}
+
+
+async def test_a_task_is_only_for_an_issue_of_the_latest_scan(comp, app_for):
+    facts_are(comp, FRESH)
+    operator = await app_for("operator")
+    assert (await operator.post("/api/compliance/tasks", json={"check": "H1"})).status_code == 404
+    await (await app_for()).post("/api/compliance/scans")
+    assert (await operator.post("/api/compliance/tasks", json={"check": "H9"})).status_code == 404
+    past = (date.today() - timedelta(days=2)).isoformat()
+    answer = await operator.post("/api/compliance/tasks", json={"check": "H1", "due": past})
+    assert answer.status_code == 422
+
+
+async def test_an_attestation_passes_its_check_at_the_next_scan(comp, app_for):
+    facts_are(comp, FRESH)
+    admin, operator = await app_for(), await app_for("operator")
+    await admin.post("/api/compliance/scans")
+    task = (await operator.post("/api/compliance/tasks", json={"check": "H19"})).json()
+    blank = await operator.post(f"/api/compliance/tasks/{task['id']}/attest", json={"note": "  "})
+    assert blank.status_code == 422
+    done = await operator.post(
+        f"/api/compliance/tasks/{task['id']}/attest",
+        json={"note": "Okta asks every person for a key."},
+    )
+    assert done.status_code == 200 and done.json()["note"].startswith("Okta")
+    assert comp.hub.audit[-1]["action"] == "compliance_attest"
+    view = (await admin.post("/api/compliance/scans")).json()
+    assert "H19" in {p["check"] for p in view["passed"]}
+    assert view["open_blockers"] == 4
+
+
+async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app_for):
+    facts_are(comp, FRESH)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    expires = (date.today() + timedelta(days=90)).isoformat()
+    body = {"check": "H13", "reason": "Backups start with B1.", "owner": "CTO", "expires": expires}
+    assert (
+        await (await app_for("operator")).post("/api/compliance/risks", json=body)
+    ).status_code == 403
+    for bad in ({"reason": " "}, {"owner": ""}, {"expires": date.today().isoformat()},
+                {"expires": (date.today() + timedelta(days=400)).isoformat()}):  # fmt: skip
+        assert (await admin.post("/api/compliance/risks", json=body | bad)).status_code == 422, bad
+    risk = await admin.post("/api/compliance/risks", json=body)
+    assert risk.status_code == 200, risk.text
+    record = comp.hub.audit[-1]
+    assert record["action"] == "compliance_exception_add"
+    assert record["details"]["reason"] == "Backups start with B1."
+    assert (await admin.post("/api/compliance/risks", json=body)).status_code == 409
+    view = (await admin.get("/api/compliance/process")).json()
+    assert view["open_blockers"] == 4
+    assert issue(view, "H13")["risk"]["owner"] == "CTO"
+    assert view["risks"][0]["active"] is True
+
+    ended = await admin.post(f"/api/compliance/risks/{risk.json()['id']}/end")
+    assert ended.status_code == 200 and ended.json()["active"] is False
+    assert comp.hub.audit[-1]["action"] == "compliance_exception_end"
+    view = (await admin.get("/api/compliance/process")).json()
+    assert view["open_blockers"] == 5
+    assert (await admin.post(f"/api/compliance/risks/{risk.json()['id']}/end")).status_code == 404
+
+
+async def test_a_new_blocker_while_on_raises_a_notice_and_a_task(comp, app_for):
+    on = copy.deepcopy(FRESH)
+    on["on"] = True
+    facts_are(comp, on)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    assert comp.hub.notices == []  # the first scan finds what is there; nothing is new
+
+    broken = copy.deepcopy(on)
+    for item in broken["checks"]:
+        if item["id"] == "chain":
+            item["value"] = "broken at record 9"
+    facts_are(comp, broken)
+    await scan.run(comp.app.state, scan.DAILY)
+    assert len(comp.hub.notices) == 1
+    assert comp.hub.notices[0]["link"] == "/#/compliance"
+    assert comp.hub.audit[-1]["actor"] == scan.DAILY
+    view = (await admin.get("/api/compliance/process")).json()
+    assert issue(view, "H9")["task"]["created_by"] == scan.DAILY
+
+    await scan.run(comp.app.state, scan.DAILY)  # still broken: not new, no second notice
+    assert len(comp.hub.notices) == 1
+
+
+async def test_while_off_a_new_blocker_raises_nothing(comp, app_for):
+    facts_are(comp, FRESH)
+    await (await app_for()).post("/api/compliance/scans")
+    facts_are(comp, "the hub can't be reached.")
+    await scan.run(comp.app.state, scan.DAILY)
+    assert comp.hub.notices == []
+
+
+async def test_the_daily_scan_waits_for_the_first_and_a_day(comp, app_for):
+    state = comp.app.state
+    assert await scan.due(state) is False  # never run: an Admin starts the process
+    await (await app_for()).post("/api/compliance/scans")
+    assert await scan.due(state) is False
+    later = datetime.now(UTC) + timedelta(days=1, minutes=1)
+    state.clock = lambda: later
+    assert await scan.due(state) is True

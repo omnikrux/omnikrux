@@ -164,6 +164,11 @@ Action = Literal[
     "infra_git_commit",
     "infra_git_pull",
     "infra_state_move",
+    "compliance_scan",
+    "compliance_task_add",
+    "compliance_attest",
+    "compliance_exception_add",
+    "compliance_exception_end",
     "audit_chain_start",
     "audit_prune",
     "audit_export",
@@ -179,7 +184,7 @@ Action = Literal[
     "session_settings_change",
     "sessions_end",
 ]
-App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
+App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "hub"]
 ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
@@ -252,7 +257,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring", "email", "calendar", "infra", "hub"]
+    app: Literal["monitoring", "email", "calendar", "infra", "compliance", "hub"]
     action: Action
     kind: str
     name: str | None
