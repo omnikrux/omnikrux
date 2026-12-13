@@ -51,7 +51,7 @@ class HubClient(TestClient):
     ):
         """A call from `app` with its own join key (or `key`: None sends none)."""
         key = KEYS[app] if key is DEFAULT else key
-        headers = {HEADER: key} if key else {}
+        headers = ({HEADER: key} if key else {}) | options.pop("headers", {})
         return self.request(method, INTERNAL + path, headers=headers, **options)
 
     def run(self, coroutine):

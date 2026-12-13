@@ -19,6 +19,7 @@ from omnikrux.clusters.registry import (
     Source,
 )
 from omnikrux.hub.apps import CLUSTER_APPS
+from omnikrux.hub.compliance import plain_cluster
 from omnikrux.security.identity import HUB_APP, can, identity_of, scopes
 
 router = APIRouter(prefix="/api/clusters")
@@ -195,6 +196,18 @@ async def import_kubeconfig(body: KubeconfigIn, request: Request) -> list[Cluste
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Only the hub answers /api/clusters itself; the Kubernetes app mounts this router without people.
+    people = getattr(request.app.state, "people", None)
+    if (
+        people is not None
+        and await people.strict()
+        and any(plain_cluster(c.standalone, c.original_server or c.server) for c in contexts)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Compliance mode is on: a cluster that skips certificate checks "
+            "(insecure-skip-tls-verify) is refused unless it runs on this machine.",
+        )
     names = [ctx.context_name for ctx in contexts]
     try:
         record = await audit.begin(

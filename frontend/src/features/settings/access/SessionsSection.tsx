@@ -6,7 +6,7 @@ import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { useReload } from "./data";
 
-type Timeouts = { idle_minutes: number; absolute_hours: number };
+type Timeouts = { idle_minutes: number; absolute_hours: number; max_idle_minutes: number; max_absolute_hours: number };
 
 export function SessionsSection({ admin }: { admin: boolean }) {
   const saved = useQuery({ queryKey: ["access", "sessions"], queryFn: () => getJson<Timeouts>("/api/hub/session-settings"), retry: false });
@@ -32,8 +32,8 @@ function Form({ saved, admin }: { saved: Timeouts; admin: boolean }) {
     } catch (e) { setState({ problem: failure(e) }); }
   }
   return <form className={`${a.card} ${a.timeouts}`} onSubmit={e => { e.preventDefault(); void save(); }} onChange={() => setState({})}>
-    <label className={h.field}>Sign out after this many minutes of no use<input type="number" required min={5} max={1440} disabled={!admin} value={idle} onChange={e => setIdle(e.target.value)} /></label>
-    <label className={h.field}>Sign out after this many hours, used or not<input type="number" required min={1} max={720} disabled={!admin} value={absolute} onChange={e => setAbsolute(e.target.value)} /></label>
+    <label className={h.field}>Sign out after this many minutes of no use<input type="number" required min={5} max={saved.max_idle_minutes} disabled={!admin} value={idle} onChange={e => setIdle(e.target.value)} /></label>
+    <label className={h.field}>Sign out after this many hours, used or not<input type="number" required min={1} max={saved.max_absolute_hours} disabled={!admin} value={absolute} onChange={e => setAbsolute(e.target.value)} /></label>
     {admin && <button type="submit" disabled={state.busy}>Save timeouts</button>}
     {state.done && <p role="status" className={h.sm}>Saved.</p>}
     {state.problem && <p role="alert" className={h.err}>{state.problem}</p>}

@@ -24,6 +24,7 @@ from omnikrux.hub import KNOWN_APPS
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.apps import utcnow
+from omnikrux.hub.compliance import security_event
 from omnikrux.hub.people.credentials import (
     hash_password,
     new_totp_key,
@@ -35,7 +36,12 @@ from omnikrux.hub.people.credentials import (
 )
 from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE, cookie_of
 from omnikrux.hub.people.oidc import FLOW_SECONDS, OidcError, person_of
-from omnikrux.hub.people.store import People, identity_of_user
+from omnikrux.hub.people.store import (
+    MAX_TOKEN_DAYS,
+    STRICT_TOKEN_DAYS,
+    People,
+    identity_of_user,
+)
 from omnikrux.security.identity import (
     APP_TITLES,
     HUB_APP,
@@ -64,7 +70,6 @@ PROVIDERS = {
 FAILURES_KEPT = 15 * 60
 MAX_FAILURES = 5  # per address (and user name, for break-glass) in 15 minutes
 MAX_ADDRESS_FAILURES = 20  # break-glass per address over every user name it tries
-MAX_TOKEN_DAYS = 366
 
 
 def _people(request: Request) -> People:
@@ -152,12 +157,9 @@ async def _lockout(
         )
         # One notice per window for all lockouts: many addresses can't bury the other warnings.
         if failures.first_refusal("notice"):
-            await request.app.state.notices.add(
-                "hub",
+            await security_event(
+                request.app.state,
                 f"Sign-in locked for 15 minutes after too many wrong tries from {address}",
-                None,
-                "#/audit",
-                "warning",
             )
 
 
@@ -240,6 +242,7 @@ async def me(request: Request) -> dict[str, Any]:
     """Always 200: the sign-in screens read the setup state and the provider from here."""
     people = _people(request)
     identity = identity_of(request)
+    admin = await people.break_glass() if identity and identity.method == "break_glass" else None
     return {
         "setup": "done" if await people.claimed() else "needed",
         "user": None
@@ -251,6 +254,7 @@ async def me(request: Request) -> dict[str, Any]:
             "email": identity.email,
             "method": identity.method,
             "actor": identity.actor,
+            "totp": bool(admin and admin.totp_enc),
         },
         "grants": [] if identity is None else [g.out() for g in identity.grants],
         "sso": _sso_out(await people.sso()),
@@ -267,8 +271,8 @@ class SetupCheckIn(BaseModel):
 class SetupIn(SetupCheckIn):
     username: str = Field(max_length=64)
     password: str = Field(max_length=200)
-    totp_key: str = Field(max_length=64)
-    totp_code: str = Field(max_length=10)
+    totp_key: str | None = Field(default=None, max_length=64)  # an authenticator is optional
+    totp_code: str | None = Field(default=None, max_length=10)
 
 
 async def _check_code(request: Request, code: str) -> None:
@@ -291,8 +295,7 @@ async def _check_code(request: Request, code: str) -> None:
 async def setup_check(body: SetupCheckIn, request: Request) -> dict[str, Any]:
     """The code is right: here is a new authenticator key for the administrator."""
     await _check_code(request, body.code)
-    key = new_totp_key()
-    return {"totp_key": key, "otpauth": otpauth(key, "break-glass")}
+    return _new_key()
 
 
 def _valid_key(key: str) -> bool:
@@ -300,6 +303,25 @@ def _valid_key(key: str) -> bool:
         return len(base64.b32decode(key.upper() + "=" * (-len(key) % 8))) >= 16
     except (binascii.Error, ValueError):
         return False
+
+
+def _enrolment_step(key: str, code: str) -> int:
+    """The step of the first code from a new authenticator, or 422."""
+    if not _valid_key(key):
+        raise _fail(422, "bad_totp_key", "Start again: the authenticator key is not valid.")
+    step = totp_step(key, code)
+    if step is None:
+        raise _fail(
+            422,
+            "bad_totp_code",
+            "That code doesn't match. Check the time on your phone and try the next code.",
+        )
+    return step
+
+
+def _new_key() -> dict[str, str]:
+    key = new_totp_key()
+    return {"totp_key": key, "otpauth": otpauth(key, "break-glass")}
 
 
 @router.post("/api/hub/setup")
@@ -317,15 +339,9 @@ async def setup(body: SetupIn, request: Request, response: Response) -> dict[str
             )
         if problem := password_problem(body.password, username):
             raise _fail(422, "weak_password", problem)
-        if not _valid_key(body.totp_key):
-            raise _fail(422, "bad_totp_key", "Start again: the authenticator key is not valid.")
-        step = totp_step(body.totp_key, body.totp_code)
-        if step is None:
-            raise _fail(
-                422,
-                "bad_totp_code",
-                "That code doesn't match. Check the time on your phone and try the next code.",
-            )
+        step = 0
+        if body.totp_key is not None or body.totp_code is not None:
+            step = _enrolment_step(body.totp_key or "", body.totp_code or "")
         people = _people(request)
         password = await asyncio.to_thread(hash_password, body.password)
         async with _recorded(request, f"{username} (break-glass)", "setup_claim", username):
@@ -336,13 +352,49 @@ async def setup(body: SetupIn, request: Request, response: Response) -> dict[str
     return {"ok": True}
 
 
+# The break-glass authenticator, enrolled later from Settings
+
+
+class TotpIn(BaseModel):
+    totp_key: str = Field(max_length=64)
+    code: str = Field(max_length=10)
+
+
+def _break_glass_caller(request: Request) -> Identity:
+    who = require(request, HUB_APP, "viewer")
+    if who.method != "break_glass":
+        raise _fail(403, "forbidden", "Only the break-glass administrator has an authenticator.")
+    return who
+
+
+@router.post("/api/hub/me/totp/new")
+async def new_totp(request: Request) -> dict[str, str]:
+    _break_glass_caller(request)
+    return _new_key()
+
+
+@router.put("/api/hub/me/totp")
+async def enrol_totp(body: TotpIn, request: Request) -> dict[str, bool]:
+    who = _break_glass_caller(request)
+    people = _people(request)
+    user = await people.break_glass()
+    if user is None or user.totp_enc is not None:
+        raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
+    step = _enrolment_step(body.totp_key, body.code)
+    async with _recorded(request, who.actor, "totp_enrol", user.subject):
+        if not await people.set_totp(user.id, body.totp_key, step):
+            raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
+    return {"ok": True}
+
+
 # Signing in and out
 
 
 class BreakGlassIn(BaseModel):
     username: str = Field(max_length=64)
     password: str = Field(max_length=200)
-    code: str = Field(max_length=10)
+    code: str = Field(default="", max_length=10)  # none while no authenticator is enrolled
+    totp_key: str | None = Field(default=None, max_length=64)  # enrolling one at sign-in
 
 
 @router.post("/api/hub/signin/break-glass")
@@ -368,8 +420,20 @@ async def sign_in_break_glass(
         ok = await asyncio.to_thread(
             password_matches, body.password, user.password_hash if known and user else None
         )
-        step = totp_step(people.totp_key(user), body.code) if ok and user else None
-        failed = step is None or user is None or not await people.use_step(user.id, step)
+        enrolled = people.totp_key(user) if ok and user else None
+        # Compliance mode on: an account without an authenticator enrols one before it signs in.
+        enrolling = ok and user is not None and enrolled is None and await people.strict()
+        step = None
+        if not ok or user is None:
+            failed = True
+        elif enrolled is not None:
+            step = totp_step(enrolled, body.code)
+            failed = step is None or not await people.use_step(user.id, step)
+        elif enrolling and body.totp_key is not None:
+            step = totp_step(body.totp_key, body.code) if _valid_key(body.totp_key) else None
+            failed = step is None
+        else:
+            failed = False  # the password is enough: off, or on and a key is offered next
         if failed:
             state.failures.add(key, address)
     if failed:
@@ -385,6 +449,12 @@ async def sign_in_break_glass(
         await _lockout(request, address, MAX_ADDRESS_FAILURES, "break_glass")
         await _lockout(request, key, MAX_FAILURES, "break_glass", username)
         raise _fail(401, "bad_sign_in", "The username, password or code is wrong.")
+    if enrolling and body.totp_key is None:
+        return {"enrol": _new_key()}  # no session yet: the next try sends the key and a code
+    if enrolling:
+        async with _recorded(request, f"{username} (break-glass)", "totp_enrol", username):
+            if not await people.set_totp(user.id, body.totp_key, step):
+                raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
     identity = identity_of_user(user, "break_glass", (), None)
     await _event(
         request,
@@ -394,9 +464,7 @@ async def sign_in_break_glass(
         "succeeded",
         details={"method": "break_glass", "address": address},
     )
-    await state.notices.add(
-        "hub", f"Break-glass sign-in by {username} from {address}", None, "#/audit", "warning"
-    )
+    await security_event(state, f"Break-glass sign-in by {username} from {address}")
     _set_session(response, request, await people.start_session(user.id, "break_glass"))
     return {"ok": True}
 
@@ -588,11 +656,24 @@ class SessionSettingsIn(BaseModel):
 
 @router.get("/api/hub/session-settings")
 async def get_session_settings(request: Request) -> dict[str, int]:
-    return await _people(request).timeouts()
+    people = _people(request)
+    top = await people.max_timeouts()
+    return await people.timeouts() | {
+        "max_idle_minutes": top["idle_minutes"],
+        "max_absolute_hours": top["absolute_hours"],
+    }
 
 
 @router.put("/api/hub/session-settings")
 async def put_session_settings(body: SessionSettingsIn, request: Request) -> dict[str, int]:
+    top = await _people(request).max_timeouts()
+    if body.idle_minutes > top["idle_minutes"] or body.absolute_hours > top["absolute_hours"]:
+        raise _fail(
+            422,
+            "over_the_ceiling",
+            f"Compliance mode is on: at most {top['idle_minutes']} idle minutes and "
+            f"{top['absolute_hours']} hours a session.",
+        )
     async with audited_change(
         request, "session_settings_change", "Setting", "Sessions", body.model_dump()
     ):
@@ -733,6 +814,13 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
             f"{first.cluster or first.environment or APP_TITLES.get(first.app, first.app)}.",
         )
     people = _people(request)
+    strict = await people.strict()
+    if strict and body.expires_in_days > STRICT_TOKEN_DAYS:
+        raise _fail(
+            422,
+            "token_too_long",
+            f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
+        )
     expires = utcnow() + timedelta(days=body.expires_in_days)
     async with audited_change(
         request,
@@ -742,6 +830,10 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
         {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
     ):
         secret, out = await people.create_token(body.name, maker, expires, grants)
+    if strict and any(g.role == "admin" for g in grants):
+        await security_event(
+            request.app.state, f"Token {body.name} was made with Admin", bell_when_off=False
+        )
     return out | {"token": secret}
 
 

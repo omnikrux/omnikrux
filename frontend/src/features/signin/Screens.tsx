@@ -35,7 +35,7 @@ function Field({ label, hint, first, ...rest }: { label: string; hint?: string; 
   );
 }
 
-/** Runs a request, shows its error words, and asks for me again when it worked. */
+/** Runs a request, shows its error words, and asks for me again when it worked (unless run answers false). */
 function useSubmit(run: () => Promise<unknown>, done?: () => void) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,7 @@ function useSubmit(run: () => Promise<unknown>, done?: () => void) {
     setBusy(true);
     setError(null);
     try {
-      await run();
+      if ((await run()) === false) return;
       if (done) done();
       else { window.location.hash = "#/"; await client.invalidateQueries({ queryKey: ME_KEY }); }
     } catch (err) {
@@ -80,17 +80,39 @@ export function SignIn({ sso }: { sso: Me["sso"] }) {
   );
 }
 
+type Key = { totp_key: string; otpauth: string };
+const CODE = { inputMode: "numeric", autoComplete: "one-time-code", pattern: "[0-9]{6}", maxLength: 6 } as const;
+
 export function BreakGlass({ sso }: { sso: Me["sso"] }) {
   const [f, setF] = useState({ username: "", password: "", code: "" });
-  const { error, busy, submit } = useSubmit(() => postJson("/api/hub/signin/break-glass", f));
+  const [enrol, setEnrol] = useState<Key | null>(null);
+  const { error, busy, submit } = useSubmit(async () => {
+    const r = await postJson<{ enrol?: Key }>("/api/hub/signin/break-glass", enrol ? { ...f, totp_key: enrol.totp_key } : f);
+    if (!r?.enrol) return;
+    setEnrol(r.enrol);
+    setF({ ...f, code: "" });
+    return false;
+  });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  if (enrol) {
+    return (
+      <Frame title="Add an authenticator" intro="Compliance mode is on, so this account needs an authenticator app before it signs in. Add the key below to the app, then enter the code it shows.">
+        <KeyBlock k={enrol} />
+        <form className={s.form} onSubmit={submit}>
+          <Alert text={error} />
+          <Field label="6-digit code from the app" first {...CODE} value={f.code} onChange={set("code")} />
+          <button type="submit" className="okx-btn okx-btn--primary" disabled={busy}>Add and sign in</button>
+        </form>
+      </Frame>
+    );
+  }
   return (
     <Frame title="Break-glass sign-in" intro="For first setup and when single sign-on is down. A break-glass sign-in notifies every administrator and is audited.">
       <form className={s.form} onSubmit={submit}>
         <Alert text={error} />
         <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
         <Field label="Password" type="password" autoComplete="current-password" value={f.password} onChange={set("password")} />
-        <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={f.code} onChange={set("code")} />
+        <Field label="6-digit code" required={false} hint="Leave it empty if this account has no authenticator app." {...CODE} value={f.code} onChange={set("code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={busy}>Sign in</button>
       </form>
       {sso.configured && <div className={s.quiet}><a href="#/signin">Back to single sign-on</a></div>}
@@ -112,13 +134,29 @@ export function NoAccess({ me }: { me: Me }) {
 
 const group4 = (k: string) => k.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 ");
 
+/** An authenticator key as text, as a QR code and as a link, for the app to add. */
+export function KeyBlock({ k }: { k: Key }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <div className={s.key} aria-label="Authenticator key">{group4(k.totp_key)}</div>
+      {/* The input is our own otpauth address, so the SVG string is safe to place as is. */}
+      <div className={s.qr} role="img" aria-label="QR code for the authenticator app" dangerouslySetInnerHTML={{ __html: renderSVG(k.otpauth) }} />
+      <div className={s.row}>
+        <button type="button" className="okx-btn okx-btn--sm" onClick={() => navigator.clipboard?.writeText(k.totp_key).then(() => setCopied(true))}>{copied ? "Copied" : "Copy key"}</button>
+        <a href={k.otpauth}>Open in an authenticator app</a>
+      </div>
+    </>
+  );
+}
+
 export function Setup() {
   const [code, setCode] = useState("");
-  const [key, setKey] = useState<{ totp_key: string; otpauth: string } | null>(null);
+  const [key, setKey] = useState<Key | null>(null);
   const [f, setF] = useState({ username: "", password: "", totp_code: "" });
-  const [copied, setCopied] = useState(false);
   const check = useSubmit(async () => setKey(await postJson("/api/hub/setup/check", { code })), () => {});
-  const make = useSubmit(() => postJson("/api/hub/setup", { code, ...f, totp_key: key!.totp_key }));
+  // The authenticator is optional: its key goes along only when a code from the app was typed.
+  const make = useSubmit(() => postJson("/api/hub/setup", f.totp_code ? { code, ...f, totp_key: key!.totp_key } : { code, username: f.username, password: f.password }));
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   if (!key) {
     return (
@@ -132,19 +170,13 @@ export function Setup() {
     );
   }
   return (
-    <Frame title="Create the break-glass administrator" intro="This local account is for first setup and for outages of single sign-on. Add the key below to your authenticator app, then enter the code it shows.">
-      <div className={s.key} aria-label="Authenticator key">{group4(key.totp_key)}</div>
-      {/* The input is our own otpauth address, so the SVG string is safe to place as is. */}
-      <div className={s.qr} role="img" aria-label="QR code for the authenticator app" dangerouslySetInnerHTML={{ __html: renderSVG(key.otpauth) }} />
-      <div className={s.row}>
-        <button type="button" className="okx-btn okx-btn--sm" onClick={() => navigator.clipboard?.writeText(key.totp_key).then(() => setCopied(true))}>{copied ? "Copied" : "Copy key"}</button>
-        <a href={key.otpauth}>Open in an authenticator app</a>
-      </div>
+    <Frame title="Create the break-glass administrator" intro="This local account is for first setup and for outages of single sign-on. An authenticator app is optional: add the key below to one and enter its code, or leave the code empty and add one later in Settings.">
+      <KeyBlock k={key} />
       <form className={s.form} onSubmit={make.submit}>
         <Alert text={make.error} />
         <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
         <Field label="Password" type="password" autoComplete="new-password" minLength={14} hint="At least 14 characters, and not your username." value={f.password} onChange={set("password")} />
-        <Field label="6-digit code from the app" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={f.totp_code} onChange={set("totp_code")} />
+        <Field label="6-digit code from the app" required={false} hint="Optional. Compliance mode makes it required." {...CODE} value={f.totp_code} onChange={set("totp_code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={make.busy}>Create account</button>
       </form>
     </Frame>
