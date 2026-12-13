@@ -10,6 +10,7 @@ import { mapHash } from "./Discovery";
 import { AccessTab, ChangesTab, TabRow } from "../DebugTabs";
 import { useColumns, useInspected, type Row } from "./api";
 import { useAdopt, useWritable } from "./codify";
+import EditAsPlan from "./EditAsPlan";
 import { Coded, Failed, Looks, Own, regionLabel, Skeleton } from "./parts";
 import Properties from "./Properties";
 import { DetailBody } from "../ResourcePanel";
@@ -93,6 +94,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             <div className={styles.badges}>
               {own && <Own status={own.status} />}
               {r.status && <Coded status={r.status} />}
+              {operator && r.writable && <EditAsPlan key={r.id} resource={r} />}
               {viewer && r.status === "needs_you" && <a className={`${base.btn} ${base.btnSm}`} href="#/infra/code" onClick={onClose}>Answer its question</a>}
               <Looks looks={looks} />
               {["vm", "database", "lb"].includes(r.kind ?? "") && <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={() => onCheckPath(r)}>Check a path</button>}

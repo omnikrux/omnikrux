@@ -292,7 +292,8 @@ class Syncer:
                          # buckets carry a region but are listed by one global read
                          or (r.type == "s3:bucket" and ("s3", None) in collected.unread)
                          or (r.type == "spaces:bucket" and ("spaces", None) in collected.unread)
-                         or (r.type == "r2:bucket" and ("r2", None) in collected.unread)
+                         or (r.type == "r2:bucket"
+                             and ("r2", r.native_id.rsplit("/", 1)[-1]) in collected.unread)
                          or r.scope in collected.unread_scopes)]  # fmt: skip
             for r in old.values():  # a read that failed this time keeps what it saw before
                 if r.id in kept:

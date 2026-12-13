@@ -501,7 +501,12 @@ COLUMNS |= {
     "cf:record": [("name", "Name"), ("value", "Value"), ("proxied", "Proxied")],
     "cf:certificate": _CERTIFICATE,
     "cf:universal_certificate": _CERTIFICATE,
-    "r2:bucket": [("name", "Name"), ("region", "Location"), ("public", "Public")],
+    "r2:bucket": [
+        ("name", "Name"),
+        ("region", "Location"),
+        ("jurisdiction", "Jurisdiction"),
+        ("public", "Public"),
+    ],
 }
 
 

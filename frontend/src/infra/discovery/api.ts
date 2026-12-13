@@ -28,7 +28,7 @@ export type ScannedResource = ResourceOut["resource"] & {
   ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>;
 };
 export interface Inspected {
-  resource: ScannedResource; properties?: unknown; properties_read_at?: string | null;
+  resource: ScannedResource & { state_id?: string | null; writable?: boolean }; properties?: unknown; properties_read_at?: string | null;
 }
 
 export type StepStatus = "waiting" | "reading" | "done" | "denied" | "not_enabled" | "failed";
