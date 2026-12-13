@@ -90,6 +90,18 @@ def test_forwarded_headers_count_only_from_a_trusted_proxy(
         assert f"Break-glass sign-in by admin from {address}" in warnings(hub, secret)
 
 
+def test_the_app_address_check_sees_the_real_peer_not_the_forwarded_one(tmp_path):
+    """The host and app-address checks run outside the proxy headers: a browser behind the
+    trusted proxy is never taken for an app, whatever address it forwards."""
+    from omnikrux.hub.main import PublicTrustedHost
+
+    with _proxied_hub(tmp_path, ["10.0.0.0/8"], "10.1.2.3") as hub:
+        [guard] = [m for m in hub.app.user_middleware if m.cls is PublicTrustedHost]
+        guard.kwargs["app_addresses"].add("198.51.100.7")  # as if that app had joined
+        answer = hub.get("/api/hub/me", headers={"x-forwarded-for": "198.51.100.7"})
+        assert answer.status_code == 200, answer.text
+
+
 def test_a_retention_under_the_floor_from_the_environment_is_raised_with_a_notice(tmp_path):
     settings = Settings(
         data_dir=tmp_path, kubeconfig="", in_container=False, audit_keep_days=30, **HUB_KEYS

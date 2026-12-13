@@ -149,13 +149,15 @@ async def _check_failures(
             "Locked out for 15 minutes after too many wrong tries.",
             {"method": method, "address": address, "lockout": True},
         )
-        await request.app.state.notices.add(
-            "hub",
-            f"Sign-in locked for 15 minutes after too many wrong tries from {address}",
-            None,
-            "#/audit",
-            "warning",
-        )
+        # One notice per window for all lockouts: many addresses can't bury the other warnings.
+        if failures.first_refusal("notice"):
+            await request.app.state.notices.add(
+                "hub",
+                f"Sign-in locked for 15 minutes after too many wrong tries from {address}",
+                None,
+                "#/audit",
+                "warning",
+            )
     failures.check(key, limit)
 
 
