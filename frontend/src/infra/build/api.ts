@@ -9,7 +9,7 @@ export interface Definition {
   core: Record<string, unknown>; extras: Record<string, unknown>;
   links: { to: string; kind: LinkKind }[]; adopted_from: string | null;
 }
-export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "planning" | "waiting_delete" | "applying" | "failed" | "new" | "changed" | "in_code";
+export type EnvStatus = "in_sync" | "drift" | "plan_waiting" | "planning" | "waiting_delete" | "applying" | "failed" | "new" | "changed" | "in_code" | "approval";
 export interface Environment {
   id: string; service: string; name: string; protected: boolean; account_ids: string[]; region: string; definitions: Definition[];
   status: EnvStatus; last_apply_at: string | null; plan_id: string | null; secrets: { id: string; key: string; name: string }[];
@@ -40,10 +40,15 @@ export interface Snapshot {
 }
 export type Action = "create" | "update" | "replace" | "delete" | "import" | "none";
 export interface Change { key: string; action: Action; type?: string; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
-export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "applied" | "failed" | "cancelled";
+export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "approval" | "applied" | "failed" | "cancelled";
+export interface Approval {
+  requested_by: string; requested_at: string; expires_at: string; decision: null | "approved" | "rejected" | "withdrawn" | "expired";
+  decided_by: string | null; reason: string | null; mine: boolean; can_decide: boolean;
+}
 export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
   apply_at: string | null; error: { code: string; message: string; key?: string | null } | null; created_at: string; adopt?: boolean;
+  approval?: Approval | null; asks_approval?: boolean;
 }
 export interface Saved { code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
 export interface Drift { key: string; field: string; definition: unknown; live: unknown; missing?: boolean }
@@ -81,6 +86,8 @@ export const rebuildEnvironment = (id: string, body: Partial<Placement> & { over
 export const startPlan = (id: string) => postJson<Plan>(`${env(id)}/plans`);
 export const getPlan = (id: string) => getJson<Plan>(plan(id));
 export const applyPlan = (id: string, confirm_name?: string) => postJson<Plan>(`${plan(id)}/apply`, confirm_name === undefined ? {} : { confirm_name });
+export const approvePlan = (id: string, reason?: string) => postJson<Plan>(`${plan(id)}/approve`, reason ? { reason } : {});
+export const rejectPlan = (id: string, reason: string) => postJson<Plan>(`${plan(id)}/reject`, { reason });
 export const cancelPlan = (id: string) => postJson<Plan>(`${plan(id)}/cancel`);
 export const planOutput = (id: string, after: number) => getJson<{ lines: string[]; next: number }>(`${plan(id)}/output?after=${after}`);
 export const adoptPreview = (service: string, environment: string) => postJson<{ resources: AdoptRow[] }>(`${BASE}/environments/adopt`, { service, environment, preview: true });

@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useClusters } from "../../api/useClusters";
 import { useKinds } from "../../api/useKinds";
 import { useWatch } from "../../api/useWatch";
@@ -18,6 +18,9 @@ import { ClusterCard } from "./ClusterCard";
 import { DiscoveryList } from "./DiscoveryList";
 import { searchHome, type HomeResult } from "./homeSearch";
 import s from "./KubernetesHome.module.css";
+
+// Lazy: kept out of the startup bundle, and it renders nothing until there are requests.
+const ApprovalRequests = lazy(() => import("./ApprovalRequests").then((m) => ({ default: m.ApprovalRequests })));
 
 function closedTime(at: number, now: Date): string {
   const minutes = Math.max(0, Math.floor((now.getTime() - at) / 60_000));
@@ -130,6 +133,7 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
       </div>}
     </div>
     <AttentionQueue territories={territories} nav={nav} paneActive={paneActive} searchRef={input} loading={clusters.data === undefined} />
+    <Suspense fallback={null}><ApprovalRequests now={now} /></Suspense>
     <section aria-labelledby={`${listId}-clusters`}>
       <h2 id={`${listId}-clusters`}>Clusters</h2>
       {clusters.data === undefined ? clusters.isError ? <div role="alert" className={s.note}>Can't load clusters: {clusters.error.message} <button type="button" onClick={() => void clusters.refetch()}>Try again</button></div> : <p role="status" className={s.note}>Loading clusters…</p>

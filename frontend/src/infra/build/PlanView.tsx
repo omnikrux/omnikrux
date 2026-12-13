@@ -3,7 +3,7 @@ import { useCanChange } from "../roles";
 import { failure, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
-import { applyPlan, cancelPlan, chooseDrift, getPlan, planOutput, startPlan, usePlanCost, type Action, type Environment, type Plan } from "./api";
+import { applyPlan, approvePlan, cancelPlan, rejectPlan, chooseDrift, getPlan, planOutput, startPlan, usePlanCost, type Action, type Environment, type Plan } from "./api";
 import BuildCanvas from "./BuildCanvas";
 import { plural } from "../discovery/parts";
 import { CostHead, LineCost } from "./Cost";
@@ -38,6 +38,7 @@ function usePlan(id: string) {
         // A clean adoption finishes on its own right after "ready", so keep looking.
         const finishing = p.adopt && p.status === "ready" && p.changes.every(c => c.action === "import" || c.action === "none");
         if (RUNNING.includes(p.status) || finishing) timer = setTimeout(tick, 1500);
+        else if (p.status === "approval") timer = setTimeout(tick, 10_000);
       } catch (err) {
         if (!on) return;
         setError(failure(err));
@@ -54,6 +55,43 @@ function Countdown({ to }: { to: string }) {
   const now = useNow(1000);
   const s = Math.max(0, Math.round((new Date(to).getTime() - now.getTime()) / 1000));
   return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
+}
+
+const DECIDED = { approved: "Approved", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired" } as const;
+/** What became of an approval, in the words of the person who decided. */
+function decisionText(a: NonNullable<Plan["approval"]>): string | null {
+  if (!a.decision) return null;
+  const by = a.decision === "approved" || a.decision === "rejected" ? ` by ${a.decided_by ?? "someone"}` : "";
+  return `${DECIDED[a.decision]}${by}${a.reason ? `: ${a.reason}` : ""}`;
+}
+
+/** A second person decides a production change; the one who asked can only wait or cancel. */
+function ApprovalBox({ approval, now, sending, onBack, backLabel, decide, cancel }: {
+  approval: NonNullable<Plan["approval"]>; now: Date; sending: boolean; onBack(): void; backLabel: string;
+  decide(approve: boolean, reason: string): void; cancel(): void;
+}) {
+  const [reason, setReason] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  return (
+    <div role="group" aria-label="Waiting for approval">
+      <p><b>Waiting for approval.</b> {approval.requested_by} asked {ago(approval.requested_at, now)}. It ends in <Countdown to={approval.expires_at} />.</p>
+      {approval.mine && <p>Waiting for a second person.</p>}
+      {approval.can_decide && (
+        <label className={styles.typeName}>
+          <span>{rejecting ? "Why is it rejected? A reason is needed." : "Reason (optional)"}</span>
+          <input className={shared.field} value={reason} maxLength={500} autoComplete="off" onChange={e => setReason(e.target.value)} />
+        </label>
+      )}
+      <div className={styles.buttons}>
+        <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
+        {approval.can_decide && <>
+          <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending} onClick={() => decide(true, reason.trim())}>Approve</button>
+          <button type="button" className={shared.btn} disabled={sending || (rejecting && reason.trim() === "")} onClick={() => rejecting ? decide(false, reason.trim()) : setRejecting(true)}>Reject</button>
+        </>}
+        {approval.mine && <button type="button" className={shared.btn} disabled={sending} onClick={cancel}>Cancel</button>}
+      </div>
+    </div>
+  );
 }
 
 export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, onChanged }: {
@@ -88,6 +126,8 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
   const needsName = env.protected && gone.length > 0;
   const colours = plan && plan.status !== "planning" ? Object.fromEntries(plan.changes.map(c => [c.key, c.action])) : {};
   const typeName = (c: Plan["changes"][number]) => { const d = env.definitions.find(x => x.key === c.key); return d ? labelOf(d.type) : typeLabel(c.type); };
+  const decide = (approve: boolean, reason: string) => act(async () => { pressed.current = true; take(await (approve ? approvePlan(planId, reason) : rejectPlan(planId, reason))); });
+  const decided = plan?.approval && decisionText(plan.approval);
   const again = () => act(async () => onPlan((await startPlan(env.id)).id));
   const keepLive = (key: string) => act(async () => {
     const r = await chooseDrift(env.id, key, "keep");
@@ -133,6 +173,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
             {cost ? <CostHead cost={cost} change /> : price.isError ? `No price: ${failure(price.error)}` : "Getting prices"}
           </p>
         )}
+        {decided && <p className={shared.alert} data-tone={plan?.approval?.decision === "approved" ? undefined : "warn"} role="status"><span>{decided}</span></p>}
         {changes.length > 0 && <p className={`${shared.hint} ${styles.planNote}`}>One block can be several cloud resources, so the log may count more.</p>}
         {code && plan?.status === "ready" && changes.length === 0 && !env.gone && <p className={`${shared.hint} ${styles.planNote}`}>Lines in the log that say drift detected can be values the cloud sets by itself. Nothing needs to change.</p>}
         {error && <p className={shared.alert} data-tone="bad" role="alert">{error}</p>}
@@ -161,6 +202,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
         <div className={styles.confirm}>
           {plan?.status === "ready" && changes.length > 0 && (
             <>
+              {plan.asks_approval && <p className={shared.alert} data-tone="warn">Production change: a second person with Operator here must approve it.</p>}
               {can && needsName && (
                 <label className={styles.typeName}>
                   <span>{env.name} is protected. Type <b>{env.name}</b> to confirm.</span>
@@ -171,7 +213,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
                 {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name)}
                   onClick={() => act(async () => { pressed.current = true; take(await applyPlan(planId, needsName ? typed : undefined)); })}>
-                  Apply {changes.length} {changes.length === 1 ? "change" : "changes"}
+                  {plan.asks_approval ? "Ask for approval" : `Apply ${changes.length} ${changes.length === 1 ? "change" : "changes"}`}
                 </button>}
               </div>
               <small className={shared.hint}>{can ? "OpenTofu applies it and saves the state. The audit log records who applied this plan." : "You can read this plan. Applying it needs more access than you have."}</small>
@@ -186,11 +228,17 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
               </div>
             </div>
           )}
+          {plan?.status === "approval" && plan.approval && (
+            <div ref={done as React.RefObject<HTMLDivElement>} tabIndex={-1}>
+              <ApprovalBox approval={plan.approval} now={now} sending={sending} onBack={onBack} backLabel={backLabel} decide={decide}
+                cancel={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })} />
+            </div>
+          )}
           {plan?.status === "applying" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1}><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
           {plan?.status === "cancelled" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
           {plan?.status === "failed" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
           {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}
-          {plan && !["ready", "waiting"].includes(plan.status) && (
+          {plan && !["ready", "waiting", "approval"].includes(plan.status) && (
             <div className={styles.buttons}>
               <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
               {can && plan.status === "planning" && <button type="button" className={shared.btn} disabled={sending} onClick={() => act(async () => { pressed.current = true; take(await cancelPlan(planId)); })}>Cancel the plan</button>}

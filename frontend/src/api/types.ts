@@ -581,10 +581,12 @@ export interface Plan {
 
 /** The answer to `POST /api/actions/{plan_id}/apply`; `started`: a job carries on (`job_id`). */
 export interface ApplyResult {
-  outcome: "succeeded" | "started";
+  outcome: "succeeded" | "started" | "pending";
   message: string;
   job_id: string | null;
   audit_id: number;
+  /** Set when the change waits for a second person. */
+  request_id?: string | null;
 }
 
 /** A pod a job is held up by, e.g. one a PodDisruptionBudget protects for now. */

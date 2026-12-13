@@ -47,6 +47,8 @@ Action = Literal[
     "cordon",
     "uncordon",
     "drain",
+    "change_request",
+    "change_review",
     "shell",
     "debug_container",
     "node_shell",

@@ -9,16 +9,20 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from omnikrux.actions.approvals import ApprovalStore, sweep_forever
+from omnikrux.actions.approvals import router as approvals_router
 from omnikrux.actions.jobs import JobRunner
 from omnikrux.actions.pipeline import PlanStore
 from omnikrux.actions.pipeline import router as actions_router
 from omnikrux.appkit import (
     AppIdentity,
+    HubAnswered,
     HubClient,
     HubClusters,
+    HubUnreachable,
     RemoteAudit,
     heartbeat,
     mount_ui,
@@ -48,6 +52,7 @@ from omnikrux.watch.hub import WatchHub
 log = logging.getLogger(__name__)
 
 PORT = 8082
+COMPLIANCE_UNKNOWN = "OmniKrux can't tell whether compliance mode is on: the hub can't be reached."
 NEEDS_HUB = "0.1.0"
 PREFIXES = [
     "/api/watch",
@@ -222,16 +227,31 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         app.state.audit = audit
         metrics = app.state.metrics = MetricsCache(connections)
         app.state.plans = PlanStore()
+        app.state.approvals = ApprovalStore()
+
+        async def compliance_on() -> bool:
+            try:
+                return bool((await hub_client.call("GET", "/internal/compliance"))["on"])
+            except (HubUnreachable, HubAnswered) as exc:  # unknown: change nothing
+                raise HTTPException(status_code=503, detail=COMPLIANCE_UNKNOWN) from exc
+
+        async def notify(body: dict) -> None:
+            await hub_client.call("POST", "/internal/notify", body)
+
+        app.state.compliance_on = compliance_on
+        app.state.notify = notify
         app.state.jobs = jobs
         app.state.forwards = forwards
         app.state.streams = streams
         app.state.holds = {}
         app.state.hold_tasks = set()
+        expiry = asyncio.create_task(sweep_forever(app.state))
         try:
             sweeper.start()
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
+            expiry.cancel()
             for event in list(app.state.holds.values()):
                 event.set()
             await sweeper.close()
@@ -253,6 +273,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     app.include_router(logs_router)
     app.include_router(exec_router)
     app.include_router(actions_router)
+    app.include_router(approvals_router)
     app.include_router(metrics_router)
     app.include_router(portforward_router)
     mount_ui(app, me.id, settings.static_dir)

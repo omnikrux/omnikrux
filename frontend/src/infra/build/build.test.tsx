@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { countsText, type Definition, type Environment, type HistoryRow, type Plan, type Snapshot } from "./api";
 import { outcome } from "./History";
+import { StatusBadge } from "./Environments";
 import { admin, grantsFixture } from "../../test/grants";
 import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
@@ -413,6 +414,44 @@ describe("plan", () => {
     open("#/infra/build/e1");
     expect(await screen.findByText("orders-db failed.", { exact: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Plan again" })).toBeTruthy();
+  });
+  const approval = (over = {}) => ({ requested_by: "Ana", requested_at: iso(5), expires_at: new Date(Date.now() + 3_000_000).toISOString(), decision: null, decided_by: null, reason: null, mine: false, can_decide: true, ...over });
+  it("asks for approval on a production plan and waits for a second person", async () => {
+    env = environment({ protected: false, status: "plan_waiting", plan_id: "p1" });
+    current = plan({ asks_approval: true });
+    routes["POST /api/infra/plans/p1/apply"] = () => { current = plan({ status: "approval", approval: approval({ mine: true, can_decide: false }) }); return [200, current]; };
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Production change: a second person with Operator here must approve it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for approval" }));
+    expect(await screen.findByText("Waiting for a second person.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+  it("lets a second person approve, or reject with a reason", async () => {
+    current = plan({ status: "approval", approval: approval() });
+    routes["POST /api/infra/plans/p1/approve"] = () => { current = plan({ status: "applying", approval: approval({ decision: "approved", decided_by: "Sam", reason: "Checked" }) }); return [200, current]; };
+    routes["POST /api/infra/plans/p1/reject"] = () => { current = plan({ status: "cancelled", approval: approval({ decision: "rejected", decided_by: "Sam", reason: "Not in the freeze" }) }); return [200, current]; };
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/Ana asked/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    const reject = screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement;
+    expect(reject.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Not in the freeze" } });
+    fireEvent.click(reject);
+    expect(await screen.findByText("Rejected by Sam: Not in the freeze")).toBeTruthy();
+    expect(sent("POST", "/api/infra/plans/p1/reject")[0].body).toEqual({ reason: "Not in the freeze" });
+    cleanup();
+    current = plan({ status: "approval", approval: approval() });
+    open("#/infra/build/e1");
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Checked" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Approved by Sam: Checked")).toBeTruthy();
+    expect(sent("POST", "/api/infra/plans/p1/approve")[0].body).toEqual({ reason: "Checked" });
+  });
+  it("labels an environment that waits for approval", () => {
+    render(<StatusBadge status="approval" />);
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
   });
 });
 
@@ -909,4 +948,5 @@ describe("templates", () => {
     expect(await within(dialog).findByText("A template named Shop already exists.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/template")[0].body.params).toEqual([{ key: "orders-db", path: "core.size" }]);
   });
+
 });

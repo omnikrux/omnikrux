@@ -1,0 +1,13 @@
+.requests { list-style:none; margin:0; padding:0; border-top:1px solid var(--rule); }
+.request { padding:12px 2px; border-bottom:1px solid var(--rule); font-size:13px; color:var(--ink-2); overflow-wrap:anywhere; }
+.request b { color:var(--ink); font-weight:600; }
+.request ul { margin:6px 0 0; padding-left:18px; }
+.request details { margin-top:6px; }
+.request p { margin:6px 0 0; }
+.requestMeta { color:var(--ink-3); font-size:12px; }
+.requestButtons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+.requestButtons button, .requestButtons input { border:1px solid var(--rule); border-radius:5px; padding:4px 10px; background:var(--surf); color:var(--ink); font:inherit; }
+.requestButtons button { cursor:pointer; }
+.requestButtons button:disabled { opacity:.5; cursor:default; }
+.diff { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:8px; margin-top:6px; }
+.diff pre { margin:0; padding:8px; border:1px solid var(--rule); border-radius:6px; background:var(--surf-2); font-size:12px; overflow:auto; max-height:240px; }

@@ -49,6 +49,7 @@ class FakeHub:
     notices: list[dict] = field(default_factory=list)  # bell notices sent
     session: Callable[[str], Awaitable[dict]] | None = None  # what /session answers (OCI runs)
     state_keys: dict[str, dict] = field(default_factory=dict)  # what /state-key lends (OCI state)
+    compliance: bool | None = False  # the hub switch; None: the hub can't answer
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -93,6 +94,12 @@ class FakeHub:
             hub.lent.append(account_id)
             plain = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
             return hub.lend.get(account_id, plain)
+
+        @api.get("/internal/compliance")
+        async def compliance() -> dict:
+            if hub.compliance is None:
+                raise HTTPException(503, {"reason": "down"})
+            return {"on": hub.compliance}
 
         @api.post("/internal/notify")
         async def notify(body: dict) -> dict:

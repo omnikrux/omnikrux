@@ -10,6 +10,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["install", "Installed"],
   ["uninstall", "Uninstalled"],
   ["delete", "Deleted"],
+  ["change_request", "Asked for approval"],
+  ["change_review", "Decided on a change request"],
   ["evict", "Requested an eviction"],
   ["cordon", "Cordoned"],
   ["uncordon", "Uncordoned"],

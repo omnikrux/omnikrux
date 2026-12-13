@@ -2112,3 +2112,13 @@ describe("install and uninstall reviews", () => {
     expect(within(dialog()).getByTestId("action-where").textContent).toBe("aks-prod-east / Namespace monitoring");
   });
 });
+
+describe("second approver", () => {
+  it("closes with the waiting message when the change needs a second person", async () => {
+    serve({ "POST /api/actions/p1/apply": [ok({ outcome: "pending", message: "Waiting for a second person.", job_id: null, audit_id: 3, request_id: "r1" })] });
+    const onDone = vi.fn();
+    wrap(<ActionDialog plan={plan({ apply_label: "Ask for approval" })} onDone={onDone} onReview={vi.fn()} />);
+    fireEvent.click(button("Ask for approval", dialog()));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith({ message: "Waiting for a second person.", tone: "ok" }));
+  });
+});
