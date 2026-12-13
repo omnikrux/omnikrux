@@ -2,9 +2,9 @@ import { useMe, type Grant, type Role, type Scope } from "./session";
 
 const COVERS: Record<Role, Role[]> = {
   admin: ["admin", "operator", "viewer", "auditor", "member"],
-  operator: ["operator", "viewer"],
-  auditor: ["auditor", "viewer"],
-  viewer: ["viewer"],
+  operator: ["operator", "viewer", "member"],
+  auditor: ["auditor", "viewer", "member"],
+  viewer: ["viewer", "member"],
   member: ["member"],
 };
 

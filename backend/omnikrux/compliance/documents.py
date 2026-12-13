@@ -4,6 +4,8 @@ shipped. Text in [square brackets] is for the company to replace."""
 
 from dataclasses import dataclass
 
+from omnikrux.compliance import library
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -26,9 +28,11 @@ def _policy(id: str, title: str, controls: str, purpose: str, *rules: str) -> Po
             *(f"{n}. {rule}" for n, rule in enumerate(rules, 1)),
             "",
             "Exceptions and review",
-            "An exception needs a reason, an owner and an end date, and goes into the risk "
-            "register. The owner of this policy reviews it at least once a year and after a "
-            "serious incident.",
+            (
+                "An exception needs a reason, an owner and an end date, and goes into the risk "
+                "register. The owner of this policy reviews it at least once a year and after a "
+                "serious incident."
+            ),
         ]
     )
     return Policy(id, title, tuple(controls.split()), body)
@@ -292,6 +296,19 @@ RECORDS = (
         "supplier", "Supplier register", "SUP-1 SUP-2 SUP-3 SUP-4", "Who handles our data or systems.",
         _f("title*", "Supplier"), _f("service*:long", "What they do"), _f("data:long", "Data they get"),
         _f("owner:person", "Owner"), _level("risk", "Risk"), _f("reviewed:date", "Last reviewed"),
+    ),
+    _kind(
+        "audit-period", "Audit periods", "GOV-1",
+        "The dates an auditor looks at. An open one holds back the removal of old audit records.",
+        _f("title*", "Name"), _f("framework*:choice=ISO 27001,SOC 2,both", "Framework"),
+        _f("from*:date", "From"), _f("to*:date", "To"),
+        _f("status*:choice=planned,open,closed", "Status"),
+    ),
+    _kind(
+        "soa", "Statement of Applicability", "GOV-1",
+        "Whether each Annex A control applies, and why.",
+        _f("title*:choice=" + ",".join(library.ISO), "Control"),
+        _f("applicable*:choice=yes,no", "Applies"), _f("reason*:long", "Why"),
     ),
 )  # fmt: skip
 

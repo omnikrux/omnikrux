@@ -1,9 +1,9 @@
-"""Compliance's own tables. Kept identical to `migrations/versions/g0001_baseline.py`; a later
-change is a new migration file."""
+"""Compliance's own tables. Kept identical to `migrations/versions/`; a change is a
+new migration file."""
 
 from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Date, DateTime, String, Text
+from sqlalchemy import JSON, Date, DateTime, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -62,3 +62,65 @@ class Risk(Base):
     created_by: Mapped[str] = mapped_column(String)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ended_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class Record(Base):
+    """One entry of a `documents.RECORDS` kind: a risk, an incident, an audit period, ..."""
+
+    __tablename__ = "compliance_records"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)
+    fields: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_by: Mapped[str] = mapped_column(String)
+
+
+class Policy(Base):
+    """A policy's draft and owner; what people accept are its `PolicyVersion`s."""
+
+    __tablename__ = "compliance_policies"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    draft: Mapped[str] = mapped_column(Text)
+    owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    review_due: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_by: Mapped[str] = mapped_column(String)
+
+
+class PolicyVersion(Base):
+    __tablename__ = "compliance_policy_versions"
+    policy_id: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    body: Mapped[str] = mapped_column(Text)
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    published_by: Mapped[str] = mapped_column(String)
+
+
+class Ack(Base):
+    """A person accepted a policy version, or confirmed a training (item "training:<id>")."""
+
+    __tablename__ = "compliance_acks"
+    item: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    person_id: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Evidence(Base):
+    """An uploaded file, encrypted with the app's secret key. In the database, so a backup has it.
+    shortcut: no delete, add one with a retention rule when a customer asks."""
+
+    __tablename__ = "compliance_evidence"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String)
+    controls: Mapped[list] = mapped_column(JSON)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_date: Mapped[date] = mapped_column(Date)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    added_by: Mapped[str] = mapped_column(String)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

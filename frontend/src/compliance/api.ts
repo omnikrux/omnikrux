@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getJson, postJson, putJson } from "../api/http";
+import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../api/http";
 
 export interface Control { id: string; area: string; title: string; guidance: string; iso: string[]; soc2: string[] }
 export interface Library {
@@ -49,3 +49,36 @@ export const addTask = (body: { check: string; target: string | null; owner: str
 export const attest = ({ id, note }: { id: string; note: string }) => postJson<Task>(`/api/compliance/tasks/${id}/attest`, { note });
 export const acceptRisk = (body: { check: string; target: string | null; reason: string; owner: string; expires: string }) => postJson<Risk>("/api/compliance/risks", body);
 export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${id}/end`);
+
+// The ISMS core. Every change reads all of it again: one records change can move coverage and tasks.
+export interface Field { name: string; label: string; type: "text" | "long" | "date" | "choice" | "person"; required: boolean; choices: string[] }
+export interface RecordKind { id: string; title: string; hint: string; controls: string[]; fields: Field[] }
+export interface Rec { id: string; kind: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
+export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
+export interface EvidenceFile { id: string; name: string; size: number; sha256: string; controls: string[]; note: string | null; evidence_date: string; added_at: string; added_by: string }
+export interface Coverage { controls: Record<string, Record<string, number>> }
+export interface MyTasks {
+  policies: { id: string; title: string; version: number; body: string; accepted: boolean }[];
+  training: { id: string; title: string; link?: string; due?: string; done: boolean }[];
+  tasks: { id: string; title: string; due: string | null }[];
+}
+
+const ISMS = ["compliance", "isms"];
+const useIsms = <T,>(key: string[], path: string) => useQuery({ queryKey: [...ISMS, ...key], queryFn: () => getJson<T>(`/api/compliance/${path}`) });
+export const useRecordKinds = () => useQuery({ queryKey: ["compliance", "record-kinds"], queryFn: () => getJson<RecordKind[]>("/api/compliance/record-kinds"), staleTime: Infinity });
+export const useRecords = (kind: string) => useIsms<Rec[]>(["records", kind], `records/${kind}`);
+export const usePolicies = () => useIsms<{ policies: Policy[]; people: number | null }>(["policies"], "policies");
+export const useEvidenceFiles = () => useIsms<EvidenceFile[]>(["evidence"], "evidence");
+export const useCoverage = (period: string) => useIsms<Coverage>(["coverage", period], `coverage?period=${encodeURIComponent(period)}`);
+export const useMine = () => useIsms<MyTasks>(["me"], "me");
+export function useIsmsChange<T>(send: (body: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: ISMS }) });
+}
+export const saveRecord = ({ kind, id, fields }: { kind: string; id?: string; fields: Record<string, string> }) =>
+  id ? putJson<Rec>(`/api/compliance/records/${kind}/${id}`, { fields }) : postJson<Rec>(`/api/compliance/records/${kind}`, { fields });
+export const deleteRecord = ({ kind, id }: { kind: string; id: string }) => deleteEmpty(`/api/compliance/records/${kind}/${id}`);
+export const savePolicy = ({ id, ...body }: { id: string; draft: string; owner: string | null; review_due: string | null }) => putJson<Policy>(`/api/compliance/policies/${id}`, body);
+export const publishPolicy = (id: string) => postJson<Policy>(`/api/compliance/policies/${id}/publish`);
+export const addEvidence = async (body: FormData) => { const res = await fetch("/api/compliance/evidence", { method: "POST", body }); if (!res.ok) return fail(res); };
+export const acceptItem = (body: { item: string; version: number }) => postEmpty("/api/compliance/me/accept", body);

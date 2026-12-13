@@ -1,0 +1,587 @@
+"""The ISMS core under /api/compliance: records, policies with acceptance, uploaded evidence,
+coverage over an audit period, and each person's own tasks. Viewers read, Operators write,
+Admins publish and delete. No audit record, no change."""
+
+import hashlib
+from dataclasses import asdict
+from datetime import date
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from omnikrux.appkit import MB, HubAnswered, HubUnreachable
+from omnikrux.audit.store import actor_of
+from omnikrux.compliance import documents, library, scan
+from omnikrux.compliance.models import (
+    Ack,
+    Evidence,
+    Policy,
+    PolicyVersion,
+    Record,
+    Scan,
+    Task,
+    now,
+    utc,
+)
+from omnikrux.compliance.router import ROLES, WRITE, fail, refuse_cross_origin
+from omnikrux.security.identity import identity_of, require
+from omnikrux.security.secrets import SecretBox
+
+EVIDENCE_LIMIT = 25 * MB
+KINDS = {k.id: k for k in documents.RECORDS}
+# Kept and edited like a policy, but nobody has to accept it.
+DESCRIPTION = documents.Policy(
+    "system-description", "System description", ("GOV-1",), documents.SYSTEM_DESCRIPTION
+)
+POLICIES = {p.id: p for p in (*documents.POLICIES, DESCRIPTION)}
+CONTROL_IDS = {c.id for c in library.CONTROLS}
+
+router = APIRouter(
+    prefix="/api/compliance", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
+)
+
+
+async def a_member(request: Request) -> None:
+    require(request, "compliance", "member")
+
+
+# Anyone with a role here, Members too: only their own tasks.
+mine = APIRouter(
+    prefix="/api/compliance/me",
+    dependencies=[Depends(refuse_cross_origin), Depends(a_member)],
+)
+
+
+def _stamp(moment) -> str | None:
+    return utc(moment).isoformat() if moment else None
+
+
+# Records
+
+
+def clean(kind: documents.RecordKind, given: dict) -> dict:
+    """The record's fields, checked against its kind: nothing unknown, required ones filled."""
+    unknown = set(given) - {f.name for f in kind.fields}
+    if unknown:
+        raise fail(422, "bad_field", f"{kind.title} has no field {min(unknown)!r}.")
+    out = {}
+    for f in kind.fields:
+        value = given.get(f.name, "")
+        if not isinstance(value, str):
+            raise fail(422, "bad_field", f"{f.label} must be text.")
+        value = value.strip()
+        if not value:
+            if f.required:
+                raise fail(422, "missing", f"Fill in {f.label.lower()}.")
+            continue
+        if len(value) > (10_000 if f.type == "long" else 500):
+            raise fail(422, "too_long", f"{f.label} is too long.")
+        if f.type == "choice" and value not in f.choices:
+            raise fail(422, "bad_choice", f"{f.label} is one of: {', '.join(f.choices)}.")
+        if f.type == "date":
+            try:
+                value = date.fromisoformat(value).isoformat()
+            except ValueError:
+                raise fail(422, "bad_date", f"{f.label} must be a date.") from None
+        out[f.name] = value
+    if kind.id == "audit-period" and out["to"] < out["from"]:
+        raise fail(422, "bad_range", "The period ends before it starts.")
+    return out
+
+
+def _record(r: Record) -> dict:
+    return {
+        "id": r.id,
+        "kind": r.kind,
+        "fields": r.fields,
+        "created_at": _stamp(r.created_at),
+        "created_by": r.created_by,
+        "updated_at": _stamp(r.updated_at),
+        "updated_by": r.updated_by,
+    }
+
+
+def _kind(kind: str) -> documents.RecordKind:
+    if kind not in KINDS:
+        raise fail(404, "not_found", "There is no such kind of record.")
+    return KINDS[kind]
+
+
+async def _hold(state, session, changed: str, fields: dict | None) -> None:
+    """Tell the hub where the earliest open audit period starts, with this change made, before it
+    is saved: a hub that can't be told means no change, so retention is never shorter than said."""
+    rows = await session.scalars(select(Record).where(Record.kind == "audit-period"))
+    periods = {r.id: r.fields for r in rows}
+    periods[changed] = fields
+    starts = [p["from"] for p in periods.values() if p and p["status"] != "closed"]
+    try:
+        await state.hub.call(
+            "POST", "/internal/compliance/audit-hold", {"start": min(starts, default=None)}
+        )
+    except (HubUnreachable, HubAnswered):
+        raise fail(
+            503,
+            "hub_unavailable",
+            "The hub can't be told about the audit period, so nothing was saved. Try again.",
+        ) from None
+
+
+async def _save(request: Request, kind: str, record_id: str | None, given: dict) -> dict:
+    state = request.app.state
+    found = _kind(kind)
+    fields = clean(found, given)
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        if record_id is None:
+            row = Record(id=scan.new_id("rec"), kind=kind, created_by=actor)
+        else:
+            row = await session.get(Record, record_id)
+            if row is None or row.kind != kind:
+                raise fail(404, "not_found", "That record doesn't exist.")
+        if kind == "soa":
+            rows = await session.scalars(select(Record).where(Record.kind == "soa"))
+            if any(o.fields["title"] == fields["title"] and o.id != row.id for o in rows):
+                raise fail(409, "answered", "That control already has an answer: change it.")
+
+        async def work() -> None:
+            if kind == "audit-period":
+                await _hold(state, session, row.id, fields)
+            row.fields, row.updated_by, row.updated_at = fields, actor, now()
+            session.add(row)
+            await session.commit()
+
+        details = {"id": row.id, "fields": fields, "before": row.fields}
+        await scan.audited(
+            state, actor, "compliance_record_save", found.title, fields["title"], details, work
+        )
+        return _record(row)
+
+
+class RecordIn(BaseModel):
+    fields: dict
+
+
+@router.get("/record-kinds")
+async def record_kinds() -> list[dict]:
+    return [asdict(k) for k in documents.RECORDS]
+
+
+@router.get("/records/{kind}")
+async def records(kind: str, request: Request) -> list[dict]:
+    _kind(kind)
+    async with request.app.state.sessionmaker() as session:
+        rows = await session.scalars(
+            select(Record).where(Record.kind == kind).order_by(Record.created_at.desc())
+        )
+        return [_record(r) for r in rows]
+
+
+@router.post("/records/{kind}", dependencies=WRITE, status_code=201)
+async def add_record(kind: str, body: RecordIn, request: Request) -> dict:
+    return await _save(request, kind, None, body.fields)
+
+
+@router.put("/records/{kind}/{record_id}", dependencies=WRITE)
+async def change_record(kind: str, record_id: str, body: RecordIn, request: Request) -> dict:
+    return await _save(request, kind, record_id, body.fields)
+
+
+@router.delete("/records/{kind}/{record_id}", dependencies=WRITE, status_code=204)
+async def delete_record(kind: str, record_id: str, request: Request) -> Response:
+    require(request, "compliance", "admin")
+    state = request.app.state
+    found = _kind(kind)
+    async with state.sessionmaker() as session:
+        row = await session.get(Record, record_id)
+        if row is None or row.kind != kind:
+            raise fail(404, "not_found", "That record doesn't exist.")
+
+        async def work() -> None:
+            if kind == "audit-period":
+                await _hold(state, session, row.id, None)
+            await session.delete(row)
+            await session.commit()
+
+        await scan.audited(
+            state,
+            actor_of(request),
+            "compliance_record_delete",
+            found.title,
+            row.fields["title"],
+            {"id": row.id, "fields": row.fields},  # what was removed stays in the trail
+            work,
+        )
+    return Response(status_code=204)
+
+
+# Policies
+
+
+def _policy(policy_id: str) -> documents.Policy:
+    if policy_id not in POLICIES:
+        raise fail(404, "not_found", "There is no such policy.")
+    return POLICIES[policy_id]
+
+
+async def _published(session) -> dict[str, PolicyVersion]:
+    """Each policy's newest published version."""
+    rows = await session.scalars(select(PolicyVersion).order_by(PolicyVersion.version))
+    return {v.policy_id: v for v in rows}
+
+
+async def _people(state) -> set[str] | None:
+    """Ids of the people who have signed in: whom acceptance is counted over. None: unknown."""
+    facts = await state.read_facts(state)
+    if isinstance(facts, str) or "access" not in facts:
+        return None
+    return {p["id"] for p in facts["access"]["people"] if p.get("last_seen_at")}
+
+
+def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | None) -> dict:
+    return {
+        "id": doc.id,
+        "title": doc.title,
+        "controls": list(doc.controls),
+        "accepted_by_people": doc.id != DESCRIPTION.id,
+        "draft": row.draft if row else doc.body,
+        "owner": row.owner if row else None,
+        "review_due": row.review_due.isoformat() if row and row.review_due else None,
+        "version": v.version if v else 0,
+        "published_at": _stamp(v.published_at) if v else None,
+        "published_by": v.published_by if v else None,
+        "unpublished": v is None or (row is not None and row.draft != v.body),
+    }
+
+
+@router.get("/policies")
+async def policies(request: Request) -> dict:
+    state = request.app.state
+    people = await _people(state)
+    async with state.sessionmaker() as session:
+        rows = {p.id: p for p in await session.scalars(select(Policy))}
+        versions = await _published(session)
+        acks = (await session.scalars(select(Ack))).all()
+    out = []
+    for doc in POLICIES.values():
+        v = versions.get(doc.id)
+        item = _policy_out(doc, rows.get(doc.id), v)
+        done = {a.person_id for a in acks if v and (a.item, a.version) == (doc.id, v.version)}
+        item["accepted"] = None if people is None else len(done & people)
+        out.append(item)
+    return {"policies": out, "people": None if people is None else len(people)}
+
+
+class PolicyIn(BaseModel):
+    draft: str = Field(min_length=1, max_length=100_000)
+    owner: str | None = Field(default=None, max_length=200)
+    review_due: date | None = None
+
+
+@router.put("/policies/{policy_id}", dependencies=WRITE)
+async def save_policy(policy_id: str, body: PolicyIn, request: Request) -> dict:
+    state = request.app.state
+    doc = _policy(policy_id)
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        row = await session.get(Policy, policy_id) or Policy(id=policy_id)
+
+        async def work() -> None:
+            row.draft = body.draft.replace("\r\n", "\n").strip()
+            row.owner, row.review_due = (body.owner or "").strip() or None, body.review_due
+            row.updated_by, row.updated_at = actor, now()
+            session.add(row)
+            await session.commit()
+
+        await scan.audited(
+            state, actor, "compliance_policy_save", "Policy", doc.title, {"id": doc.id}, work
+        )
+        return _policy_out(doc, row, (await _published(session)).get(doc.id))
+
+
+@router.post("/policies/{policy_id}/publish", dependencies=WRITE)
+async def publish(policy_id: str, request: Request) -> dict:
+    require(request, "compliance", "admin")
+    state = request.app.state
+    doc = _policy(policy_id)
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        row = await session.get(Policy, policy_id)
+        v = (await _published(session)).get(policy_id)
+        if row is None:
+            raise fail(409, "not_saved", "Adapt the template and save it first.")
+        if "[Company]" in row.draft:
+            raise fail(409, "placeholders", "Replace [Company] with your company's name first.")
+        if v and v.body == row.draft:
+            raise fail(409, "unchanged", "Nothing changed since the published version.")
+        new = PolicyVersion(
+            policy_id=policy_id,
+            version=v.version + 1 if v else 1,
+            body=row.draft,
+            published_by=actor,
+            published_at=now(),
+        )
+
+        async def work() -> None:
+            session.add(new)
+            await session.commit()
+
+        details = {"id": doc.id, "version": new.version}
+        await scan.audited(
+            state, actor, "compliance_policy_publish", "Policy", doc.title, details, work
+        )
+        return _policy_out(doc, row, new)
+
+
+# Uploaded evidence
+
+
+def _evidence(e: Evidence) -> dict:
+    return {
+        "id": e.id,
+        "name": e.name,
+        "size": e.size,
+        "sha256": e.sha256,
+        "controls": e.controls,
+        "note": e.note,
+        "evidence_date": e.evidence_date.isoformat(),
+        "added_at": _stamp(e.added_at),
+        "added_by": e.added_by,
+    }
+
+
+def safe_name(name: str) -> str:
+    """A file name alone: no folders, no control characters, so it is safe in a header or a zip."""
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if c.isprintable() and c not in '<>:"|?*').strip(" .")
+    return name[-150:] or "file"
+
+
+@router.get("/evidence")
+async def evidence(request: Request) -> list[dict]:
+    async with request.app.state.sessionmaker() as session:
+        rows = await session.scalars(select(Evidence).order_by(Evidence.added_at.desc()))
+        return [_evidence(e) for e in rows]
+
+
+@router.post("/evidence", dependencies=WRITE, status_code=201)
+async def add_evidence(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    controls: Annotated[str, Form(max_length=1000)],
+    evidence_date: Annotated[date, Form()],
+    note: Annotated[str, Form(max_length=2000)] = "",
+) -> dict:
+    state = request.app.state
+    picked = sorted(set(controls.replace(",", " ").split()))
+    if not picked or not set(picked) <= CONTROL_IDS:
+        raise fail(422, "bad_control", "Pick the controls this file is evidence for.")
+    data = await file.read(EVIDENCE_LIMIT + 1)
+    if len(data) > EVIDENCE_LIMIT:
+        raise fail(413, "too_large", "An evidence file is 25 MB at most.")
+    if not data:
+        raise fail(422, "empty", "That file is empty.")
+    actor = actor_of(request)
+    row = Evidence(
+        id=scan.new_id("evd"),
+        name=safe_name(file.filename or ""),
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        controls=picked,
+        note=note.strip() or None,
+        evidence_date=evidence_date,
+        added_by=actor,
+        added_at=now(),
+        data=SecretBox.from_settings(state.settings).encrypt(data),
+    )
+    async with state.sessionmaker() as session:
+
+        async def work() -> None:
+            session.add(row)
+            await session.commit()
+
+        details = {"id": row.id, "sha256": row.sha256, "controls": picked}
+        await scan.audited(
+            state, actor, "compliance_evidence_add", "Evidence", row.name, details, work
+        )
+    return _evidence(row)
+
+
+@router.get("/evidence/{evidence_id}/file")
+async def evidence_file(evidence_id: str, request: Request) -> Response:
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        row = await session.get(Evidence, evidence_id)
+        if row is None:
+            raise fail(404, "not_found", "That file doesn't exist.")
+
+        async def work() -> bytes:
+            await session.refresh(row, ["data"])
+            return SecretBox.from_settings(state.settings).decrypt(row.data)
+
+        details = {"id": row.id, "sha256": row.sha256}
+        data = await scan.audited(
+            state,
+            actor_of(request),
+            "compliance_evidence_download",
+            "Evidence",
+            row.name,
+            details,
+            work,
+        )
+    # Always a download, never shown by the browser: the file came from outside.
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.name)}"},
+    )
+
+
+# Coverage
+
+
+async def period_of(session, period_id: str) -> tuple[Record, date, date]:
+    row = await session.get(Record, period_id)
+    if row is None or row.kind != "audit-period":
+        raise fail(404, "not_found", "That audit period doesn't exist.")
+    return row, date.fromisoformat(row.fields["from"]), date.fromisoformat(row.fields["to"])
+
+
+def record_date(r: Record) -> date:
+    """The day a record speaks of: its kind's first date field (not a due date), else when it
+    was made."""
+    for f in KINDS[r.kind].fields:
+        if f.type == "date" and f.name != "due" and f.name in r.fields:
+            return date.fromisoformat(r.fields[f.name])
+    return utc(r.created_at).date()
+
+
+async def gather(session, start: date, end: date) -> dict:
+    """What speaks for the period: files and records dated in it, scans run in it, and the policy
+    version in force at its end."""
+    files = await session.scalars(
+        select(Evidence).where(Evidence.evidence_date.between(start, end))
+    )
+    rows = await session.scalars(select(Record).order_by(Record.created_at))
+    scans = await session.scalars(select(Scan).order_by(Scan.finished_at))
+    versions = await session.scalars(select(PolicyVersion).order_by(PolicyVersion.version))
+    in_force = {v.policy_id: v for v in versions if utc(v.published_at).date() <= end}
+    return {
+        "evidence": files.all(),
+        "records": [
+            r
+            for r in rows
+            if r.kind not in ("audit-period", "soa") and start <= record_date(r) <= end
+        ],
+        "scans": [s for s in scans if start <= utc(s.finished_at).date() <= end],
+        "policies": list(in_force.values()),
+    }
+
+
+@router.get("/coverage")
+async def coverage(period: str, request: Request) -> dict:
+    """Per control, what the period holds for it; a control with nothing is a gap."""
+    async with request.app.state.sessionmaker() as session:
+        row, start, end = await period_of(session, period)
+        found = await gather(session, start, end)
+    counts = {c: {"files": 0, "records": 0, "scans": 0, "policies": 0} for c in sorted(CONTROL_IDS)}
+
+    def add(controls, what: str) -> None:
+        for c in set(controls) & CONTROL_IDS:
+            counts[c][what] += 1
+
+    for e in found["evidence"]:
+        add(e.controls, "files")
+    for r in found["records"]:
+        add(KINDS[r.kind].controls, "records")
+    for s in found["scans"]:  # a passed check is evidence; an open one is not
+        add([c for r in s.results if r["status"] == "pass" for c in r["controls"]], "scans")
+    for v in found["policies"]:
+        add(POLICIES[v.policy_id].controls, "policies")
+    return {"period": _record(row), "controls": counts}
+
+
+# My tasks
+
+
+@mine.get("")
+async def my_tasks(request: Request) -> dict:
+    who = identity_of(request)
+    names = {n.casefold() for n in (who.name, who.email) if n}
+    async with request.app.state.sessionmaker() as session:
+        versions = await _published(session)
+        acks = {
+            (a.item, a.version)
+            for a in await session.scalars(select(Ack).where(Ack.person_id == who.id))
+        }
+        training = await session.scalars(select(Record).where(Record.kind == "training"))
+        open_tasks = await session.scalars(select(Task).where(Task.done_at.is_(None)))
+        return {
+            "policies": [
+                {
+                    "id": doc.id,
+                    "title": doc.title,
+                    "version": v.version,
+                    "body": v.body,
+                    "accepted": (doc.id, v.version) in acks,
+                }
+                for doc in documents.POLICIES
+                if (v := versions.get(doc.id))
+            ],
+            "training": [
+                {"id": r.id, **r.fields, "done": (f"training:{r.id}", 1) in acks} for r in training
+            ],
+            # shortcut: a task's owner is free text, matched by name or email.
+            "tasks": [
+                {"id": t.id, "title": t.title, "due": t.due.isoformat() if t.due else None}
+                for t in open_tasks
+                if (t.owner or "").strip().casefold() in names
+            ],
+        }
+
+
+class AcceptIn(BaseModel):
+    item: str = Field(max_length=100)  # a policy id, or "training:<record id>"
+    version: int = Field(ge=1)
+
+
+@mine.post("/accept", dependencies=WRITE, status_code=204)
+async def accept(body: AcceptIn, request: Request) -> Response:
+    state = request.app.state
+    who = identity_of(request)
+    if who.kind == "token":
+        raise fail(403, "people_only", "Only a person accepts a policy or confirms training.")
+    async with state.sessionmaker() as session:
+        if body.item.startswith("training:"):
+            row = await session.get(Record, body.item.removeprefix("training:"))
+            title = row.fields["title"] if row and row.kind == "training" else None
+            current = 1
+        else:
+            doc = next((p for p in documents.POLICIES if p.id == body.item), None)
+            v = (await _published(session)).get(body.item)
+            title, current = (doc.title, v.version) if doc and v else (None, 0)
+        if title is None:
+            raise fail(404, "not_found", "There is nothing like that to accept.")
+        if body.version != current:
+            raise fail(409, "new_version", "A newer version was published. Read it first.")
+        if await session.get(Ack, (body.item, body.version, who.id)):
+            return Response(status_code=204)
+
+        async def work() -> None:
+            session.add(
+                Ack(item=body.item, version=body.version, person_id=who.id, person=who.name)
+            )
+            await session.commit()
+
+        await scan.audited(
+            state,
+            actor_of(request),
+            "compliance_accept",
+            "Acceptance",
+            title,
+            {"item": body.item, "version": body.version},
+            work,
+        )
+    return Response(status_code=204)

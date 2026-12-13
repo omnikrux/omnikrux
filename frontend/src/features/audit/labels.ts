@@ -154,6 +154,14 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["compliance_attest", "Attested a compliance check"],
   ["compliance_exception_add", "Accepted a compliance risk"],
   ["compliance_exception_end", "Ended an accepted compliance risk"],
+  ["compliance_record_save", "Saved a compliance record"],
+  ["compliance_record_delete", "Deleted a compliance record"],
+  ["compliance_policy_save", "Saved a policy draft"],
+  ["compliance_policy_publish", "Published a policy"],
+  ["compliance_accept", "Accepted a policy or training"],
+  ["compliance_evidence_add", "Uploaded evidence"],
+  ["compliance_evidence_download", "Downloaded evidence"],
+  ["compliance_export", "Exported compliance evidence"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

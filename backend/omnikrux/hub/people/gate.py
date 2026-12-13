@@ -85,7 +85,8 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     app's path any grant on that app passes here; the app checks the scope itself."""
     owner = directory.owner(path)
     if owner is not None:
-        return owner.id, "viewer"
+        # Compliance also takes its Members (their own tasks; the app's routes ask Viewer).
+        return owner.id, "member" if owner.id == "compliance" else "viewer"
     if (
         _under(path, "/api/hub/accounts")
         or path == "/api/hub/oauth/callback"

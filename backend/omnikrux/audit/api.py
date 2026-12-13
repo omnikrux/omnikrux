@@ -33,6 +33,7 @@ router = APIRouter()
 
 MAX_LIMIT = 500
 KEEP_KEY = "audit_keep_days"
+AUDIT_HOLD_KEY = "audit_period_start"
 KEEP_DEFAULT = 400  # a 12 month SOC 2 period plus margin
 KEEP_MIN = 90
 KEEP_MIN_STRICT = 400  # compliance mode: a 12 month audit period plus margin
@@ -43,9 +44,10 @@ FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
 async def open_audit_period_days(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
-    """The longest open audit period, in days.
-    shortcut: always 0 until the Compliance app (G1) records audit periods; read them here then."""
-    return 0
+    """Days since the earliest open audit period began, as the Compliance app last said."""
+    async with sessionmaker() as session:
+        row = await session.get(HubSetting, AUDIT_HOLD_KEY)
+    return (datetime.now(UTC).date() - date.fromisoformat(row.value)).days + 1 if row else 0
 
 
 async def keep_floor(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
