@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AccountIn, CliLogin, CloudAccount, Cluster, SettingsInfo } from "../../api/types";
 import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { grantsFixture } from "../../test/grants";
 import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsView } from "./SettingsView";
@@ -533,7 +534,10 @@ async function enterAwsCredentials(user: ReturnType<typeof userEvent.setup>, for
   return form.getByLabelText(/^Secret access key/i) as HTMLInputElement;
 }
 
-beforeEach(() => serve());
+beforeEach(() => {
+  grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
+  serve();
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

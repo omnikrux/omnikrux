@@ -7,7 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 
 from omnikrux.appkit import (
     AppIdentity,
@@ -18,7 +19,9 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.compliance import scan
+from omnikrux.audit.store import AuditUnavailable, no_audit_message
+from omnikrux.compliance import export, isms, scan
+from omnikrux.compliance.router import fail
 from omnikrux.compliance.router import router as compliance_router
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import COMPLIANCE_CHAIN, init_db, make_engine, make_sessionmaker
@@ -27,6 +30,12 @@ COMPLIANCE_VERSION = "0.1.0"
 PORT = 8087
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/compliance"]
+
+
+async def no_audit(request: Request, exc: AuditUnavailable):
+    """No audit, no change: any route that could not write its record answers 503."""
+    refused = fail(503, "audit_unavailable", no_audit_message(exc))
+    return await http_exception_handler(request, refused)
 
 
 def create_app(
@@ -64,7 +73,11 @@ def create_app(
     app = FastAPI(title="OmniKrux Compliance", lifespan=lifespan)
     app.state.settings = settings
     secure_app(app, settings)
+    app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(compliance_router)
+    app.include_router(isms.router)
+    app.include_router(isms.mine)
+    app.include_router(export.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

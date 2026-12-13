@@ -30,14 +30,13 @@ const LEAVE = "Leave without saving? What you typed in the open form will be los
 
 function General({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
+  // The hub answers these cards only to a Viewer on OmniKrux: nobody else sees them.
   const access = useCan("omnikrux", "viewer");
   return <>
     {access && <Suspense fallback={null}><AccessSettings /></Suspense>}
     <AppsSection />
     <ThemeSection />
-    <ChannelsSection />
-    <AddressSection />
-    <EncryptionSection />
+    {access && <><ChannelsSection /><AddressSection /><EncryptionSection /></>}
     <AuditLogSection />
     <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
       <div className={s.sh}><h2 id="browser-heading">This browser</h2><HelpTip label="About this browser">Tabs and pinned kinds are saved in this browser only, not shared with anyone.</HelpTip></div>
@@ -51,8 +50,11 @@ function General({ saveProblem }: { saveProblem: string | null }) {
 /** An app's own settings from its image, under the hub's own sections for it. A stopped app says so: no old values. */
 function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general" | "accounts">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
   const hub = useHubApps();
+  const canEmail = useCan("email", "viewer");
   const app = hub.data?.apps.find(a => a.id === id);
   if (!app) return null;
+  // The hub refuses the app's own files without a role on it: say that, not "did not load".
+  if (id === "email" && !canEmail) return <p className={s.notice} role="status">No access to Email yet. Ask an administrator to grant you a role on Email.</p>;
   if (app.state !== "running") return <p className={s.notice} role="status">{app.state === "not_responding"
     ? `${app.title} is not responding. Start its container (for example docker compose start ${app.id}) and this tab comes back.`
     : `${app.title} is not loaded. Update the hub image (see General, Apps) and this tab comes back.`}</p>;
@@ -73,6 +75,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
 }) {
   const root = useRef<HTMLDivElement>(null);
   const hub = useHubApps();
+  const access = useCan("omnikrux", "viewer");
   const [asked, setAsked] = useState<SettingsTab>(tab ?? tabOf(section));
   const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
@@ -143,11 +146,11 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {current === "accounts" && <MailAccountsSection ret={mailReturn} />}
       {current === "kubernetes" && <>
         <ClustersSection />
-        <AccountsSection />
+        {access && <AccountsSection />}
         <PinnedKindsSection kinds={kinds}/>
       </>}
       {current !== "general" && current !== "accounts" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
-      {current === "monitoring" && <ChannelsSection />}
+      {current === "monitoring" && access && <ChannelsSection />}
     </div>
   </div></div>;
 }

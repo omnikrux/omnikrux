@@ -7,11 +7,11 @@ import s from "./Compliance.module.css";
 export const PROCESS_TITLE = "Make OmniKrux ISO 27001 and SOC 2 compliant";
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 // Local calendar dates for date inputs (toISOString would shift them); the server checks the limits.
-const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const field = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
+export const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+export const field = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
 
 type Group = "blocks" | "switch" | "warn" | "risk";
 const GROUPS: { id: Group; title: string; lede: string }[] = [
@@ -23,13 +23,13 @@ const GROUPS: { id: Group; title: string; lede: string }[] = [
 const groupOf = (i: Issue): Group => i.risk ? "risk" : i.fix.kind === "switch" ? "switch" : i.severity === "blocker" ? "blocks" : "warn";
 const BADGE: Record<Group, string> = { blocks: "Blocker", switch: "Turn on", warn: "Warning", risk: "Accepted" };
 
-function Failed({ error }: { error: unknown }) {
+export function Failed({ error }: { error: unknown }) {
   return error ? <p className={s.err} role="alert">{failure(error)}</p> : null;
 }
 export function ControlLinks({ ids }: { ids: string[] }) {
   return <span className={s.maps}>{ids.map(id => <a key={id} href={controlHash(id)}>{id}</a>)}</span>;
 }
-function Load({ q, what, children }: { q: { isError: boolean; error: unknown; data?: unknown; refetch: () => unknown }; what: string; children: () => ReactNode }) {
+export function Load({ q, what, children }: { q: { isError: boolean; error: unknown; data?: unknown; refetch: () => unknown }; what: string; children: () => ReactNode }) {
   if (q.isError) return <div className={s.alert} role="alert"><div><b>{what} could not be loaded</b>{failure(q.error)}</div><button type="button" className={s.btn} onClick={() => void q.refetch()}>Try again</button></div>;
   if (!q.data) return <p className={s.hint} role="status">Loading…</p>;
   return <>{children()}</>;
@@ -190,7 +190,7 @@ export function Risks() {
   const end = useChange(endRisk);
   return (
     <section className={s.island} aria-labelledby="cmp-risks">
-      <h2 id="cmp-risks" className={s.h2}>Risk register</h2>
+      <h2 id="cmp-risks" className={s.h2}>Accepted check issues</h2>
       <p className={s.lede}>Issues the company chose to accept, each with a reason, an owner and an end date. An ended or expired risk stays here as a record.</p>
       <Failed error={end.error} />
       <Load q={q} what="The risk register">{() => { const risks = (q.data as ProcessView).risks; return risks.length === 0

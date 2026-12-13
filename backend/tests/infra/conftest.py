@@ -94,6 +94,10 @@ class FakeHub:
             plain = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:00"}
             return hub.lend.get(account_id, plain)
 
+        @api.get("/internal/compliance")
+        async def compliance() -> dict:
+            return {"on": False}
+
         @api.post("/internal/notify")
         async def notify(body: dict) -> dict:
             hub.notices.append(body)

@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from omnikrux.audit.api import keep_floor, keep_setting
+from omnikrux.audit.api import AUDIT_HOLD_KEY, keep_floor, keep_setting
+from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.backup import CHAINS
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.hub.address import is_local, public_address
@@ -324,6 +325,80 @@ async def internal_compliance(request: Request) -> dict[str, Any]:
         accounts = [a for a in accounts if person is not None and a.usable_by(person)]
     facts = await _facts(request, "the internal port", accounts)
     return facts | {"access": await _access(state)}
+
+
+class HoldIn(BaseModel):
+    start: date | None  # the earliest open audit period's first day; none: no period is open
+
+
+@internal.post("/compliance/audit-hold")
+async def audit_hold(body: HoldIn, request: Request) -> dict[str, bool]:
+    """Retention never goes under an open audit period (`audit.api.keep_floor`)."""
+    if caller(request) != "compliance":
+        raise _fail(403, "not_your_app", "Only the Compliance app sets this.")
+    async with request.app.state.sessionmaker() as session:
+        if body.start is None:
+            row = await session.get(HubSetting, AUDIT_HOLD_KEY)
+            if row:
+                await session.delete(row)
+        else:
+            await session.merge(HubSetting(key=AUDIT_HOLD_KEY, value=body.start.isoformat()))
+        await session.commit()
+    return {"ok": True}
+
+
+AUDIT_PAGE = 1000
+
+
+@internal.get("/compliance/audit")
+async def period_audit(
+    request: Request, start: date, end: date, after: str | None = None
+) -> dict[str, Any]:
+    """One page of the records started from `start` to `end`, for the Compliance app's export:
+    for a person with Auditor on OmniKrux, as GET /api/audit/export asks. The first page carries
+    the chain check and records the export; `next` asks for the page after."""
+    who = await _scanner(request)
+    if not can(who, HUB_APP, "auditor"):
+        raise _fail(403, "forbidden", "Exporting the audit trail takes Auditor on OmniKrux.")
+    try:
+        cursor = None
+        if after is not None:
+            stamp, _, last = after.rpartition(",")
+            cursor = (datetime.fromisoformat(stamp), int(last))
+        since = datetime.combine(start, time(), UTC)
+        until = datetime.combine(end + timedelta(days=1), time(), UTC)
+    except (ValueError, OverflowError):
+        raise _fail(422, "bad_range", "That range can't be read.") from None
+    audit = request.app.state.audit
+    head: dict[str, Any] = {}
+    if after is None:
+        request.scope[SCOPE_KEY] = who  # the record names the person behind the export
+        try:
+            record = await audit.begin_app(
+                AppAuditEntry(
+                    actor=who.actor,
+                    app="hub",
+                    action="audit_export",
+                    kind="Audit trail",
+                    name=f"{start} to {end}",
+                    details={"start": str(start), "end": str(end), "format": "compliance"},
+                )
+            )
+        except AuditUnavailable as exc:
+            raise _fail(503, "audit_unavailable", no_audit_message(exc)) from None
+        status = await audit.check()
+        head["chain"] = status.model_dump(mode="json", exclude={"good_through"}) | {
+            "range_intact": await audit.range_intact(status, since, until)
+        }
+        await audit.finish(record, "succeeded", "Read by the Compliance app for its export.")
+    records: list[dict[str, Any]] = []
+    async for values in audit.export(since, until, cursor):
+        records.append(values)
+        if len(records) == AUDIT_PAGE:
+            break
+    more = len(records) == AUDIT_PAGE
+    next_page = f"{records[-1]['started_at']},{records[-1]['id']}" if more else None
+    return head | {"records": records, "next": next_page}
 
 
 @internal.post("/compliance/on")
