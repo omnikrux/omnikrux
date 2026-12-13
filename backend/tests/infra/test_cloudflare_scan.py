@@ -54,6 +54,10 @@ async def test_the_account_is_read_typed_owned_and_judged(tmp_path, fake_cloud):
         assert universal["resource"]["ownership"]["status"] == "cloud_made"
         advanced = await resource(it, f"zones/{ZONE}/certificate_packs/{CERT}")
         assert advanced["resource"]["ownership"]["status"] == "codable"
+        # "Edit as a plan" is offered for what Write the code can write
+        record = await resource(it, f"zones/{ZONE}/records/r1")
+        assert record["resource"]["writable"] and record["resource"]["state_id"] is None
+        assert not universal["resource"]["writable"]
         shown = json.dumps([inventory, zones, buckets, universal, advanced])
     assert CF_TOKEN not in shown
 

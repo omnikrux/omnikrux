@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import rules, search, split
+from omnikrux.infra.codegen import imported
 from omnikrux.infra.models import (
     Account,
     Change,
@@ -437,6 +438,9 @@ async def resource(resource_id: str, request: Request, session: Session) -> dict
             "ownership": own, "cells": row.cells,
             "looks": rules.look_list(row.looks), "related": related,
             "status": member.status if member else None,
+            "state_id": member.state_id if member else None,
+            # what "Edit as a plan" may offer: a type Write the code can write
+            "writable": row.provider in split.SPLITTABLE and bool(imported.tf_type(row.type)),
             "exception_reason": member.exception_reason if member else None,
         },
         "detail": detail_out(await session.get(Detail, resource_id)),
