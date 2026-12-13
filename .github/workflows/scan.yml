@@ -31,4 +31,7 @@ jobs:
         if: always()
         with:
           name: scan-out
-          path: scan-out/
+          path: |
+            scan-out/
+            !scan-out/image.tar
+            !scan-out/.docker_temp_*

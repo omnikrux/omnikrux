@@ -45,7 +45,9 @@ result() {
 
 echo "pip-audit (backend/uv.lock)"
 if (cd backend && uv export --frozen --all-groups --no-emit-project -q -o "../$out/requirements.txt"); then
-  uv tool run "$PIP_AUDIT" --disable-pip --require-hashes -r "$out/requirements.txt" >"$out/pip-audit.txt" 2>&1
+  # Without this pip-audit skips the Linux-only packages (they ship in the images) on Windows.
+  sed -i 's/ ;.*\\$/ \\/' "$out/requirements.txt"
+  uv tool run "$PIP_AUDIT" --strict --disable-pip --require-hashes -r "$out/requirements.txt" >"$out/pip-audit.txt" 2>&1
   code=$?
   # pip-audit exits 1 for a failure too: only its own report line means findings.
   [ "$code" -ne 1 ] || grep -q '^Found [0-9]* known vulnerabilit' "$out/pip-audit.txt" || code=2
