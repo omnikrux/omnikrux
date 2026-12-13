@@ -170,10 +170,12 @@ class ApplyIn(BaseModel):
 
 
 class ApplyOut(BaseModel):
-    outcome: Literal["succeeded", "started"]  # started: a job carries on (see job_id)
+    # started: a job carries on (see job_id); pending: waits for a second person (request_id)
+    outcome: Literal["succeeded", "started", "pending"]
     message: str
     job_id: str | None
     audit_id: int
+    request_id: str | None = None
 
 
 # --- what handlers implement --------------------------------------------------------------
@@ -498,6 +500,49 @@ async def _authorize(state, identity: Identity | None, action: str, target: Targ
         raise exc.http() from exc
 
 
+# Compliance mode (G0 setting 15): a production change by one signed-in person waits for a second.
+NEEDS_SECOND = "Production change: a second person with Operator here must approve it."
+ASK_LABEL = "Ask for approval"
+BREAK_GLASS = "break-glass, no second person"
+
+
+async def approval_mode(
+    state, identity: Identity | None, environment: str
+) -> Literal["wait", "break_glass"] | None:
+    """How a change to a cluster in `environment` goes: None at once as always, "wait" for a
+    second person, "break_glass" at once but said in the audit and a notice. The switch is read
+    from the hub each time; a hub that can't answer raises 503. An app without a request store
+    (Monitoring) and a caller without an identity (the all-in-one process) never wait."""
+    if (
+        identity is None
+        or environment != Environment.PRODUCTION
+        or getattr(state, "approvals", None) is None
+        or not await compliance.is_on(state)
+    ):
+        return None
+    return "break_glass" if identity.method == "break_glass" else "wait"
+
+
+async def send_notice(state, title: str, target: Target, level: str = "info") -> None:
+    """A notice through the hub, seen only by people whose grant covers the target; a hub that
+    doesn't take it is logged, never a reason to undo the change."""
+    notify = getattr(state, "notify", None)
+    if notify is None:
+        return
+    body = {
+        "app": "kubernetes",
+        "title": title[:200],
+        "link": "/#/kubernetes",
+        "level": level,
+        "cluster": target.cluster_id,
+        "namespace": target.namespace,
+    }
+    try:
+        await notify(body)
+    except Exception as exc:  # noqa: BLE001 (logged; the change or request stands)
+        log.warning("Could not send a notice through the hub (%s)", type(exc).__name__)
+
+
 async def _open_api(stack: AsyncExitStack, connections: ClusterConnections, cluster_id: str):
     try:
         return await stack.enter_async_context(connections.api(cluster_id))
@@ -594,6 +639,10 @@ async def make_plan(
     warnings = list(planned.warnings)
     if cluster.environment == Environment.PRODUCTION and PRODUCTION not in warnings:
         warnings.insert(0, PRODUCTION)
+    apply_label = planned.apply_label
+    if await approval_mode(state, identity, cluster.environment) == "wait":
+        warnings.insert(1 if PRODUCTION in warnings else 0, NEEDS_SECOND)
+        apply_label = ASK_LABEL
     stored = StoredPlan(
         action=action,
         handler=handler,
@@ -628,7 +677,7 @@ async def make_plan(
         blocked=list(planned.blocked),
         diff=stored.diff,
         confirm_text=stored.confirm_text,
-        apply_label=planned.apply_label,
+        apply_label=apply_label,
         expires_at=datetime.now(UTC) + timedelta(seconds=plans.ttl),
     )
 
@@ -658,6 +707,7 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None
     await _authorize(state, identity, seen.action, seen.target)
+    mode = await approval_mode(state, identity, seen.cluster.environment)
     why: dict = {}
     if seen.cluster.environment == Environment.PRODUCTION:
         why = compliance.reason_details(await compliance.is_on(state), body.reason)
@@ -665,12 +715,43 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     if stored is None:
         raise HTTPException(status_code=404, detail=EXPIRED)
 
+    def put_back() -> None:
+        plans.put_back(plan_id, stored)
+
+    if mode == "wait":
+        return await state.approvals.hold(state, stored, identity, why=why, put_back=put_back)
+    details = {**why, "approval": BREAK_GLASS} if mode == "break_glass" else why
+    out = await run_plan(state, stored, actor=actor, details=details, not_started=put_back)
+    if mode == "break_glass":
+        title = f"{identity.name} changed production with break-glass: {stored.planned.title}"
+        await send_notice(state, title, stored.target, "warning")
+    return out
+
+
+async def stored_audit_diff(stored: StoredPlan) -> str | None:
+    """The diff the audit trail keeps for `stored` (a thread: big objects are slow to diff)."""
+    return (
+        await asyncio.to_thread(_audit_diff, stored.spec, stored.planned) if stored.diff else None
+    )
+
+
+async def run_plan(
+    state,
+    stored: StoredPlan,
+    *,
+    actor: str,
+    details: dict,
+    not_started: Callable[[], None],
+) -> ApplyOut:
+    """Apply a used-up plan exactly as reviewed: audit first, then the handler. `details` join
+    the record's; `not_started` runs when nothing was applied (no audit, a cancel before the
+    change), so the caller can keep the plan usable."""
     target, spec, planned = stored.target, stored.spec, stored.planned
     audit: AuditLog = state.audit
     try:
-        audit_diff = await asyncio.to_thread(_audit_diff, spec, planned) if stored.diff else None
+        audit_diff = await stored_audit_diff(stored)
     except BaseException:  # a cancel or a bug here changed nothing: the review stays usable
-        plans.put_back(plan_id, stored)
+        not_started()
         raise
     entry = AuditEntry(
         actor=actor,
@@ -679,7 +760,7 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         namespace=target.namespace,
         kind=target.kind_key,
         name=target.name,
-        details={"title": planned.title, "summary": list(planned.summary), **why},
+        details={"title": planned.title, "summary": list(planned.summary), **details},
         diff=audit_diff,
     )
     begun: list[int] = []
@@ -690,10 +771,10 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     try:
         await finish_even_if_cancelled(begin())
     except AuditUnavailable as exc:  # no audit, no change: the review stays usable
-        plans.put_back(plan_id, stored)
+        not_started()
         raise HTTPException(status_code=503, detail=no_audit_message(exc)) from exc
     except asyncio.CancelledError:  # nothing was applied: the review stays usable
-        plans.put_back(plan_id, stored)
+        not_started()
         if begun:
             await finish_even_if_cancelled(
                 audit.finish(begun[0], "failed", "The request stopped before the change started.")

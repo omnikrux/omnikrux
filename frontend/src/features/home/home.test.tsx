@@ -860,3 +860,43 @@ it("a pinned-only write failure stays accurately visible after leaving Settings"
   fireEvent.click(screen.getByRole("button", { name: "Kubernetes" }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+const request = (over = {}) => ({
+  id: "r1", action: "scale", title: "Scale web to 5", summary: ["web goes from 3 to 5 replicas"], target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, kind: "Deployment",
+  cluster: { id: "c1", name: "prod-east", provider: "aks", environment: "production" }, diff: { before: "replicas: 3", after: "replicas: 5" },
+  requester: "Ana", requester_reason: null, requested_at: new Date(Date.now() - 300_000).toISOString(), expires_at: new Date(Date.now() + 3_000_000).toISOString(),
+  status: "waiting", decided_by: null, reason: null, message: null, mine: false, can_decide: true, ...over,
+});
+function serveRequests(list: () => unknown[]) {
+  const base = vi.mocked(globalThis.fetch);
+  const posts: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/actions/requests") return json(list());
+    if (init?.method === "POST" && url.startsWith("/api/actions/requests/")) { posts.push({ url, body: JSON.parse(String(init.body)) }); return json({ status: "ok" }); }
+    return base(url, init);
+  }));
+  return posts;
+}
+it("lists changes waiting for approval only when there are some, and decides them", async () => {
+  serveRequests(() => []);
+  show();
+  await screen.findByRole("heading", { name: "Clusters" });
+  expect(screen.queryByRole("heading", { name: "Waiting for approval" })).toBeNull();
+  cleanup();
+  const posts = serveRequests(() => [request({ requester_reason: "Load test at noon" }), request({ id: "r2", title: "Scale api to 2", can_decide: false, mine: true }), request({ id: "r3", title: "Scale db to 1", status: "rejected", decided_by: "Sam", reason: "Not now", can_decide: false })]);
+  show();
+  await screen.findByRole("heading", { name: "Waiting for approval" });
+  expect(screen.getAllByText(/Ana asked \d+ min ago/)).toHaveLength(3);
+  expect(screen.getByText("Rejected by Sam: Not now")).toBeTruthy();
+  expect(screen.getByText("Their reason: Load test at noon")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
+  await waitFor(() => expect(posts).toContainEqual({ url: "/api/actions/requests/r1/approve", body: {} }));
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  const send = screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Reason for rejecting"), { target: { value: "Not today" } });
+  fireEvent.click(send);
+  await waitFor(() => expect(posts).toContainEqual({ url: "/api/actions/requests/r1/reject", body: { reason: "Not today" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
+  await waitFor(() => expect(posts).toContainEqual({ url: "/api/actions/requests/r2/withdraw", body: {} }));
+});

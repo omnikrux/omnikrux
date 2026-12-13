@@ -77,6 +77,13 @@ class Identity:
     # That credential sealed by the hub, sent to apps: what an app hands back to ask whether its
     # caller is still signed in (a port-forward outlives the request that started it).
     ref: str | None = field(default=None, compare=False, repr=False)
+    # A token's maker: the person a token's calls stand for. None for a person.
+    owner: str | None = None
+
+    @property
+    def person(self) -> str:
+        """Who is behind the call: a person's own id, or the id of the person who made the token."""
+        return self.owner or self.id
 
     def for_app(self, app: str) -> "Identity":
         """The same caller with only `app`'s grants: what an app is told."""
@@ -88,6 +95,7 @@ class Identity:
             self.method,
             tuple(g for g in self.grants if g.app == app),
             self.email,
+            owner=self.owner,
         )
 
     def encode(self) -> str:

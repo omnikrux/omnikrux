@@ -154,7 +154,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const [forgetting, setForgetting] = useState(false);
   const [replica, setReplica] = useState<"copy" | "rebuild" | "template" | null>(null);
   // Arriving on a run that is waiting, applying or ready opens the plan. "Back to canvas" must stay on the canvas.
-  const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying"].includes(env.status) ? env.plan_id : null));
+  const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying", "approval"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
   const [asked, setAsked] = useState(false);
   const openPlan = (id: string) => { setAsked(true); setPlanId(id); };

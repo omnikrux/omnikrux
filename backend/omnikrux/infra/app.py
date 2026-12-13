@@ -24,7 +24,7 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.infra import debug, drift, places, snapshots
+from omnikrux.infra import approvals, debug, drift, places, snapshots
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.cost import spend
 from omnikrux.infra.engine.runs import Runs
@@ -80,6 +80,7 @@ def create_app(
         state.sessionmaker = make_sessionmaker(engine)
         state.clock = lambda: datetime.now(UTC)
         state.hub_cloud = HubCloud(hub_client, lambda: state.clock())
+
         state.http = CloudHttp()
         state.endpoints = endpoints
         state.aws_call = aws_call
@@ -114,6 +115,7 @@ def create_app(
         watcher = asyncio.create_task(state.watcher.loop()) if sync_loop else None
         puller = asyncio.create_task(places.loop(state)) if sync_loop else None
         spender = asyncio.create_task(spend.loop(state)) if sync_loop else None
+        expiry = asyncio.create_task(approvals.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
@@ -127,6 +129,7 @@ def create_app(
                 watcher,
                 puller,
                 spender,
+                expiry,
                 *state.spend_tasks.values(),
                 *state.place_tasks,
                 state.splitter.task,

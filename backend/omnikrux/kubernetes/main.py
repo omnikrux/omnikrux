@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
 
+from omnikrux.actions.approvals import ApprovalStore, sweep_forever
+from omnikrux.actions.approvals import router as approvals_router
 from omnikrux.actions.jobs import JobRunner
 from omnikrux.actions.pipeline import PlanStore
 from omnikrux.actions.pipeline import router as actions_router
@@ -223,16 +225,24 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
         app.state.audit = audit
         metrics = app.state.metrics = MetricsCache(connections)
         app.state.plans = PlanStore()
+        app.state.approvals = ApprovalStore()
+
+        async def notify(body: dict) -> None:
+            await hub_client.call("POST", "/internal/notify", body)
+
+        app.state.notify = notify
         app.state.jobs = jobs
         app.state.forwards = forwards
         app.state.streams = streams
         app.state.holds = {}
         app.state.hold_tasks = set()
+        expiry = asyncio.create_task(sweep_forever(app.state))
         try:
             sweeper.start()
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
+            expiry.cancel()
             for event in list(app.state.holds.values()):
                 event.set()
             await sweeper.close()
@@ -254,6 +264,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     app.include_router(logs_router)
     app.include_router(exec_router)
     app.include_router(actions_router)
+    app.include_router(approvals_router)
     app.include_router(metrics_router)
     app.include_router(portforward_router)
     mount_ui(app, me.id, settings.static_dir)

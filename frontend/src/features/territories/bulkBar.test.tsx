@@ -118,7 +118,7 @@ it("header and row checkboxes are native checkboxes with a decorative mark", () 
   expect(status().textContent).toBe("3 selected");
 });
 
-function stubBulkDelete(blockedByPod: Record<string, string[]> = {}, applyReady = Promise.resolve()) {
+function stubBulkDelete(blockedByPod: Record<string, string[]> = {}, applyReady = Promise.resolve(), outcome = "succeeded") {
   const applies: string[] = [];
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -134,7 +134,7 @@ function stubBulkDelete(blockedByPod: Record<string, string[]> = {}, applyReady 
     if (url.endsWith("/apply")) {
       applies.push(url);
       await applyReady;
-      return json({ outcome: "succeeded", message: "Deleted.", job_id: null, audit_id: 1 });
+      return json({ outcome, message: outcome === "pending" ? "Waiting for a second person." : "Deleted.", job_id: null, audit_id: 1 });
     }
     return new Response("{}", { status: 200 });
   }));
@@ -148,6 +148,18 @@ function openTwoPodDeleteReview() {
   fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
   return screen.getByRole("dialog", { name: "Delete 2 resources" });
 }
+
+it("bulk delete waiting for a second person deletes nothing yet and keeps the selection", async () => {
+  stubBulkDelete({}, Promise.resolve(), "pending");
+  const dialog = within(openTwoPodDeleteReview());
+  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 2 resources" });
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
+  expect(await dialog.findByText("0 of 2 deleted. 2 waiting for a second person to approve.")).toBeTruthy();
+  expect(dialog.getAllByText("Waiting for a second person.")).toHaveLength(2);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(status().textContent).toBe("2 selected");
+});
 
 it("bulk delete confirms with ctrl+enter and keeps focus on cancel", async () => {
   let releaseApplies!: () => void;

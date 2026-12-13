@@ -86,7 +86,7 @@ class DraftOut(BaseModel):
 class PlanOut(BaseModel):
     id: str
     environment_id: str
-    status: str  # planning, ready, waiting, applying, applied, failed or cancelled
+    status: str  # planning, ready, approval, waiting, applying, applied, failed or cancelled
     changes: list[dict]
     destructive: bool
     needs_name: bool  # applying needs confirm_name: a protected environment loses resources
@@ -183,7 +183,7 @@ async def plan_environment(environment_id: str, request: Request, session: Sessi
 
 @router.get("/plans/{plan_id}", response_model=PlanOut)
 async def get_plan(plan_id: str, request: Request, session: Session) -> dict:
-    return await env.get_plan(plan_id, session)
+    return await env.get_plan(plan_id, request, session)
 
 
 @router.post("/plans/{plan_id}/apply", response_model=PlanOut)

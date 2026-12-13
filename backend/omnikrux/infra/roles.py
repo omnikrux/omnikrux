@@ -81,6 +81,8 @@ OPERATOR_WRITES = frozenset(
         "/environments/{environment_id}/resources/{address}/edit",
         "/plans/{plan_id}/apply",
         "/plans/{plan_id}/cancel",
+        "/plans/{plan_id}/approve",
+        "/plans/{plan_id}/reject",
         "/snapshots/{snapshot_id}/keep",
         "/secrets/{secret_id}/reveal",
         "/drift/check",

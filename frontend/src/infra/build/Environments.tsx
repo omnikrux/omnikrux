@@ -12,7 +12,7 @@ import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 
 const STATUS: Record<EnvStatus, [string, string]> = {
-  in_sync: ["In sync", "ok"], drift: ["Drifted", "warn"], plan_waiting: ["Plan waiting", "info"], planning: ["Planning", "info"], waiting_delete: ["Delete pending", "warn"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"], in_code: ["In code", "ok"],
+  in_sync: ["In sync", "ok"], drift: ["Drifted", "warn"], plan_waiting: ["Plan waiting", "info"], planning: ["Planning", "info"], waiting_delete: ["Delete pending", "warn"], applying: ["Applying", "info"], failed: ["Failed", "bad"], new: ["New", "info"], changed: ["Edited since apply", "info"], in_code: ["In code", "ok"], approval: ["Waiting for approval", "warn"],
 };
 const snapshotCount = (e: Environment) => e.snapshots.filter(s => s.status !== "removed").length;
 
@@ -31,7 +31,7 @@ function statusLine(e: Environment, now: Date): [string, string] {
   const since = when ? `applied ${when}` : "never applied";
   const lines: Record<EnvStatus, string> = {
     in_sync: `In sync, ${since}`, changed: `Edited since the apply ${when}`, drift: `Drifted since the apply ${when}`,
-    plan_waiting: `Plan waiting, ${since}`, planning: `Planning now, ${since}`, waiting_delete: "Delete pending, open to cancel", applying: "Applying now", failed: `Last run failed, ${since}`, new: "Never applied",
+    plan_waiting: `Plan waiting, ${since}`, planning: `Planning now, ${since}`, waiting_delete: "Delete pending, open to cancel", applying: "Applying now", approval: "Waiting for a second person to approve", failed: `Last run failed, ${since}`, new: "Never applied",
     in_code: `In code, ${plural(e.resource_count ?? 0, "resource")}${e.needs_you ? `, ${e.needs_you} ${e.needs_you === 1 ? "needs" : "need"} you` : ""}`,
   };
   if (e.status === "drift" && e.drift?.status === "drifted" && e.drift.found_at) lines.drift = `Drifted, found ${ago(e.drift.found_at, now)}`;

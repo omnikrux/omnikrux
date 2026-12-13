@@ -12,6 +12,8 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from omnikrux.actions.approvals import ApprovalStore
+from omnikrux.actions.approvals import router as approvals_router
 from omnikrux.actions.jobs import JobRunner
 from omnikrux.actions.pipeline import PlanStore
 from omnikrux.actions.pipeline import router as actions_router
@@ -141,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.audit = audit
         metrics = app.state.metrics = MetricsCache(connections)
         app.state.plans = PlanStore()
+        app.state.approvals = ApprovalStore()  # never used without a hub: no identity, no switch
         jobs = app.state.jobs = JobRunner(audit)
         app.state.forwards = forwards
         app.state.streams = streams
@@ -197,6 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(exec_router)
     app.include_router(audit_router)
     app.include_router(actions_router)
+    app.include_router(approvals_router)
     app.include_router(metrics_router)
     app.include_router(portforward_router)
     app.include_router(monitoring_router)

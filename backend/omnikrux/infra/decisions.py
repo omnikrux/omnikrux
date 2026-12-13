@@ -49,7 +49,7 @@ SECURITY = ("public", "ingress", "egress", "cidr", "encrypt", "kms", "policy", "
             "https", "firewall", "network_rules", "admin", "password")  # fmt: skip
 FIELDED = ("update", "replace", "import")  # changes whose fields are each a decision
 CLOSED = ("resolved", "accepted")  # rows a check no longer matches
-OPEN_PLAN = ("planning", "ready", "waiting", "applying")
+OPEN_PLAN = ("planning", "ready", "approval", "waiting", "applying")
 PREFIXES = {
     "aws_": "aws",
     "azurerm_": "azure",

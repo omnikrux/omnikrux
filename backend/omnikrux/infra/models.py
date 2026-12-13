@@ -303,6 +303,8 @@ class Plan(Base):
     finals: Mapped[list] = mapped_column(JSON, default=list)
     apply_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     actor: Mapped[str | None] = mapped_column(String, nullable=True)  # who planned, then applied
+    # compliance mode's change request (`approvals`): who asked, until when, the decision
+    approval: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
     __table_args__ = (Index("ix_infra_plans_environment", "environment_id", "created_at"),)

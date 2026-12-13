@@ -6,9 +6,11 @@ import asyncio
 import hashlib
 import importlib
 import json
+import logging
 import re
 import uuid
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -17,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra import catalog, history, rules
+from omnikrux.infra import approvals, catalog, history, rules
 from omnikrux.infra.engine.runs import EDIT, ONE_ACCOUNT, WAIT, Busy
 from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.models import (
@@ -55,6 +57,7 @@ OTHER_IAC = ("terraform", "opentofu", "pulumi", "cloudformation", "crossplane")
 OTHER_TOOL = (
     "Another tool (Terraform, CloudFormation, Pulumi) seems to manage it. Tick it to bring it in."
 )
+log = logging.getLogger(__name__)
 RUN_GOING = "A change is running or waiting in this environment. Wait for it or cancel it."
 APPLY_GOING = "An apply is running. It cannot be cancelled. Plan again when it ends."
 ENDED = ("applied", "failed", "cancelled")
@@ -144,11 +147,14 @@ def codegen(request: Request):
     return request.app.state.codegen or importlib.import_module("omnikrux.infra.codegen")
 
 
-async def begin(request: Request, action: Action, kind: str, name: str, details: dict) -> int:
-    """The `started` record's id; 503 (nothing changes) when the hub can't write it."""
+async def begin(
+    request: Request, action: Action, kind: str, name: str, details: dict, actor: str | None = None
+) -> int:
+    """The `started` record's id; 503 (nothing changes) when the hub can't write it. `actor`:
+    someone other than the caller (the requester of an approved change)."""
     try:
         return await request.app.state.audit.begin_app(
-            AppAuditEntry(actor_of(request), "infra", action, kind, name, details)
+            AppAuditEntry(actor or actor_of(request), "infra", action, kind, name, details)
         )
     except AuditUnavailable as exc:
         raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
@@ -316,7 +322,9 @@ def snapshot_out(row: Snapshot) -> dict:
     }
 
 
-def plan_out(plan: Plan, environment: Environment) -> dict:
+def plan_out(plan: Plan, environment: Environment, request: Request | None = None) -> dict:
+    """`request`: whose view, for a change request's `mine` and `can_decide`."""
+    identity = identity_of(request) if request is not None else None
     return {
         "id": plan.id,
         "environment_id": plan.environment_id,
@@ -329,6 +337,7 @@ def plan_out(plan: Plan, environment: Environment) -> dict:
         "destructive": plan.destructive,
         "needs_name": bool(environment.protected and plan.destructive),
         "adopt": plan.adopt,
+        "approval": approvals.approval_out(plan, environment, identity),
     }
 
 
@@ -350,7 +359,7 @@ async def status_of(
         latest == "ready" and not destructive and all(c["action"] == "none" for c in changes)
     )
     drifted = (environment.drift or {}).get("status") == "drifted"
-    if latest in ("applying", "planning"):
+    if latest in ("applying", "planning", "approval"):
         return latest, plan_id
     if latest == "waiting":  # an apply confirmed, counting down its delete delay
         return "waiting_delete", plan_id
@@ -721,6 +730,8 @@ async def change_environment(
         await session.commit()
         await finish(request, record, True)
     if body.protected is not None and body.protected != environment.protected:
+        if not body.protected and await compliance.is_on(request.app.state):
+            require(request, "infra", "admin")  # else one Operator could skip the second person
         record = await begin(request, "infra_protect", "environment", label(environment),
                              {"protected": body.protected})  # fmt: skip
         environment.protected = body.protected
@@ -852,7 +863,7 @@ async def put_definitions(
     if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
         await session.execute(
             update(Plan)
-            .where(Plan.environment_id == environment.id, Plan.status == "ready")
+            .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
             .values(status="cancelled", planfile=None)
         )
     await session.commit()
@@ -873,9 +884,10 @@ async def plan_environment(environment_id: str, request: Request, session: Sessi
 
 
 @router.get("/plans/{plan_id}")
-async def get_plan(plan_id: str, session: Session) -> dict:
+async def get_plan(plan_id: str, request: Request, session: Session) -> dict:
     plan, environment = await plan_or_404(session, plan_id)
-    return plan_out(plan, environment)
+    asks = await approvals.asks(request, plan, environment)
+    return plan_out(plan, environment, request) | {"asks_approval": asks}
 
 
 @router.get("/plans/{plan_id}/output")
@@ -892,10 +904,11 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
     if environment.protected and plan.destructive and body.confirm_name != environment.name:
         raise fail(422, "confirm_name",
                    f"Type {environment.name} to confirm: this deletes or replaces resources.")  # fmt: skip
+    mode = await approvals.mode(request, environment)  # before anything: the hub may not answer
     why: dict = {}
     if environment.protected:
         why = compliance.reason_details(await compliance.is_on(request.app.state), body.reason)
-    runs = request.app.state.runs
+    state, runs = request.app.state, request.app.state.runs
     try:
         runs.claim(environment.id)
     except Busy:
@@ -904,26 +917,118 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
         await session.refresh(plan)  # another request may have applied or cancelled it meanwhile
         if plan.status != "ready" or plan.planfile is None:
             raise fail(409, "plan_not_ready", "This plan can't be applied now. Plan again.")
-        await session.refresh(environment)
-        edit = (plan.live or {}).get(EDIT)
-        if edit and edit["base"] != version_of(environment.code):
-            raise fail(409, "changed", "The code changed since this plan was made. Plan again.")
-        counts: dict[str, int] = {}
-        for change in plan.changes:
-            counts[change["action"]] = counts.get(change["action"], 0) + 1
+        await still_current(session, plan, environment)
         plan.actor = actor_of(request)
-        plan.audit_id = await begin(request, "infra_apply", "environment", label(environment),
-                                    {"plan": plan.id, "changes": counts, **why})  # fmt: skip
-        if plan.destructive:
-            plan.status, plan.apply_at = "waiting", request.app.state.clock() + WAIT
+        details = {"plan": plan.id, "changes": counts_of(plan), **why}
+        if mode == "wait":
+            await approvals.record(state, plan.actor, "change_request", label(environment),
+                                   details, approvals.WAITING)  # fmt: skip
+            approvals.ask(state, plan, identity_of(request), why.get("reason"))
         else:
-            plan.status = "applying"
+            if mode == "break_glass":
+                details["approval"] = approvals.BREAK_GLASS
+            await begin_apply(request, plan, environment, details)
+        await session.commit()
+    except BaseException:
+        runs.release(environment.id)
+        raise
+    name = identity_of(request).name if mode else ""
+    if mode == "wait":
+        runs.release(environment.id)
+        await state.hub_cloud.notify(f"{name} asks for approval: apply to {label(environment)}",
+                                     f"/#/infra/build/{quote(environment.id, safe='')}", environment.id,
+                                     level="info")  # fmt: skip
+        return plan_out(plan, environment, request)
+    runs.start_apply(plan)
+    if mode == "break_glass":
+        await state.hub_cloud.notify(
+            f"{name} applied to {label(environment)} with break-glass, no second person",
+            f"/#/infra/build/{quote(environment.id, safe='')}", environment.id,
+        )  # fmt: skip
+    return plan_out(plan, environment, request)
+
+
+def counts_of(plan: Plan) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for change in plan.changes:
+        counts[change["action"]] = counts.get(change["action"], 0) + 1
+    return counts
+
+
+async def still_current(session, plan: Plan, environment: Environment) -> None:
+    """409 when the written code moved on since an edit's plan was made."""
+    await session.refresh(environment)
+    edit = (plan.live or {}).get(EDIT)
+    if edit and edit["base"] != version_of(environment.code):
+        raise fail(409, "changed", "The code changed since this plan was made. Plan again.")
+
+
+async def begin_apply(
+    request: Request, plan: Plan, environment: Environment, details: dict
+) -> None:
+    """The apply's open record, actor `plan.actor`, then its status; the caller commits and
+    starts it. A destructive plan first waits its delay."""
+    plan.audit_id = await begin(request, "infra_apply", "environment", label(environment),
+                                details, actor=plan.actor)  # fmt: skip
+    if plan.destructive:
+        plan.status, plan.apply_at = "waiting", request.app.state.clock() + WAIT
+    else:
+        plan.status = "applying"
+
+
+@router.post("/plans/{plan_id}/approve")
+async def approve_plan(
+    plan_id: str, body: approvals.Decision, request: Request, session: Session
+) -> dict:
+    """Runs the requester's plan, exactly as reviewed, as a normal apply of theirs."""
+    plan, environment = await plan_or_404(session, plan_id)
+    state, runs, reason = request.app.state, request.app.state.runs, approvals.reason_of(body)
+    who = approvals.decider(request, plan, environment, state.clock())
+    try:
+        runs.claim(environment.id)
+    except Busy:
+        raise fail(409, "run_going", RUN_GOING) from None
+    try:
+        await session.refresh(plan)
+        approvals.decider(request, plan, environment, state.clock())
+        await still_current(session, plan, environment)
+        details = {"plan": plan.id, "changes": counts_of(plan), "approved_by": who.actor,
+                   "request": plan.id, "approver_reason": reason}  # fmt: skip
+        if asked := plan.approval.get("requester_reason"):
+            details["reason"] = asked
+        await begin_apply(request, plan, environment, details)
+        approvals.decide(plan, "approved", who.name, reason)
         await session.commit()
     except BaseException:
         runs.release(environment.id)
         raise
     runs.start_apply(plan)
-    return plan_out(plan, environment)
+    try:  # the change's own record already names the approver
+        await approvals.record(state, who.actor, "change_review", label(environment),
+                               approvals.review(plan, "approved", reason))  # fmt: skip
+    except Exception:
+        log.exception("The approval of %s could not be recorded on its own", plan.id)
+    return plan_out(plan, environment, request)
+
+
+@router.post("/plans/{plan_id}/reject")
+async def reject_plan(
+    plan_id: str, body: approvals.Decision, request: Request, session: Session
+) -> dict:
+    reason = approvals.reason_of(body)
+    if reason is None:
+        raise fail(422, "reason", "Say why you reject this change.")
+    plan, environment = await plan_or_404(session, plan_id)
+    state = request.app.state
+    who = approvals.decider(request, plan, environment, state.clock())
+    with approvals.held(state.runs, environment.id):
+        await session.refresh(plan)
+        approvals.decider(request, plan, environment, state.clock())
+        await approvals.record(state, who.actor, "change_review", label(environment),
+                               approvals.review(plan, "rejected", reason))  # fmt: skip
+        approvals.decide(plan, "rejected", who.name, reason)
+        await session.commit()
+    return plan_out(plan, environment, request)
 
 
 @router.post("/plans/{plan_id}/cancel")
@@ -934,6 +1039,11 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
     applying = "An apply can't be stopped once it has started. It ends on its own."
     if plan.status == "applying":
         raise fail(409, "apply_going", applying)
+    who = identity_of(request)
+    if plan.status == "approval" and (
+        who is None or who.person != plan.approval["requested_by_id"]
+    ):
+        raise fail(403, "forbidden", approvals.ONLY_REQUESTER)
     record = await begin(request, "infra_cancel", "environment", label(environment),
                          {"plan": plan.id})  # fmt: skip
     await session.refresh(plan)  # it may have ended while the audit was written
@@ -941,6 +1051,16 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
         await finish(request, record, False, "It had already ended.")
         raise fail(409, "plan_ended", "This plan has already ended.")
     runs = request.app.state.runs
+    if plan.status == "approval":  # a change request withdrawn: never while it is decided
+        with approvals.held(runs, environment.id):
+            await session.refresh(plan)
+            if plan.status != "approval":
+                await finish(request, record, False, approvals.DECIDED)
+                raise fail(409, "decided", approvals.DECIDED)
+            approvals.decide(plan, "withdrawn", who.name, None)
+            await session.commit()
+        await finish(request, record, True)
+        return plan_out(plan, environment, request)
     task = runs.tasks.get(plan.id)
     phase = runs.cancel(plan.id)
     if phase == "applying":
@@ -966,7 +1086,7 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
                 open_record, "ended", "Cancelled before it started."
             )
     await finish(request, record, True)
-    return plan_out(plan, environment)
+    return plan_out(plan, environment, request)
 
 
 @router.post("/snapshots/{snapshot_id}/keep")
@@ -1193,7 +1313,7 @@ async def keep(
             environment.code = code
             await session.execute(  # planned from the code before: plan again
                 update(Plan)
-                .where(Plan.environment_id == environment.id, Plan.status == "ready")
+                .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
                 .values(status="cancelled", planfile=None)
             )
         for listed in ("definitions", "applied") if code is None else ():
