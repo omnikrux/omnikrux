@@ -379,6 +379,7 @@ export interface ResourceYaml {
 
 /** The body of `POST …/secrets/{ns}/{name}/reveal`: one key. */
 export interface RevealIn {
+  reason?: string;
   key: string;
 }
 
@@ -463,6 +464,8 @@ export interface ShellSession {
   container: string | null;
   /** True for node shells: the server deletes the pod when the session ends. */
   cleanupPod: boolean;
+  /** Compliance mode: why this shell is opened, asked once and kept for reconnects. */
+  reason?: string;
 }
 
 /* Metrics — mirrors backend/omnikrux/metrics/models.py. */
@@ -577,6 +580,8 @@ export interface Plan {
   confirm_text: string | null;
   apply_label: string;
   expires_at: string;
+  /** Compliance mode is on and the cluster is production: apply needs a reason. */
+  needs_reason?: boolean;
 }
 
 /** The answer to `POST /api/actions/{plan_id}/apply`; `started`: a job carries on (`job_id`). */

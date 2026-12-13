@@ -7,7 +7,7 @@ import logging
 from contextlib import AsyncExitStack
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Query, WebSocket
 
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
@@ -153,12 +153,6 @@ async def _fail(websocket: WebSocket, message: str, code: int, reason: str | Non
         async with asyncio.timeout(CLOSE_SECONDS):
             await websocket.send_text(json.dumps({"type": "error", "message": message}))
             await websocket.close(code=code, reason=reason)
-
-
-@router.get("/api/exec/compliance")
-async def compliance_switch(request: Request) -> dict[str, bool]:
-    """Whether the shell, secret and apply dialogs should ask a reason."""
-    return {"on": await compliance.is_on(request.app.state)}
 
 
 @router.websocket("/api/exec")

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { ShellSession } from "../../api/types";
+import { ReasonField } from "../actions/ReasonField";
 import { pressed } from "../chrome/shortcuts";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import pc from "../territories/provider.module.css";
@@ -104,6 +105,9 @@ export function ShellPane({
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
 
+  const [reason, setReason] = useState(session.reason);
+  const [typed, setTyped] = useState("");
+
   const exec = useExec(
     {
       cluster: session.clusterId,
@@ -111,6 +115,7 @@ export function ShellPane({
       pod: session.pod,
       container: session.container,
       cleanupPod: session.cleanupPod,
+      reason,
     },
     useCallback((data: string) => termRef.current?.write(data), []),
   );
@@ -190,13 +195,16 @@ export function ShellPane({
     if (active) termRef.current?.focus();
   }, [active]);
 
-  const fresh = () => {
-    if (onRestart) {
+  /** `why`: a reason just given, which reconnects this same pod. */
+  const fresh = (why?: string) => {
+    if (onRestart && why === undefined) {
       onRestart();
       return;
     }
     termRef.current?.reset();
-    reconnect();
+    // A new reason reconnects by itself; the same one again needs asking.
+    if (why === undefined || why === reason) reconnect();
+    else setReason(why);
   };
 
   const target = `${session.clusterName} / ${session.namespace} / ${session.pod}`;
@@ -239,23 +247,35 @@ export function ShellPane({
           {exec.cannotRun && onStartDebug && (
             <button type="button" className={s.btn} onClick={onStartDebug}>Start a debug container</button>
           )}
-          <button type="button" className={s.btn} onClick={fresh}>Start again</button>
+          <button type="button" className={s.btn} onClick={() => fresh()}>Start again</button>
         </div>
       )}
       {exec.status === "disconnected" && (
         <div className={`${s.note} ${s.warn}`} role="status">
           <span>Disconnected</span>
-          <button type="button" className={s.btn} onClick={fresh}>Reconnect</button>
+          <button type="button" className={s.btn} onClick={() => fresh()}>Reconnect</button>
         </div>
       )}
-      {exec.status === "error" && (
+      {exec.needsReason && (
+        <form
+          className={s.note}
+          onSubmit={(e) => {
+            e.preventDefault();
+            fresh(typed.trim());
+          }}
+        >
+          <ReasonField value={typed} onChange={setTyped} onEnter={() => typed.trim() && fresh(typed.trim())} />
+          <button type="submit" className={s.btn} disabled={!typed.trim()}>Open shell</button>
+        </form>
+      )}
+      {exec.status === "error" && !exec.needsReason && (
         <div className={`${s.note} ${s.bad}`} role="alert">
           <span>{exec.message ?? "The shell failed."}</span>
           {isNotRunning(exec.message) && onStartDebug && (
             <button type="button" className={s.btn} onClick={onStartDebug}>Start a debug container</button>
           )}
           {exec.canRetry && (
-            <button type="button" className={s.btn} onClick={fresh}>Reconnect</button>
+            <button type="button" className={s.btn} onClick={() => fresh()}>Reconnect</button>
           )}
         </div>
       )}

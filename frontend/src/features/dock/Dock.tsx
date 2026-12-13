@@ -325,7 +325,7 @@ export const Dock = memo(function Dock({
   };
 
   const dialog = ask
-    ? <ConfirmDialog ask={ask} onConfirm={dock.confirm} onCancel={dock.cancel} />
+    ? <ConfirmDialog ask={ask} onConfirm={dock.confirm} onCancel={dock.cancel} onReason={dock.setReason} />
     : shellChoice && <ShellContainerDialog choice={shellChoice} onCancel={dock.cancel} />;
 
   if (state.sessions.length === 0) {

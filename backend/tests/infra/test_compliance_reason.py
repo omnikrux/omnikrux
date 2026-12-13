@@ -81,7 +81,6 @@ async def test_a_reveal_needs_a_reason_only_while_on(infra):
     assert len(infra.hub.audit) == before
     assert (await infra.client.post(url, json={"reason": "why"})).json() == {"value": "s3cret"}
     assert infra.hub.audit[-1]["details"]["reason"] == "why"
-    assert (await infra.client.get("/api/infra/compliance")).json() == {"on": True}
 
     switch(infra, False)
     assert (await infra.client.post(url)).status_code == 200

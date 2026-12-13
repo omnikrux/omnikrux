@@ -71,7 +71,11 @@ async def authorize(
     a cluster-wide object, a node or a Namespace itself, needs the whole cluster)."""
     if identity is None or can(identity, APP, role, cluster=cluster_id, namespace=namespace):
         return
-    raise await _refusal(identity, registry, role, cluster_id, namespace)
+    refused = await _refusal(identity, registry, role, cluster_id, namespace)
+    if role == "admin" and isinstance(refused.detail, dict):  # only the node shell asks for it
+        message = f"{refused.message} Compliance mode asks it for a node shell."
+        refused = NotAllowed(refused.detail | {"message": message})
+    raise refused
 
 
 async def check_read(conn: HTTPConnection, cluster_id: str, namespace: str | None) -> None:

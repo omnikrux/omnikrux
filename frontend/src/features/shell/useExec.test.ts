@@ -56,6 +56,16 @@ describe("useExec", () => {
     ]);
   });
 
+  it("asks for a reason when the server closes with 4422, and sends it on the next connect", () => {
+    const { result, rerender } = renderHook((reason?: string) => useExec({ ...target, reason }, () => {}));
+    act(() => FakeWebSocket.last.emit({ type: "error", message: "Give a reason." }));
+    act(() => FakeWebSocket.last.onclose?.({ code: 4422, reason: "" }));
+    expect(result.current.needsReason).toBe(true);
+    rerender("ticket 42");
+    expect(FakeWebSocket.last.params.get("reason")).toBe("ticket 42");
+    expect(result.current.needsReason).toBe(false);
+  });
+
   it("keeps what is typed while connecting and sends it once open", () => {
     const { result } = renderHook(() => useExec(target, () => {}));
     const ws = FakeWebSocket.last;

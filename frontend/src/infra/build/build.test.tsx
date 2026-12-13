@@ -401,6 +401,20 @@ describe("plan", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel the delete" }));
     expect(await screen.findByText("Cancelled.")).toBeTruthy();
   });
+  it("asks for a reason when compliance mode wants one, then applies with it", async () => {
+    env = environment({ status: "plan_waiting", plan_id: "p1", protected: false });
+    routes["POST /api/infra/plans/p1/apply"] = () => [422, { detail: { code: "reason_required", message: "Compliance mode is on: give a short reason for this." } }];
+    open("#/infra/build/e1");
+    const apply = await screen.findByRole("button", { name: "Apply 1 change" }) as HTMLButtonElement;
+    fireEvent.click(apply);
+    const field = await screen.findByLabelText(/^Reason/);
+    expect(apply.disabled).toBe(true);
+    routes["POST /api/infra/plans/p1/apply"] = () => { current = { ...current, status: "applied" }; return [200, current]; };
+    fireEvent.change(field, { target: { value: "ticket 42" } });
+    fireEvent.click(apply);
+    expect(await screen.findByText("Applied.")).toBeTruthy();
+    expect(sent("POST", "/api/infra/plans/p1/apply")[1].body).toEqual({ reason: "ticket 42" });
+  });
   it("says why a second apply is refused", async () => {
     env = environment({ status: "plan_waiting", plan_id: "p1", protected: false });
     routes["POST /api/infra/plans/p1/apply"] = () => [409, { detail: { code: "running", message: "A run is already going in this environment." } }];

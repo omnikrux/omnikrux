@@ -11,12 +11,19 @@ export function failure(err: unknown, tryAgain = "try again"): string {
 export class HttpError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string) {
+  /** The server's `detail.code`, when it sends one. */
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "HttpError";
     this.status = status;
+    this.code = code;
   }
 }
+
+/** Compliance mode refused a privileged call for having no reason: ask for one and try again. */
+export const needsReason = (err: unknown) => err instanceof HttpError && err.code === "reason_required";
 
 /**
  * FastAPI's request-validation answer (a 422 whose `detail` is a list of `{loc, msg}`) in words:
@@ -43,8 +50,10 @@ export const APP_UNRESPONSIVE = "omnikrux:app-unresponsive";
 
 export async function fail(res: Response): Promise<never> {
   let detail: string | undefined;
+  let code: string | undefined;
   try {
     const body = await res.json();
+    if (typeof body?.detail?.code === "string") code = body.detail.code;
     if (res.status === 503 && body?.detail?.code === "app_not_responding" && typeof body.detail.message === "string") {
       detail = body.detail.message;
       // "Monitoring is not responding." names the app by its title.
@@ -55,7 +64,7 @@ export async function fail(res: Response): Promise<never> {
   } catch {
     // body was not JSON
   }
-  throw new HttpError(res.status, detail ?? `${res.status} ${res.statusText}`.trim());
+  throw new HttpError(res.status, detail ?? `${res.status} ${res.statusText}`.trim(), code);
 }
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {

@@ -158,6 +158,7 @@ class PlanOut(BaseModel):
     confirm_text: str | None  # the text to type before applying; None: no typing
     apply_label: str
     expires_at: datetime
+    needs_reason: bool = False  # compliance mode, on a production cluster
 
 
 class ApplyIn(BaseModel):
@@ -611,7 +612,10 @@ async def make_plan(
         raise HTTPException(
             status_code=429, detail=OPEN_DELETES_LIMIT if limit is not None else TOO_MANY_PLANS
         )
+    production = cluster.environment == Environment.PRODUCTION
+    needs_reason = production and await compliance.is_on(state)
     return PlanOut(
+        needs_reason=needs_reason,
         plan_id=plan_id,
         action=action,
         target=target,

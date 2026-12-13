@@ -6,6 +6,7 @@ import { DialogShell } from "../dock/ConfirmDialog";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import cd from "../dock/ConfirmDialog.module.css";
 import { DiffView } from "./DiffView";
+import { ReasonField } from "./ReasonField";
 import { DrainOptions, type DrainFlags } from "./forms";
 import { DrainProgress } from "./DrainProgress";
 import { useActions, type ActionOutcome } from "./useActions";
@@ -69,6 +70,7 @@ export function ActionDialog({
   /** An apply on its way: a second confirm in the same moment never sends it twice. */
   const applying = useRef(false);
   const [typed, setTyped] = useState("");
+  const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<"idle" | "applying" | "reviewing">("idle");
   const [error, setError] = useState<Failure | null>(null);
   /** A job the apply started (a drain, an install…): its id, and what the apply said when it started it. */
@@ -89,7 +91,8 @@ export function ActionDialog({
   const warnings = plan.warnings.filter((w) => w !== PRODUCTION);
   const typedOk = plan.confirm_text === null || typed === plan.confirm_text;
   const busy = phase !== "idle";
-  const canApply = !busy && plan.blocked.length === 0 && typedOk && !error?.review;
+  const reasonOk = !plan.needs_reason || reason.trim() !== "";
+  const canApply = !busy && plan.blocked.length === 0 && typedOk && reasonOk && !error?.review;
 
   const apply = async () => {
     if (!canApply || applying.current) return;
@@ -97,7 +100,7 @@ export function ActionDialog({
     setPhase("applying");
     setError(null);
     try {
-      const out = await actions.apply(plan.plan_id, plan.confirm_text === null ? undefined : typed);
+      const out = await actions.apply(plan.plan_id, plan.confirm_text === null ? undefined : typed, plan.needs_reason ? reason : undefined);
       if (out.outcome === "started" && out.job_id) {
         setStarted({ jobId: out.job_id, message: out.message });
         setPhase("idle");
@@ -191,6 +194,9 @@ export function ActionDialog({
               disabled={busy}
             />
           </label>
+        )}
+        {plan.needs_reason && plan.blocked.length === 0 && (
+          <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={busy} />
         )}
         {error && (
           <div className={cd.error} role="alert">

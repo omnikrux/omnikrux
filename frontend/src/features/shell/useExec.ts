@@ -10,6 +10,8 @@ export interface ExecTarget {
   container?: string | null;
   /** Node shells: the server deletes the pod when the session ends. */
   cleanupPod?: boolean;
+  /** Compliance mode: why the shell is opened. */
+  reason?: string;
 }
 
 export type ExecStatus = "connecting" | "open" | "exited" | "disconnected" | "error";
@@ -24,6 +26,8 @@ export interface ExecState {
   cannotRun: boolean;
   /** Whether a new session could help after an error; false for a refusal. */
   canRetry: boolean;
+  /** Refused because compliance mode wants a reason first. */
+  needsReason: boolean;
   /** Sends keystrokes. Dropped unless the session is open. */
   send: (data: string) => void;
   /** Tells the remote terminal its size. Held until the session opens, then sent. */
@@ -37,11 +41,15 @@ export function execUrl(t: ExecTarget): string {
   const q = new URLSearchParams({ cluster: t.cluster, namespace: t.namespace, pod: t.pod });
   if (t.container) q.set("container", t.container);
   if (t.cleanupPod) q.set("cleanup_pod", "true");
+  if (t.reason) q.set("reason", t.reason);
   return wsUrl("/api/exec", q);
 }
 
+/** The server's close code for a shell that needs a reason (`exec/api.py`). */
+const REASON_REQUIRED = 4422;
+
 /** What the pane shows; the rest of `ExecState` is the calls. */
-type Shown = Pick<ExecState, "status" | "message" | "exitCode" | "cannotRun" | "canRetry">;
+type Shown = Pick<ExecState, "status" | "message" | "exitCode" | "cannotRun" | "canRetry" | "needsReason">;
 
 const shown = (status: ExecStatus, message: string | null = null, more: Partial<Shown> = {}): Shown => ({
   status,
@@ -49,6 +57,7 @@ const shown = (status: ExecStatus, message: string | null = null, more: Partial<
   exitCode: null,
   cannotRun: false,
   canRetry: true,
+  needsReason: false,
   ...more,
 });
 
@@ -66,7 +75,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
   const sizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const outputRef = useRef(onOutput);
   outputRef.current = onOutput;
-  const { cluster, namespace, pod, container, cleanupPod } = target;
+  const { cluster, namespace, pod, container, cleanupPod, reason } = target;
 
   useEffect(() => {
     let disposed = false;
@@ -76,7 +85,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
     setState(shown("connecting"));
     let ws: WebSocket | null = null;
     const connect = () => {
-      const socket = new WebSocket(execUrl({ cluster, namespace, pod, container, cleanupPod }));
+      const socket = new WebSocket(execUrl({ cluster, namespace, pod, container, cleanupPod, reason }));
       ws = socket;
       socketRef.current = socket;
 
@@ -121,6 +130,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
         openRef.current = false;
         if (finished) {
           // The server said why; its close code says whether trying again can help.
+          if (ev.code === REASON_REQUIRED) setState((s) => ({ ...s, needsReason: true }));
           if (!canRetryAfterClose(ev.code)) setState((s) => (s.status === "error" ? { ...s, canRetry: false } : s));
           return;
         }
@@ -148,7 +158,7 @@ export function useExec(target: ExecTarget, onOutput: (data: string) => void): E
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [cluster, namespace, pod, container, cleanupPod, generation]);
+  }, [cluster, namespace, pod, container, cleanupPod, reason, generation]);
 
   const send = useCallback((data: string) => {
     if (openRef.current) socketRef.current?.send(JSON.stringify({ type: "stdin", data }));

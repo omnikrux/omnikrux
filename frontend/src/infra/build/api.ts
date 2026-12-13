@@ -80,14 +80,15 @@ export const previewRebuild = (id: string, body: Partial<Placement> & { override
 export const rebuildEnvironment = (id: string, body: Partial<Placement> & { overrides: Picks }) => postJson<{ environment: Environment; plan: Plan }>(`${env(id)}/rebuild`, body);
 export const startPlan = (id: string) => postJson<Plan>(`${env(id)}/plans`);
 export const getPlan = (id: string) => getJson<Plan>(plan(id));
-export const applyPlan = (id: string, confirm_name?: string) => postJson<Plan>(`${plan(id)}/apply`, confirm_name === undefined ? {} : { confirm_name });
+export const applyPlan = (id: string, confirm_name?: string, reason?: string) =>
+  postJson<Plan>(`${plan(id)}/apply`, { ...(confirm_name !== undefined && { confirm_name }), ...(reason && { reason }) });
 export const cancelPlan = (id: string) => postJson<Plan>(`${plan(id)}/cancel`);
 export const planOutput = (id: string, after: number) => getJson<{ lines: string[]; next: number }>(`${plan(id)}/output?after=${after}`);
 export const adoptPreview = (service: string, environment: string) => postJson<{ resources: AdoptRow[] }>(`${BASE}/environments/adopt`, { service, environment, preview: true });
 export const adopt = (service: string, environment: string, include: string[]) => postJson<{ environment: Environment; plan: Plan }>(`${BASE}/environments/adopt`, { service, environment, include });
 export const chooseDrift = (id: string, key: string, choice: "keep" | "revert") => postJson<{ environment: Environment; plan: Plan | null }>(`${env(id)}/drift/${enc(key)}`, { choice });
 export const getHistoryItem = (id: string) => getJson<HistoryItem>(`${BASE}/history/${enc(id)}`);
-export const reveal = (id: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`);
+export const reveal = (id: string, reason?: string) => postJson<{ value: string }>(`${BASE}/secrets/${enc(id)}/reveal`, reason ? { reason } : undefined);
 
 export interface Suggested { service: string; environment: string; resources: number }
 export const useEnvironments = () => useQuery({

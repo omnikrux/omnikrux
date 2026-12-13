@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useOperatorDenied } from "../actions/access";
-import { failure, postJson } from "../../api/http";
+import { failure, needsReason, postJson } from "../../api/http";
 import type { RevealIn, RevealOut, SecretKey } from "../../api/types";
+import { ReasonField } from "../actions/ReasonField";
 import { capsOf, isEditable, pressed } from "../chrome/shortcuts";
 import k from "../chrome/key.module.css";
 import { CopyButton } from "./CopyButton";
@@ -56,6 +57,9 @@ export function SecretValues({
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const inFlight = useRef(new Map<string, AbortController>());
+  /** Compliance mode: the key waiting for a reason, and the reason once given (kept while open). */
+  const [asking, setAsking] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
 
   const abortAll = useCallback(() => {
     const controllers = [...inFlight.current.values()];
@@ -68,6 +72,7 @@ export function SecretValues({
     setBusy(new Set());
     setShown(new Map());
     setError(null);
+    setAsking(null);
   }, [abortAll]);
 
   const hide = useCallback((key: string) => {
@@ -111,12 +116,19 @@ export function SecretValues({
     // Identity also invalidates a late answer after Hide/unmount, even if abort races decoding.
     const current = () => inFlight.current.get(key) === ctl && !ctl.signal.aborted;
     try {
-      const body: RevealIn = { key };
+      const why = reason.trim();
+      const body: RevealIn = { key, ...(why && { reason: why }) };
       const out = await postJson<RevealOut>(revealPath(clusterId, namespace, name), body, { signal: ctl.signal, cache: "no-store" });
-      if (current()) setShown((previous) => new Map(previous).set(key, out));
+      if (current()) {
+        setShown((previous) => new Map(previous).set(key, out));
+        setAsking(null);
+      }
     } catch (err) {
       // The server's words, e.g. the audit log couldn't record the reveal.
-      if (current()) setError({ key, message: failure(err) });
+      if (current()) {
+        if (needsReason(err)) setAsking(key);
+        else setError({ key, message: failure(err) });
+      }
     } finally {
       if (current()) {
         inFlight.current.delete(key);
@@ -177,6 +189,12 @@ export function SecretValues({
           );
         })}
       </ul>
+      {asking !== null && (
+        <form onSubmit={(e) => { e.preventDefault(); void reveal(asking); }}>
+          <ReasonField value={reason} onChange={setReason} onEnter={() => reason.trim() && void reveal(asking)} />
+          <button type="submit" className={s.btn} disabled={!reason.trim() || busy.has(asking)}>Reveal {asking}</button>
+        </form>
+      )}
       {error && (
         <p className={s.err} role="alert">{`Couldn't reveal ${error.key}: ${error.message}`}</p>
       )}

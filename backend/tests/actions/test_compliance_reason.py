@@ -118,7 +118,9 @@ async def test_node_shell_is_unchanged_when_off(env):
         assert started.status_code == 200, started.text
 
 
-async def test_the_browser_can_read_the_switch(env):
-    assert (await env.client.get("/api/exec/compliance")).json() == {"on": False}
+async def test_a_production_review_says_it_needs_a_reason(env):
     switch(env, True)
-    assert (await env.client.get("/api/exec/compliance")).json() == {"on": True}
+    assert (await planned(env, PROD))["needs_reason"] is True
+    assert (await planned(env, "dev-a"))["needs_reason"] is False
+    switch(env, False)
+    assert (await planned(env, PROD))["needs_reason"] is False

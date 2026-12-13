@@ -1286,12 +1286,6 @@ def put(target: dict, field: str, value) -> None:
     node[parts[-1]] = value
 
 
-@router.get("/compliance")
-async def compliance_switch(request: Request) -> dict[str, bool]:
-    """Whether the apply and reveal dialogs should ask a reason."""
-    return {"on": await compliance.is_on(request.app.state)}
-
-
 @router.post("/secrets/{secret_id}/reveal")
 async def reveal_secret(
     secret_id: str, request: Request, session: Session, body: compliance.ReasonIn | None = None
