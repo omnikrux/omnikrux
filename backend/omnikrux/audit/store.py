@@ -35,6 +35,8 @@ from omnikrux.security.identity import SCOPE_KEY
 log = logging.getLogger(__name__)
 
 LOCAL_ACTOR = "local"
+# A spreadsheet runs a cell that starts with one of these as a formula.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 Action = Literal[
     "create",
@@ -171,6 +173,14 @@ Action = Literal[
     "compliance_attest",
     "compliance_exception_add",
     "compliance_exception_end",
+    "compliance_record_save",
+    "compliance_record_delete",
+    "compliance_policy_save",
+    "compliance_policy_publish",
+    "compliance_accept",
+    "compliance_evidence_add",
+    "compliance_evidence_download",
+    "compliance_export",
     "audit_chain_start",
     "audit_prune",
     "audit_export",
@@ -886,12 +896,14 @@ class AuditLog:
             past = await session.scalar(select(func.min(r.seq)).where(r.started_at >= end))
         return past is not None and max(past, need or 0) <= status.good_through
 
-    async def export(self, start: datetime, end: datetime) -> AsyncIterator[dict[str, Any]]:
+    async def export(
+        self, start: datetime, end: datetime, after: tuple[datetime, int] | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
         """Every record started in [start, end), oldest first, as `fields` gives it; read in
         batches, each its own short read."""
         r = AuditRecord
         query = select(r).where(r.started_at >= start, r.started_at < end)
-        last: tuple[datetime, int] | None = None
+        last = after
         while True:
             page = query if last is None else query.where(tuple_(r.started_at, r.id) > last)
             async with self._sessionmaker() as session:

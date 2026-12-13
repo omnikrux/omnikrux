@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { failure } from "../api/http";
+import { useMe } from "../api/session";
+import { useCan } from "../api/useCan";
 import { useLibrary, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
+import { Audits, Evidence, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 
 type Framework = "all" | "iso" | "soc2";
@@ -9,11 +12,14 @@ const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All
 // Annex A's four themes, by the first digit of the id.
 const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
-type Page = { page: "overview" | "controls" | "risks" } | { page: "control" | "scan"; id: string };
+const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits"] as const;
+type Page = { page: "overview" | "controls" | (typeof PLAIN)[number] } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
-  const m = /^#\/compliance\/(controls|scans|risks)(?:\/([^/?]+))?/.exec(hash);
+  const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (!m) return { page: "overview" };
-  if (m[1] === "risks") return { page: "risks" };
+  const plain = PLAIN.find(p => p === m[1]);
+  if (plain) return { page: plain };
+  if (m[1] !== "controls" && m[1] !== "scans") return { page: "overview" };
   if (!m[2]) return { page: m[1] === "controls" ? "controls" : "overview" };
   return { page: m[1] === "controls" ? "control" : "scan", id: decodeURIComponent(m[2]) };
 }
@@ -21,7 +27,19 @@ function pageOf(hash: string): Page {
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
 
+const title = <header className={s.top}><h1>Compliance</h1></header>;
+// The company's records that have no page of their own.
+const OWN_PAGE = new Set(["risk", "audit-period", "soa"]);
+
 export default function ComplianceApp() {
+  const me = useMe();
+  const viewer = useCan("compliance", "viewer");
+  // A Member has only their own tasks: no menu, and nothing else is asked for.
+  if (!viewer) return <div className={s.app}>{title}<div className={s.main}>{me.data ? <Mine /> : <p className={s.hint} role="status">Loading…</p>}</div></div>;
+  return <Full />;
+}
+
+function Full() {
   const [hash, setHash] = useState(() => location.hash);
   useEffect(() => {
     const on = () => setHash(location.hash);
@@ -33,19 +51,33 @@ export default function ComplianceApp() {
   const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
   return (
     <div className={s.app}>
-      <header className={s.top}><h1>Compliance</h1></header>
+      {title}
       <div className={s.body}>
         <nav className={`${s.island} ${s.side}`} aria-label="Compliance menu">
           <a href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
+          <a href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
           <h3>Compliance</h3>
           <a href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b>{library.data.controls.length}</b>}</a>
           <a href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
+          <a href="#/compliance/policies" aria-current={here("policies")}>Policies</a>
+          <a href="#/compliance/records" aria-current={here("records")}>Records</a>
+          <a href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
+          <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
+          <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
         </nav>
         <div className={s.main}>
-          {at.page === "overview" ? <Overview /> : at.page === "risks" ? <Risks /> : at.page === "scan" ? <ScanPage id={at.id} /> : library.isError ? (
+          {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
+            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies /> : at.page === "mine" ? <Mine />
+            : at.page === "scan" ? <ScanPage id={at.id} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (
             <p className={s.hint} role="status">Loading the controls…</p>
+          ) : at.page === "soa" ? (
+            <Soa library={library.data} />
+          ) : at.page === "evidence" ? (
+            <Evidence library={library.data} />
+          ) : at.page === "audits" ? (
+            <Audits library={library.data} />
           ) : at.page === "control" ? (
             <ControlPage library={library.data} id={at.id} />
           ) : (

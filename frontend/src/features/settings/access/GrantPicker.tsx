@@ -47,13 +47,13 @@ export function GrantPicker({ value, onChange, scopes, label = "" }: { value: Ch
   const clusterIds = [...new Set([...scopes.clusters.map(c => c.id), ...clusters])];
   const environmentIds = [...new Set([...scopes.environments.map(e => e.id), ...environments])];
   return <>
-    <fieldset className={a.roles}><legend>Role{label}</legend>{ROLES.map(r => <label key={r.id} className={a.role} data-off={r.id === "member" || undefined}>
-      <input type="radio" name={`role${label}`} checked={role === r.id} disabled={r.id === "member"} onChange={() => set({ role: r.id })} />
+    <fieldset className={a.roles}><legend>Role{label}</legend>{ROLES.map(r => <label key={r.id} className={a.role}>
+      <input type="radio" name={`role${label}`} checked={role === r.id} onChange={() => set(r.id === "member" ? { role: r.id, app: "compliance", clusters: [], namespaces: [], environments: [], onlySome: false } : { role: r.id })} />
       <span><b>{r.name}</b><small>{r.words}</small></span>
     </label>)}</fieldset>
     <div className={a.group} role="group" aria-label={`App${label}`}><b>App</b><div className={a.pills}>
-      <Pill on={app === ALL_APPS} onClick={() => set({ app: ALL_APPS })}>All apps</Pill>
-      {apps.map(id => <Pill key={id} on={app === id} onClick={() => set({ app: id })}>{APPS[id] ?? id}</Pill>)}
+      {role !== "member" && <Pill on={app === ALL_APPS} onClick={() => set({ app: ALL_APPS })}>All apps</Pill>}
+      {apps.filter(id => role !== "member" || id === "compliance").map(id => <Pill key={id} on={app === id} onClick={() => set({ app: id })}>{APPS[id] ?? id}</Pill>)}
     </div></div>
     {app === "kubernetes" && <div className={a.group} role="group" aria-label={`Clusters${label}`}><b>Clusters</b><div className={a.pills}>
       <Pill on={clusters.length === 0} onClick={() => set({ clusters: [], namespaces: [], onlySome: false })}>All clusters</Pill>

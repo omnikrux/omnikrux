@@ -32,9 +32,9 @@ ROLES = ("admin", "operator", "viewer", "auditor", "member")
 # What each held role satisfies in the same app and scope: a higher role includes the lower ones.
 SATISFIES = {
     "admin": set(ROLES),
-    "operator": {"operator", "viewer"},
-    "auditor": {"auditor", "viewer"},
-    "viewer": {"viewer"},
+    "operator": {"operator", "viewer", "member"},
+    "auditor": {"auditor", "viewer", "member"},
+    "viewer": {"viewer", "member"},
     "member": {"member"},
 }
 SCOPE_FIELDS = ("cluster", "namespace", "environment")

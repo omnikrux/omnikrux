@@ -41,6 +41,10 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
   if (method === "POST" && url === "/api/compliance/on") return { ...view, on: true };
   if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }] }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
+  if (url === "/api/compliance/me") return { policies: [{ id: "access-control", title: "Access control", version: 2, body: "Least access.", accepted: false }], training: [], tasks: [] };
+  if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
+  if (url === "/api/compliance/records/risk") return [];
+  if (url === "/api/compliance/policies") return { people: 3, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
   return {};
 }
 beforeEach(() => {
@@ -231,5 +235,34 @@ describe("The process", () => {
     status = 403;
     fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
     expect((await screen.findAllByRole("alert"))[0].textContent).toContain("down");
+  });
+});
+
+describe("ISMS core", () => {
+  it("shows a Member only their own tasks, and accepts a version", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    show();
+    expect(await screen.findByText("Access control")).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "I have read this and accept it", hidden: true })); });
+    expect(calls.find(c => c.url === "/api/compliance/me/accept")?.body).toEqual({ item: "access-control", version: 2 });
+    expect(calls.some(c => c.url === "/api/compliance/controls")).toBe(false);
+  });
+
+  it("adds a record with the fields of its kind", async () => {
+    location.hash = "#/compliance/risks";
+    show();
+    fireEvent.change(await screen.findByLabelText("Risk"), { target: { value: "Lost laptop" } });
+    fireEvent.change(screen.getByLabelText("Impact"), { target: { value: "high" } });
+    await act(async () => { fireEvent.submit(screen.getByRole("form", { name: "Add to Risk register" })); });
+    expect(calls.find(c => c.method === "POST")?.body).toEqual({ fields: { title: "Lost laptop", impact: "high" } });
+  });
+
+  it("counts acceptance over people who have signed in, and publishes only saved text", async () => {
+    location.hash = "#/compliance/policies";
+    show();
+    expect(await screen.findByText("Accepted by 2 of 3 people")).toBeTruthy();
+    expect(screen.getByText(/people who have signed in/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Publish", hidden: true })).toBeNull();
   });
 });
