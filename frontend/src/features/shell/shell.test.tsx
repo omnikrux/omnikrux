@@ -3,6 +3,7 @@ import type { HubApp, HubApps } from "./hubApps";
 import { getJson } from "../../api/http";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { grantsFixture } from "../../test/grants";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -1124,6 +1125,7 @@ it("does not pull focus back from a workspace control after a deferred return", 
 });
 
 it("existing settings route shows global cloud sections and retains pinned kinds and browser notices", async () => {
+  grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // Security and cloud accounts
   const ws = defaultWorkspace();
   stubClusters([east, { ...east, id: 'c2', name: 'West' }]);
   ws.kubernetes.tabs[0].view = kindView(HOME, 'pods', ['c1']);
