@@ -49,7 +49,7 @@ services:
       OMNIKRUX_JOIN_KEY_EMAIL: *key-email
       OMNIKRUX_JOIN_KEY_CALENDAR: *key-calendar
       OMNIKRUX_JOIN_KEY_INFRA: *key-infra
-      # Proxmox on your own network: its host names or IPs, comma-separated.
+      # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
     networks: [kubernetes, monitoring, email, calendar, infra]
     volumes:

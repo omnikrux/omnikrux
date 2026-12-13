@@ -13,7 +13,8 @@ CLOUDS = {"aws": "aws", "amazon": "aws", "azure": "azure", "microsoft": "azure",
           "google": "gcp", "oci": "oci", "oracle": "oci",
           "hetzner": "hetzner",
           "digitalocean": "digitalocean", "cloudflare": "cloudflare",
-          "proxmox": "proxmox"}  # fmt: skip
+          "proxmox": "proxmox",
+          "vsphere": "vsphere", "vmware": "vsphere"}  # fmt: skip
 
 
 def _like(value: str) -> str:
