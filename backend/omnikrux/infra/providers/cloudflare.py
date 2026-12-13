@@ -183,13 +183,12 @@ async def _buckets(ctx: Ctx, account: str, covered, unread: set) -> list[Found]:
     out: list[Found] = []
     denied = []
     for jurisdiction in _JURISDICTIONS:
-        header = {} if jurisdiction == "default" else {"cf-r2-jurisdiction": jurisdiction}
         try:
-            out += await _jurisdiction(ctx, account, jurisdiction, header)
+            out += await _jurisdiction(ctx, account, jurisdiction)
         except CloudError as exc:
-            # an account without EU or FedRAMP is refused in several ways: never fail the sync
-            skip = (401, 403) if jurisdiction == "default" else (400, 401, 403, 404)
-            if exc.status not in skip:
+            if jurisdiction != "default" and exc.status in (400, 404):
+                continue  # the account does not have this jurisdiction: nothing to say
+            if exc.status not in (401, 403):
                 raise
             unread.add(("r2", jurisdiction))  # its earlier rows are kept, the others are not
             denied.append(jurisdiction)
@@ -201,7 +200,8 @@ async def _buckets(ctx: Ctx, account: str, covered, unread: set) -> list[Found]:
     return out
 
 
-async def _jurisdiction(ctx: Ctx, account: str, jurisdiction: str, header: dict) -> list[Found]:
+async def _jurisdiction(ctx: Ctx, account: str, jurisdiction: str) -> list[Found]:
+    header = {} if jurisdiction == "default" else {"cf-r2-jurisdiction": jurisdiction}
     listed, cursor = [], ""
     for _ in range(PAGES):
         path = f"accounts/{account}/r2/buckets?per_page=1000{cursor}"

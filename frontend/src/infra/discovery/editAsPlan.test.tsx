@@ -56,6 +56,27 @@ it("says what the server refused, and opens code already written without asking 
   expect(sent).toHaveLength(1);
 });
 
+it("proposes first when the split is out of date, and accepts a state it has to itself", async () => {
+  const sent: string[] = [];
+  let status = "out_of_date";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0].replace("/api/infra/", "");
+    if (init?.method && init.method !== "GET") {
+      sent.push(path);
+      if (path === "split") status = "running";
+      return answer({ id: "run1", status: "done", states: [{ state_id: "one", step: "done", message: null, environment_id: "e3" }] });
+    }
+    if (path !== "split") return answer({ resource: { ...record, state_id: "one" } });
+    const now = status;
+    if (status === "running") status = "ready";
+    return answer({ status: now, states: [{ id: "one", count: 1, accepted: false }] });
+  }));
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  await waitFor(() => expect(location.hash).toBe("#/infra/build/e3"), { timeout: 6000 });
+  expect(sent).toEqual(["split", "split/accept", "codify/adopt"]);
+}, 10_000);
+
 it("is not offered for what the cloud made", () => {
   show({ ...record, ownership: { status: "cloud_made", environment_id: null } });
   expect(screen.queryByRole("button")).toBeNull();

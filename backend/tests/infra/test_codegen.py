@@ -10,6 +10,7 @@ import pytest
 
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import codegen
+from omnikrux.infra.codegen import check
 from omnikrux.infra.codegen.check import secret_name, validate
 from omnikrux.infra.codegen.hcl import quote
 
@@ -242,6 +243,11 @@ def test_vsphere_says_what_is_missing_in_plain_words():
     ]
     assert {"Resource pool is needed.", "Datastore is needed."} <= set(said)
     assert not [m for m in said if "_" in m]
+
+
+def test_every_extra_a_cloud_asks_for_has_plain_words():
+    asked = {n for names in check._NEW_EXTRAS.values() for n in names}
+    assert asked | {"delegated_subnet_id", "private_dns_zone_id"} <= set(check._EXTRA_LABELS)
 
 
 def test_a_vsphere_disk_without_a_vm_says_so():

@@ -1009,6 +1009,7 @@ class FakeCloudflare:
         self.buckets: list[dict] = []  # the default jurisdiction
         self.elsewhere: dict[str, list[dict]] = {}  # buckets by jurisdiction header
         self.refused: set[str] = set()  # jurisdictions the token cannot read
+        self.absent: set[str] = set()  # jurisdictions the account does not have
         self.managed: dict[str, dict] = {}  # by bucket name
         self.custom: dict[str, dict] = {}
         self.forbidden: set[str] = set()  # path parts the token has no permission for
@@ -1040,6 +1041,8 @@ class FakeCloudflare:
             return self._page(request, self.audit)
         if parts[0] == "accounts" and parts[2:] == ["r2", "buckets"]:
             where = request.headers.get("cf-r2-jurisdiction", "default")
+            if where in self.absent:
+                return _cf_error(400, "the account has no such jurisdiction")
             if where in self.refused:
                 return _cf_error(403, "no access to this jurisdiction")
             buckets = self.buckets if where == "default" else self.elsewhere.get(where, [])

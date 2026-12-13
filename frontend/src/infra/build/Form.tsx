@@ -185,7 +185,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
             </label>
           );
       })}
-      <Extras value={def.extras} provider={def.provider} needed={mine.map(p => p.field.split(".")).filter(([top, name]) => top === "extras" && name in EXTRA_LABELS).map(([, name]) => name)} onChange={extras => onChange({ ...def, extras })} />
+      <Extras value={def.extras} provider={def.provider} needed={mine.map(p => (p.field ?? "").split(".")).filter(([top, name]) => top === "extras" && name in EXTRA_LABELS).map(([, name]) => name)} onChange={extras => onChange({ ...def, extras })} />
       {secrets.length > 0 && <div><h3>Secrets</h3>{secrets.map(s => <Secret key={s.id} id={s.id} name={s.name} />)}</div>}
       <button type="button" className={`${shared.btn} ${styles.removeDef}`} onClick={onDelete}>Remove from environment</button>
     </>

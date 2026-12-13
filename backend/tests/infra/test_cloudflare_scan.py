@@ -83,6 +83,16 @@ async def test_buckets_of_every_jurisdiction_are_read_and_a_refused_one_keeps_it
     assert "Workers R2 Storage: Read for the eu jurisdiction" in coverage
 
 
+async def test_a_jurisdiction_the_account_lacks_is_not_a_missing_permission(tmp_path, fake_cloud):
+    estate(fake_cloud)
+    fake_cloud.cloudflare.absent = {"fedramp"}
+    async with cloudflare_app(tmp_path, fake_cloud) as it:
+        names = {r["name"] for r in (await get(it, "inventory/r2:bucket"))["rows"]}
+        coverage = json.dumps(await get(it, "coverage"))
+    assert names == {"assets", "private-logs", "eu-data"}
+    assert "Workers R2 Storage" not in coverage
+
+
 async def test_a_missing_permission_is_named_and_dnssec_stays_unknown(tmp_path, fake_cloud):
     estate(fake_cloud)
     fake_cloud.cloudflare.forbidden = {"/dnssec", "/r2/"}
