@@ -215,3 +215,18 @@ async def test_a_failed_read_keeps_what_it_saw_before(infra):
     await infra.synced()
     assert (await infra.client.get("/api/infra/inventory/dynamodb:table")).json()["total"] == 0
     assert "orders" in str((await infra.client.get("/api/infra/overview")).json()["changes"])
+
+
+async def test_a_region_filter_counts_what_it_leaves_out_for_having_no_region(infra):
+    bucket = Found("assets", "assets", "s3:bucket", None, "123", None, None, {})
+    peer = aws("pcx-1", "ec2:vpc-peering-connection", "to-shared", kind="network")
+    zone = Found("z1", "shop.example", "cf:zone", None, "123", "global", None, {})
+    infra.readers["azure"].resources = [bucket, peer, zone]
+    await infra.synced()
+    body = (await infra.client.get("/api/infra/inventory?region=eu-west-1")).json()
+    assert body["left_out"] == {"s3:bucket": 1, "cf:zone": 1}
+    at_global = (await infra.client.get("/api/infra/inventory?region=global")).json()
+    assert at_global["left_out"] == {"s3:bucket": 1}
+    networking = next(c for c in body["categories"] if c["name"] == "Networking")
+    assert [t["label"] for t in networking["types"]] == ["Peering"]
+    assert (await infra.client.get("/api/infra/inventory")).json()["left_out"] == {}

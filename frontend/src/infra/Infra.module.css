@@ -78,8 +78,10 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .prov { padding: 8px 0; border-top: 1px solid var(--okx-border); }
 .prov:first-of-type { border-top: 0; }
 .provHead { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.acct { display: grid; gap: 2px; padding: 4px 0 6px 32px; }
+.acct { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 4px 0 6px 32px; overflow-wrap: anywhere; } /* a long name or error never pushes Refresh out */
 .acctTop { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.acctTop > span { min-width: 0; }
+.acctTop > button { flex: none; }
 .acct [data-tone="warn"] { color: var(--okx-warning); }
 .attention { padding: 4px 18px; }
 .nl { display: grid; grid-template-columns: 64px minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, .9fr) auto; align-items: center; gap: 12px; padding: 5px 0; border-top: 1px solid var(--okx-border); }

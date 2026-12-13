@@ -64,6 +64,9 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
     void client.invalidateQueries({ queryKey: ["infra", "resource", id] });
   }, [live.dataUpdatedAt, type, id, client]);
   const columns = useColumns(r?.type).data?.columns ?? [];
+  const readLive = live.data?.rich && (!live.data.error || live.data.fetched_at);
+  // Said once: what the live read below lists is not repeated above it.
+  const below = new Set(readLive ? live.data!.fields.map(f => f.label) : []);
   // The row's values add what the server works out when asked, such as an age.
   const cells = { ...r?.cells, ...row?.cells };
   const own = r?.ownership ?? row?.ownership;
@@ -110,7 +113,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
         {r && tab === "details" && (
           <>
             <dl className={base.dl}>
-              {columns.filter(c => !ABOVE.includes(c.key) && cellText(cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, cells[c.key]))}</dd></div>)}
+              {columns.filter(c => !ABOVE.includes(c.key) && !below.has(c.label) && cellText(cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, cells[c.key]))}</dd></div>)}
               <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
               <div><dt>Service</dt><dd>{r.service ?? "Not in a service"}</dd></div>
               <div><dt>Environment</dt><dd>{r.environment ?? "None"}</dd></div>
@@ -122,7 +125,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
             {live.isFetching && <p className={base.hint} role="status"><span className={base.spin} aria-hidden="true" /> Reading the details from the cloud…</p>}
             {live.isError && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud. {failure(live.error)}</p>}
             {live.data?.error && <p className={base.alert} data-tone="warn" role="alert">Could not read the details from the cloud: {live.data.error.message}</p>}
-            {live.data?.rich && (!live.data.error || live.data.fetched_at) && (
+            {live.data && readLive && (
               <section className={base.sect}>
                 <h3>Read from the cloud{live.data.fetched_at ? ` ${ago(live.data.fetched_at, now)}` : ""}</h3>
                 <DetailBody d={live.data} />
