@@ -40,6 +40,7 @@ from omnikrux.infra.models import (
 from omnikrux.infra.routes import Session, fail, iso, read_detail, save_detail, view
 from omnikrux.infra.snapshots import KEPT, OPEN, ctx_for, removes_day, still_there
 from omnikrux.infra.sync import CODABLE
+from omnikrux.security import compliance
 from omnikrux.security.identity import identity_of, require, scopes
 
 KEY = r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -117,7 +118,7 @@ class Definitions(BaseModel):
     definitions: list[Definition] = Field(max_length=500)
 
 
-class Confirm(BaseModel):
+class Confirm(compliance.ReasonIn):
     confirm_name: str | None = Field(default=None, max_length=100)
 
 
@@ -891,6 +892,9 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
     if environment.protected and plan.destructive and body.confirm_name != environment.name:
         raise fail(422, "confirm_name",
                    f"Type {environment.name} to confirm: this deletes or replaces resources.")  # fmt: skip
+    why: dict = {}
+    if environment.protected:
+        why = compliance.reason_details(await compliance.is_on(request.app.state), body.reason)
     runs = request.app.state.runs
     try:
         runs.claim(environment.id)
@@ -909,7 +913,7 @@ async def apply_plan(plan_id: str, body: Confirm, request: Request, session: Ses
             counts[change["action"]] = counts.get(change["action"], 0) + 1
         plan.actor = actor_of(request)
         plan.audit_id = await begin(request, "infra_apply", "environment", label(environment),
-                                    {"plan": plan.id, "changes": counts})  # fmt: skip
+                                    {"plan": plan.id, "changes": counts, **why})  # fmt: skip
         if plan.destructive:
             plan.status, plan.apply_at = "waiting", request.app.state.clock() + WAIT
         else:
@@ -1283,13 +1287,17 @@ def put(target: dict, field: str, value) -> None:
 
 
 @router.post("/secrets/{secret_id}/reveal")
-async def reveal_secret(secret_id: str, request: Request, session: Session) -> dict:
+async def reveal_secret(
+    secret_id: str, request: Request, session: Session, body: compliance.ReasonIn | None = None
+) -> dict:
     row = await session.get(Secret, secret_id)
     if row is None:
         raise fail(404, "not_found", "This secret no longer exists.")
     environment = await environment_or_404(session, row.environment_id)
+    on = await compliance.is_on(request.app.state)
+    why = compliance.reason_details(on, body.reason if body else None)
     record = await begin(request, "secret_reveal", "secret", f"{label(environment)}/{row.variable}",
-                         {"environment": environment.id})  # fmt: skip
+                         {"environment": environment.id, **why})  # fmt: skip
     value = request.app.state.box.decrypt(row.value).decode()
     await finish(request, record, True)
     return {"value": value}

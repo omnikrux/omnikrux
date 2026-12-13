@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { failure } from "../../api/http";
+import { failure, needsReason } from "../../api/http";
 import type { ActionTarget, Plan } from "../../api/types";
 import { DialogShell } from "../dock/ConfirmDialog";
 import cd from "../dock/ConfirmDialog.module.css";
@@ -8,6 +8,7 @@ import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import s from "./ActionDialog.module.css";
 import { typeToConfirm } from "./ActionDialog";
 import { DiffView } from "./DiffView";
+import { ReasonField } from "./ReasonField";
 import { discardPlans as discard, useActions } from "./useActions";
 
 export interface DeleteSelection {
@@ -35,6 +36,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
   const [review, setReview] = useState<Review[] | null>(null);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [applying, setApplying] = useState(false);
+  const [reason, setReason] = useState("");
   const [results, setResults] = useState<Result[] | null>(null);
   // Reviews made and not yet applied; closed on the server when the dialog goes.
   const open = useRef(new Set<string>());
@@ -75,7 +77,9 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
     if (results) first.current?.focus();
   }, [results]);
 
-  const canApply = review !== null && results === null && !applying && review.every(item =>
+  // One reason for the lot: it is one task.
+  const asks = review?.some(item => "plan" in item && item.plan.needs_reason) ?? false;
+  const canApply = (!asks || reason.trim() !== "") && review !== null && results === null && !applying && review.every(item =>
     "plan" in item && item.plan.blocked.length === 0
     && (item.plan.confirm_text === null || typed[item.selection.key] === item.plan.confirm_text));
 
@@ -91,9 +95,10 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
         try {
           const confirm = item.plan.confirm_text === null ? undefined : typed[selection.key];
           open.current.delete(item.plan.plan_id);  // an apply uses the review up, whatever the outcome
-          const out = await actions.apply(item.plan.plan_id, confirm);
+          const out = await actions.apply(item.plan.plan_id, confirm, item.plan.needs_reason ? reason : undefined);
           return { key: selection.key, ok: true, message: out.message };
         } catch (err) {
+          if (needsReason(err)) open.current.add(item.plan.plan_id); // not used up: discard it on close
           return { key: selection.key, ok: false, message: failure(err, "confirm deletion") };
         }
       })));
@@ -158,6 +163,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
       {review?.some(item => "error" in item || item.plan.blocked.length > 0) && (
         <p role="alert" className={cd.error}>Some resources couldn't be reviewed. Close this review and adjust your selection.</p>
       )}
+      {asks && results === null && <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={applying} />}
       <div className={s.actions}>
         <button ref={first} type="button" className={s.btn} onClick={close} disabled={applying}>{results ? "Close" : "Cancel"}</button>
         {results === null && <button type="button" className={`${s.btn} ${s.danger}`} onClick={() => void apply()} disabled={!canApply}>

@@ -7,7 +7,7 @@ import logging
 from contextlib import AsyncExitStack
 from typing import Annotated
 
-from fastapi import APIRouter, Query, WebSocket
+from fastapi import APIRouter, HTTPException, Query, WebSocket
 
 from omnikrux.actions import authz
 from omnikrux.actions.authz import NotAllowed
@@ -38,6 +38,7 @@ from omnikrux.kube.pods import (
     read_pod,
     state_words,
 )
+from omnikrux.security import compliance
 from omnikrux.security.identity import identity_of
 from omnikrux.stream_sessions import CLOSE_SECONDS, StreamSession, StreamSessions, StreamStopped
 from omnikrux.web_security import is_cross_origin
@@ -163,6 +164,7 @@ async def exec_shell(
     container: str | None = None,
     command: Annotated[list[str] | None, Query()] = None,
     cleanup_pod: bool = False,
+    reason: Annotated[str | None, Query(max_length=compliance.REASON_MAX)] = None,
 ) -> None:
     """`cleanup_pod`: delete the pod when the session ends, however it ends (node-shell pods
     only). Without `command`, a node-shell pod gets a shell on the node (`NSENTER`), any other
@@ -179,7 +181,7 @@ async def exec_shell(
     session = None
     try:
         session = await sessions.register(cluster, cleanup_pod=cleanup_pod)
-        await _exec_shell(websocket, session, namespace, pod, container, command)
+        await _exec_shell(websocket, session, namespace, pod, container, command, reason)
     except StreamStopped as exc:
         await exc.close(websocket, {"type": "error"})
     finally:
@@ -194,6 +196,7 @@ async def _exec_shell(
     pod: str,
     container: str | None,
     command: list[str] | None,
+    reason: str | None,
 ) -> None:
     connections: ClusterConnections = websocket.app.state.connections
     audit: AuditLog = websocket.app.state.audit
@@ -234,6 +237,29 @@ async def _exec_shell(
             )
             await _fail(websocket, message, 1008)
             return
+        try:
+            on = await session.run(compliance.is_on(websocket.app.state))
+            if on and is_node_shell(found):  # a node shell needs Admin on the whole cluster
+                await session.run(
+                    authz.authorize(
+                        identity_of(websocket),
+                        websocket.app.state.registry,
+                        "shell",
+                        cluster,
+                        None,
+                        "pods",
+                        pod,
+                        role="admin",
+                    )
+                )
+            why = compliance.reason_details(on, reason)
+        except NotAllowed as exc:
+            await _fail(websocket, exc.message, 4404 if exc.status == 404 else 4403)
+            return
+        except HTTPException as exc:  # no reason given, or the hub can't be asked
+            code = 4422 if exc.status_code == 422 else 1011
+            await _fail(websocket, exc.detail["message"], code)
+            return
         command = command or (NSENTER if is_node_shell(found) else DEFAULT_COMMAND)
         if cleanup:
             LIVE.add(live)  # the sweep leaves a pod with an open session alone
@@ -244,6 +270,7 @@ async def _exec_shell(
             namespace=namespace,
             kind="pods",
             name=pod,
+            details=why,
         )
         await _session(websocket, session, connections, audit, entry, found, container, command)
     finally:
@@ -276,7 +303,7 @@ async def _session(
     except ExecRefused as exc:  # nothing was started: no record
         await _fail(websocket, exc.message, 1011)
         return
-    entry.details = {"container": container, "command": command}
+    entry.details = {"container": container, "command": command, **entry.details}
     audit_id = None
     end = CONSOLE_STOPPED
 

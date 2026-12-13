@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
-import { failure } from "../../api/http";
+import { failure, needsReason } from "../../api/http";
+import { ReasonField } from "../../features/actions/ReasonField";
 import { providerOf } from "../api";
 import { Mark } from "../Landing";
 import { reveal, type Definition, type Environment, type Saved } from "./api";
@@ -101,12 +102,17 @@ function Secret({ id, name }: { id: string; name: string }) {
   const [value, setValue] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { if (value === null) return; const t = setTimeout(() => setValue(null), 30_000); return () => clearTimeout(t); }, [value]);
-  const get = () => { setError(null); reveal(id).then(r => setValue(r.value), err => setError(failure(err))); };
+  const [reason, setReason] = useState<string | null>(null); // null: none asked
+  const get = () => {
+    setError(null);
+    reveal(id, reason?.trim()).then(r => setValue(r.value), err => { if (needsReason(err)) setReason(w => w ?? ""); else setError(failure(err)); });
+  };
   return (
     <div className={styles.secret}>
       <span>{name}</span>
       <code>{value ?? "••••••••"}</code>
       <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`${value === null ? "Show" : "Hide"} ${name}`} onClick={() => (value === null ? get() : setValue(null))}>{value === null ? "Show" : "Hide"}</button>
+      {value === null && reason !== null && <ReasonField value={reason} onChange={setReason} onEnter={() => reason.trim() && get()} />}
       {value !== null && <small className={shared.hint}>Hidden again in 30 seconds. This was recorded in the audit log.</small>}
       {error && <small className={styles.bad} role="alert">{error}</small>}
     </div>

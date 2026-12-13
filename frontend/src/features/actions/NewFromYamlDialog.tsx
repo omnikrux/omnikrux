@@ -8,6 +8,7 @@ import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import ad from "./ActionDialog.module.css";
 import { countDocuments, EMPTY_YAML, templateFor } from "./newYaml";
 import { EDITOR_UNAVAILABLE, loadCodeMirror, type MountedEditor } from "./lazyCodeMirror";
+import { ReasonField } from "./ReasonField";
 import { discardPlans, useActions } from "./useActions";
 import s from "./NewFromYamlDialog.module.css";
 
@@ -19,6 +20,7 @@ interface Row {
   state: "ready" | "exists" | "problem";
   message: string | null;
   plan_id: string | null;
+  needs_reason?: boolean;
 }
 
 type Outcome = "created" | "failed" | "notCreated";
@@ -59,6 +61,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState(false);
+  const [reason, setReason] = useState("");
   const [editorState, setEditorState] = useState<"loading" | "ready" | "failed">("loading");
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MountedEditor | null>(null);
@@ -83,6 +86,8 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
   const chosen = clusters.find((c) => c.id === cluster);
   const writing = rows === null;
   const ready = rows?.filter((r) => r.state === "ready") ?? [];
+  const asks = ready.some((r) => r.needs_reason);
+  const reasonOk = !asks || reason.trim() !== "";
 
   const review = async () => {
     if (rows || !chosen || editorState !== "ready" || busyRef.current) return;
@@ -105,7 +110,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
   };
 
   const create = async () => {
-    if (!rows || outcomes || ready.length === 0 || busyRef.current) return;
+    if (!rows || outcomes || ready.length === 0 || !reasonOk || busyRef.current) return;
     busyRef.current = true;
     setCreating(true);
     const done: { state: Outcome; message: string | null }[] = [];
@@ -117,7 +122,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       }
       try {
         open.current.delete(row.plan_id!); // an apply uses the review up, whatever the outcome
-        done.push({ state: "created", message: (await apply(row.plan_id!)).message });
+        done.push({ state: "created", message: (await apply(row.plan_id!, undefined, row.needs_reason ? reason : undefined)).message });
       } catch (err) {
         done.push({ state: "failed", message: failure(err, "create it") });
         stopped = true;
@@ -258,6 +263,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
             </li>;
           })}
         </ul>
+        {asks && !outcomes && <ReasonField value={reason} onChange={setReason} onEnter={() => void create()} disabled={creating} />}
       </>}
 
       <div className={`${ad.actions} ${s.footer}`}>
@@ -266,7 +272,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         {writing && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void review()} disabled={reviewing || !chosen || editorState !== "ready"}>
           {reviewing ? "Reviewing…" : "Review"}
         </button>}
-        {!writing && !outcomes && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void create()} disabled={creating || ready.length === 0}>
+        {!writing && !outcomes && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void create()} disabled={creating || ready.length === 0 || !reasonOk}>
           {createLabel(ready.length)}
         </button>}
       </div>

@@ -1,6 +1,7 @@
 import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { pressed } from "../chrome/shortcuts";
+import { ReasonField } from "../actions/ReasonField";
 import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import pc from "../territories/provider.module.css";
 import type { Ask } from "./useDock";
@@ -127,7 +128,12 @@ export function DialogShell({
  * cluster is named and coloured, and a failure stays here in plain words so you can try again or
  * cancel.
  */
-export function ConfirmDialog({ ask, onConfirm, onCancel }: { ask: Ask; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmDialog({ ask, onConfirm, onCancel, onReason }: {
+  ask: Ask;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onReason: (reason: string) => void;
+}) {
   const id = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -147,12 +153,13 @@ export function ConfirmDialog({ ask, onConfirm, onCancel }: { ask: Ask; onConfir
       </div>
       <h2 id={`${id}-t`} className={s.title}>{ask.title}</h2>
       <p id={`${id}-b`} className={s.body}>{ask.body}</p>
+      {ask.needsReason && <ReasonField value={ask.reason ?? ""} onChange={onReason} onEnter={onConfirm} disabled={ask.busy} />}
       {ask.error && <p className={s.error} role="alert">{ask.error}</p>}
       <div className={s.actions}>
         <button ref={cancelRef} type="button" className={s.btn} onClick={onCancel} disabled={ask.busy}>
           Cancel
         </button>
-        <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} disabled={ask.busy}>
+        <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} disabled={ask.busy || (ask.needsReason && !ask.reason?.trim())}>
           {ask.busy ? "Starting…" : ask.confirmLabel}
         </button>
       </div>

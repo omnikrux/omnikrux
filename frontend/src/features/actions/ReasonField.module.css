@@ -1,0 +1,37 @@
+.reason {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--ink-2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.reason > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reason input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--paper, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.reason input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.reason small {
+  font-weight: 400;
+}
