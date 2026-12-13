@@ -130,10 +130,11 @@ def _secure(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
-async def _check_failures(
+async def _lockout(
     request: Request, key: str, limit: int, method: str, username: str | None = None
 ) -> None:
-    """429 past the try limit; the first refusal of a lockout is audited and noticed once."""
+    """Once the try limit is reached: one audit record and one notice per lockout window.
+    Called right after a failure is counted, so a guesser who stops at the limit still shows."""
     failures: Failures = request.app.state.failures
     if failures.under(key, limit):
         return
@@ -158,7 +159,14 @@ async def _check_failures(
                 "#/audit",
                 "warning",
             )
-    failures.check(key, limit)
+
+
+async def _check_failures(
+    request: Request, key: str, limit: int, method: str, username: str | None = None
+) -> None:
+    """429 past the try limit."""
+    await _lockout(request, key, limit, method, username)
+    request.app.state.failures.check(key, limit)
 
 
 def _set_session(response: Response, request: Request, secret: str) -> None:
@@ -270,6 +278,7 @@ async def _check_code(request: Request, code: str) -> None:
     await _check_failures(request, _address(request), MAX_FAILURES, "setup_code")
     if not setup_code_matches(code, state.setup_code):
         state.failures.add(_address(request))
+        await _lockout(request, _address(request), MAX_FAILURES, "setup_code")
         raise _fail(
             403,
             "bad_setup_code",
@@ -373,6 +382,8 @@ async def sign_in_break_glass(
             "Wrong username, password or code.",
             {"method": "break_glass", "address": address},
         )
+        await _lockout(request, address, MAX_ADDRESS_FAILURES, "break_glass")
+        await _lockout(request, key, MAX_FAILURES, "break_glass", username)
         raise _fail(401, "bad_sign_in", "The username, password or code is wrong.")
     identity = identity_of_user(user, "break_glass", (), None)
     await _event(

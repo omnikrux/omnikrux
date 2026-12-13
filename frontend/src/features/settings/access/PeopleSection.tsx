@@ -64,7 +64,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
 
   async function endSessions(row: Row) {
     setMore(null);
-    if (!window.confirm(`Sign ${row.name} out everywhere? Their open pages need a new sign-in.`)) return;
+    if (!window.confirm(`Sign ${row.name} out everywhere? Their open pages need a new sign-in, and the service tokens they made stop working.`)) return;
     setProblem(null);
     setEnded(null);
     try {

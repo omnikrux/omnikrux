@@ -40,6 +40,14 @@ def test_a_break_glass_lockout_is_recorded_once_with_a_notice(hub):
     ]
 
 
+def test_a_guesser_who_stops_at_the_limit_is_still_recorded(hub):
+    answers = [hub.post("/api/hub/signin/break-glass", json=WRONG).status_code for _ in range(5)]
+    assert answers == [401] * 5  # no sixth try
+    assert len(lockouts(hub)) == 1
+    secret = sign_in(hub)
+    assert len([t for t in warnings(hub, secret) if "locked" in t]) == 1
+
+
 def test_a_new_lockout_window_is_recorded_again(hub):
     for _ in range(6):
         hub.post("/api/hub/signin/break-glass", json=WRONG)
@@ -90,6 +98,15 @@ def test_forwarded_headers_count_only_from_a_trusted_proxy(
         assert f"Break-glass sign-in by admin from {address}" in warnings(hub, secret)
 
 
+@pytest.mark.parametrize(("trusted", "warned"), [([], 1), (["10.0.0.0/8"], 0)])
+def test_an_untrusted_proxy_saying_https_is_logged_once(tmp_path, caplog, trusted, warned):
+    with _proxied_hub(tmp_path, trusted, "10.1.2.3") as hub:
+        for _ in range(2):
+            hub.get("/api/hub/me", headers={"x-forwarded-proto": "https"})
+    said = [r for r in caplog.records if "OMNIKRUX_TRUSTED_PROXIES" in r.getMessage()]
+    assert len(said) == warned
+
+
 def test_the_app_address_check_sees_the_real_peer_not_the_forwarded_one(tmp_path):
     """The host and app-address checks run outside the proxy headers: a browser behind the
     trusted proxy is never taken for an app, whatever address it forwards."""
@@ -112,6 +129,8 @@ def test_a_retention_under_the_floor_from_the_environment_is_raised_with_a_notic
         assert warnings(hub, secret) == [
             "OMNIKRUX_AUDIT_KEEP_DAYS=30 is under the floor: audit records are kept 90 days."
         ]
+    with HubClient(create_app(settings, internal_port=8081)) as hub:  # a restart: still one
+        assert len(warnings(hub, sign_in(hub))) == 1
 
 
 def test_bad_trusted_proxies_stop_the_start(monkeypatch):
@@ -131,12 +150,24 @@ def test_an_admin_ends_a_persons_sessions_and_it_is_audited(hub):
     user = hub.run(people.break_glass())
     other = hub.run(people.start_session(user.id, "break_glass"))
     assert hub.run(people.session_identity(other)) is not None
+    made = hub.post(
+        "/api/hub/tokens",
+        json={
+            "name": "ci",
+            "expires_in_days": 30,
+            "grants": [{"role": "viewer", "app": "omnikrux"}],
+        },
+    )
+    bearer = {"Authorization": f"Bearer {made.json()['token']}"}
+    assert hub.get("/api/hub/me", headers=bearer).json()["user"]["actor"] == "token ci"
 
     assert hub.delete("/api/hub/people/nobody/sessions").status_code == 404
     answer = hub.delete(f"/api/hub/people/{user.id}/sessions")
     assert answer.status_code == 204
     assert hub.run(people.session_identity(other)) is None
     assert hub.get("/api/clusters").json()["detail"]["code"] == "signed_out"  # this one too
+    hub.cookies.clear()
+    assert hub.get("/api/hub/me", headers=bearer).json()["user"] is None  # and their tokens
     [record] = hub.run(hub.app.state.audit.list(action="sessions_end")).records
     assert (record.outcome, record.name, record.details) == (
         "succeeded",

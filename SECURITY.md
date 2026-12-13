@@ -13,8 +13,8 @@ OmniKrux is in early alpha. Fixes go into `main` and the next release of each ap
 ## What protects an install today
 
 - **Sign-in.** Every page and API needs a session or a service token, except the health check, sign-in and first setup. People sign in with single sign-on (OpenID Connect with PKCE) or with the one break-glass administrator (password and authenticator code). Wrong tries are limited, and each lockout leaves an audit record and a warning notice.
-- **Roles.** Each app checks the caller's role (Viewer, Operator, Admin) for every read and change, scoped to a cluster, namespace or Cloud environment where the grant says so. A service token never holds more than the person who made it.
-- **Sessions.** HttpOnly, SameSite=Lax cookies, Secure over HTTPS, with idle and absolute timeouts. An admin can end a person's sessions everywhere.
+- **Roles.** Each app checks the caller's role (Viewer, Operator, Admin, Auditor) for every read and change, scoped to a cluster, namespace or Cloud environment where the grant says so. A service token never holds more than the person who made it.
+- **Sessions.** HttpOnly, SameSite=Lax cookies, Secure over HTTPS, with idle and absolute timeouts. An admin can end a person's sessions everywhere, which also stops the service tokens they made.
 - **Proxies.** `X-Forwarded-Proto` and `X-Forwarded-For` count only from the addresses in `OMNIKRUX_TRUSTED_PROXIES`.
 - **Web.** The `Host` header is checked, changes from other web origins are refused, and a Content Security Policy blocks framing.
 - **Apps.** Apps accept only the hub, which proves itself with each app's own join key.

@@ -295,9 +295,14 @@ class People:
             await session.commit()
 
     async def end_sessions(self, user_id: str) -> None:
-        """Signs a person out everywhere."""
+        """Signs a person out everywhere: their sessions end and their service tokens stop."""
         async with self._sessionmaker() as session:
             await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user_id))
+            await session.execute(
+                update(TokenRecord)
+                .where(TokenRecord.created_by_id == user_id, TokenRecord.revoked_at.is_(None))
+                .values(revoked_at=self._clock())
+            )
             await session.commit()
 
     async def _grants(
