@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SettingsView } from "./SettingsView";
 import { KINDS } from "../../test/kinds";
+import { grantsFixture } from "../../test/grants";
 import { hubApp, hubFixture } from "../../test/hubApps";
 
 const app = (id: "kubernetes" | "monitoring" | "calendar", state: "running" | "not_responding" = "running") => hubApp(id, { state });
@@ -10,6 +11,7 @@ let apps = [app("kubernetes"), app("monitoring"), app("calendar")];
 const view = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsView kinds={KINDS.kinds} /></QueryClientProvider>);
 
 beforeEach(() => {
+  grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
   history.replaceState(null, "", "/#/settings");
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }))));
 });

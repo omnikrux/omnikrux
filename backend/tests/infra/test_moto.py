@@ -5,7 +5,6 @@ fetches the AWS provider from the OpenTofu registry."""
 import asyncio
 import json
 import os
-import shutil
 import threading
 import time
 import urllib.request
@@ -21,6 +20,7 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import snapshots
 from tests.infra import estate
 from tests.infra.conftest import served
+from tests.infra.test_environments import TOFU
 
 moto_server = pytest.importorskip("moto.server")
 pytestmark = pytest.mark.moto
@@ -126,10 +126,9 @@ def definition(key: str, type_: str, core: dict, links: list | None = None) -> d
 
 
 async def test_plan_apply_delete_and_the_final_snapshot_cleanup(cloud):
-    tofu = os.environ.get("OMNIKRUX_TOFU") or shutil.which("tofu")
-    if not tofu:
+    if not TOFU:  # read at import: the autouse fixtures clear OMNIKRUX_* before each test
         pytest.skip("OpenTofu isn't installed")
-    cloud.app.state.runs.tofu = tofu
+    cloud.app.state.runs.tofu = TOFU
     await cloud.synced(seconds=120)  # a real read, slow on a busy machine
     made = await cloud.client.post(
         "/api/infra/environments",
