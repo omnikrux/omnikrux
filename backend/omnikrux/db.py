@@ -64,6 +64,16 @@ def upgrade_chain(connection: Connection, chain: Path, revision: str = "head") -
     command.upgrade(config, revision)
 
 
+def upgrade_file(path: Path, chain: Path) -> None:
+    """Bring the SQLite database file at `path` to the head of `chain`."""
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        with engine.begin() as connection:
+            upgrade_chain(connection, chain)
+    finally:
+        engine.dispose()
+
+
 def run_chain() -> None:
     """A chain's env.py body: run its migrations on the connection `upgrade_chain` passed, or
     for the developer CLI on `-x url=sqlite:///x.db` (sync driver URL)."""
