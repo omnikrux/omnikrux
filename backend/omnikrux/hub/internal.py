@@ -347,10 +347,7 @@ async def audit_finish(record_id: int, body: FinishIn, request: Request) -> dict
         raise not_yours("An app finishes only the audit records it opened.")
     finished = await audit.finish(record_id, body.outcome, body.message)
     if finished:
-        try:
-            await note_backup(request.app.state.sessionmaker, record_id)
-        except Exception as exc:  # noqa: BLE001 (the record is written; only the time is missed)
-            log.warning("Could not keep the backup time (%s)", type(exc).__name__)
+        await note_backup(request.app.state.sessionmaker, record_id)
     return {"finished": finished}
 
 

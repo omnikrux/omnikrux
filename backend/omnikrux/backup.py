@@ -75,7 +75,9 @@ def _version(path: Path) -> tuple[str, str]:
         if len(found) != 1:
             raise Refused(f"{path} is not one OmniKrux app's database.")
         row = con.execute(f"SELECT version_num FROM {db._VERSION_TABLES[CHAINS[found[0]]]}")
-        return found[0], row.fetchone()[0]
+        if (revision := row.fetchone()) is None:
+            raise Refused(f"{path} has no schema version.")
+        return found[0], revision[0]
 
 
 def _own_app(path: Path) -> str:
@@ -86,12 +88,21 @@ def _own_app(path: Path) -> str:
     return _version(path)[0]
 
 
+def _refuse_other_app(database: Path, app: str) -> None:
+    """Only a database that is clearly another app's stops a restore or a test: a damaged or
+    half-made one is what they are for."""
+    try:
+        own = _version(database)[0]
+    except (Refused, sqlite3.DatabaseError):
+        return
+    if own != app:
+        raise Refused(f"This is a {app} backup: run the command in the {app} container.")
+
+
 def _check_schema(app: str, revision: str) -> None:
     from alembic.script import ScriptDirectory
     from alembic.util import CommandError
 
-    if not CHAINS[app].is_dir():
-        raise Refused(f"This is a {app} backup: run the command in the {app} container.")
     try:
         ScriptDirectory(str(CHAINS[app])).get_revision(revision)
     except CommandError:
@@ -178,6 +189,9 @@ def read_manifest(backup: Path) -> dict:
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused(f"{backup} is not an OmniKrux backup folder.") from None
+    app = manifest["app"]
+    if not CHAINS[app].is_dir():  # an image holds only its own app's migrations
+        raise Refused(f"This is a {app} backup: run the command in the {app} container.")
     return manifest
 
 
@@ -208,13 +222,16 @@ async def note_backup(sessionmaker, record_id: int) -> None:
     self-checks read it; the records themselves may be pruned before a year is up)."""
     from omnikrux.hub.models import HubSetting  # only the hub image has it
 
-    async with sessionmaker() as session:
-        row = await session.get(AuditRecord, record_id)
-        if row is None or row.outcome != "succeeded" or row.action not in NOTED:
-            return
-        finished = row.finished_at.replace(tzinfo=UTC).isoformat()
-        await session.merge(HubSetting(key=f"last_{row.action}:{row.app}", value=finished))
-        await session.commit()
+    try:
+        async with sessionmaker() as session:
+            row = await session.get(AuditRecord, record_id)
+            if row is None or row.outcome != "succeeded" or row.action not in NOTED:
+                return
+            finished = row.finished_at.replace(tzinfo=UTC).isoformat()
+            await session.merge(HubSetting(key=f"last_{row.action}:{row.app}", value=finished))
+            await session.commit()
+    except Exception:
+        log.warning("Could not note the time of audit record %s", record_id, exc_info=True)
 
 
 @asynccontextmanager
@@ -307,8 +324,8 @@ async def restore_test(
     manifest = read_manifest(backup)
     app = manifest["app"]
     database = _database(settings)
-    if database.is_file() and _own_app(database) != app:
-        raise Refused(f"This is a {app} backup: run the command in the {app} container.")
+    if database.is_file():
+        _refuse_other_app(database, app)
     if app == "hub" and not database.is_file():  # it would create one with nowhere to record
         raise Refused("There is no hub database here to record the test in: restore first.")
     async with _audit(settings, app, database) as (audit, sessions):
@@ -413,12 +430,7 @@ async def restore(
     stamp = _stamp()
     exists = database.is_file() and database.stat().st_size > 0
     if exists:
-        try:
-            own = _own_app(database)
-        except sqlite3.DatabaseError:  # damaged: a reason to restore
-            own = app
-        if own != app:
-            raise Refused(f"This is a {app} backup: run the command in the {app} container.")
+        _refuse_other_app(database, app)
 
     def prepare(staged: Path) -> bytes | None:
         """Every check, made before anything is replaced."""

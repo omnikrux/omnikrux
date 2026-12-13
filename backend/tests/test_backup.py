@@ -251,3 +251,13 @@ async def test_testing_on_an_empty_volume_does_not_block_the_restore(tmp_path, h
     (empty.data_dir / "omnikrux.db").touch()  # an empty file left behind is no database
     await backup.restore(empty, made, ACTOR, key_file=key)
     assert colour(empty) == [("before",)]
+
+
+async def test_a_half_made_database_can_be_restored_over(tmp_path, hub):
+    made = await backed_up(hub, tmp_path / "out")
+    database = hub.data_dir / "omnikrux.db"
+    database.unlink()
+    run(database, "PRAGMA journal_mode=WAL")  # a first start that stopped before its migrations
+    run(database, "CREATE TABLE left_over (x)")
+    await backup.restore(hub, made, ACTOR, overwrite=True)
+    assert colour(hub) == [("before",)]
