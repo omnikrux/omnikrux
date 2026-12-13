@@ -39,6 +39,7 @@ let calls: { method: string; url: string; body?: unknown }[] = [];
 function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/controls") return library;
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
+  if (method === "POST" && url === "/api/compliance/on") return { ...view, on: true };
   if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }] }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
   return {};
 }
@@ -197,6 +198,30 @@ describe("The process", () => {
     show();
     expect(await screen.findByText("Audit records kept long enough")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /Scan of/ })[0].getAttribute("href")).toBe("#/compliance/scans/s-1");
+  });
+
+  it("turns compliance mode on once nothing blocks it, after saying what it sets", async () => {
+    view = { ...scanned, open_blockers: 0, issues: [scanned.issues[2]] };
+    go("#/compliance");
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn compliance mode on" }));
+    expect(screen.getByText(/idle sessions end after 30 minutes/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+    await vi.waitFor(() => expect(sent("POST", "/api/compliance/on")).toHaveLength(1));
+    expect(await screen.findByText(/Compliance mode is on\./)).toBeTruthy();
+  });
+
+  it("offers turning on to nobody while a blocker is open, and only an admin may", async () => {
+    view = scanned;
+    go("#/compliance");
+    show();
+    await screen.findByText("Audit records kept long enough");
+    expect(screen.queryByRole("button", { name: "Turn compliance mode on" })).toBeNull();
+    cleanup();
+    grantsFixture.current = [{ app: "compliance", role: "operator", scope: {} }];
+    view = { ...scanned, open_blockers: 0, issues: [] };
+    show();
+    expect(await screen.findByText("An admin of Compliance can now turn compliance mode on.")).toBeTruthy();
   });
 
   it("says when a scan fails", async () => {

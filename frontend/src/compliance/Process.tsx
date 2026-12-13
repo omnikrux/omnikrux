@@ -1,7 +1,7 @@
-import { type FormEvent, type ReactNode } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
-import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result } from "./api";
+import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result } from "./api";
 import s from "./Compliance.module.css";
 
 export const PROCESS_TITLE = "Make OmniKrux ISO 27001 and SOC 2 compliant";
@@ -72,6 +72,7 @@ function Results({ view }: { view: ProcessView }) {
           {view.open_blockers === 0 ? "Nothing blocks compliance mode." : `${view.open_blockers} ${view.open_blockers === 1 ? "issue blocks" : "issues block"} compliance mode.`}
         </h2>
         <p className={s.lede}>Compliance mode is {view.on ? "on" : view.on === false ? "off" : "in an unknown state"}. {view.issues.length} of {view.issues.length + view.passed.length} checks need something.</p>
+        {view.on === false && view.open_blockers === 0 && <TurnOn />}
         {GROUPS.map(g => { const list = by(g.id); return list.length > 0 && (
           <div key={g.id} className={s.group}>
             <h3>{g.title}<span>{list.length}</span></h3>
@@ -92,6 +93,24 @@ function Results({ view }: { view: ProcessView }) {
         <ul className={s.list}>{view.scans.map(x => <li key={x.id}><a className={s.scan} href={scanHash(x.id)}><b>{when(x.finished_at)}</b><span>{x.started_by}</span><span className={s.r}>{x.unread ? "Could not read the facts" : x.issues === 0 ? "No issues" : `${x.issues} ${x.issues === 1 ? "issue" : "issues"}`}</span></a></li>)}</ul>
       </section>
     </>
+  );
+}
+
+function TurnOn() {
+  const admin = useCan("compliance", "admin");
+  const on = useChange(turnOn);
+  const [asked, setAsked] = useState(false);
+  if (!admin) return <p className={s.hint}>An admin of Compliance can now turn compliance mode on.</p>;
+  if (!asked) return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} onClick={() => setAsked(true)}>Turn compliance mode on</button></div>;
+  return (
+    <div className={s.form} role="group" aria-label="Turn compliance mode on">
+      <p className={`${s.lede} ${s.wide}`}>OmniKrux scans once more, then the hub turns it on. From then on the break-glass account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched. Turning it off again takes an Admin of OmniKrux and a reason.</p>
+      <div className={s.act}>
+        <button type="button" className={`${s.btn} ${s.primary}`} disabled={on.isPending} onClick={() => on.mutate()}>{on.isPending ? "Turning on…" : "Turn it on"}</button>
+        <button type="button" className={s.btn} disabled={on.isPending} onClick={() => setAsked(false)}>Cancel</button>
+      </div>
+      <Failed error={on.error} />
+    </div>
   );
 }
 

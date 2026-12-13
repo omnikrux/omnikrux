@@ -43,6 +43,8 @@ export function useChange<T>(send: (body: T) => Promise<unknown>) {
 export const runScan = () => postJson<Process>("/api/compliance/scans");
 /** An apply fix calls the hub's own audited API as the signed-in person, then scans again. */
 export const applyFix = async (fix: Extract<Fix, { kind: "apply" }>) => { await (fix.method === "PUT" ? putJson(fix.path, fix.body) : postJson(fix.path, fix.body)); return runScan(); };
+/** Scans again, then asks the hub to turn compliance mode on for the signed-in Admin. */
+export const turnOn = () => postJson<Process>("/api/compliance/on");
 export const addTask = (body: { check: string; target: string | null; owner: string; due: string | null }) => postJson<Task>("/api/compliance/tasks", body);
 export const attest = ({ id, note }: { id: string; note: string }) => postJson<Task>(`/api/compliance/tasks/${id}/attest`, { note });
 export const acceptRisk = (body: { check: string; target: string | null; reason: string; owner: string; expires: string }) => postJson<Risk>("/api/compliance/risks", body);
