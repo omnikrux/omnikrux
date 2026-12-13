@@ -118,6 +118,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["restore", "Restored OmniKrux's data"],
   ["restore_test", "Ran a restore test"],
   ["key_export", "Exported a secret key"],
+  ["sessions_end", "Ended a person's sessions"],
   ["infra_environment_add", "Added a cloud environment"],
   ["infra_environment_change", "Changed a cloud environment"],
   ["infra_environment_remove", "Removed a cloud environment"],

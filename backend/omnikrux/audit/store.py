@@ -181,6 +181,7 @@ Action = Literal[
     "restore",
     "restore_test",
     "key_export",
+    "sessions_end",
 ]
 App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "hub"]
 ANY_APP = "*"

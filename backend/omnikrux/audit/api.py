@@ -44,12 +44,15 @@ FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 async def keep_setting(
     settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> tuple[int, KeepSource]:
-    """How many days finished records are kept (0: for ever), and where that comes from."""
+    """How many days finished records are kept (0: for ever), and where that comes from. A value
+    under the floor (from the environment) is raised to it."""
     if settings.audit_keep_days is not None:
-        return settings.audit_keep_days, "environment"
-    async with sessionmaker() as session:
-        row = await session.get(HubSetting, KEEP_KEY)
-    return (int(row.value), "settings") if row else (KEEP_DEFAULT, "default")
+        days, source = settings.audit_keep_days, "environment"
+    else:
+        async with sessionmaker() as session:
+            row = await session.get(HubSetting, KEEP_KEY)
+        days, source = (int(row.value), "settings") if row else (KEEP_DEFAULT, "default")
+    return (max(days, KEEP_MIN) if days else 0), source
 
 
 async def keep_days(settings: Settings, sessionmaker: async_sessionmaker[AsyncSession]) -> int:
