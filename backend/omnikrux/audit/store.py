@@ -35,6 +35,8 @@ from omnikrux.security.identity import SCOPE_KEY
 log = logging.getLogger(__name__)
 
 LOCAL_ACTOR = "local"
+# A spreadsheet runs a cell that starts with one of these as a formula.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 Action = Literal[
     "create",

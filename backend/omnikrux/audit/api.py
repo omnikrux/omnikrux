@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.audit.store import (
+    FORMULA_START,
     HOW_TO_CHECK,
     AppAuditEntry,
     AuditLog,
@@ -39,8 +40,6 @@ KEEP_MIN = 90
 KEEP_MIN_STRICT = 400  # compliance mode: a 12 month audit period plus margin
 KEEP_MAX = 36500
 KeepSource = Literal["environment", "settings", "default"]
-# A spreadsheet runs a cell that starts with one of these as a formula.
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
 async def open_audit_period_days(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
