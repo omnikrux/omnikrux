@@ -646,15 +646,11 @@ async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
         raise _fail(
             400, "unknown_cluster", "That cluster is not known to OmniKrux. Pick one from the list."
         )
-    where = APP_TITLES.get(grant.app, grant.app)
-    who = next(
-        (u["name"] for u in await _people(request).users() if u["id"] == body.subject), body.subject
-    )
     async with audited_change(
         request,
         "grant_add",
         "Grant",
-        f"{grant.role.title()} on {where} for {who}",
+        await _grant_name(request, grant.role, grant.app, body.subject),
         {"subject_kind": body.subject_kind, "subject": body.subject} | grant.out(),
     ):
         out = await _people(request).add_grant(body.subject_kind, body.subject, grant)
@@ -662,10 +658,20 @@ async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
     return out
 
 
+async def _grant_name(request: Request, role: str, app: str, subject: str) -> str:
+    """How the audit names a grant: the role, the app and the person (or group)."""
+    who = next((u["name"] for u in await _people(request).users() if u["id"] == subject), subject)
+    return f"{role.title()} on {APP_TITLES.get(app, app)} for {who}"
+
+
 @router.delete("/api/hub/grants/{grant_id}", status_code=204)
 async def remove_grant(grant_id: str, request: Request) -> Response:
     people = _people(request)
-    async with audited_change(request, "grant_remove", "Grant", grant_id):
+    grant = next((g for g in await people.grants() if g["id"] == grant_id), None)
+    if grant is None:
+        raise _fail(404, "not_found", "That grant doesn't exist.")
+    name = await _grant_name(request, grant["role"], grant["app"], grant["subject"])
+    async with audited_change(request, "grant_remove", "Grant", name, grant):
         removed = await people.remove_grant(grant_id)
         if removed is None:
             raise _fail(404, "not_found", "That grant doesn't exist.")
@@ -729,7 +735,10 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
 @router.delete("/api/hub/tokens/{token_id}", status_code=204)
 async def revoke_token(token_id: str, request: Request) -> Response:
     people = _people(request)
-    async with audited_change(request, "token_revoke", "Token", token_id):
+    token = next((t for t in await people.tokens() if t["id"] == token_id), None)
+    if token is None or token["revoked_at"]:
+        raise _fail(404, "not_found", "No such token, or it was already revoked.")
+    async with audited_change(request, "token_revoke", "Token", token["name"], {"token": token_id}):
         if await people.revoke_token(token_id) is None:
             raise _fail(404, "not_found", "No such token, or it was already revoked.")
     request.app.state.streams.check_soon()

@@ -131,3 +131,33 @@ def test_an_admin_ends_a_persons_sessions_and_it_is_audited(hub):
         USERNAME,
         {"user": user.id},
     )
+
+
+def test_a_removed_grant_and_a_revoked_token_are_named_in_the_audit(hub):
+    added = hub.post(
+        "/api/hub/grants",
+        json={
+            "subject_kind": "group",
+            "subject": "platform",
+            "role": "viewer",
+            "app": "monitoring",
+        },
+    ).json()
+    assert hub.delete(f"/api/hub/grants/{added['id']}").status_code == 204
+    assert hub.delete(f"/api/hub/grants/{added['id']}").status_code == 404
+    [removed] = hub.run(hub.app.state.audit.list(action="grant_remove")).records
+    assert removed.name == "Viewer on Monitoring for platform"
+    assert removed.details["id"] == added["id"] and removed.details["subject"] == "platform"
+
+    token = hub.post(
+        "/api/hub/tokens",
+        json={
+            "name": "ci deploys",
+            "expires_in_days": 30,
+            "grants": [{"role": "viewer", "app": "monitoring"}],
+        },
+    ).json()
+    assert hub.delete(f"/api/hub/tokens/{token['id']}").status_code == 204
+    assert hub.delete(f"/api/hub/tokens/{token['id']}").status_code == 404
+    [revoked] = hub.run(hub.app.state.audit.list(action="token_revoke")).records
+    assert (revoked.name, revoked.details) == ("ci deploys", {"token": token["id"]})
