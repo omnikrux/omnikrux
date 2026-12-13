@@ -30,6 +30,8 @@ TYPES: dict[str, tuple[str, str]] = {
     "backup:backup-plan": ("Backup plans", "Storage"),
     "backup:backup-vault": ("Backup vaults", "Storage"),
     "ec2:vpc": ("VPCs", "Networking"),
+    "ec2:vpc-peering-connection": ("Peering", "Networking"),
+    "microsoft.network/virtualnetworks/virtualnetworkpeerings": ("Peering", "Networking"),
     "ec2:subnet": ("Subnets", "Networking"),
     "ec2:security-group": ("Security groups", "Networking"),
     "ec2:natgateway": ("NAT gateways", "Networking"),

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { grantsFixture } from "../test/grants";
 import InfraApp from "./InfraApp";
+import { labelY } from "./Canvas";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const account = (over: object = {}) => ({
@@ -178,6 +179,10 @@ describe("Cloud", () => {
   });
 
   it("ranks what needs a look above the grid, names the worst item with its days, and splits the regions", async () => {
+    // Noon, so "four days and an hour from now" never crosses midnight.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
+    onTestFinished(() => void vi.useRealTimers());
     const expires = new Date(Date.now() + 4 * 86_400_000 + 3_600_000).toISOString();
     ov = overview({
       grid: { environments: ["prod"], protected: ["prod"], services: [{ name: "orders", team: "team-data", cells: { prod: { resources: 25, providers: ["aws"], regions: [["us-east-1", 16], ["eu-west-1", 9]], current: true } } }] },
@@ -198,5 +203,15 @@ describe("Cloud", () => {
     show();
     await screen.findByText("Services and environments");
     expect(screen.queryByRole("region", { name: "Needs a look" })).toBeNull();
+  });
+});
+
+describe("canvas labels", () => {
+  it("keeps a label off a box, and leaves it where nothing is in the way", () => {
+    const box = { x: 0, y: 100, w: 200, h: 60 };
+    expect(labelY(100, 40, 5, [[box, false]])).toBe(40);
+    const moved = labelY(100, 130, 5, [[box, false]]);
+    expect(moved + 9 <= box.y || moved - 9 >= box.y + box.h).toBe(true);
+    expect(labelY(100, 140, 5, [[box, true]])).toBe(140);
   });
 });

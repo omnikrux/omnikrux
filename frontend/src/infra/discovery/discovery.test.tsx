@@ -35,18 +35,19 @@ const scan = { running: true, started_at: iso(2), finished_at: null, steps: [{ s
 const stamp = "2026-01-02T03:04:05+00:00";
 const detail = { fields: [{ label: "Launched", value: stamp }], sections: [], fetched_at: iso(), error: null, rich: true };
 let accounts: object[];
+let det: object = detail;
 let inv: object;
 let resourceFor = "r1";
 const asked: string[] = [];
 beforeEach(() => {
-  accounts = [account()]; inv = inventory; resourceFor = "r1"; asked.length = 0; sessionStorage.clear();
+  accounts = [account()]; det = detail; inv = inventory; resourceFor = "r1"; asked.length = 0; sessionStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     asked.push(url);
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     const path = url.split("?")[0].replace("/api/infra/", "");
     const all: Record<string, unknown> = {
       overview: { accounts, has_logins: true, totals: { resources: 3, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] },
-      [`resources/${resourceFor}`]: resource, [`resources/${resourceFor}/detail`]: detail, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/rds%3Ainstance": { ...table, columns: [{ key: "age", label: "Age" }] }, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
+      [`resources/${resourceFor}`]: resource, [`resources/${resourceFor}/detail`]: det, inventory: inv, "inventory/ec2%3Ainstance": table, "inventory/rds%3Ainstance": { ...table, columns: [{ key: "age", label: "Age" }] }, "inventory/s3%3Abucket": { ...table, type: "s3:bucket", columns: [{ key: "region", label: "Region" }], rows: [{ ...row("b1", "assets"), region: null, cells: {} }] }, "inventory/sqs%3Aqueue": { ...table, columns: [{ key: "retention", label: "Retention" }], rows: [] }, coverage, scan, map,
     };
     return path in all ? answer(all[path]) : answer({ code: "not_found", message: "Not found." }, 404);
   }));
@@ -247,10 +248,24 @@ describe("Cloud discovery", () => {
     expect(nav.querySelector('[data-tone="bad"]')).toBeNull();
   });
 
-  it("says global resources are hidden when a region empties a type", async () => {
+  it("says how many global resources a region filter leaves out", async () => {
+    inv = { ...inventory, left_out: { "sqs:queue": 2 } };
     show("#/infra/inventory/sqs%3Aqueue");
     await screen.findByRole("option", { name: /Ireland|eu-west-1/ });
     fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "eu-west-1" } });
-    expect(await screen.findByText(/Global resources are hidden by the region filter/)).toBeTruthy();
+    expect(await screen.findByText(/The region filter leaves out 2 resources with no region/)).toBeTruthy();
+  });
+
+  it("lists a fact once when the live read holds it, and drops an empty bucket Region column", async () => {
+    det = { ...detail, fields: [{ label: "Size", value: "t3.large" }] };
+    show("#/infra/inventory/ec2%3Ainstance");
+    fireEvent.click(await screen.findByRole("button", { name: "web-1" }));
+    await screen.findByText("t3.large");
+    const panel = screen.getByRole("complementary");
+    expect(within(panel).getAllByText("Size")).toHaveLength(1);
+    cleanup();
+    show("#/infra/inventory/s3%3Abucket");
+    await screen.findByRole("button", { name: "assets" });
+    expect(screen.queryByRole("columnheader", { name: /Region/ })).toBeNull();
   });
 });

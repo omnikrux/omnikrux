@@ -89,6 +89,19 @@ const curve = (a: Box, b: Box) => {
   const mx = (l.x1 + l.x2) / 2, my = (l.y1 + l.y2) / 2;
   return { d: l.h ? `M${l.x1},${l.y1} C${mx},${l.y1} ${mx},${l.y2} ${l.x2},${l.y2}` : `M${l.x1},${l.y1} C${l.x1},${my} ${l.x2},${my} ${l.x2},${l.y2}`, mx, my };
 };
+/** The height for a line's label: the one nearest the middle of its line where it covers no box.
+ *  Inside a container, below its title, covers nothing. */
+export function labelY(x: number, y: number, chars: number, boxes: Iterable<[Box, boolean]>) {
+  const half = chars * 3.4 + 8, all = [...boxes];
+  const free = (at: number) => at >= 9 && all.every(([b, container]) =>
+    x + half <= b.x || x - half >= b.x + b.w || at + 9 <= b.y || at - 9 >= b.y + b.h
+    || (container && x - half >= b.x && x + half <= b.x + b.w && at - 9 >= b.y + HEAD && at + 9 <= b.y + b.h));
+  for (let step = 0; step <= 2000; step += 4) {
+    if (free(y + step)) return y + step;
+    if (free(y - step)) return y - step;
+  }
+  return y;
+}
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 type State = "bad" | "path" | undefined;
@@ -120,6 +133,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
   const lay = useMemo(() => layout(d?.blocks ?? []), [d]);
   const on = useMemo(() => pathOnCanvas(path, d?.blocks ?? []), [path, d]);
   const drawn = on && on.nodes.length >= 2 ? on : null;
+  const solid = useMemo(() => [...lay.containers.map(b => [lay.boxes.get(b.id)!, true] as [Box, boolean]), ...lay.leaves.map(b => [lay.boxes.get(b.id)!, false] as [Box, boolean])], [lay]);
   useEffect(() => { root.current?.focus(); }, []);
 
   const fit = useCallback(() => {
@@ -209,10 +223,11 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 const a = lay.boxes.get(l.a), b = lay.boxes.get(l.b);
                 if (!a || !b) return null;
                 const c = curve(a, b);
+                const ly = l.label ? labelY(c.mx, c.my, l.label.length, solid) : c.my;
                 return (
                   <g key={i} className={styles.lineG} data-faint={drawn ? true : undefined}>
                     <path d={c.d} className={`${styles.ln} ${l.kind === "peering" || l.kind === "dns" ? styles.dash : ""}`} data-kind={l.kind} />
-                    {l.label && <g className={styles.pl}><rect x={c.mx - l.label.length * 3.4 - 8} y={c.my - 9} width={l.label.length * 6.8 + 16} height={18} rx={9} /><text x={c.mx} y={c.my + 4} textAnchor="middle">{l.label}</text></g>}
+                    {l.label && <g className={styles.pl}><rect x={c.mx - l.label.length * 3.4 - 8} y={ly - 9} width={l.label.length * 6.8 + 16} height={18} rx={9} /><text x={c.mx} y={ly + 4} textAnchor="middle">{l.label}</text></g>}
                   </g>
                 );
               })}
@@ -226,7 +241,8 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 const a = i > 0 && lay.boxes.get(drawn!.nodes[i - 1].id), b = i > 0 && lay.boxes.get(drawn!.nodes[i].id);
                 if (!a || !b || !drawn?.why) return null;
                 const { mx, my } = curve(a, b), said = clip(drawn.why, 60);
-                return <g className={styles.pl}><title>{drawn.why}</title><rect x={mx - said.length * 3.4 - 8} y={my - 9} width={said.length * 6.8 + 16} height={18} rx={9} /><text x={mx} y={my + 4} textAnchor="middle">{said}</text></g>;
+                const ly = labelY(mx, my, said.length, solid);
+                return <g className={styles.pl}><title>{drawn.why}</title><rect x={mx - said.length * 3.4 - 8} y={ly - 9} width={said.length * 6.8 + 16} height={18} rx={9} /><text x={mx} y={ly + 4} textAnchor="middle">{said}</text></g>;
               })()}
             </g>
           </svg>

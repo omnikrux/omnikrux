@@ -12,6 +12,7 @@ export const OWN_LABEL: Record<OwnStatus, string> = { codable: "Can be coded", c
 export interface InventoryType { type: string; label: string; count: number; problems: number; bad?: number; warn?: number; typed: boolean }
 export interface Inventory {
   read_at: string | null; scanning: boolean;
+  left_out?: Record<string, number>;
   totals: { resources: number; types: number; ownership: Record<OwnStatus, number> };
   categories: { name: string; types: InventoryType[] }[];
 }

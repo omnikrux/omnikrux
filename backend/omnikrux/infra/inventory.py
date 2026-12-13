@@ -74,6 +74,16 @@ async def inventory(
             select(Resource.ownership, func.count()).where(where).group_by(Resource.ownership)
         )).all()
     )  # fmt: skip
+    # what the region filter leaves out because it has no region at all, per type
+    left_out = {}
+    if region:
+        left_out = dict(
+            (await session.execute(
+                select(Resource.type, func.count())
+                .where(_where(ids, None) & Resource.region.is_(None))
+                .group_by(Resource.type)
+            )).all()
+        )  # fmt: skip
     categories: dict[str, list] = {name: [] for name in catalog.CATEGORIES}
     for type_, count, problems, bad in by_type:
         categories[catalog.category(type_)].append({
@@ -83,6 +93,7 @@ async def inventory(
     return {
         "read_at": await _read_at(session, v, ids, where),
         "scanning": any(i in v.syncer.running for i in ids),
+        "left_out": left_out,
         "totals": {
             "resources": sum(c for _, c, *_ in by_type),
             "types": len(by_type),
