@@ -730,6 +730,8 @@ async def change_environment(
         await session.commit()
         await finish(request, record, True)
     if body.protected is not None and body.protected != environment.protected:
+        if not body.protected and await compliance.is_on(request.app.state):
+            require(request, "infra", "admin")  # else one Operator could skip the second person
         record = await begin(request, "infra_protect", "environment", label(environment),
                              {"protected": body.protected})  # fmt: skip
         environment.protected = body.protected
@@ -861,7 +863,7 @@ async def put_definitions(
     if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
         await session.execute(
             update(Plan)
-            .where(Plan.environment_id == environment.id, Plan.status == "ready")
+            .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
             .values(status="cancelled", planfile=None)
         )
     await session.commit()
@@ -1037,6 +1039,11 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
     applying = "An apply can't be stopped once it has started. It ends on its own."
     if plan.status == "applying":
         raise fail(409, "apply_going", applying)
+    who = identity_of(request)
+    if plan.status == "approval" and (
+        who is None or who.person != plan.approval["requested_by_id"]
+    ):
+        raise fail(403, "forbidden", approvals.ONLY_REQUESTER)
     record = await begin(request, "infra_cancel", "environment", label(environment),
                          {"plan": plan.id})  # fmt: skip
     await session.refresh(plan)  # it may have ended while the audit was written
@@ -1050,8 +1057,7 @@ async def cancel_plan(plan_id: str, request: Request, session: Session) -> dict:
             if plan.status != "approval":
                 await finish(request, record, False, approvals.DECIDED)
                 raise fail(409, "decided", approvals.DECIDED)
-            who = identity_of(request)
-            approvals.decide(plan, "withdrawn", who.name if who else actor_of(request), None)
+            approvals.decide(plan, "withdrawn", who.name, None)
             await session.commit()
         await finish(request, record, True)
         return plan_out(plan, environment, request)
@@ -1307,7 +1313,7 @@ async def keep(
             environment.code = code
             await session.execute(  # planned from the code before: plan again
                 update(Plan)
-                .where(Plan.environment_id == environment.id, Plan.status == "ready")
+                .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
                 .values(status="cancelled", planfile=None)
             )
         for listed in ("definitions", "applied") if code is None else ():

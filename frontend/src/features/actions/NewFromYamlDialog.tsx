@@ -23,13 +23,14 @@ interface Row {
   needs_reason?: boolean;
 }
 
-type Outcome = "created" | "failed" | "notCreated";
+// waiting: asked, not created yet (a production change waits for a second person).
+type Outcome = "created" | "waiting" | "failed" | "notCreated";
 
 // Text not created yet, kept if the dialog goes without "Cancel" (a link, another view). In
 // memory only: a pasted Secret never reaches the browser's storage.
 let draft: string | null = null;
 
-const TAG = { ready: "will be created", exists: "refused", problem: "problem", created: "created", failed: "failed", notCreated: "not created" };
+const TAG = { ready: "will be created", exists: "refused", problem: "problem", created: "created", waiting: "waiting for approval", failed: "failed", notCreated: "not created" };
 const SKIPPED = { exists: "already exists", problem: "has a problem" };
 const nameOf = (row: Row) => `${row.kind} ${row.name}`.trim();
 const createLabel = (n: number) => (n === 0 ? "Nothing to create" : `Create ${n} ${n === 1 ? "resource" : "resources"}`);
@@ -122,7 +123,8 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       }
       try {
         open.current.delete(row.plan_id!); // an apply uses the review up, whatever the outcome
-        done.push({ state: "created", message: (await apply(row.plan_id!, undefined, row.needs_reason ? reason : undefined)).message });
+        const out = await apply(row.plan_id!, undefined, row.needs_reason ? reason : undefined);
+        done.push({ state: out.outcome === "pending" ? "waiting" : "created", message: out.message });
       } catch (err) {
         done.push({ state: "failed", message: failure(err, "create it") });
         stopped = true;
@@ -201,8 +203,9 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
 
   const skipped = rows?.filter((r) => r.state !== "ready") ?? [];
   const created = outcomes?.filter((o) => o.state === "created").length ?? 0;
+  const waiting = outcomes?.filter((o) => o.state === "waiting").length ?? 0;
   const failedAt = outcomes?.findIndex((o) => o.state === "failed") ?? -1;
-  const title = outcomes ? (failedAt < 0 ? "Created" : "Creating stopped") : rows ? "Review what will be created" : "New from YAML";
+  const title = outcomes ? (failedAt >= 0 ? "Creating stopped" : waiting > 0 ? "Waiting for approval" : "Created") : rows ? "Review what will be created" : "New from YAML";
 
   return createPortal(
     <DialogShell provider={chosen?.provider ?? "onprem"} role="dialog" busy={creating} onCancel={dismiss}
@@ -241,6 +244,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         <p className={s.summary} role="status">
           {outcomes ? <>
             <strong>{created} of {rows.length}</strong> created.
+            {waiting > 0 && ` ${waiting} waiting for a second person to approve.`}
             {failedAt >= 0 && ` Creating stopped at ${nameOf(rows[failedAt])}. Nothing is rolled back: what was created stays.`}
           </> : creating ? "Creating…" : <>
             <strong>{ready.length} of {rows.length}</strong> can be created.

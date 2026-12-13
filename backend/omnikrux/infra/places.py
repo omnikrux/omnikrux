@@ -28,7 +28,7 @@ from sqlalchemy import select, update
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of
 from omnikrux.cloud.aws import AwsKeys
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra import history, rules
+from omnikrux.infra import approvals, history, rules
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.codify import leaked
 from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
@@ -909,7 +909,7 @@ async def _move(state, move_id: str, record: int) -> None:
             move.status, move.finished_at = "done", state.clock()
             await session.execute(  # a saved plan keeps the place it was made with
                 update(Plan)
-                .where(Plan.environment_id == environment.id, Plan.status == "ready")
+                .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
                 .values(status="cancelled", planfile=None)
             )
             await session.commit()

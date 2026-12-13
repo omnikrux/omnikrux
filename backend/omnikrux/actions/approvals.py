@@ -270,7 +270,7 @@ def _store(request: Request) -> ApprovalStore:
 async def _may_decide(state, identity: Identity | None, req: ChangeRequest) -> Identity:
     if identity is None or identity.kind != "user":
         raise HTTPException(status_code=403, detail=ONLY_PEOPLE)
-    if identity.id == req.requester.id or identity.actor == req.requester.actor:
+    if identity.person == req.requester.person or identity.actor == req.requester.actor:
         raise HTTPException(status_code=403, detail=NOT_YOUR_OWN)
     await _authorize(state, identity, req.plan.action, req.plan.target)  # Operator there
     return identity
@@ -292,7 +292,7 @@ async def list_requests(request: Request) -> list[RequestOut]:
     now = _store(request).clock()
     out = []
     for req in reversed(_store(request).all()):
-        mine = identity is not None and identity.id == req.requester.id
+        mine = identity is not None and identity.person == req.requester.person
         try:
             await _may_decide(state, identity, req)
             allowed = True
@@ -395,7 +395,7 @@ async def withdraw(request_id: str, body: DecisionIn, request: Request) -> dict:
     state, store = request.app.state, _store(request)
     req = store.get(request_id)
     identity = identity_of(request)
-    if identity is None or identity.id != req.requester.id:
+    if identity is None or identity.person != req.requester.person:
         raise HTTPException(status_code=403, detail=ONLY_REQUESTER)
     await _decide(store, state.audit, req, identity, "withdrawn", _reason(body))
     return {"status": req.status}

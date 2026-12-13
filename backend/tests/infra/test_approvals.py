@@ -19,7 +19,8 @@ AZURE = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:0
 def who(pid: str, role: str = "operator", environment: str | None = None, **kw) -> dict:
     kind, method = kw.get("kind", "user"), kw.get("method", "sso")
     grants = (Grant(role, "infra", environment=environment),)
-    return {HEADER: Identity(kind, pid, pid.title(), pid, method, grants).encode()}
+    identity = Identity(kind, pid, pid.title(), pid, method, grants, owner=kw.get("owner"))
+    return {HEADER: identity.encode()}
 
 
 @pytest.fixture
@@ -183,6 +184,56 @@ async def test_the_requester_withdraws_with_cancel(cloud):
     assert answer.status_code == 200, answer.text
     assert answer.json()["status"] == "cancelled"
     assert answer.json()["approval"]["decision"] == "withdrawn"
+
+
+async def test_a_token_asks_for_its_maker(cloud):
+    """A token's request is its maker's: they see it as theirs and may not approve it."""
+    token = who("tok1", kind="token", method="token", owner="sam")
+    env, plan = await ask(cloud, **token)
+    assert plan["status"] == "approval"
+    sam = who("sam", environment=env["id"])
+    seen = (await cloud.client.get(f"/api/infra/plans/{plan['id']}", headers=sam)).json()
+    assert seen["approval"]["mine"] is True and seen["approval"]["can_decide"] is False
+    url = f"/api/infra/plans/{plan['id']}/approve"
+    assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 403
+    ann = who("ann", environment=env["id"])
+    assert (await cloud.client.post(url, json={}, headers=ann)).status_code == 200
+    assert cloud.started == [(plan["id"], "applying")]
+
+
+async def test_only_the_requester_withdraws(cloud):
+    env, plan = await ask(cloud)
+    sam = who("sam", environment=env["id"])
+    answer = await cloud.client.post(f"/api/infra/plans/{plan['id']}/cancel", headers=sam)
+    assert answer.status_code == 403, answer.text
+    shown = (await cloud.client.get(f"/api/infra/plans/{plan['id']}")).json()
+    assert shown["status"] == "approval"
+
+
+async def test_unprotecting_needs_an_admin_in_compliance_mode(cloud):
+    env = await environment(cloud)
+    assert env["protected"] is True
+    url = f"/api/infra/environments/{env['id']}"
+    sam = who("sam", environment=env["id"])
+    assert (
+        await cloud.client.patch(url, json={"protected": False}, headers=sam)
+    ).status_code == 403
+    cloud.hub.compliance = False
+    answer = await cloud.client.patch(url, json={"protected": False}, headers=sam)
+    assert answer.status_code == 200, answer.text
+
+
+async def test_new_definitions_end_a_waiting_request(cloud):
+    env, plan = await ask(cloud)
+    block = {"key": "web", "type": "vm", "provider": "azure", "account_id": "az1",
+             "region": "westeurope", "core": {"size": "s"}, "extras": {}, "links": []}  # fmt: skip
+    url = f"/api/infra/environments/{env['id']}/definitions"
+    assert (await cloud.client.put(url, json={"definitions": [block]})).status_code == 200
+    shown = (await cloud.client.get(f"/api/infra/plans/{plan['id']}")).json()
+    assert shown["status"] == "cancelled"
+    sam = who("sam", environment=env["id"])
+    late = await cloud.client.post(f"/api/infra/plans/{plan['id']}/approve", json={}, headers=sam)
+    assert late.status_code == 409 and cloud.started == []
 
 
 async def test_a_request_expires_after_a_day(cloud):

@@ -24,7 +24,7 @@ from omnikrux.hub.people.gate import SESSION_COOKIE
 from omnikrux.hub.people.reset import compliance_off, main
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as PERSON
-from omnikrux.security.identity import Grant
+from omnikrux.security.identity import Grant, Identity
 from tests.hub.conftest import INTERNAL, FakeOutside, HubClient
 from tests.hub.split import HUB_KEYS
 from tests.signin import PASSWORD, PASSWORD_HASH, TOTP_KEY, USERNAME, sign_in
@@ -239,6 +239,8 @@ def test_a_service_token_behind_the_scan_cannot_turn_it_on(hub):
     identity = hub.run(people.token_identity(answer.json()["token"]))
     ref = people.ref_of(identity.credential)
     told = replace(identity.for_app("compliance"), ref=ref).encode()
+    # The person behind the token travels with it: a second approver must be someone else.
+    assert identity.owner and Identity.decode(told).owner == identity.owner
     assert turn_on(hub, told).status_code == 403
 
 

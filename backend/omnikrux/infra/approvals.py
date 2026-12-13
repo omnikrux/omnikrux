@@ -29,6 +29,9 @@ DECIDED = "This request has already been decided."
 EXPIRED = "This request expired. Ask again."
 ONLY_PEOPLE = "Only a person can approve or reject a production change."
 NOT_YOUR_OWN = "A second person must decide: you asked for this change."
+ONLY_REQUESTER = "Only the person who asked can withdraw this request."
+# The plans a change to the environment makes stale: a request waiting for its second person too.
+STALE = ("ready", "approval")
 BUSY = "A change is running in this environment. Try again when it ends."
 
 
@@ -70,7 +73,7 @@ async def asks(request: Request, plan: Plan, environment: Environment) -> bool:
 def approval_out(plan: Plan, environment: Environment, identity: Identity | None) -> dict | None:
     if plan.approval is None:
         return None
-    mine = identity is not None and identity.id == plan.approval["requested_by_id"]
+    mine = identity is not None and identity.person == plan.approval["requested_by_id"]
     return {
         **{k: v for k, v in plan.approval.items() if k != "requested_by_id"},
         "mine": mine,
@@ -82,7 +85,7 @@ def may_decide(identity: Identity | None, plan: Plan, environment: Environment) 
     return (
         identity is not None
         and identity.kind == "user"
-        and identity.id != plan.approval["requested_by_id"]
+        and identity.person != plan.approval["requested_by_id"]
         and identity.actor != plan.actor
         and can(identity, "infra", "operator", environment=environment.id)
     )
@@ -140,7 +143,7 @@ def ask(state, plan: Plan, identity: Identity, requester_reason: str | None) -> 
     plan.status = "approval"
     plan.approval = {
         "requested_by": identity.name,
-        "requested_by_id": identity.id,
+        "requested_by_id": identity.person,  # a token's request is its maker's
         "requester_reason": requester_reason,
         "requested_at": now.isoformat(),
         "expires_at": (now + REQUEST_TTL).isoformat(),
@@ -184,6 +187,9 @@ async def expire(state) -> None:
             except Busy:
                 continue
             try:
+                await session.refresh(plan)  # it may have been decided before the lock was held
+                if plan.status != "approval":
+                    continue
                 name = f"{environment.service}/{environment.name}"
                 await record(
                     state, SYSTEM_ACTOR, "change_review", name, review(plan, "expired", None)

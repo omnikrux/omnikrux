@@ -184,6 +184,24 @@ async def test_who_may_not_decide(env, switch):
     assert [r.action for r in await records(env)] == ["change_request"]
 
 
+async def test_a_token_asks_for_its_maker(env, switch):
+    """A token's request is its maker's: they see it and may withdraw it, never approve it."""
+    prod = env.ids["prod-east"]
+    bot = Identity(
+        "token", "tok1", "ci", "token ci", "token", (Grant("operator", "kubernetes", prod),),
+        owner="pat",
+    )  # fmt: skip
+    _, r = await ask(env, bot)
+    assert r.status_code == 200, r.text
+    request_id = r.json()["request_id"]
+    pat = operator(env, "pat")
+    [shown] = await listed(env, pat)
+    assert shown["mine"] is True and shown["can_decide"] is False
+    assert (await decide(env, pat, request_id, "approve")).status_code == 403
+    assert replicas(env) == 2
+    assert (await decide(env, pat, request_id, "withdraw")).status_code == 200
+
+
 async def test_break_glass_applies_at_once_and_says_so(env, switch):
     root = operator(env, "root", method="break_glass")
     _, r = await ask(env, root)

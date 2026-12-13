@@ -19,7 +19,8 @@ export interface DeleteSelection {
 }
 
 type Review = { selection: DeleteSelection; plan: Plan } | { selection: DeleteSelection; error: string };
-type Result = { key: string; ok: boolean; message: string };
+// waiting: asked, not deleted yet (a production change waits for a second person).
+type Result = { key: string; ok: boolean; waiting?: boolean; message: string };
 
 // Keep concurrent Kubernetes requests bounded when the list spans several clusters.
 const REQUESTS_PER_BATCH = 5;
@@ -96,7 +97,8 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
           const confirm = item.plan.confirm_text === null ? undefined : typed[selection.key];
           open.current.delete(item.plan.plan_id);  // an apply uses the review up, whatever the outcome
           const out = await actions.apply(item.plan.plan_id, confirm, item.plan.needs_reason ? reason : undefined);
-          return { key: selection.key, ok: true, message: out.message };
+          const waiting = out.outcome === "pending";
+          return { key: selection.key, ok: !waiting, waiting, message: out.message };
         } catch (err) {
           if (needsReason(err)) open.current.add(item.plan.plan_id); // not used up: discard it on close
           return { key: selection.key, ok: false, message: failure(err, "confirm deletion") };
@@ -108,6 +110,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
   };
 
   const deleted = results?.filter(result => result.ok).map(result => result.key) ?? [];
+  const waiting = results?.filter(result => result.waiting).length ?? 0;
   const close = () => onClose(deleted);
   const noun = selected.length === 1 ? "resource" : "resources";
   const provider = review?.find(item => "plan" in item)?.plan.cluster.provider ?? "onprem";
@@ -121,7 +124,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
       </h2>
       {review === null && <p role="status">Reviewing selected resources…</p>}
       {applying && <p role="status">Deleting selected resources…</p>}
-      {results && <p role="status">{deleted.length} of {selected.length} deleted.</p>}
+      {results && <p role="status">{deleted.length} of {selected.length} deleted.{waiting > 0 && ` ${waiting} waiting for a second person to approve.`}</p>}
       {review && <ul className={s.bulkList}>
         {review.map((item, i) => {
           const { selection } = item;
@@ -137,7 +140,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
               <strong>{path}</strong>
               {plan?.cluster.environment === "production" && <span className={s.production}>Production</span>}
             </div>
-            {result ? <p className={result.ok ? s.lead : cd.error}>{result.message}</p>
+            {result ? <p className={result.ok || result.waiting ? s.lead : cd.error}>{result.message}</p>
               : "error" in item ? <p className={cd.error}>{item.error}</p>
                 : <>
                   {item.plan.summary.slice(1).map((line, i) => <p key={i} className={s.lead}>{line}</p>)}

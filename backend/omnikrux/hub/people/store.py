@@ -540,6 +540,7 @@ class People:
             tuple(kept),
             None,
             ("token", row.id),
+            owner=maker.id,
         )
 
     async def _fresh(self, user: UserRecord) -> bool:

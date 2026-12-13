@@ -25,14 +25,14 @@ const row = (name: string, state = "ready", extra: object = {}) => ({
   kind: "Deployment", name, namespace: "shop", kind_key: "deployments.apps", state, message: null, plan_id: state === "ready" ? `plan-${name}` : null, ...extra,
 });
 
-function server(rows: object[], failing: string[] = []) {
+function server(rows: object[], failing: string[] = [], outcome = "succeeded") {
   const calls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (url === "/api/actions/create-review") return new Response(JSON.stringify({ rows }));
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     if (failing.some((name) => url.includes(`plan-${name}/`))) return new Response(JSON.stringify({ detail: "The cluster said no." }), { status: 422 });
-    return new Response(JSON.stringify({ message: "Created." }));
+    return new Response(JSON.stringify({ outcome, message: outcome === "pending" ? "Waiting for a second person." : "Created." }));
   }));
   return calls;
 }
@@ -112,6 +112,18 @@ describe("New from YAML", () => {
     cleanup();
     open();
     expect(((await editor()) as HTMLTextAreaElement).value).toBe("# Paste one or more documents, separated by ---\n");
+  });
+
+  it("a change waiting for a second person is not called created", async () => {
+    server([row("web")], [], "pending");
+    open();
+    await review();
+    await userEvent.click(await screen.findByRole("button", { name: "Create 1 resource" }));
+    await screen.findByRole("heading", { name: "Waiting for approval" });
+    expect(screen.getByText("waiting for approval")).toBeTruthy();
+    expect(screen.getByText("Waiting for a second person.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("0 of 1 created. 1 waiting for a second person to approve.");
+    expect(screen.queryByRole("button", { name: "Open Deployment web" })).toBeNull();
   });
 
   it("compliance mode: creating waits for a reason", async () => {
