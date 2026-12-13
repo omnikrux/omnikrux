@@ -18,11 +18,13 @@ const per = (hint: Record<Cloud, string>, values: Record<Cloud, string[]>) => (p
 const same = (text: string) => ({ aws: text, azure: text, gcp: text, oci: text, hetzner: text, digitalocean: text });
 const engines = ["16", "17", "15", "8.4"], kube = ["1.33", "1.34", "1.32"];
 const EXAMPLES: Record<string, (provider: string) => Example | undefined> = {
-  "vm.size": provider => provider === "proxmox"
+  "vm.size": provider => provider === "proxmox" || provider === "vsphere"
     ? { placeholder: "2x4", values: ["1x2", "2x4", "4x8", "8x16"], hint: "Cores x GiB of memory." }
     : per({ aws: "The instance type.", azure: "The VM size.", gcp: "The machine type.", oci: "The shape.", hetzner: "The server type.", digitalocean: "The droplet size." },
     { aws: ["t3.micro", "t3.small", "t3.medium", "m6i.large"], azure: ["Standard_B1s", "Standard_B2s", "Standard_D2s_v5"], gcp: ["e2-micro", "e2-small", "e2-medium", "n2-standard-2"], oci: ["VM.Standard.E4.Flex", "VM.Standard.A1.Flex"], hetzner: ["cx22", "cx32", "cpx21", "cax11"], digitalocean: ["s-1vcpu-1gb", "s-2vcpu-2gb", "s-2vcpu-4gb", "c-2"] })(provider),
-  "vm.image": provider => provider === "proxmox"
+  "vm.image": provider => provider === "vsphere"
+    ? { placeholder: "debian-12-template", values: ["debian-12-template"], hint: "The name of the template to clone." }
+    : provider === "proxmox"
     ? { placeholder: "9000", values: ["9000", "local:iso/debian-12.img"], hint: "A template VM's ID to clone, or a disk image file on the server." }
     : per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name.", digitalocean: "An image slug." },
     { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"], digitalocean: ["ubuntu-24-04-x64", "debian-12-x64"] })(provider),
@@ -60,10 +62,12 @@ const FEWER: Record<string, DefType[]> = {
   hetzner: HETZNER,
   cloudflare: ["dns_zone", "certificate"],
   proxmox: ["network", "firewall", "vm", "disk"],
+  vsphere: ["network", "vm", "disk"],
   digitalocean: [...HETZNER, "database", "bucket", "dns_zone", "kubernetes"],
 };
 export const typesFor = (provider: string | undefined) => !FEWER[provider ?? ""] ? TYPES
-  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => !(f.name === "disk_gb" && provider !== "proxmox") && !(f.name === "public_ip" && (provider === "digitalocean" || provider === "proxmox"))) }));
+  : TYPES.filter(t => FEWER[provider!].includes(t.id)).map(t => ({ ...t, fields: t.fields.filter(f => !(f.name === "disk_gb" && provider !== "proxmox" && provider !== "vsphere") && !(f.name === "public_ip" && ["digitalocean", "proxmox", "vsphere"].includes(provider!))
+    && !(provider === "vsphere" && ["disk_type", "cidr", "subnets"].includes(f.name))) }));
 
 export const labelOf = (id: string) => typeOf(id)?.label ?? id;
 /** The field a problem path such as "core.rules[0].port" belongs to. */

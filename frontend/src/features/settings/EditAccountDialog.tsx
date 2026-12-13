@@ -31,7 +31,7 @@ function ReplaceKeys({ account, onDone }: { account: CloudAccount; onDone: () =>
     // The regions are the account's own, edited above, not part of the keys.
     const keys = (body.source === "entered" && (body.provider === "aws" || body.provider === "oci") ? { ...body, regions: account.regions }
       : provider === "hetzner" || provider === "digitalocean" || provider === "cloudflare" ? { ...body, project: account.scope }
-      : provider === "proxmox" ? { ...body, endpoint: `https://${account.scope}` } : body) as AccountIn;
+      : provider === "proxmox" || provider === "vsphere" ? { ...body, endpoint: `https://${account.scope}` } : body) as AccountIn;
     const problem = inputProblem(keys);
     if (problem) return setError(problem);
     clear();

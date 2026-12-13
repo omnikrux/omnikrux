@@ -42,7 +42,7 @@ FRAMES = ("network", "subnet", "gateway", "peer")  # what stays drawn when a can
 LOOSE = "loose"  # the block holding what sits in no network
 CLOUDS = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud", "oci": "Oracle Cloud",
           "hetzner": "Hetzner", "digitalocean": "DigitalOcean", "cloudflare": "Cloudflare",
-          "proxmox": "Proxmox"}  # fmt: skip
+          "proxmox": "Proxmox", "vsphere": "VMware"}  # fmt: skip
 SAW = {"appeared": "OmniKrux saw it appear", "disappeared": "OmniKrux saw it disappear"}
 
 router = APIRouter(prefix="/api/infra", dependencies=GUARDS)

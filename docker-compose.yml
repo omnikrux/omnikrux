@@ -52,8 +52,11 @@ services:
       OMNIKRUX_JOIN_KEY_CALENDAR: *key-calendar
       OMNIKRUX_JOIN_KEY_INFRA: *key-infra
       OMNIKRUX_JOIN_KEY_COMPLIANCE: *key-compliance
-      # Proxmox on your own network: its host names or IPs, comma-separated.
+      # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
+      # A TLS proxy in front of the hub: its IPs or networks, comma-separated. Only these may
+      # say the browser came over HTTPS (X-Forwarded-Proto) and from which address.
+      OMNIKRUX_TRUSTED_PROXIES: ${OMNIKRUX_TRUSTED_PROXIES:-}
     networks: [kubernetes, monitoring, email, calendar, infra, compliance]
     volumes:
       - ~/.kube:/kube:ro

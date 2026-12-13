@@ -56,5 +56,6 @@ def serve(app: FastAPI, ports: list[int]) -> None:
 
 
 def server_config(app: FastAPI) -> uvicorn.Config:
-    """The uvicorn command's defaults, with a limit on how long a stop waits for requests."""
-    return uvicorn.Config(app, timeout_graceful_shutdown=GRACE_SECONDS)
+    """The uvicorn command's defaults, with a limit on how long a stop waits for requests.
+    No proxy headers here: the hub honours them only from OMNIKRUX_TRUSTED_PROXIES."""
+    return uvicorn.Config(app, timeout_graceful_shutdown=GRACE_SECONDS, proxy_headers=False)

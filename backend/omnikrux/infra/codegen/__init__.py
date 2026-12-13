@@ -18,6 +18,7 @@ from omnikrux.infra.codegen import (
     hetzner,
     oci,
     proxmox,
+    vsphere,
 )
 from omnikrux.infra.codegen.base import Broken, Doc, One, ident
 from omnikrux.infra.codegen.check import field_label, validate
@@ -30,7 +31,7 @@ CLOUDS = {"aws": (aws, "aws"), "azure": (azure, "azurerm"), "gcp": (gcp, "google
           "oci": (oci, "oci"), "hetzner": (hetzner, "hcloud"),
           "digitalocean": (digitalocean, "digitalocean"),
           "cloudflare": (cloudflare, "cloudflare"),
-          "proxmox": (proxmox, "proxmox")}  # fmt: skip
+          "proxmox": (proxmox, "proxmox"), "vsphere": (vsphere, "vsphere")}  # fmt: skip
 HEADER = "# Written by OmniKrux. Plain OpenTofu: it is yours to read and to keep.\n"
 
 
