@@ -280,3 +280,14 @@ async def test_canvas_draws_the_rest_when_an_optional_read_is_refused():
         await aws_debug.canvas(
             make_ctx(CREDS, aws=answers, scope=ACCT), stored(vpc, "ec2:vpc", "main")
         )
+
+
+async def test_a_database_on_a_group_outside_its_vpc_is_not_sure():
+    database = {"DBSubnetGroup": {"VpcId": "vpc-1", "Subnets": [{"SubnetIdentifier": "sn-b"}]},
+                "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-elsewhere"}]}  # fmt: skip
+    answers = {**world(), ("rds", "describe_db_instances"): {"DBInstances": [database]}}
+    db = await ends(answers, f"arn:aws:rds:eu-west-1:{ACCT}:db:orders", "rds:db")
+    lb = await ends(world(), LB, "elasticloadbalancing:loadbalancer")
+    got = net.check(lb, db, "tcp", 5432)
+    assert got.verdict == "unsure", got
+    assert any("sg-elsewhere" in reason for reason in got.reasons), got.reasons
