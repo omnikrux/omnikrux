@@ -36,17 +36,19 @@ Linux and macOS:
 
 ```bash
 git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
-for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
+for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
 ```
 
 Windows PowerShell:
 
 ```powershell
 git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
-"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 ```
 
-Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these four lines. The hub stops with this hint until you do.
+Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these six lines. The hub stops with this hint until you do.
+
+Upgrading an install that already has its own join keys: add one more line to `.env`, `OMNIKRUX_JOIN_KEY_COMPLIANCE`, with a new key of its own, before the hub starts again.
 
 **2. Build and start it**
 
