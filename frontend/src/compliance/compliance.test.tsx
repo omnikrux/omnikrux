@@ -205,6 +205,6 @@ describe("The process", () => {
     await screen.findByText("Nothing has been checked yet.");
     status = 403;
     fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect((await screen.findAllByRole("alert"))[0].textContent).toContain("down");
   });
 });

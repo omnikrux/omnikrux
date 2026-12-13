@@ -9,7 +9,7 @@ export const controlHash = (id: string) => `#/compliance/controls/${encodeURICom
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
-// Local calendar dates for date inputs: toISOString would shift them across midnight.
+// Local calendar dates for date inputs (toISOString would shift them); the server checks the limits.
 const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const field = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
 
@@ -115,7 +115,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} />}
           {operator && fix.kind !== "switch" && !i.task && !i.risk && <TaskForm issue={i} />}
-          {operator && i.attest && i.task && <AttestForm id={i.task.id} />}
+          {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
           {admin && fix.kind !== "switch" && !i.risk && <RiskForm issue={i} />}
         </div>
       </details>
@@ -133,7 +133,7 @@ function TaskForm({ issue }: { issue: Issue }) {
   return (
     <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner: field(e, "owner"), due: field(e, "due") || null }); }}>
       <label>Owner<input name="owner" maxLength={200} placeholder="Who does it" /></label>
-      <label>Due<input name="due" type="date" min={inDays(0)} defaultValue={inDays(14)} /></label>
+      <label>Due<input name="due" type="date" defaultValue={inDays(14)} /></label>
       <button className={s.btn} disabled={m.isPending}>Make a task</button>
       <Failed error={m.error} />
     </form>
@@ -158,7 +158,7 @@ function RiskForm({ issue }: { issue: Issue }) {
     <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
       <label className={s.wide}>Why the company accepts it<textarea name="reason" required maxLength={2000} rows={2} /></label>
       <label>Owner<input name="risk-owner" required maxLength={200} /></label>
-      <label>Ends<input name="expires" type="date" required min={inDays(1)} max={inDays(365)} defaultValue={inDays(90)} /></label>
+      <label>Ends<input name="expires" type="date" required defaultValue={inDays(90)} /></label>
       <button className={s.btn} disabled={m.isPending}>Accept as a risk</button>
       <Failed error={m.error} />
     </form>

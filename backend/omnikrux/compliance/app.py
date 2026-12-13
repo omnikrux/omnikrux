@@ -47,6 +47,7 @@ def create_app(
         state.audit = RemoteAudit(hub_client, "compliance")
         state.clock = lambda: datetime.now(UTC)
         state.read_facts = scan.no_facts
+        state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         runner = asyncio.create_task(scan.daily(state)) if daily else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):

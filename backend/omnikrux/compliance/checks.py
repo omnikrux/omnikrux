@@ -117,7 +117,7 @@ def _backups(f: dict) -> tuple[bool, str]:
 
 def _hardening(f: dict) -> tuple[bool, str]:
     parts: dict[str, Callable[[Any], bool]] = {
-        "uid": lambda v: v != 0,
+        "uid": lambda v: type(v) is int and v != 0,
         "capabilities": lambda v: v == "none",
         "read_only_root": lambda v: v is True,
     }
@@ -143,6 +143,57 @@ def _plain(f: dict) -> tuple[bool, str]:
         not found,
         f"Unencrypted: {', '.join(found)}." if found else "No unencrypted connections.",
     )
+
+
+def _access(f: dict, key: str) -> Any:
+    access = f.get("access")
+    if not isinstance(access, dict) or key not in access:
+        raise Unread("OmniKrux did not say who holds what.")
+    return access[key]
+
+
+def _names(f: dict, ids) -> str:
+    named = {p.get("id"): p.get("name") or p.get("id") for p in _access(f, "people")}
+    return ", ".join(sorted(str(named.get(i, i)) for i in ids))
+
+
+def _admins(f: dict) -> tuple[bool, str]:
+    groups = {
+        g.get("subject")
+        for g in _access(f, "grants")
+        if g.get("subject_kind") == "group" and (g.get("app"), g.get("role")) == ("omnikrux", "admin")
+        and not g.get("scope")
+    }  # fmt: skip
+    admins = [
+        p for p in _access(f, "people")
+        if p.get("kind") != "break_glass" and groups & set(p.get("groups") or [])
+    ]  # fmt: skip
+    return len(admins) >= 2, f"{len(admins)} SSO people hold Admin on OmniKrux through a group."
+
+
+def _direct(f: dict) -> tuple[bool, str]:
+    glass = {p.get("id") for p in _access(f, "people") if p.get("kind") == "break_glass"}
+    direct = {
+        g.get("subject")
+        for g in _access(f, "grants")
+        if g.get("subject_kind") == "user" and g.get("subject") not in glass
+    }
+    if not direct:
+        return True, "Every grant goes to a group, besides the break-glass account."
+    return False, f"Granted to one person: {_names(f, direct)}."
+
+
+def _unseen(f: dict) -> tuple[bool, str]:
+    unseen = _access(f, "not_seen_90_days")
+    if not unseen:
+        return True, "Everyone who holds a grant signed in within 90 days."
+    return False, f"Not seen for 90 days but still granted: {_names(f, unseen)}."
+
+
+def _channel(f: dict) -> tuple[bool, str]:
+    if _access(f, "default_channel_set") is True:
+        return True, "A notification channel beyond the bell takes security events."
+    return False, "Security events reach only the bell in OmniKrux."
 
 
 def _idp_mfa(_: dict) -> tuple[bool, str]:
@@ -217,6 +268,25 @@ CHECKS: tuple[Check, ...] = (
                 "for a second factor.",
                 "Attest it here; the attestation counts for a year."),
           _idp_mfa, attest=True),
+    Check("H3", "At least two people from your identity provider hold Admin, through a group",
+          "warning", ("ACC-5",),
+          _task("Give Admin on OmniKrux to a group from your identity provider, with at least two "
+                "people in it, so access never rests on one person or on the break-glass account."),
+          _admins),
+    Check("H4", "Roles go to groups, not to single people", "warning", ("ACC-1", "ACC-2"),
+          _task("In Settings, Access, give each listed person's roles to a group instead, then "
+                "remove the grant to the person."),
+          _direct),
+    Check("H7", "Nobody keeps a role after 90 days without signing in", "warning",
+          ("ACC-4", "ACC-2"),
+          _task("Check each listed person with their manager.",
+                "Remove the grants of anyone who left or no longer needs them, in Settings, "
+                "Access."),
+          _unseen),
+    Check("H14", "Security events reach a notification channel", "warning", ("INC-2", "OPS-10"),
+          _task("In Settings, Notifications, add a channel your team watches and make it the "
+                "default."),
+          _channel),
 )  # fmt: skip
 
 # Results of their own, with no test: the hub's facts could not be read, and each cluster.

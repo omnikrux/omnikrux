@@ -48,12 +48,12 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     client = await app_for()
     view = (await client.post("/api/compliance/scans")).json()
     assert view["open_blockers"] == 5  # H1, H8, H12, H13, H19
-    assert {p["check"] for p in view["passed"]} == {"H9", "H11", "H15", "H16"}
+    assert {p["check"] for p in view["passed"]} == {"H4", "H7", "H9", "H11", "H15", "H16"}
     kept = (
         await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
     ).json()
     assert kept["facts"] == FRESH
-    assert len(kept["results"]) == 13
+    assert len(kept["results"]) == 17
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 
@@ -82,7 +82,7 @@ async def test_a_task_closes_when_its_check_passes(comp, app_for):
     view = (await admin.get("/api/compliance/process")).json()
     assert issue(view, "H12")["task"]["owner"] == "Platform"
     # not attestable: OmniKrux checks it itself
-    refused = await operator.post(
+    refused = await admin.post(
         f"/api/compliance/tasks/{made.json()['id']}/attest", json={"note": "done"}
     )
     assert refused.status_code == 409
@@ -114,9 +114,11 @@ async def test_an_attestation_passes_its_check_at_the_next_scan(comp, app_for):
     admin, operator = await app_for(), await app_for("operator")
     await admin.post("/api/compliance/scans")
     task = (await operator.post("/api/compliance/tasks", json={"check": "H19"})).json()
-    blank = await operator.post(f"/api/compliance/tasks/{task['id']}/attest", json={"note": "  "})
+    refused = await operator.post(f"/api/compliance/tasks/{task['id']}/attest", json={"note": "x"})
+    assert refused.status_code == 403  # an attestation passes a blocker: Admin, as for a risk
+    blank = await admin.post(f"/api/compliance/tasks/{task['id']}/attest", json={"note": "  "})
     assert blank.status_code == 422
-    done = await operator.post(
+    done = await admin.post(
         f"/api/compliance/tasks/{task['id']}/attest",
         json={"note": "Okta asks every person for a key."},
     )
@@ -198,3 +200,65 @@ async def test_the_daily_scan_waits_for_the_first_and_a_day(comp, app_for):
     later = datetime.now(UTC) + timedelta(days=1, minutes=1)
     state.clock = lambda: later
     assert await scan.due(state) is True
+
+
+async def test_an_outage_between_two_scans_raises_no_old_blocker_as_new(comp, app_for):
+    on = copy.deepcopy(FRESH)
+    on["on"] = True
+    facts_are(comp, on)
+    await (await app_for()).post("/api/compliance/scans")
+    facts_are(comp, "the hub can't be reached.")
+    await scan.run(comp.app.state, scan.DAILY)  # unread: no notice, no task for the facts
+    facts_are(comp, on)
+    await scan.run(comp.app.state, scan.DAILY)  # read again: the same blockers, nothing new
+    assert comp.hub.notices == []
+    view = (await (await app_for()).get("/api/compliance/process")).json()
+    assert [i for i in view["issues"] if i["task"]] == []
+
+
+async def test_each_role_may_do_only_its_part(comp, app_for):
+    facts_are(comp, FRESH)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    task = (await admin.post("/api/compliance/tasks", json={"check": "H19"})).json()
+    risk = {
+        "check": "H8",
+        "reason": "r",
+        "owner": "o",
+        "expires": (date.today() + timedelta(days=30)).isoformat(),
+    }
+    writes = [
+        ("/api/compliance/scans", None, "admin"),
+        ("/api/compliance/tasks", {"check": "H1"}, "operator"),
+        (f"/api/compliance/tasks/{task['id']}/attest", {"note": "n"}, "admin"),
+        ("/api/compliance/risks", risk, "admin"),
+        ("/api/compliance/risks/nope/end", None, "admin"),
+    ]
+    order = ["viewer", "auditor", "operator", "admin"]
+    for role in ("viewer", "auditor", "operator"):
+        client = await app_for(role)
+        assert (await client.get("/api/compliance/process")).status_code == 200, role
+        for path, body, needs in writes:
+            allowed = order.index(role) >= order.index(needs) and role != "auditor"
+            answer = await client.post(path, json=body)
+            assert (answer.status_code != 403) == allowed, (role, path, answer.status_code)
+
+
+async def test_no_audit_no_change_for_every_write(comp, app_for):
+    facts_are(comp, FRESH)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    task = (await admin.post("/api/compliance/tasks", json={"check": "H19"})).json()
+    comp.hub.audit_down = True
+    expires = (date.today() + timedelta(days=30)).isoformat()
+    for path, body in [
+        ("/api/compliance/scans", None),
+        ("/api/compliance/tasks", {"check": "H1"}),
+        (f"/api/compliance/tasks/{task['id']}/attest", {"note": "n"}),
+        ("/api/compliance/risks", {"check": "H8", "reason": "r", "owner": "o", "expires": expires}),
+    ]:
+        assert (await admin.post(path, json=body)).status_code == 503, path
+    comp.hub.audit_down = False
+    view = (await admin.get("/api/compliance/process")).json()
+    assert len(view["scans"]) == 1 and len(view["tasks"]) == 1 and view["risks"] == []
+    assert view["tasks"][0]["done_at"] is None

@@ -9,7 +9,7 @@ import secrets
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
@@ -77,16 +77,32 @@ async def latest(session) -> Scan | None:
     return await session.scalar(select(Scan).order_by(Scan.finished_at.desc()).limit(1))
 
 
+async def latest_read(session) -> Scan | None:
+    """The latest scan that read the hub's facts: an outage between two scans is no new issue."""
+    return await session.scalar(
+        select(Scan)
+        .where(func.json_extract(Scan.facts, "$.unread").is_(None))
+        .order_by(Scan.finished_at.desc())
+        .limit(1)
+    )
+
+
 def _on(scan: Scan | None) -> bool | None:
     return None if scan is None else scan.facts.get("on")
 
 
 async def run(state: Any, actor: str, person: Identity | None = None) -> Scan:
+    """One scan at a time (`state.writing`), so a manual and the daily scan never both raise."""
+    async with state.writing:
+        return await _run(state, actor, person)
+
+
+async def _run(state: Any, actor: str, person: Identity | None) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state, person)
     clusters = await read_clusters(state)
     async with state.sessionmaker() as session:
-        before = await latest(session)
+        before = await latest_read(session)
         taken = await accepted(session, started.date())
         results = checks.evaluate(facts, clusters, await attested(session, started))
     scan = Scan(
@@ -104,7 +120,8 @@ async def run(state: Any, actor: str, person: Identity | None = None) -> Scan:
         if r["status"] != "pass"
     }
     new = [r for r in results if checks.blocks(r, taken) and (r["check"], r["target"]) not in was]
-    raise_new = bool(on and before)
+    # Unread facts raise nothing: the facts result would be a task no later scan could close.
+    raise_new = bool(on and before and isinstance(facts, dict))
     blockers = sum(checks.blocks(r, taken) for r in results)
     details = {"blockers": blockers, "new_blockers": len(new) if raise_new else 0}
 
@@ -127,7 +144,9 @@ async def run(state: Any, actor: str, person: Identity | None = None) -> Scan:
 
     kept = await audited(state, actor, "compliance_scan", "scan", scan.id, details, keep)
     if raise_new and new:
-        await notify(state, f"Compliance: {len(new)} new blocker{'s'[: len(new) - 1]} found")
+        await notify(
+            state, f"Compliance: {len(new)} new blocker{'' if len(new) == 1 else 's'} found"
+        )
     return kept
 
 
@@ -160,9 +179,9 @@ async def due(state: Any) -> bool:
 
 async def daily(state: Any) -> None:
     while True:
-        await asyncio.sleep(LOOK_EVERY_SECONDS)
         try:
             if await due(state):
                 await run(state, DAILY)
         except Exception as exc:  # noqa: BLE001 (the next hour tries again)
-            log.warning("The daily compliance scan failed (%s)", type(exc).__name__)
+            log.warning("The daily compliance scan failed (%s: %s)", type(exc).__name__, exc)
+        await asyncio.sleep(LOOK_EVERY_SECONDS)

@@ -25,15 +25,25 @@ async def refuse_cross_origin(request: Request) -> None:
         raise fail(403, "cross_origin", "Cross-origin request refused")
 
 
-# Viewer and Auditor read, Operator makes tasks and attests, Admin runs the process and accepts
-# risks (a management decision).
+# Viewer and Auditor read, Operator makes tasks, Admin runs the process, attests and accepts
+# risks: an attestation passes a blocker for a year, so it weighs as much as an accepted risk.
 ROLES = role_check(
     "compliance",
-    admin=frozenset({"/api/compliance/scans", "/api/compliance/risks", "/api/compliance/risks/{risk_id}/end"}),
+    admin=frozenset({"/api/compliance/scans", "/api/compliance/tasks/{task_id}/attest",
+                     "/api/compliance/risks", "/api/compliance/risks/{risk_id}/end"}),
 )  # fmt: skip
 router = APIRouter(
     prefix="/api/compliance", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
 )
+
+
+async def one_writer(request: Request):
+    """Every change checks, then writes: one at a time, so two clicks never make two."""
+    async with request.app.state.writing:
+        yield
+
+
+WRITE = [Depends(one_writer)]
 
 
 @router.get("/controls")
@@ -70,8 +80,12 @@ def _risk(r: Risk, today: date) -> dict:
         "created_by": r.created_by,
         "ended_at": utc(r.ended_at).isoformat() if r.ended_at else None,
         "ended_by": r.ended_by,
-        "active": r.ended_at is None and r.expires >= today,
+        "active": _active(r, today),
     }
+
+
+def _active(r: Risk, today: date) -> bool:
+    return r.ended_at is None and r.expires >= today
 
 
 def _scan(s: Scan) -> dict:
@@ -94,15 +108,24 @@ async def process(request: Request) -> dict:
         scans = list(
             await session.scalars(select(Scan).order_by(Scan.finished_at.desc()).limit(30))
         )
+        # The lists show the latest 200; open tasks and active risks are read whole.
         tasks = list(
             await session.scalars(select(Task).order_by(Task.created_at.desc()).limit(200))
         )
         risks = list(
             await session.scalars(select(Risk).order_by(Risk.created_at.desc()).limit(200))
         )
+        open_tasks = {
+            (t.check_id, t.target): t
+            for t in await session.scalars(select(Task).where(Task.done_at.is_(None)))
+        }
+        active = {
+            (r.check_id, r.target): r
+            for r in await session.scalars(
+                select(Risk).where(Risk.ended_at.is_(None), Risk.expires >= today)
+            )
+        }
     last = scans[0] if scans else None
-    active = {(r.check_id, r.target): r for r in risks if _risk(r, today)["active"]}
-    open_tasks = {(t.check_id, t.target): t for t in tasks if t.done_at is None}
     results = last.results if last else []
     issues = [
         r
@@ -142,7 +165,7 @@ async def _guarded(work):
         raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
 
 
-@router.post("/scans")
+@router.post("/scans")  # scan.run holds the writing lock itself
 async def run_scan(request: Request) -> dict:
     await _guarded(scan.run(request.app.state, actor_of(request), identity_of(request)))
     return await process(request)
@@ -171,7 +194,7 @@ class TaskIn(BaseModel):
     due: date | None = None
 
 
-@router.post("/tasks")
+@router.post("/tasks", dependencies=WRITE)
 async def add_task(body: TaskIn, request: Request) -> dict:
     state = request.app.state
     result = await _issue(request, body.check, body.target)
@@ -202,7 +225,7 @@ class AttestIn(BaseModel):
     note: str = Field(max_length=2000)
 
 
-@router.post("/tasks/{task_id}/attest")
+@router.post("/tasks/{task_id}/attest", dependencies=WRITE)
 async def attest(task_id: str, body: AttestIn, request: Request) -> dict:
     """A person confirms what OmniKrux can't see; the next scan passes the check for a year."""
     state = request.app.state
@@ -235,7 +258,7 @@ class RiskIn(BaseModel):
     expires: date
 
 
-@router.post("/risks")
+@router.post("/risks", dependencies=WRITE)
 async def accept(body: RiskIn, request: Request) -> dict:
     """Accept an issue as a risk: it leaves the open blockers until it expires or is ended."""
     state = request.app.state
@@ -275,7 +298,7 @@ async def accept(body: RiskIn, request: Request) -> dict:
         )  # fmt: skip
 
 
-@router.post("/risks/{risk_id}/end")
+@router.post("/risks/{risk_id}/end", dependencies=WRITE)
 async def end_risk(risk_id: str, request: Request) -> dict:
     state = request.app.state
     today = state.clock().date()

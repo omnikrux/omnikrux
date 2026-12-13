@@ -37,7 +37,15 @@ FRESH = {
         {"id": "restore_test_recent", "value": False},
     ],
     "plain_connections": [],
-}
+    # Who holds what: a fresh install has only the break-glass account, granted Admin directly.
+    "access": {
+        "grants": [{"id": "g1", "subject_kind": "user", "subject": "u-bg", "app": "omnikrux", "role": "admin", "scope": None}],
+        "people": [{"id": "u-bg", "kind": "break_glass", "name": "admin", "groups": [], "last_seen_at": "2026-12-13T08:00:00+00:00"}],
+        "tokens": [],
+        "not_seen_90_days": [],
+        "default_channel_set": False,
+    },
+}  # fmt: skip
 
 
 def with_(part: str, key: str, value) -> dict:
@@ -82,6 +90,10 @@ def test_a_fresh_install_fails_what_the_switch_and_the_company_must_fix():
         "H15": "pass",  # hardened container
         "H16": "pass",  # no plain connections
         "H19": "fail",  # MFA at the identity provider not attested
+        "H3": "fail",  # no SSO admins through a group
+        "H4": "pass",  # only the break-glass account holds a direct grant
+        "H7": "pass",  # everyone with a grant was seen
+        "H14": "fail",  # security events reach only the bell
     }
     assert result(results, "H8")["fix"]["kind"] == "apply"
     assert result(results, "H8")["fix"]["body"] == {"days": 400}
@@ -193,3 +205,72 @@ def test_open_blockers_leave_out_what_turning_on_fixes_and_accepted_issues():
         "H13",
         "H19",
     }
+
+
+def sso(facts: dict, *people: tuple[str, list[str]]) -> dict:
+    """Adds SSO people with their groups, and gives the group "admins" Admin on OmniKrux."""
+    facts = copy.deepcopy(facts)
+    access = facts["access"]
+    access["grants"].append(
+        {
+            "id": "g2",
+            "subject_kind": "group",
+            "subject": "admins",
+            "app": "omnikrux",
+            "role": "admin",
+            "scope": None,
+        }
+    )
+    for pid, groups in people:
+        access["people"].append(
+            {"id": pid, "kind": "sso", "name": pid, "groups": groups, "last_seen_at": None}
+        )
+    return facts
+
+
+def test_two_sso_admins_through_a_group_pass_h3():
+    assert result(run(sso(FRESH, ("ann", ["admins"]))), "H3")["status"] == "fail"
+    assert result(run(sso(FRESH, ("ann", ["admins"]), ("bo", ["ops"]))), "H3")["status"] == "fail"
+    two = run(sso(FRESH, ("ann", ["admins"]), ("bo", ["admins", "ops"])))
+    assert result(two, "H3")["status"] == "pass"
+    assert "2" in result(two, "H3")["found"]
+
+
+def test_a_grant_to_one_person_fails_h4_but_the_break_glass_account_does_not():
+    facts = sso(FRESH, ("ann", []))
+    facts["access"]["grants"].append(
+        {
+            "id": "g3",
+            "subject_kind": "user",
+            "subject": "ann",
+            "app": "kubernetes",
+            "role": "operator",
+            "scope": None,
+        }
+    )
+    found = result(run(facts), "H4")
+    assert found["status"] == "fail"
+    assert "ann" in found["found"]
+
+
+def test_people_not_seen_for_90_days_are_named_in_h7():
+    facts = sso(FRESH, ("ann", ["admins"]))
+    facts["access"]["not_seen_90_days"] = ["ann"]
+    found = result(run(facts), "H7")
+    assert found["status"] == "fail"
+    assert found["severity"] == "warning"
+    assert "ann" in found["found"]
+
+
+def test_a_default_channel_passes_h14():
+    facts = copy.deepcopy(FRESH)
+    facts["access"]["default_channel_set"] = True
+    assert result(run(facts), "H14")["status"] == "pass"
+
+
+def test_access_checks_are_unread_when_the_hub_does_not_say_who_holds_what():
+    facts = copy.deepcopy(FRESH)
+    del facts["access"]
+    results = run(facts)
+    for check in ("H3", "H4", "H7", "H14"):
+        assert result(results, check)["status"] == "unread", check
