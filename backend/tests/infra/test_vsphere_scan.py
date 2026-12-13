@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager
 
 from omnikrux.infra import rules
+from omnikrux.infra.models import Resource
 from tests.infra.pve_estate import authority
 from tests.infra.vc_estate import PASSWORD, SESSION, lend, obj, serve
 
@@ -88,6 +89,21 @@ async def test_a_vm_vcenter_cannot_read_is_never_passed_as_fine(tmp_path):
     assert "could not give" in lost["ownership"]["reason"]
     assert hosts["esx2"]["region"] == "Lab"
     assert "lost" not in {f["resource_name"] for f in grade["items"]}
+
+
+async def test_a_vm_that_stops_being_readable_keeps_its_disks_and_loses_its_grade(tmp_path):
+    async with serve(tmp_path) as vc, vc_app(tmp_path, vc) as it:
+        assert "old disk 1" in await rows(it, "vsphere:disk")
+        db = next(o for o in vc.objects if o["obj"]["value"] == "vm-101")
+        db["propSet"] = [p for p in db["propSet"] if p["name"] != "config.hardware"]
+        vc.objects = [o for o in vc.objects if o["obj"]["value"] != "vm-102"]
+        await it.synced(seconds=20)
+        disks = await rows(it, "vsphere:disk")
+        async with it.app.state.sessionmaker() as session:
+            lost = await session.get(Resource, rules.resource_id("v1", "vm/vm-101"))
+    assert "db disk 1" in disks and "old disk 1" not in disks
+    # not judged on the last read's values: an empty fact is "not checked" to the grade
+    assert lost.facts["snapshot_days"] is None and lost.facts["long_off"] is None
 
 
 async def test_another_authority_is_a_certificate_error_and_the_password_never_leaves(tmp_path):

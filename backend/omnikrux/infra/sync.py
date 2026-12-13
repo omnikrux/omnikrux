@@ -283,7 +283,10 @@ class Syncer:
                     changes.append(_change(now, "appeared", rows[-1], None, found.state))
                 elif before.state != found.state:
                     changes.append(_change(now, "state", rows[-1], before.state, found.state))
+            listed = {rules.resource_id(account_id, native) for native in seen}
             kept = [r.id for r in old.values() if r.native_id not in seen
+                    # vCenter lists every VM, so a disk whose VM is not listed is gone
+                    and (r.type != "vsphere:disk" or r.parent_id in listed)
                     and ((r.type.split(":")[0], r.region) in collected.unread
                          or (r.type, r.region) in collected.unread
                          # buckets carry a region but are listed by one global read

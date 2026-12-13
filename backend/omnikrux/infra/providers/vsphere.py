@@ -303,7 +303,7 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
     hardware = v.get("config.hardware") or {}
     name = v.get("name") or moref
     if not hardware:  # inaccessible or orphaned: what it holds is unknown, not gone
-        scan.unread.add(("vsphere:disk", region))
+        scan.unread.add(("vsphere:disk", region or "global"))
     disks, cards = devices(v)
     host = scan.objects.get(_ref(v.get("runtime.host")) or "") or {}
     state = v.get("runtime.powerState")
@@ -343,6 +343,8 @@ async def _machine(scan: _Scan, call, moref: str, v: dict) -> None:
     if hardware:
         found.facts["snapshot_days"] = max(ages, default=0)
         found.facts["long_off"] = why != "template" and await _long_off(scan, call, moref, v)
+    else:  # said out loud, or the sync would keep and judge what the last read saw
+        found.facts |= {"snapshot_days": None, "long_off": None}
     found.cells = {k: value for k, value in {
         "path": path, "folder": _folder(scan.objects, v), "instance_type": f"{cpu} vCPU, {round(memory / 1024, 1):g} GiB" if cpu else None,
         "private_ip": ", ".join(found.ips) or None, "node": host.get("name"),
