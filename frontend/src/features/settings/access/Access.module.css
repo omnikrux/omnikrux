@@ -59,4 +59,15 @@
 /* The drawer's actions stay in reach while the form scrolls under them. */
 .stick { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px; background: var(--surf); border-top: 1px solid var(--okx-border); }
 
-.timeouts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; padding: 16px 18px; }
+.timeouts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; padding: 16px 18px; margin-bottom: 10px; }
+.wide { flex-basis: 100%; margin: 0; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }
+.muted { color: var(--okx-text-muted); font-size: 13px; }
+
+/* Compliance mode: the state first, as a word with its fact line. */
+.state { display: flex; align-items: baseline; gap: 14px; padding: 14px 18px; margin-bottom: 10px; border-left: 3px solid var(--okx-border-strong); }
+.state[data-on] { border-left-color: var(--okx-green); }
+.state b { font-size: 18px; font-weight: 650; }
+.state p { margin: 0; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 24px; margin: 0 0 10px; padding: 14px 18px; font-size: 13px; }
+.checks dt { color: var(--okx-text-muted); }
+.checks dd { margin: 2px 0 0; font-weight: 500; overflow-wrap: anywhere; }
