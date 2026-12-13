@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from omnikrux.audit.api import keep_setting
-from omnikrux.audit.store import ChainStatus
+from omnikrux.audit.store import AppAuditEntry, ChainStatus
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.config import Settings
 from omnikrux.hub.compliance import watch_once
@@ -509,6 +509,13 @@ def test_on_plain_connections_are_refused_for_new_ones_and_listed_for_old_ones(h
         ("mail", "ana@example.com"),
         ("cluster", "far"),
     }
+    # A Viewer sees only the mail accounts they may use, as /api/hub/accounts shows them.
+    people = hub.app.state.people
+    bo = hub.run(people.sso_user("https://idp", "bo", "bo@example.com", "Bo", []))
+    hub.run(people.add_grant("user", bo.id, Grant("viewer", "omnikrux")))
+    cookie = {"cookie": f"{SESSION_COOKIE}={hub.run(people.start_session(bo.id, 'sso'))}"}
+    seen = hub.get("/api/hub/compliance", headers=cookie).json()["plain_connections"]
+    assert [(c["kind"], c["name"]) for c in seen] == [("cluster", "far")]
 
 
 def test_a_local_mail_server_without_encryption_is_not_a_plain_connection(hub):
@@ -614,11 +621,18 @@ def test_a_service_token_cannot_turn_it_off(hub):
     assert hub.post("/api/hub/compliance/off", json=OFF, headers=bearer).status_code == 403
 
 
-def test_the_switch_survives_a_restart(tmp_path):
+def test_the_switch_survives_a_restart(tmp_path, capsys):
     with start(tmp_path) as client:
         client.secret = sign_in(client)
         assert turn_on(client).status_code == 200
+        entry = AppAuditEntry("hub", "hub", "audit_keep_change", "Setting", "cut off")
+        cut = client.run(client.app.state.audit.begin_app(entry))
+    capsys.readouterr()
     with start(tmp_path) as client:
+        # Streamed from the first record of this start: the change the restart cut off ends.
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
+        ends = [x["audit"] for x in lines if x.get("audit", {}).get("event") == "end"]
+        assert any(e["id"] == cut and e["outcome"] == "unknown" for e in ends)
         client.secret = sign_in(client)
         assert compliance(client)["on"] is True
         assert client.app.state.audit.stream is True

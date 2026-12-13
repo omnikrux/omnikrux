@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { renderSVG } from "uqr";
 import { postJson } from "../../api/http";
 import { ME_KEY, type Me } from "../../api/session";
 import { signOut } from "../../api/signOut";
+import { KeyBlock, type Key } from "./KeyBlock";
 import s from "./signin.module.css";
 
 function Frame({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
@@ -80,7 +80,6 @@ export function SignIn({ sso }: { sso: Me["sso"] }) {
   );
 }
 
-type Key = { totp_key: string; otpauth: string };
 const CODE = { inputMode: "numeric", autoComplete: "one-time-code", pattern: "[0-9]{6}", maxLength: 6 } as const;
 
 export function BreakGlass({ sso }: { sso: Me["sso"] }) {
@@ -96,7 +95,7 @@ export function BreakGlass({ sso }: { sso: Me["sso"] }) {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   if (enrol) {
     return (
-      <Frame title="Add an authenticator" intro="Compliance mode is on, so this account needs an authenticator app before it signs in. Add the key below to the app, then enter the code it shows.">
+      <Frame title="Add an authenticator" intro="Compliance mode is on: add this key to an authenticator app, then enter its code to sign in.">
         <KeyBlock k={enrol} />
         <form className={s.form} onSubmit={submit}>
           <Alert text={error} />
@@ -112,7 +111,7 @@ export function BreakGlass({ sso }: { sso: Me["sso"] }) {
         <Alert text={error} />
         <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
         <Field label="Password" type="password" autoComplete="current-password" value={f.password} onChange={set("password")} />
-        <Field label="6-digit code" required={false} hint="Leave it empty if this account has no authenticator app." {...CODE} value={f.code} onChange={set("code")} />
+        <Field label="6-digit code" required={false} hint="Empty if the account has no authenticator app." {...CODE} value={f.code} onChange={set("code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={busy}>Sign in</button>
       </form>
       {sso.configured && <div className={s.quiet}><a href="#/signin">Back to single sign-on</a></div>}
@@ -129,24 +128,6 @@ export function NoAccess({ me }: { me: Me }) {
       <Alert text={error} />
       <button type="button" className="okx-btn" autoFocus onClick={() => signOut(client).catch((e) => setError(e.message))}>Sign out</button>
     </Frame>
-  );
-}
-
-const group4 = (k: string) => k.replace(/\s+/g, "").replace(/(.{4})(?=.)/g, "$1 ");
-
-/** An authenticator key as text, as a QR code and as a link, for the app to add. */
-export function KeyBlock({ k }: { k: Key }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <>
-      <div className={s.key} aria-label="Authenticator key">{group4(k.totp_key)}</div>
-      {/* The input is our own otpauth address, so the SVG string is safe to place as is. */}
-      <div className={s.qr} role="img" aria-label="QR code for the authenticator app" dangerouslySetInnerHTML={{ __html: renderSVG(k.otpauth) }} />
-      <div className={s.row}>
-        <button type="button" className="okx-btn okx-btn--sm" onClick={() => navigator.clipboard?.writeText(k.totp_key).then(() => setCopied(true))}>{copied ? "Copied" : "Copy key"}</button>
-        <a href={k.otpauth}>Open in an authenticator app</a>
-      </div>
-    </>
   );
 }
 
@@ -170,7 +151,7 @@ export function Setup() {
     );
   }
   return (
-    <Frame title="Create the break-glass administrator" intro="This local account is for first setup and for outages of single sign-on. An authenticator app is optional: add the key below to one and enter its code, or leave the code empty and add one later in Settings.">
+    <Frame title="Create the break-glass administrator" intro="This local account is for first setup and for outages of single sign-on. An authenticator app is optional: add this key to one and enter its code, or add one later in Settings.">
       <KeyBlock k={key} />
       <form className={s.form} onSubmit={make.submit}>
         <Alert text={make.error} />

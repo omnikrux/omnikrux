@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { failure, postJson, putJson } from "../../../api/http";
 import { useSignedIn } from "../../../api/session";
-import { KeyBlock } from "../../signin/Screens";
+import { KeyBlock, type Key } from "../../signin/KeyBlock";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { useReload } from "./data";
-
-type Key = { totp_key: string; otpauth: string };
 
 /** Offered to a break-glass administrator without an authenticator app; compliance mode makes one required. */
 export function AuthenticatorCard() {

@@ -290,7 +290,8 @@ class OnIn(BaseModel):
 
 async def _scanner(request: Request) -> Identity | None:
     """The person the Compliance app acts for, from the identity header the hub sent it. The hub
-    opens the sealed `ref` in it, so the app can name only someone it is serving right now."""
+    opens the sealed `ref` in it: the app can name only someone whose session or token it was
+    handed, while that still lives."""
     if caller(request) != "compliance":
         raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
     try:
@@ -346,7 +347,7 @@ async def turn_on(body: OnIn, request: Request) -> dict[str, bool]:
         async with audited_change(request, "compliance_on", "Setting", NAME, details):
             await people.save_compliance(value, cap_tokens_at=cap)
     except BaseException:
-        state.audit.stream = False
+        state.audit.stream = await people.strict()  # the switch may be saved even so
         raise
     await security_event(state, f"Compliance mode is on (scan {body.scan_id})")
     await strict_notices(state)
