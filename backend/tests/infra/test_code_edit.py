@@ -3,6 +3,7 @@ fix, each as a plan that changes the stored code only once applied. OpenTofu is 
 gives the files back and a plan shows a fixed change, so no binary or cloud is needed."""
 
 import asyncio
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -508,3 +509,33 @@ async def test_only_one_run_at_a_time_and_an_unknown_block_is_not_found(written)
     )
     assert answer.status_code == 409 and answer.json()["detail"]["code"] == "run_going"
     written.app.state.runs.release("env1")
+
+
+@pytest.mark.parametrize(
+    ("code", "address"),
+    [
+        (
+            'resource "google_container_cluster" "k" {\n  resource_labels = {\n    a = "b"\n  }\n}\n',
+            "google_container_cluster.k",
+        ),
+        (
+            (
+                'resource "google_sql_database_instance" "db" {\n  settings {\n    tier = "f1"\n'
+                '    user_labels = {\n      a = "b"\n    }\n  }\n}\n'
+            ),
+            "google_sql_database_instance.db",
+        ),
+    ],
+)
+def test_tag_fix_writes_gke_and_cloud_sql_labels_where_google_keeps_them(code, address):
+    new = grade._tag("service", "service")(
+        {"main.tf": code}, address, SimpleNamespace(service="shop")
+    )
+    text = new["main.tf"]
+    assert '"service" = "shop"' in text or 'service = "shop"' in text
+    assert 'a = "b"' in text
+    if "sql" in address:
+        assert 'tier = "f1"' in text
+        assert text.index("user_labels") < text.index("shop") < text.rindex("  }\n}")
+    else:
+        assert find(new, address).items[0].name == "resource_labels"

@@ -801,7 +801,8 @@ def _set(**values) -> Callable:
 
 def _tag(name: str, column: str) -> Callable:
     """The state's service or environment name added to the block's `tags` (Google, Hetzner: `labels`,
-    OCI: `freeform_tags`), when it holds them as a literal map."""
+    GKE: `resource_labels`, Cloud SQL: `settings.user_labels`, OCI: `freeform_tags`), when it holds
+    them as a literal map."""
 
     def fix(code, address, state):
         value = getattr(state, column)
@@ -814,6 +815,12 @@ def _tag(name: str, column: str) -> Callable:
         )
         if address.startswith("google_") and not re.fullmatch(r"[a-z0-9_-]{1,63}", value):
             raise ValueError("Google labels take lower-case letters, digits, _ and - only")
+        if address.startswith("google_sql_database_instance."):
+            return code_edit.with_nested_map(
+                code, address, "settings", {"user_labels": {name: value}}
+            )
+        if address.startswith("google_container_cluster."):
+            field = "resource_labels"
         return code_edit.with_fields(code, address, {field: {name: value}}, merge=True)
 
     return fix

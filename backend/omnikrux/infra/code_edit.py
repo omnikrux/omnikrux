@@ -328,6 +328,29 @@ def with_fields(code: dict[str, str], address: str, changes: dict, *, merge: boo
         block = find(code, address)
     except LookupError:
         raise ValueError(f"{address} is not in the code.") from None
+    return {**code, block.file: _changed(code[block.file], block, changes, merge)}
+
+
+def with_nested_map(code: dict[str, str], address: str, nested: str, changes: dict) -> dict:
+    """`with_fields(merge=True)` for a map inside a block's one nested block (`settings`)."""
+    try:
+        block = find(code, address)
+    except LookupError:
+        raise ValueError(f"{address} is not in the code.") from None
+    found = [i for i in block.items or [] if i.name == nested and i.value is None]
+    if len(found) != 1:
+        raise ValueError(f"{nested} is not written as one block.")
+    lines = code[block.file].split("\n")
+    start, end = found[0].start, found[0].end
+    inner = [line[2:] for line in lines[start:end]]  # read like a block of its own
+    last = len(inner) - 1
+    one = Block(block.file, "", nested, 0, last, _items(inner, 1, last))
+    new = _changed("\n".join(inner), one, changes, True)
+    lines[start:end] = [f"  {line}" if line else line for line in new.split("\n")]
+    return {**code, block.file: "\n".join(lines)}
+
+
+def _changed(text: str, block: Block, changes: dict, merge: bool) -> str:
     if block.items is None:
         raise ValueError(UNREADABLE)
     spans = {item.name: item for item in block.items}
@@ -342,13 +365,13 @@ def with_fields(code: dict[str, str], address: str, changes: dict, *, merge: boo
         if not isinstance(current, dict):
             raise ValueError(f"{name} is not written as a map.")
         if item.end - item.start > 1 and not entries.keys() & current.keys():
-            lines = code[block.file].split("\n")  # before its closing brace, comments kept
+            lines = text.split("\n")  # before its closing brace, comments kept
             lines[item.end - 1 : item.end - 1] = [
                 f"    {hcl.quote(str(k))} = {hcl.value(v)}" for k, v in entries.items()
             ]
-            return {**code, block.file: "\n".join(lines)}
+            return "\n".join(lines)
         changes = {name: current | entries}
-    return {**code, block.file: rewrite(code[block.file], block, changes)}
+    return rewrite(text, block, changes)
 
 
 def with_beside(code: dict[str, str], address: str, tf_type: str, link: str, values: dict) -> dict:
