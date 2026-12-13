@@ -124,3 +124,11 @@ async def test_a_production_review_says_it_needs_a_reason(env):
     assert (await planned(env, "dev-a"))["needs_reason"] is False
     switch(env, False)
     assert (await planned(env, PROD))["needs_reason"] is False
+
+
+async def test_a_create_review_row_says_it_needs_a_reason(env):
+    switch(env, True)
+    yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: why, namespace: default}\n"
+    body = {"cluster_id": env.ids[PROD], "yaml": yaml}
+    rows = (await env.client.post("/api/actions/create-review", json=body)).json()["rows"]
+    assert [r["needs_reason"] for r in rows] == [True]

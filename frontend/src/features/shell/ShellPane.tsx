@@ -195,6 +195,12 @@ export function ShellPane({
     if (active) termRef.current?.focus();
   }, [active]);
 
+  const submitReason = () => {
+    if (!typed.trim()) return;
+    fresh(typed.trim());
+    termRef.current?.focus();
+  };
+
   /** `why`: a reason just given, which reconnects this same pod. */
   const fresh = (why?: string) => {
     // A node shell's pod is gone once its socket closed: it restarts even with a reason given.
@@ -262,11 +268,11 @@ export function ShellPane({
           className={s.note}
           onSubmit={(e) => {
             e.preventDefault();
-            fresh(typed.trim());
+            submitReason();
           }}
         >
-          <ReasonField value={typed} onChange={setTyped} onEnter={() => typed.trim() && fresh(typed.trim())} />
-          <button type="submit" className={s.btn} disabled={!typed.trim()}>Open shell</button>
+          <ReasonField value={typed} onChange={setTyped} onEnter={submitReason}
+            action={<button type="submit" className={s.btn} disabled={!typed.trim()}>Open shell</button>} />
         </form>
       )}
       {exec.status === "error" && !exec.needsReason && (

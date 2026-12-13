@@ -177,7 +177,7 @@ export function SecretValues({
                       <CopyButton text={value.value} className={s.btn} />
                       <button type="button" className={s.btn} onClick={() => hide(key)}>Hide</button>
                     </>
-                  ) : (
+                  ) : asking !== key && (
                     <button type="button" className={s.btn} disabled={busy.has(key) || denied !== null} title={denied ?? undefined} onClick={() => void reveal(key)}>
                       {busy.has(key) ? "Revealing…" : "Reveal"}
                       {!busy.has(key) && <span className={`${k.k} ${s.cap}`} aria-hidden="true">{capsOf("reveal")[0]}</span>}
@@ -191,8 +191,8 @@ export function SecretValues({
       </ul>
       {asking !== null && (
         <form onSubmit={(e) => { e.preventDefault(); void reveal(asking); }}>
-          <ReasonField value={reason} onChange={setReason} onEnter={() => reason.trim() && void reveal(asking)} />
-          <button type="submit" className={s.btn} disabled={!reason.trim() || busy.has(asking)}>Reveal {asking}</button>
+          <ReasonField value={reason} onChange={setReason} onEnter={() => reason.trim() && void reveal(asking)}
+            action={<button type="submit" className={s.btn} disabled={!reason.trim() || busy.has(asking)}>Reveal {asking}</button>} />
         </form>
       )}
       {error && (
