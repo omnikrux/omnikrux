@@ -12,7 +12,8 @@ export interface Library {
 }
 
 export type Fix =
-  | { kind: "task" | "switch"; steps: string[] }
+  // link: where the fix is made, when that is another app's screen
+  | { kind: "task" | "switch"; steps: string[]; link?: { href: string; label: string } }
   | { kind: "apply"; steps: string[]; label: string; method: "PUT" | "POST"; path: string; body: unknown };
 export interface Result {
   check: string; target: string | null; title: string; severity: "blocker" | "warning" | "task";

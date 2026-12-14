@@ -36,6 +36,9 @@ class FakeHub:
     # The relay to each cluster's RBAC bindings; a cluster missing here has none
     bindings: dict = field(default_factory=dict)
     iam: dict | tuple | None = None  # the relay to the Cloud app's IAM principals
+    # The relays to Monitoring's and Calendar's evidence; None: not installed
+    alerting: dict | tuple | None = None
+    on_call: dict | tuple | None = None
 
     def now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -98,6 +101,14 @@ class FakeHub:
         @api.get("/internal/relay/infra/access")
         async def cloud_access(request: Request) -> dict:
             return hub._relay(request, hub.iam)
+
+        @api.get("/internal/relay/monitoring/evidence")
+        async def alerting_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.alerting)
+
+        @api.get("/internal/relay/calendar/evidence")
+        async def calendar_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.on_call)
 
         @api.post("/internal/compliance/on")
         async def turn_on(request: Request) -> dict:
