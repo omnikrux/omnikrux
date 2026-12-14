@@ -395,12 +395,15 @@ _LABELS = {
 
 def field_label(path: str) -> str:
     """core.subnets.0.cidr as the form says it: Subnet 1, Address range."""
+    extra = str(path).removeprefix("extras.")
+    if extra in _EXTRA_LABELS:  # only these: an argument called "key" or "size" is not the form's
+        return _EXTRA_LABELS[extra]
     out: list[str] = []
-    for part in str(path).removeprefix("core.").removeprefix("extras.").split("."):
+    for part in str(path).removeprefix("core.").split("."):
         if part.isdigit() and out:
             out[-1] += f" {int(part) + 1}"
         else:
-            out.append(_LABELS.get(part) or _EXTRA_LABELS.get(part, part))
+            out.append(_LABELS.get(part, part))
     return ", ".join(out)
 
 
