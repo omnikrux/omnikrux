@@ -183,6 +183,11 @@ class ReviewItem(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     gone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Who decides, fixed when the review starts: None is the reviewer. An item about the
+    # reviewer's own access goes to the starter's email, or to "admin" (any Admin on Compliance);
+    # never to one of `not_by`, the ids of the people it is about (access.about).
+    decider: Mapped[str | None] = mapped_column(String, nullable=True)
+    not_by: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class Reminder(Base):

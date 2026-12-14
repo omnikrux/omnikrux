@@ -329,12 +329,25 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
     assert (await member.post(decide, json=no_reason)).status_code == 422
     always = {"key": keys["admin"], "decision": "remove", "reason": "nobody uses it"}
     assert (await member.post(decide, json=always)).status_code == 409
-    for name, decision in (("Ana", "keep"), ("admin", "keep"), ("Dan", "remove")):
+    # Ana's own grant: the starter has no email, so it goes to an Admin, never to her
+    ana = next(i for i in mine[0]["rows"] if i["key"] == keys["Ana"])
+    assert ana["decider"] == "admin" and not ana["mine"]
+    own = await member.post(decide, json={"key": keys["Ana"], "decision": "keep"})
+    assert (
+        own.status_code == 403
+        and "an Admin on Compliance decides it" in own.json()["detail"]["message"]
+    )
+    for name, decision in (("admin", "keep"), ("Dan", "remove")):
         body = {"key": keys[name], "decision": decision, "reason": "left in June"}
         assert (await member.post(decide, json=body)).status_code == 204
     detail = f"/api/compliance/access/reviews/{review['id']}"
-    assert (await operator.get(detail)).status_code == 403  # the items are for Auditors
     auditor = await app_for("auditor")
+    assert (await auditor.get(detail)).json()["closed_at"] is None  # Ana's grant is undecided
+    routed = (await admin.get("/api/compliance/me/reviews")).json()
+    assert [[i["key"] for i in r["rows"]] for r in routed] == [[keys["Ana"]]]
+    body = {"key": keys["Ana"], "decision": "keep"}
+    assert (await admin.post(decide, json=body)).status_code == 204
+    assert (await operator.get(detail)).status_code == 403  # the items are for Auditors
     status = (await auditor.get(detail)).json()
     assert status["closed_at"] is None and status["removed"] == 1 and status["gone"] == 0
     # the grant is removed in the hub, then the next read shows it gone
@@ -353,6 +366,69 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
         "access_area"
     ]
     assert kept["leavers"] == [] and {r["key"] for r in kept["rows"]} >= {"g:g1"}
+
+
+async def test_an_item_about_the_reviewers_own_access_goes_to_the_starter(comp, app_for):
+    an_access(comp)
+    await (await app_for()).post("/api/compliance/scans")
+    starter = await app_for("operator", "op@x.io", "u-op")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await starter.post("/api/compliance/access/reviews", json=start)).json()
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    ana = await app_for("admin", "ana@x.io", "u-ana")  # an Admin, still never her own grants
+    rows = {i["key"]: i for i in (await ana.get("/api/compliance/me/reviews")).json()[0]["rows"]}
+    # her grant, the group grant she holds through g-ops and her membership row go to the starter
+    own = {"g:g1", "g:g2", "m:g2:d:oid-ana"}
+    assert {k for k, i in rows.items() if i["decider"]} == own
+    assert rows["g:g1"]["decider"] == "op@x.io" and rows["g:g3"]["mine"]
+    for key in ("g:g1", "g:g2"):
+        refused = await ana.post(decide, json={"key": key, "decision": "keep"})
+        assert (
+            refused.status_code == 403
+            and "op@x.io decides it" in refused.json()["detail"]["message"]
+        )
+    # an Admin may not take it either: it is routed to the starter by name
+    admin = await app_for()
+    assert (await admin.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 404
+    mine = (await starter.get("/api/compliance/me/reviews")).json()
+    assert [{i["key"] for i in r["rows"]} for r in mine] == [own]
+    assert (await starter.post(decide, json={"key": "g:g3", "decision": "keep"})).status_code == 404
+    assert (await starter.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 204
+    audit = next(r for r in comp.hub.audit if r["action"] == "compliance_review_decide")
+    assert audit["details"]["decider"] == "op@x.io"
+
+
+async def test_a_starter_reviewing_themself_sends_their_items_to_an_admin(comp, app_for):
+    an_access(comp)
+    await (await app_for()).post("/api/compliance/scans")
+    ana = await app_for("admin", "ana@x.io", "u-ana")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await ana.post("/api/compliance/access/reviews", json=start)).json()
+    rows = {i["key"]: i for i in (await ana.get("/api/compliance/me/reviews")).json()[0]["rows"]}
+    assert rows["g:g1"]["decider"] == "admin" and not rows["g:g1"]["mine"]
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    assert (await ana.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 403
+    viewer = await app_for("viewer", "zed@x.io", "u-zed")  # not an Admin
+    assert (await viewer.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 404
+    other = await app_for("admin", "zed@x.io", "u-zed")
+    assert (await other.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 204
+
+
+async def test_a1_and_a2_pass_only_from_the_read_never_by_hand(comp, app_for):
+    an_access(comp)
+    admin = await app_for()
+    scanned = (await admin.post("/api/compliance/scans")).json()
+    for check in ("A1", "A2"):
+        found = next(r for r in scanned["issues"] if r["check"] == check)
+        body = {"check": check, "target": found.get("target")}
+        task = (await admin.post("/api/compliance/tasks", json=body)).json()
+        refused = await admin.post(
+            f"/api/compliance/tasks/{task['id']}/attest", json={"note": "done"}
+        )
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "not_attestable"
+    again = (await admin.post("/api/compliance/scans")).json()
+    assert {"A1", "A2"} <= {r["check"] for r in again["issues"]}
+    assert not {"A1", "A2"} & {r["check"] for r in again["passed"]}
 
 
 async def test_a_reviewer_sees_only_their_own_reviews(comp, app_for):

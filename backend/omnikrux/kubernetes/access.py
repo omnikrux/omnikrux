@@ -42,6 +42,7 @@ def _binding(raw: dict) -> dict:
         "kind": "RoleBinding" if meta.get("namespace") else "ClusterRoleBinding",
         "namespace": meta.get("namespace"),
         "name": meta["name"],
+        "uid": meta.get("uid"),  # so a link can open this one binding
         "role": {"kind": ref["kind"], "name": ref["name"]},
         "subjects": [
             {"kind": s["kind"], "name": s["name"], "namespace": s.get("namespace")}
