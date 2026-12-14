@@ -225,7 +225,11 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
     people = access.People(held["read"].get("hub") or {}, state.clock())
     reviewer = people.email.get(body.reviewer.strip().casefold())
     if reviewer is None:
-        raise fail(422, "reviewer_unknown", "Name the reviewer by their email, as one person OmniKrux knows.")
+        raise fail(
+            422,
+            "reviewer_unknown",
+            "Name the reviewer by their email, as one person OmniKrux knows.",
+        )
     actor = actor_of(request)
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],
                    reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip
@@ -265,7 +269,15 @@ async def cancel_review(review_id: str, body: CancelIn, request: Request) -> Res
             await session.commit()
 
         details = {"id": review_id, "reviewer": found.reviewer, "reason": body.reason.strip()}
-        await scan.audited(state, actor, "compliance_review_cancel", "Access review", found.area_name, details, work)
+        await scan.audited(
+            state,
+            actor,
+            "compliance_review_cancel",
+            "Access review",
+            found.area_name,
+            details,
+            work,
+        )
     return Response(status_code=204)
 
 

@@ -379,7 +379,9 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
             row["link"] = {"reason": lk.reason, "by": lk.by, "at": utc(lk.at).isoformat()}
         if row["service"]:
             services.append(row)
-        elif row["person"] is None and (row["subject"]["kind"] != "Group" or not row.get("members")):
+        elif row["person"] is None and (
+            row["subject"]["kind"] != "Group" or not row.get("members")
+        ):
             unmatched.append(row)
     held: dict[str, list[dict]] = {}
     for row in rows:
@@ -565,14 +567,18 @@ def settle(
         own = by_review.get(review.id, [])
         # A group member's grant is only seen gone when the people and groups were read whole too.
         for item in own:
-            if not (whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))):
+            if not (
+                whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))
+            ):
                 continue
             if item.key in present:
                 item.gone_at = None
             elif (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
                     and utc(item.decided_at) < read_at):  # fmt: skip
                 item.gone_at = now
-        if close and all(i.decision == "keep" or (i.decision == "remove" and i.gone_at) for i in own):
+        if close and all(
+            i.decision == "keep" or (i.decision == "remove" and i.gone_at) for i in own
+        ):
             review.closed_at = now
 
 

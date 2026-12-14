@@ -92,7 +92,11 @@ def test_without_the_prefix_set_a_prefixed_name_matches_nobody():
     v = access.view(a_read(), [], {}, NOW)
     assert "d:oid-bo" not in by_key(v)
     # a Group no directory group is named after reaches nobody known: listed, never hidden
-    assert {r["subject"]["name"] for r in v["unmatched"]} == {"oidc:bo@x.io", "eve@x.io", "oidc:Ops"}
+    assert {r["subject"]["name"] for r in v["unmatched"]} == {
+        "oidc:bo@x.io",
+        "eve@x.io",
+        "oidc:Ops",
+    }
 
 
 def test_a_new_sign_in_after_the_directory_read_is_not_a_leaver():
@@ -375,12 +379,16 @@ async def test_an_operator_cancels_a_review_that_cannot_finish(comp, app_for):
     start = {"area": "omnikrux", "reviewer": "ana@x.io"}
     review = (await operator.post("/api/compliance/access/reviews", json=start)).json()
     cancel = f"/api/compliance/access/reviews/{review['id']}/cancel"
-    assert (await (await app_for("auditor")).post(cancel, json={"reason": "she left"})).status_code == 403
+    assert (
+        await (await app_for("auditor")).post(cancel, json={"reason": "she left"})
+    ).status_code == 403
     assert (await operator.post(cancel, json={"reason": ""})).status_code == 422
     assert (await operator.post(cancel, json={"reason": "she left"})).status_code == 204
     listed = (await operator.get("/api/compliance/access/reviews")).json()["reviews"]
     assert listed[0]["cancelled"] and listed[0]["closed_at"]
-    assert (await (await app_for("member", "ana@x.io")).get("/api/compliance/me/reviews")).json() == []
+    assert (
+        await (await app_for("member", "ana@x.io")).get("/api/compliance/me/reviews")
+    ).json() == []
     # a new review of the area may start, and the cancelled one never counts
     assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 201
     assert "compliance_review_cancel" in [r["action"] for r in comp.hub.audit]
