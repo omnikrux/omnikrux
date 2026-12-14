@@ -907,7 +907,8 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
                 break
         assert sorted(seen) == sorted(c["id"] for c in read["changes"] + read["sessions"])
         assert len(seen) == len(set(seen)) == 6
-    assert hub.get(path + "&after=nope", headers={HEADER: KEY}).status_code == 422
+    for cursor in ("nope", quote("2026-01-01T00:00:00+00:00,99999999999999999999")):
+        assert hub.get(path + f"&after={cursor}", headers={HEADER: KEY}).status_code == 422
     bad = hub.get(f"{INTERNAL}/internal/compliance/changes?start={today}&end=9999-12-31",
                   headers={HEADER: KEY})  # fmt: skip
     assert bad.status_code == 422

@@ -387,6 +387,8 @@ async def period_audit(
         if after is not None:
             stamp, _, last = after.rpartition(",")
             cursor = (datetime.fromisoformat(stamp), int(last))
+            if not 0 <= cursor[1] < 2**63:  # SQLite holds 64-bit ids only
+                raise ValueError(last)
         since = datetime.combine(start, time(), UTC)
         until = datetime.combine(end + timedelta(days=1), time(), UTC)
     except (ValueError, OverflowError):
@@ -488,6 +490,8 @@ async def period_changes(
         if after is not None:
             stamp, _, last = after.rpartition(",")
             cursor = (datetime.fromisoformat(stamp), int(last))
+            if not 0 <= cursor[1] < 2**63:  # SQLite holds 64-bit ids only
+                raise ValueError(last)
         since = datetime.combine(start, time(), UTC)
         until = datetime.combine(end + timedelta(days=1), time(), UTC)
     except (ValueError, OverflowError):

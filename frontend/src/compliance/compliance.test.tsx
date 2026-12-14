@@ -421,9 +421,9 @@ describe("Access", () => {
     extra["GET /api/compliance/access"] = { ...reach, people: [{ ...reach.people[0], rows: [grant, linked] }, reach.people[1]] };
     location.hash = "#/compliance/access";
     const { unmount } = show();
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Undo link", hidden: true })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: /^Undo link/, hidden: true })); });
     expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/compliance/access/links?area=cluster%3Ac1&subject=User%3Aoidc%3Aana%40shop.io");
-    expect(screen.getAllByRole("button", { name: "Undo link", hidden: true })).toHaveLength(1); // only the linked grant
+    expect(screen.getAllByRole("button", { name: /^Undo link/, hidden: true })).toHaveLength(1); // only the linked grant
     unmount();
     grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
     extra["GET /api/compliance/me/reviews"] = [{ ...open, area: "cluster:c1", rows: [item("b:x", loose), item("b:rb", binding)] }];
@@ -431,7 +431,7 @@ describe("Access", () => {
     show();
     expect(await screen.findByText(/ClusterRole view. Not matched to a person/)).toBeTruthy();
     expect(screen.getAllByText(/Not matched to a person/)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Undo link", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Undo link/, hidden: true })).toBeNull();
   });
 
   it("names leavers who still hold a grant", async () => {

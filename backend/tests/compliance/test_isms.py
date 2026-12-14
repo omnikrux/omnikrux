@@ -139,6 +139,18 @@ async def test_coverage_and_export_hold_what_the_period_has(comp, app_for):
         risks = next(n for n in names if n.endswith("records/risk.csv"))
         assert "'=1+1" in z.read(risks).decode()
         assert "audit/records.json" in names
+    # the export reads the log page by page; a page that fails says the log was cut
+    comp.hub.changes = [change("a1", approver="bo@x.io"), change("a2", approver="bo@x.io")]
+    comp.hub.changes_page, comp.hub.changes_fail_after = 1, 1
+    answer = await admin.get(f"/api/compliance/export?period={period}&layout=soc2")
+    with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
+        assert len(json.loads(z.read("CC8.1/changes.json"))["changes"]) == 1
+        assert "Only the oldest are here" in z.read("README.txt").decode()
+    comp.hub.changes_fail_after = None
+    answer = await admin.get(f"/api/compliance/export?period={period}&layout=soc2")
+    with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
+        assert len(json.loads(z.read("CC8.1/changes.json"))["changes"]) == 2
+        assert "Only the oldest" not in z.read("README.txt").decode()
     comp.hub.audit_refused = True
     answer = await admin.get(f"/api/compliance/export?period={period}")
     with zipfile.ZipFile(io.BytesIO(answer.content)) as z:

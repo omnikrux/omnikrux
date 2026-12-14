@@ -137,23 +137,23 @@ async def _relink(
     """After a hand link changes: whom each open review's undecided or self-decided item about
     this subject is about, and who decides it. Nobody decides their own access: an item that
     becomes the reviewer's own goes to an Admin, and a decision its decider made on their own
-    access is cleared. Returns the "<review>/<item>" keys changed.
-    shortcut: an item an Admin already decided keeps that decision even if the link names that
-    Admin; upgrade if links get made by people other than Admins."""
+    access is cleared. Returns the "<review>/<item>" keys changed, and those of them nobody may
+    decide now (every Admin is concerned: the review can only be cancelled)."""
     v = access.view(held["read"], links, held["prefixes"], now)
     rows = [r for r in v["_rows"] if r["area"] == area]
     hit = {r["key"]: r for r in rows if r["subject"].get("id") == subject and not r["key"].startswith("m:")}  # fmt: skip
     going = {r.id: r for r in held["reviews"] if not r.closed_at and r.area == area}
     if not hit or not going:
-        return []
+        return [], []
     people = access.People(held["read"].get("hub") or {}, now)
     about = access.about(rows, people)
+    admins = access.deciders(held["read"].get("hub") or {}, people, access.kept_people(v))
     items = await session.scalars(
         select(ReviewItem).where(
             ReviewItem.review_id.in_(list(going)), ReviewItem.key.in_(list(hit))
         )
     )
-    changed = []
+    changed, stuck = [], []
     for i in items:
         if i.not_by is None or i.gone_at:
             continue
@@ -163,7 +163,9 @@ async def _relink(
             was = own  # the reviewer
         else:
             was = set() if i.decider == "admin" else access.ids_of(people, i.decider)
-        if i.decision and was & concerned:  # they decided their own access
+        # shortcut: a decider with no email is not recognised here, add their user id to items if Admins without email become common
+        who = access.ids_of(people, i.decided_by) if i.decided_by else set()
+        if i.decision and (was | who) & concerned:  # they decided their own access
             i.decision = i.reason = i.decided_at = i.decided_by = None
         if not i.decision and not concerned & own:
             i.decider = None
@@ -175,7 +177,9 @@ async def _relink(
         }
         if (i.decider, i.decision, i.not_by, i.row) != before:
             changed.append(f"{i.review_id}/{i.key}")
-    return changed
+            if i.decider == "admin" and not i.decision and all(a & concerned for a in admins):
+                stuck.append(f"{i.review_id}/{i.key}")
+    return changed, stuck
 
 
 @router.post("/links", dependencies=WRITE, status_code=204)
@@ -202,14 +206,14 @@ async def link(body: LinkIn, request: Request) -> Response:
                 owner=(body.owner or "").strip() or None, reason=body.reason.strip(), at=state.clock(), by=actor)  # fmt: skip
     links = [lk for lk in held["links"] if (lk.area, lk.subject) != (body.area, body.subject)]
     async with state.sessionmaker() as session:
-        moved = await _relink(session, held, [*links, made], body.area, body.subject, state.clock())
+        moved, stuck = await _relink(session, held, [*links, made], body.area, body.subject, state.clock())  # fmt: skip
 
         async def work() -> None:
             await session.merge(made)
             await session.commit()
 
         await scan.audited(state, actor, "compliance_access_link", "Access", body.subject,
-                           body.model_dump() | {"reviews": moved}, work)  # fmt: skip
+                           body.model_dump() | {"reviews": moved, "nobody_decides": stuck}, work)  # fmt: skip
     return Response(status_code=204)
 
 
@@ -225,10 +229,10 @@ async def unlink(area: str, subject: str, request: Request) -> Response:
     actor = actor_of(request)
     links = [lk for lk in held["links"] if lk is not gone]
     async with state.sessionmaker() as session:
-        moved = (
+        moved, stuck = (
             await _relink(session, held, links, area, subject, state.clock())
             if held["read"]
-            else []
+            else ([], [])
         )
 
         async def work() -> None:
@@ -236,7 +240,8 @@ async def unlink(area: str, subject: str, request: Request) -> Response:
             await session.commit()
 
         details = {"area": area, "subject": subject, "person": gone.person, "service": gone.service,
-                   "owner": gone.owner, "reason": gone.reason, "by": gone.by, "reviews": moved}  # fmt: skip
+                   "owner": gone.owner, "reason": gone.reason, "by": gone.by, "reviews": moved,
+                   "nobody_decides": stuck}  # fmt: skip
         await scan.audited(
             state, actor, "compliance_access_unlink", "Access", subject, details, work
         )
@@ -348,7 +353,7 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
         made.append(ReviewItem(review_id=found.id, key=r["key"], row=r, decider=decider,
                                not_by=sorted(concerned)))  # fmt: skip
 
-    admins = access.deciders(held["read"].get("hub") or {}, people)
+    admins = access.deciders(held["read"].get("hub") or {}, people, access.kept_people(v))
     stuck = next((i for i in made if i.decider == "admin" and all(a & set(i.not_by) for a in admins)), None)  # fmt: skip
     if stuck:
         raise fail(409, "nobody_decides",
@@ -482,7 +487,9 @@ async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
             raise fail(409, "always_there", "The break-glass account can't be removed: keep it.")
 
         async def work() -> None:
-            item.decision, item.decided_at, item.decided_by = body.decision, state.clock(), actor
+            # the email, so a later link can tell whose decision it was
+            item.decision, item.decided_at = body.decision, state.clock()
+            item.decided_by = _email(request) or actor
             item.reason = (body.reason or "").strip() or None
             await session.flush()
             await access.close_done(session, state.clock())

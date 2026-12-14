@@ -577,11 +577,16 @@ def holders(hub: dict, people: People, roles: set[str]) -> set[str]:
     return out
 
 
-def deciders(hub: dict, people: People) -> list[set[str]]:
+def kept_people(v: dict) -> set[str]:
+    """The people an Admin marked as kept outside the directory on purpose: not leavers."""
+    return {p["key"] for p in v["people"] if p["marked"]}
+
+
+def deciders(hub: dict, people: People, keep: set[str]) -> list[set[str]]:
     """The ids of each Admin on Compliance who may decide a routed item: never break-glass (who
-    is behind it is not known), never someone who left."""
+    is behind it is not known), never someone who left (unless `keep` marks them kept)."""
     return [ids(people, k) for k in holders(hub, people, {"admin"})
-            if not people.by[k]["break_glass"] and people.by[k]["status"] not in LEFT]  # fmt: skip
+            if not people.by[k]["break_glass"] and (people.by[k]["status"] not in LEFT or k in keep)]  # fmt: skip
 
 
 def ids_of(people: People, email: str) -> set[str]:
@@ -592,14 +597,15 @@ def ids_of(people: People, email: str) -> set[str]:
 
 def reroute(v: dict, hub: dict, reviews: list[Review], items: list[ReviewItem], now: datetime):
     """After a whole people read: an open item routed to a starter who left (not in the read, gone,
-    disabled, or no longer Operator on Compliance) goes to any Admin it is not about (with none, it
+    disabled and not marked kept, or no longer Operator on Compliance) goes to any Admin it is not about (with none, it
     stays: the review can only be cancelled). In memory; returns the items moved."""
     if not whole(v, "omnikrux"):
         return []
     people = People(hub, now)
+    keep = kept_people(v)
     staying = {k for k in holders(hub, people, {"operator", "admin"})
-               if people.by[k]["status"] not in LEFT}  # fmt: skip
-    admins = deciders(hub, people)
+               if people.by[k]["status"] not in LEFT or k in keep}  # fmt: skip
+    admins = deciders(hub, people, keep)
     going = {r.id for r in reviews if not r.closed_at}
     moved = []
     for i in items:

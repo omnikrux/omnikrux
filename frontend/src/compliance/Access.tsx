@@ -91,7 +91,7 @@ function Unlink({ row }: { row: AccessRow }) {
   const admin = useCan("compliance", "admin");
   const undo = useAccessChange(unlinkSubject);
   if (!admin || !row.link || !row.subject.id) return null;
-  return <><button type="button" className={s.btn} disabled={undo.isPending} onClick={() => undo.mutate({ area: row.area, subject: row.subject.id! })}>Undo link</button><Failed error={undo.error} /></>;
+  return <><button type="button" className={s.btn} aria-label={`Undo link of ${row.subject.name}`} disabled={undo.isPending} onClick={() => undo.mutate({ area: row.area, subject: row.subject.id! })}>Undo link</button><Failed error={undo.error} /></>;
 }
 
 function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: string }) {

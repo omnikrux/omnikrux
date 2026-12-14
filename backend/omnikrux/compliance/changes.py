@@ -7,7 +7,6 @@ shortcut: "production" is what the owning app calls production now (a cluster's 
 protected cloud environment), not what it was when the change was made; keep the flag in the
 audit record when an app starts recording it."""
 
-import asyncio
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -103,7 +102,8 @@ async def log(state: Any, start: date, end: date, person=None) -> dict:
         out["sessions"] += got.get("sessions") or []
         after = got.get("next")
         if not after:  # an older hub with no `next` says a cut read as truncated
-            return out | {"truncated": bool(got.get("truncated"))}
+            cut = got.get("truncated") or got.get("sessions_truncated")
+            return out | {"truncated": bool(cut)}
     return out | {"truncated": True}
 
 
@@ -118,10 +118,9 @@ async def read(state: Any, now: datetime) -> dict:
             changes = {"error": _words(exc, "OmniKrux")}
     plans = sorted({c["plan"] for c in (changes or {}).get("changes", []) if c["plan"]})
     asks = [plans[i : i + PLANS_ASKED] for i in range(0, len(plans), PLANS_ASKED)] or [[]]
-    kube, *clouds = await asyncio.gather(
-        _relay(state, "kubernetes/evidence", "Kubernetes"),
-        *(_relay(state, "infra/evidence", "Cloud", {"plans": a}) for a in asks),
-    )
+    kube = await _relay(state, "kubernetes/evidence", "Kubernetes")
+    # one batch at a time: each makes Cloud read its environments again
+    clouds = [await _relay(state, "infra/evidence", "Cloud", {"plans": a}) for a in asks]
     bad = [c for c in clouds if c is None or "error" in c]  # None: Cloud is not installed
     cloud = bad[0] if bad else clouds[0] | {"plans": {k: p for c in clouds for k, p in c["plans"].items()}}  # fmt: skip
     return {"window": span and [d.isoformat() for d in span], "changes": changes,

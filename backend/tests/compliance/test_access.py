@@ -586,3 +586,57 @@ async def test_a_starter_who_left_hands_their_items_to_an_admin(comp, app_for):
     zed = await app_for("admin", "zed@x.io", "u-zed")
     assert (await zed.post(f"/api/compliance/me/reviews/{review['id']}/decide",
                            json={"key": "g:g1", "decision": "keep"})).status_code == 204  # fmt: skip
+
+
+async def test_an_admins_decision_on_what_turns_out_their_own_access_is_cleared(comp, app_for):
+    an_access(comp)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    review = (await (await app_for("operator")).post(
+        "/api/compliance/access/reviews", json={"area": "omnikrux", "reviewer": "ana@x.io"})).json()  # fmt: skip
+    zed = await app_for("admin", "zed@x.io", "u-zed")
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    assert (await zed.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 204
+    # the cluster binding eve@x.io is not Ana's: Zed may keep it as Ana's reviewer would
+    key = "b:RoleBinding/dev/devs/User//eve@x.io"
+    cluster = (await (await app_for("operator")).post(
+        "/api/compliance/access/reviews", json={"area": "cluster:c1", "reviewer": "ana@x.io"})).json()  # fmt: skip
+    ana = await app_for("member", "ana@x.io", "u-ana")
+    to = f"/api/compliance/me/reviews/{cluster['id']}/decide"
+    assert (await ana.post(to, json={"key": key, "decision": "keep"})).status_code == 204
+    link = {
+        "area": "cluster:c1",
+        "subject": "User:eve@x.io",
+        "person": "d:oid-ana",
+        "reason": "hers",
+    }
+    assert (await admin.post("/api/compliance/access/links", json=link)).status_code == 204
+    # now an Admin keeps it; then a link shows it is Zed's: his decision is cleared
+    assert (await zed.post(to, json={"key": key, "decision": "keep"})).status_code == 204
+    again = link | {"person": "d:oid-zed", "reason": "his after all"}
+    assert (await admin.post("/api/compliance/access/links", json=again)).status_code == 204
+    rows = (await zed.get("/api/compliance/me/reviews")).json()
+    mine = {r["id"]: r for r in rows}.get(cluster["id"])
+    item = next(i for i in (await ana.get("/api/compliance/me/reviews")).json()
+                if i["id"] == cluster["id"])["rows"]  # fmt: skip
+    eve = next(i for i in item if i["key"] == key)
+    assert eve["decision"] is None and eve["decider"] is None  # Zed's, so Ana decides it again
+    assert mine is None or all(i["key"] != key for i in mine["rows"])
+
+
+async def test_a_starter_marked_kept_keeps_their_items_and_counts_as_an_admin(comp, app_for):
+    an_access(comp)
+    comp.hub.access["users"].append({"id": "u-op", "kind": "sso", "name": "Op", "email": "op@x.io", "groups": []})  # fmt: skip
+    comp.hub.access["grants"].append(grant("g7", "u-op", "compliance", "operator"))
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    kept = {"area": "people", "subject": "u:u-op", "reason": "contractor, no directory account"}
+    assert (await admin.post("/api/compliance/access/links", json=kept)).status_code == 204
+    starter = await app_for("operator", "op@x.io", "u-op")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await starter.post("/api/compliance/access/reviews", json=start)).json()
+    await admin.post("/api/compliance/scans")
+    rows = (await starter.get("/api/compliance/me/reviews")).json()
+    assert [r["id"] for r in rows] == [review["id"]] and rows[0]["rows"]
+    scan = [r for r in comp.hub.audit if r["action"] == "compliance_scan"][-1]
+    assert "rerouted" not in scan["details"]
