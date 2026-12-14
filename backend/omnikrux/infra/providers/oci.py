@@ -309,8 +309,10 @@ async def _scim(ctx, url: str, action: str) -> list[dict]:
             raise CloudError(f"It holds more than {_DOMAIN_CAP:,} entries.")
         out += [r for r in got if isinstance(r, dict)]
         start += len(got)
-        if not got or start > total:
+        if start > total:
             return out
+        if not got:  # a list that stops short was not read in full
+            raise CloudError(f"{_CLOUD} stopped after {start - 1} of {total} entries.")
 
 
 async def _domain(ctx, domain: dict, label: str, tenancy: str, seen: dict[str, Found]) -> list:
@@ -321,8 +323,9 @@ async def _domain(ctx, domain: dict, label: str, tenancy: str, seen: dict[str, F
         raise CloudError("Oracle Cloud gave no address for it.")
     found = []
     for type_, path, field in _SCIM:
-        for r in await _scim(ctx, f"{url.rstrip('/')}/admin/v1/{path}?count=500&attributes="
-                             "ocid,displayName,userName,active,emails", f"read {path} in {label}"):  # fmt: skip
+        asked = "ocid,userName,displayName,active,emails" if type_ == "User" else "ocid,displayName"
+        for r in await _scim(ctx, f"{url.rstrip('/')}/admin/v1/{path}?count=500&attributes={asked}",
+                             f"read {path} in {label}"):  # fmt: skip
             if not isinstance(ocid := r.get("ocid") or r.get("id"), str):
                 continue
             name = r.get(field) or r.get("displayName") or ocid
