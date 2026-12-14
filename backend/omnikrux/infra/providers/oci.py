@@ -314,7 +314,8 @@ async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str,
                 f.state = (d.get("lifecycleState") or "").lower() or None
                 f.props = _hide(d)
                 if type_ == "User":
-                    f.facts["email"] = d.get("email")
+                    # an unverified address could be anyone's, and Access matches people by it
+                    f.facts["email"] = d.get("email") if d.get("emailVerified") else None
                 principals.append(f)
         for f_id, statements in _grants(await every("policies"), principals).items():
             f = seen[f_id]

@@ -18,8 +18,8 @@ CAP = 2000  # principals in one answer, all accounts together: well under the re
 # Each principal type and whether it is a person by default (else a service identity).
 PRINCIPALS = {
     "iam:user": True, "iam:role": False, "iam.googleapis.com/ServiceAccount": False,
-    "entra:user": True, "entra:group": True, "entra:serviceprincipal": False,
-    "entra:managedidentity": False, "User": True, "Group": True, "DynamicGroup": False,
+    "entra:user": True, "entra:group": False, "entra:serviceprincipal": False,
+    "entra:managedidentity": False, "User": True, "Group": False, "DynamicGroup": False,
 }  # fmt: skip
 # The other providers say "IAM not read yet" until their inventory reads principals.
 READS_IAM = {"aws", "gcp", "azure", "oci"}

@@ -363,7 +363,7 @@ async def test_who_holds_a_role_is_listed_and_a_refused_read_never_passes(tmp_pa
         got = {p["native_id"]: (p["type"], p["name"], p["person"]) for p in shared["principals"]}
         assert got == {
             "p-user": ("entra:user", "p-user", True),
-            "p-group": ("entra:group", "p-group", True),
+            "p-group": ("entra:group", "p-group", False),
             "p-app": ("entra:serviceprincipal", "p-app", False),
             "p-mi": ("entra:managedidentity", "api", False),
         }

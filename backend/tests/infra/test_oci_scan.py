@@ -159,7 +159,8 @@ async def test_users_and_groups_are_listed_with_what_policies_grant_them(tmp_pat
         doc = {"compartmentId": TENANCY, "lifecycleState": "ACTIVE", **doc}
         lists.setdefault((REGION, f"identity/20160918/{path}"), []).append(doc)
 
-    add("users", id="u1", name="ana", email="ana@example.test")
+    add("users", id="u1", name="ana", email="ana@example.test", emailVerified=True)
+    add("users", id="u3", name="bo", email="ana@example.test")
     add("users", id="u2", name="gone", lifecycleState="DELETED")
     add("groups", id="g1", name="Admins")
     add("dynamicGroups", id="d1", name="nodes")
@@ -180,7 +181,8 @@ async def test_users_and_groups_are_listed_with_what_policies_grant_them(tmp_pat
         got = {(p["type"], p["name"], p["email"], p["person"]) for p in shared["principals"]}
         assert got == {
             ("User", "ana", "ana@example.test", True),
-            ("Group", "Admins", None, True),
+            ("User", "bo", None, True),
+            ("Group", "Admins", None, False),
             ("DynamicGroup", "nodes", None, False),
         }
         assert admins in await grants(it, "g1") and nodes in await grants(it, "d1")
@@ -193,4 +195,4 @@ async def test_users_and_groups_are_listed_with_what_policies_grant_them(tmp_pat
         await it.synced(seconds=20)
         shared = await read(it)
         assert "read all-resources" in shared["error"]
-        assert {p["name"] for p in shared["principals"]} == {"ana", "Admins", "nodes"}
+        assert {p["name"] for p in shared["principals"]} == {"ana", "bo", "Admins", "nodes"}
