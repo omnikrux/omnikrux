@@ -179,6 +179,14 @@ _GCP = {
     "monitoring.googleapis.com/AlertPolicy": ("Alert policies", "Monitoring"),
 }
 TYPES |= _GCP
+# Who holds a role in an Azure subscription; they live in Entra ID, not in Resource Graph
+_ENTRA = {
+    "entra:user": "Users with a role",
+    "entra:group": "Groups with a role",
+    "entra:serviceprincipal": "Service principals with a role",
+    "entra:managedidentity": "Managed identities with a role",
+}
+TYPES |= {type_: (name, "Security and identity") for type_, name in _ENTRA.items()}
 # Oracle Cloud resource types have no service prefix: Resource Search names them bare
 _OCI = {
     "Instance": ("Compute instances", "Compute"),
@@ -422,8 +430,12 @@ _ORACLE = {
     "SecurityList": _AZURE["network/networksecuritygroups"],
     "LoadBalancer": _BALANCER,
     "ClustersCluster": COLUMNS["eks:cluster"][:4],
+    "User": GENERIC,
+    "Group": [*GENERIC, ("grants", "Policy statements")],
+    "DynamicGroup": [*GENERIC, ("grants", "Policy statements")],
 }  # fmt: skip
 COLUMNS |= {type_: [*cols, _COMPARTMENT] for type_, cols in _ORACLE.items()}
+COLUMNS |= {type_: [*GENERIC, ("roles", "Roles")] for type_ in _ENTRA}
 
 
 # Proxmox: one server or cluster per account

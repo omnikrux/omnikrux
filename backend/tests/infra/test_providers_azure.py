@@ -23,6 +23,8 @@ def access(sub):
     return {
         f"{base}Authorization/permissions?api-version=2022-04-01": {"value": [{"actions": ["*"]}]},
         f"{base}Resources/deploymentStacks?api-version=2024-03-01": {"value": []},
+        f"{base}Authorization/roleDefinitions?api-version=2022-04-01": {"value": []},
+        f"{base}Authorization/roleAssignments?api-version=2022-04-01": {"value": []},
     }
 
 

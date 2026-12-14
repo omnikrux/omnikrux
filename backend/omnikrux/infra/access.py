@@ -1,5 +1,5 @@
 """Who reaches each cloud account, read only, for the Compliance Access area through the hub relay:
-the IAM principals the inventory already lists. Nothing new is asked of any cloud. And, for the
+the IAM principals the inventory already lists. Nothing is asked of a cloud here. And, for the
 Compliance change checks, each environment's second-approver policy and the applied plans."""
 
 from datetime import UTC, datetime
@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from omnikrux.infra.models import Account, Environment, Plan, Resource
+from omnikrux.infra.models import Account, Coverage, Environment, Plan, Resource
 from omnikrux.infra.routes import Session, iso
 from omnikrux.security import compliance
 
@@ -16,15 +16,20 @@ internal = APIRouter(prefix="/internal")
 
 CAP = 2000  # principals in one answer, all accounts together: well under the relay's 1.5 MB
 # Each principal type and whether it is a person by default (else a service identity).
-PRINCIPALS = {"iam:user": True, "iam:role": False, "iam.googleapis.com/ServiceAccount": False}
-# shortcut: only AWS and Google Cloud inventories list IAM principals; Azure, OCI and the rest
-# say "IAM not read yet" until their inventory reads principals (no new paid API for it).
-READS_IAM = {"aws", "gcp"}
+PRINCIPALS = {
+    "iam:user": True, "iam:role": False, "iam.googleapis.com/ServiceAccount": False,
+    "entra:user": True, "entra:group": True, "entra:serviceprincipal": False,
+    "entra:managedidentity": False, "User": True, "Group": True, "DynamicGroup": False,
+}  # fmt: skip
+# The other providers say "IAM not read yet" until their inventory reads principals.
+READS_IAM = {"aws", "gcp", "azure", "oci"}
+# Their readers write an "iam" coverage row every time, so none means the inventory is older.
+_REPORTS_IAM = {"azure", "oci"}
 
 
 def _email(r: Resource) -> str | None:
-    for value in (r.name, r.native_id.rsplit("/", 1)[-1]):
-        if "@" in value:
+    for value in (r.facts.get("email"), r.name, r.native_id.rsplit("/", 1)[-1]):
+        if value and "@" in value:
             return value
     return None
 
@@ -45,6 +50,21 @@ async def access(session: Session) -> dict:
             "id": r.id, "native_id": r.native_id, "name": r.name, "type": r.type,
             "person": PRINCIPALS[r.type], "email": _email(r), "last_seen": iso(r.last_seen),
         })  # fmt: skip
+    iam: dict[str, list] = {}
+    for c in await session.scalars(select(Coverage).where(Coverage.service == "iam")):
+        iam.setdefault(c.account_id, []).append(c)
+
+    def error(a: Account) -> str | None:
+        """Why this account's principals may not be all of them."""
+        if a.error:
+            return a.error.get("message")
+        rows_ = iam.get(a.id, [])
+        if bad := next((c for c in rows_ if c.status != "read"), None):
+            return f"IAM was not fully read: {bad.message or bad.status}"
+        if not rows_ and a.provider in _REPORTS_IAM:
+            return "IAM has not been read yet. The next inventory reads it."
+        return None
+
     return {
         "accounts": [
             {
@@ -52,7 +72,7 @@ async def access(session: Session) -> dict:
                 "name": a.name,
                 "provider": a.provider,
                 "updated_at": iso(a.updated_at),
-                "error": (a.error or {}).get("message"),
+                "error": error(a),
                 "iam": a.provider in READS_IAM,
                 "principals": by.get(a.id, []) if a.provider in READS_IAM else [],
             }

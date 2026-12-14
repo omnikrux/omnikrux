@@ -25,7 +25,16 @@ from tests.infra.oci_estate import (
     estate,
 )  # fmt: skip
 
-SERVICES = ("query", "iaas", "database", "mysql", "objectstorage", "dns", "containerengine")
+SERVICES = (
+    "identity",
+    "query",
+    "iaas",
+    "database",
+    "mysql",
+    "objectstorage",
+    "dns",
+    "containerengine",
+)
 
 
 @asynccontextmanager
@@ -140,3 +149,48 @@ async def test_the_split_goes_by_compartment_first_and_the_home_bar_counts_oracl
         assert sum(code[k] for k in parts) == len(fake_cloud.oci.search[REGION]), code
         assert code["cloud_made"] and code["elsewhere"] and code["not_yet"], code
         assert code["states_to_write"] > 0, code
+
+
+async def test_users_and_groups_are_listed_with_what_policies_grant_them(tmp_path, fake_cloud):
+    estate(fake_cloud)
+    lists = fake_cloud.oci.lists
+
+    def add(path, **doc):
+        doc = {"compartmentId": TENANCY, "lifecycleState": "ACTIVE", **doc}
+        lists.setdefault((REGION, f"identity/20160918/{path}"), []).append(doc)
+
+    add("users", id="u1", name="ana", email="ana@example.test")
+    add("users", id="u2", name="gone", lifecycleState="DELETED")
+    add("groups", id="g1", name="Admins")
+    add("dynamicGroups", id="d1", name="nodes")
+    admins = "Allow group 'Default'/'Admins' to manage all-resources in tenancy"
+    nodes = "allow dynamic-group id d1 to use keys in tenancy"
+    add("policies", id="p1", name="p", statements=[admins, nodes, "Allow group Else to read x"])
+
+    async def read(it):
+        return (await it.client.get("/internal/access")).json()["accounts"][0]
+
+    async def grants(it, ocid):
+        found = await get(it, f"resources/{rules.resource_id('oci1', ocid)}")
+        return json.dumps(found)
+
+    async with oci_app(tmp_path, fake_cloud) as it:
+        shared = await read(it)
+        assert shared["iam"] and not shared["error"]
+        got = {(p["type"], p["name"], p["email"], p["person"]) for p in shared["principals"]}
+        assert got == {
+            ("User", "ana", "ana@example.test", True),
+            ("Group", "Admins", None, True),
+            ("DynamicGroup", "nodes", None, False),
+        }
+        assert admins in await grants(it, "g1") and nodes in await grants(it, "d1")
+
+        add("domains", id="x1", displayName="Partners", type="SECONDARY")
+        await it.synced(seconds=20)
+        assert "Only the Default identity domain" in (await read(it))["error"]
+
+        fake_cloud.oci.refused.add((REGION, "identity/20160918/users"))
+        await it.synced(seconds=20)
+        shared = await read(it)
+        assert "read all-resources" in shared["error"]
+        assert {p["name"] for p in shared["principals"]} == {"ana", "Admins", "nodes"}

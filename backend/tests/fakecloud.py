@@ -56,6 +56,14 @@ _AZURE_STACKS = re.compile(
     rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Resources/deploymentStacks",
     re.IGNORECASE,
 )
+_AZURE_ASSIGNMENTS = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Authorization/roleAssignments",
+    re.IGNORECASE,
+)
+_AZURE_ROLES = re.compile(
+    rf"/subscriptions/(?P<sub>{_GUID})/providers/Microsoft\.Authorization/roleDefinitions",
+    re.IGNORECASE,
+)
 _READ_ONLY = (
     ("POST", _AZURE_TOKEN),
     ("GET", _AZURE_SUBSCRIPTION),
@@ -64,6 +72,8 @@ _READ_ONLY = (
     ("GET", _AZURE_SUBSCRIPTIONS),
     ("GET", _AZURE_PERMISSIONS),
     ("GET", _AZURE_STACKS),
+    ("GET", _AZURE_ASSIGNMENTS),
+    ("GET", _AZURE_ROLES),
     ("POST", _AZURE_GRAPH),  # a query: it reads
 )
 
@@ -98,6 +108,9 @@ class FakeAzure:
         self.graph_page = 7
         self.partial: set[str] = set()  # subscriptions with no role on all of it
         self.stacks: dict[str, list[dict]] = {}
+        self.assignments: dict[str, list[dict]] = {}
+        self.roles: dict[str, list[dict]] = {}
+        self.iam_denied: set[str] = set()
 
     def login(self, token: str, tenant: str) -> None:
         """A live ARM token, as if the hub had already signed in."""
@@ -251,6 +264,12 @@ class FakeAzure:
             return web.json_response({"value": granted})
         if route is _AZURE_STACKS:
             return web.json_response({"value": self.stacks.get(sub, [])})
+        if route is _AZURE_ASSIGNMENTS:
+            if sub in self.iam_denied:
+                return _arm_error(403, "AuthorizationFailed", "No role assignment read.")
+            return web.json_response({"value": self.assignments.get(sub, [])})
+        if route is _AZURE_ROLES:
+            return web.json_response({"value": self.roles.get(sub, [])})
         if route is _AZURE_SUBSCRIPTION:
             return web.json_response({"subscriptionId": sub, "displayName": subscription["name"]})
         if route is _AZURE_CLUSTERS:

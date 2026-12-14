@@ -10,19 +10,19 @@ from tests.infra.test_compliance_reason import ready_plan, switch
 from tests.infra.test_environments import new_env
 
 AWS = {"id": "aws1", "provider": "aws", "name": "Acme", "scope": "111122223333"}
-AZURE = {"id": "az1", "provider": "azure", "name": "Shop", "scope": "sub-1"}
+OTHER = {"id": "hz1", "provider": "hetzner", "name": "Shop", "scope": "proj-1"}
 
 
 async def test_shares_iam_principals_and_says_when_iam_is_not_read(infra):
-    infra.hub.accounts = [AWS, AZURE]
+    infra.hub.accounts = [AWS, OTHER]
     made = replace(aws("AWSServiceRoleForSupport", "iam:role"), ownership="cloud_made")
     infra.readers["aws"].resources = [
         aws("ana@example.com", "iam:user"), aws("deployer", "iam:role"), made,
         aws("shop-bucket", "s3:bucket"),
     ]  # fmt: skip
-    infra.readers["azure"].resources = []
+    infra.readers["hetzner"].resources = []
     await infra.synced("aws1")
-    await infra.synced("az1")
+    await infra.synced("hz1")
     answer = await infra.client.get("/internal/access")
     assert answer.status_code == 200, answer.text
     body = answer.json()
@@ -68,3 +68,12 @@ async def test_shares_each_environments_second_approver_and_the_asked_plans(infr
     assert (await infra.client.post("/internal/evidence", json={})).json() == {
         "error": "Not known."
     }
+
+
+async def test_azure_before_its_first_iam_read_is_not_read_as_having_nobody(infra):
+    azure = {"id": "az1", "provider": "azure", "name": "Shop", "scope": "sub-1"}
+    infra.hub.accounts = [azure]
+    infra.readers["azure"].resources = []
+    await infra.synced("az1")
+    shop = (await infra.client.get("/internal/access")).json()["accounts"][0]
+    assert shop["iam"] is True and "IAM has not been read yet" in shop["error"]
