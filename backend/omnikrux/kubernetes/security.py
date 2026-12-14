@@ -59,6 +59,10 @@ async def _read(api: ApiClient, path: str, action: str, shape: Callable, *, tabl
         if isinstance(exc, ApiException) and exc.status == 404:
             return None
         return {"error": words(exc, action, cloud=isinstance(api, CloudApiClient))}
+    except ValueError:  # a 2xx that is not JSON, such as a proxy's page
+        body = None
+    if not isinstance(body, dict):
+        return {"error": f"Couldn't {action}: the cluster did not answer with a list."}
     columns = [_d(c).get("name") for c in _list(body.get("columnDefinitions"))]
     if table and (body.get("kind") != "Table" or "Type" not in columns):
         return {"error": f"Couldn't {action}: the cluster did not answer as a table."}
@@ -159,6 +163,10 @@ async def _trivy(api: ApiClient) -> dict:
         return {"installed": False}
     if "error" in vulns:
         return vulns
+    for part in (vulns, config, exposed):  # each kind's own age, before the lists are cut
+        if part is not None and "items" in part:
+            stamps = [r["updated"] for r in part["items"] if isinstance(r["updated"], str)]
+            part["newest"] = max(stamps, default=None)
     if config is not None and "items" in config:  # only what failed, the rest is a count
         config["scanned"] = len(config["items"])
         config["items"] = [r for r in config["items"] if r["failed"]]
@@ -184,17 +192,20 @@ def _tls(item: dict) -> dict:
         cert = x509.load_pem_x509_certificate(b64decode(_d(item.get("data"))["tls.crt"]))
     except ODD:  # not base64, not PEM, or no tls.crt
         return out | {"error": "The certificate in tls.crt can't be read."}
-    try:
-        dns = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        names = dns.get_values_for_type(x509.DNSName)[:TOP_DNS]
-    except x509.ExtensionNotFound:
-        names = []
-    return out | {
-        "subject": _cn(cert.subject),
-        "issuer": _cn(cert.issuer),
-        "dns": names,
-        "not_after": cert.not_valid_after_utc.isoformat(),
-    }
+    try:  # cryptography parses lazily: a bad extension or name raises here, never drops it
+        try:
+            dns = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            names = dns.get_values_for_type(x509.DNSName)[:TOP_DNS]
+        except x509.ExtensionNotFound:
+            names = []
+        return out | {
+            "subject": _cn(cert.subject),
+            "issuer": _cn(cert.issuer),
+            "dns": names,
+            "not_after": cert.not_valid_after_utc.isoformat(),
+        }
+    except ODD:
+        return out | {"error": "The certificate in tls.crt can't be read."}
 
 
 def _ready(status: dict) -> bool:

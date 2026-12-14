@@ -58,6 +58,7 @@ def _vulnerabilities(part: dict | None) -> dict | None:
         "reports": len(items),
         "critical": sum(c["critical"] for c in counts),
         "high": sum(c["high"] for c in counts),
+        "newest": part.get("newest"),
         "items": [_top(r) for r in found[:KEEP_REPORTS]],
         "truncated": part["truncated"] or len(found) > KEEP_REPORTS,
     }
@@ -81,10 +82,9 @@ def _capped(part: dict | None) -> dict | None:
 
 def _newest(trivy: dict) -> str | None:
     stamps = [
-        r["updated"]
-        for key in ("vulnerabilities", "config", "secrets")
-        for r in (trivy.get(key) or {}).get("items") or ()
-        if isinstance(r.get("updated"), str)
+        part["newest"]
+        for part in (trivy.get(k) for k in ("vulnerabilities", "config", "secrets"))
+        if isinstance(part, dict) and isinstance(part.get("newest"), str)
     ]
     return max(stamps, default=None)
 
@@ -119,6 +119,8 @@ def kept(summary: dict) -> dict:
     }
 
 
+# shortcut: every Viewer on Compliance sees every cluster read, not only their Kubernetes
+# scopes; filter by the person's scopes once the Security pages need per-cluster access.
 async def _cluster(state: Any, cluster: dict) -> dict:
     name = cluster.get("name") or cluster["id"]
     if not relayable(cluster["id"]):
@@ -130,6 +132,9 @@ async def _cluster(state: Any, cluster: dict) -> dict:
     if isinstance(got, dict) and isinstance(got.get("error"), str):
         return {"name": name, "error": got["error"]}
     try:
+        parts = (got["trivy"], got["certificates"]["tls"], got["secrets"])
+        if all(isinstance(p, dict) and "error" in p for p in parts):
+            return {"name": name, "error": parts[0]["error"]}  # nothing read: it did not answer
         return {"name": name, **kept(got)}
     except (AttributeError, TypeError, KeyError):
         return {"name": name, "error": "The Kubernetes app gave an answer this can't read."}

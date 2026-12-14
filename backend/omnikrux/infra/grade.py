@@ -1074,6 +1074,8 @@ async def security(session: Session) -> dict:
     """Each account's security score and open security findings, read only, for the Compliance
     app through the hub relay (only Compliance may ask). The whole install, as the grade has it:
     nothing is graded again here."""
+    # shortcut: every Viewer on Compliance sees all accounts, not only their Cloud scopes; pass the
+    # person's scopes through the relay once Compliance shows findings per person.
     accounts = list(await session.scalars(select(Account).order_by(Account.name, Account.id)))
     grades = {g.account_id: g for g in await session.scalars(select(Grade))}
     rows = (await session.execute(

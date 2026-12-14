@@ -50,13 +50,13 @@ def summary() -> dict:
                 ]),
                 report("ReplicaSet/api", "docker.io/api:1", (0, 1)),
                 report("ReplicaSet/old", "docker.io/old:1", updated=ago(3)),
-            ], "truncated": False},
+            ], "truncated": False, "newest": ago(1)},
             "config": {"items": [
                 {"namespace": "shop", "workload": "Deployment/web", "container": None,
                  "updated": ago(1),
                  "failed": [{"id": "KSV017", "title": "Privileged container", "severity": "HIGH"}]},
-            ], "truncated": False, "scanned": 12},
-            "secrets": {"items": [], "truncated": False, "scanned": 3},
+            ], "truncated": False, "scanned": 12, "newest": ago(1)},
+            "secrets": {"items": [], "truncated": False, "scanned": 3, "newest": ago(1)},
         },
         "certificates": {
             "tls": {"items": [
@@ -162,16 +162,26 @@ def test_without_trivy_its_checks_say_so_and_the_rest_still_run():
 
 def test_old_trivy_reports_are_not_current():
     raw = summary()
-    for part in ("vulnerabilities", "config"):
-        for item in raw["trivy"][part]["items"]:
-            item["updated"] = ago(3)
+    for part in ("vulnerabilities", "config", "secrets"):
+        raw["trivy"][part]["newest"] = ago(3)
     found = results(security.kept(raw))
     assert found["K1"]["status"] == "fail" and "more than two days" in found["K1"]["found"]
     for check in ("K2", "K3", "K4"):  # old lists never pass as current
         assert found[check]["status"] == "unread" and "two days" in found[check]["found"]
-    raw["trivy"]["vulnerabilities"]["items"] = raw["trivy"]["config"]["items"] = []
+    raw = summary()  # vulnerability scans stopped while configuration audits go on
+    raw["trivy"]["vulnerabilities"]["newest"] = ago(9)
+    found = results(security.kept(raw))
+    assert found["K2"]["status"] == "unread" and found["K3"]["status"] == "fail"
+    raw["trivy"]["vulnerabilities"] |= {"items": [], "newest": None}
     found = results(security.kept(raw))  # installed, no report yet
     assert found["K2"]["status"] == "unread" and "not written" in found["K2"]["found"]
+
+
+def test_more_certificates_than_one_read_are_unread_never_a_pass():
+    raw = summary()
+    raw["certificates"]["tls"]["truncated"] = True
+    found = results(security.kept(raw))
+    assert found["K5"]["status"] == found["K6"]["status"] == "unread"
 
 
 def test_an_unreadable_certificate_is_unread_never_a_pass():
@@ -226,8 +236,17 @@ def test_a_cluster_that_did_not_answer_shows_as_such():
 
 async def test_a_scan_reads_through_the_relay_and_keeps_each_read(comp, app_for):
     facts_are(comp, FRESH)
-    comp.hub.clusters = [{"id": "c1", "name": "prod"}, {"id": "c2", "name": "test"}]
+    comp.hub.clusters = [
+        {"id": i, "name": n} for i, n in (("c1", "prod"), ("c2", "test"), ("c3", "edge"))
+    ]
+    down = summary() | {"trivy": {"error": "Can't reach the cluster."},
+                        "secrets": {"error": "Can't reach the cluster."}}  # fmt: skip
+    down["certificates"] = {
+        "tls": {"error": "Can't reach the cluster."},
+        "cert_manager": {"installed": False},
+    }
     comp.hub.security = {
+        "c3": down,
         "c1": summary(),
         "c2": (503, {"code": "app_not_responding", "message": "Kubernetes is not responding."}),
     }
@@ -244,6 +263,10 @@ async def test_a_scan_reads_through_the_relay_and_keeps_each_read(comp, app_for)
     read = kept["facts"]["security"]
     assert read["clusters"]["c1"] == {"name": "prod", **security.kept(summary())}
     assert read["clusters"]["c2"] == {"name": "test", "error": "Kubernetes is not responding."}
+    assert read["clusters"]["c3"] == {
+        "name": "edge",
+        "error": "Can't reach the cluster.",
+    }  # nothing read
     [cloud] = read["cloud"]["accounts"]
     assert cloud["open"] == 60 and len(cloud["findings"]) == security.KEEP_FINDINGS
     assert cloud["graded_at"] == ago(1) and cloud["score"] == 80  # the grade's own, as given
@@ -251,6 +274,7 @@ async def test_a_scan_reads_through_the_relay_and_keeps_each_read(comp, app_for)
     assert {p for p, _ in comp.hub.relayed} == {
         "/internal/relay/kubernetes/security/c1",
         "/internal/relay/kubernetes/security/c2",
+        "/internal/relay/kubernetes/security/c3",
         "/internal/relay/infra/security",
     }
     assert not any(person for _, person in comp.hub.relayed)

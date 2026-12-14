@@ -343,11 +343,12 @@ def _trivy_part(s: dict, key: str, what: str, now: datetime) -> dict:
         raise Unread(trivy["error"])
     if not trivy["installed"]:
         raise Unread(NO_TRIVY)
-    if trivy["newest"] is None:
-        raise Unread("Trivy Operator has not written a report yet, so this is not checked.")
-    if now - _when(trivy["newest"]) > timedelta(days=FRESH_DAYS):
-        raise Unread("Trivy's reports are more than two days old, so this is not checked.")
-    return _part(trivy[key], what)
+    part = _part(trivy[key], what)
+    if part.get("newest") is None:
+        raise Unread(f"Trivy Operator has not written {what} yet, so this is not checked.")
+    if now - _when(part["newest"]) > timedelta(days=FRESH_DAYS):
+        raise Unread(f"The newest {what} are more than two days old, so this is not checked.")
+    return part
 
 
 def _some(names: list[str]) -> str:
@@ -414,10 +415,12 @@ def _certificates(s: dict) -> list[tuple[str, datetime]]:
     """Each certificate once: a TLS Secret, then a cert-manager Certificate whose Secret was
     not listed."""
     tls = _part(s["certificates"]["tls"], "TLS secrets")
+    managed = s["certificates"]["cert_manager"]
+    if tls["truncated"] or managed.get("truncated"):  # one more page could hold an expired one
+        raise Unread("There are more certificates than one read holds, so this is not checked.")
     bad = [f"{c['namespace']}/{c['name']}" for c in tls["items"] if "error" in c]
     if bad:
         raise Unread(f"Certificates that could not be read: {_some(bad)}.")
-    managed = s["certificates"]["cert_manager"]
     if "error" in managed:
         raise Unread(managed["error"])
     listed = {(c["namespace"], c["name"]) for c in tls["items"]}
