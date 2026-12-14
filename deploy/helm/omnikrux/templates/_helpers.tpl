@@ -38,7 +38,8 @@ livenessProbe:
   failureThreshold: 6
 {{- end -}}
 {{/* The apps that join the hub, each with its own join key. */}}
-{{- define "omnikrux.appIds" -}}kubernetes monitoring email calendar infra compliance{{- end -}}
+{{- define "omnikrux.appPorts" -}}{"kubernetes": 8082, "monitoring": 8083, "email": 8084, "calendar": 8085, "infra": 8086, "compliance": 8087}{{- end -}}
+{{- define "omnikrux.appIds" -}}{{ include "omnikrux.appPorts" . | fromJson | keys | sortAlpha | join " " }}{{- end -}}
 {{/* The hub's environment: every app's join key (the key tells the hub which app calls). */}}
 {{- define "omnikrux.hubJoinKeys" -}}
 {{- range $id := splitList " " (include "omnikrux.appIds" .) }}
