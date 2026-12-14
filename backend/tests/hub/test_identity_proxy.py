@@ -1,7 +1,6 @@
 """X41: the hub tells an app who is calling, never what the browser claims, and closes a
 stream once its caller signs out or loses access."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
@@ -180,9 +179,6 @@ async def test_a_token_is_checked_by_id_as_itself(tmp_path):
         held = await people.add_grant("user", user.id, Grant("operator", "infra"))
         later = datetime.now(UTC) + timedelta(days=1)
         _, ci = await people.create_token("ci", maker, later, [Grant("operator", "infra")])
-        _, old = await people.create_token(
-            "old", maker, datetime.now(UTC) + timedelta(seconds=1), [Grant("operator", "infra")]
-        )
 
         async def by_id(*ids):
             status, body = await call(
@@ -198,8 +194,9 @@ async def test_a_token_is_checked_by_id_as_itself(tmp_path):
             ("cluster", "namespace", "environment")
         )
         assert await by_id(ci["id"]) == {ci["id"]: [operator]}
-        await asyncio.sleep(1.1)
-        assert await by_id(old["id"]) == {old["id"]: None}  # expired
+        clock, people._clock = people._clock, lambda: later + timedelta(seconds=1)
+        assert await by_id(ci["id"]) == {ci["id"]: None}  # expired
+        people._clock = clock
         await people.remove_grant(held["id"])
         assert await by_id(ci["id"]) == {ci["id"]: []}  # its maker lost the role
         await people.add_grant("user", user.id, Grant("operator", "infra"))

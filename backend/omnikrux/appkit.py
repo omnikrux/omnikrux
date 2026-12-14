@@ -80,7 +80,7 @@ class HubClient:
         try:
             body = {"refs": [], "ids": [identity.id]}
             grants = (await self.call("POST", "/internal/people/check", body))["by_id"][identity.id]
-        except (HubUnreachable, HubAnswered) as exc:
+        except (HubUnreachable, HubAnswered, KeyError, TypeError) as exc:  # a short reply too
             message = "OmniKrux couldn't check the requester's access now. Try again."
             detail = {"code": "access_unknown", "message": message}
             raise HTTPException(status_code=503, detail=detail) from exc
