@@ -4,7 +4,7 @@ import { useCan } from "../api/useCan";
 import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import s from "./Compliance.module.css";
 
-export const PROCESS_TITLE = "Make OmniKrux ISO 27001 and SOC 2 compliant";
+export const PROCESS_TITLE = "Get ready for ISO 27001 and SOC 2";
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
 export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

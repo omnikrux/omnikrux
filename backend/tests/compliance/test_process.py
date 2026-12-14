@@ -10,6 +10,10 @@ from tests.compliance.test_checks import FRESH
 OUTAGE = (503, {"code": "down"})
 
 
+def today() -> date:
+    return datetime.now(UTC).date()  # the server's day, not this machine's
+
+
 def facts_are(comp, facts):
     """What the fake hub answers GET /internal/compliance with: facts, or an outage."""
     comp.hub.facts, comp.hub.facts_refused = (
@@ -83,7 +87,7 @@ async def test_a_task_closes_when_its_check_passes(comp, app_for):
     facts_are(comp, FRESH)
     admin, operator = await app_for(), await app_for("operator")
     await admin.post("/api/compliance/scans")
-    due = (date.today() + timedelta(days=7)).isoformat()
+    due = (today() + timedelta(days=7)).isoformat()
     made = await operator.post(
         "/api/compliance/tasks", json={"check": "H12", "owner": "Platform", "due": due}
     )
@@ -116,7 +120,7 @@ async def test_a_task_is_only_for_an_issue_of_the_latest_scan(comp, app_for):
     assert (await operator.post("/api/compliance/tasks", json={"check": "H1"})).status_code == 404
     await (await app_for()).post("/api/compliance/scans")
     assert (await operator.post("/api/compliance/tasks", json={"check": "H9"})).status_code == 404
-    past = (date.today() - timedelta(days=2)).isoformat()
+    past = (today() - timedelta(days=2)).isoformat()
     answer = await operator.post("/api/compliance/tasks", json={"check": "H1", "due": past})
     assert answer.status_code == 422
 
@@ -145,13 +149,13 @@ async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app
     facts_are(comp, FRESH)
     admin = await app_for()
     await admin.post("/api/compliance/scans")
-    expires = (date.today() + timedelta(days=90)).isoformat()
+    expires = (today() + timedelta(days=90)).isoformat()
     body = {"check": "H13", "reason": "Backups start with B1.", "owner": "CTO", "expires": expires}
     assert (
         await (await app_for("operator")).post("/api/compliance/risks", json=body)
     ).status_code == 403
-    for bad in ({"reason": " "}, {"owner": ""}, {"expires": date.today().isoformat()},
-                {"expires": (date.today() + timedelta(days=400)).isoformat()}):  # fmt: skip
+    for bad in ({"reason": " "}, {"owner": ""}, {"expires": today().isoformat()},
+                {"expires": (today() + timedelta(days=400)).isoformat()}):  # fmt: skip
         assert (await admin.post("/api/compliance/risks", json=body | bad)).status_code == 422, bad
     risk = await admin.post("/api/compliance/risks", json=body)
     assert risk.status_code == 200, risk.text
@@ -237,7 +241,7 @@ async def test_each_role_may_do_only_its_part(comp, app_for):
         "check": "H8",
         "reason": "r",
         "owner": "o",
-        "expires": (date.today() + timedelta(days=30)).isoformat(),
+        "expires": (today() + timedelta(days=30)).isoformat(),
     }
     writes = [
         ("/api/compliance/scans", None, "admin"),
@@ -263,7 +267,7 @@ async def test_no_audit_no_change_for_every_write(comp, app_for):
     await admin.post("/api/compliance/scans")
     task = (await admin.post("/api/compliance/tasks", json={"check": "H19"})).json()
     comp.hub.audit_down = True
-    expires = (date.today() + timedelta(days=30)).isoformat()
+    expires = (today() + timedelta(days=30)).isoformat()
     for path, body in [
         ("/api/compliance/scans", None),
         ("/api/compliance/tasks", {"check": "H1"}),
@@ -341,7 +345,7 @@ async def test_an_accepted_risk_lets_compliance_mode_turn_on(comp, app_for):
     await ready(comp, admin)
     facts_are(comp, with_ready("checks", "sso", False))
     await admin.post("/api/compliance/scans")
-    expires = (date.today() + timedelta(days=30)).isoformat()
+    expires = (today() + timedelta(days=30)).isoformat()
     risk = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
     assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 200
     assert (await admin.post("/api/compliance/on")).status_code == 200
@@ -368,7 +372,7 @@ async def test_unread_facts_take_no_task_or_risk_and_never_turn_on(comp, app_for
     await ready(comp, admin)
     facts_are(comp, OUTAGE)
     await admin.post("/api/compliance/scans")
-    expires = (date.today() + timedelta(days=30)).isoformat()
+    expires = (today() + timedelta(days=30)).isoformat()
     risk = {"check": "HUB", "reason": "r", "owner": "o", "expires": expires}
     assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 409
     assert (await admin.post("/api/compliance/tasks", json={"check": "HUB"})).status_code == 409
@@ -382,7 +386,7 @@ async def test_a_risk_that_ends_while_on_raises_its_blocker_as_new(comp, app_for
     await ready(comp, admin)
     facts_are(comp, with_ready("checks", "sso", False))
     await admin.post("/api/compliance/scans")
-    expires = (date.today() + timedelta(days=30)).isoformat()
+    expires = (today() + timedelta(days=30)).isoformat()
     body = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
     risk = (await admin.post("/api/compliance/risks", json=body)).json()
     assert (await admin.post("/api/compliance/on")).status_code == 200

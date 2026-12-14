@@ -1,4 +1,4 @@
-"""The process "Make OmniKrux ISO 27001 and SOC 2 compliant": read the facts, run every check,
+"""The process "Get ready for ISO 27001 and SOC 2": read the facts, run every check,
 keep the scan as dated evidence, close the tasks whose check now passes, and, while compliance
 mode is on, raise a notice and a task for every new blocker. "No audit, no change" holds: a scan
 whose audit record can't be written is not kept."""

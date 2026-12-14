@@ -126,7 +126,7 @@ describe("The process", () => {
   it("says what it checks, what it changes, what stays the company's work, and who certifies", async () => {
     go("#/compliance");
     show();
-    expect(screen.getByRole("heading", { name: "Make OmniKrux ISO 27001 and SOC 2 compliant" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Get ready for ISO 27001 and SOC 2" })).toBeTruthy();
     for (const h of ["What it checks", "What it changes", "What stays your company’s work"]) expect(screen.getByRole("heading", { name: h })).toBeTruthy();
     expect(screen.getByText(/Only an accredited auditor certifies a company/)).toBeTruthy();
     expect(await screen.findByText("Nothing has been checked yet.")).toBeTruthy();
