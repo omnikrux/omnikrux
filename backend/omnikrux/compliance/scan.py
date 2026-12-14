@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
-from omnikrux.compliance import access, changes, checks, security
+from omnikrux.compliance import access, alerting, changes, checks, security
 from omnikrux.compliance.models import AccessState, Risk, Scan, Task, utc
 
 log = logging.getLogger(__name__)
@@ -133,9 +133,10 @@ async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state)
     clusters = await read_clusters(state)
-    read, reach, changed = await asyncio.gather(
+    read, reach, alerts, changed = await asyncio.gather(
         security.read(state, clusters),
         access.read(state, clusters, started),
+        alerting.read(state, started),
         changes.read(state, started),
     )
     checked = read.pop("checked")
@@ -150,6 +151,7 @@ async def _run(state: Any, actor: str) -> Scan:
     seen = access.view(reach, held["links"], held["prefixes"], started)
     access.settle(seen, held["reviews"], held["items"], started)
     results += access.results(seen, held["reviews"], started)
+    results += alerting.results(alerts, clusters, started)
     results += changes.results(changed)
     scan = Scan(
         id=new_id("scan"),
@@ -158,7 +160,12 @@ async def _run(state: Any, actor: str) -> Scan:
         started_by=actor,
         # each read kept as it was, dated by its read_at: an old one shows as old, never current
         facts=(_kept(facts) if isinstance(facts, dict) else {"unread": facts})
-        | {"security": read, "access_area": access.kept(seen), "changes": changes.kept(changed)},
+        | {
+            "security": read,
+            "access_area": access.kept(seen),
+            "alerting": alerting.kept(alerts),
+            "changes": changes.kept(changed),
+        },
         results=results,
     )
     on = scan.facts.get("on") if isinstance(facts, dict) else _on(before)

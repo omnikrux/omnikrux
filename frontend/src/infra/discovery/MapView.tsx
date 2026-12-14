@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCan } from "../../api/useCan";
+import { shortId } from "../api";
 import { useInventory, useMap, type Territory, type Tile } from "./api";
 import type { ViewProps } from "./InventoryView";
 import Inspector from "./Inspector";
@@ -14,7 +15,7 @@ export const FOLD = 40;
 const tileLabel = (t: Tile) => [t.name, t.type, t.state, t.grade && `grade ${t.grade}`, t.drift ? "drifted" : "", ...t.looks.map(l => l.text)].filter(Boolean).join(", ");
 const tone = (tiles: Tile[]) => (tiles.some(t => t.looks.some(l => l.tone === "bad")) ? "bad" : tiles.some(t => t.looks.length) ? "warn" : undefined);
 
-function Tiles({ tiles, openId, onOpen, named }: { tiles: Tile[]; openId: string | null; onOpen(id: string): void; named?: boolean }) {
+function Tiles({ tiles, openId, onOpen, named, labels }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void; named?: boolean }) {
   // One tab stop for the whole group; the arrows move inside it.
   const [at, setAt] = useState(0);
   const stop = Math.min(at, tiles.length - 1);
@@ -33,8 +34,19 @@ function Tiles({ tiles, openId, onOpen, named }: { tiles: Tile[]; openId: string
           <button key={t.id} type="button" data-res={t.id} tabIndex={i === stop ? 0 : -1} onFocus={() => setAt(i)} className={styles.mtile} data-own={t.ownership.status} data-tone={tone([t])} data-off={t.state === "stopped" || undefined} data-drift={t.drift ? true : undefined}
             aria-pressed={t.id === openId} aria-label={tileLabel(t)} title={tileLabel(t)} onClick={() => onOpen(t.id)}>{t.grade}</button>
         );
-        // A group shown alone has room to say what each square is; the button already says it to a screen reader.
-        return named ? <span key={t.id} className={styles.named}>{tile}<span aria-hidden="true">{tileLabel(t)}</span></span> : tile;
+        if (!named) return tile;
+        // A group shown alone has room to say what each square is, and the words open it too; the button already says it to a screen reader and the keyboard.
+        const twin = tiles.some(x => x !== t && x.name === t.name) && t.native_id;
+        return (
+          <span key={t.id} className={styles.named} data-on={t.id === openId || undefined}>
+            {tile}
+            <span className={styles.words} aria-hidden="true" onClick={() => onOpen(t.id)}>
+              <b>{t.name}{twin ? ` (${shortId({ name: t.name, native_id: t.native_id!, scope: "" })})` : ""}</b>
+              <span>{labels.get(t.type) ?? t.type}</span>
+              <span>{[t.state, t.grade && `grade ${t.grade}`, t.drift ? "drifted" : "", ...t.looks.map(l => l.text)].filter(Boolean).join(", ")}</span>
+            </span>
+          </span>
+        );
       })}
     </div>
   );
@@ -43,7 +55,7 @@ function Tiles({ tiles, openId, onOpen, named }: { tiles: Tile[]; openId: string
 function Folded({ tiles, labels, openId, onOpen, focus, named }: { labels: Map<string, string>; tiles: Tile[]; openId: string | null; onOpen(id: string): void; focus?: string; named?: boolean }) {
   // A type folded away opens when the tile to show on the map is in it.
   const [open, setOpen] = useState<string[]>(() => { const t = tiles.find(x => x.id === focus); return t ? [t.type] : []; });
-  if (tiles.length <= FOLD) return <Tiles tiles={tiles} openId={openId} onOpen={onOpen} named={named} />;
+  if (tiles.length <= FOLD) return <Tiles labels={labels} tiles={tiles} openId={openId} onOpen={onOpen} named={named} />;
   const types = new Map<string, Tile[]>();
   for (const t of tiles) {
     const mine = types.get(t.type);
@@ -59,7 +71,7 @@ function Folded({ tiles, labels, openId, onOpen, focus, named }: { labels: Map<s
             <button type="button" className={styles.foldType} data-tone={tone(mine)} aria-expanded={shown} onClick={() => setOpen(o => (shown ? o.filter(x => x !== type) : [...o, type]))}>
               {labels.get(type) ?? type} <b>{num(mine.length)}</b>{mine.some(t => t.drift) && <span className={styles.drifted}>{num(mine.filter(t => t.drift).length)} drifted</span>}
             </button>
-            {shown && <Tiles tiles={mine} openId={openId} onOpen={onOpen} named={named} />}
+            {shown && <Tiles labels={labels} tiles={mine} openId={openId} onOpen={onOpen} named={named} />}
           </div>
         );
       })}
@@ -91,7 +103,9 @@ export default function MapView({ group, focus, ...p }: ViewProps & { group?: st
   const inventory = useInventory(account, "").data;
   const labels = new Map(inventory?.categories.flatMap(c => c.types.map(t => [t.type, t.label] as const)));
   const m = q.data;
-  const regions = m ? [...new Set([...m.regions, ...m.territories.map(t => t.region)])] : [];
+  // Regions with no service go last, so the map opens on something.
+  const busy = new Set(m?.territories.map(t => t.region));
+  const regions = m ? [...new Set([...m.regions, ...m.territories.map(t => t.region)])].sort((a, b) => Number(busy.has(b)) - Number(busy.has(a))) : [];
   const shownTerritories = m ? m.territories.filter(t => !group || nameOf(t) === group) : [];
   const shownFog = FOG.filter(([k, title]) => m && m.fog[k].length > 0 && (!group || title === group));
   const missing = !!group && !!m && shownTerritories.length === 0 && shownFog.length === 0;
@@ -115,7 +129,7 @@ export default function MapView({ group, focus, ...p }: ViewProps & { group?: st
         </select>
         {m && <ReadAt at={m.read_at} now={p.now} />}
         <p className={styles.legend}>
-          <span><i className={styles.mtile} />Can be coded</span><span><i className={styles.mtile} data-own="cloud_made" />Made by the cloud</span>
+          <span><i className={styles.mtile} />Not in code yet</span><span><i className={styles.mtile} data-own="cloud_made" />Made by the cloud</span>
           <span><i className={styles.mtile} data-own="elsewhere" />Owned elsewhere</span><span><i className={styles.mtile} data-own="omnikrux" />In OmniKrux</span>
           <span><i className={styles.mtile} data-tone="bad" />Needs a look</span><span><i className={styles.mtile} data-tone="warn" />Worth a look</span><span><i className={styles.mtile} data-off="true" />Stopped</span><span><i className={styles.mtile} data-drift="true" />Drifted</span><span>Letter: grade</span>
         </p>

@@ -43,6 +43,9 @@ class FakeHub:
     kube_evidence: dict | tuple | None = None  # the relay to Kubernetes; None: not installed
     cloud_evidence: dict | tuple | None = None  # the relay to Cloud; None: not installed
     asked_plans: list[list[str]] = field(default_factory=list)
+    # The relays to Monitoring's and Calendar's evidence; None: not installed
+    alerting: dict | tuple | None = None
+    on_call: dict | tuple | None = None
 
     def now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -124,6 +127,14 @@ class FakeHub:
         async def cloud_evidence(request: Request) -> dict:
             hub.asked_plans.append((await request.json())["plans"])
             return hub._relay(request, hub.cloud_evidence)
+
+        @api.get("/internal/relay/monitoring/evidence")
+        async def alerting_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.alerting)
+
+        @api.get("/internal/relay/calendar/evidence")
+        async def calendar_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.on_call)
 
         @api.post("/internal/compliance/on")
         async def turn_on(request: Request) -> dict:

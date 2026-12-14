@@ -209,6 +209,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
         {q.isPending && <p className={styles.hint} role="status"><span className={styles.spin} aria-hidden="true" /> Reading the network…</p>}
         {q.isError && <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span></p>}
         {d && <Meta d={d} now={now} />}
+        {d?.syncing && <button type="button" className={`${styles.btn} ${styles.btnSm}`} disabled={q.isFetching} onClick={() => void q.refetch()}>Try again</button>}
         {d?.notes.map((n, i) => <p key={i} className={styles.hint}>{n}</p>)}
         {path && !drawn && d && <p className={styles.hint}>The last path check is not drawn here: its parts are not in this view.</p>}
         {d && d.blocks.length === 0 && !d.error && <p className={styles.hint}>Nothing to draw here yet.</p>}

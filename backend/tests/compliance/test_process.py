@@ -63,8 +63,9 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
         "kubernetes": None,
         "cloud": None,
     }  # no audit period open, no cluster or cloud app
+    assert kept["facts"].pop("alerting")["monitoring"] is None  # neither app installed
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
-    assert len(kept["results"]) == 23  # with C1 to C4
+    assert len(kept["results"]) == 28  # with C1 to C4 (G6b) and G6a's checks
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 

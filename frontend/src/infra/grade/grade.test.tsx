@@ -7,7 +7,7 @@ import { grantsFixture } from "../../test/grants";
 import type { Finding, Summary } from "./api";
 
 const summary = (over: Partial<Summary> = {}): Summary => ({
-  score: 72, letter: "C", checked: 40, not_checked: 2, resources: 12, not_checked_why: [{ service: "RDS", reason: "Access denied." }],
+  score: 72, letter: "C", checked: 40, not_checked: 2, resources: 12, not_checked_why: [{ rule: "db-public", title: "Database open to the internet", service: "RDS", reason: "Access denied." }],
   counts: { high: 1, medium: 0, low: 0 }, categories: [{ category: "security", score: 50, letter: "F", open: 1 }, { category: "cost", score: 100, letter: "A", open: 0 }],
   states: [{ environment_id: "e1", name: "prod", score: 72, letter: "C", open: 1 }], graded_at: new Date().toISOString(), ...over,
 });
@@ -26,6 +26,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
+    if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (method === "POST") { items = []; return answer({ ...finding, status: "dismissed" }); }
     if (url.startsWith("/api/infra/grade/findings")) return answer({ items, total: items.length });
     if (url.startsWith("/api/infra/grade")) return answer(grade);
@@ -55,6 +56,29 @@ describe("grade", () => {
     await screen.findByText("Dismissed: SSH is open to the internet on web-sg");
     expect(calls.find(c => c.method === "POST")).toMatchObject({ url: "/api/infra/grade/findings/f1/dismiss", body: { reason: "jump host" } });
     await screen.findByText("No findings. 40 rules passed across 12 resources.");
+  });
+
+  it("says one rule once for many resources and dismisses them all with one reason", async () => {
+    items = [finding, { ...finding, id: "f2", resource_id: "res2", resource_name: "db-sg" }];
+    open();
+    expect(await screen.findByRole("heading", { name: /SSH is open to the internet on 2 resources/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "db-sg" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 2" }));
+    expect(screen.getByRole("button", { name: "db-sg" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss all 2" }));
+    fireEvent.change(screen.getByLabelText("Why are these 2 fine?"), { target: { value: "lab" } });
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss findings" }));
+    await screen.findByText("Dismissed 2: SSH is open to the internet");
+    expect(calls.filter(c => c.method === "POST").map(c => [c.url, c.body])).toEqual(
+      ["f1", "f2"].map(id => [`/api/infra/grade/findings/${id}/dismiss`, { reason: "lab" }]));
+  });
+
+  it("gives no number where only tag rules apply, and names the rules not run", async () => {
+    grade = summary({ score: null, letter: null, tags_only: true });
+    items = [];
+    open("#/infra/resource/res1");
+    expect(await screen.findByText("Only tag rules apply to this, so it has no score")).toBeTruthy();
+    expect(screen.getByText("Not run: Database open to the internet. Access denied.")).toBeTruthy();
   });
 
   it("offers an operator of a state-bucket environment no Dismiss or Fix", async () => {

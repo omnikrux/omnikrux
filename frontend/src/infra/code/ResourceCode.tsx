@@ -133,10 +133,10 @@ function Block({ envId, address, can }: { envId: string; address: string; can: b
 }
 
 /** The Inspector's code section: shown for a resource that is in the written code of its environment. */
-export default function ResourceCode({ environmentId, resourceId }: { environmentId: string; resourceId: string }) {
+export default function ResourceCode({ environmentId, resourceId }: { environmentId?: string | null; resourceId: string }) {
   const q = useQuery({
-    queryKey: ["infra", "environment", environmentId, "members"], gcTime: 0,
-    queryFn: () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(environmentId)}`),
+    queryKey: ["infra", "environment", environmentId, "members"], gcTime: 0, enabled: !!environmentId,
+    queryFn: () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(environmentId!)}`),
   });
   const can = useCanChange(q.data);
   const global = useMode();
@@ -144,8 +144,18 @@ export default function ResourceCode({ environmentId, resourceId }: { environmen
   // Both ways of editing stay once opened, so switching keeps what was typed.
   const [seen, setSeen] = useState<Mode[]>([]);
   const address = q.data?.resources?.find(r => r.id === resourceId)?.address;
-  if (!address) return q.isError ? <Failed error={q.error} kept={false} retry={() => void q.refetch()} /> : null;
   const mode = own ?? global;
+  if (!environmentId || !address) {
+    if (q.isError) return <Failed error={q.error} kept={false} retry={() => void q.refetch()} />;
+    // Still looking: say nothing yet. In code mode an empty space would read as a broken switch.
+    if (global !== "code" || (environmentId && q.isPending)) return null;
+    return (
+      <section className={styles.resource}>
+        <h3>Written code</h3>
+        <p className={shared.hint}>This resource is not in written code yet. <a href="#/infra/code">Write the code</a></p>
+      </section>
+    );
+  }
   if (!seen.includes(mode)) setSeen([...seen, mode]);
   return (
     <section className={styles.resource}>
