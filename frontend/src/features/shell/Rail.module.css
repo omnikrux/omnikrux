@@ -17,5 +17,14 @@
   .rail { flex-direction:row; justify-content:space-around; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
   .mark { display:none; }
   .bottom { margin-top:0; }
+  .item { width:44px; height:44px; }
   .tip { left:50%; top:auto; bottom:56px; transform:translateX(-50%); }
+}
+
+/* Eight 44px items need 368px. Below that the bar scrolls and Settings, the last one, stays put. */
+@media (max-width: 367px) {
+  .rail { justify-content:flex-start; overflow-x:auto; scroll-padding-right:52px; }
+  .item:last-child { position:sticky; right:0; z-index:1; }
+  .item:last-child:not([aria-current=page]) { background:var(--bg); box-shadow:8px 0 var(--bg); }
+  .tip { display:none !important; } /* a scrolling bar would clip it */
 }

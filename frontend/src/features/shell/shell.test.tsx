@@ -1508,6 +1508,18 @@ it.each(["/#/infra", "/#/settings/infra"])("without a role on Cloud %s says so i
     renderShell();
     expect(await screen.findByText(/^No access to Cloud yet/)).toBeTruthy();
     expect(screen.queryByText(/Loading Cloud/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cloud settings" })).toBeNull();
+  } finally { hubFixture.current = bothRunning(); }
+});
+
+it("Cloud's header Settings button lands on Settings, Cloud", async () => {
+  grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
+  hubFixture.current = withCloud();
+  try {
+    history.replaceState(null, "", "/#/infra");
+    renderShell();
+    fireEvent.click(await screen.findByRole("button", { name: "Cloud settings" }));
+    expect(location.hash).toBe("#/settings/infra");
   } finally { hubFixture.current = bothRunning(); }
 });
 
