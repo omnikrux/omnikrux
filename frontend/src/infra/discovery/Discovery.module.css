@@ -55,12 +55,11 @@
 .tbl th small[data-tone="warn"] { color: var(--okx-warning); }
 .tbl th small[data-tone="bad"] { color: var(--okx-danger); }
 .tbl tbody tr:has(button[data-row]) { cursor: pointer; }
-/* A narrower table wraps long names and values instead of scrolling sideways; narrower still, a table with
-   many columns leaves the less useful ones to the Inspector. */
+/* A narrower table wraps the name only: other cells stay on one line, cut with an ellipsis, and the table scrolls in
+   its box. Narrower still, a table with many columns leaves the less useful ones to the Inspector. */
 @container (max-width: 1700px) {
-  .tbl th:first-child, .tbl td:not([data-col="state"]) { white-space: normal; overflow-wrap: break-word; }
-  /* The name keeps a readable width; a table with no room left scrolls sideways. */
-  .tbl tbody th { min-width: 160px; overflow-wrap: anywhere; }
+  .tbl th:first-child { white-space: normal; overflow-wrap: break-word; }
+  .tbl tbody th { min-width: 180px; overflow-wrap: anywhere; }
 }
 @container (max-width: 900px) {
   .tbl th, .tbl td { padding-inline: 6px; }
@@ -122,6 +121,7 @@
 
 /* The map: regions as columns, a territory per service and env, a tile per resource, fog below */
 .map { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); gap: 10px; align-items: start; overflow-x: auto; }
+@container (max-width: 700px) { .map { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); } }
 .col { padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-content: start; }
 .col > h2 { width: 100%; display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
 .col > h2 span { font: 12px var(--okx-font-ui); color: var(--okx-text-muted); }
