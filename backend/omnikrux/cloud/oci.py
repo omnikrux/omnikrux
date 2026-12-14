@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 from collections.abc import AsyncIterator
 from configparser import ConfigParser
 from configparser import Error as ConfigError
@@ -275,6 +276,25 @@ _SIGNED_READS = (
 )
 _SEARCH_PATH = "/20180409/resources"
 _SIGN_REFUSED = "OmniKrux signs only reads on this login's Oracle Cloud endpoints."
+# Each identity domain answers at a host of its own; only its user and group lists are signed.
+_DOMAIN_HOST = re.compile(r"idcs-[0-9a-z]+\.identity\.oraclecloud\.com")
+_DOMAIN_READS = ("/admin/v1/Users", "/admin/v1/Groups", "/admin/v1/DynamicResourceGroups")
+
+
+def _domain_read(method: str, url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        method == "GET"
+        and parts.scheme == "https"
+        and port in (None, 443)
+        and "@" not in parts.netloc
+        and _DOMAIN_HOST.fullmatch(parts.hostname or "") is not None
+        and parts.path in _DOMAIN_READS
+    )
 
 
 def _path(base: str) -> str:
@@ -519,7 +539,8 @@ class OciAdapter(PartialDiscoveryAdapter):
 
     async def sign(self, account: AccountConfig, method: str, url: str, body: bytes) -> dict:
         """Signed headers for one read: a GET, or the Resource Search POST, on an OCI endpoint of
-        the login's regions. The signature covers this request only and expires in minutes."""
+        the login's regions, or a GET of an identity domain's user and group lists. The signature
+        covers this request only and expires in minutes."""
         _tenancy, signer, regions = await asyncio.to_thread(self._login, account)
         try:
             path = urlsplit(url).path
@@ -530,7 +551,8 @@ class OciAdapter(PartialDiscoveryAdapter):
         search = (
             found is not None and found[0] == "oci_query" and path == _path(found[1]) + _SEARCH_PATH
         )
-        if found is None or not (method == "GET" or (method == "POST" and search)):
+        read = found is not None and (method == "GET" or (method == "POST" and search))
+        if not read and not _domain_read(method, url):
             raise CloudError(_SIGN_REFUSED)
         return signer.sign(method, url, {}, body)
 

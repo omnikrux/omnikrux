@@ -187,12 +187,48 @@ async def test_users_and_groups_are_listed_with_what_policies_grant_them(tmp_pat
         }
         assert admins in await grants(it, "g1") and nodes in await grants(it, "d1")
 
-        add("domains", id="x1", displayName="Partners", type="SECONDARY")
+        # Every other identity domain is read through its own API; one that refuses says so
+        def domain(service, name):
+            add("domains", id=service, displayName=name, type="SECONDARY",
+                url=f"{fake_cloud.url}/oci/x/{service}/{REGION}/")  # fmt: skip
+
+        def scim(service, path, *rows):
+            lists[(REGION, f"{service}/admin/v1/{path}")] = list(rows)
+
+        domain("idcsa", "Partners")
+        domain("idcsb", "Broken")
+        scim("idcsa", "Users", {"ocid": "pu1", "userName": "cy", "active": True,
+                                "emails": [{"value": "cy@example.test", "primary": True, "verified": True}]},
+             {"ocid": "pu2", "userName": "di", "active": False,
+              "emails": [{"value": "di@example.test", "primary": True}]},
+             {"ocid": "pu3", "userName": "ed"})  # fmt: skip
+        scim("idcsa", "Groups", {"ocid": "pg1", "displayName": "Admins"})
+        partners = "Allow group 'Partners'/'Admins' to read all-resources in tenancy"
+        lists[(REGION, "identity/20160918/policies")][0]["statements"].append(partners)
+        fake_cloud.oci.refused.add((REGION, "idcsb/admin/v1/Users"))
         await it.synced(seconds=20)
-        assert "Only the Default identity domain" in (await read(it))["error"]
+        shared = await read(it)
+        assert "identity domain Broken" in shared["error"] and "Partners" not in shared["error"]
+        got = {(p["native_id"], p["name"], p["email"]) for p in shared["principals"]}
+        assert {("pu1", "cy", "cy@example.test"), ("pu2", "di", None), ("pu3", "ed", None),
+                ("pg1", "Admins", None)} <= got  # fmt: skip
+        # Same group name in two domains: each gets only its own domain's statement
+        assert partners in await grants(it, "pg1") and admins not in await grants(it, "pg1")
+        assert partners not in await grants(it, "g1")
+        fake_cloud.oci.refused.discard((REGION, "idcsb/admin/v1/Users"))
+        await it.synced(seconds=20)
+        assert not (await read(it))["error"]
 
         fake_cloud.oci.refused.add((REGION, "identity/20160918/users"))
         await it.synced(seconds=20)
         shared = await read(it)
         assert "read all-resources" in shared["error"]
-        assert {p["name"] for p in shared["principals"]} == {"ana", "bo", "Admins", "nodes"}
+        assert {p["name"] for p in shared["principals"]} == {
+            "ana",
+            "bo",
+            "Admins",
+            "nodes",
+            "cy",
+            "di",
+            "ed",
+        }
