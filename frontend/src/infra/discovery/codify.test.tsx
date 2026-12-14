@@ -175,6 +175,17 @@ it("lists what will be written and sends only the ticked states", async () => {
   await waitFor(() => expect(sent).toEqual([{ path: "codify", body: { state_ids: ["s1"] } }]));
 });
 
+it("keeps the raw log behind a toggle and retries one state", async () => {
+  const states = [{ state_id: "s1", name: "shop", step: "failed", changes_left: null, message: "The provider could not be downloaded.", log: "Client.Timeout exceeded" }];
+  const sent = api({ latest: run({ status: "done", states }) });
+  show();
+  const region = await screen.findByRole("region", { name: "Run" });
+  expect(within(region).getByText("Show the log").closest("details")!.open).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "shop, 2 resources" })).toBeTruthy();
+  await press("Retry shop");
+  await waitFor(() => expect(sent).toEqual([{ path: "codify", body: { state_ids: ["s1"] } }]));
+});
+
 it("says a finished state is out of date, links it and counts what is in it", async () => {
   const states = [{ state_id: "s1", name: "shop", step: "done", changes_left: 0, message: null, environment_id: "e-s1", gone: 2, in_code: 12, exceptions: 1, needs_you: 1 }];
   api({ latest: run({ status: "done", states }), questions: [question] });

@@ -21,6 +21,7 @@ import { StatusBadge } from "./Environments";
 import { plural } from "../discovery/parts";
 import { useSplit } from "../discovery/split";
 import CodeSpace from "../code/CodeSpace";
+import type { Code } from "../code/api";
 import { setMode, useMode } from "../code/mode";
 
 const CopyPanel = lazy(() => import("./Replicate").then(m => ({ default: m.CopyPanel })));
@@ -35,7 +36,11 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
   const file = files.includes(chosen) ? chosen : files[0];
   const text = file ? code![file] : "";
   const marks = file ? changedLines(before[file] ?? "", text) : [];
-  const changed = marks.filter(Boolean).length;
+  // Every file, and removed lines count too: emptying the diagram is not "0 lines changed".
+  const changed = [...new Set([...Object.keys(before), ...files])].reduce((sum, f) => {
+    const was = before[f] ?? "", is = code?.[f] ?? "";
+    return sum + (was === is ? 0 : Math.max(changedLines(was, is).filter(Boolean).length, changedLines(is, was).filter(Boolean).length));
+  }, 0);
   return (
     <section className={`${shared.island} ${styles.drawer}`} aria-label="Generated OpenTofu code">
       <div className={styles.drawerHead}>
@@ -195,8 +200,19 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     ).finally(() => { inFlight.current--; setPending(n => n - 1); });
     return queue.current;
   }, [env.id]);
-  // The first save of an opened environment brings the code and the problems.
-  useEffect(() => { if (can && !planId && env.definitions.length) { unsent.current ??= env.definitions; void flush(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The code of an opened environment is read, never saved: looking must change nothing.
+  const [onOpen, setOnOpen] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    if (!env.definitions.length) return;
+    let on = true;
+    void getJson<Code>(`/api/infra/environments/${encodeURIComponent(env.id)}/code`).then(r => {
+      if (!on) return;
+      const read = Object.fromEntries(r.files.map(f => [f.name, f.text]));
+      baseline.current ??= read;
+      setOnOpen(read);
+    }, () => undefined);
+    return () => { on = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Leaving the page must not lose the last keystrokes.
   useEffect(() => () => { void flush(); }, [flush]);
   useEffect(() => {
@@ -209,6 +225,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     // While a plan or a drift choice is being sent, what is on screen must stay what was sent.
     if (!can || acting || applying) return;
     setNote(null);
+    setRemoved([]); // an undo must not take later edits with it
     latest.current = next;
     setDefs(next);
     onEnv({ ...env, definitions: next });
@@ -226,14 +243,41 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     select(key);
     setDriftOpen(false);
   };
-  const drop = (key: string) => { if (applying) return; edit(remove(defs, key)); if (selected === key) select(null); };
+  /** The lists as they were before each delete, newest last. */
+  const [removed, setRemoved] = useState<{ key: string; before: Definition[] }[]>([]);
+  const drop = (key: string) => {
+    if (!can || acting || applying) return;
+    edit(remove(defs, key));
+    setRemoved([...removed, { key, before: defs }]);
+    if (selected === key) select(null);
+  };
+  const last = removed.at(-1);
+  const undo = () => {
+    if (!last) return;
+    edit(last.before);
+    setRemoved(removed.slice(0, -1));
+    select(last.key);
+  };
+  const canUndo = !!last && !planId && view === "main" && !code;
+  useEffect(() => {
+    if (!canUndo) return;
+    const key = (e: KeyboardEvent) => {
+      // A text box keeps its own Ctrl+Z.
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z" || (e.target as Element).closest?.("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      undo();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
 
   const act = (fn: () => Promise<void>) => { setActing(true); setNote(null); fn().catch(err => setNote(failure(err))).finally(() => setActing(false)); };
   const review = () => act(async () => {
     await flush();
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
-    if (r?.problems.length) { const p = r.problems[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? "Fix the marked fields first." : p.message); }
+    const found = r?.problems ?? problems;
+    if (found.length) { const p = found[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? "Fix the marked fields first." : p.message); }
     openPlan((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
@@ -267,7 +311,10 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const check = env.drift;
   const missing = [...new Set(drifted.filter(d => d.missing).map(d => d.key))];
   // A newer scan that disagrees outranks an older check that found nothing.
-  const agreed = check?.status === "in_sync" && driftCount === 0 && !(drift.data?.checked_at && drift.data.checked_at > check.checked_at);
+  // A scan older than the last apply says nothing about what is there now.
+  const scanned = drift.data?.checked_at;
+  const unscanned = !!env.last_apply_at && !!scanned && scanned < env.last_apply_at;
+  const agreed = check?.status === "in_sync" && !(env.last_apply_at && check.checked_at < env.last_apply_at) && driftCount === 0 && !(drift.data?.checked_at && drift.data.checked_at > check.checked_at);
   const removeHint = env.stop_managing ? "OmniKrux forgets the code, the state and the answers of this environment. Every cloud resource stays untouched."
     : env.from_cloud ? "OmniKrux forgets the code and its history. Every resource stays in the cloud." : "Its history goes with it.";
   const cost = useEnvironmentCost(env.id).data?.cost;
@@ -282,7 +329,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
         </nav>
         {!planId && (
           <span className={styles.seg} role="group" aria-label="View">
-            <button type="button" aria-pressed={view === "main"} onClick={() => setView("main")}>{code || env.from_cloud ? "Code" : "Design"}</button>
+            <button type="button" aria-pressed={view === "main"} onClick={() => setView("main")}>{code || env.from_cloud ? "Resources" : "Design"}</button>
             <button type="button" aria-pressed={view === "graph"} onClick={() => setView("graph")}>Graph</button>
             <button type="button" aria-pressed={view === "place"} onClick={() => setView("place")}>Where it lives</button>
           </span>
@@ -342,7 +389,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
         <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>
       )}
       {!planId && check && agreed && <p className={shared.hint}>{check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `Checked by ${check.actor}` : "Checked automatically"} {ago(check.checked_at, now)}: the cloud matches the code.</p>}
-      {!planId && drift.data?.checked_at && <p className={shared.hint}>Checked against the last scan, {ago(drift.data.checked_at, now)}.{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
+      {!planId && scanned && <p className={shared.hint}>{unscanned ? `Applied ${ago(env.last_apply_at!, now)}, not yet checked by a scan.` : `Checked against the last scan, ${ago(scanned, now)}.`}{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 
       {!planId && <Pushed envId={env.id} onReview={openPlan} />}
@@ -354,6 +401,12 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
         : code ? <CodeSpace key={env.id} env={env} />
         : env.from_cloud ? <Written env={env} onResource={onResource} /> : (
           <>
+            {last && (
+              <p className={`${shared.island} ${styles.toast}`} role="status">
+                <span>Removed <b>{last.key}</b></span>
+                <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={acting || applying} onClick={undo}>Undo</button>
+              </p>
+            )}
             <div className={styles.mid}>
               <section className={`${shared.island} ${styles.palette}`} aria-label="Add a resource">
                 {typesFor(account?.provider).map(t => (
@@ -372,7 +425,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
                   : <p className={shared.hint}>{!can ? "Select a block to read its settings." : account ? "Select a block to set it up. Nothing is sent to a cloud while you edit." : lost ? "Select a block to read its settings." : "The cloud login of this environment is not available, so nothing can be added."}</p>}
               </section>
             </div>
-            <CodeDrawer code={saved?.code ?? null} before={baseline.current ?? {}} saving={pending > 0} />
+            <CodeDrawer code={saved?.code ?? onOpen} before={baseline.current ?? {}} saving={pending > 0} />
           </>
         )}
     </>

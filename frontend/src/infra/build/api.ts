@@ -49,6 +49,7 @@ export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
   apply_at: string | null; error: { code: string; message: string; key?: string | null } | null; created_at: string; adopt?: boolean;
   approval?: Approval | null; asks_approval?: boolean;
+  edit?: boolean; // from Code mode: applying it saves the code, even with no resource change
 }
 export interface Saved { code: Record<string, string>; problems: { key: string | null; field: string | null; message: string }[] }
 export interface Drift { key: string; field: string; definition: unknown; live: unknown; missing?: boolean }
@@ -62,7 +63,7 @@ export interface GraphOut { nodes: GraphNode[]; edges: { from: string; to: strin
 
 export interface CostLine { address: string; monthly_usd: number | null; reason: string | null; usage_based: boolean; unit: string | null; note: string | null; link: string | null }
 /** A month at list prices: of an environment, or the change a plan makes. */
-export interface Cost { monthly_usd: number | null; unpriced: number; reason: string | null; link: string | null; usage_based: boolean; listed_at: string | null; lines?: CostLine[] }
+export interface Cost { monthly_usd: number | null; unpriced: number; reason: string | null; link: string | null; usage_based: boolean; listed_at: string | null; lines?: CostLine[]; of?: number; note?: string | null }
 export type EnvironmentCost = Cost & { id: string; service: string; name: string };
 
 const BASE = "/api/infra";

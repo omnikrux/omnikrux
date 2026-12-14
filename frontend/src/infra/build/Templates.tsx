@@ -90,7 +90,7 @@ export function UsePanel({ template, accounts, onClose }: { template: Template; 
   const priced = cost && about(cost);
   return (
     <Panel title={`Use ${template.name}${template.starter ? ` on ${NAMES[template.cloud] ?? template.cloud}` : ""}`} onClose={onClose}>
-      {mine.length === 0 ? <p className={shared.alert}><span>This starter needs a {NAMES[template.cloud] ?? template.cloud} login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p> : (
+      {mine.length === 0 ? <p className={shared.alert}><span>This starter needs {/^[AEIO]/.test(NAMES[template.cloud] ?? template.cloud) ? "an" : "a"} {NAMES[template.cloud] ?? template.cloud} login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p> : (
         <form className={shared.pathForm} onSubmit={submit}>
           <p className={shared.hint}>{template.description} It makes a new environment with its own secrets and a plan to review. Nothing is created until you apply the plan.</p>
           <label className={styles.fl}><span>Service</span><input className={shared.field} required pattern={KEY} maxLength={63} placeholder="shop" value={service} onChange={e => setService(e.target.value.trim())} /></label>
@@ -186,7 +186,7 @@ export default function Templates({ o }: { o: Overview }) {
                 <small>{g[0].description}</small>
                 {operator && o.accounts.length > 0 && (
                   <span className={styles.buttons}>
-                    {g.map(s => <button key={s.id} type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Use ${s.name} on ${NAMES[s.cloud] ?? s.cloud}`} onClick={() => setUsing(s)}><Mark provider={s.cloud} />{NAMES[s.cloud] ?? s.cloud}</button>)}
+                    {g.map(s => { const login = o.accounts.some(a => a.provider === s.cloud); return <button key={s.id} type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Use ${s.name} on ${NAMES[s.cloud] ?? s.cloud}${login ? "" : ", no login yet"}`} onClick={() => setUsing(s)}><Mark provider={s.cloud} />{NAMES[s.cloud] ?? s.cloud}{!login && <small>no login</small>}</button>; })}
                   </span>
                 )}
               </div>

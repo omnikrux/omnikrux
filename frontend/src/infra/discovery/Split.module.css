@@ -112,3 +112,7 @@ td .whys { margin: 0; }
 .changeForm label { display: flex; gap: 8px; align-items: baseline; font-weight: 600; }
 .changeForm select, .changeForm textarea { margin: 6px 0 0 24px; }
 .changeForm > button { justify-self: start; }
+/* The list only takes the focus by script, when a control leaves, and Tab never reaches it: no ring. */
+.quiet:focus { outline: none; }
+.stateName { white-space: nowrap; }
+.rawLog { max-width: 60ch; max-height: 180px; margin: 4px 0; overflow: auto; font: 11.5px/1.5 var(--okx-font-code); white-space: pre-wrap; overflow-wrap: anywhere; }

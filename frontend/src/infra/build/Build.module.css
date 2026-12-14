@@ -89,15 +89,19 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .planCost small, .envCost small { display: block; margin: 0; }
 .envCost { margin: 0; padding: 0 15px; font-variant-numeric: tabular-nums; }
 .planSide > p[role="alert"] { margin: 8px 18px; }
-.change { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--okx-border); overflow-wrap: anywhere; }
+.change { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; padding: 9px 18px; border-bottom: 1px solid var(--okx-border); overflow-wrap: break-word; }
 .change > span:first-child { font: 700 15px var(--okx-font-code); color: var(--okx-success); }
 .change[data-plan="update"] > span:first-child { color: var(--okx-warning); }
 .change[data-plan="delete"] > span:first-child, .change[data-plan="replace"] > span:first-child { color: var(--okx-danger); }
 .change[data-plan="delete"], .change[data-plan="replace"] { background: var(--okx-danger-bg); }
+.change summary { cursor: pointer; color: var(--okx-text-muted); font-size: 12.5px; }
 .change small { display: block; color: var(--okx-text-muted); font-size: 12.5px; }
 .change small.bad { color: var(--okx-danger); }
-.danger { margin: 12px 18px 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--okx-danger); background: var(--okx-danger-bg); }
-.confirm { margin-top: auto; display: grid; gap: 10px; padding: 14px 18px; }
+.danger { margin: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--okx-danger); background: var(--okx-danger-bg); }
+/* The warnings and the buttons stay in view however long the list of changes is. */
+.confirm { position: sticky; bottom: 0; margin-top: auto; display: grid; gap: 10px; padding: 14px 18px; background: var(--okx-surface-1); border-top: 1px solid var(--okx-border); }
+/* A toast stays above the phone's bottom bar. */
+.toast { position: fixed; z-index: 30; left: 50%; bottom: 80px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); margin: 0; padding: 8px 8px 8px 16px; box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
 .confirm p { margin: 0; }
 .confirm div[role="group"] { display: grid; gap: 10px; }
 .typeName { display: grid; gap: 6px; }
@@ -114,6 +118,7 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
   .palette { flex-direction: row; flex-wrap: wrap; }
   .cv { height: 420px; }
   .form, .planSide { overflow: visible; }
+  .confirm { position: static; }
 }
 
 /* L4: final snapshots under the code drawer. */

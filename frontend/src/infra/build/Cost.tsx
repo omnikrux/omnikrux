@@ -5,8 +5,12 @@ import shared from "../Infra.module.css";
 const money = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** "+$41.61", "-$12.00", "$0": a change needs its sign. */
 export const signed = (n: number) => (Math.abs(n) < 0.005 ? "$0" : `${n > 0 ? "+" : "-"}${money(n)}`);
+/** Nothing priced and something left out: a total of zero would be made up. */
+const unknown = (c: Cost) => !!c.of && c.unpriced > 0 && c.monthly_usd !== null && Math.abs(c.monthly_usd) < 0.005;
+const noted = (c: Cost, text: string) => (c.note ? `${text}, ${c.note}` : text);
 /** One environment's month, short enough for a card. Nothing to say gives null. */
-export const about = (c: Cost) => c.monthly_usd !== null ? `About ${money(c.monthly_usd)}/mo${c.usage_based ? " plus usage" : ""}`
+export const about = (c: Cost) => unknown(c) ? `Price not known for ${c.unpriced} of ${c.of} resources`
+  : c.monthly_usd !== null ? noted(c, `About ${money(c.monthly_usd)}/mo${c.usage_based ? " plus usage" : ""}`)
   : c.reason ? `No price: ${c.reason}` : c.usage_based ? "Billed by use" : null;
 
 const Enable = ({ link }: { link: string | null }) => link ? <> <a href={link} target="_blank" rel="noreferrer">Turn the API on</a></> : null;
@@ -17,10 +21,11 @@ export function CostNote({ listedAt, unpriced = 0 }: { listedAt: string | null; 
 }
 
 export function CostHead({ cost, change }: { cost: Cost; change?: boolean }) {
-  const text = change && cost.monthly_usd !== null ? `Monthly change: ${signed(cost.monthly_usd)}${cost.usage_based ? " plus usage" : ""} (estimate)` : about(cost);
+  const priced = cost.monthly_usd !== null && !unknown(cost);
+  const text = change && priced ? noted(cost, `Monthly change: ${signed(cost.monthly_usd!)}${cost.usage_based ? " plus usage" : ""} (estimate)`) : about(cost);
   if (!text) return null;
-  const left = cost.monthly_usd !== null && cost.unpriced > 0 ? `, ${cost.unpriced} ${cost.unpriced === 1 ? "resource" : "resources"} not priced` : "";
-  return <><b>{text}{left}</b><Enable link={cost.link} />{cost.monthly_usd !== null && <small className={shared.hint}><CostNote listedAt={cost.listed_at} /></small>}</>;
+  const left = priced && cost.unpriced > 0 ? `, ${cost.unpriced} ${cost.unpriced === 1 ? "resource" : "resources"} not priced` : "";
+  return <><b>{text}{left}</b><Enable link={cost.link} />{priced && <small className={shared.hint}><CostNote listedAt={cost.listed_at} /></small>}</>;
 }
 
 export function lineText(l: CostLine) {
