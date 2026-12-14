@@ -25,7 +25,7 @@ def rule(name="High latency", **over):
 def monitoring(**over):
     return {"read_at": NOW.isoformat(), "history_days": 7, "rules": [rule()],
             "contacts": [{"id": "p1", "name": "Ops", "type": "webhook", "last_ok_at": ago(days=3)}],
-            "owed": [], "fired": 2, "unsent": [], "silences": [], "problems": [],
+            "owed": [], "fired": 2, "unsent": [], "unproven": 0, "silences": [], "problems": [],
             "truncated": False} | over  # fmt: skip
 
 
@@ -72,7 +72,7 @@ def test_each_failure_names_what_is_wrong():
     found = run(m, c, [*CLUSTERS, {"id": "c2", "name": "dev"}])
     assert set(statuses(found).values()) == {"fail"}
     assert "Disk full (no contact point)" in found["M2"]["found"]
-    assert "Old (Pager has not worked in 90 days)" in found["M2"]["found"]
+    assert "Old (Pager: no delivery that worked on record in 90 days)" in found["M2"]["found"]
     assert "Disk full to Pager" in found["M3"]["found"] and "Old fired" in found["M3"]["found"]
     assert 'team="a"' in found["M4"]["found"] and "by Ana" in found["M4"]["found"]
     # the gap in the rota's own zone, by date and hour
@@ -89,6 +89,7 @@ def test_missing_old_cut_or_tool_reads_never_pass():
     assert set(statuses(old).values()) == {"unread"}
     cut = run(monitoring(truncated=True), calendar(truncated=True))
     assert statuses(cut) == {"M1": "pass"} | dict.fromkeys(["M2", "M3", "M4", "M5"], "unread")
+    assert statuses(run(monitoring(unproven=1), calendar()))["M3"] == "unread"
     tool = run(monitoring(rules=[rule(engine="tool")]), calendar())
     assert statuses(tool)["M2"] == statuses(tool)["M3"] == "unread"
     assert "High latency" in tool["M2"]["found"]

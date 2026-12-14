@@ -147,9 +147,8 @@ def _contacts(m: dict, now: datetime) -> str:
             c["last_ok_at"] and now - datetime.fromisoformat(c["last_ok_at"]) <= WORKED_WITHIN
             for c in mine
         ):
-            bad.append(
-                f"{rule['name']} ({', '.join(c['name'] for c in mine)} has not worked in 90 days)"
-            )
+            names = ", ".join(c["name"] for c in mine)
+            bad.append(f"{rule['name']} ({names}: no delivery that worked on record in 90 days)")
     if bad:
         raise Failed(_some(bad) + ".")
     _cut(m)
@@ -173,6 +172,11 @@ def _notified(m: dict, now: datetime) -> str:
         raise Failed(_some(late + unsent) + ".")
     active = _active(m)
     _cut(m)
+    if m["unproven"]:
+        raise Unread(
+            f"{m['unproven']} alerts fired before their rule was last changed or removed, so "
+            "whether they were sent can't be told."
+        )
     _tool_rules(active)
     return (
         f"Nothing is owed. In the last {m['history_days']} days, which Monitoring keeps, "
@@ -269,6 +273,7 @@ def kept(v: dict) -> dict:
             "owed": len(m.get("owed") or []),
             "fired": m.get("fired"),
             "unsent": len(m.get("unsent") or []),
+            "unproven": m.get("unproven"),
             "silences": len(m.get("silences") or []),
             "history_days": m.get("history_days"),
             "truncated": m.get("truncated"),

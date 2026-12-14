@@ -3,6 +3,7 @@ notifications, what fired and whether it was sent, and active silences. No secre
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from omnikrux.monitoring.alerts import owed as owing
-from omnikrux.monitoring.alerts.api import list_silences
+from omnikrux.monitoring.alerts.api import SilenceProblemOut, SilencesOut, list_silences
 from omnikrux.monitoring.alerts.silences import matches as silence_matches
 from omnikrux.monitoring.alerts.store import KEEP_FOR
 from omnikrux.monitoring.models import AlertHistoryRow, AlertOwedRow, DeliveryRow, now, utc
@@ -20,6 +21,7 @@ internal = APIRouter(prefix="/internal")
 # Caps keep the answer under the relay's limit; a cut answer says so and never passes a check.
 RULES, CONTACTS, ITEMS = 500, 200, 200
 SENT_WITHIN = timedelta(hours=1)  # a firing younger than this may still be on its way
+SILENCE_SECONDS = 5  # under the relay's 8, so a silent Alertmanager doesn't lose the whole answer
 
 
 @internal.get("/evidence")
@@ -60,9 +62,11 @@ async def evidence(request: Request) -> dict:
     firings: dict[tuple, list] = {}
     for h in fired:
         firings.setdefault((h.target_id, utc(h.at)), []).append(json.loads(h.labels or "{}"))
-    counted, unsent = 0, []
+    counted, unsent, unproven = 0, [], 0
     for (target_id, at), labels in firings.items():
-        if at > moment - SENT_WITHIN:
+        target = by_target.get(target_id)
+        # A rule in a tool sends through that tool: there is no delivery of ours to look for.
+        if at > moment - SENT_WITHIN or (target and target.engine != "omnikrux"):
             continue
         counted += 1
         if any(at <= s <= at + SENT_WITHIN for s in sent.get(target_id, ())):
@@ -72,12 +76,16 @@ async def evidence(request: Request) -> dict:
             for one in labels
         ):
             continue
-        target = by_target.get(target_id)
         rule = by_rule.get(target.rule_id) if target else None
-        project = projects.get(target.project_id) if target else None
+        # Deleting a contact point deletes its deliveries and changes the rule, so for a firing
+        # older than that change the log proves nothing either way.
+        if rule is None or rule.updated_at > at:
+            unproven += 1
+            continue
+        project = projects.get(target.project_id)
         unsent.append(
             {
-                "rule": rule.name if rule else "A removed rule",
+                "rule": rule.name,
                 "project": project.name if project else "",
                 "at": at.isoformat(),
             }
@@ -95,7 +103,14 @@ async def evidence(request: Request) -> dict:
             }
         )
 
-    silences = await list_silences(request)
+    try:
+        silences = await asyncio.wait_for(list_silences(request), SILENCE_SECONDS)
+    except TimeoutError:
+        late = SilenceProblemOut(
+            source_id="", source_name="Alertmanager", message="did not answer in time",
+            unreachable=True,
+        )  # fmt: skip
+        silences = SilencesOut(silences=[], problems=[late])
     active = [s for s in silences.silences if s.state == "active"]
 
     def of_project(target) -> dict:
@@ -135,13 +150,14 @@ async def evidence(request: Request) -> dict:
         "owed": owed,
         "fired": counted,
         "unsent": unsent[:ITEMS],
+        "unproven": unproven,
         "silences": [
             {
                 "matchers": s.matchers[:300],
                 "where": s.where.source_name or "OmniKrux",
                 "starts_at": s.starts_at.isoformat(),
                 "ends_at": s.ends_at.isoformat(),
-                "created_by": s.created_by,
+                "created_by": s.created_by.split("@")[0],  # often an email
             }
             for s in active[:ITEMS]
         ],

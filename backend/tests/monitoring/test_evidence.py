@@ -7,7 +7,13 @@ from types import SimpleNamespace
 from omnikrux.config import Settings
 from omnikrux.monitoring.app import create_app
 from omnikrux.monitoring.evidence import evidence
-from omnikrux.monitoring.models import AlertHistoryRow, AlertOwedRow, now
+from omnikrux.monitoring.models import (
+    AlertHistoryRow,
+    AlertOwedRow,
+    AlertRuleRow,
+    AlertTargetRow,
+    now,
+)
 from tests.hub.split import KEY
 from tests.monitoring.test_rules_api import add_rule, rule_body
 
@@ -43,6 +49,8 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
         '"summary":"","link_hint":"","dedup_key":"d","instances":[]}'
     )
     async with services.sessionmaker.begin() as session:
+        row = await session.get(AlertRuleRow, rule["id"])
+        row.updated_at = early - timedelta(hours=3)
         session.add(
             AlertOwedRow(
                 target_id=target.id,
@@ -84,7 +92,19 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
     assert out["fired"] == 2 and [u["rule"] for u in out["unsent"]] == ["API latency high"]
     assert [s["matchers"] for s in out["silences"]] == ['team="quiet"']
     assert out["problems"] == [] and out["truncated"] is False
-    assert "hooks.test" not in json.dumps(out)
+    assert "hooks.test" not in json.dumps(out) and out["unproven"] == 0
+
+    # Changed since it fired: an unsent firing proves nothing.
+    async with services.sessionmaker.begin() as session:
+        (await session.get(AlertRuleRow, rule["id"])).updated_at = now()
+    out = await evidence(SimpleNamespace(app=app))
+    assert (out["unsent"], out["unproven"]) == ([], 1)
+
+    # A rule that runs in its own tool has no delivery of ours to look for.
+    async with services.sessionmaker.begin() as session:
+        (await session.get(AlertTargetRow, target.id)).engine = "tool"
+    out = await evidence(SimpleNamespace(app=app))
+    assert (out["fired"], out["unsent"], out["unproven"]) == (0, [], 0)
 
 
 def test_the_monitoring_app_serves_it_to_the_relay(tmp_path):
