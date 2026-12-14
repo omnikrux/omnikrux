@@ -4,9 +4,10 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
   acceptItem, addEvidence, deleteEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useEvidenceFiles,
-  useIsmsChange, useLibrary, useMine, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
+  useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
 } from "./api";
 import s from "./Compliance.module.css";
+import { MyReviews } from "./Access";
 import { ControlLinks, day, Failed, field, inDays, Load, when } from "./Process";
 
 const fields = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)]));
@@ -377,13 +378,15 @@ function Coverage({ id, library }: { id: string; library: Library }) {
 
 export function Mine() {
   const q = useMine();
+  const reviews = useMyReviews();
   const accept = useIsmsChange(acceptItem);
   return (
     <section className={s.island} aria-labelledby="cmp-mine">
       <h2 id="cmp-mine" className={s.h2}>My tasks</h2>
       <Load q={q} what="Your tasks">{() => {
         const { policies, training, tasks } = q.data!;
-        const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length;
+        const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length
+          + (reviews.data ?? []).reduce((n, r) => n + r.rows.filter(i => !i.decision).length, 0);
         return <>
           <p className={s.lede}>{open === 0 ? "Nothing is waiting for you." : `${open} ${open === 1 ? "thing is" : "things are"} waiting for you.`}</p>
           <Reminders />
@@ -403,6 +406,8 @@ export function Mine() {
             </li>
           ))}</ul></div>}
           {tasks.length > 0 && <div className={s.group}><h3>Tasks with your name</h3><ul className={s.list}>{tasks.map(t => <li key={t.id} className={s.scan}><b>{t.title}</b><span>{t.due ? `Due ${day(t.due)}` : ""}</span></li>)}</ul></div>}
+          <Failed error={reviews.error} />
+          <MyReviews />
         </>;
       }}</Load>
     </section>

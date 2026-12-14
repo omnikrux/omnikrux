@@ -115,3 +115,42 @@ export const deleteEvidence = ({ id, reason }: { id: string; reason: string }) =
 /** Where reminders go besides the bell; `known` is false while the hub can't say. */
 export const useChannel = () => useIsms<{ known: boolean; channel: string | null }>(["channel"], "me/channel");
 export const acceptItem = (body: { item: string; version: number }) => postEmpty("/api/compliance/me/accept", body);
+
+// The Access area (compliance/access.py, reviews.py): who reaches what, as the latest scan read it.
+export type Revoke =
+  | { kind: "omnikrux"; grant: string } | { kind: "token"; token: string } | { kind: "none" }
+  | { kind: "kubernetes"; cluster: string; resource: string; namespace: string | null; name: string }
+  | { kind: "cloud"; resource: string } | { kind: "idp"; group: string; person: string };
+export interface AccessRow {
+  area: string; key: string; subject: { kind: string; name: string; id?: string }; what: string; revoke: Revoke;
+  person: string | null; match: string | null; service: boolean; owner: string | null; flags: string[] | null;
+  link?: { reason: string; by: string; at: string };
+}
+export interface AccessArea { id: string; kind: "omnikrux" | "cluster" | "cloud"; name: string; error: string | null; truncated: boolean; prefix?: string | null; provider?: string; iam?: boolean }
+export interface AccessPerson { key: string; name: string; email: string | null; status: "active" | "disabled" | "gone" | "unknown" | "break_glass"; break_glass: boolean; marked: { reason: string; by: string } | null; rows: AccessRow[] }
+export interface AccessView {
+  read_at: string | null; stale: boolean; areas: AccessArea[]; groups?: AccessRow[]; people: AccessPerson[];
+  unmatched: AccessRow[]; services: AccessRow[]; leavers: string[];
+  directory: { provider: string | null; read_at: string | null; error: string | null; stale: boolean } | null;
+}
+export interface Review { id: string; area: string; area_name: string; reviewer: string; started_at: string; started_by: string; closed_at: string | null; cancelled: boolean; items: number; decided: number; removed: number; gone: number }
+export interface ReviewItem { key: string; row: AccessRow; decision: "keep" | "remove" | null; reason: string | null; decided_at: string | null; decided_by: string | null; gone_at: string | null }
+export interface Reviews { areas: { id: string; name: string; kind: string; items: number; whole: boolean }[]; reviews: Review[] }
+
+const ACCESS = ["compliance", "access"];
+export const useAccess = () => useQuery({ queryKey: ACCESS, queryFn: () => getJson<AccessView>("/api/compliance/access") });
+export const useReviews = () => useQuery({ queryKey: [...ACCESS, "reviews"], queryFn: () => getJson<Reviews>("/api/compliance/access/reviews") });
+export const useReview = (id: string | null) => useQuery({ queryKey: [...ACCESS, "review", id], queryFn: () => getJson<Review & { rows: ReviewItem[] }>(`/api/compliance/access/reviews/${encodeURIComponent(id!)}`), enabled: !!id });
+export const useMyReviews = () => useQuery({ queryKey: [...ACCESS, "mine"], queryFn: () => getJson<(Review & { rows: ReviewItem[] })[]>("/api/compliance/me/reviews") });
+export const findPeople = (q: string) => getJson<{ key: string; name: string; email: string | null; status: string }[]>(`/api/compliance/access/people?q=${encodeURIComponent(q)}`);
+export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: ACCESS }) });
+}
+export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
+export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putJson(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
+export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
+export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });
+export const decideItem = ({ id, ...body }: { id: string; key: string; decision: "keep" | "remove"; reason: string | null }) => postEmpty(`/api/compliance/me/reviews/${encodeURIComponent(id)}/decide`, body);
+/** Removes an OmniKrux grant through the hub's own audited route, as the signed-in person (Admin on OmniKrux). */
+export const removeGrant = (id: string) => deleteEmpty(`/api/hub/grants/${encodeURIComponent(id)}`);

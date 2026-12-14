@@ -505,3 +505,24 @@ def test_google_acts_as_the_admin_and_pages_by_token(hub, google_key):
     assert sent["claims"]["scope"].endswith("admin.directory.group.readonly")
     assert hub.run(hub.app.state.sso_directory.last())["people"][0]["groups"] == ["g1"]
     assert "PRIVATE KEY" not in everything_shown(hub)
+
+
+def test_the_compliance_access_read_has_everyone_disabled_included(hub, entra):
+    """G4: Compliance alone reads every user, grant and token and the whole directory read."""
+    people = hub.app.state.people
+    ana = hub.run(people.sso_user(ENTRA, "pairwise-ana", "ana@example.com", "Ana", [], "oid-ana"))
+    assert hub.put(URL, json={}).status_code == 200
+    read_now(hub)
+    assert hub.internal("GET", "/internal/compliance/access", app="email").status_code == 403
+    answer = hub.internal("GET", "/internal/compliance/access", app="compliance")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert ana.id in {u["id"] for u in body["users"]} and body["tokens"] == []
+    directory = body["directory"]
+    assert directory["read_at"] and directory["groups"] == {"g-ops": "Ops", "g-all": "All"}
+    assert [(p["id"], p["active"], p["user_id"]) for p in directory["people"]] == [
+        ("oid-ana", True, ana.id),
+        ("oid-bo", True, None),
+        ("oid-cy", False, None),  # disabled: still listed, so a leaver shows
+    ]
+    assert SIGN_IN_SECRET not in answer.text

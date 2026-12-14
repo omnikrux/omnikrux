@@ -653,6 +653,24 @@ class Directory:
             "people": [{"id": p["id"], "user_id": users.get(p["id"])} for p in counted],
         }
 
+    async def everyone(self) -> dict[str, Any] | None:
+        """For the Compliance Access area: the whole last read, disabled people included, each
+        with the OmniKrux user matched to them; None when no directory is set up."""
+        config = await self.config()
+        if config is None:
+            return None
+        read = await self.last() or {}
+        people = read.get("people", [])
+        users = await self.matched(people, config["issuer"])
+        return {
+            "provider": config["provider"],
+            "read_at": read.get("read_at"),
+            "error": read.get("error"),
+            "failed_at": read.get("failed_at"),
+            "groups": read.get("groups") or {},
+            "people": [p | {"user_id": users.get(p["id"])} for p in people],
+        }
+
     async def due(self) -> bool:
         if self.reading.locked() or await self.config() is None:
             return False
