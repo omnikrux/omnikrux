@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import FORMULA_START, actor_of
-from omnikrux.compliance import isms, library, scan
+from omnikrux.compliance import alerting, isms, library, scan
 from omnikrux.compliance.models import Evidence, Record
 from omnikrux.compliance.router import ROLES, fail, refuse_cross_origin
 from omnikrux.security.identity import identity_of, require
@@ -119,6 +119,11 @@ def build(out, layout: str, found: dict, soa: list) -> None:
     for folder, rows in checks.items():
         header = ["scan", "when (UTC)", "check", "target", "status", "title", "found"]
         out.writestr(f"{folder}/omnikrux-checks.csv", _csv(header, rows))
+    for check in alerting.CHECKS:  # one CSV and one JSON a check, under each folder it answers
+        rows, records = alerting.files(check, found["scans"])
+        for folder in folders(check.controls, layout) if rows else ():
+            out.writestr(f"{folder}/alerting/{check.id}.csv", _csv(alerting.HEADER, rows))
+            out.writestr(f"{folder}/alerting/{check.id}.json", json.dumps(records))
     if layout == "iso":
         answers = {r["title"]: r for r in soa}
         rows = [

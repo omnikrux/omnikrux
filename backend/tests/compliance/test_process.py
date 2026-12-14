@@ -56,8 +56,9 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
         await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
     ).json()
     assert kept["facts"].pop("access_area")["leavers"] == []
+    assert kept["facts"].pop("alerting")["monitoring"] is None  # neither app installed
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
-    assert len(kept["results"]) == 19
+    assert len(kept["results"]) == 24
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 

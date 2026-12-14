@@ -503,3 +503,11 @@ describe("Follow-ups", () => {
     expect(calls.some(c => c.method === "POST" && c.url === "/api/compliance/tasks/t-1/remind")).toBe(true);
   });
 });
+
+it("a failing check found in another app links to that app", async () => {
+  const link = { href: "#/calendar", label: "Open Calendar" };
+  view = { ...scanned, issues: [issue({ check: "M5", severity: "warning", title: "Somebody is on call", found: "Nobody is on call.", fix: { kind: "task", steps: [], link } })] };
+  location.hash = "#/compliance";
+  show();
+  expect((await screen.findByRole("link", { name: "Open Calendar" })).getAttribute("href")).toBe("#/calendar");
+});

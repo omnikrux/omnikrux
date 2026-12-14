@@ -210,3 +210,15 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         )
         assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
         assert hits == ["c1", "access c1"]
+
+
+async def test_relay_lets_only_compliance_read_alerting_and_on_call_evidence(tmp_path):
+    async with split_hub(tmp_path, apps=()) as s:
+        for owner in ("monitoring", "calendar"):
+            for app, code in (("compliance", "app_not_installed"), ("email", "relay_not_allowed")):
+                _, body = await call(
+                    "GET",
+                    f"{s.internal}/internal/relay/{owner}/evidence",
+                    headers={HEADER: KEYS[app]},
+                )
+                assert body["detail"]["code"] == code, (owner, app)

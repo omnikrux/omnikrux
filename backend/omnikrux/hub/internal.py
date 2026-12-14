@@ -378,7 +378,9 @@ RELAY_MAX_BODY = 1_500_000
 # What one app may ask of another: only these first path segments, and only from these
 # callers, so a relay never reaches an app's hub-only routes (forget, removed streams).
 RELAY_ALLOWED = {
-    "calendar": {"invites": ("email",)},
+    # Read only, for Compliance: the on-call rota and alerting summaries (G6)
+    "calendar": {"invites": ("email",), "evidence": ("compliance",)},
+    "monitoring": {"evidence": ("compliance",)},
     # Read only, for Compliance: cluster security summaries and RBAC bindings (G3, G4)
     "kubernetes": {"security": ("compliance",), "access": ("compliance",)},
     # Read only, for Compliance: the Cloud grade's security findings and IAM principals
