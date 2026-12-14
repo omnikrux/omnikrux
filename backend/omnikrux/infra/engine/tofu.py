@@ -37,7 +37,8 @@ NO_PROVIDER = (
 NAMES = {"aws": "AWS", "azurerm": "Azure", "google": "Google Cloud", "oci": "Oracle Cloud",
          "hcloud": "Hetzner", "digitalocean": "DigitalOcean", "cloudflare": "Cloudflare",
          "proxmox": "Proxmox", "vsphere": "vSphere"}  # fmt: skip
-_WANTED = re.compile(r'source\s*=\s*"([\w-]+/[\w-]+)"\s*,?\s*version\s*=\s*"([\w.-]+)"')
+# generated files quote the keys ("source" = ...), hand-written ones do not
+_WANTED = re.compile(r'source"?\s*=\s*"([\w-]+/[\w-]+)"\s*,?\s*"?version"?\s*=\s*"([\w.-]+)"')
 _BLOCK = re.compile(r'^provider "[^"]*?([\w-]+/[\w-]+)" \{\n.*?^\}\n', re.MULTILINE | re.DOTALL)
 _VERSION = re.compile(r'^\s*version\s*=\s*"([\w.-]+)"', re.MULTILINE)
 _UNREACHABLE = (

@@ -443,3 +443,8 @@ async def test_only_a_network_failure_is_said_as_a_download_problem(tmp_path, wh
             await run.init()
         assert failed.value.code == (code or tofu.TofuFailed("x").code)
         assert not any(p.exists() for p in run._saved())  # the entry it was given is dropped
+
+
+def test_the_quoted_keys_of_generated_files_are_read_too():
+    text = '"source" = "hashicorp/aws"\n      "version" = "6.73.0"'
+    assert tofu._WANTED.findall(text) == [("hashicorp/aws", "6.73.0")]
