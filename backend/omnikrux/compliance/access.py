@@ -317,11 +317,17 @@ def _cluster(cluster_id: str, read: dict, prefix: str, people: People, rows: lis
 def _cloud(account: dict, people: People, rows: list[dict]) -> None:
     area = f"cloud:{account['id']}"
     for p in account.get("principals", []):
-        row = _row(area, f"p:{p['id']}", p["type"], p["name"], f"{p['type']} in {account['name']}",
+        name = p["name"]
+        if p["type"].startswith("entra:"):  # Azure lists an object id; the directory has its name
+            known = people.by.get(f"d:{p['native_id']}")
+            name = known["name"] if known else people.group_name.get(p["native_id"], name)
+        row = _row(area, f"p:{p['id']}", p["type"], name, f"{p['type']} in {account['name']}",
                    {"kind": "cloud", "resource": p["id"]}, service=not p["person"])  # fmt: skip
         row["subject"]["id"] = f"p:{p['id']}"
-        if p["person"]:
-            row["person"], row["match"] = people.find(p.get("email") or p["native_id"])
+        if p["person"]:  # the directory id first: an email two people share matches nobody
+            row["person"], row["match"] = people.find(p["native_id"])
+            if row["person"] is None and p.get("email"):
+                row["person"], row["match"] = people.find(p["email"])
         rows.append(row)
 
 

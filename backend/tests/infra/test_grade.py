@@ -312,7 +312,8 @@ async def test_grading_five_thousand_resources_stays_quick(infra):
     await _aws(infra, many, seconds=120)
     started = time.perf_counter()
     await grade.run(infra.app.state, "aws1", NOW)
-    assert time.perf_counter() - started < 10
+    # about 3 s alone and 11 s beside other tests; 30 s holds there and still catches a real slowdown
+    assert time.perf_counter() - started < 30
     total = (await infra.client.get("/api/infra/grade/findings")).json()["total"]
     assert total == 3 * sum(1 for n in range(5000) if n % 3)
 

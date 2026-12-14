@@ -683,3 +683,25 @@ async def test_sign_refuses_writes_and_foreign_urls(fake_cloud, oci_setup, metho
 
 def fields_of(headers):
     return auth_fields({name.lower(): value for name, value in headers.items()}["authorization"])
+
+
+DOMAIN = "https://idcs-0123456789abcdef.identity.oraclecloud.com"
+
+
+async def test_sign_signs_an_identity_domain_user_and_group_list_only(oci_setup):
+    adapter, account = oci_setup
+    for path in ("Users", "Groups", "DynamicResourceGroups"):
+        headers = await adapter.sign(account, "GET", f"{DOMAIN}/admin/v1/{path}?count=500", None)
+        assert fields_of(headers)["keyId"] == KEY_ID
+    for method, url in [
+        ("POST", f"{DOMAIN}/admin/v1/Users"),
+        ("GET", f"{DOMAIN}/admin/v1/Users/u1/password"),
+        ("GET", f"{DOMAIN}/admin/v1/Me"),
+        ("GET", f"{DOMAIN}:8443/admin/v1/Users"),
+        ("GET", "http://idcs-01.identity.oraclecloud.com/admin/v1/Users"),
+        ("GET", "https://idcs-01.identity.oraclecloud.com.attacker.example/admin/v1/Users"),
+        ("GET", "https://x@idcs-01.identity.oraclecloud.com/admin/v1/Users"),
+        ("GET", "https://attacker.example/admin/v1/Users"),
+    ]:
+        with pytest.raises(CloudError, match="signs only reads"):
+            await adapter.sign(account, method, url, b"{}" if method != "GET" else None)

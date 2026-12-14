@@ -190,10 +190,16 @@ class _Vpc:
     def end(self, name: str, kind: str, native_id: str, subnet: str, addrs: list[str],
             sgs: list[str], public: bool, private_why: str, unsure: list[str] | None = None) -> End:  # fmt: skip
         caveats = list(unsure or [])
-        # a skipped group must not leave the answer "reachable" (or "blocked")
-        caveats += [f"OmniKrux couldn't find the security group {g} of {name}."
-                    for g in sgs if g not in self.groups]  # fmt: skip
         sg = self.sg_layer(sgs)
+        # a group that was not found must not leave the answer "reachable" (or "blocked")
+        missing = [g for g in sgs if g not in self.groups]
+        if missing:
+            label = "security groups" if len(missing) > 1 else "security group"
+            unread = f"OmniKrux couldn't find the {label} {', '.join(missing)} of {name}."
+            caveats.append(unread)
+            sg = sg or Layer(f"{label} {', '.join(missing)}",
+                             self.arn("security-group", missing[0]), False)  # fmt: skip
+            sg.unread = unread
         acl = self.acls.get(subnet)
         acl_layer = _acl_layer(acl, self.arn("network-acl", acl["NetworkAclId"])) if acl else None
         if acl is None:

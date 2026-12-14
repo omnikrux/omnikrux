@@ -640,3 +640,27 @@ async def test_a_starter_marked_kept_keeps_their_items_and_counts_as_an_admin(co
     assert [r["id"] for r in rows] == [review["id"]] and rows[0]["rows"]
     scan = [r for r in comp.hub.audit if r["action"] == "compliance_scan"][-1]
     assert "rerouted" not in scan["details"]
+
+
+def test_azure_principals_take_their_names_from_the_directory_and_match_by_object_id():
+    def entra(pid, type_, person):
+        return {"id": f"r-{pid}", "native_id": pid, "name": pid, "type": f"entra:{type_}",
+                "person": person, "email": None}  # fmt: skip
+
+    shop = {"id": "az1", "name": "Shop", "provider": "azure", "updated_at": JUST, "error": None,
+            "iam": True, "principals": [entra("oid-ana", "user", True), entra("g-ops", "group", False),
+                                        entra("oid-new", "user", True), entra("sp-1", "serviceprincipal", False)]}  # fmt: skip
+    v = access.view(a_read() | {"cloud": {"accounts": [shop]}}, [], {"c1": "oidc:"}, NOW)
+    rows = {r["key"]: r for r in v["_rows"] if r["area"] == "cloud:az1"}
+    assert rows["p:r-oid-ana"]["subject"]["name"] == "Ana"
+    assert (rows["p:r-oid-ana"]["person"], rows["p:r-oid-ana"]["match"]) == (
+        "d:oid-ana",
+        "directory id",
+    )
+    assert rows["p:r-g-ops"]["subject"]["name"] == "Ops"
+    # Not in the directory: shown by id, unmatched, never guessed
+    assert (
+        rows["p:r-oid-new"]["subject"]["name"] == "oid-new"
+        and rows["p:r-oid-new"]["person"] is None
+    )
+    assert rows["p:r-sp-1"]["subject"]["name"] == "sp-1" and rows["p:r-sp-1"]["service"]

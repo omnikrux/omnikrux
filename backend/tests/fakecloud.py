@@ -889,6 +889,14 @@ class FakeOci:
             bucket = re.fullmatch(r"n/([^/]+)/b/([^/]+)", rest)
             found = bucket and bucket[1] == self.namespace and self.buckets.get((region, bucket[2]))
             return web.json_response(found) if found else missing
+        if rest.startswith("admin/v1/"):  # an identity domain's SCIM list, two to a page
+            rows, start = (
+                self.lists.get((region, f"{service}/{rest}"), []),
+                int(request.query["startIndex"]),
+            )
+            return web.json_response(
+                {"Resources": rows[start - 1 : start + 1], "totalResults": len(rows)}
+            )
         wanted = {k: v for k, v in request.query.items() if k not in ("page", "limit")}
         rows = [d for d in self.lists.get((region, f"{service}/{rest}"), [])
                 if all(d.get(k) == v for k, v in wanted.items())]  # fmt: skip
