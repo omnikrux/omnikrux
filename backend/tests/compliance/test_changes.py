@@ -4,11 +4,27 @@ cloud plans and break-glass, never passing on a cut, failed or missing read."""
 from omnikrux.compliance import changes
 
 JUST = "2026-12-14T09:00:00+00:00"
-PERIOD = {"title": "2026", "framework": "both", "from": "2026-01-01", "to": "2026-12-31", "status": "open"}
+PERIOD = {
+    "title": "2026",
+    "framework": "both",
+    "from": "2026-01-01",
+    "to": "2026-12-31",
+    "status": "open",
+}
 
 
-def change(cid, *, action="scale", app="kubernetes", cluster_id="c1", actor="ana@x.io",
-           actor_kind="person", approver=None, break_glass=False, plan=None):
+def change(
+    cid,
+    *,
+    action="scale",
+    app="kubernetes",
+    cluster_id="c1",
+    actor="ana@x.io",
+    actor_kind="person",
+    approver=None,
+    break_glass=False,
+    plan=None,
+):
     return {"id": cid, "at": "2026-06-01T10:00:00+00:00", "app": app, "action": action,
             "cluster_id": cluster_id, "cluster": "prod", "namespace": "shop", "kind": "Deployment",
             "name": "web", "outcome": "success", "actor": actor, "actor_kind": actor_kind,
@@ -49,7 +65,9 @@ def by_id(r):
 def test_a_clean_period_passes_every_check():
     got = by_id(read([change("a1", approver="bo@x.io"), apply("a2", "p1", approver="bo@x.io")],
                      cloud_read=cloud([("e1", True, True)], {"p1": plan("e1", "a2")})))  # fmt: skip
-    assert {k: v["status"] for k, v in got.items()} == dict.fromkeys(("C1", "C2", "C3", "C4"), "pass")
+    assert {k: v["status"] for k, v in got.items()} == dict.fromkeys(
+        ("C1", "C2", "C3", "C4"), "pass"
+    )
 
 
 def test_production_without_a_second_approver_or_unmarked_fails_in_words():
@@ -68,7 +86,10 @@ def test_an_app_that_cant_be_read_never_passes_and_a_missing_one_is_skipped():
 
 
 def test_without_an_open_period_or_with_a_failed_log_the_changes_are_unread():
-    for r in (read() | {"window": None, "changes": None}, read() | {"changes": {"error": "No hub."}}):
+    for r in (
+        read() | {"window": None, "changes": None},
+        read() | {"changes": {"error": "No hub."}},
+    ):
         got = by_id(r)
         assert [got[c]["status"] for c in ("C2", "C3", "C4")] == ["unread"] * 3
     assert "audit period" in by_id(read() | {"changes": None})["C2"]["found"]
@@ -114,7 +135,11 @@ def test_every_cloud_apply_ran_from_its_own_saved_approved_plan():
 
 
 def test_break_glass_is_listed_never_hidden():
-    c4 = by_id(read([change("a1", actor="admin (break-glass)", actor_kind="break_glass", break_glass=True)]))["C4"]
+    c4 = by_id(
+        read(
+            [change("a1", actor="admin (break-glass)", actor_kind="break_glass", break_glass=True)]
+        )
+    )["C4"]
     assert c4["status"] == "fail" and "admin (break-glass)" in c4["found"]
 
 
@@ -139,7 +164,9 @@ async def test_a_scan_reads_the_period_and_the_policies(comp, app_for):
     assert before == {"C1": "pass", "C2": "unread", "C3": "unread", "C4": "unread"}
     assert comp.hub.asked_changes == []
 
-    assert (await admin.post("/api/compliance/records/audit-period", json={"fields": PERIOD})).status_code == 201
+    assert (
+        await admin.post("/api/compliance/records/audit-period", json={"fields": PERIOD})
+    ).status_code == 201
     comp.hub.changes = [change("a1", approver="bo@x.io"), apply("a2", "p1", approver="bo@x.io"),
                         change("a3", break_glass=True)]  # fmt: skip
     scanned = (await admin.post("/api/compliance/scans")).json()

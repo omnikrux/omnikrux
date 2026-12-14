@@ -1,9 +1,11 @@
 """The ISMS core: records, policies and acceptance, evidence, coverage, export, My tasks."""
 
 import io
+import json
 import zipfile
 
 from omnikrux.compliance import documents
+from tests.compliance.test_changes import change
 from tests.compliance.test_checks import FRESH
 
 RISK = {"title": "Lost laptop", "owner": "Ada", "likelihood": "low", "impact": "high",
@@ -122,10 +124,17 @@ async def test_coverage_and_export_hold_what_the_period_has(comp, app_for):
     operator = await app_for("operator")
     assert (await operator.get(f"/api/compliance/export?period={period}")).status_code == 403
 
+    comp.hub.changes = [change("a1", actor="=cmd", approver="bo@x.io")]
+    await admin.post("/api/compliance/scans")
     answer = await admin.get(f"/api/compliance/export?period={period}&layout=soc2")
     assert answer.status_code == 200, answer.text
     with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
         names = z.namelist()
+        log = z.read("CC8.1/changes.csv").decode()
+        assert "prod/shop/Deployment/web" in log and "'=cmd" in log and "bo@x.io" in log
+        assert json.loads(z.read("CC8.1/changes.json"))["changes"][0]["approver"] == "bo@x.io"
+        assert "CC8.1/checks/C2.csv" in names and "CC8.1/checks/C2.json" in names
+        assert "Change log: 1 changes" in z.read("README.txt").decode()
         assert any(n.startswith("CC6") and n.endswith("-list.txt") for n in names), names
         risks = next(n for n in names if n.endswith("records/risk.csv"))
         assert "'=1+1" in z.read(risks).decode()
@@ -133,7 +142,10 @@ async def test_coverage_and_export_hold_what_the_period_has(comp, app_for):
     comp.hub.audit_refused = True
     answer = await admin.get(f"/api/compliance/export?period={period}")
     with zipfile.ZipFile(io.BytesIO(answer.content)) as z:
-        assert "NOT included" in z.read("README.txt").decode()
+        readme = z.read("README.txt").decode()
+        assert "Audit records: NOT included" in readme and "Change log: NOT included" in readme
+        assert not any(n.endswith("changes.csv") for n in z.namelist())
+        assert "A.8.32/checks/C2.csv" in z.namelist()
         assert "management-system/records/risk.csv" in z.namelist()  # no Annex A id
         assert "statement-of-applicability.csv" in z.namelist()
 

@@ -381,7 +381,11 @@ RELAY_ALLOWED = {
     "calendar": {"invites": ("email",)},
     # Read only, for Compliance: cluster security summaries, RBAC bindings (G3, G4) and each
     # cluster's second-approver policy (G6b)
-    "kubernetes": {"security": ("compliance",), "access": ("compliance",), "evidence": ("compliance",)},
+    "kubernetes": {
+        "security": ("compliance",),
+        "access": ("compliance",),
+        "evidence": ("compliance",),
+    },
     # Read only, for Compliance: the Cloud grade's security findings, IAM principals, and each
     # environment's second-approver policy with the applied plans (G6b)
     "infra": {"security": ("compliance",), "access": ("compliance",), "evidence": ("compliance",)},

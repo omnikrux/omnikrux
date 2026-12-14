@@ -64,4 +64,6 @@ async def test_shares_each_environments_second_approver_and_the_asked_plans(infr
         raise HTTPException(503, {"code": "compliance_unknown", "message": "Not known."})
 
     infra.app.state.compliance_on = unknown
-    assert (await infra.client.post("/internal/evidence", json={})).json() == {"error": "Not known."}
+    assert (await infra.client.post("/internal/evidence", json={})).json() == {
+        "error": "Not known."
+    }

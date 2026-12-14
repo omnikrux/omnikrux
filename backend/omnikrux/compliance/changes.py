@@ -168,7 +168,9 @@ def results(r: dict) -> list[dict]:
     if got is None or "error" in got:
         why = (got or {}).get("error") or "No audit period is open: add one in ISMS, Audit periods."
         return out + [_result(c, "unread", why) for c in (ACTORS, PLANS, GLASS)]
-    changes = [c for c in got["changes"] if c["app"] == "kubernetes" or c["action"] == "infra_apply"]
+    changes = [
+        c for c in got["changes"] if c["app"] == "kubernetes" or c["action"] == "infra_apply"
+    ]
     cut = ["only the oldest changes were read"] if got["truncated"] else []
     since = f"since {r['window'][0]}"
 
@@ -209,5 +211,9 @@ def results(r: dict) -> list[dict]:
     out.append(_verdict(PLANS, bad, unsure, "applies fall short", good))
 
     glass = [_said(c) for c in changes if c["break_glass"]]
-    out.append(_verdict(GLASS, glass, cut, "changes used break-glass", f"No change {since} used break-glass."))
+    out.append(
+        _verdict(
+            GLASS, glass, cut, "changes used break-glass", f"No change {since} used break-glass."
+        )
+    )
     return out

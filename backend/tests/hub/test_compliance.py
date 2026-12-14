@@ -870,12 +870,22 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
     one, two, three = read["changes"]
     assert (one["action"], one["actor_kind"], one["break_glass"]) == ("scale", "break_glass", True)
     assert (one["cluster_id"], one["namespace"], one["name"], one["approver"]) == (
-        "c1", "web", "api", None
+        "c1",
+        "web",
+        "api",
+        None,
     )
-    assert (two["actor_kind"], two["approver"], two["approver_kind"]) == ("local", glass, "break_glass")
+    assert (two["actor_kind"], two["approver"], two["approver_kind"]) == (
+        "local",
+        glass,
+        "break_glass",
+    )
     assert (two["request"], two["break_glass"]) == ("req-1", True)
     assert (three["app"], three["plan"], three["actor_kind"], three["approver_kind"]) == (
-        "infra", "plan-1", "unknown", "unknown"
+        "infra",
+        "plan-1",
+        "unknown",
+        "unknown",
     )
     assert read["truncated"] is False and "diff" not in one and "details" not in one
     monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_CAP", 2)

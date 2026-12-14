@@ -58,7 +58,10 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     ).json()
     assert kept["facts"].pop("access_area")["leavers"] == []
     assert kept["facts"].pop("changes") == {
-        "window": None, "changes": None, "kubernetes": None, "cloud": None
+        "window": None,
+        "changes": None,
+        "kubernetes": None,
+        "cloud": None,
     }  # no audit period open, no cluster or cloud app
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
     assert len(kept["results"]) == 23  # with C1 to C4

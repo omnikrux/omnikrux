@@ -43,7 +43,9 @@ REVIEWED = Check(
 async def _relay(state: Any, path: str, app: str, body: dict | None = None) -> dict | None:
     """One relayed read (a POST when it has a body); None when the app is not installed."""
     try:
-        got = await state.hub.call("GET" if body is None else "POST", f"/internal/relay/{path}", body)
+        got = await state.hub.call(
+            "GET" if body is None else "POST", f"/internal/relay/{path}", body
+        )
     except HubAnswered as exc:
         if isinstance(exc.detail, dict) and exc.detail.get("code") == "app_not_installed":
             return None

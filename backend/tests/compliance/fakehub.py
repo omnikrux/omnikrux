@@ -109,6 +109,8 @@ class FakeHub:
         @api.get("/internal/compliance/changes")
         async def changes(request: Request) -> dict:
             hub.asked_changes.append(dict(request.query_params))
+            if hub.audit_refused and PERSON in request.headers:
+                raise HTTPException(403)
             if isinstance(hub.changes, tuple):
                 raise HTTPException(*hub.changes)
             return {"read_at": hub.now(), "changes": hub.changes,
