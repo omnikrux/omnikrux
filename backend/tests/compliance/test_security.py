@@ -63,8 +63,6 @@ def summary() -> dict:
                 {"namespace": "shop", "name": "web-tls", "certificate": "web",
                  "subject": "shop.example", "issuer": "Shop CA", "dns": ["shop.example"],
                  "not_after": until(10)},
-                {"namespace": "shop", "name": "bad-tls", "certificate": None,
-                 "error": "The certificate in tls.crt can't be read."},
             ], "truncated": False},
             "cert_manager": {"installed": True, "items": [
                 {"namespace": "shop", "name": "web", "secret": "web-tls", "ready": True,
@@ -169,6 +167,35 @@ def test_old_trivy_reports_are_not_current():
             item["updated"] = ago(3)
     found = results(security.kept(raw))
     assert found["K1"]["status"] == "fail" and "more than two days" in found["K1"]["found"]
+    for check in ("K2", "K3", "K4"):  # old lists never pass as current
+        assert found[check]["status"] == "unread" and "two days" in found[check]["found"]
+    raw["trivy"]["vulnerabilities"]["items"] = raw["trivy"]["config"]["items"] = []
+    found = results(security.kept(raw))  # installed, no report yet
+    assert found["K2"]["status"] == "unread" and "not written" in found["K2"]["found"]
+
+
+def test_an_unreadable_certificate_is_unread_never_a_pass():
+    raw = summary()
+    raw["certificates"]["tls"]["items"].append({"namespace": "shop", "name": "bad-tls",
+        "certificate": None, "error": "The certificate in tls.crt can't be read."})  # fmt: skip
+    found = results(security.kept(raw))
+    assert found["K5"]["status"] == found["K6"]["status"] == "unread"
+    assert "shop/bad-tls" in found["K5"]["found"]
+    raw = summary()
+    raw["certificates"]["cert_manager"] = {"installed": True, "error": "Not allowed."}
+    assert results(security.kept(raw))["K5"]["found"] == "Not allowed."
+
+
+def test_a_scan_keeps_a_few_named_vulnerabilities_per_image():
+    raw = summary()
+    raw["trivy"]["vulnerabilities"]["items"][0]["top"] = [
+        critical(f"CVE-2026-{n}", ago(40)) for n in range(20)
+    ]
+    raw["trivy"]["config"]["items"] *= 60
+    kept = security.kept(raw)["trivy"]
+    assert len(kept["vulnerabilities"]["items"][0]["top"]) == security.KEEP_TOP[0]
+    assert len(kept["config"]["items"]) == security.KEEP_REPORTS and kept["config"]["truncated"]
+    assert kept["config"]["scanned"] == 12
 
 
 def test_a_part_that_could_not_be_read_is_unread_never_a_pass():

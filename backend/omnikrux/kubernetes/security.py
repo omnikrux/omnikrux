@@ -59,6 +59,9 @@ async def _read(api: ApiClient, path: str, action: str, shape: Callable, *, tabl
         if isinstance(exc, ApiException) and exc.status == 404:
             return None
         return {"error": words(exc, action, cloud=isinstance(api, CloudApiClient))}
+    columns = [_d(c).get("name") for c in _list(body.get("columnDefinitions"))]
+    if table and (body.get("kind") != "Table" or "Type" not in columns):
+        return {"error": f"Couldn't {action}: the cluster did not answer as a table."}
     items = []
     for raw in _list(body.get("rows" if table else "items")):
         try:

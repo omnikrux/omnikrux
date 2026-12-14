@@ -281,3 +281,14 @@ async def test_a_report_with_an_odd_shape_never_breaks_the_summary(fake_api, lab
     got = await read(fake_api)
     assert got["trivy"]["installed"] is True
     assert len(got["certificates"]["cert_manager"]["items"]) == (2 if label == "cert" else 1)
+
+
+async def test_secrets_not_answered_as_a_table_are_an_error_never_an_empty_list(
+    fake_api, monkeypatch
+):
+    # A proxy that drops the Table request answers a plain SecretList: no rows to count.
+    monkeypatch.setattr("omnikrux.kubernetes.security.TABLE", "application/json")
+    got = await read(fake_api)
+    assert got["secrets"] == {
+        "error": "Couldn't list secrets: the cluster did not answer as a table."
+    }

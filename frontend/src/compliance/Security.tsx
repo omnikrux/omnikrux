@@ -86,6 +86,7 @@ function Vulnerabilities({ trivy }: { trivy: Trivy }) {
       <div className={s.group}>
         <h3>Images with critical or high vulnerabilities{"items" in v && <span>{v.items.length}</span>}</h3>
         {"error" in v ? <p className={s.hint}>{v.error}</p> : <>
+          {(!trivy.newest || daysSince(trivy.newest) >= OLD_DAYS) && <p className={s.hint}><span className={s.badge} data-g="warn">Reports not current</span> Trivy has written no report in the last two days, so the scan does not count them.</p>}
           <p className={s.hint}>{v.reports} images scanned: {v.critical} critical and {v.high} high vulnerabilities. Newest report {trivy.newest ? when(trivy.newest) : "not written yet"}.{more(v.truncated)}</p>
           {v.items.length ? <ul className={s.list}>{v.items.map(r => (
             <li key={`${r.namespace}/${r.workload}/${r.container}`}>
@@ -209,7 +210,7 @@ function Cloud({ read }: { read: SecurityRead["cloud"] }) {
       <div className={s.head}>
         <h2 id={`cloud-${a.id}`}>{a.name}</h2>
         {a.letter && <span className={s.badge}>Security {a.letter}{a.score !== null && `, ${a.score} of 100`}</span>}
-        <Fresh at={a.graded_at} />
+        {a.graded_at ? <Fresh at={a.graded_at} /> : <span className={s.badge} data-g="warn">Not graded yet</span>}
         <a className={s.btn} href="#/infra/grade">Open in Cloud</a>
       </div>
       <p className={s.hint}>{a.provider.toUpperCase()} account. {a.graded_at ? `Graded by the Cloud app ${when(a.graded_at)}.` : "The Cloud app has not graded it yet."}{a.error && ` Its last read failed: ${a.error}`}</p>

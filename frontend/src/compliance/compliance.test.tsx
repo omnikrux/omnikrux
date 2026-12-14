@@ -298,7 +298,7 @@ describe("Security", () => {
   beforeEach(() => { view = scanned; });
 
   it("shows each cluster's vulnerabilities, and a cluster without Trivy, an old read or no answer as such", async () => {
-    security = { clusters: { c1: prod, c2: { ...prod, name: "test", read_at: at(-3), trivy: { installed: false } }, c3: { name: "edge", error: "Kubernetes is not responding." } }, cloud: null };
+    security = { clusters: { c1: prod, c2: { ...prod, name: "test", read_at: at(-3), trivy: { installed: false } }, c3: { name: "edge", error: "Kubernetes is not responding." }, c4: { ...prod, name: "stale", trivy: { ...prod.trivy, newest: at(-5), vulnerabilities: { reports: 0, critical: 0, high: 0, items: [], truncated: false }, config: { items: [], truncated: false } } } }, cloud: null };
     go("#/compliance/vulnerabilities");
     show();
     expect(await screen.findByRole("heading", { name: "prod" })).toBeTruthy();
@@ -310,6 +310,7 @@ describe("Security", () => {
     expect(screen.getByText("Trivy Operator is not installed in this cluster")).toBeTruthy();
     expect(screen.getByText("Read 3 days ago, not current")).toBeTruthy();
     expect(screen.getByText("Did not answer")).toBeTruthy();
+    expect(screen.getAllByText("Reports not current")).toHaveLength(1); // only the stale cluster
     expect(screen.getByText(/Kubernetes is not responding\. Nothing from this cluster is current\./)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Vulnerabilities" }).getAttribute("aria-current")).toBe("page");
   });

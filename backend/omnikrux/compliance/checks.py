@@ -336,12 +336,17 @@ def _part(part: Any, what: str) -> dict:
     return part
 
 
-def _trivy_part(s: dict, key: str, what: str) -> dict:
+def _trivy_part(s: dict, key: str, what: str, now: datetime) -> dict:
+    """A Trivy part, only while its reports are current: empty or old ones never pass."""
     trivy = s["trivy"]
     if "error" in trivy:
         raise Unread(trivy["error"])
     if not trivy["installed"]:
         raise Unread(NO_TRIVY)
+    if trivy["newest"] is None:
+        raise Unread("Trivy Operator has not written a report yet, so this is not checked.")
+    if now - _when(trivy["newest"]) > timedelta(days=FRESH_DAYS):
+        raise Unread("Trivy's reports are more than two days old, so this is not checked.")
     return _part(trivy[key], what)
 
 
@@ -370,7 +375,7 @@ def _scanning(s: dict, now: datetime) -> tuple[bool, str]:
 
 
 def _late_fixes(s: dict, now: datetime) -> tuple[bool, str]:
-    part = _trivy_part(s, "vulnerabilities", "vulnerability reports")
+    part = _trivy_part(s, "vulnerabilities", "vulnerability reports", now)
     late = {
         f"{r['image'] or r['workload']} ({v['id']})"
         for r in part["items"]
@@ -386,8 +391,8 @@ def _late_fixes(s: dict, now: datetime) -> tuple[bool, str]:
     return True, f"No critical vulnerability has waited 30 days for its fix.{_more(part)}"
 
 
-def _audits(s: dict, _: datetime) -> tuple[bool, str]:
-    part = _trivy_part(s, "config", "configuration audit reports")
+def _audits(s: dict, now: datetime) -> tuple[bool, str]:
+    part = _trivy_part(s, "config", "configuration audit reports", now)
     failed = [
         f"{r['namespace']}/{r['workload']} ({', '.join(c['id'] for c in r['failed'])})"
         for r in part["items"]
@@ -397,8 +402,8 @@ def _audits(s: dict, _: datetime) -> tuple[bool, str]:
     return True, f"No critical or high configuration check fails.{_more(part)}"
 
 
-def _exposed(s: dict, _: datetime) -> tuple[bool, str]:
-    part = _trivy_part(s, "secrets", "exposed secret reports")
+def _exposed(s: dict, now: datetime) -> tuple[bool, str]:
+    part = _trivy_part(s, "secrets", "exposed secret reports", now)
     found = [f"{r['image'] or r['workload']} ({len(r['secrets'])})" for r in part["items"]]
     if found:
         return False, f"Images with a secret inside: {_some(found)}."
@@ -409,11 +414,15 @@ def _certificates(s: dict) -> list[tuple[str, datetime]]:
     """Each certificate once: a TLS Secret, then a cert-manager Certificate whose Secret was
     not listed."""
     tls = _part(s["certificates"]["tls"], "TLS secrets")
-    listed = {(c["namespace"], c["name"]) for c in tls["items"]}
-    found = [(f"{c['namespace']}/{c['name']}", _when(c["not_after"]))
-             for c in tls["items"] if "error" not in c]  # fmt: skip
+    bad = [f"{c['namespace']}/{c['name']}" for c in tls["items"] if "error" in c]
+    if bad:
+        raise Unread(f"Certificates that could not be read: {_some(bad)}.")
     managed = s["certificates"]["cert_manager"]
-    if managed.get("installed") and "error" not in managed:
+    if "error" in managed:
+        raise Unread(managed["error"])
+    listed = {(c["namespace"], c["name"]) for c in tls["items"]}
+    found = [(f"{c['namespace']}/{c['name']}", _when(c["not_after"])) for c in tls["items"]]
+    if managed.get("installed"):
         found += [
             (f"{c['namespace']}/{c['name']}", _when(c["not_after"]))
             for c in managed["items"]

@@ -9,7 +9,8 @@ from typing import Any
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 
-KEEP_REPORTS = 200  # vulnerability reports with a critical or high, most criticals first
+KEEP_REPORTS = 50  # reports per kind; vulnerability ones with a critical or high, most first
+KEEP_TOP = 10, 5  # named criticals and highs kept per report
 KEEP_SECRETS = 100  # credential Secrets, oldest first
 KEEP_FINDINGS = 50  # Cloud findings per account
 CREDENTIAL_TYPES = {
@@ -57,8 +58,24 @@ def _vulnerabilities(part: dict | None) -> dict | None:
         "reports": len(items),
         "critical": sum(c["critical"] for c in counts),
         "high": sum(c["high"] for c in counts),
-        "items": found[:KEEP_REPORTS],
+        "items": [_top(r) for r in found[:KEEP_REPORTS]],
         "truncated": part["truncated"] or len(found) > KEEP_REPORTS,
+    }
+
+
+def _top(report: dict) -> dict:
+    critical = [v for v in report["top"] if v["severity"] == "CRITICAL"][: KEEP_TOP[0]]
+    high = [v for v in report["top"] if v["severity"] == "HIGH"][: KEEP_TOP[1]]
+    return report | {"top": critical + high}
+
+
+def _capped(part: dict | None) -> dict | None:
+    if not part or "error" in part:
+        return part
+    items = part["items"]
+    return part | {
+        "items": items[:KEEP_REPORTS],
+        "truncated": part["truncated"] or len(items) > KEEP_REPORTS,
     }
 
 
@@ -91,6 +108,8 @@ def kept(summary: dict) -> dict:
         trivy = trivy | {
             "newest": _newest(trivy),
             "vulnerabilities": _vulnerabilities(trivy["vulnerabilities"]),
+            "config": _capped(trivy["config"]),
+            "secrets": _capped(trivy["secrets"]),
         }
     return {
         "read_at": summary["read_at"],
