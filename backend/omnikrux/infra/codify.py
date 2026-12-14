@@ -42,6 +42,7 @@ from omnikrux.infra.models import (
     SplitMember,
     SplitState,
 )
+from omnikrux.infra.routes import iso
 from omnikrux.infra.split_routes import gone_by_environment
 
 LIMIT = 2  # states written at once; each runs its own OpenTofu and provider
@@ -420,11 +421,12 @@ class Codify:
             await self._step(run_id, state_id, step="cancelled", message=message)
         except TofuFailed as exc:
             step = "needs_you" if REFUSED.search(exc.message) else "failed"
-            message = exc.message
-            if "The output says why." in message and (said := self.said.get(state_id)):
-                message = "\n".join([message.replace("The output says why.", "It said:"), *said])
-            message = redact(message, self.hidden.get(state_id, set()))
-            await self._step(run_id, state_id, step=step, message=message)
+            hidden = self.hidden.get(state_id, set())
+            said = redact("\n".join(self.said.get(state_id, ())), hidden)
+            # one plain sentence on the screen; OpenTofu's own lines go to the log beside it
+            message = exc.message.replace("The output says why.", "The log says why.")
+            await self._step(run_id, state_id, step=step, message=redact(message, hidden),
+                             log=said or None)  # fmt: skip
         except asyncio.CancelledError:
             raise  # OmniKrux is stopping: the state stays unfinished and starts again
         except Exception:
@@ -460,7 +462,8 @@ class Codify:
         run.env |= self.runs.extra_env
 
     async def _write(self, run_id: str, state_id: str, environment_id: str) -> None:
-        await self._step(run_id, state_id, step="writing", changes_left=None, message=None)
+        await self._step(run_id, state_id, step="writing", changes_left=None, message=None,
+                         log=None, started_at=iso(self.state.clock()))  # fmt: skip
         async with self.state.sessionmaker() as session:
             state = await session.get(SplitState, state_id)
             environment = await session.get(Environment, environment_id)

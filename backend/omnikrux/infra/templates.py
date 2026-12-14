@@ -83,8 +83,8 @@ def _web(cloud: str) -> list[dict]:
 def _site(cloud: str) -> list[dict]:
     return [
         _d(cloud, "site", "bucket", {"public": True, "versioning": False, "encryption": True}),
-        _d(cloud, "cert", "certificate", {"domains": ["www.example.com"], "validation": "dns"}),
-        _d(cloud, "zone", "dns_zone", {"domain": "example.com", "records": []}),
+        _d(cloud, "cert", "certificate", {"domains": [], "validation": "dns"}),
+        _d(cloud, "zone", "dns_zone", {"domain": "", "records": []}),
     ]
 
 

@@ -337,8 +337,15 @@ def plan_out(plan: Plan, environment: Environment, request: Request | None = Non
         "destructive": plan.destructive,
         "needs_name": bool(environment.protected and plan.destructive),
         "adopt": plan.adopt,
+        # an edit of the code can change no resource and still has something to save
+        "edit": EDIT in (plan.live or {}),
         "approval": approvals.approval_out(plan, environment, identity),
     }
+
+
+def _comparable(definitions: list[dict] | None) -> list[dict]:
+    """A starter or a copy stores no `adopted_from`, the editor saves it as None: the same."""
+    return [{"adopted_from": None, **d} for d in definitions or []]
 
 
 async def status_of(
@@ -376,7 +383,8 @@ async def status_of(
     if await drift_items(request, session, environment):
         return "drift", plan_id
     saved, done = (
-        {d["key"]: d for d in x or []} for x in (environment.definitions, environment.applied)
+        {d["key"]: d for d in _comparable(x)}
+        for x in (environment.definitions, environment.applied)
     )
     return ("in_sync" if saved == done else "changed"), plan_id
 
@@ -857,7 +865,7 @@ async def put_definitions(
             - {None}
         ):
             require(request, "infra", "operator")
-    changed = definitions != environment.definitions
+    changed = definitions != _comparable(environment.definitions)
     environment.definitions = definitions
     code, problems = await draft_of(request, session, environment)
     if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it

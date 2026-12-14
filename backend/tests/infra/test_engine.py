@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.engine import creds
+from omnikrux.infra.engine import creds, tofu
 from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive, kept_values
 from omnikrux.infra.engine.runs import (
     accounts_of,
@@ -400,3 +400,32 @@ def test_a_cloud_error_drops_the_request_ids_from_the_summary():
         "BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded "
         "and you already own it."
     )
+
+
+BLOCK = """provider "registry.opentofu.org/hashicorp/aws" {
+  version     = "6.73.0"
+  constraints = "6.73.0"
+  hashes = [
+    "h1:abc=",
+  ]
+}
+"""
+ASKS = {"providers.tf": 'aws = {\n  source = "hashicorp/aws"\n  version = "6.73.0"\n}\n'}
+
+
+def test_a_run_with_no_lock_gets_the_one_a_past_run_verified(tmp_path):
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        run.lock_file = BLOCK
+        run._remember()
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        assert [p.read_text() for p in run._saved()] == [BLOCK]
+    other = {"providers.tf": ASKS["providers.tf"].replace("6.73.0", "7.0.0")}
+    with tofu.Run("tofu", tmp_path, other) as run:
+        assert not any(p.exists() for p in run._saved())
+
+
+def test_a_provider_that_cannot_be_downloaded_is_said_in_one_sentence(tmp_path):
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        failure = run._line("Error: Failed to query available provider packages", True)
+    assert failure.code == "no_provider"
+    assert failure.message.startswith("Could not download the AWS provider.")

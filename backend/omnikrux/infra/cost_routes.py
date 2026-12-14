@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from omnikrux.infra import cost
 from omnikrux.infra.codegen import live
+from omnikrux.infra.cost.needs import ZONE_FEE
 from omnikrux.infra.environments import (
     environment_or_404,
     live_definition,
@@ -102,6 +103,8 @@ def _total(lines: list[dict], dates: list) -> dict:
     return {
         "monthly_usd": None if nothing else sum(priced),
         "unpriced": len(left),
+        "of": len(lines),
+        "note": ZONE_FEE if any(x["note"] == ZONE_FEE for x in lines) else None,
         "reason": left[0]["reason"] if nothing else None,
         "link": left[0]["link"] if nothing else None,
         "usage_based": any(x["usage_based"] for x in lines),

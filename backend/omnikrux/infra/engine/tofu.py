@@ -27,6 +27,24 @@ LOCK = ".terraform.lock.hcl"
 PLANFILE = "omnikrux.tfplan"
 BACKEND = "backend.tf"  # where a state in a bucket lives; OmniKrux writes it, never the user
 PUSHED = "omnikrux-push.tfstate"
+# OpenTofu only takes a provider from the cache when the lock file names its checksum, so each
+# one a run verified is kept beside the cache and handed to the next run that has no lock.
+LOCKS = ".omnikrux-locks"
+NO_PROVIDER = (
+    "Could not download the {name} provider. Check that this server has internet access, "
+    "then retry."
+)
+NAMES = {"aws": "AWS", "azurerm": "Azure", "google": "Google Cloud", "oci": "Oracle Cloud",
+         "hcloud": "Hetzner", "digitalocean": "DigitalOcean", "cloudflare": "Cloudflare",
+         "proxmox": "Proxmox", "vsphere": "vSphere"}  # fmt: skip
+_WANTED = re.compile(r'source\s*=\s*"([\w-]+/[\w-]+)"\s*,?\s*version\s*=\s*"([\w.-]+)"')
+_BLOCK = re.compile(r'^provider "[^"]*?([\w-]+/[\w-]+)" \{\n.*?^\}\n', re.MULTILINE | re.DOTALL)
+_VERSION = re.compile(r'^\s*version\s*=\s*"([\w.-]+)"', re.MULTILINE)
+_UNREACHABLE = (
+    "Failed to query available provider packages",
+    "Failed to install provider",
+    "could not query provider registry",
+)
 # What a run inherits from the app: never its secret key or its join key.
 KEEP_ENV = ("PATH", "SYSTEMROOT", "TZ", "TMPDIR", "TMP", "TEMP", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
@@ -94,9 +112,38 @@ class Run:
             self.process.terminate()
 
     async def init(self) -> None:
+        if not self.lock_file:
+            blocks = [p.read_text() for p in self._saved() if p.is_file()]
+            if blocks:
+                self.write(LOCK, "\n".join(blocks).encode())
         await self._run(["init", "-input=false", "-no-color"], PLAN_SECONDS, plain=True)
         lock = self.read(LOCK)
         self.lock_file = lock.decode() if lock else self.lock_file
+        self._remember()
+
+    def _saved(self) -> list[Path]:
+        """Where the lock entry of each provider these files ask for is kept."""
+        wanted = sorted({pair for text in self.files.values() for pair in _WANTED.findall(text)})
+        return [self.cache / LOCKS / f"{s.replace('/', '-')}-{v}.hcl" for s, v in wanted]
+
+    def _remember(self) -> None:
+        saved = {path.name: path for path in self._saved()}
+        for block in _BLOCK.finditer(self.lock_file or ""):
+            version = _VERSION.search(block.group(0))
+            name = f"{block.group(1).replace('/', '-')}-{version.group(1)}.hcl" if version else ""
+            if name not in saved or saved[name].exists():
+                continue
+            with contextlib.suppress(OSError):  # the next run then downloads again, no worse
+                saved[name].parent.mkdir(parents=True, exist_ok=True)
+                part = saved[name].with_suffix(".part")
+                part.write_text(block.group(0))
+                part.replace(saved[name])
+
+    def _provider_names(self) -> str:
+        found = sorted(
+            {s.split("/")[1] for t in self.files.values() for s, _ in _WANTED.findall(t)}
+        )
+        return " and ".join(NAMES.get(name, name) for name in found) or "cloud"
 
     async def plan(self, *more: str) -> tuple[dict, bytes]:
         """The plan as `tofu show -json` reads it, and the saved plan file."""
@@ -215,6 +262,10 @@ class Run:
         if plain:
             if text:
                 self.on_line(text[:MAX_LINE])
+            if any(words in text for words in _UNREACHABLE):
+                return TofuFailed(
+                    NO_PROVIDER.format(name=self._provider_names()), code="no_provider"
+                )
             return None
         try:
             entry = json.loads(text)
@@ -321,4 +372,7 @@ def run_env(folder: Path, cache: Path) -> dict[str, str]:
         "TF_IN_AUTOMATION": "1",
         "TF_INPUT": "0",
         "TF_PLUGIN_CACHE_DIR": str(cache),
+        # the registry is asked only on a first download; its defaults give up after 10 s
+        "TF_REGISTRY_CLIENT_TIMEOUT": "30",
+        "TF_REGISTRY_DISCOVERY_RETRY": "3",
     }

@@ -134,6 +134,7 @@ async def test_environments_total_what_was_applied_and_say_what_they_left_out(pr
     listed = (await priced.client.get("/api/infra/costs")).json()["environments"]
     assert [(e["name"], e["monthly_usd"], e["unpriced"]) for e in listed] == [("dev", 35.04, 2)]
     cost = (await priced.client.get("/api/infra/environments/e1/cost")).json()["cost"]
+    assert (cost["of"], cost["note"]) == (4, None)
     reasons = {x["address"]: x["reason"] for x in cost["lines"]}
     assert reasons == {"web": None, "odd": "not in the price list",
                        "win": "Windows machines are not priced yet", "net": None}  # fmt: skip
@@ -216,6 +217,7 @@ async def test_what_is_billed_by_use_is_said_not_guessed(priced):
     lines, _ = await estimate(priced.app.state, accounts(), [bucket, zone])
     assert [(x["monthly_usd"], x["usage_based"]) for x in lines] == [(None, True), (None, True)]
     assert lines[0]["unit"] == "$0.0255 per GB-month"
+    assert lines[1]["note"] == "DNS zone fee not included"
 
 
 def test_kubernetes_counts_the_control_plane_and_the_fewest_nodes():

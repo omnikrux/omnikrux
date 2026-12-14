@@ -212,6 +212,22 @@ async def test_plan_apply_and_one_run_per_environment(build):
                                   ("infra_apply", "succeeded"), ("infra_plan", "succeeded")]  # fmt: skip
 
 
+async def test_saving_a_starter_unchanged_keeps_its_plan_and_it_ends_in_sync(build):
+    client = build.client
+    env = await new_env(client)
+    await define(client, env["id"], [vm("web", size="s")])
+    async with build.app.state.sessionmaker() as session:  # as a starter stores it
+        row = await session.get(Environment, env["id"])
+        row.definitions = [{k: v for k, v in d.items() if k != "adopted_from"}
+                           for d in row.definitions]  # fmt: skip
+        await session.commit()
+    plan = await planned(client, env["id"])
+    await define(client, env["id"], [vm("web", size="s")])  # what the editor saves
+    await applied(client, plan)
+    env = (await client.get(f"/api/infra/environments/{env['id']}")).json()
+    assert env["status"] == "in_sync"
+
+
 async def test_state_plan_file_and_secrets_are_encrypted_at_rest(build):
     client = build.client
     env = await new_env(client)

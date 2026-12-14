@@ -572,6 +572,9 @@ async def test_a_failure_without_a_reason_keeps_opentofus_last_lines(infra, fake
 
     with mock.patch.object(FakeRun, "init", init):
         got = await codify(infra, [states["foundation-network"]])
-    message = got["states"][0]["message"].splitlines()
-    assert message[0] == "OpenTofu stopped with an error. It said:"
-    assert message[1:] == [f"line {number}" for number in range(13, 20)] + ["refused (secret)"]
+    state = got["states"][0]
+    assert state["message"] == "OpenTofu stopped with an error. The log says why."
+    assert state["started_at"]
+    assert state["log"].splitlines()[-8:] == [f"line {number}" for number in range(13, 20)] + [
+        "refused (secret)"
+    ]
