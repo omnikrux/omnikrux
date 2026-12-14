@@ -180,6 +180,9 @@ def test_m3_answers_for_the_whole_audit_period_from_what_the_scans_covered():
     # a cut or unproven read covers nothing, and the gap is named
     nothing = alerting.advance(None, monitoring(unproven=1), NOW)
     assert nothing["covered"] == []
+    stopped = rule(projects=[{"name": "Shop", "cluster_id": "c1", "state": "error",
+                              "source_id": "s1", "last_eval_at": ago(minutes=1)}])  # fmt: skip
+    assert alerting.advance(None, monitoring(rules=[rule(), stopped]), NOW)["covered"] == []
 
     # what was not sent stays on record after Monitoring forgot it
     lost = monitoring(unsent=[{"rule": "Old", "project": "Shop", "at": ago(days=6)}])
@@ -202,5 +205,8 @@ def test_m6_wants_a_capacity_rule_that_reaches_each_prometheus():
                              "source_id": "s1", "last_eval_at": ago(minutes=1)}])  # fmt: skip
     assert run(monitoring(rules=[broken]), calendar())["M6"]["status"] == "fail"
     assert run(monitoring(rules=[], truncated=True), calendar())["M6"]["status"] == "unread"
+    silent = rule(projects=[{"name": "Shop", "cluster_id": "c1", "state": "no_data",
+                             "source_id": "s1", "last_eval_at": ago(minutes=1)}])  # fmt: skip
+    assert run(monitoring(rules=[silent]), calendar())["M6"]["status"] == "fail"
     assert run(monitoring(sources=[]), calendar())["M6"]["found"].startswith("Not set up")
     assert run({"error": "down"}, calendar())["M6"]["status"] == "unread"

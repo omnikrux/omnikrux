@@ -16,8 +16,13 @@ from sqlalchemy import func, select
 from omnikrux.monitoring.alerts import owed as owing
 from omnikrux.monitoring.alerts.api import SilenceProblemOut, SilencesOut, list_silences
 from omnikrux.monitoring.alerts.silences import matches as silence_matches
-from omnikrux.monitoring.alerts.store import DELIVERIES_TOTAL, HISTORY_TOTAL, KEEP_FOR
-from omnikrux.monitoring.delivery import ORDER, Delivery
+from omnikrux.monitoring.alerts.store import (
+    DELIVERIES_TOTAL,
+    HISTORY_PER_TARGET,
+    HISTORY_TOTAL,
+    KEEP_FOR,
+)
+from omnikrux.monitoring.delivery import ORDER, Delivery, Outcome
 from omnikrux.monitoring.models import AlertHistoryRow, AlertOwedRow, DeliveryRow, now, utc
 
 internal = APIRouter(prefix="/internal")
@@ -45,9 +50,9 @@ def watches_capacity(name: str, expr: str) -> bool:
     return CAPACITY_TAG in name.lower() or CAPACITY.search(expr) is not None
 
 
-async def _delivery(services, rules, targets, projects, sources) -> dict[str, tuple[str, str]]:
+async def _delivery(services, moment, rules, targets, projects, sources) -> dict[str, Outcome]:
     """Rule id -> how its notifications got through, for the rules that run in a tool."""
-    reader = Delivery(services)
+    reader = Delivery(services, moment)
 
     def linked(project, kind):
         for link in project.links if project else ():
@@ -56,7 +61,7 @@ async def _delivery(services, rules, targets, projects, sources) -> dict[str, tu
                 return source
         return None
 
-    async def of(rule) -> tuple[str, str]:
+    async def of(rule) -> Outcome:
         found = []
         for t in targets:
             if t.rule_id != rule.id:
@@ -72,8 +77,10 @@ async def _delivery(services, rules, targets, projects, sources) -> dict[str, tu
                 )
             )
         if not found:
-            return "unknown", "it runs for no project"
-        return min(found, key=lambda f: ORDER.index(f[0]))
+            return Outcome("unknown", "it runs for no project")
+        worst = min(found, key=lambda f: ORDER.index(f.state))
+        # the history speaks only for what every project's counters hold
+        return worst._replace(since=max((f.since for f in found if f.since), default=None))
 
     return {r.id: await of(r) for r in rules if r.engine == "tool" and not r.paused}
 
@@ -106,17 +113,39 @@ async def evidence(request: Request) -> dict:
             )
         )
         kept_history = await session.scalar(select(func.count()).select_from(AlertHistoryRow))
-
-    try:
-        delivered = await asyncio.wait_for(
-            _delivery(services, every[:RULES], targets, projects, sources), DELIVERY_SECONDS
+        full = list(
+            await session.scalars(
+                select(func.min(AlertHistoryRow.at))
+                .group_by(AlertHistoryRow.target_id)
+                .having(func.count() >= HISTORY_PER_TARGET)
+            )
         )
-    except TimeoutError:
-        delivered = {
-            r.id: ("unknown", "the tools did not answer in time")
-            for r in every
-            if r.engine == "tool" and not r.paused
-        }
+
+    async def read_delivery() -> dict[str, Outcome]:
+        try:
+            return await asyncio.wait_for(
+                _delivery(services, moment, every[:RULES], targets, projects, sources),
+                DELIVERY_SECONDS,
+            )
+        except TimeoutError:
+            return {
+                r.id: Outcome("unknown", "the tools did not answer in time")
+                for r in every
+                if r.engine == "tool" and not r.paused
+            }
+
+    async def read_silences() -> SilencesOut:
+        try:
+            return await asyncio.wait_for(list_silences(request), SILENCE_SECONDS)
+        except TimeoutError:
+            late = SilenceProblemOut(
+                source_id="", source_name="Alertmanager", message="did not answer in time",
+                unreachable=True,
+            )  # fmt: skip
+            return SilencesOut(silences=[], problems=[late])
+
+    # together: one after the other would pass the relay's own limit
+    delivered, silences = await asyncio.gather(read_delivery(), read_silences())
 
     worked = {p.id: p.last_delivery_at for p in points if p.last_delivery_ok and p.last_delivery_at}
     sent: dict[str, list] = {}
@@ -140,7 +169,7 @@ async def evidence(request: Request) -> dict:
         counted += 1
         # A rule in a tool sends through that tool: only its counters say whether it got out.
         if target and target.engine != "omnikrux":
-            if delivered.get(target.rule_id, ("unknown", ""))[0] != "ok":
+            if getattr(delivered.get(target.rule_id), "state", "unknown") != "ok":
                 unproven += 1
             continue
         if any(at <= s <= at + SENT_WITHIN for s in sent.get(target_id, ())):
@@ -179,14 +208,6 @@ async def evidence(request: Request) -> dict:
             }
         )
 
-    try:
-        silences = await asyncio.wait_for(list_silences(request), SILENCE_SECONDS)
-    except TimeoutError:
-        late = SilenceProblemOut(
-            source_id="", source_name="Alertmanager", message="did not answer in time",
-            unreachable=True,
-        )  # fmt: skip
-        silences = SilencesOut(silences=[], problems=[late])
     active = [s for s in silences.silences if s.state == "active"]
 
     def of_project(target) -> dict:
@@ -210,6 +231,8 @@ async def evidence(request: Request) -> dict:
     since = [moment - KEEP_FOR] + ([min(utc(r.created_at) for r in every)] if every else [moment])
     if kept_history >= HISTORY_TOTAL:
         since.append(utc(fired[-1].at) if fired else moment)
+    since.extend(utc(at) for at in full)  # a target at its cap has dropped its older rows
+    since.extend(o.since for o in delivered.values() if o.since)
 
     return {
         "read_at": moment.isoformat(),
@@ -231,7 +254,12 @@ async def evidence(request: Request) -> dict:
                 "projects": mine,
                 "capacity": watches_capacity(r.name, r.expr),
                 "delivery": delivered.get(r.id)
-                and dict(zip(("state", "why"), delivered[r.id], strict=True)),
+                and {
+                    "state": delivered[r.id].state,
+                    "why": delivered[r.id].why,
+                    "failed_at": delivered[r.id].failed_at
+                    and delivered[r.id].failed_at.isoformat(),
+                },
             }
             for r, mine in listed
         ],

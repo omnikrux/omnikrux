@@ -101,6 +101,18 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
     assert out["history_from"].startswith(now().date().isoformat())
     assert (seen["capacity"], seen["delivery"]) == (False, None)
 
+    # A target at its history cap has dropped older rows: the history starts at its oldest.
+    async with services.sessionmaker.begin() as session:
+        row = await session.get(AlertRuleRow, rule["id"])
+        created, row.created_at = row.created_at, now() - timedelta(days=30)
+    with monkeypatch.context() as m:
+        m.setattr(module, "HISTORY_PER_TARGET", 1)
+        capped = await evidence(SimpleNamespace(app=app))
+    whole = await evidence(SimpleNamespace(app=app))
+    assert capped["history_from"] > whole["history_from"]
+    async with services.sessionmaker.begin() as session:
+        (await session.get(AlertRuleRow, rule["id"])).created_at = created
+
     # A full delivery log may have dropped what was sent; too many projects cut the answer.
     monkeypatch.setattr(module, "DELIVERIES_TOTAL", 1)
     monkeypatch.setattr(module, "PROJECTS", 0)

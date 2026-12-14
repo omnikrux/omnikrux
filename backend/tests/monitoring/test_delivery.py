@@ -1,17 +1,33 @@
 """Delivery of a tool's rules, from the Alertmanager's counters; and what watches capacity."""
 
-from omnikrux.monitoring.delivery import judge
+from datetime import UTC, datetime, timedelta
+
+from omnikrux.monitoring.delivery import Counters, judge
 from omnikrux.monitoring.evidence import watches_capacity
 
 ONE = {"ops": {"email"}, "null": set()}
+NOW = datetime(2026, 12, 14, 9, tzinfo=UTC)
 
 
 def series(value, integration="email", job="am", **labels):
     return ({"integration": integration, "job": job, "namespace": "mon"} | labels, value)
 
 
+def judged(receivers, sent, failed=(), receiver="ops", steps=169, failed_at=()):
+    oldest = NOW.timestamp() - 7 * 86400 + 3600
+    jobs = {(x[0]["namespace"], x[0]["job"]): x[0] for x in sent}
+    counters = Counters(
+        sent,
+        failed,
+        [(labels, oldest) for labels in jobs.values()],
+        [(labels, steps) for labels in jobs.values()],
+        failed_at,
+    )
+    return judge(receiver, receivers, counters, "mon", "Prom", NOW)
+
+
 def state(receivers, sent, failed=(), receiver="ops"):
-    return judge(receiver, receivers, sent, failed, "mon", "Prom")[0]
+    return judged(receivers, sent, failed, receiver).state
 
 
 def test_delivery_from_the_counters():
@@ -27,6 +43,15 @@ def test_delivery_from_the_counters():
     other = ({"integration": "email", "job": "am2", "namespace": "other"}, 9)
     assert state(ONE, [series(0), other]) == "idle"
     assert state(ONE, [series(1), series(1, job="am2")]) == "unknown"
+
+
+def test_the_history_reaches_only_as_far_as_the_counters():
+    got = judged(ONE, [series(3)])
+    assert got.since == NOW - timedelta(days=7) + timedelta(hours=1)
+    assert judged(ONE, [series(3)], steps=100).state == "unknown"  # holes
+    at = NOW - timedelta(days=2)
+    got = judged(ONE, [series(3)], [series(2)], failed_at=[series(at.timestamp())])
+    assert (got.state, got.failed_at) == ("failed", at)
 
 
 def test_capacity_rules_are_found_by_metric_or_tag():

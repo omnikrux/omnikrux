@@ -120,11 +120,15 @@ def advance(before: dict | None, got: dict | None, now: datetime) -> dict:
         for r in (r for r in active if r["engine"] == "tool"):
             state, why = _delivered(r)
             if state == "failed":
-                day = m["read_at"][:10]
-                bad.append({"what": f"{r['name']} on {day}: {why}", "at": day + "T00:00:00+00:00"})
+                when = r["delivery"].get("failed_at")
+                day = (when or m["read_at"])[:10]
+                # the counts in `why` change daily, which would list one failure again and again
+                said = "notifications were given up on" if when else why
+                bad.append({"what": f"{r['name']} on {day}: {said}", "at": day + "T00:00:00+00:00"})
             unknown = unknown or state == "unknown"
         span = []
-        if active and not (m["truncated"] or m["unproven"] or unknown):
+        _, broken = _evaluated(m["rules"], lambda p: True, now)  # a rule not running: no data
+        if active and not (m["truncated"] or m["unproven"] or unknown or broken):
             start = datetime.fromisoformat(m["history_from"])
             end = datetime.fromisoformat(m["read_at"]) - OWED_LIMIT
             span = [[start.isoformat(), end.isoformat()]] if start < end else []
@@ -208,7 +212,7 @@ def _active(m: dict) -> list[dict]:
     return active
 
 
-def _evaluated(rules: list[dict], mine, now: datetime) -> tuple[list[str], list[str]]:
+def _evaluated(rules: list[dict], mine, now: datetime, healthy=None) -> tuple[list[str], list[str]]:
     """The active rules `mine` picks a project of: those evaluated lately, and those not."""
     found, broken = [], []
     for rule in (r for r in rules if not r["paused"]):
@@ -217,7 +221,11 @@ def _evaluated(rules: list[dict], mine, now: datetime) -> tuple[list[str], list[
                 continue
             last = p["last_eval_at"]
             due = max(EVALUATED, timedelta(seconds=2 * rule["every_seconds"]))
-            if p["state"] in HEALTHY and last and now - datetime.fromisoformat(last) <= due:
+            if (
+                p["state"] in (healthy or HEALTHY)
+                and last
+                and now - datetime.fromisoformat(last) <= due
+            ):
                 found.append(rule["name"])
             else:
                 broken.append(f"{rule['name']} in {p['name']} ({p['state'].replace('_', ' ')})")
@@ -236,7 +244,10 @@ def _rules(m: dict, cluster_id: str, now: datetime) -> str:
 
 def _capacity(m: dict, source_id: str, now: datetime) -> str:
     rules = [r for r in m["rules"] if r["capacity"]]
-    found, broken = _evaluated(rules, lambda p: p["source_id"] == source_id, now)
+    # a capacity rule that reads no data watches nothing
+    found, broken = _evaluated(
+        rules, lambda p: p["source_id"] == source_id, now, HEALTHY - {"no_data"}
+    )
     if found:
         return f"Capacity alert rules evaluated: {_some(sorted(set(found)))}."
     _cut(m)
@@ -292,7 +303,8 @@ def _notified(v: dict, now: datetime) -> str:
     start = since or (now - timedelta(days=7)).date()
     ledger = v["ledger"]
     wrong = [b["what"] for b in ledger["bad"] if b["at"][:10] >= start.isoformat()]
-    words, whole = _coverage(ledger["covered"], start, now)
+    # a read can't speak for the whole of the day 7 days back
+    words, whole = _coverage(ledger["covered"], since or (now - timedelta(days=6)).date(), now)
     if not since:
         words = "No audit period is open, so this looks at the last 7 days."
     got = v["monitoring"]
@@ -318,8 +330,8 @@ def _notified(v: dict, now: datetime) -> str:
               if r["engine"] == "tool" and _delivered(r)[0] == "unknown"]  # fmt: skip
     if unsure:
         raise Unread(f"Delivery of these can't be read: {_some(unsure)}. {words}")
-    if since and not whole:
-        raise Unread(f"Nothing unsent was seen, but the audit period isn't all covered. {words}")
+    if not whole:
+        raise Unread(f"Nothing unsent was seen, but not every day is covered. {words}")
     return f"Nothing is owed and every alert seen sent its notification. {words}"
 
 
