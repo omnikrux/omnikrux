@@ -1,0 +1,322 @@
+"""The Access area: matching people to grants, the leaver and review checks, reviews end to end."""
+
+from datetime import UTC, datetime, timedelta
+
+from omnikrux.compliance import access
+from omnikrux.compliance.models import Link, Review, ReviewItem
+
+NOW = datetime(2026, 12, 14, 9, tzinfo=UTC)
+JUST = NOW.isoformat()
+
+
+def person(pid, email, *, active=True, groups=(), user_id=None, name=None):
+    return {"id": pid, "name": name or pid, "email": email, "active": active,
+            "groups": list(groups), "user_id": user_id}  # fmt: skip
+
+
+def grant(gid, subject, app="kubernetes", role="admin", kind="user"):
+    return {
+        "id": gid,
+        "subject_kind": kind,
+        "subject": subject,
+        "app": app,
+        "role": role,
+        "scope": None,
+    }
+
+
+def binding(name, *subjects, namespace="dev", role="edit", built_in=False, flags=None):
+    return {"kind": "RoleBinding" if namespace else "ClusterRoleBinding", "namespace": namespace, "name": name,
+            "role": {"kind": "ClusterRole", "name": role}, "built_in": built_in, "flags": flags or [],
+            "subjects": [{"kind": k, "name": n, "namespace": ns} for k, n, ns in subjects]}  # fmt: skip
+
+
+def hub(**over):
+    directory = {
+        "provider": "entra", "read_at": JUST, "error": None, "groups": {"g-ops": "Ops"},
+        "people": [person("oid-ana", "ana@x.io", groups=["g-ops"], user_id="u-ana", name="Ana"),
+                   person("oid-bo", "bo@x.io", active=False, name="Bo")],
+    }  # fmt: skip
+    return {
+        "users": [{"id": "u-ana", "kind": "sso", "name": "Ana", "email": "ana@x.io", "groups": ["g-ops"]},
+                  {"id": "u-dan", "kind": "sso", "name": "Dan", "email": "dan@x.io", "groups": []},
+                  {"id": "u-bg", "kind": "break_glass", "name": "admin", "email": None, "groups": []}],
+        "grants": [grant("g1", "u-ana"), grant("g2", "g-ops", "monitoring", "operator", "group"),
+                   grant("g3", "u-dan", "compliance", "viewer")],
+        "tokens": [{"id": "t1", "name": "ci", "created_by": "Ana", "revoked_at": None,
+                    "grants": [{"app": "kubernetes", "role": "operator", "scope": None}]}],
+        "directory": directory,
+    } | over  # fmt: skip
+
+
+def cluster(*items, truncated=False):
+    return {"name": "prod", "read_at": JUST, "items": list(items), "truncated": truncated}
+
+
+PROD = cluster(
+    binding("devs", ("User", "oidc:bo@x.io", None), ("User", "eve@x.io", None),
+            ("Group", "oidc:Ops", None), ("ServiceAccount", "builder", "dev")),
+    binding("admins", ("Group", "system:masters", None), namespace=None, role="cluster-admin"),
+    binding("system:basic", ("Group", "oidc:Ops", None), namespace=None, built_in=True),
+)  # fmt: skip
+
+
+def a_read(the_hub=None, clusters=None, at=JUST):
+    return {"read_at": at, "clusters_error": None, "hub": the_hub or hub(),
+            "clusters": {"c1": PROD} if clusters is None else clusters, "cloud": None}  # fmt: skip
+
+
+def by_key(v):
+    return {p["key"]: p for p in v["people"]}
+
+
+def test_people_are_matched_by_directory_id_email_and_group_never_a_guess():
+    v = access.view(a_read(), [], {"c1": "oidc:"}, NOW)
+    people = by_key(v)
+    ana = {r["key"] for r in people["d:oid-ana"]["rows"]}
+    assert ana == {"g:g1", "m:g2:d:oid-ana", "m:b:RoleBinding/dev/devs/Group//oidc:Ops:d:oid-ana"}
+    bo = people["d:oid-bo"]
+    assert bo["status"] == "disabled" and [r["match"] for r in bo["rows"]] == ["email"]
+    assert people["u:u-dan"]["status"] == "gone"  # signed in once, not in the directory now
+    assert people["u:u-bg"]["break_glass"] and people["u:u-bg"]["status"] == "break_glass"
+    # the cluster strips its own prefix only: eve has none, so she matches nobody
+    assert [r["subject"]["name"] for r in v["unmatched"]] == ["eve@x.io"]
+    assert {r["subject"]["kind"] for r in v["services"]} == {"Token", "ServiceAccount"}
+    assert next(r for r in v["services"] if r["subject"]["kind"] == "Token")["owner"] == "Ana"
+    # built-in bindings and the cluster's own system: groups are not people's access
+    assert not any("system:" in r["key"] for r in v["_rows"])
+    assert sorted(v["leavers"]) == ["d:oid-bo", "u:u-dan"]
+
+
+def test_without_the_prefix_set_a_prefixed_name_matches_nobody():
+    v = access.view(a_read(), [], {}, NOW)
+    assert "d:oid-bo" not in by_key(v)
+    assert {r["subject"]["name"] for r in v["unmatched"]} == {"oidc:bo@x.io", "eve@x.io"}
+
+
+def test_an_email_two_people_share_matches_nobody():
+    h = hub()
+    h["directory"]["people"].append(person("oid-bo2", "bo@x.io", name="Bo too"))
+    v = access.view(a_read(h), [], {"c1": "oidc:"}, NOW)
+    assert "oidc:bo@x.io" in {r["subject"]["name"] for r in v["unmatched"]}
+
+
+def test_a_leaver_is_a_blocker_naming_what_they_reach():
+    v = access.view(a_read(), [], {"c1": "oidc:"}, NOW)
+    a1 = access.results(v, [], NOW)[0]
+    assert (a1["check"], a1["severity"], a1["status"]) == ("A1", "blocker", "fail")
+    assert "Bo (disabled in the directory) still reaches ClusterRole edit in dev" in a1["found"]
+    assert "Dan (gone from the directory) still reaches Viewer on compliance" in a1["found"]
+
+
+def test_links_and_marks_are_the_admins_word():
+    links = [
+        Link(area="cluster:c1", subject="User:eve@x.io", person="d:oid-ana", service=False, reason="her old login", by="u-ada", at=NOW),
+        Link(area="people", subject="u:u-dan", person=None, service=False, reason="contractor, kept", by="u-ada", at=NOW),
+    ]  # fmt: skip
+    v = access.view(a_read(), links, {"c1": "oidc:"}, NOW)
+    assert v["unmatched"] == [] and v["leavers"] == ["d:oid-bo"]
+    eve = next(r for r in by_key(v)["d:oid-ana"]["rows"] if r["subject"]["name"] == "eve@x.io")
+    assert eve["match"] == "link" and eve["link"]["reason"] == "her old login"
+    assert by_key(v)["u:u-dan"]["marked"]["reason"] == "contractor, kept"
+
+
+def test_a_cut_old_or_missing_read_never_passes():
+    nobody = hub(users=[], grants=[], tokens=[])
+    nobody["directory"]["people"] = []
+    whole = access.view(a_read(nobody, {"c1": cluster()}), [], {}, NOW)
+    assert access.results(whole, [], NOW)[0]["status"] == "pass"
+    cut = access.view(a_read(nobody, {"c1": cluster(truncated=True)}), [], {}, NOW)
+    assert "only part of the list" in access.results(cut, [], NOW)[0]["found"]
+    old = access.view(a_read(nobody, {}, (NOW - timedelta(days=3)).isoformat()), [], {}, NOW)
+    assert access.results(old, [], NOW)[0]["status"] == "unread"
+    old_directory = hub(users=[], grants=[], tokens=[])
+    old_directory["directory"]["read_at"] = (NOW - timedelta(days=3)).isoformat()
+    v = access.view(a_read(old_directory, {}), [], {}, NOW)
+    assert access.results(v, [], NOW)[0]["status"] == "unread"
+    no_directory = access.view(a_read(hub(directory=None), {}), [], {}, NOW)
+    assert "no directory read" in access.results(no_directory, [], NOW)[0]["found"]
+    assert by_key(no_directory)["u:u-dan"]["status"] == "unknown"  # never "gone" without a read
+    failed = access.view(
+        a_read(nobody, {"c1": {"name": "prod", "error": "Not allowed."}}), [], {}, NOW
+    )
+    a2 = [r for r in access.results(failed, [], NOW) if r["target"] == "cluster:c1"]
+    assert a2[0]["status"] == "unread" and access.results(failed, [], NOW)[0]["status"] == "unread"
+
+
+def test_each_area_needs_a_finished_review_this_quarter():
+    v = access.view(a_read(), [], {"c1": "oidc:"}, NOW)
+
+    def a2(reviews):
+        return {r["target"]: r["status"] for r in access.results(v, reviews, NOW)[1:]}
+
+    assert a2([]) == {"omnikrux": "fail", "cluster:c1": "fail"}
+    recent = Review(id="r1", area="cluster:c1", area_name="prod", reviewer="Ana", started_by="u-ada",
+                    started_at=NOW - timedelta(days=10), closed_at=NOW - timedelta(days=5))  # fmt: skip
+    old = Review(id="r2", area="omnikrux", area_name="OmniKrux", reviewer="Ana", started_by="u-ada",
+                 started_at=NOW - timedelta(days=100), closed_at=NOW - timedelta(days=93))  # fmt: skip
+    going = Review(id="r3", area="omnikrux", area_name="OmniKrux", reviewer="Ana", started_by="u-ada",
+                   started_at=NOW - timedelta(days=1))  # fmt: skip
+    assert a2([recent, old, going]) == {"omnikrux": "fail", "cluster:c1": "pass"}
+
+
+def test_a_removal_counts_once_a_later_whole_read_shows_it_gone():
+    key = "b:RoleBinding/dev/devs/User//eve@x.io"
+    review = Review(id="r1", area="cluster:c1", area_name="prod", reviewer="Ana", started_by="u-ada",
+                    started_at=NOW - timedelta(days=1))  # fmt: skip
+    kept = ReviewItem(review_id="r1", key="b:RoleBinding/dev/devs/ServiceAccount/dev/builder", row={},
+                      decision="keep", decided_at=NOW - timedelta(hours=2))  # fmt: skip
+    removed = ReviewItem(review_id="r1", key=key, row={}, decision="remove", reason="left the team",
+                         decided_at=NOW - timedelta(hours=2))  # fmt: skip
+    still = access.view(a_read(), [], {"c1": "oidc:"}, NOW)
+    access.settle(still, [review], [kept, removed], NOW)
+    assert removed.gone_at is None and review.closed_at is None
+    without = cluster(binding("devs", ("ServiceAccount", "builder", "dev")))
+    cut = access.view(a_read(clusters={"c1": without | {"truncated": True}}), [], {}, NOW)
+    access.settle(cut, [review], [kept, removed], NOW)
+    assert removed.gone_at is None  # a cut read shows nothing gone
+    before = access.view(
+        a_read(clusters={"c1": without}, at=(NOW - timedelta(hours=3)).isoformat()), [], {}, NOW
+    )
+    access.settle(before, [review], [kept, removed], NOW)
+    assert removed.gone_at is None  # read before the decision
+    after = access.view(a_read(clusters={"c1": without}), [], {}, NOW)
+    access.settle(after, [review], [kept, removed], NOW)
+    assert removed.gone_at == NOW and review.closed_at == NOW
+
+
+# Through the app
+
+
+def an_access(comp, **over):
+    h = hub(**over)
+    h["directory"]["read_at"] = datetime.now(UTC).isoformat()
+    comp.hub.access = h
+    comp.hub.clusters = [{"id": "c1", "name": "prod"}]
+    comp.hub.bindings = {"c1": PROD | {"read_at": datetime.now(UTC).isoformat()}}
+
+
+async def test_who_sees_the_access_area(comp, app_for):
+    an_access(comp)
+    assert (await (await app_for()).post("/api/compliance/scans")).status_code == 200
+    for role, code in (
+        ("viewer", 403),
+        ("member", 403),
+        ("operator", 403),
+        ("auditor", 200),
+        ("admin", 200),
+    ):
+        assert (await (await app_for(role)).get("/api/compliance/access")).status_code == code, role
+    assert (
+        await (await app_for("operator")).get("/api/compliance/access/reviews")
+    ).status_code == 200
+    assert (
+        await (await app_for("viewer")).get("/api/compliance/access/reviews")
+    ).status_code == 403
+    body = {
+        "area": "cluster:c1",
+        "subject": "User:eve@x.io",
+        "person": "d:oid-ana",
+        "reason": "her login",
+    }
+    assert (
+        await (await app_for("operator")).post("/api/compliance/access/links", json=body)
+    ).status_code == 403
+    assert (
+        await (await app_for("auditor")).post("/api/compliance/access/links", json=body)
+    ).status_code == 403
+    view = (await (await app_for("auditor")).get("/api/compliance/access")).json()
+    assert "_rows" not in view and {p["key"] for p in view["people"]} >= {"d:oid-ana", "u:u-dan"}
+    # read only, as the app itself, through the relay
+    assert ("/internal/relay/kubernetes/access/c1", False) in comp.hub.relayed
+
+
+async def test_an_admin_links_a_subject_and_sets_the_prefix(comp, app_for):
+    an_access(comp)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    assert (
+        await admin.put("/api/compliance/access/prefixes/c1", json={"prefix": "oidc:"})
+    ).status_code == 204
+    assert (
+        await admin.put("/api/compliance/access/prefixes/nope", json={"prefix": "x"})
+    ).status_code == 404
+    found = (await admin.get("/api/compliance/access/people", params={"q": "ana"})).json()
+    assert [p["key"] for p in found] == ["d:oid-ana"]
+    body = {
+        "area": "cluster:c1",
+        "subject": "User:eve@x.io",
+        "person": "d:oid-ana",
+        "reason": "her login",
+    }
+    assert (await admin.post("/api/compliance/access/links", json=body)).status_code == 204
+    bad = body | {"person": None}
+    assert (await admin.post("/api/compliance/access/links", json=bad)).status_code == 422
+    no_owner = body | {"person": None, "service": True}
+    assert (await admin.post("/api/compliance/access/links", json=no_owner)).status_code == 422
+    unknown = body | {"subject": "User:nobody"}
+    assert (await admin.post("/api/compliance/access/links", json=unknown)).status_code == 404
+    view = (await admin.get("/api/compliance/access")).json()
+    assert view["unmatched"] == [] and "d:oid-bo" in view["leavers"]
+    actions = [r["action"] for r in comp.hub.audit]
+    assert actions.count("compliance_access_link") == 1 and "compliance_access_prefix" in actions
+
+
+async def test_a_review_runs_from_start_to_evidence(comp, app_for):
+    an_access(
+        comp, grants=[grant("g1", "u-ana"), grant("g3", "u-dan", "compliance", "viewer")], tokens=[]
+    )
+    admin = await app_for()
+    scanned = (await admin.post("/api/compliance/scans")).json()
+    a1 = next(r for r in scanned["issues"] if r["check"] == "A1")
+    assert a1["status"] == "fail" and "Dan" in a1["found"]
+    operator = await app_for("operator")
+    start = {"area": "omnikrux", "reviewer": "u-ada"}
+    review = (await operator.post("/api/compliance/access/reviews", json=start)).json()
+    assert review["items"] == 3  # Ana's grant, Dan's grant, break-glass
+    assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 409
+    member = await app_for("member")
+    mine = (await member.get("/api/compliance/me/reviews")).json()
+    assert [r["id"] for r in mine] == [review["id"]]
+    keys = {i["row"]["subject"]["name"]: i["key"] for i in mine[0]["rows"]}
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    no_reason = {"key": keys["Dan"], "decision": "remove"}
+    assert (await member.post(decide, json=no_reason)).status_code == 422
+    for name, decision in (("Ana", "keep"), ("admin", "keep"), ("Dan", "remove")):
+        body = {"key": keys[name], "decision": decision, "reason": "left in June"}
+        assert (await member.post(decide, json=body)).status_code == 204
+    status = (await operator.get(f"/api/compliance/access/reviews/{review['id']}")).json()
+    assert status["closed_at"] is None and status["removed"] == 1 and status["gone"] == 0
+    # the grant is removed in the hub, then the next read shows it gone
+    comp.hub.access["grants"] = [grant("g1", "u-ana")]
+    again = (await admin.post("/api/compliance/scans")).json()
+    status = (await operator.get(f"/api/compliance/access/reviews/{review['id']}")).json()
+    assert status["closed_at"] and status["gone"] == 1
+    a2 = next(
+        r for r in again["passed"] if r["check"] == "A2" and r["title"].startswith("OmniKrux")
+    )
+    assert "Reviewed by u-ada" in a2["found"]
+    assert (await member.get("/api/compliance/me/reviews")).json() == []
+    actions = [r["action"] for r in comp.hub.audit]
+    assert actions.count("compliance_review_decide") == 3 and "compliance_review_start" in actions
+    kept = (await admin.get(f"/api/compliance/scans/{again['scan']['id']}")).json()["facts"][
+        "access_area"
+    ]
+    assert kept["leavers"] == [] and {r["key"] for r in kept["rows"]} >= {"g:g1"}
+
+
+async def test_a_reviewer_sees_only_their_own_reviews(comp, app_for):
+    an_access(comp)
+    await (await app_for()).post("/api/compliance/scans")
+    operator = await app_for("operator")
+    review = (
+        await operator.post(
+            "/api/compliance/access/reviews", json={"area": "omnikrux", "reviewer": "Ana"}
+        )
+    ).json()
+    member = await app_for("member")
+    assert (await member.get("/api/compliance/me/reviews")).json() == []
+    body = {"key": "g:g1", "decision": "keep"}
+    assert (
+        await member.post(f"/api/compliance/me/reviews/{review['id']}/decide", json=body)
+    ).status_code == 404

@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
-from omnikrux.compliance import checks, security
-from omnikrux.compliance.models import Risk, Scan, Task, utc
+from omnikrux.compliance import access, checks, security
+from omnikrux.compliance.models import AccessState, Risk, Scan, Task, utc
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +133,9 @@ async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state)
     clusters = await read_clusters(state)
-    read = await security.read(state, clusters)
+    read, reach = await asyncio.gather(
+        security.read(state, clusters), access.read(state, clusters, started)
+    )
     async with state.sessionmaker() as session:
         before = await latest_read(session)
         was = await blocking_then(session, before)
@@ -141,13 +143,18 @@ async def _run(state: Any, actor: str) -> Scan:
         results = checks.evaluate(
             facts, clusters, await attested(session, started), read["clusters"], started
         )
+        held = await access.stored(session)
+    seen = access.view(reach, held["links"], held["prefixes"], started)
+    access.settle(seen, held["reviews"], held["items"], started)
+    results += access.results(seen, held["reviews"], started)
     scan = Scan(
         id=new_id("scan"),
         started_at=started,
         finished_at=state.clock(),
         started_by=actor,
         # each read kept as it was, dated by its read_at: an old one shows as old, never current
-        facts=(_kept(facts) if isinstance(facts, dict) else {"unread": facts}) | {"security": read},
+        facts=(_kept(facts) if isinstance(facts, dict) else {"unread": facts})
+        | {"security": read, "access_area": access.kept(seen)},
         results=results,
     )
     on = scan.facts.get("on") if isinstance(facts, dict) else _on(before)
@@ -162,6 +169,11 @@ async def _run(state: Any, actor: str) -> Scan:
             state.switched_on = False  # this scan says whether it is on
         async with state.sessionmaker() as session:
             session.add(scan)
+            # shortcut: the whole latest read in one row (the directory too, up to 50,000 people),
+            # replaced each scan; split it once the Access pages feel slow
+            await session.merge(AccessState(key="read", value=reach, at=started, by=actor))
+            fresh = await access.stored(session)  # a reviewer may have decided since the read
+            access.settle(seen, fresh["reviews"], fresh["items"], started)
             passed = {(r["check"], r["target"]) for r in results if r["status"] == "pass"}
             for task in await session.scalars(select(Task).where(Task.done_at.is_(None))):
                 if (task.check_id, task.target) in passed:

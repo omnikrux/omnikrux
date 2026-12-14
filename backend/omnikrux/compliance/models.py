@@ -3,7 +3,7 @@ new migration file."""
 
 from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Date, DateTime, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from omnikrux.db import Base
@@ -124,3 +124,58 @@ class Evidence(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     added_by: Mapped[str] = mapped_column(String)
     data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class AccessState(Base):
+    """The Access area's own values: "read" (the latest read of who reaches what, replaced by
+    each scan) and "prefix:<cluster id>" (the OIDC prefix that cluster puts on user and group
+    names)."""
+
+    __tablename__ = "compliance_access_state"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    by: Mapped[str] = mapped_column(String)
+
+
+class Link(Base):
+    """A Compliance Admin's word on one subject: the person it is, or that it is a service
+    identity and whose. Area "people" marks a person kept outside the directory on purpose."""
+
+    __tablename__ = "compliance_access_links"
+    area: Mapped[str] = mapped_column(String, primary_key=True)
+    subject: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str | None] = mapped_column(String, nullable=True)  # a person key
+    service: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    by: Mapped[str] = mapped_column(String)
+
+
+class Review(Base):
+    """An access review of one area. Closed once every item is decided and every removal was
+    seen gone on a later read: then it is evidence."""
+
+    __tablename__ = "compliance_reviews"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    area: Mapped[str] = mapped_column(String)
+    area_name: Mapped[str] = mapped_column(String)
+    reviewer: Mapped[str] = mapped_column(String)  # a name or email, as a task's owner
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    started_by: Mapped[str] = mapped_column(String)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ReviewItem(Base):
+    """One grant as the review found it, and the reviewer's decision."""
+
+    __tablename__ = "compliance_review_items"
+    review_id: Mapped[str] = mapped_column(String, primary_key=True)
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    row: Mapped[dict] = mapped_column(JSON)  # the row as read: who, what, how to remove it
+    decision: Mapped[str | None] = mapped_column(String, nullable=True)  # keep or remove
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    gone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

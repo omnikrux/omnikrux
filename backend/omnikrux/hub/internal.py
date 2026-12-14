@@ -374,8 +374,10 @@ RELAY_MAX_BODY = 1_500_000
 # callers, so a relay never reaches an app's hub-only routes (forget, removed streams).
 RELAY_ALLOWED = {
     "calendar": {"invites": ("email",)},
-    "kubernetes": {"security": ("compliance",)},  # read-only cluster security summaries
-    "infra": {"security": ("compliance",)},  # the Cloud grade's security findings, read only
+    # Read only, for Compliance: cluster security summaries and RBAC bindings (G3, G4)
+    "kubernetes": {"security": ("compliance",), "access": ("compliance",)},
+    # Read only, for Compliance: the Cloud grade's security findings and IAM principals
+    "infra": {"security": ("compliance",), "access": ("compliance",)},
 }
 _RELAY_PATH = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
 

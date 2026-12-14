@@ -327,6 +327,21 @@ async def internal_compliance(request: Request) -> dict[str, Any]:
     return facts | {"access": await _access(state), "directory": await state.sso_directory.facts()}
 
 
+@internal.get("/compliance/access")
+async def internal_access(request: Request) -> dict[str, Any]:
+    """For the Compliance Access area only: every user, service token and grant, and the whole
+    directory read. Never a secret: tokens come as their public rows."""
+    if caller(request) != "compliance":
+        raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
+    people = request.app.state.people
+    return {
+        "users": await people.users(),
+        "grants": await people.grants(),
+        "tokens": await people.tokens(),
+        "directory": await request.app.state.sso_directory.everyone(),
+    }
+
+
 class HoldIn(BaseModel):
     start: date | None  # the earliest open audit period's first day; none: no period is open
 

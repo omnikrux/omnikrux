@@ -271,7 +271,7 @@ async def test_a_scan_reads_through_the_relay_and_keeps_each_read(comp, app_for)
     assert cloud["open"] == 60 and len(cloud["findings"]) == security.KEEP_FINDINGS
     assert cloud["graded_at"] == ago(1) and cloud["score"] == 80  # the grade's own, as given
     # read as the app itself, so no person's scopes leave a cluster out
-    assert {p for p, _ in comp.hub.relayed} == {
+    assert {p for p, _ in comp.hub.relayed if "/access" not in p} == {
         "/internal/relay/kubernetes/security/c1",
         "/internal/relay/kubernetes/security/c2",
         "/internal/relay/kubernetes/security/c3",

@@ -38,6 +38,7 @@ from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kube.source import KubeResourceSource
 from omnikrux.kubernetes import KUBERNETES_VERSION
+from omnikrux.kubernetes.access import summary as access_summary
 from omnikrux.kubernetes.security import summary as security_summary
 from omnikrux.kubernetes.security import words
 from omnikrux.logs.api import router as logs_router
@@ -132,6 +133,21 @@ async def security(cluster_id: str, request: Request) -> dict:
     try:
         async with state.connections.api(cluster_id) as api:
             return await security_summary(api, datetime.now(UTC))
+    except KeyError:
+        return {"error": "OmniKrux doesn't know this cluster."}
+    except (*KUBE_ERRORS, HubAnswered) as exc:
+        cloud = await state.registry.is_cloud(cluster_id)
+        return {"error": words(exc, "open the cluster connection", cloud=cloud)}
+
+
+@internal.get("/access/{cluster_id}")
+async def access(cluster_id: str, request: Request) -> dict:
+    """The cluster's RBAC bindings with their subjects, read only, for the Compliance Access area
+    through the hub relay (the relay lets only Compliance ask)."""
+    state = request.app.state
+    try:
+        async with state.connections.api(cluster_id) as api:
+            return await access_summary(api, datetime.now(UTC))
     except KeyError:
         return {"error": "OmniKrux doesn't know this cluster."}
     except (*KUBE_ERRORS, HubAnswered) as exc:
