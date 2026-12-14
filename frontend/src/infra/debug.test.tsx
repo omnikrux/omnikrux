@@ -89,7 +89,7 @@ describe("resource tabs", () => {
     expect(await screen.findByText("old")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Health" }));
     expect(await screen.findByText("Problem")).toBeTruthy();
-        fireEvent.click(screen.getByRole("tab", { name: "Access" }));
+        fireEvent.click(screen.getByRole("tab", { name: "Networking and security" }));
     expect(await screen.findByText("It has no public address.")).toBeTruthy();
     expect(screen.getByText(/a condition applies: aws:SourceIp/)).toBeTruthy();
     expect(screen.queryByText("Role r55")).toBeNull();

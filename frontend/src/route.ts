@@ -5,7 +5,7 @@ export function isKindKey(key: string): boolean {
   return key.length <= 253 && KIND_KEY.test(key);
 }
 
-export const HUB_SECTIONS = ["address", "mail-accounts", "channels"] as const;
+export const HUB_SECTIONS = ["address", "mail-accounts", "channels", "cloud-accounts"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "infra"] as const;
 export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
@@ -65,7 +65,7 @@ export function parseHash(hash: string): HashTarget {
   if (hash === "#/settings") return { app: "settings" };
   const settingsTab = /^#\/settings\/(general|accounts|kubernetes|monitoring|email|calendar|infra)$/.exec(hash);
   if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
-  const section = /^#\/settings\/(address|mail-accounts|channels)(?:\?(.*))?$/.exec(hash);
+  const section = /^#\/settings\/(address|mail-accounts|channels|cloud-accounts)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };

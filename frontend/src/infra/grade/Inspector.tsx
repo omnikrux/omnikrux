@@ -5,7 +5,7 @@ import { FixButton, Seal, SEVERITY_TONE } from "./parts";
 import styles from "./Grade.module.css";
 
 /** The Inspector's Grade section: this resource's score and what is open on it. */
-export default function GradeSection({ id, onClose }: { id: string; onClose(): void }) {
+export default function GradeSection({ id, cloudMade, onClose }: { id: string; cloudMade?: boolean; onClose(): void }) {
   const grade = useGrade({ resource: id });
   const open = useFindings({ resource: id, status: "open" });
   const g = grade.data;
@@ -18,9 +18,14 @@ export default function GradeSection({ id, onClose }: { id: string; onClose(): v
       {g && open.data && (
         <>
           <p className={styles.mine}><Seal size="sm" score={g.score} letter={g.letter} />
-            {!g.graded_at ? "Not graded yet" : g.score === null ? "Not graded: no rule could run on this resource" : `${g.score} of 100`}
-            {g.not_checked > 0 && <small className={shared.hint}>{g.not_checked} {g.not_checked === 1 ? "rule" : "rules"} not run</small>}
+            {cloudMade ? "Made by the cloud, not graded" : !g.graded_at ? "Not graded yet" : g.score !== null ? `${g.score} of 100`
+              : g.tags_only ? "Only tag rules apply to this, so it has no score" : "Not graded: no rule could run on this resource"}
           </p>
+          {g.not_checked_why.length > 0 && (
+            <ul className={`${shared.plain} ${shared.hint}`} aria-label="Rules not run">
+              {g.not_checked_why.map((w, n) => <li key={n}>Not run: {w.title}. {w.reason}</li>)}
+            </ul>
+          )}
           <ul className={shared.plain}>
             {open.data.items.map(f => (
               <li key={f.id} className={styles.line}>

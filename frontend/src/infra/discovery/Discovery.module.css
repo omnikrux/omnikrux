@@ -17,7 +17,8 @@
 .totals { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 0; padding: 0 6px; color: var(--okx-text-muted); }
 .totals b { color: var(--okx-text); font-size: 15px; font-variant-numeric: tabular-nums; }
 
-/* The type list */
+/* The type list; a phone picks from a select instead. */
+.picker { display: none; }
 .side { overflow: auto; padding: 8px; }
 .side h2 { margin: 12px 10px 2px; font-size: 12px; font-weight: 600; color: var(--okx-text-faint); }
 .side a { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 5px 10px; border-radius: 9px; color: var(--okx-text-muted); text-decoration: none; }
@@ -54,9 +55,12 @@
 .tbl th small[data-tone="warn"] { color: var(--okx-warning); }
 .tbl th small[data-tone="bad"] { color: var(--okx-danger); }
 .tbl tbody tr:has(button[data-row]) { cursor: pointer; }
-/* A narrower table wraps long names and values instead of scrolling sideways; narrower still, a table with
-   many columns leaves the less useful ones to the Inspector. */
-@container (max-width: 1700px) { .tbl th:first-child, .tbl td:not([data-col="state"]) { white-space: normal; overflow-wrap: anywhere; } }
+/* A narrower table wraps the name only: other cells stay on one line, cut with an ellipsis, and the table scrolls in
+   its box. Narrower still, a table with many columns leaves the less useful ones to the Inspector. */
+@container (max-width: 1700px) {
+  .tbl th:first-child { white-space: normal; overflow-wrap: break-word; }
+  .tbl tbody th { min-width: 180px; overflow-wrap: anywhere; }
+}
 @container (max-width: 900px) {
   .tbl th, .tbl td { padding-inline: 6px; }
   .tbl[data-many] :is([data-col="zone"], [data-col="security_groups"], [data-col="age"], [data-col="owner"]) { display: none; }
@@ -117,6 +121,7 @@
 
 /* The map: regions as columns, a territory per service and env, a tile per resource, fog below */
 .map { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); gap: 10px; align-items: start; overflow-x: auto; }
+@container (max-width: 700px) { .map { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); } }
 .col { padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-content: start; }
 .col > h2 { width: 100%; display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
 .col > h2 span { font: 12px var(--okx-font-ui); color: var(--okx-text-muted); }
@@ -127,7 +132,11 @@
 .fogs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; align-items: start; }
 .fog { padding: 10px 12px; border: 1.5px dashed var(--okx-border-strong); border-radius: var(--okx-radius-xl); }
 .tiles { display: flex; flex-wrap: wrap; gap: 6px; }
-.named { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 12px; color: var(--okx-text-muted); overflow-wrap: anywhere; }
+.named { display: flex; flex-basis: 100%; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 8px; font-size: 12px; color: var(--okx-text-muted); overflow-wrap: anywhere; }
+.named:hover { background: var(--okx-hover); }
+.named[data-on] { background: var(--okx-selected); }
+.words { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 2px 12px; cursor: pointer; }
+.words b { font-weight: 600; color: var(--okx-text); }
 .folds { display: grid; gap: 4px; justify-items: start; }
 .folds .tiles { margin: 6px 0; }
 .foldType { font: 12px var(--okx-font-ui); border: 1px solid var(--okx-border); border-radius: 8px; padding: 1px 8px; background: var(--okx-surface-3); color: var(--okx-text-muted); cursor: pointer; }
@@ -170,7 +179,8 @@ button.mtile { cursor: pointer; }
 }
 @container (max-width: 700px) {
   .work, .work[data-inspect] { display: flex; flex-direction: column; overflow: auto; flex: none; }
-  .side { max-height: 220px; }
+  .side { display: none; }
+  .picker { display: inline-block; flex: 1 1 100%; min-width: 0; }
 }
 .crumbs { display: flex; gap: 6px; align-items: baseline; font-size: 13px; color: var(--okx-text-muted); margin: 0 0 10px; }
 .crumbs a { color: var(--okx-accent); }

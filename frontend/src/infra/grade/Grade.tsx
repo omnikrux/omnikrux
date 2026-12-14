@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useCan } from "../../api/useCan";
-import { useCanChange } from "../roles";
+import { canDo, useCan } from "../../api/useCan";
+import { useMe } from "../../api/session";
+import { STATE_SERVICE, useCanChange } from "../roles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, providerOf, type Account } from "../api";
 import { Failed, plural, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
-import { CATEGORIES, dismiss, GRADE_KEY, reopen, SEVERITIES, STATUSES, useFindings, useGrade, type Finding, type Status, type Summary } from "./api";
+import { CATEGORIES, dismiss, GRADE_KEY, reopen, SEVERITIES, STATUSES, useFindings, useGrade, type Finding, type Skip, type Status, type Summary } from "./api";
 import { FixButton, Seal, SEVERITY_TONE } from "./parts";
 import styles from "./Grade.module.css";
 
@@ -19,19 +20,65 @@ export function pulledBy(g: Pick<Summary, "categories">): string | null {
   return worst ? `${cap(worst.category)} has the lowest score: ${plural(worst.open, "open finding")}.` : null;
 }
 
+/** Why a dismissal is fine: one reason, asked the same way for one finding or many. */
+function Reason({ submit, busy, label, onSubmit, onCancel }: { submit: string; busy: boolean; label: string; onSubmit(reason: string): void; onCancel(): void }) {
+  const [reason, setReason] = useState("");
+  const send = (e: FormEvent) => { e.preventDefault(); if (reason.trim()) onSubmit(reason.trim()); };
+  return (
+    <form className={styles.acts} onSubmit={send} onKeyDown={e => { if (e.key === "Escape") onCancel(); }}>
+      <label className={styles.reason}><span>{label}</span>
+        <input autoFocus className={shared.field} value={reason} maxLength={500} required onChange={e => setReason(e.target.value)} /></label>
+      <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy || !reason.trim()}>{submit}</button>
+      <button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
+/** Several resources that broke one rule: said once, opened on demand, dismissed together. */
+function Same({ list, cut, onOpen, onDone }: { list: Finding[]; cut: boolean; onOpen(id: string): void; onDone(text: string): void }) {
+  const [shown, setShown] = useState(false);
+  const [asking, setAsking] = useState<boolean | null>(null);
+  const client = useQueryClient();
+  const grants = useMe().data?.grants ?? [];
+  const mine = list.filter(f => f.status === "open" && canDo(grants, "infra", f.environment_service === STATE_SERVICE ? "admin" : "operator", f.environment_id ? { environment: f.environment_id } : {}));
+  const f = list[0];
+  const count = list.length.toLocaleString();
+  const act = useMutation({
+    // One at a time: the database takes one writer, and a refusal stops the rest.
+    mutationFn: async (reason: string) => { for (const x of mine) await dismiss(x.id, reason); },
+    onSuccess: () => onDone(`Dismissed ${mine.length.toLocaleString()}: ${f.title}`),
+    onSettled: () => client.invalidateQueries({ queryKey: GRADE_KEY }),
+  });
+  const title = `grade-rule-${f.rule}`;
+  return (
+    <li className={`${shared.island} ${styles.card}`} data-tone={SEVERITY_TONE[f.severity]} aria-labelledby={title}>
+      <div className={styles.cardHead}>
+        <h4 id={title}>{f.title} <small>on {count} resources{cut ? " shown" : ""}</small></h4>
+        <span className={shared.badge}>{cap(f.category)}</span>
+      </div>
+      <p className={styles.why}>{f.why}</p>
+      <div className={styles.acts}>
+        <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"} all {count}</button>
+        {mine.length > 1 && !asking && <button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss all {mine.length.toLocaleString()}{cut ? " shown" : ""}</button>}
+      </div>
+      {asking && mine.length > 0 && <Reason label={`Why are these ${mine.length.toLocaleString()} fine?`} submit="Dismiss findings" busy={act.isPending} onSubmit={r => act.mutate(r)} onCancel={() => setAsking(false)} />}
+      {act.isError && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{failure(act.error)}</p>}
+      {shown && <ul className={`${shared.plain} ${styles.cards} ${styles.inner}`}>{list.map(x => <Card key={x.id} f={x} onOpen={onOpen} onDone={onDone} />)}</ul>}
+    </li>
+  );
+}
+
 function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onDone(text: string): void }) {
   // null: never asked; false: cancelled, so the button that comes back takes the focus.
   const [asking, setAsking] = useState<boolean | null>(null);
-  const [reason, setReason] = useState("");
   const client = useQueryClient();
   const operator = useCanChange(f.environment_id ? { id: f.environment_id, service: f.environment_service ?? "" } : undefined);
   const act = useMutation({
-    mutationFn: () => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, reason.trim())),
+    mutationFn: (reason: string) => (f.status === "dismissed" ? reopen(f.id) : dismiss(f.id, reason)),
     onSuccess: () => onDone(`${f.status === "dismissed" ? "Reopened" : "Dismissed"}: ${f.title} on ${f.resource_name}`),
     // A refusal (already dismissed, already open) means the card is old.
     onSettled: () => client.invalidateQueries({ queryKey: GRADE_KEY }),
   });
-  const submit = (e: FormEvent) => { e.preventDefault(); if (reason.trim()) act.mutate(); };
   const title = `grade-${f.id}`;
   return (
     <li className={`${shared.island} ${styles.card}`} data-tone={SEVERITY_TONE[f.severity]} aria-labelledby={title}>
@@ -48,15 +95,8 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}
       {operator && f.status === "open" && !asking && <div className={styles.acts}>{f.fixable && <FixButton id={f.id} title={f.title} environment={f.environment_id} service={f.environment_service} />}<button type="button" autoFocus={asking === false} className={`${shared.btn} ${shared.btnSm}`} onClick={() => setAsking(true)}>Dismiss</button></div>}
-      {f.status === "open" && asking && (
-        <form className={styles.acts} onSubmit={submit} onKeyDown={e => { if (e.key === "Escape") setAsking(false); }}>
-          <label className={styles.reason}><span>Why is this fine?</span>
-            <input autoFocus className={shared.field} value={reason} maxLength={500} required onChange={e => setReason(e.target.value)} /></label>
-          <button type="submit" className={`${shared.btn} ${shared.btnPrimary}`} disabled={act.isPending || !reason.trim()}>Dismiss finding</button>
-          <button type="button" className={`${shared.btn} ${shared.btnGhost}`} onClick={() => setAsking(false)}>Cancel</button>
-        </form>
-      )}
-      {operator && f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate()}>Reopen</button></div>}
+      {f.status === "open" && asking && <Reason label="Why is this fine?" submit="Dismiss finding" busy={act.isPending} onSubmit={r => act.mutate(r)} onCancel={() => setAsking(false)} />}
+      {operator && f.status === "dismissed" && <div className={styles.acts}><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={act.isPending} onClick={() => act.mutate("")}>Reopen</button></div>}
       {act.isError && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{failure(act.error)}</p>}
     </li>
   );
@@ -70,6 +110,22 @@ function Pick({ label, value, all, options, onChange }: { label: string; value: 
         {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
       </select>
     </label>
+  );
+}
+
+/** Why there is no number: tag rules alone say nothing about health, and no rule at all says nothing either. */
+export const unscored = (tagsOnly: boolean | undefined) => (tagsOnly ? "Only tag rules apply" : "Not graded");
+
+/** The rules that did not run, each once with every reason. */
+function Skips({ list }: { list: Skip[] }) {
+  const rules = [...new Set(list.map(w => w.rule))];
+  return (
+    <ul className={shared.plain}>
+      {rules.map(rule => {
+        const why = list.filter(w => w.rule === rule);
+        return <li key={rule}><b>{why[0].title}</b> {[...new Set(why.map(w => `${w.service}: ${w.reason}`))].join(" ")}</li>;
+      })}
+    </ul>
   );
 }
 
@@ -116,17 +172,18 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
           <div className={`${shared.island} ${styles.hero}`}>
             <Seal size="lg" score={g.score} letter={g.letter} />
             <div>
-              <p className={styles.score}>{g.score === null ? "Not graded" : <><b>{g.score}</b> of 100{environment && ` in ${states.find(s => s.environment_id === environment)?.name ?? "this state"}`}</>}</p>
+              <p className={styles.score}>{g.score === null ? (g.tags_only ? "Only tag rules apply, so there is no score" : "Not graded") : <><b>{g.score}</b> of 100{environment && ` in ${states.find(s => s.environment_id === environment)?.name ?? "this state"}`}</>}</p>
               <p>{pulledBy(g) ?? (g.checked > 0 ? "Nothing open pulls it down." : "No rule could run.")}</p>
               <p className={shared.hint}>
-                {SEVERITIES.map(s => `${g.counts[s]} ${s}`).join(", ")} open. {plural(g.checked, "rule")} ran{g.graded_at && <>, graded <time dateTime={g.graded_at} title={new Date(g.graded_at).toLocaleString()}>{ago(g.graded_at, now)}</time></>}.
+                {SEVERITIES.map(s => `${g.counts[s].toLocaleString()} ${s}`).join(", ")} open. {plural(g.checked, "rule")} ran{g.graded_at && <>, graded <time dateTime={g.graded_at} title={new Date(g.graded_at).toLocaleString()}>{ago(g.graded_at, now)}</time></>}.
               </p>
             </div>
           </div>
-          {(g.not_checked > 0 || g.not_checked_why.length > 0) && (
+          {(g.not_checked > 0 || !!g.partly_why?.length) && (
             <details className={styles.unchecked}>
               <summary>{g.not_checked === 0 ? "Some resources could not be fully checked" : g.not_checked === 1 ? "1 rule could not run, so it is not counted" : `${g.not_checked.toLocaleString()} rules could not run, so they are not counted`}</summary>
-              <ul className={shared.plain}>{g.not_checked_why.map((w, i) => <li key={i}><b>{w.service}</b> {w.reason}</li>)}</ul>
+              <Skips list={g.not_checked_why} />
+              {!!g.partly_why?.length && <>{g.not_checked > 0 && <p>Ran, but could not read everything:</p>}<Skips list={g.partly_why} /></>}
             </details>
           )}
           <ul className={`${shared.plain} ${styles.cats}`} aria-label="Categories">
@@ -134,7 +191,7 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
               <li key={c.category}>
                 <button type="button" className={`${shared.island} ${styles.tile}`} aria-pressed={category === c.category} onClick={() => setCategory(category === c.category ? "" : c.category)}>
                   <Seal score={c.score} letter={c.letter} />
-                  <span><b>{cap(c.category)}</b><small>{c.score === null ? "Not graded" : `${c.score} of 100, ${c.open} open`}</small></span>
+                  <span><b>{cap(c.category)}</b><small>{c.score === null ? "Not graded" : `${c.score} of 100, ${c.open.toLocaleString()} open`}</small></span>
                 </button>
               </li>
             ))}
@@ -150,8 +207,8 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
                 <button type="button" aria-pressed={environment === s.environment_id} onClick={() => setEnvironment(environment === s.environment_id ? "" : s.environment_id)}>
                   <Seal size="sm" score={s.score} letter={s.letter} />
                   <b>{s.name}</b>
-                  <small>{s.score === null ? "Not graded" : `${s.score} of 100`}</small>
-                  <small>{s.open} open</small>
+                  <small>{s.score === null ? unscored(s.tags_only) : `${s.score} of 100`}</small>
+                  <small>{s.open.toLocaleString()} open</small>
                 </button>
               </li>
             ))}
@@ -180,12 +237,17 @@ export default function Grade({ accounts, onOpen }: { accounts: Account[]; onOpe
         const mine = items.filter(f => f.severity === level);
         return mine.length > 0 && (
           <section key={level} aria-labelledby={`grade-${level}`} className={styles.group}>
-            <h3 id={`grade-${level}`}>{cap(level)} severity <small>{status === "open" && !category && !severity && g ? g.counts[level] : mine.length}</small></h3>
-            <ul className={`${shared.plain} ${styles.cards}`}>{mine.map(f => <Card key={f.id} f={f} onOpen={onOpen} onDone={setDone} />)}</ul>
+            <h3 id={`grade-${level}`}>{cap(level)} severity <small>{(status === "open" && !category && !severity && g ? g.counts[level] : mine.length).toLocaleString()}</small></h3>
+            <ul className={`${shared.plain} ${styles.cards}`}>{[...new Set(mine.map(f => f.rule))].map(rule => {
+              const same = mine.filter(f => f.rule === rule);
+              return same.length === 1
+                ? <Card key={same[0].id} f={same[0]} onOpen={onOpen} onDone={setDone} />
+                : <Same cut={!!list.data && list.data.total > items.length} key={`${status}-${rule}`} list={same} onOpen={onOpen} onDone={setDone} />;
+            })}</ul>
           </section>
         );
       })}
-      {list.data && list.data.total > items.length && <p className={shared.hint}>Showing {items.length} of {list.data.total.toLocaleString()}. Filter to see the rest.</p>}
+      {list.data && list.data.total > items.length && <p className={shared.hint}>Showing {items.length.toLocaleString()} of {list.data.total.toLocaleString()}. Filter to see the rest.</p>}
     </div>
   );
 }

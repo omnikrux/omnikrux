@@ -135,14 +135,11 @@
 }
 
 @media (max-width: 720px) {
-  .top { gap: 6px; }
+  /* Every header button is a full finger wide; when they do not fit one row, they wrap instead of squeezing. */
+  .top { gap: 6px; flex-wrap: wrap; height: auto; min-height: 44px; }
+  .top button, .top a { min-width: 44px; min-height: 44px; flex-shrink: 0; }
   .cmd { display: none; }
-  .cmd.live { display: flex; flex: none; width: 36px; justify-content: center; padding: 0; }
+  .cmd.live { display: flex; flex: none; width: 44px; justify-content: center; padding: 0; }
   .cmd.live .hint, .cmd.live .cap { display: none; }
   .tools { margin-left: auto; }
-}
-
-/* The narrowest phones: an app's Settings button would push Sign out off the screen. */
-@media (max-width: 374px) {
-  .top { flex-wrap: wrap; height: auto; min-height: 44px; }
 }

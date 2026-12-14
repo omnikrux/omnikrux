@@ -11,7 +11,7 @@ from sqlalchemy.orm import defer
 from omnikrux.infra import catalog, rules, search
 from omnikrux.infra.codegen.base import slug
 from omnikrux.infra.engine.tofu import key_of
-from omnikrux.infra.grade import _score, letter, resource_weights
+from omnikrux.infra.grade import _score, letter, merged, resource_weights
 from omnikrux.infra.models import (
     Account,
     Coverage,
@@ -269,10 +269,9 @@ async def scan(
     }  # fmt: skip
 
 
-def graded(weights: dict[str, list[int]], rids: list[str]) -> str | None:
+def graded(weights: dict[str, list], rids: list[str]) -> str | None:
     """The letter of these resources together, weighted like the Grade page's."""
-    found = [weights[rid] for rid in rids if rid in weights]
-    return letter(_score(sum(w[0] for w in found), sum(w[1] for w in found)))
+    return letter(_score(merged(weights[rid] for rid in rids if rid in weights)))
 
 
 async def drift_counts(session, ids) -> dict[str, int]:
@@ -332,8 +331,8 @@ async def map_(
     regions: set[str] = set()
     weights, drifted = await resource_weights(session, ids), await drift_counts(session, ids)
     for r in rows:
-        tile = {"id": r.id, "name": r.name, "type": r.type, "kind": r.kind, "state": r.state,
-                "ownership": ownership(r), "looks": rules.look_list(r.looks),
+        tile = {"id": r.id, "native_id": r.native_id, "name": r.name, "type": r.type,
+                "kind": r.kind, "state": r.state, "ownership": ownership(r), "looks": rules.look_list(r.looks),
                 "grade": graded(weights, [r.id]), "drift": drifted.get(r.id, 0)}  # fmt: skip
         place = r.region or GLOBAL
         regions.add(place)  # a region with only folded resources still gets its column

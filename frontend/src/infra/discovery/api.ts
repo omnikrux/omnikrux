@@ -1,13 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import { useCan } from "../../api/useCan";
-import type { ResourceOut } from "../api";
+import type { Detail, ResourceOut } from "../api";
 import type { CodeStatus } from "./parts";
 
 export type OwnStatus = "codable" | "cloud_made" | "elsewhere" | "omnikrux";
 export interface Ownership { status: OwnStatus; reason: string | null; parent_id: string | null; environment_id: string | null }
 export interface Look { code: string; text: string; tone: "bad" | "warn" }
-export const OWN_LABEL: Record<OwnStatus, string> = { codable: "Can be coded", cloud_made: "Made by the cloud", elsewhere: "Owned elsewhere", omnikrux: "In OmniKrux" };
+export const OWN_LABEL: Record<OwnStatus, string> = { codable: "Not in code yet", cloud_made: "Made by the cloud", elsewhere: "Owned elsewhere", omnikrux: "In OmniKrux" };
 
 export interface InventoryType { type: string; label: string; count: number; problems: number; bad?: number; warn?: number; typed: boolean }
 export interface Inventory {
@@ -28,7 +28,7 @@ export type ScannedResource = ResourceOut["resource"] & {
   ownership?: Ownership; looks?: Look[]; cells?: Record<string, CellValue>;
 };
 export interface Inspected {
-  resource: ScannedResource & { state_id?: string | null; writable?: boolean }; properties?: unknown; properties_read_at?: string | null;
+  resource: ScannedResource & { state_id?: string | null; writable?: boolean; expires?: string | null }; detail?: Detail | null; properties?: unknown; properties_read_at?: string | null;
 }
 
 export type StepStatus = "waiting" | "reading" | "done" | "denied" | "not_enabled" | "failed";
@@ -38,7 +38,7 @@ export interface CoverageAccount {
   services: { service: string; region: string | null; status: "read" | "denied" | "not_enabled" | "failed"; count: number | null; action: string | null; message: string | null }[];
 }
 export interface Coverage { accounts: CoverageAccount[] }
-export interface Tile { id: string; name: string; type: string; kind: string | null; state: string | null; ownership: Ownership; looks: Look[]; grade?: "A" | "B" | "C" | "D" | "F" | null; drift?: number }
+export interface Tile { id: string; native_id?: string; name: string; type: string; kind: string | null; state: string | null; ownership: Ownership; looks: Look[]; grade?: "A" | "B" | "C" | "D" | "F" | null; drift?: number }
 export interface Territory { service: string; env: string | null; region: string | null; protected: boolean; grade?: Tile["grade"]; drift?: number; tiles: Tile[] }
 export interface MapOut { read_at: string | null; regions: (string | null)[]; territories: Territory[]; fog: { cloud_made: Tile[]; elsewhere: Tile[]; no_service: Tile[] } }
 

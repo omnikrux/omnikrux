@@ -10,13 +10,18 @@ export const SEVERITIES: Severity[] = ["high", "medium", "low"];
 export const CATEGORIES = ["security", "reliability", "cost", "tidiness"];
 export const STATUSES: Status[] = ["open", "dismissed", "resolved"];
 
+export interface Skip { rule: string; title: string; service: string; reason: string }
 export interface Score { score: number | null; letter: Letter | null }
 export interface Summary extends Score {
   checked: number; not_checked: number; resources?: number;
-  not_checked_why: { service: string; reason: string }[];
+  /** Only tag rules apply here, so there is no score to give. */
+  tags_only?: boolean;
+  not_checked_why: Skip[];
+  /** Rules that ran but could not read some resources or regions. */
+  partly_why?: Skip[];
   counts: Record<Severity, number>;
   categories: (Score & { category: string; open: number })[];
-  states: (Score & { environment_id: string; name: string; open: number })[];
+  states: (Score & { environment_id: string; name: string; open: number; tags_only?: boolean })[];
   graded_at: string | null;
 }
 export interface Finding {

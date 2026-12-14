@@ -22,10 +22,10 @@ import s from "./SettingsView.module.css";
 // People, tokens and sessions: its own chunk, so the first load does not grow.
 const AccessSettings = lazy(() => import("./access/AccessSettings"));
 
-type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels";
+type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "channels" | "cloud-accounts";
 const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
 /** The tab that holds a section (General unless listed). Mail and calendar accounts have their own tab. */
-export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" ? "kubernetes" : section === "mail-accounts" ? "accounts" : "general";
+export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" || section === "cloud-accounts" ? "kubernetes" : section === "mail-accounts" ? "accounts" : "general";
 const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
 
 function General({ saveProblem }: { saveProblem: string | null }) {
