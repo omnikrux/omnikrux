@@ -45,6 +45,9 @@ _UNREACHABLE = (
     "Failed to install provider",
     "could not query provider registry",
 )
+# the same headlines also report a wrong version or checksum: only these mean the network
+_NETWORK = ("client.timeout", "dial tcp", "no such host", "connection refused", "tls handshake",
+            "deadline exceeded", "i/o timeout", "unreachable")  # fmt: skip
 # What a run inherits from the app: never its secret key or its join key.
 KEEP_ENV = ("PATH", "SYSTEMROOT", "TZ", "TMPDIR", "TMP", "TEMP", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
@@ -112,11 +115,23 @@ class Run:
             self.process.terminate()
 
     async def init(self) -> None:
-        if not self.lock_file:
-            blocks = [p.read_text() for p in self._saved() if p.is_file()]
-            if blocks:
-                self.write(LOCK, "\n".join(blocks).encode())
-        await self._run(["init", "-input=false", "-no-color"], PLAN_SECONDS, plain=True)
+        seeded = [] if self.lock_file else [p for p in self._saved() if p.is_file()]
+        if seeded:
+            self.write(LOCK, "\n".join(p.read_text() for p in seeded).encode())
+        self.plain: list[str] = []
+        try:
+            await self._run(["init", "-input=false", "-no-color"], PLAN_SECONDS, plain=True)
+        except TofuFailed:
+            said = " ".join(" ".join(self.plain).split())
+            if not any(words in said for words in _UNREACHABLE):
+                raise
+            for path in seeded:  # a saved entry that is wrong must not fail every later run
+                path.unlink(missing_ok=True)
+            if not any(words in said.lower() for words in _NETWORK):
+                raise
+            raise TofuFailed(
+                NO_PROVIDER.format(name=self._provider_names()), code="no_provider"
+            ) from None
         lock = self.read(LOCK)
         self.lock_file = lock.decode() if lock else self.lock_file
         self._remember()
@@ -135,7 +150,8 @@ class Run:
                 continue
             with contextlib.suppress(OSError):  # the next run then downloads again, no worse
                 saved[name].parent.mkdir(parents=True, exist_ok=True)
-                part = saved[name].with_suffix(".part")
+                # own name per writer: two first runs must not fill one file together
+                part = saved[name].with_name(f"{name}.{os.getpid()}.{id(self)}.part")
                 part.write_text(block.group(0))
                 part.replace(saved[name])
 
@@ -262,10 +278,7 @@ class Run:
         if plain:
             if text:
                 self.on_line(text[:MAX_LINE])
-            if any(words in text for words in _UNREACHABLE):
-                return TofuFailed(
-                    NO_PROVIDER.format(name=self._provider_names()), code="no_provider"
-                )
+                self.plain.append(text[:MAX_LINE])
             return None
         try:
             entry = json.loads(text)

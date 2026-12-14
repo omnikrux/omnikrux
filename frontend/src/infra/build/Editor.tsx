@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useCanChange } from "../roles";
 import { useCan } from "../../api/useCan";
 import { useQueryClient } from "@tanstack/react-query";
@@ -37,10 +37,11 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
   const text = file ? code![file] : "";
   const marks = file ? changedLines(before[file] ?? "", text) : [];
   // Every file, and removed lines count too: emptying the diagram is not "0 lines changed".
-  const changed = [...new Set([...Object.keys(before), ...files])].reduce((sum, f) => {
+  // memo: the diff is quadratic and typing in the panel renders this often
+  const changed = useMemo(() => [...new Set([...Object.keys(before), ...Object.keys(code ?? {})])].reduce((sum, f) => {
     const was = before[f] ?? "", is = code?.[f] ?? "";
     return sum + (was === is ? 0 : Math.max(changedLines(was, is).filter(Boolean).length, changedLines(is, was).filter(Boolean).length));
-  }, 0);
+  }, 0), [before, code]);
   return (
     <section className={`${shared.island} ${styles.drawer}`} aria-label="Generated OpenTofu code">
       <div className={styles.drawerHead}>
@@ -253,7 +254,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   };
   const last = removed.at(-1);
   const undo = () => {
-    if (!last) return;
+    if (!last || acting || applying) return;
     edit(last.before);
     setRemoved(removed.slice(0, -1));
     select(last.key);
@@ -395,7 +396,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {!planId && <Pushed envId={env.id} onReview={openPlan} />}
 
       {planId
-        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setDefs(e.definitions); onEnv(e); }} />
+        ? <PlanView env={{ ...env, definitions: defs }} planId={planId} focus={asked} onBack={back} onPlan={openPlan} onRun={onRun} onChanged={e => { setRemoved([]); setDefs(e.definitions); onEnv(e); }} />
         : view === "graph" ? <Graph envId={env.id} onOpen={onResource} />
         : view === "place" ? <WhereItLives env={env} account={account} />
         : code ? <CodeSpace key={env.id} env={env} />

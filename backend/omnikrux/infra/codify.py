@@ -424,7 +424,9 @@ class Codify:
             hidden = self.hidden.get(state_id, set())
             said = redact("\n".join(self.said.get(state_id, ())), hidden)
             # one plain sentence on the screen; OpenTofu's own lines go to the log beside it
-            message = exc.message.replace("The output says why.", "The log says why.")
+            message = exc.message
+            if said:
+                message = message.replace("The output says why.", "The log says why.")
             await self._step(run_id, state_id, step=step, message=redact(message, hidden),
                              log=said or None)  # fmt: skip
         except asyncio.CancelledError:
