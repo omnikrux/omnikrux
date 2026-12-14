@@ -99,9 +99,7 @@ def test_missing_old_cut_or_tool_reads_never_pass():
     old = run(monitoring(read_at=ago(days=3)), calendar(read_at=ago(days=3)))
     assert set(statuses(old).values()) == {"unread"}
     cut = run(monitoring(truncated=True), calendar(truncated=True))
-    assert statuses(cut) == dict.fromkeys(["M1", "M6"], "pass") | dict.fromkeys(
-        ["M2", "M3", "M4", "M5"], "unread"
-    )
+    assert statuses(cut) == {"M1": "pass"} | dict.fromkeys(["M2", "M3", "M4", "M5", "M6"], "unread")
     assert statuses(run(monitoring(unproven=1), calendar()))["M3"] == "unread"
     left_out = monitoring(rules=[rule(contact_ids=["p1", "gone"])], contacts=[], truncated=True)
     assert statuses(run(left_out, calendar()))["M2"] == "unread"
@@ -208,5 +206,9 @@ def test_m6_wants_a_capacity_rule_that_reaches_each_prometheus():
     silent = rule(projects=[{"name": "Shop", "cluster_id": "c1", "state": "no_data",
                              "source_id": "s1", "last_eval_at": ago(minutes=1)}])  # fmt: skip
     assert run(monitoring(rules=[silent]), calendar())["M6"]["status"] == "fail"
+    nowhere = run(monitoring(rules=[rule(contact_ids=[])]), calendar())["M6"]
+    assert nowhere["status"] == "fail" and "sends nowhere" in nowhere["found"]
+    cut = alerting.results(read(monitoring(truncated=True), calendar()), CLUSTERS, NOW)
+    assert [r["status"] for r in cut if r["check"] == "M6"] == ["pass", "unread"]
     assert run(monitoring(sources=[]), calendar())["M6"]["found"].startswith("Not set up")
     assert run({"error": "down"}, calendar())["M6"]["status"] == "unread"

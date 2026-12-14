@@ -38,7 +38,7 @@ DELIVERY_SECONDS = 5  # the same, for the tools' delivery counters
 # carries the tag. shortcut: by metric name; a recording rule of another name needs the tag.
 CAPACITY_TAG = "[capacity]"
 CAPACITY = re.compile(
-    r"(?<![a-zA-Z0-9_])[a-zA-Z0-9_:]*?("
+    r"(?<![a-zA-Z0-9_\"])[a-zA-Z0-9_:]*?("
     r"node_filesystem_(avail|free|size|used|files)|node_memory_|node_cpu_|node_load|node_disk_"
     r"|container_(cpu|memory|fs)_|kubelet_volume_stats_|kube_node_status_(capacity|allocatable)"
     r"|kube_resourcequota|kube_persistentvolume_capacity|machine_(cpu|memory)"

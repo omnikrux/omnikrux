@@ -88,7 +88,8 @@ class Delivery:
                 f"sum by ({labels}) (increase({SENT}[{window}]))",
                 f"sum by ({labels}) (increase({FAILED}[{window}]))",
                 f"min by (namespace, job) (min_over_time(timestamp({SENT}){WINDOW}))",
-                f"max by (namespace, job) (count_over_time({SENT}{WINDOW}))",
+                # per job, not per series: a restarted pod starts new series
+                f"count_over_time(count by (namespace, job) ({SENT}){WINDOW})",
                 f"max by ({labels}) (max_over_time(timestamp(increase({FAILED}[1h]) > 0){WINDOW}))",
             )
             answers = await asyncio.gather(
@@ -162,14 +163,15 @@ def judge(
 
     named = any("receiver_name" in labels for labels, _ in sent)
 
-    def total(series: Sequence, integration: str) -> float:
-        return sum(
-            value
-            for labels, value in series
-            if job(labels) in scraped
+    def counted(labels: dict, integration: str) -> bool:
+        return (
+            job(labels) in scraped
             and labels.get("integration") == integration
             and (not named or labels.get("receiver_name") == receiver)
         )
+
+    def total(series: Sequence, integration: str) -> float:
+        return sum(value for labels, value in series if counted(labels, integration))
 
     idle = []
     for integration in sorted(receivers[receiver]):
@@ -178,16 +180,13 @@ def judge(
                 "unknown",
                 f"several receivers send by {integration}, so counters can't tell them apart",
             )
+        # it starts every failure counter at 0, so a missing one means missing data
+        if not any(counted(labels, integration) for labels, _ in failed):
+            return Outcome("unknown", f"{prometheus} holds no failure counter for {integration}")
         lost = total(failed, integration)
         all_sent = total(sent, integration)
         if lost > 0.5:
-            when = [
-                value
-                for labels, value in counters.failed_at
-                if job(labels) in scraped
-                and labels.get("integration") == integration
-                and (not named or labels.get("receiver_name") == receiver)
-            ]
+            when = [v for labels, v in counters.failed_at if counted(labels, integration)]
             return Outcome(
                 "failed",
                 f"the Alertmanager gave up on {round(lost)} {integration} notifications "

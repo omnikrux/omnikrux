@@ -242,8 +242,15 @@ def _rules(m: dict, cluster_id: str, now: datetime) -> str:
     raise Failed("No alert rule is active for a project of this cluster.")
 
 
+def _sends(rule: dict) -> bool:
+    if rule["engine"] == "tool":
+        return _delivered(rule)[0] != "failed"
+    return bool(rule["contact_ids"])
+
+
 def _capacity(m: dict, source_id: str, now: datetime) -> str:
-    rules = [r for r in m["rules"] if r["capacity"]]
+    watching = [r for r in m["rules"] if r["capacity"]]
+    rules = [r for r in watching if _sends(r)]
     # a capacity rule that reads no data watches nothing
     found, broken = _evaluated(
         rules, lambda p: p["source_id"] == source_id, now, HEALTHY - {"no_data"}
@@ -251,6 +258,13 @@ def _capacity(m: dict, source_id: str, now: datetime) -> str:
     if found:
         return f"Capacity alert rules evaluated: {_some(sorted(set(found)))}."
     _cut(m)
+    broken += [
+        f"{r['name']} (sends nowhere)"
+        for r in watching
+        if r not in rules
+        and not r["paused"]
+        and any(p["source_id"] == source_id for p in r["projects"])
+    ]
     if broken:
         raise Failed("No capacity rule reaches its alert tool: " + _some(broken) + ".")
     raise Failed(
@@ -424,6 +438,12 @@ def results(v: dict, clusters: list[dict] | str, now: datetime) -> list[dict]:
             title = f"{x['name']}: {CAPACITY.title.lower()}"
             test = lambda x=x: _capacity(m, x["id"], now)
             out.append(_judge(CAPACITY, test, x["id"], title))
+        if m["truncated"]:  # a source left out has no item of its own
+
+            def cut() -> str:
+                raise Unread("Only part of the sources was read.")
+
+            out.append(_judge(CAPACITY, cut))
     return out
 
 

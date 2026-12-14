@@ -26,13 +26,18 @@ def judged(receivers, sent, failed=(), receiver="ops", steps=169, failed_at=()):
     return judge(receiver, receivers, counters, "mon", "Prom", NOW)
 
 
-def state(receivers, sent, failed=(), receiver="ops"):
-    return judged(receivers, sent, failed, receiver).state
+def zeros(sent):
+    return [(labels, 0) for labels, _ in sent]
+
+
+def state(receivers, sent, failed=None, receiver="ops"):
+    return judged(receivers, sent, zeros(sent) if failed is None else failed, receiver).state
 
 
 def test_delivery_from_the_counters():
     assert state(ONE, [series(3)], [series(0)]) == "ok"
     assert state(ONE, [series(3)], [series(1.01)]) == "failed"
+    assert state(ONE, [series(3)], []) == "unknown"  # no failure counter
     assert state(ONE, [series(0)]) == "idle"
     assert state(ONE, []) == "unknown"
     shared = {"ops": {"email"}, "dev": {"email"}}
@@ -46,9 +51,9 @@ def test_delivery_from_the_counters():
 
 
 def test_the_history_reaches_only_as_far_as_the_counters():
-    got = judged(ONE, [series(3)])
+    got = judged(ONE, [series(3)], [series(0)])
     assert got.since == NOW - timedelta(days=7) + timedelta(hours=1)
-    assert judged(ONE, [series(3)], steps=100).state == "unknown"  # holes
+    assert judged(ONE, [series(3)], [series(0)], steps=100).state == "unknown"  # holes
     at = NOW - timedelta(days=2)
     got = judged(ONE, [series(3)], [series(2)], failed_at=[series(at.timestamp())])
     assert (got.state, got.failed_at) == ("failed", at)
@@ -62,3 +67,4 @@ def test_capacity_rules_are_found_by_metric_or_tag():
     assert all(watches_capacity("x", e) for e in yes)
     assert not watches_capacity("High latency", "rate(http_requests_total[5m]) > 1")
     assert watches_capacity("Queue full [capacity]", "queue_depth > 9")
+    assert not watches_capacity("Exporter down", 'up{job="node_disk_exporter"} == 0')
