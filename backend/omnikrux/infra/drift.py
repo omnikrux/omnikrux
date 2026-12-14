@@ -5,9 +5,10 @@ that can't be read is not drift; three failures in a row get a notice. A run in 
 always wins: a check never starts while one goes, and starting one stops the check."""
 
 import asyncio
+import importlib
 import logging
 from contextlib import suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import quote
 
@@ -18,8 +19,8 @@ from sqlalchemy import select
 from omnikrux.audit.store import actor_of
 from omnikrux.infra import decisions, history
 from omnikrux.infra.engine.tofu import TofuFailed
-from omnikrux.infra.environments import environment_or_404, label
-from omnikrux.infra.models import Environment, History, Plan, Setting, utc
+from omnikrux.infra.environments import environment_or_404, label, render_input
+from omnikrux.infra.models import Drift, Environment, History, Plan, Setting, utc
 from omnikrux.infra.routes import Session, fail, iso
 
 TICK_SECONDS = 60.0
@@ -127,15 +128,20 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
         environment = await session.get(Environment, environment_id)
         if environment is None:
             return
-        code = environment.code or await session.scalar(
-            select(Plan.code)
-            .where(Plan.environment_id == environment_id, Plan.status == "applied")
-            .order_by(Plan.created_at.desc())
-            .limit(1)
-        )
+        plan = None
+        if not environment.code:
+            plan = await session.scalar(
+                select(Plan)
+                .where(Plan.environment_id == environment_id, Plan.status == "applied")
+                .order_by(Plan.created_at.desc())
+                .limit(1)
+            )
+        code = environment.code or (plan and plan.code)
         if not code:
             return
         try:
+            if plan is not None and await accepted_since(session, environment_id, plan.created_at):
+                code = applied_code(state, environment)
             listed, result, message = await state.runs.check(session, environment, code, lines), "done", None  # fmt: skip
         except TofuFailed as exc:
             listed, result, message = [], "failed", exc.message
@@ -172,6 +178,22 @@ async def check(state, environment_id: str, actor: str = history.AUTOMATIC) -> N
         if not await state.hub_cloud.notify(title, link, environment_id):
             environment.drift = drift  # the hub did not take it: the next check tries again
             await session.commit()
+
+
+async def accepted_since(session, environment_id: str, at: datetime) -> bool:
+    query = select(Drift.id).where(
+        Drift.environment_id == environment_id, Drift.outcome == "accepted", Drift.decided_at > at
+    )
+    return await session.scalar(query.limit(1)) is not None
+
+
+def applied_code(state, environment: Environment) -> dict:
+    """An accept rewrites the applied definitions, not the applied plan's code: render them again,
+    or the next check finds the accepted change again. Only then, so that an upgrade of OmniKrux
+    alone is never drift."""
+    translator = state.codegen or importlib.import_module("omnikrux.infra.codegen")
+    own = {"definitions": environment.applied, "removed": []}
+    return translator.render(render_input(environment, {}, state.endpoints) | own)
 
 
 def advance(

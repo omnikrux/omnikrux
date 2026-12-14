@@ -142,7 +142,29 @@ export function AccountFields({ provider, source, login, keysOnly }: { provider:
 // The server's own patterns (cloud/types.py), checked here so a typo does not cost the typed secret.
 export const REGION = { aws: /^[a-z]{2}(-[a-z]+)+-\d+$/, oci: /^[a-z]{2}-[a-z]+-\d+$/ };
 
+const GUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const OCID = /^ocid1\.[a-z0-9]+\.[a-z0-9-]*\.[a-z0-9-]*\.[a-z0-9]+$/;
+
+/** The server's ID formats, checked here so its refusal (field names, a wiped secret) is never what a person reads. */
+function idProblem(body: AccountIn): string | null {
+  if (body.provider === "azure" && body.source !== "workload") {
+    const ids = [["Subscription ID", body.subscription_id], ...(body.source === "entered" ? [["Tenant ID", body.tenant_id], ["Client ID", body.client_id]] : [])];
+    const bad = ids.find(([, value]) => !GUID.test(value));
+    return bad ? `${bad[0]} is 32 letters and digits with dashes, like 00000000-0000-0000-0000-000000000000.` : null;
+  }
+  if (body.provider === "gcp" && body.source !== "workload" && !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(body.project_id))
+    return "Project ID is 6 to 30 small letters, digits and dashes, starting with a letter.";
+  if (body.provider === "oci" && body.source === "entered") {
+    if (!OCID.test(body.tenancy_ocid)) return "Tenancy OCID starts with ocid1.tenancy. and is copied whole from the Oracle Console.";
+    if (!OCID.test(body.user_ocid)) return "User OCID starts with ocid1.user. and is copied whole from the Oracle Console.";
+    if (!/^[a-f0-9:]+$/i.test(body.fingerprint)) return "Fingerprint is pairs of letters and digits with colons, as the Oracle Console shows it.";
+  }
+  return null;
+}
+
 export function inputProblem(body: AccountIn): string | null {
+  const id = idProblem(body);
+  if (id) return id;
   if (body.source === "entered" && body.provider === "hetzner" && (body.token.length < 16 || body.token.length > 256))
     return "That is not a whole API token. Copy it again from the Hetzner Console.";
   if (body.source === "entered" && body.provider === "digitalocean") {
