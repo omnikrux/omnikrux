@@ -9,7 +9,7 @@ export function AccountMenu() {
   if (!user) return null;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-      <span title={user.email ?? undefined}>{user.name}</span>
+      <span style={{ maxWidth: "min(24ch, 40vw)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={[user.name, user.email].filter(Boolean).join("\n")}>{user.name}</span>
       <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" onClick={() => signOut(client).catch(() => {})}>Sign out</button>
     </span>
   );
