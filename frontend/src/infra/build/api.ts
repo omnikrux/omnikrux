@@ -42,8 +42,8 @@ export type Action = "create" | "update" | "replace" | "delete" | "import" | "no
 export interface Change { key: string; action: Action; type?: string; fields: { name: string; before: unknown; after: unknown }[]; note: string | null }
 export type PlanStatus = "planning" | "ready" | "applying" | "waiting" | "approval" | "applied" | "failed" | "cancelled";
 export interface Approval {
-  requested_by: string; requester_reason?: string | null; requested_at: string; expires_at: string; decision: null | "approved" | "rejected" | "withdrawn" | "expired";
-  decided_by: string | null; reason: string | null; mine: boolean; can_decide: boolean;
+  requested_by: string; requester_reason?: string | null; requested_at: string; expires_at: string; decision: null | "approved" | "rejected" | "withdrawn" | "expired" | "no_access";
+  decided_by: string | null; reason: string | null; mine: boolean; can_decide: boolean; break_glass: boolean;
 }
 export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;

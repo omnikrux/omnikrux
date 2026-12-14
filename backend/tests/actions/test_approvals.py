@@ -1,6 +1,7 @@
 """Compliance mode's second approver: a change to a production cluster by one signed-in person
 waits until another person with Operator there approves it."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -25,8 +26,9 @@ def as_caller(env, identity: Identity) -> httpx.AsyncClient:
 
 @pytest.fixture
 def switch(env):
-    """The compliance switch, on; the notices the app sends."""
-    state = {"on": True, "notices": []}
+    """The compliance switch, on; the notices the app sends; `now`: people's grants as the hub
+    has them now, by person id (unlisted: as they asked; None: gone)."""
+    state = {"on": True, "notices": [], "now": {}}
 
     async def compliance_on() -> bool:
         if state["on"] is None:
@@ -36,8 +38,17 @@ def switch(env):
     async def notify(body: dict) -> None:
         state["notices"].append(body)
 
+    async def person_now(identity: Identity) -> Identity | None:
+        if state["now"] == "down":
+            raise HTTPException(status_code=503, detail="hub down")
+        if identity.id not in state["now"]:
+            return identity
+        grants = state["now"][identity.id]
+        return None if grants is None else replace(identity, grants=tuple(grants))
+
     env.app.state.compliance_on = compliance_on
     env.app.state.notify = notify
+    env.app.state.person_now = person_now
     return state
 
 
@@ -213,11 +224,79 @@ async def test_break_glass_applies_at_once_and_says_so(env, switch):
     assert notice["level"] == "warning" and notice["cluster"] == env.ids["prod-east"]
 
 
-async def test_break_glass_may_approve(env, switch):
-    _, r = await ask(env, operator(env, "pat"))
+async def test_break_glass_may_approve_and_it_is_flagged(env, switch):
+    pat = operator(env, "pat")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
     root = operator(env, "root", method="break_glass")
-    r = await decide(env, root, r.json()["request_id"], "approve")
+    r = await decide(env, root, request_id, "approve")
     assert r.status_code == 200 and replicas(env) == 3
+    by_action = {r.action: r for r in await records(env)}
+    assert by_action["change_review"].details["approver_sign_in"] == "break_glass"
+    assert by_action["scale"].details["approver_sign_in"] == "break_glass"
+    [shown] = await listed(env, pat)
+    assert shown["status"] == "approved" and shown["break_glass"] is True
+
+
+async def test_an_ordinary_approval_is_not_flagged(env, switch):
+    pat = operator(env, "pat")
+    _, r = await ask(env, pat)
+    assert (await decide(env, operator(env, "sam"), r.json()["request_id"], "approve")).is_success
+    by_action = {r.action: r for r in await records(env)}
+    assert "approver_sign_in" not in by_action["change_review"].details
+    assert "approver_sign_in" not in by_action["scale"].details
+    [shown] = await listed(env, pat)
+    assert shown["break_glass"] is False
+
+
+@pytest.mark.parametrize("now", ["viewer only", "gone", "other namespace"])
+async def test_a_requester_who_lost_access_ends_the_request(env, switch, now):
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
+    prod = env.ids["prod-east"]
+    switch["now"]["pat"] = {
+        "viewer only": [Grant("viewer", "kubernetes", prod)],
+        "gone": None,
+        "other namespace": [Grant("operator", "kubernetes", prod, "other")],
+    }[now]
+    r = await decide(env, sam, request_id, "approve")
+    assert r.status_code == 409, r.text
+    assert "requester no longer has access" in r.text
+    assert replicas(env) == 2  # nothing ran
+    reviews = [x for x in await records(env) if x.action == "change_review"]
+    assert [(x.actor, x.details["decision"]) for x in reviews] == [
+        ("sam@example.test", "no_access")
+    ]
+    assert [x.action for x in await records(env)].count("scale") == 0
+    [shown] = await listed(env, pat)
+    assert shown["status"] == "failed"
+    assert shown["message"] == "The requester no longer has access."
+    assert (await decide(env, sam, request_id, "approve")).status_code == 409
+
+
+async def test_a_requester_check_the_hub_cannot_answer_leaves_the_request(env, switch):
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
+    switch["now"] = "down"
+    assert (await decide(env, sam, request_id, "approve")).status_code == 503
+    assert replicas(env) == 2
+    switch["now"] = {}
+    [shown] = await listed(env, sam)
+    assert shown["status"] == "waiting" and shown["can_decide"] is True
+    assert (await decide(env, sam, request_id, "approve")).status_code == 200
+    assert replicas(env) == 3
+
+
+async def test_the_requester_is_checked_with_grants_as_they_are_now(env, switch):
+    """A requester whose grant moved to the whole cluster still may: the check is the same one
+    as when they asked, with today's grants."""
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    switch["now"]["pat"] = [Grant("admin", "kubernetes")]
+    assert (await decide(env, sam, r.json()["request_id"], "approve")).status_code == 200
+    assert replicas(env) == 3
 
 
 async def test_reject_needs_a_reason_and_withdraw_is_the_requesters(env, switch):
@@ -284,3 +363,39 @@ async def test_an_unknown_switch_refuses(env, switch):
         r = await client.post("/api/actions/plan", json=body)
         assert r.status_code == 503
     assert replicas(env) == 2 and await records(env) == []
+
+
+async def test_the_approver_follows_a_drain_read_only(env, switch, monkeypatch):
+    from omnikrux.actions import nodes
+    from tests.actions.test_nodes import pod, seed
+
+    monkeypatch.setattr(nodes, "RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(nodes, "POLL_SECONDS", 0.01)
+    seed(env, pod("web-1"), cluster="prod-east")
+    pat, sam, olga = operator(env, "pat"), operator(env, "sam"), operator(env, "olga")
+    body = {
+        "action": "drain",
+        "target": target(env, "prod-east", kind_key="nodes", namespace=None, name="worker"),
+    }
+    async with as_caller(env, pat) as client:
+        planned = (await client.post("/api/actions/plan", json=body)).json()
+        r = await client.post(
+            f"/api/actions/{planned['plan_id']}/apply",
+            json={"confirm_text": planned["confirm_text"], "reason": WHY},
+        )
+    request_id = r.json()["request_id"]
+    r = await decide(env, sam, request_id, "approve")
+    assert r.status_code == 200, r.text
+    assert r.json()["outcome"] == "started"
+    job_id = r.json()["job_id"]
+    [shown] = await listed(env, sam)
+    assert shown["job_id"] == job_id
+    [mine] = await listed(env, pat)
+    assert mine["job_id"] == job_id
+    [other] = await listed(env, olga)
+    assert other["job_id"] is None  # only the requester and the approver follow it
+    for who, status in ((sam, 200), (pat, 200), (olga, 404)):
+        async with as_caller(env, who) as client:
+            assert (await client.get(f"/api/actions/jobs/{job_id}")).status_code == status
+    async with as_caller(env, sam) as client:  # read only: the approver can't stop it
+        assert (await client.post(f"/api/actions/jobs/{job_id}/cancel")).status_code == 404

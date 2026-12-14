@@ -92,6 +92,7 @@ def create_app(
         state.box = SecretBox.from_settings(settings)
         state.audit = RemoteAudit(hub_client, "infra")
         state.compliance_on = hub_client.compliance_on
+        state.person_now = hub_client.person_now
         state.codegen = (
             None  # `omnikrux.infra.codegen`, imported on first use; tests set a stand-in
         )

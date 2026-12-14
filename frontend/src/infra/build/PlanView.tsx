@@ -58,11 +58,12 @@ function Countdown({ to }: { to: string }) {
   return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
 }
 
-const DECIDED = { approved: "Approved", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired" } as const;
+const DECIDED = { approved: "Approved", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", no_access: "Not applied: the requester no longer has access" } as const;
 /** What became of an approval, in the words of the person who decided. */
 function decisionText(a: NonNullable<Plan["approval"]>): string | null {
   if (!a.decision) return null;
-  const by = a.decision === "approved" || a.decision === "rejected" ? ` by ${a.decided_by ?? "someone"}` : "";
+  const by = a.decision === "approved" || a.decision === "rejected"
+    ? ` by ${a.decided_by ?? "someone"}${a.break_glass ? " with a break-glass sign-in" : ""}` : "";
   return `${DECIDED[a.decision]}${by}${a.reason ? `: ${a.reason}` : ""}`;
 }
 
