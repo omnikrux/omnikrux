@@ -57,7 +57,7 @@ function Progress({ run, now, asking, asks, onJump, onCancel, onRetry }: { run: 
       <p className={base.hint}>{running ? "Nothing changes in the cloud. You can leave this page, it goes on. The first run for a cloud downloads its OpenTofu provider and can take minutes." : run.status === "cancelled" ? "What was finished is kept. Nothing changed in the cloud." : "Nothing changed in the cloud."}</p>
       {cancel.isError && <Alert error={cancel.error} />}
       <div className={shared.wrapTable}>
-        <table className={shared.tbl}>
+        <table className={`${shared.tbl} ${styles.runs}`}>
           <thead><tr><th scope="col">State</th><th scope="col">Progress</th><th scope="col">What happened</th></tr></thead>
           <tbody>
             {run.states.map(s => (
