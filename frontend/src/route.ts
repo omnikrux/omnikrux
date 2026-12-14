@@ -9,7 +9,9 @@ export const HUB_SECTIONS = ["address", "mail-accounts", "channels", "cloud-acco
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "infra"] as const;
 export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
+/** One object in a kind's list (#kind=<kind>?cluster=&namespace=&name=&uid=): filtered to it, opened by uid. */
+export interface KindSelect { cluster: string; namespace?: string; name?: string; uid?: string }
 /** What a dashboard address carries over the saved dashboard: only the parts that read. */
 export interface DashboardLink {
   id: string;
@@ -79,9 +81,13 @@ export function parseHash(hash: string): HashTarget {
   if (own) return { app: own[1] as "email" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }
-  const kind = /^#kind=(.+)$/.exec(hash);
-  if (kind && isKindKey(kind[1])) return { legacyKind: kind[1] };
-  return null;
+  const kind = /^#kind=([^?]+)(?:\?(.*))?$/.exec(hash);
+  if (!kind || !isKindKey(kind[1])) return null;
+  const q = new URLSearchParams(kind[2] ?? "");
+  const cluster = q.get("cluster");
+  if (!cluster) return { legacyKind: kind[1] };
+  const pick = (k: "namespace" | "name" | "uid") => q.get(k) || undefined;
+  return { legacyKind: kind[1], select: { cluster, namespace: pick("namespace"), name: pick("name"), uid: pick("uid") } };
 }
 export function hashFor(app: import("./features/shell/workspace").AppId, tabId?: string): string {
   return `#/${app}${(app === "kubernetes" || app === "monitoring") && tabId ? `/${encodeURIComponent(tabId)}` : ""}`;

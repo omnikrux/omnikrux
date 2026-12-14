@@ -462,8 +462,13 @@ def _old_secrets(s: dict, now: datetime) -> tuple[bool, str]:
         if now - _when(x["created"]) > timedelta(days=SECRET_DAYS)
     ]
     if old:
-        return False, f"Credentials not changed for over a year: {_some(old)}."
-    return True, f"No credential Secret is older than a year.{_more(part)}"
+        cut = " Not every Secret was read." if part.get("truncated") else ""
+        return False, f"Credentials not changed for over a year: {_some(old)}.{cut}"
+    # shortcut: a list cut to the relay limit (thousands of Secrets) keeps the oldest yet reads
+    # as cut here, tell that cut apart from an unread page once a cluster reaches it
+    if part.get("truncated"):
+        raise Unread("Only part of the Secrets was read, so this is not checked.")
+    return True, "No credential Secret is older than a year."
 
 
 CLUSTER_CHECKS: tuple[Check, ...] = (

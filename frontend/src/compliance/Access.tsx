@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
   cancelReview, decideItem, findPeople, linkSubject, removeGrant, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
-  type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem,
+  type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem, type Revoke,
 } from "./api";
 import s from "./Compliance.module.css";
 import { Failed, Load, when } from "./Process";
@@ -76,8 +76,7 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
       </span>
     ) : <button type="button" className={s.btn} onClick={() => setSure(true)}>Remove grant…</button>;
   }
-  // shortcut: opens the binding kind's list, not the one binding, until the Kubernetes app takes a link to one object
-  if (r.kind === "kubernetes") return <a className={s.btn} href={`#kind=${r.resource}`}>Open {r.resource.split(".")[0]} in Kubernetes</a>;
+  if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
   if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
   if (r.kind === "token") return <a className={s.btn} href="#/settings/accounts">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
@@ -269,12 +268,22 @@ function Cancel({ id }: { id: string }) {
   );
 }
 
+/** The Kubernetes app's link to one binding: its list on that cluster, filtered to it, opened by uid when the read has one. */
+function bindingLink(r: Extract<Revoke, { kind: "kubernetes" }>): string {
+  const q = new URLSearchParams({ cluster: r.cluster, name: r.name });
+  if (r.namespace) q.set("namespace", r.namespace);
+  if (r.uid) q.set("uid", r.uid);
+  return `#kind=${r.resource}?${q}`;
+}
+
+const decidedBy = (i: ReviewItem) => i.decider === "admin" ? "an Admin on Compliance" : i.decider;
+
 function Detail({ id }: { id: string }) {
   const q = useReview(id);
   return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
     <li key={i.key} className={s.li}>
       <Decision i={i} />
-      <span><b>{i.row.subject.name}</b><span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}</span></span>
+      <span><b>{i.row.subject.name}</b><span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}{!i.decision && i.decider && `. The reviewer's own access: ${decidedBy(i)} decides it`}</span></span>
       <span className={s.r}>{i.decided_at && when(i.decided_at)}</span>
     </li>
   ))}</ul>}</Load></div>;
@@ -294,9 +303,11 @@ export function MyReviews() {
 }
 
 function MyReview({ r }: { r: Review & { rows: ReviewItem[] } }) {
+  const routed = r.rows.every(i => i.mine && i.decider);
   return (
     <div className={s.group}>
       <h3>Access review: {r.area_name}<span>{r.decided} of {r.items} decided</span></h3>
+      {routed && <p className={s.hint}>These items are about {r.reviewer}'s own access, so they come to you: nobody decides their own.</p>}
       <p className={s.hint}>Keep each grant this person still needs, or remove it with a reason. A removal counts once the next scan shows it gone.</p>
       <ul className={s.list}>{r.rows.map(i => <Item key={i.key} id={r.id} i={i} />)}</ul>
     </div>
@@ -311,7 +322,7 @@ function Item({ id, i }: { id: string; i: ReviewItem }) {
     <li className={s.risk}>
       <div><b>{i.row.subject.name}</b><p>{i.row.what}</p>{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
       <Decision i={i} />
-      {i.gone_at ? <span /> : removing ? (
+      {i.gone_at ? <span /> : i.mine === false ? <span className={s.hint}>Your own access: {decidedBy(i)} decides it.</span> : removing ? (
         <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, { onSuccess: () => setRemoving(false) }); }}>
           <input aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
           <button type="submit" className={`${s.btn} ${s.primary}`} disabled={decide.isPending}>Remove</button>

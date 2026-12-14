@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import and_, or_, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.compliance.checks import Check, _result, _task
+from omnikrux.compliance.checks import BY_ID, Check, _result, _task
 from omnikrux.compliance.models import AccessState, Link, Review, ReviewItem, utc
 from omnikrux.compliance.security import _words, relayable
 
@@ -35,6 +35,8 @@ REVIEWED = Check(
           "The reviewer keeps or removes each grant in My tasks; removals go through the owning app."),
     lambda _: (False, ""),
 )  # fmt: skip
+# Both come from the read: a task marked done never passes them (they can't be attested).
+BY_ID.update({c.id: c for c in (LEAVERS, REVIEWED)})
 
 
 # Reads
@@ -221,7 +223,8 @@ def _omnikrux(hub: dict, people: People, rows: list[dict]) -> None:
         for person in members:
             rows.append(_row(area, f"m:{g['id']}:{person}", "Group member", people.by[person]["name"],
                              f"{what}, through the group {g['subject']}",
-                             {"kind": "idp", "group": g["subject"], "person": person}, person, "group"))  # fmt: skip
+                             {"kind": "idp", "group": g["subject"], "person": person}, person, "group")
+                        | {"group": f"g:{g['id']}"})  # fmt: skip
     for p in people.by.values():
         if p["break_glass"]:
             rows.append(_row(area, f"bg:{p['user']}", "User", p["name"], "Admin on omnikrux, always (break-glass)",
@@ -276,7 +279,7 @@ def _cluster(cluster_id: str, read: dict, prefix: str, people: People, rows: lis
                 continue  # the cluster's own users and groups
             key = f"b:{b['kind']}/{b.get('namespace') or ''}/{b['name']}/{kind}/{s.get('namespace') or ''}/{name}"
             revoke = {"kind": "kubernetes", "cluster": cluster_id, "resource": BINDINGS[b["kind"]],
-                      "namespace": b.get("namespace"), "name": b["name"]}  # fmt: skip
+                      "namespace": b.get("namespace"), "name": b["name"], "uid": b.get("uid")}  # fmt: skip
             what = f"{role}{where}, through {b['kind']} {b['name']}"
             bare = (
                 name.removeprefix(prefix)
@@ -304,7 +307,7 @@ def _cluster(cluster_id: str, read: dict, prefix: str, people: People, rows: lis
                 for person in members:
                     rows.append(row | {"key": f"m:{key}:{person}", "subject": {"kind": "Group member", "name": people.by[person]["name"], "id": row["subject"]["id"]},
                                        "what": f"{what}, through the group {bare}", "service": False,
-                                       "revoke": {"kind": "idp", "group": bare, "person": person}, "person": person, "match": "group"})  # fmt: skip
+                                       "revoke": {"kind": "idp", "group": bare, "person": person}, "person": person, "match": "group", "group": key})  # fmt: skip
             rows.append(row)
 
 
@@ -533,6 +536,29 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
 
 
 # Reviews
+
+
+def ids(people: People, key: str) -> set[str]:
+    """The ids a signed-in person carries ("u:<user id>", a lower-case email), for one person."""
+    p = people.by.get(key) or {}
+    found = {key} | ({f"u:{p['user']}"} if p.get("user") else set())
+    return found | ({p["email"].casefold()} if p.get("email") else set())
+
+
+def about(rows: list[dict], people: People) -> dict[str, set[str]]:
+    """Whose access each row is, by `ids`: its holder or owner (a token's maker, a service's
+    owner), and for a group grant every member."""
+
+    def whose(r: dict) -> set[str]:
+        owner = (r.get("owner") or "").strip()
+        owner = owner if owner in people.by else people.email.get(owner.casefold())
+        return set().union(*(ids(people, k) for k in (r["person"], owner) if k))
+
+    out = {r["key"]: whose(r) for r in rows}
+    for r in rows:
+        if r.get("group") in out:
+            out[r["group"]] |= out[r["key"]]
+    return out
 
 
 def whole(v: dict, area: str) -> bool:

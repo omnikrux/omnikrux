@@ -318,3 +318,48 @@ def test_the_answer_stays_under_the_relay_limit():
     assert security._size(cut) <= security.BUDGET
     assert cut["secrets"]["truncated"] and cut["secrets"]["items"][0]["n"] == 0
     assert not cut["trivy"]["config"]["truncated"]
+
+
+def _page(names, more=None):
+    return {"kind": "Table", "columnDefinitions": [{"name": "Name"}, {"name": "Type"}],
+            "rows": [{"cells": [n, "Opaque"], "object": {"metadata": {"namespace": "shop", "name": n}}}
+                     for n in names], "metadata": {"continue": more}}  # fmt: skip
+
+
+async def test_every_page_of_secrets_is_read_and_a_cut_read_says_so(monkeypatch):
+    from kubernetes_asyncio.client.exceptions import ApiException
+
+    pages, asked = {None: _page(["a"], "p2"), "p2": _page(["b"], "p3"), "p3": _page(["c"])}, []
+
+    async def answer(api, method, path, *, timeout, query, accept):
+        more = dict(query).get("continue")
+        asked.append(more)
+        if more == "boom":
+            raise ApiException(status=500, reason="broken")
+        return pages[more]
+
+    monkeypatch.setattr(security, "call_json", answer)
+    every = {"table": True, "every": True}
+    got = await security._read(
+        None, "/api/v1/secrets", "list secrets", security._secret_row, **every
+    )
+    assert [s["name"] for s in got["items"]] == ["a", "b", "c"] and not got["truncated"]
+    assert asked == [None, "p2", "p3"]
+    one = await security._read(
+        None, "/api/v1/secrets", "list secrets", security._secret_row, table=True
+    )
+    assert [s["name"] for s in one["items"]] == ["a"] and one[
+        "truncated"
+    ]  # the other kinds: one page
+    pages["p2"] = _page(["b"], "boom")
+    got = await security._read(
+        None, "/api/v1/secrets", "list secrets", security._secret_row, **every
+    )
+    # a later page failed: the pages read are kept, marked as a cut read
+    assert [s["name"] for s in got["items"]] == ["a", "b"] and got["truncated"]
+    pages["p2"] = _page(["b"], "p3")
+    monkeypatch.setattr(security, "SECONDS", 0.0)  # out of time after the first page
+    got = await security._read(
+        None, "/api/v1/secrets", "list secrets", security._secret_row, **every
+    )
+    assert [s["name"] for s in got["items"]] == ["a"] and got["truncated"]

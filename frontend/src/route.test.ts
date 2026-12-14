@@ -31,6 +31,10 @@ describe("hash routing", () => {
     expect(parseHash("#kind=deployments.apps")).toEqual({ legacyKind: "deployments.apps" });
     expect(parseHash("#audit")).toEqual({ app: "audit" });
     expect(parseHash("#kind=Bad Key")).toBeNull();
+    expect(parseHash("#kind=clusterrolebindings.rbac.authorization.k8s.io?cluster=c1&name=admins")).toEqual({
+      legacyKind: "clusterrolebindings.rbac.authorization.k8s.io", select: { cluster: "c1", name: "admins", namespace: undefined, uid: undefined } });
+    expect(parseHash("#kind=pods?name=x")).toEqual({ legacyKind: "pods" }); // no cluster: the kind alone
+    expect(parseHash("#kind=Bad Key?cluster=c1")).toBeNull();
     expect(parseHash("#/unknown")).toBeNull();
   });
 });
