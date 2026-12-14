@@ -25,6 +25,7 @@
 @media (max-width: 367px) {
   .rail { overflow-x:auto; scrollbar-width:none; scroll-padding-right:56px; }
   .item:last-child { position:sticky; right:0; z-index:1; }
+  .item:focus-visible { z-index:2; } /* a half-scrolled item keeps its whole ring */
   .item:last-child:not([aria-current=page]) { background:var(--bg); box-shadow:8px 0 var(--bg); }
   .tip { display:none !important; } /* a scrolling bar would clip it */
 }
