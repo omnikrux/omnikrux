@@ -98,7 +98,8 @@ def kept(r: dict) -> dict:
     changes = r["changes"]
     if changes and "error" not in changes:
         changes = {"read_at": changes["read_at"], "count": len(changes["changes"]),
-                   "truncated": changes["truncated"]}  # fmt: skip
+                   "truncated": changes["truncated"],
+                   "sessions": len(changes.get("sessions") or [])}  # fmt: skip
     cloud = r["cloud"]
     if cloud and "error" not in cloud:
         cloud = {k: v for k, v in cloud.items() if k != "plans"}

@@ -1,10 +1,13 @@
-"""What Compliance reads from Monitoring (hub relay, read only): rules, contact points, owed
-notifications, what fired and whether it was sent, and active silences. No secrets, no addresses."""
+"""What Compliance reads from Monitoring (hub relay, read only): rules (which watch capacity,
+and whether a tool's notifications get through), contact points, owed notifications, what fired
+and whether it was sent, how far back that goes, sources and active silences. No secrets, no
+addresses."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import timedelta
 
 from fastapi import APIRouter, Request
@@ -13,7 +16,8 @@ from sqlalchemy import func, select
 from omnikrux.monitoring.alerts import owed as owing
 from omnikrux.monitoring.alerts.api import SilenceProblemOut, SilencesOut, list_silences
 from omnikrux.monitoring.alerts.silences import matches as silence_matches
-from omnikrux.monitoring.alerts.store import DELIVERIES_TOTAL, KEEP_FOR
+from omnikrux.monitoring.alerts.store import DELIVERIES_TOTAL, HISTORY_TOTAL, KEEP_FOR
+from omnikrux.monitoring.delivery import ORDER, Delivery
 from omnikrux.monitoring.models import AlertHistoryRow, AlertOwedRow, DeliveryRow, now, utc
 
 internal = APIRouter(prefix="/internal")
@@ -23,6 +27,55 @@ RULES, CONTACTS, ITEMS = 500, 200, 200
 PROJECTS = 5000  # over all rules
 SENT_WITHIN = timedelta(hours=1)  # a firing younger than this may still be on its way
 SILENCE_SECONDS = 5  # under the relay's 8, so a silent Alertmanager doesn't lose the whole answer
+DELIVERY_SECONDS = 5  # the same, for the tools' delivery counters
+
+# A rule watches capacity when its query reads disk, memory, CPU or volume fill, or its name
+# carries the tag. shortcut: by metric name; a recording rule of another name needs the tag.
+CAPACITY_TAG = "[capacity]"
+CAPACITY = re.compile(
+    r"(?<![a-zA-Z0-9_])[a-zA-Z0-9_:]*?("
+    r"node_filesystem_(avail|free|size|used|files)|node_memory_|node_cpu_|node_load|node_disk_"
+    r"|container_(cpu|memory|fs)_|kubelet_volume_stats_|kube_node_status_(capacity|allocatable)"
+    r"|kube_resourcequota|kube_persistentvolume_capacity|machine_(cpu|memory)"
+    r"|windows_(cpu|memory|logical_disk)_)"
+)
+
+
+def watches_capacity(name: str, expr: str) -> bool:
+    return CAPACITY_TAG in name.lower() or CAPACITY.search(expr) is not None
+
+
+async def _delivery(services, rules, targets, projects, sources) -> dict[str, tuple[str, str]]:
+    """Rule id -> how its notifications got through, for the rules that run in a tool."""
+    reader = Delivery(services)
+
+    def linked(project, kind):
+        for link in project.links if project else ():
+            source = sources.get(link.source_id)
+            if source is not None and source.type == kind:
+                return source
+        return None
+
+    async def of(rule) -> tuple[str, str]:
+        found = []
+        for t in targets:
+            if t.rule_id != rule.id:
+                continue
+            project = projects.get(t.project_id)
+            own = sources.get(t.source_id)
+            prometheus = own if own and own.type == "prometheus" else linked(project, "prometheus")
+            found.append(
+                await reader.of(
+                    rule.channel.receiver if rule.channel else None,
+                    linked(project, "alertmanager"),
+                    prometheus,
+                )
+            )
+        if not found:
+            return "unknown", "it runs for no project"
+        return min(found, key=lambda f: ORDER.index(f[0]))
+
+    return {r.id: await of(r) for r in rules if r.engine == "tool" and not r.paused}
 
 
 @internal.get("/evidence")
@@ -33,6 +86,7 @@ async def evidence(request: Request) -> dict:
     targets = [t for t in await services.alerts.targets() if not t.leaving]
     projects = {p.id: p for p in await services.projects.list()}
     points = await services.contact_points.list(decrypt=False)
+    sources = {s.id: s for s in await services.sources.list()}
     by_rule = {r.id: r for r in every}
     by_target = {t.id: t for t in targets}
 
@@ -51,6 +105,18 @@ async def evidence(request: Request) -> dict:
                 .order_by(AlertHistoryRow.at.desc())
             )
         )
+        kept_history = await session.scalar(select(func.count()).select_from(AlertHistoryRow))
+
+    try:
+        delivered = await asyncio.wait_for(
+            _delivery(services, every[:RULES], targets, projects, sources), DELIVERY_SECONDS
+        )
+    except TimeoutError:
+        delivered = {
+            r.id: ("unknown", "the tools did not answer in time")
+            for r in every
+            if r.engine == "tool" and not r.paused
+        }
 
     worked = {p.id: p.last_delivery_at for p in points if p.last_delivery_ok and p.last_delivery_at}
     sent: dict[str, list] = {}
@@ -69,10 +135,14 @@ async def evidence(request: Request) -> dict:
     counted, unsent, unproven = 0, [], 0
     for (target_id, at), labels in firings.items():
         target = by_target.get(target_id)
-        # A rule in a tool sends through that tool: there is no delivery of ours to look for.
-        if at > moment - SENT_WITHIN or (target and target.engine != "omnikrux"):
+        if at > moment - SENT_WITHIN:
             continue
         counted += 1
+        # A rule in a tool sends through that tool: only its counters say whether it got out.
+        if target and target.engine != "omnikrux":
+            if delivered.get(target.rule_id, ("unknown", ""))[0] != "ok":
+                unproven += 1
+            continue
         if any(at <= s <= at + SENT_WITHIN for s in sent.get(target_id, ())):
             continue
         if all(
@@ -125,6 +195,7 @@ async def evidence(request: Request) -> dict:
             "name": project.name if project else "",
             "cluster_id": project.cluster_id if project else None,
             "state": target.state,
+            "source_id": target.source_id,
             "last_eval_at": target.last_eval_at and utc(target.last_eval_at).isoformat(),
         }
 
@@ -135,9 +206,19 @@ async def evidence(request: Request) -> dict:
         room -= len(mine[:room])
     cut_projects = sum(t.rule_id in by_rule for t in targets) > PROJECTS
 
+    # What the history can speak for: not before the first rule, nor before what was pruned.
+    since = [moment - KEEP_FOR] + ([min(utc(r.created_at) for r in every)] if every else [moment])
+    if kept_history >= HISTORY_TOTAL:
+        since.append(utc(fired[-1].at) if fired else moment)
+
     return {
         "read_at": moment.isoformat(),
         "history_days": KEEP_FOR.days,
+        # shortcut: a stop of Monitoring inside this span is not seen, keep a heartbeat when it matters
+        "history_from": max(since).isoformat(),
+        "sources": [
+            {"id": s.id, "name": s.name, "type": s.type} for s in list(sources.values())[:ITEMS]
+        ],
         "rules": [
             {
                 "id": r.id,
@@ -148,6 +229,9 @@ async def evidence(request: Request) -> dict:
                 "contact_ids": list(r.contact_point_ids),
                 "receiver": r.channel.receiver if r.channel else None,
                 "projects": mine,
+                "capacity": watches_capacity(r.name, r.expr),
+                "delivery": delivered.get(r.id)
+                and dict(zip(("state", "why"), delivered[r.id], strict=True)),
             }
             for r, mine in listed
         ],
@@ -183,6 +267,7 @@ async def evidence(request: Request) -> dict:
                 len(waiting) > ITEMS,
                 len(unsent) > ITEMS,
                 len(active) > ITEMS,
+                len(sources) > ITEMS,
             )
         ),
     }

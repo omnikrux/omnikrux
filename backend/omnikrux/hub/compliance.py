@@ -423,7 +423,8 @@ async def period_audit(
     return head | {"records": records, "next": next_page}
 
 
-# The audit actions that change a cluster or a cloud environment (G6b, OPS-17).
+# The audit actions that change a cluster or a cloud environment (G6b, OPS-17), through the action
+# pipeline or Cloud's plans. UNGATED ones get into a pod or a node past it: listed, not judged.
 KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
                 "uncordon", "drain")  # fmt: skip
 CHANGES = or_(
@@ -433,6 +434,10 @@ CHANGES = or_(
 # shortcut: the oldest 3,000 changes of a period only, said as truncated; page it like the
 # audit export when an install makes more changes than that in one audit period.
 CHANGES_CAP = 3000
+UNGATED = and_(
+    AuditRecord.app == "kubernetes",
+    AuditRecord.action.in_(("debug_container", "shell", "node_shell")),
+)
 
 
 def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
@@ -469,8 +474,9 @@ def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
 @internal.get("/compliance/changes")
 async def period_changes(request: Request, start: date, end: date) -> dict[str, Any]:
     """For the Compliance app's change checks and export only: every change to a cluster or a
-    cloud environment started from `start` to `end`, oldest first, with who made it, who
-    approved it and whether break-glass was used. Never the diff or the reasons. For a person
+    cloud environment started from `start` to `end`, then the shells and debug containers of
+    the period (`sessions`, counted apart so they never crowd changes out), oldest first, with
+    who made it, who approved it and whether break-glass was used. Never the diff or the reasons. For a person
     (the export), only with Auditor on OmniKrux, as the audit records."""
     if caller(request) != "compliance":
         raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
@@ -482,15 +488,25 @@ async def period_changes(request: Request, start: date, end: date) -> dict[str, 
     except (ValueError, OverflowError):
         raise _fail(422, "bad_range", "That range can't be read.") from None
     kinds = await request.app.state.people.actors()
-    changes: list[dict[str, Any]] = []
-    truncated = False
-    async for record in request.app.state.audit.export(since, until, where=CHANGES):
-        if len(changes) == CHANGES_CAP:
-            truncated = True
-            break
-        changes.append(_change(record, kinds))
+
+    async def listed(where) -> tuple[list[dict[str, Any]], bool]:
+        rows: list[dict[str, Any]] = []
+        async for record in request.app.state.audit.export(since, until, where=where):
+            if len(rows) == CHANGES_CAP:
+                return rows, True
+            rows.append(_change(record, kinds))
+        return rows, False
+
+    changes, truncated = await listed(CHANGES)
+    sessions, sessions_truncated = await listed(UNGATED)
     read_at = datetime.now(UTC).isoformat()
-    return {"read_at": read_at, "changes": changes, "truncated": truncated}
+    return {
+        "read_at": read_at,
+        "changes": changes,
+        "truncated": truncated,
+        "sessions": sessions,
+        "sessions_truncated": sessions_truncated,
+    }
 
 
 @internal.post("/compliance/on")

@@ -97,6 +97,9 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
     assert [s["matchers"] for s in out["silences"]] == ['team="quiet"']
     assert out["problems"] == [] and out["truncated"] is False
     assert "hooks.test" not in json.dumps(out) and out["unproven"] == 0
+    # the history speaks only for the time since the first rule; an app rule isn't a capacity one
+    assert out["history_from"].startswith(now().date().isoformat())
+    assert (seen["capacity"], seen["delivery"]) == (False, None)
 
     # A full delivery log may have dropped what was sent; too many projects cut the answer.
     monkeypatch.setattr(module, "DELIVERIES_TOTAL", 1)
@@ -118,8 +121,11 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
     # A rule that runs in its own tool has no delivery of ours to look for.
     async with services.sessionmaker.begin() as session:
         (await session.get(AlertTargetRow, target.id)).engine = "tool"
+        (await session.get(AlertRuleRow, rule["id"])).engine = "tool"
     out = await evidence(SimpleNamespace(app=app))
-    assert (out["fired"], out["unsent"], out["unproven"]) == (0, [], 0)
+    # counted, and unproven while its own tool shows no delivery
+    assert (out["fired"], out["unsent"], out["unproven"]) == (2, [], 2)
+    assert out["rules"][0]["delivery"]["state"] == "unknown"
 
 
 def test_the_monitoring_app_serves_it_to_the_relay(tmp_path):

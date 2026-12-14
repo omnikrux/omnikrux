@@ -164,7 +164,7 @@ def test_break_glass_is_listed_never_hidden():
 def test_a_scan_keeps_counts_never_the_change_list():
     r = read([change("a1")], cloud_read=cloud(plans={"p1": plan("e1", "a1")}))
     kept = changes.kept(r)
-    assert kept["changes"] == {"read_at": JUST, "count": 1, "truncated": False}
+    assert kept["changes"] == {"read_at": JUST, "count": 1, "truncated": False, "sessions": 0}
     assert "plans" not in kept["cloud"] and kept["kubernetes"] == r["kubernetes"]
 
 
