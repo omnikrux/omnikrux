@@ -66,6 +66,7 @@ def _task(t: Task) -> dict:
         "done_at": utc(t.done_at).isoformat() if t.done_at else None,
         "done_by": t.done_by,
         "note": t.note,
+        "reminded_at": utc(t.reminded_at).isoformat() if t.reminded_at else None,
     }
 
 
@@ -270,6 +271,34 @@ async def add_task(body: TaskIn, request: Request) -> dict:
 
 class AttestIn(BaseModel):
     note: str = Field(max_length=2000)
+
+
+@router.post("/tasks/{task_id}/remind", dependencies=WRITE)
+async def remind_owner(task_id: str, request: Request) -> dict:
+    """ "Request from owner": a notice naming the owner and the task, once a day at most."""
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        task = await session.get(Task, task_id)
+        if task is None or task.done_at is not None:
+            raise fail(404, "no_task", "There is no such open task.")
+        if not task.owner:
+            raise fail(409, "no_owner", "This task has no owner to ask.")
+        now = state.clock()
+        if task.reminded_at and now - utc(task.reminded_at) < timedelta(days=1):
+            raise fail(409, "asked_today", "The owner was asked in the last day. Try tomorrow.")
+
+        async def send() -> dict:
+            asked = f"{task.owner}, {actor_of(request)} asks for: {task.title}"[:200]
+            if not await scan.notify(state, asked, "/#/compliance/mine", "info"):
+                raise fail(502, "hub_unavailable", "The hub can't be reached. Try again.")
+            task.reminded_at = now
+            await session.commit()
+            return _task(task)
+
+        details = {"check": task.check_id, "owner": task.owner}
+        return await _guarded(
+            scan.audited(state, actor_of(request), "compliance_task_remind", "task", task.title, details, send)
+        )  # fmt: skip
 
 
 @router.post("/tasks/{task_id}/attest", dependencies=WRITE)

@@ -348,6 +348,8 @@ def _trivy_part(s: dict, key: str, what: str, now: datetime) -> dict:
         raise Unread(f"Trivy Operator has not written {what} yet, so this is not checked.")
     if now - _when(part["newest"]) > timedelta(days=FRESH_DAYS):
         raise Unread(f"The newest {what} are more than two days old, so this is not checked.")
+    if part.get("truncated"):
+        raise Unread(f"There are more {what} than one read holds, so this is not checked.")
     return part
 
 
@@ -389,7 +391,7 @@ def _late_fixes(s: dict, now: datetime) -> tuple[bool, str]:
             False,
             f"A critical vulnerability with a fix, out over 30 days: {_some(sorted(late))}.",
         )
-    return True, f"No critical vulnerability has waited 30 days for its fix.{_more(part)}"
+    return True, "No critical vulnerability has waited 30 days for its fix."
 
 
 def _audits(s: dict, now: datetime) -> tuple[bool, str]:
@@ -400,7 +402,7 @@ def _audits(s: dict, now: datetime) -> tuple[bool, str]:
     ]
     if failed:
         return False, f"Critical or high configuration checks fail in: {_some(failed)}."
-    return True, f"No critical or high configuration check fails.{_more(part)}"
+    return True, "No critical or high configuration check fails."
 
 
 def _exposed(s: dict, now: datetime) -> tuple[bool, str]:
@@ -408,7 +410,7 @@ def _exposed(s: dict, now: datetime) -> tuple[bool, str]:
     found = [f"{r['image'] or r['workload']} ({len(r['secrets'])})" for r in part["items"]]
     if found:
         return False, f"Images with a secret inside: {_some(found)}."
-    return True, f"No image holds a secret Trivy can find.{_more(part)}"
+    return True, "No image holds a secret Trivy can find."
 
 
 def _certificates(s: dict) -> list[tuple[str, datetime]]:

@@ -208,6 +208,29 @@ def test_a_scan_keeps_a_few_named_vulnerabilities_per_image():
     assert kept["config"]["scanned"] == 12
 
 
+def test_a_read_cut_at_the_source_never_passes():
+    raw = summary()
+    for part in ("vulnerabilities", "config", "secrets"):
+        raw["trivy"][part]["truncated"] = True
+    found = results(security.kept(raw))
+    for check in ("K2", "K3", "K4"):
+        assert found[check]["status"] == "unread" and "one read" in found[check]["found"]
+
+
+async def test_a_check_decides_on_more_than_a_scan_keeps(comp, app_for):
+    raw = summary()
+    noisy = [report(f"ReplicaSet/n{i}", "n:1", (5, 0), [critical("CVE-2026-5", ago(2))])
+             for i in range(security.KEEP_REPORTS)]  # fmt: skip
+    late = report("ReplicaSet/late", "late:1", (1, 0), [critical("CVE-2026-7", ago(99))])
+    raw["trivy"]["vulnerabilities"]["items"] = [*noisy, late]  # the late one is past the cap
+    comp.hub.clusters, comp.hub.security = PROD, {"c1": raw}
+    read = await security.read(comp.app.state, PROD)
+    kept, checked = read["clusters"]["c1"], read["checked"]["c1"]
+    assert "checked" not in kept and len(kept["trivy"]["vulnerabilities"]["items"]) == 50
+    assert results(checked)["K2"]["found"].count("CVE-2026-7") == 1
+    assert results(kept)["K2"]["status"] == "unread"  # what is kept alone would not do
+
+
 def test_a_part_that_could_not_be_read_is_unread_never_a_pass():
     raw = summary()
     raw["secrets"] = {"error": "Not allowed to list secrets."}

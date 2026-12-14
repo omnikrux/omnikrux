@@ -45,6 +45,7 @@ class Task(Base):
     done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     done_by: Mapped[str | None] = mapped_column(String, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)  # what was attested
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # asked by hand
 
 
 class Risk(Base):
@@ -82,6 +83,9 @@ class Policy(Base):
 
     __tablename__ = "compliance_policies"
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    # A company's own policy has both; a library one takes them from documents.py.
+    title: Mapped[str | None] = mapped_column(String, nullable=True)
+    controls: Mapped[list | None] = mapped_column(JSON, nullable=True)
     draft: Mapped[str] = mapped_column(Text)
     owner: Mapped[str | None] = mapped_column(String, nullable=True)
     review_due: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -110,8 +114,7 @@ class Ack(Base):
 
 
 class Evidence(Base):
-    """An uploaded file, encrypted with the app's secret key. In the database, so a backup has it.
-    shortcut: no delete, add one with a retention rule when a customer asks."""
+    """An uploaded file, encrypted with the app's secret key. In the database, so a backup has it."""
 
     __tablename__ = "compliance_evidence"
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -180,3 +183,11 @@ class ReviewItem(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     gone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Reminder(Base):
+    """When a person, or a task owner without an account, was last reminded."""
+
+    __tablename__ = "compliance_reminders"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime)

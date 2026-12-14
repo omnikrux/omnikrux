@@ -1,10 +1,10 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
-  acceptItem, addEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useCoverage, useEvidenceFiles,
-  useIsmsChange, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type Library, type Policy, type Rec, type RecordKind,
+  acceptItem, addEvidence, deleteEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useEvidenceFiles,
+  useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
 } from "./api";
 import s from "./Compliance.module.css";
 import { MyReviews } from "./Access";
@@ -149,34 +149,83 @@ export function countedOver(o: CountedOver | null): string {
   return `Acceptance is counted over ${who} in the sign-in directory, as read ${when(o.read_at!)}.${old}${failed}`;
 }
 
-export function Policies() {
+/** Where reminders go, so nobody expects mail that won't come. */
+function Reminders() {
+  const q = useChannel();
+  if (!q.data?.known) return null;
+  return <p className={s.hint}>A policy to accept or a task past due brings a reminder, then one a week, to the bell of everyone who can view Compliance. {q.data.channel
+    ? `It also goes to ${q.data.channel}, not to each person’s own mailbox.` : "No delivery channel is set up, so nobody gets mail."}</p>;
+}
+
+function ControlSelect({ library, value }: { library: Library; value?: string[] }) {
+  return <label className={s.wide}>Controls it covers<select name="controls" multiple required size={6} defaultValue={value ?? []}>{library.controls.map(c => <option key={c.id} value={c.id}>{c.id} {c.title}</option>)}</select></label>;
+}
+
+const picked = (e: FormEvent<HTMLFormElement>) => new FormData(e.currentTarget).getAll("controls").map(String);
+
+function NewPolicy() {
+  const admin = useCan("compliance", "admin");
+  const library = useLibrary();
+  const save = useIsmsChange(savePolicy);
+  if (!admin || !library.data) return null;
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    save.mutate({ title: field(e, "title"), draft: field(e, "draft"), controls: picked(e), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => form.reset() });
+  };
+  return (
+    <details className={s.issue}>
+      <summary><span className={s.badge}>New</span><b>Add a company policy</b></summary>
+      <div className={s.fix}>
+        <form className={s.form} aria-label="Add a company policy" onSubmit={submit}>
+          <label className={s.wide}>Title<input name="title" required maxLength={200} /></label>
+          <label className={s.wide}>Text<textarea name="draft" required rows={10} maxLength={100000} /></label>
+          <ControlSelect library={library.data} />
+          <label>Owner<input name="owner" maxLength={200} /></label>
+          <label>Review by<input name="review_due" type="date" /></label>
+          <button className={s.btn} disabled={save.isPending}>Add the policy</button>
+          <Failed error={save.error} />
+        </form>
+      </div>
+    </details>
+  );
+}
+
+export function Policies({ open }: { open?: string }) {
   const q = usePolicies();
   return (
     <section className={s.island} aria-labelledby="cmp-policies">
       <h2 id="cmp-policies" className={s.h2}>Policies</h2>
-      <p className={s.lede}>Each starts as a template in OmniKrux’s own words. Make it the company’s, save it, then publish it: people accept the published version.
+      <p className={s.lede}>Each starts as a template in OmniKrux’s own words. Make it the company’s, save it, then publish it: people accept the published version. A company policy of your own works the same way.
         {q.data && <span className={s.count}>{countedOver(q.data.counted_over)}</span>}</p>
-      <Load q={q} what="The policies">{() => <ul className={s.list}>{q.data!.policies.map(p => <PolicyRow key={p.id} policy={p} people={q.data!.people} />)}</ul>}</Load>
+      <Reminders />
+      <Load q={q} what="The policies">{() => <ul className={s.list}>{q.data!.policies.map(p => <PolicyRow key={p.id} policy={p} people={q.data!.people} open={p.id === open} />)}</ul>}</Load>
+      <NewPolicy />
     </section>
   );
 }
 
-function PolicyRow({ policy: p, people }: { policy: Policy; people: number | null }) {
+function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number | null; open: boolean }) {
   const operator = useCan("compliance", "operator");
   const admin = useCan("compliance", "admin");
+  const library = useLibrary();
   const save = useIsmsChange(savePolicy);
   const publish = useIsmsChange(publishPolicy);
+  const own = p.custom && admin ? library.data : undefined;
+  const row = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (open) row.current?.scrollIntoView?.(); }, [open]);
   const [dirty, setDirty] = useState(false);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     publish.reset();
-    save.mutate({ id: p.id, draft: field(e, "draft"), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => setDirty(false) });
+    const named = own ? { title: field(e, "title"), controls: picked(e) } : {};
+    save.mutate({ id: p.id, ...named, draft: field(e, "draft"), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => setDirty(false) });
   };
   return (
     <li>
-      <details className={s.issue}>
+      <details ref={row} className={s.issue} open={open}>
         <summary>
-          <span className={s.badge} data-g={p.version ? p.unpublished ? "warn" : "done" : undefined}>{p.version ? p.unpublished ? "Edited" : "Published" : "Template"}</span>
+          <span className={s.badge} data-g={p.version ? p.unpublished ? "warn" : "done" : undefined}>{p.version ? p.unpublished ? "Edited" : "Published" : p.custom ? "Draft" : "Template"}</span>
           <b>{p.title}</b>
           <span className={s.r}>{p.version && p.accepted_by_people && p.accepted !== null ? `Accepted by ${p.accepted} of ${people} ${people === 1 ? "person" : "people"}` : ""}</span>
         </summary>
@@ -185,6 +234,8 @@ function PolicyRow({ policy: p, people }: { policy: Policy; people: number | nul
           {p.version > 0 && <p className={s.hint}>Version {p.version}, published {when(p.published_at!)} by {p.published_by}.</p>}
           {operator ? (
             <form className={s.form} aria-label={p.title} onSubmit={submit} onChange={() => setDirty(true)}>
+              {own && <label className={s.wide}>Title<input name="title" required maxLength={200} defaultValue={p.title} /></label>}
+              {own && <ControlSelect library={own} value={p.controls} />}
               <label className={s.wide}>Text<textarea name="draft" required rows={14} maxLength={100000} defaultValue={p.draft} /></label>
               <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
@@ -204,14 +255,51 @@ function PolicyRow({ policy: p, people }: { policy: Policy; people: number | nul
 
 const size = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 
+function DeleteFile({ file }: { file: EvidenceFile }) {
+  const del = useIsmsChange(deleteEvidence);
+  const [asked, setAsked] = useState(false);
+  if (!asked) return <div className={s.act}><button type="button" className={s.btn} aria-label={`Delete ${file.name}`} onClick={() => setAsked(true)}>Delete</button></div>;
+  return (
+    <form className={s.form} aria-label={`Delete ${file.name}`} onSubmit={e => { e.preventDefault(); del.mutate({ id: file.id, reason: field(e, "reason") }); }}>
+      <label className={s.wide}>Why delete it? The audit trail keeps the name, the fingerprint and this reason.<input name="reason" required maxLength={2000} autoFocus /></label>
+      <button className={s.btn} disabled={del.isPending}>Delete it</button>
+      <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked(false); }}>Keep it</button>
+      <Failed error={del.error} />
+    </form>
+  );
+}
+
+const fileLink = (id: string) => `/api/compliance/evidence/${encodeURIComponent(id)}/file`;
+
+/** The uploaded files and the policies mapped to one control, for its page. */
+export function ControlDocuments({ id }: { id: string }) {
+  const files = useEvidenceFiles();
+  const policies = usePolicies();
+  return (
+    <div className={s.split}>
+      <section className={`${s.island} ${s.card}`}><h3>Uploaded files</h3>
+        <Load q={files} what="The files">{() => { const rows = files.data!.filter(f => f.controls.includes(id)); return rows.length === 0
+          ? <p className={s.hint}>No file has been uploaded for this control. <a href="#/compliance/evidence">Upload one</a></p>
+          : <ul className={s.plain}>{rows.map(f => <li key={f.id} className={s.li}><a href={fileLink(f.id)} download>{f.name}</a><span className={s.r}>Dated {day(f.evidence_date)}</span></li>)}</ul>; }}</Load>
+      </section>
+      <section className={`${s.island} ${s.card}`}><h3>Policies</h3>
+        <Load q={policies} what="The policies">{() => { const rows = policies.data!.policies.filter(p => p.controls.includes(id)); return rows.length === 0
+          ? <p className={s.hint}>No policy covers this control. <a href="#/compliance/policies">See the policies</a></p>
+          : <ul className={s.plain}>{rows.map(p => <li key={p.id} className={s.li}><a href={`#/compliance/policies/${p.id}`}>{p.title}</a><span className={s.r}>{p.version ? `Version ${p.version}, published ${when(p.published_at!)}` : "Not published"}</span></li>)}</ul>; }}</Load>
+      </section>
+    </div>
+  );
+}
+
 export function Evidence({ library }: { library: Library }) {
   const q = useEvidenceFiles();
   const operator = useCan("compliance", "operator");
+  const admin = useCan("compliance", "admin");
   const add = useIsmsChange(addEvidence);
   return (
     <section className={s.island} aria-labelledby="cmp-files">
       <h2 id="cmp-files" className={s.h2}>Evidence</h2>
-      <p className={s.lede}>Files that show a control was at work: a signed review, a screenshot, a report. Stored encrypted and kept; 25 MB each at most.</p>
+      <p className={s.lede}>Files that show a control was at work: a signed review, a screenshot, a report. Stored encrypted; 25 MB each at most. A file can be deleted only once neither the audit trail retention nor an audit period that isn’t closed covers its date.</p>
       {operator && (
         <form className={s.form} aria-label="Upload evidence" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); data.set("controls", data.getAll("controls").join(" ")); add.mutate(data, { onSuccess: () => form.reset() }); }}>
           <label>File<input name="file" type="file" required /></label>
@@ -225,7 +313,7 @@ export function Evidence({ library }: { library: Library }) {
       <Load q={q} what="The evidence">{() => q.data!.length === 0 ? <p className={s.empty}>No file has been uploaded.</p> : (
         <ul className={s.list}>{q.data!.map(f => (
           <li key={f.id} className={s.risk}>
-            <div><a href={`/api/compliance/evidence/${encodeURIComponent(f.id)}/file`} download><b>{f.name}</b></a>{f.note && <p>{f.note}</p>}<div className={s.hint}>Dated {day(f.evidence_date)}, {size(f.size)}, added by {f.added_by}.</div></div>
+            <div><a href={fileLink(f.id)} download><b>{f.name}</b></a>{f.note && <p>{f.note}</p>}<div className={s.hint}>Dated {day(f.evidence_date)}, {size(f.size)}, added by {f.added_by}.</div>{admin && <DeleteFile file={f} />}</div>
             <ControlLinks ids={f.controls} />
           </li>
         ))}</ul>
@@ -301,6 +389,7 @@ export function Mine() {
           + (reviews.data ?? []).reduce((n, r) => n + r.rows.filter(i => !i.decision).length, 0);
         return <>
           <p className={s.lede}>{open === 0 ? "Nothing is waiting for you." : `${open} ${open === 1 ? "thing is" : "things are"} waiting for you.`}</p>
+          <Reminders />
           <Failed error={accept.error} />
           {policies.length > 0 && <div className={s.group}><h3>Policies to accept</h3><ul className={s.list}>{policies.map(p => (
             <li key={p.id}><details className={s.issue}>

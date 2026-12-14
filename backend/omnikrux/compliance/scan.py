@@ -136,12 +136,13 @@ async def _run(state: Any, actor: str) -> Scan:
     read, reach = await asyncio.gather(
         security.read(state, clusters), access.read(state, clusters, started)
     )
+    checked = read.pop("checked")
     async with state.sessionmaker() as session:
         before = await latest_read(session)
         was = await blocking_then(session, before)
         taken = await accepted(session, started.date())
         results = checks.evaluate(
-            facts, clusters, await attested(session, started), read["clusters"], started
+            facts, clusters, await attested(session, started), checked, started
         )
         held = await access.stored(session)
     seen = access.view(reach, held["links"], held["prefixes"], started)
@@ -210,12 +211,16 @@ def make_task(result: dict, actor: str, due: date | None, owner: str | None = No
     )
 
 
-async def notify(state: Any, title: str) -> None:
-    body = {"title": title, "link": "/#/compliance", "level": "warning"}
+async def notify(
+    state: Any, title: str, link: str = "/#/compliance", level: str = "warning"
+) -> bool:
+    body = {"title": title, "link": link, "level": level}
     try:
         await state.hub.call("POST", "/internal/notify", body)
     except (HubUnreachable, HubAnswered) as exc:
         log.warning("Could not raise the compliance notice (%s)", type(exc).__name__)
+        return False
+    return True
 
 
 async def due(state: Any) -> bool:

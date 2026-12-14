@@ -1,13 +1,13 @@
 """Access area: the latest read and cluster prefixes, links, access reviews and their items.
 
-Revision ID: g0003
-Revises: g0002
+Revision ID: g0004
+Revises: g0003
 """
 
 from alembic import op
 
-revision = "g0003"
-down_revision = "g0002"
+revision = "g0004"
+down_revision = "g0003"
 branch_labels = None
 depends_on = None
 

@@ -13,7 +13,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from omnikrux.hub.internal import RELAY_MAX_BODY
 from omnikrux.kube.client import make_api_client
+from omnikrux.kubernetes import security
 from omnikrux.kubernetes.security import summary
 from tests.fakekube import FakeResource, kubeconfig_for
 
@@ -292,3 +294,27 @@ async def test_secrets_not_answered_as_a_table_are_an_error_never_an_empty_list(
     assert got["secrets"] == {
         "error": "Couldn't list secrets: the cluster did not answer as a table."
     }
+
+
+def test_the_answer_stays_under_the_relay_limit():
+    def part(n: int, extra: int) -> dict:
+        return {"items": [{"n": i, "pad": "é" * extra} for i in range(n)], "truncated": False}
+
+    vulns = {"items": [{"top": ["x" * 1000] * 30} for _ in range(100)], "truncated": False}
+    body = {
+        "trivy": {"installed": True, "vulnerabilities": vulns, "config": part(10, 10)},
+        "certificates": {"tls": part(5, 10), "cert_manager": {"installed": False}},
+        "secrets": part(8, 10),
+    }
+    cut = security._fit(body)
+    # The named vulnerabilities go first, and that is enough here.
+    assert security._size(cut) <= security.BUDGET < RELAY_MAX_BODY
+    assert cut["trivy"]["vulnerabilities"]["truncated"]
+    assert len(cut["trivy"]["vulnerabilities"]["items"]) == 100
+    assert not cut["secrets"]["truncated"] and not cut["trivy"]["config"]["truncated"]
+
+    body["secrets"] = part(3000, 500)  # still too big: the biggest list is halved
+    cut = security._fit(body)
+    assert security._size(cut) <= security.BUDGET
+    assert cut["secrets"]["truncated"] and cut["secrets"]["items"][0]["n"] == 0
+    assert not cut["trivy"]["config"]["truncated"]
