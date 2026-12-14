@@ -11,7 +11,7 @@ vi.mock("../features/shell/hubApps", async (importOriginal) => ({
 vi.mock("../api/useCan", async (importOriginal) => {
   const real = await importOriginal<typeof import("../api/useCan")>();
   return { ...real, useCan: (...[app, role, scope]: Parameters<typeof real.useCan>) => real.canDo(grantsFixture.current, app, role, scope),
-    useAnyGrant: (app: string) => grantsFixture.current.some(g => g.app === app) };
+    useAnyGrant: (app: string) => real.anyGrant(grantsFixture.current, app) };
 });
 beforeEach(async () => {
   grantsFixture.current = admin();

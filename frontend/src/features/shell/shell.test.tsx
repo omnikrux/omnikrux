@@ -86,6 +86,7 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
       h("button", { type: "button", onClick: () => dispatchTabs({ type: "closeTab", id: tabs.active }) }, "Close this Monitoring tab")),
   };
 });
+vi.mock("../../apps/infra/entry", () => ({ default: () => "The Cloud app", settings: () => null }));
 vi.mock("@xterm/addon-fit", () => ({FitAddon:class { fit() {} }}));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 // The YAML editor as CodeMirror draws it: a contenteditable box.
@@ -1497,7 +1498,7 @@ it.each(["/#/email", "/#/settings/email"])("without a role on Email %s says so i
   } finally { hubFixture.current = bothRunning(); }
 });
 
-const withCloud = () => ({ ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar", { id: "infra", title: "Cloud" } as never)] });
+const withCloud = () => ({ ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar", { id: "infra", title: "Cloud", ui_entry: "/apps/infra/entry.js" } as never)] });
 
 it.each(["/#/infra", "/#/settings/infra"])("without a role on Cloud %s says so instead of loading what the hub refuses", async (address) => {
   grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
@@ -1519,8 +1520,6 @@ it.each<[string, Grant]>([
   try {
     history.replaceState(null, "", "/#/infra");
     renderShell();
-    expect(await screen.findByRole("main")).toBeTruthy();
-    await new Promise(r => setTimeout(r, 50));
-    expect(screen.queryByText(/No access to Cloud yet/)).toBeNull();
+    expect(await screen.findByText("The Cloud app")).toBeTruthy();
   } finally { hubFixture.current = bothRunning(); }
 });
