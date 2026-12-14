@@ -14,8 +14,18 @@
 
 /* At 720px and below the rail is a bar along the bottom. */
 @media (max-width: 720px) {
-  .rail { flex-direction:row; justify-content:space-around; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
+  .rail { flex-direction:row; justify-content:space-around; gap:0; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
   .mark { display:none; }
   .bottom { margin-top:0; }
+  .item { width:44px; height:44px; }
   .tip { left:50%; top:auto; bottom:56px; transform:translateX(-50%); }
+}
+
+/* Eight 44px items need 368px. Below that the bar scrolls and Settings, the last one, stays put. */
+@media (max-width: 367px) {
+  .rail { overflow-x:auto; scrollbar-width:none; scroll-padding-right:56px; }
+  .item:last-child { position:sticky; right:0; z-index:1; }
+  .item:focus-visible { z-index:2; } /* a half-scrolled item keeps its whole ring */
+  .item:last-child:not([aria-current=page]) { background:var(--bg); box-shadow:8px 0 var(--bg); }
+  .tip { display:none !important; } /* a scrolling bar would clip it */
 }

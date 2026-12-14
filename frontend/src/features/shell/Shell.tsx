@@ -346,7 +346,7 @@ export function Shell() {
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
-            onAppSettings={kube || monitoring || email || calendar ? () => openAppSettings(current as SettingsTab) : undefined}
+            onAppSettings={kube || monitoring || email || calendar || (current === "infra" && anyCloud) ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={email || calendar || infra ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar || infra) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
