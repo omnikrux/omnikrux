@@ -108,7 +108,8 @@ def decider(request: Request, plan: Plan, environment: Environment, now: datetim
 
 def requester(plan: Plan) -> Identity | None:
     """Who asked, for the hub to answer with their grants now (a token as itself); None for a
-    token's request kept before `requested_as` was (its token id is unknown: never approved)."""
+    token's request kept before `requested_as` was: its token id is unknown and token names
+    are not unique, so it can't be checked and is never approved."""
     approval = plan.approval
     asked = approval.get("requested_as")
     if asked is None:
