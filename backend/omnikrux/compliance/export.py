@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import FORMULA_START, actor_of
-from omnikrux.compliance import alerting, isms, library, scan
+from omnikrux.compliance import alerting, changes, isms, library, scan
 from omnikrux.compliance.models import Evidence, Record
 from omnikrux.compliance.router import ROLES, fail, refuse_cross_origin
 from omnikrux.security.identity import identity_of, require
@@ -79,22 +79,18 @@ async def _audit_records(request: Request, start: date, end: date) -> tuple[list
 
 async def _changes(request: Request, start: date, end: date) -> tuple[dict | None, str]:
     """The period's change log from the hub, and the README line saying what came of it."""
-    query = urlencode({"start": start.isoformat(), "end": end.isoformat()})
     try:
-        got = await request.app.state.hub.call(
-            "GET", f"/internal/compliance/changes?{query}", person=identity_of(request)
-        )
+        got = await changes.log(request.app.state, start, end, person=identity_of(request))
     except HubAnswered as exc:
         if exc.status == 403:
             return None, "Change log: NOT included. Reading it takes Auditor on OmniKrux."
         raise fail(502, "hub_unavailable", "The change log couldn't be read.") from None
     except HubUnreachable:
         raise fail(502, "hub_unavailable", "The hub can't be reached.") from None
-    if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
+    if "error" in got:
         raise fail(502, "hub_unavailable", "The hub gave a change log this can't read.")
-    sessions = got.get("sessions") or []
-    cut = got["truncated"] or got.get("sessions_truncated")
-    cut = " Only the oldest are here: the log was cut." if cut else ""
+    sessions = got["sessions"]
+    cut = " Only the oldest are here: the log was cut." if got["truncated"] else ""
     words = (
         f"Change log: {len(got['changes'])} changes and {len(sessions)} shells and debug "
         f"containers, in changes.csv and changes.json.{cut}"

@@ -194,3 +194,38 @@ async def test_a_scan_reads_the_period_and_the_policies(comp, app_for):
     assert comp.hub.asked_plans[-1] == ["p1"]
     kept = (await admin.get(f"/api/compliance/scans/{scan['id']}")).json()["facts"]["changes"]
     assert kept["changes"]["count"] == 3 and "plans" not in kept["cloud"]
+
+
+async def test_every_page_of_changes_is_read_and_a_cut_one_never_passes(comp, app_for, monkeypatch):
+    admin = await app_for()
+    comp.hub.kube_evidence = kube(("c1", "production", True))
+    comp.hub.cloud_evidence = cloud([("e1", True, True)], {"p1": plan("e1", "a1")})
+    await admin.post("/api/compliance/records/audit-period", json={"fields": PERIOD})
+    comp.hub.changes = [apply("a1", "p1", approver="bo@x.io")] + [
+        change(f"k{i}", approver="bo@x.io") for i in range(4)
+    ]
+    comp.hub.changes_page = 2
+    scanned = (await admin.post("/api/compliance/scans")).json()
+    assert statuses(scanned) == {"C1": "pass", "C2": "pass", "C3": "pass", "C4": "pass"}
+    assert [q.get("after") for q in comp.hub.asked_changes] == [None, "2", "4"]
+    kept = (await admin.get(f"/api/compliance/scans/{scanned['scan']['id']}")).json()
+    assert kept["facts"]["changes"]["changes"] == {
+        "read_at": kept["facts"]["changes"]["changes"]["read_at"], "count": 5,
+        "truncated": False, "sessions": 0}  # fmt: skip
+
+    comp.hub.changes_fail_after = 1  # the second page fails: what was read is said as cut
+    cut = statuses((await admin.post("/api/compliance/scans")).json())
+    assert "pass" not in cut.values()
+
+    comp.hub.changes_fail_after = None
+    monkeypatch.setattr(changes, "PLANS_ASKED", 1)  # more plans than one call takes
+    comp.hub.changes = [
+        apply("a1", "p1", approver="bo@x.io"),
+        apply("a2", "p2", approver="bo@x.io"),
+    ]
+    comp.hub.changes_page = 0
+    comp.hub.cloud_evidence = cloud(
+        [("e1", True, True)], {"p1": plan("e1", "a1"), "p2": plan("e1", "a2")}
+    )
+    batched = statuses((await admin.post("/api/compliance/scans")).json())
+    assert sorted(comp.hub.asked_plans[-2:]) == [["p1"], ["p2"]] and batched["C3"] == "pass"

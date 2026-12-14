@@ -8,6 +8,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -889,10 +890,25 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
         ("shell", glass),
         ("debug_container", "ana"),
     ]
-    assert read["sessions_truncated"] is False
-    monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_CAP", 2)
-    read = hub.get(path, headers={HEADER: KEY}).json()
-    assert len(read["changes"]) == 2 and read["truncated"] is True
+    assert read["next"] is None
+    # paged past CHANGES_PAGE records, or past the bytes a page may hold: every one comes once
+    for cap, size in ((2, 1_000_000), (1000, 1)):
+        monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_PAGE", cap)
+        monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_PAGE_BYTES", size)
+        seen, after = [], None
+        while True:
+            page = hub.get(
+                path + (f"&after={quote(after)}" if after else ""), headers={HEADER: KEY}
+            ).json()
+            assert len(page["changes"] + page["sessions"]) <= cap
+            assert page["truncated"] is bool(page["next"])  # an app reading one page says it cut
+            seen += [c["id"] for c in page["changes"] + page["sessions"]]
+            if not (after := page["next"]):
+                break
+        assert sorted(seen) == sorted(c["id"] for c in read["changes"] + read["sessions"])
+        assert len(seen) == len(set(seen)) == 6
+    for cursor in ("nope", quote("2026-01-01T00:00:00+00:00,99999999999999999999")):
+        assert hub.get(path + f"&after={cursor}", headers={HEADER: KEY}).status_code == 422
     bad = hub.get(f"{INTERNAL}/internal/compliance/changes?start={today}&end=9999-12-31",
                   headers={HEADER: KEY})  # fmt: skip
     assert bad.status_code == 422

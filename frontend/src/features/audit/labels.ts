@@ -169,6 +169,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["compliance_task_remind", "Asked a task owner"],
   ["compliance_export", "Exported compliance evidence"],
   ["compliance_access_link", "Linked an access identity"],
+  ["compliance_access_unlink", "Undid an access identity link"],
   ["compliance_access_prefix", "Set a cluster's sign-in prefix"],
   ["compliance_review_start", "Started an access review"],
   ["compliance_review_decide", "Decided an access review item"],

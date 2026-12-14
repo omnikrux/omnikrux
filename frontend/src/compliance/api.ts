@@ -125,6 +125,8 @@ export type Revoke =
 export interface AccessRow {
   area: string; key: string; subject: { kind: string; name: string; id?: string }; what: string; revoke: Revoke;
   person: string | null; match: string | null; service: boolean; owner: string | null; flags: string[] | null;
+  /** A group grant: how many directory people are in the group. */
+  members?: number;
   link?: { reason: string; by: string; at: string };
 }
 export interface AccessArea { id: string; kind: "omnikrux" | "cluster" | "cloud"; name: string; error: string | null; truncated: boolean; prefix?: string | null; provider?: string; iam?: boolean }
@@ -154,6 +156,7 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
   return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: ACCESS }) });
 }
 export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
+export const unlinkSubject = ({ area, subject }: { area: string; subject: string }) => deleteEmpty(`/api/compliance/access/links?area=${encodeURIComponent(area)}&subject=${encodeURIComponent(subject)}`);
 export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putJson(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
 export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });

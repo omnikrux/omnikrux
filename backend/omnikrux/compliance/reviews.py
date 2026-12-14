@@ -131,10 +131,62 @@ class LinkIn(BaseModel):
         return self
 
 
+async def _relink(
+    session, held: dict, links: list[Link], area: str, subject: str, now
+) -> list[str]:
+    """After a hand link changes: whom each open review's undecided or self-decided item about
+    this subject is about, and who decides it. Nobody decides their own access: an item that
+    becomes the reviewer's own goes to an Admin, and a decision its decider made on their own
+    access is cleared. Returns the "<review>/<item>" keys changed, and those of them nobody may
+    decide now (every Admin is concerned: the review can only be cancelled)."""
+    v = access.view(held["read"], links, held["prefixes"], now)
+    rows = [r for r in v["_rows"] if r["area"] == area]
+    hit = {r["key"]: r for r in rows if r["subject"].get("id") == subject and not r["key"].startswith("m:")}  # fmt: skip
+    going = {r.id: r for r in held["reviews"] if not r.closed_at and r.area == area}
+    if not hit or not going:
+        return [], []
+    people = access.People(held["read"].get("hub") or {}, now)
+    about = access.about(rows, people)
+    admins = access.deciders(held["read"].get("hub") or {}, people, access.kept_people(v))
+    items = await session.scalars(
+        select(ReviewItem).where(
+            ReviewItem.review_id.in_(list(going)), ReviewItem.key.in_(list(hit))
+        )
+    )
+    changed, stuck = [], []
+    for i in items:
+        if i.not_by is None or i.gone_at:
+            continue
+        before = (i.decider, i.decision, i.not_by, i.row)
+        concerned, own = about[i.key], access.ids_of(people, going[i.review_id].reviewer)
+        if i.decider is None:
+            was = own  # the reviewer
+        else:
+            was = set() if i.decider == "admin" else access.ids_of(people, i.decider)
+        # shortcut: a decider with no email is not recognised here, add their user id to items if Admins without email become common
+        who = access.ids_of(people, i.decided_by) if i.decided_by else set()
+        if i.decision and (was | who) & concerned:  # they decided their own access
+            i.decision = i.reason = i.decided_at = i.decided_by = None
+        if not i.decision and not concerned & own:
+            i.decider = None
+        elif not i.decision and (i.decider is None or was & concerned):
+            i.decider = "admin"
+        i.not_by = sorted(concerned)
+        i.row = i.row | {
+            k: hit[i.key].get(k) for k in ("person", "match", "link", "service", "owner")
+        }
+        if (i.decider, i.decision, i.not_by, i.row) != before:
+            changed.append(f"{i.review_id}/{i.key}")
+            if i.decider == "admin" and not i.decision and all(a & concerned for a in admins):
+                stuck.append(f"{i.review_id}/{i.key}")
+    return changed, stuck
+
+
 @router.post("/links", dependencies=WRITE, status_code=204)
 async def link(body: LinkIn, request: Request) -> Response:
     """An Admin links a subject the read could not match to a person, marks it a service identity
-    with its owner, or marks a person as kept outside the directory on purpose. Audited."""
+    with its owner, or marks a person as kept outside the directory on purpose. Audited. The open
+    reviews of its area follow the link (`_relink`)."""
     state = request.app.state
     v, held = await _now_view(request)
     if not held["read"]:
@@ -150,16 +202,49 @@ async def link(body: LinkIn, request: Request) -> Response:
     if body.person and body.person not in people.by:
         raise fail(404, "not_found", "That person is not in the latest read.")
     actor = actor_of(request)
+    made = Link(area=body.area, subject=body.subject, person=body.person, service=body.service,
+                owner=(body.owner or "").strip() or None, reason=body.reason.strip(), at=state.clock(), by=actor)  # fmt: skip
+    links = [lk for lk in held["links"] if (lk.area, lk.subject) != (body.area, body.subject)]
+    async with state.sessionmaker() as session:
+        moved, stuck = await _relink(session, held, [*links, made], body.area, body.subject, state.clock())  # fmt: skip
 
-    async def work() -> None:
-        async with state.sessionmaker() as session:
-            await session.merge(Link(area=body.area, subject=body.subject, person=body.person,
-                                     service=body.service, owner=(body.owner or "").strip() or None,
-                                     reason=body.reason.strip(), at=state.clock(), by=actor))  # fmt: skip
+        async def work() -> None:
+            await session.merge(made)
             await session.commit()
 
-    await scan.audited(state, actor, "compliance_access_link", "Access", body.subject,
-                       body.model_dump(), work)  # fmt: skip
+        await scan.audited(state, actor, "compliance_access_link", "Access", body.subject,
+                           body.model_dump() | {"reviews": moved, "nobody_decides": stuck}, work)  # fmt: skip
+    return Response(status_code=204)
+
+
+@router.delete("/links", dependencies=WRITE, status_code=204)
+async def unlink(area: str, subject: str, request: Request) -> Response:
+    """An Admin undoes a link or a mark: the subject is matched by the read alone again, and the
+    open reviews of its area follow. Audited, with the link it removed."""
+    state = request.app.state
+    _, held = await _now_view(request)
+    gone = next((lk for lk in held["links"] if (lk.area, lk.subject) == (area, subject)), None)
+    if gone is None:
+        raise fail(404, "not_found", "That subject has no link.")
+    actor = actor_of(request)
+    links = [lk for lk in held["links"] if lk is not gone]
+    async with state.sessionmaker() as session:
+        moved, stuck = (
+            await _relink(session, held, links, area, subject, state.clock())
+            if held["read"]
+            else ([], [])
+        )
+
+        async def work() -> None:
+            await session.delete(await session.merge(gone))
+            await session.commit()
+
+        details = {"area": area, "subject": subject, "person": gone.person, "service": gone.service,
+                   "owner": gone.owner, "reason": gone.reason, "by": gone.by, "reviews": moved,
+                   "nobody_decides": stuck}  # fmt: skip
+        await scan.audited(
+            state, actor, "compliance_access_unlink", "Access", subject, details, work
+        )
     return Response(status_code=204)
 
 
@@ -253,11 +338,8 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],
                    reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip
     # Nobody decides their own access: such an item goes to the starter, or to any Admin when
-    # the starter is the reviewer, has no email (a token) or is concerned by it too.
-    # shortcut: an RBAC or IAM subject matched to nobody cannot be routed, so it stays with the
-    # reviewer; upgrade when unmatched subjects can be linked to a person by hand.
-    # shortcut: an "admin" item where every Admin on Compliance is concerned too is decided by
-    # nobody, so the review must be cancelled; upgrade by refusing such a start.
+    # the starter is the reviewer, has no email (a token) or is concerned by it too. A subject
+    # matched to nobody stays with the reviewer, shown as not matched, until an Admin links it.
     about, own = access.about(rows, people), access.ids(people, reviewer)
     starter_key = people.email.get(_email(request))
     starter = _caller(request) | (access.ids(people, starter_key) if starter_key else set())
@@ -270,6 +352,14 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
             decider = _email(request) if by_starter and not starter & concerned else "admin"
         made.append(ReviewItem(review_id=found.id, key=r["key"], row=r, decider=decider,
                                not_by=sorted(concerned)))  # fmt: skip
+
+    admins = access.deciders(held["read"].get("hub") or {}, people, access.kept_people(v))
+    stuck = next((i for i in made if i.decider == "admin" and all(a & set(i.not_by) for a in admins)), None)  # fmt: skip
+    if stuck:
+        raise fail(409, "nobody_decides",
+                   f"Nobody may decide {stuck.row['subject']['name']}, {stuck.row['what']}: it is "
+                   "the reviewer's own access and about every Admin on Compliance too. Give Admin "
+                   "on Compliance to someone it is not about, then start again.")  # fmt: skip
 
     async def work() -> None:
         async with state.sessionmaker() as session:
@@ -397,7 +487,9 @@ async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
             raise fail(409, "always_there", "The break-glass account can't be removed: keep it.")
 
         async def work() -> None:
-            item.decision, item.decided_at, item.decided_by = body.decision, state.clock(), actor
+            # the email, so a later link can tell whose decision it was
+            item.decision, item.decided_at = body.decision, state.clock()
+            item.decided_by = _email(request) or actor
             item.reason = (body.reason or "").strip() or None
             await session.flush()
             await access.close_done(session, state.clock())

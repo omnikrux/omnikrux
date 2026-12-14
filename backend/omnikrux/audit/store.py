@@ -185,6 +185,7 @@ Action = Literal[
     "compliance_task_remind",
     "compliance_export",
     "compliance_access_link",
+    "compliance_access_unlink",
     "compliance_access_prefix",
     "compliance_review_start",
     "compliance_review_decide",

@@ -150,6 +150,8 @@ async def _run(state: Any, actor: str) -> Scan:
         held = await access.stored(session)
     seen = access.view(reach, held["links"], held["prefixes"], started)
     access.settle(seen, held["reviews"], held["items"], started)
+    people_read = reach.get("hub") or {}
+    rerouted = access.reroute(seen, people_read, held["reviews"], held["items"], started)
     results += access.results(seen, held["reviews"], started)
     results += alerting.results(alerts, clusters, started)
     results += changes.results(changed)
@@ -174,6 +176,8 @@ async def _run(state: Any, actor: str) -> Scan:
     raise_new = bool(on and before and isinstance(facts, dict))
     blockers = sum(checks.blocks(r, taken) for r in results)
     details = {"blockers": blockers, "new_blockers": len(new) if raise_new else 0}
+    if rerouted:  # their starter left: an Admin decides them now
+        details["rerouted"] = [f"{i.review_id}/{i.key}" for i in rerouted]
 
     async def keep() -> Scan:
         if isinstance(facts, dict):
@@ -185,6 +189,7 @@ async def _run(state: Any, actor: str) -> Scan:
             await session.merge(AccessState(key="read", value=reach, at=started, by=actor))
             fresh = await access.stored(session)  # a reviewer may have decided since the read
             access.settle(seen, fresh["reviews"], fresh["items"], started, close=False)
+            access.reroute(seen, people_read, fresh["reviews"], fresh["items"], started)
             await session.flush()
             await access.close_done(session, started)
             passed = {(r["check"], r["target"]) for r in results if r["status"] == "pass"}

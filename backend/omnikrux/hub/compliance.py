@@ -387,6 +387,8 @@ async def period_audit(
         if after is not None:
             stamp, _, last = after.rpartition(",")
             cursor = (datetime.fromisoformat(stamp), int(last))
+            if not 0 <= cursor[1] < 2**63:  # SQLite holds 64-bit ids only
+                raise ValueError(last)
         since = datetime.combine(start, time(), UTC)
         until = datetime.combine(end + timedelta(days=1), time(), UTC)
     except (ValueError, OverflowError):
@@ -431,13 +433,11 @@ CHANGES = or_(
     and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
     AuditRecord.action.in_(("infra_apply", "infra_protect")),
 )
-# shortcut: the oldest 3,000 changes of a period only, said as truncated; page it like the
-# audit export when an install makes more changes than that in one audit period.
-CHANGES_CAP = 3000
-UNGATED = and_(
-    AuditRecord.app == "kubernetes",
-    AuditRecord.action.in_(("debug_container", "shell", "node_shell")),
-)
+SHELLS = ("debug_container", "shell", "node_shell")
+UNGATED = and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(SHELLS))
+# A page ends at whichever comes first, so each answer stays well under the relay's 1.5 MB.
+CHANGES_PAGE = 1000
+CHANGES_PAGE_BYTES = 1_000_000
 
 
 def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
@@ -472,41 +472,44 @@ def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
 
 
 @internal.get("/compliance/changes")
-async def period_changes(request: Request, start: date, end: date) -> dict[str, Any]:
-    """For the Compliance app's change checks and export only: every change to a cluster or a
-    cloud environment started from `start` to `end`, then the shells and debug containers of
-    the period (`sessions`, counted apart so they never crowd changes out), oldest first, with
-    who made it, who approved it and whether break-glass was used. Never the diff or the reasons. For a person
-    (the export), only with Auditor on OmniKrux, as the audit records."""
+async def period_changes(
+    request: Request, start: date, end: date, after: str | None = None
+) -> dict[str, Any]:
+    """For the Compliance app's change checks and export only: one page of the changes to a
+    cluster or a cloud environment started from `start` to `end`, and of the shells and debug
+    containers (`sessions`, listed apart), oldest first, with who made it, who approved it and
+    whether break-glass was used; `next` asks for the page after. Never the diff or the
+    reasons. For a person (the export), only with Auditor on OmniKrux, as the audit records.
+    `truncated` says a page follows, for an app that reads only the first."""
     if caller(request) != "compliance":
         raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
     if PERSON in request.headers and not can(await _scanner(request), HUB_APP, "auditor"):
         raise _fail(403, "forbidden", "Reading the change log takes Auditor on OmniKrux.")
     try:
+        cursor = None
+        if after is not None:
+            stamp, _, last = after.rpartition(",")
+            cursor = (datetime.fromisoformat(stamp), int(last))
+            if not 0 <= cursor[1] < 2**63:  # SQLite holds 64-bit ids only
+                raise ValueError(last)
         since = datetime.combine(start, time(), UTC)
         until = datetime.combine(end + timedelta(days=1), time(), UTC)
     except (ValueError, OverflowError):
         raise _fail(422, "bad_range", "That range can't be read.") from None
     kinds = await request.app.state.people.actors()
-
-    async def listed(where) -> tuple[list[dict[str, Any]], bool]:
-        rows: list[dict[str, Any]] = []
-        async for record in request.app.state.audit.export(since, until, where=where):
-            if len(rows) == CHANGES_CAP:
-                return rows, True
-            rows.append(_change(record, kinds))
-        return rows, False
-
-    changes, truncated = await listed(CHANGES)
-    sessions, sessions_truncated = await listed(UNGATED)
-    read_at = datetime.now(UTC).isoformat()
-    return {
-        "read_at": read_at,
-        "changes": changes,
-        "truncated": truncated,
-        "sessions": sessions,
-        "sessions_truncated": sessions_truncated,
-    }
+    page: dict[str, list[dict[str, Any]]] = {"changes": [], "sessions": []}
+    read_at, size, count, last, more = datetime.now(UTC).isoformat(), 0, 0, None, False
+    audit = request.app.state.audit
+    async for record in audit.export(since, until, cursor, where=or_(CHANGES, UNGATED)):
+        if count == CHANGES_PAGE or size >= CHANGES_PAGE_BYTES:
+            more = True
+            break
+        row = _change(record, kinds)
+        shell = record["app"] == "kubernetes" and record["action"] in SHELLS
+        page["sessions" if shell else "changes"].append(row)
+        size, count, last = size + len(json.dumps(row)), count + 1, record
+    next_page = f"{last['started_at']},{last['id']}" if more and last else None
+    return {"read_at": read_at, **page, "next": next_page, "truncated": more}
 
 
 @internal.post("/compliance/on")

@@ -35,14 +35,17 @@ def hub(**over):
     directory = {
         "provider": "entra", "read_at": JUST, "error": None, "groups": {"g-ops": "Ops"},
         "people": [person("oid-ana", "ana@x.io", groups=["g-ops"], user_id="u-ana", name="Ana"),
-                   person("oid-bo", "bo@x.io", active=False, name="Bo")],
+                   person("oid-bo", "bo@x.io", active=False, name="Bo"),
+                   person("oid-zed", "zed@x.io", user_id="u-zed", name="Zed")],
     }  # fmt: skip
     return {
         "users": [{"id": "u-ana", "kind": "sso", "name": "Ana", "email": "ana@x.io", "groups": ["g-ops"]},
                   {"id": "u-dan", "kind": "sso", "name": "Dan", "email": "dan@x.io", "groups": []},
-                  {"id": "u-bg", "kind": "break_glass", "name": "admin", "email": None, "groups": []}],
+                  {"id": "u-bg", "kind": "break_glass", "name": "admin", "email": None, "groups": []},
+                  {"id": "u-zed", "kind": "sso", "name": "Zed", "email": "zed@x.io", "groups": []}],
         "grants": [grant("g1", "u-ana"), grant("g2", "g-ops", "monitoring", "operator", "group"),
-                   grant("g3", "u-dan", "compliance", "viewer")],
+                   grant("g3", "u-dan", "compliance", "viewer"),
+                   grant("g9", "u-zed", "compliance", "admin")],
         "tokens": [{"id": "t1", "name": "ci", "created_by": "Ana", "revoked_at": None,
                     "grants": [{"app": "kubernetes", "role": "operator", "scope": None}]}],
         "directory": directory,
@@ -306,9 +309,8 @@ async def test_an_admin_links_a_subject_and_sets_the_prefix(comp, app_for):
 
 
 async def test_a_review_runs_from_start_to_evidence(comp, app_for):
-    an_access(
-        comp, grants=[grant("g1", "u-ana"), grant("g3", "u-dan", "compliance", "viewer")], tokens=[]
-    )
+    grants = [grant("g1", "u-ana"), grant("g3", "u-dan", "compliance", "viewer")]
+    an_access(comp, grants=grants + [grant("g9", "u-zed", "compliance", "admin")], tokens=[])
     admin = await app_for()
     scanned = (await admin.post("/api/compliance/scans")).json()
     a1 = next(r for r in scanned["issues"] if r["check"] == "A1")
@@ -318,7 +320,7 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
     assert (await operator.post("/api/compliance/access/reviews", json=nobody)).status_code == 422
     start = {"area": "omnikrux", "reviewer": "ANA@x.io"}
     review = (await operator.post("/api/compliance/access/reviews", json=start)).json()
-    assert review["items"] == 3 and review["reviewer"] == "ana@x.io"  # Ana, Dan, break-glass
+    assert review["items"] == 4 and review["reviewer"] == "ana@x.io"  # Ana, Dan, Zed, break-glass
     assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 409
     member = await app_for("member", "ana@x.io")
     mine = (await member.get("/api/compliance/me/reviews")).json()
@@ -337,7 +339,7 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
         own.status_code == 403
         and "an Admin on Compliance decides it" in own.json()["detail"]["message"]
     )
-    for name, decision in (("admin", "keep"), ("Dan", "remove")):
+    for name, decision in (("admin", "keep"), ("Dan", "remove"), ("Zed", "keep")):
         body = {"key": keys[name], "decision": decision, "reason": "left in June"}
         assert (await member.post(decide, json=body)).status_code == 204
     detail = f"/api/compliance/access/reviews/{review['id']}"
@@ -351,7 +353,7 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
     status = (await auditor.get(detail)).json()
     assert status["closed_at"] is None and status["removed"] == 1 and status["gone"] == 0
     # the grant is removed in the hub, then the next read shows it gone
-    comp.hub.access["grants"] = [grant("g1", "u-ana")]
+    comp.hub.access["grants"] = [grant("g1", "u-ana"), grant("g9", "u-zed", "compliance", "admin")]
     again = (await admin.post("/api/compliance/scans")).json()
     status = (await auditor.get(detail)).json()
     assert status["closed_at"] and status["gone"] == 1
@@ -361,7 +363,7 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
     assert "Reviewed by ana@x.io" in a2["found"]
     assert (await member.get("/api/compliance/me/reviews")).json() == []
     actions = [r["action"] for r in comp.hub.audit]
-    assert actions.count("compliance_review_decide") == 3 and "compliance_review_start" in actions
+    assert actions.count("compliance_review_decide") == 4 and "compliance_review_start" in actions
     kept = (await admin.get(f"/api/compliance/scans/{again['scan']['id']}")).json()["facts"][
         "access_area"
     ]
@@ -498,6 +500,146 @@ async def test_an_operator_cancels_a_review_that_cannot_finish(comp, app_for):
     # a new review of the area may start, and the cancelled one never counts
     assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 201
     assert "compliance_review_cancel" in [r["action"] for r in comp.hub.audit]
+
+
+async def test_a_review_nobody_may_decide_is_refused(comp, app_for):
+    # Ana is the reviewer and the only Admin on Compliance: nobody may decide her own grant
+    an_access(comp, grants=[grant("g1", "u-ana"), grant("g8", "u-ana", "compliance", "admin")])
+    await (await app_for()).post("/api/compliance/scans")
+    operator = await app_for("operator")  # no email: her items go to an Admin
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    refused = await operator.post("/api/compliance/access/reviews", json=start)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "nobody_decides"
+    assert "Give Admin on Compliance to someone" in refused.json()["detail"]["message"]
+    assert (await operator.get("/api/compliance/access/reviews")).json()["reviews"] == []
+
+
+async def test_linking_an_unmatched_subject_mid_review_reroutes_it_and_undo_restores(comp, app_for):
+    an_access(comp)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    start = {"area": "cluster:c1", "reviewer": "ana@x.io"}
+    review = (
+        await (await app_for("operator")).post("/api/compliance/access/reviews", json=start)
+    ).json()
+    key = "b:RoleBinding/dev/devs/User//eve@x.io"
+    ana = await app_for("member", "ana@x.io", "u-ana")
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    item = lambda rows: next(i for i in rows[0]["rows"] if i["key"] == key)
+    eve = item((await ana.get("/api/compliance/me/reviews")).json())
+    assert eve["decider"] is None and eve["row"]["person"] is None  # not matched: the reviewer's
+    assert (await ana.post(decide, json={"key": key, "decision": "keep"})).status_code == 204
+
+    link = {
+        "area": "cluster:c1",
+        "subject": "User:eve@x.io",
+        "person": "d:oid-ana",
+        "reason": "hers",
+    }
+    assert (await admin.post("/api/compliance/access/links", json=link)).status_code == 204
+    audit = [r for r in comp.hub.audit if r["action"] == "compliance_access_link"][-1]
+    assert audit["details"]["reviews"] == [f"{review['id']}/{key}"]
+    eve = item((await ana.get("/api/compliance/me/reviews")).json())
+    # now her own access: her decision is cleared and an Admin it is not about decides
+    assert eve["decider"] == "admin" and eve["decision"] is None and eve["row"]["person"]
+    refused = await ana.post(decide, json={"key": key, "decision": "keep"})
+    assert refused.status_code == 403
+
+    gone = "/api/compliance/access/links?area=cluster:c1&subject=User:eve@x.io"
+    assert (await (await app_for("operator")).delete(gone)).status_code == 403
+    assert (await admin.delete(gone)).status_code == 204
+    assert (await admin.delete(gone)).status_code == 404
+    undo = [r for r in comp.hub.audit if r["action"] == "compliance_access_unlink"]
+    assert len(undo) == 1 and undo[0]["details"]["person"] == "d:oid-ana"
+    assert undo[0]["details"]["reviews"] == [f"{review['id']}/{key}"]
+    eve = item((await ana.get("/api/compliance/me/reviews")).json())
+    assert eve["decider"] is None and eve["row"]["person"] is None
+    assert (await ana.post(decide, json={"key": key, "decision": "keep"})).status_code == 204
+
+
+async def test_a_starter_who_left_hands_their_items_to_an_admin(comp, app_for):
+    an_access(comp)
+    comp.hub.access["users"].append({"id": "u-op", "kind": "sso", "name": "Op", "email": "op@x.io", "groups": []})  # fmt: skip
+    comp.hub.access["grants"].append(grant("g7", "u-op", "compliance", "operator"))
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    starter = await app_for("operator", "op@x.io", "u-op")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await starter.post("/api/compliance/access/reviews", json=start)).json()
+
+    async def deciders():
+        rows = (await (await app_for("admin", "ana@x.io", "u-ana")).get("/api/compliance/me/reviews")).json()  # fmt: skip
+        return {i["key"]: i["decider"] for i in rows[0]["rows"] if i["decider"]}
+
+    assert set((await deciders()).values()) == {"op@x.io"}
+    comp.hub.access["grants"].pop()  # no longer an Operator on Compliance
+    comp.hub.access["directory"]["read_at"] = "2026-01-01T00:00:00+00:00"  # stale: moves nothing
+    await admin.post("/api/compliance/scans")
+    assert set((await deciders()).values()) == {"op@x.io"}
+
+    comp.hub.access["directory"]["read_at"] = datetime.now(UTC).isoformat()
+    await admin.post("/api/compliance/scans")
+    moved = await deciders()
+    assert set(moved.values()) == {"admin"}
+    scan = [r for r in comp.hub.audit if r["action"] == "compliance_scan"][-1]
+    assert sorted(scan["details"]["rerouted"]) == sorted(f"{review['id']}/{k}" for k in moved)
+    zed = await app_for("admin", "zed@x.io", "u-zed")
+    assert (await zed.post(f"/api/compliance/me/reviews/{review['id']}/decide",
+                           json={"key": "g:g1", "decision": "keep"})).status_code == 204  # fmt: skip
+
+
+async def test_an_admins_decision_on_what_turns_out_their_own_access_is_cleared(comp, app_for):
+    an_access(comp)
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    review = (await (await app_for("operator")).post(
+        "/api/compliance/access/reviews", json={"area": "omnikrux", "reviewer": "ana@x.io"})).json()  # fmt: skip
+    zed = await app_for("admin", "zed@x.io", "u-zed")
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    assert (await zed.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 204
+    # the cluster binding eve@x.io is not Ana's: Zed may keep it as Ana's reviewer would
+    key = "b:RoleBinding/dev/devs/User//eve@x.io"
+    cluster = (await (await app_for("operator")).post(
+        "/api/compliance/access/reviews", json={"area": "cluster:c1", "reviewer": "ana@x.io"})).json()  # fmt: skip
+    ana = await app_for("member", "ana@x.io", "u-ana")
+    to = f"/api/compliance/me/reviews/{cluster['id']}/decide"
+    assert (await ana.post(to, json={"key": key, "decision": "keep"})).status_code == 204
+    link = {
+        "area": "cluster:c1",
+        "subject": "User:eve@x.io",
+        "person": "d:oid-ana",
+        "reason": "hers",
+    }
+    assert (await admin.post("/api/compliance/access/links", json=link)).status_code == 204
+    # now an Admin keeps it; then a link shows it is Zed's: his decision is cleared
+    assert (await zed.post(to, json={"key": key, "decision": "keep"})).status_code == 204
+    again = link | {"person": "d:oid-zed", "reason": "his after all"}
+    assert (await admin.post("/api/compliance/access/links", json=again)).status_code == 204
+    rows = (await zed.get("/api/compliance/me/reviews")).json()
+    mine = {r["id"]: r for r in rows}.get(cluster["id"])
+    item = next(i for i in (await ana.get("/api/compliance/me/reviews")).json()
+                if i["id"] == cluster["id"])["rows"]  # fmt: skip
+    eve = next(i for i in item if i["key"] == key)
+    assert eve["decision"] is None and eve["decider"] is None  # Zed's, so Ana decides it again
+    assert mine is None or all(i["key"] != key for i in mine["rows"])
+
+
+async def test_a_starter_marked_kept_keeps_their_items_and_counts_as_an_admin(comp, app_for):
+    an_access(comp)
+    comp.hub.access["users"].append({"id": "u-op", "kind": "sso", "name": "Op", "email": "op@x.io", "groups": []})  # fmt: skip
+    comp.hub.access["grants"].append(grant("g7", "u-op", "compliance", "operator"))
+    admin = await app_for()
+    await admin.post("/api/compliance/scans")
+    kept = {"area": "people", "subject": "u:u-op", "reason": "contractor, no directory account"}
+    assert (await admin.post("/api/compliance/access/links", json=kept)).status_code == 204
+    starter = await app_for("operator", "op@x.io", "u-op")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await starter.post("/api/compliance/access/reviews", json=start)).json()
+    await admin.post("/api/compliance/scans")
+    rows = (await starter.get("/api/compliance/me/reviews")).json()
+    assert [r["id"] for r in rows] == [review["id"]] and rows[0]["rows"]
+    scan = [r for r in comp.hub.audit if r["action"] == "compliance_scan"][-1]
+    assert "rerouted" not in scan["details"]
 
 
 def test_azure_principals_take_their_names_from_the_directory_and_match_by_object_id():
