@@ -379,7 +379,10 @@ def _late_fixes(s: dict, now: datetime) -> tuple[bool, str]:
         and (v["published"] is None or now - _when(v["published"]) > timedelta(days=FIX_DAYS))
     }  # fmt: skip
     if late:
-        return False, f"A critical vulnerability with a fix, out over 30 days: {_some(sorted(late))}."
+        return (
+            False,
+            f"A critical vulnerability with a fix, out over 30 days: {_some(sorted(late))}.",
+        )
     return True, f"No critical vulnerability has waited 30 days for its fix.{_more(part)}"
 
 

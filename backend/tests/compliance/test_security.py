@@ -177,7 +177,10 @@ def test_a_part_that_could_not_be_read_is_unread_never_a_pass():
     raw["certificates"]["tls"] = {"error": "Not allowed to list TLS secrets."}
     raw["trivy"]["config"] = {"error": "Not allowed to list configuration audit reports."}
     found = results(security.kept(raw))
-    assert found["K7"] == found["K7"] | {"status": "unread", "found": "Not allowed to list secrets."}
+    assert found["K7"] == found["K7"] | {
+        "status": "unread",
+        "found": "Not allowed to list secrets.",
+    }
     assert found["K5"]["status"] == found["K6"]["status"] == "unread"
     assert found["K3"]["status"] == "unread"
     odd = summary()
@@ -236,7 +239,10 @@ async def test_no_cloud_app_or_kubernetes_app_is_said_plainly(comp, app_for):
     kept = (await (await app_for()).get(f"/api/compliance/scans/{view['scan']['id']}")).json()
     read = kept["facts"]["security"]
     assert read["cloud"] is None  # no Cloud app
-    assert read["clusters"]["c1"] == {"name": "prod", "error": "The Kubernetes app is not installed."}
+    assert read["clusters"]["c1"] == {
+        "name": "prod",
+        "error": "The Kubernetes app is not installed.",
+    }
 
     comp.hub.cloud = (503, {"code": "app_not_responding", "message": "Cloud is not responding."})
     view = (await (await app_for()).post("/api/compliance/scans")).json()

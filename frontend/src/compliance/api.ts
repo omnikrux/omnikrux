@@ -29,7 +29,7 @@ export interface Process {
 export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[]; security?: SecurityRead }; results: Result[] }
 
 // What a scan kept of each cluster's security summary and of the Cloud grade (compliance/security.py).
-export type Part<T> = ({ items: T[]; truncated: boolean } & Record<string, unknown>) | { error: string } | null;
+export type Part<T> = { items: T[]; truncated: boolean; scanned?: number; error?: never } | { error: string } | null;
 export interface Vuln { id: string; severity: string; package: string; installed: string; fixed: string | null; published: string | null }
 interface Workload { namespace: string; workload: string; container: string | null; updated: string | null }
 export interface VulnReport extends Workload { image: string | null; counts: Record<"critical" | "high" | "medium" | "low", number>; top: Vuln[] }
