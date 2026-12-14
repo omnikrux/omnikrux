@@ -10,7 +10,8 @@ vi.mock("../features/shell/hubApps", async (importOriginal) => ({
 // Grants come from a fixture too (see ./grants), so tests that press write buttons need no /api/hub/me answer.
 vi.mock("../api/useCan", async (importOriginal) => {
   const real = await importOriginal<typeof import("../api/useCan")>();
-  return { ...real, useCan: (...[app, role, scope]: Parameters<typeof real.useCan>) => real.canDo(grantsFixture.current, app, role, scope) };
+  return { ...real, useCan: (...[app, role, scope]: Parameters<typeof real.useCan>) => real.canDo(grantsFixture.current, app, role, scope),
+    useAnyGrant: (app: string) => real.anyGrant(grantsFixture.current, app) };
 });
 beforeEach(async () => {
   grantsFixture.current = admin();

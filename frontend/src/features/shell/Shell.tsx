@@ -24,7 +24,7 @@ import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
 import { useMe } from "../../api/session";
-import { useCan } from "../../api/useCan";
+import { useAnyGrant, useCan } from "../../api/useCan";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
@@ -148,6 +148,7 @@ export function Shell() {
   const email = current === "email";
   const canEmail = useCan("email", "viewer");
   const calendar = current === "calendar";
+  const anyCloud = useAnyGrant("infra");
   // Cloud and Compliance take no props from the shell.
   const infra = current === "infra" || current === "compliance";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
@@ -358,7 +359,8 @@ export function Shell() {
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
-              ) : email && !canEmail ? <AppStop title="No access to Email yet" text="Ask an administrator to grant you a role on Email." /> : (
+              ) : email && !canEmail ? <AppStop title="No access to Email yet" text="Ask an administrator to grant you a role on Email." />
+                : current === "infra" && !anyCloud ? <AppStop title="No access to Cloud yet" text="Ask an administrator to grant you a role on Cloud." /> : (
                 <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
                   onRetry={() => retryApp(current)} onSettings={openSettings}
                   render={(Entry) => kube ? (

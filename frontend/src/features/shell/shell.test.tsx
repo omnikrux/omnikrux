@@ -4,6 +4,7 @@ import { getJson } from "../../api/http";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { grantsFixture } from "../../test/grants";
+import type { Grant } from "../../api/session";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -85,6 +86,7 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
       h("button", { type: "button", onClick: () => dispatchTabs({ type: "closeTab", id: tabs.active }) }, "Close this Monitoring tab")),
   };
 });
+vi.mock("../../apps/infra/entry", () => ({ default: () => "The Cloud app", settings: () => null }));
 vi.mock("@xterm/addon-fit", () => ({FitAddon:class { fit() {} }}));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 // The YAML editor as CodeMirror draws it: a contenteditable box.
@@ -1493,5 +1495,31 @@ it.each(["/#/email", "/#/settings/email"])("without a role on Email %s says so i
     expect(await screen.findByText(/^No access to Email yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Write" })).toBeNull();
     expect(screen.queryByText(/Loading Email/)).toBeNull();
+  } finally { hubFixture.current = bothRunning(); }
+});
+
+const withCloud = () => ({ ...bothRunning(), apps: [...bothRunning().apps, hubApp("calendar", { id: "infra", title: "Cloud", ui_entry: "/apps/infra/entry.js" } as never)] });
+
+it.each(["/#/infra", "/#/settings/infra"])("without a role on Cloud %s says so instead of loading what the hub refuses", async (address) => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = withCloud();
+  try {
+    history.replaceState(null, "", address);
+    renderShell();
+    expect(await screen.findByText(/^No access to Cloud yet/)).toBeTruthy();
+    expect(screen.queryByText(/Loading Cloud/)).toBeNull();
+  } finally { hubFixture.current = bothRunning(); }
+});
+
+it.each<[string, Grant]>([
+  ["a Viewer", { app: "infra", role: "viewer", scope: {} }],
+  ["a Viewer of one environment", { app: "infra", role: "viewer", scope: { environment: "e1" } }],
+])("%s on Cloud gets the app", async (_who, grant) => {
+  grantsFixture.current = [grant];
+  hubFixture.current = withCloud();
+  try {
+    history.replaceState(null, "", "/#/infra");
+    renderShell();
+    expect(await screen.findByText("The Cloud app")).toBeTruthy();
   } finally { hubFixture.current = bothRunning(); }
 });
