@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
+import { NO_FILTER } from "../territories/model";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
 type Move<V> = V | ((view: V) => V);
@@ -63,7 +64,12 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if ("legacyKind" in target) {
       send({ type: "switchApp", app: "kubernetes" });
       const tab = state.kubernetes.tabs.find((t) => t.id === state.kubernetes.active)!;
-      const view = kindView(tab.view, target.legacyKind);
+      const pick = target.select;
+      const base = kindView(tab.view, target.legacyKind, pick && [pick.cluster]);
+      const view = pick ? {
+        ...base, filters: { ...NO_FILTER, namespace: pick.namespace ?? null, text: pick.name ?? "" },
+        ...(pick.uid && { selected: { clusterId: pick.cluster, uid: pick.uid }, open: true }),
+      } : base;
       if (tab.view.page === "kind") send({ type: "navigate", id: tab.id, view, mode: "push" });
       else dispatch({ type: "newTab", view }); // gets its id in the dispatcher: not mirrored
       return;

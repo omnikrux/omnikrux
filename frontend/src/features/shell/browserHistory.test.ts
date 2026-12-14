@@ -220,3 +220,11 @@ it("a dashboard link opens one tab, replaces an open tab's view with the link's 
  expect(open().view).toEqual({page:"dashboard",id:"d1"});
  expect(location.hash).toBe("#/monitoring/dashboard/d1");
 });
+
+it("a link to one object opens its kind on that cluster, filtered to it and opened by uid", () => {
+  history.replaceState(null, "", "#kind=rolebindings.rbac.authorization.k8s.io?cluster=c1&namespace=dev&name=devs&uid=b1");
+  const { result } = renderHook(() => { const {ws,dispatch}=useWorkspace(null); useWorkspaceNav(ws,dispatch); return ws; });
+  const view = result.current.kubernetes.tabs.find(t => t.id === result.current.kubernetes.active)!.view;
+  expect(view).toMatchObject({ page: "kind", kind: "rolebindings.rbac.authorization.k8s.io", clusters: ["c1"],
+    filters: { namespace: "dev", text: "devs" }, selected: { clusterId: "c1", uid: "b1" }, open: true });
+});

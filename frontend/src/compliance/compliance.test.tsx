@@ -365,7 +365,7 @@ describe("Access", () => {
   const binding = row({ area: "cluster:c1", key: "b:rb", subject: { kind: "User", name: "oidc:ana@shop.io", id: "User:oidc:ana@shop.io" }, what: "ClusterRole edit in shop, through RoleBinding ana-edit", match: "email",
     flags: ["secrets"], revoke: { kind: "kubernetes", cluster: "c1", resource: "rolebindings.rbac.authorization.k8s.io", namespace: "shop", name: "ana-edit" } });
   const loose = row({ area: "cluster:c1", key: "b:x", subject: { kind: "User", name: "ci-bot", id: "User:ci-bot" }, what: "ClusterRole view", person: null, match: null,
-    revoke: { kind: "kubernetes", cluster: "c1", resource: "clusterrolebindings.rbac.authorization.k8s.io", namespace: null, name: "ci" } });
+    revoke: { kind: "kubernetes", cluster: "c1", resource: "clusterrolebindings.rbac.authorization.k8s.io", namespace: null, name: "ci", uid: "u-ci" } });
   const leaver = row({ key: "g:g-2", person: "d:bo", subject: { kind: "User", name: "bo" }, what: "Viewer on monitoring", revoke: { kind: "omnikrux", grant: "g-2" } });
   const reach = {
     read_at: READ, stale: false, leavers: ["d:bo"],
@@ -377,7 +377,7 @@ describe("Access", () => {
     unmatched: [loose], services: [],
   };
   const open = { id: "r-1", area: "omnikrux", area_name: "OmniKrux", reviewer: "ana@shop.io", started_at: READ, started_by: "u-ada", closed_at: null, cancelled: false, items: 2, decided: 0, removed: 0, gone: 0 };
-  const item = (key: string, r: object) => ({ key, row: r, decision: null, reason: null, decided_at: null, decided_by: null, gone_at: null });
+  const item = (key: string, r: object, over: object = {}) => ({ key, row: r, decision: null, reason: null, decided_at: null, decided_by: null, gone_at: null, decider: null, mine: true, ...over });
   beforeEach(() => { extra = { "GET /api/compliance/access": reach }; });
 
   it("shows each person with what they reach, what was read, and a cut list as cut", async () => {
@@ -389,7 +389,9 @@ describe("Access", () => {
     expect(screen.getByText("Reads Secrets")).toBeTruthy();
     expect(screen.getByText("Not matched")).toBeTruthy();
     expect(screen.getByRole("link", { name: "People and grants" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getAllByRole("link", { name: "Open clusterrolebindings in Kubernetes", hidden: true })[0].getAttribute("href")).toBe("#kind=clusterrolebindings.rbac.authorization.k8s.io");
+    // the one binding: its cluster, its name (and namespace), opened by uid when the read has it
+    expect(screen.getAllByRole("link", { name: "Open ci in Kubernetes", hidden: true })[0].getAttribute("href")).toBe("#kind=clusterrolebindings.rbac.authorization.k8s.io?cluster=c1&name=ci&uid=u-ci");
+    expect(screen.getAllByRole("link", { name: "Open ana-edit in Kubernetes", hidden: true })[0].getAttribute("href")).toBe("#kind=rolebindings.rbac.authorization.k8s.io?cluster=c1&name=ana-edit&namespace=shop");
   });
 
   it("removes an OmniKrux grant only after a second click", async () => {
@@ -470,6 +472,24 @@ describe("Access", () => {
     fireEvent.change(screen.getByLabelText("Why it is removed"), { target: { value: "Left the team" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove", hidden: true })); });
     expect(calls.filter(c => c.url === "/api/compliance/me/reviews/r-1/decide").at(-1)?.body).toEqual({ key: "g:g-2", decision: "remove", reason: "Left the team" });
+  });
+
+  it("never offers a reviewer their own access: it says who decides it", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant, { decider: "op@x.io", mine: false }), item("g:g-2", leaver)] }];
+    show();
+    expect(await screen.findByText("Your own access: op@x.io decides it.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Keep", hidden: true })).toHaveLength(1);
+    expect(screen.getByText("2 things are waiting for you.")).toBeTruthy();
+  });
+
+  it("shows the person an item was routed to why it came to them", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
+    extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant, { decider: "admin" })] }];
+    location.hash = "#/compliance/mine";
+    show();
+    expect(await screen.findByText(/own access, so they come to you/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Keep", hidden: true })).toHaveLength(1);
   });
 });
 
