@@ -30,6 +30,8 @@ EXPIRED = "This request expired. Ask again."
 ONLY_PEOPLE = "Only a person can approve or reject a production change."
 NOT_YOUR_OWN = "A second person must decide: you asked for this change."
 ONLY_REQUESTER = "Only the person who asked can withdraw this request."
+NO_ACCESS = "The requester no longer has access."
+HIDDEN = ("requested_by_id", "requested_as")  # who asked, for the checks only
 # The plans a change to the environment makes stale: a request waiting for its second person too.
 STALE = ("ready", "approval")
 BUSY = "A change is running in this environment. Try again when it ends."
@@ -75,7 +77,8 @@ def approval_out(plan: Plan, environment: Environment, identity: Identity | None
         return None
     mine = identity is not None and identity.person == plan.approval["requested_by_id"]
     return {
-        **{k: v for k, v in plan.approval.items() if k != "requested_by_id"},
+        **{k: v for k, v in plan.approval.items() if k not in HIDDEN},
+        "break_glass": plan.approval.get("break_glass", False),
         "mine": mine,
         "can_decide": plan.status == "approval" and may_decide(identity, plan, environment),
     }
@@ -101,6 +104,34 @@ def decider(request: Request, plan: Plan, environment: Environment, now: datetim
     if not may_decide(identity, plan, environment):
         raise fail(403, "forbidden", NOT_YOUR_OWN)
     return identity
+
+
+def requester(plan: Plan) -> Identity | None:
+    """Who asked, for the hub to answer with their grants now (a token as itself); None for a
+    token's request kept before `requested_as` was (its token id is unknown: never approved)."""
+    approval = plan.approval
+    asked = approval.get("requested_as")
+    if asked is None:
+        if plan.actor.startswith("token "):
+            return None
+        asked = {"kind": "user", "id": approval["requested_by_id"], "method": "sso"}
+    return Identity(
+        asked["kind"], asked["id"], approval["requested_by"], plan.actor, asked["method"]
+    )
+
+
+async def requester_may(state, plan: Plan, environment: Environment) -> bool:
+    """The check the requester passed when they asked (Operator there), with their grants as
+    the hub has them now; 503 when it can't answer."""
+    if (asked := requester(plan)) is None:
+        return False
+    now = await state.person_now(asked)
+    return now is not None and can(now, "infra", "operator", environment=environment.id)
+
+
+def sign_in(who: Identity) -> dict:
+    """Said in a decision's records when it came from a break-glass sign-in."""
+    return {"approver_sign_in": "break_glass"} if who.method == "break_glass" else {}
 
 
 def still_open(plan: Plan, now: datetime) -> None:
@@ -144,6 +175,7 @@ def ask(state, plan: Plan, identity: Identity, requester_reason: str | None) -> 
     plan.approval = {
         "requested_by": identity.name,
         "requested_by_id": identity.person,  # a token's request is its maker's
+        "requested_as": {"kind": identity.kind, "id": identity.id, "method": identity.method},
         "requester_reason": requester_reason,
         "requested_at": now.isoformat(),
         "expires_at": (now + REQUEST_TTL).isoformat(),
@@ -153,18 +185,26 @@ def ask(state, plan: Plan, identity: Identity, requester_reason: str | None) -> 
     }
 
 
-def decide(plan: Plan, decision: str, by: str, reason: str | None) -> None:
-    plan.approval = plan.approval | {"decision": decision, "decided_by": by, "reason": reason}
+def decide(
+    plan: Plan, decision: str, by: str, reason: str | None, break_glass: bool = False
+) -> None:
+    plan.approval = plan.approval | {
+        "decision": decision,
+        "decided_by": by,
+        "reason": reason,
+        "break_glass": break_glass,
+    }
     if decision != "approved":
         plan.status, plan.planfile = "cancelled", None
 
 
-def review(plan: Plan, decision: str, reason: str | None) -> dict:
+def review(plan: Plan, decision: str, reason: str | None, by: Identity | None = None) -> dict:
     return {
         "request": plan.id,
         "requester": plan.actor,
         "decision": decision,
         "reason": reason,
+        **(sign_in(by) if by else {}),
     }
 
 

@@ -204,6 +204,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hub_client = HubClient(settings.hub_url, settings.join_key or "")
         app.state.compliance_on = hub_client.compliance_on
+        app.state.person_now = hub_client.person_now
         clusters = HubClusters(hub_client)
         connections = ClusterConnections(clusters, tokens_for=clusters.tokens_for)
         catalog = KindCatalog(connections, clusters, is_cloud=clusters.is_cloud)

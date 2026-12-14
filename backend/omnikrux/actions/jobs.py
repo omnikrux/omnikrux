@@ -61,6 +61,7 @@ class Job:
     actor: str
     audit_id: int
     cancelled_message: str
+    watchers: set[str] = field(default_factory=set)  # other actors who may read it, never stop it
     message: str = ""
     total: int = 0
     done: int = 0
@@ -140,8 +141,13 @@ class JobRunner:
         return job.id
 
     def get(self, job_id: str, *, actor: str | None = None) -> JobOut:
-        """The job as it is now; KeyError when unknown, forgotten, or another actor's."""
-        return self._job(job_id, actor).out()
+        """The job as it is now; KeyError when unknown, forgotten, or another actor's (one
+        watching it may read it)."""
+        return self._job(job_id, actor, read=True).out()
+
+    def watch(self, job_id: str, actor: str) -> None:
+        """Let `actor` read the job too (who approved it follows its progress)."""
+        self._job(job_id, None).watchers.add(actor)
 
     async def cancel(self, job_id: str, *, actor: str | None = None) -> JobOut:
         """Stop a running job and wait until it has ended; a job that already ended is left as
@@ -173,10 +179,10 @@ class JobRunner:
 
     # --- inside ------------------------------------------------------------------------
 
-    def _job(self, job_id: str, actor: str | None) -> Job:
+    def _job(self, job_id: str, actor: str | None, read: bool = False) -> Job:
         self._forget_old()
         job = self._jobs[job_id]
-        if actor is not None and job.actor != actor:
+        if actor is not None and job.actor != actor and not (read and actor in job.watchers):
             raise KeyError(job_id)
         return job
 

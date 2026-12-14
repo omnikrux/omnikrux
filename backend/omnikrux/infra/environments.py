@@ -992,12 +992,21 @@ async def approve_plan(
         await session.refresh(plan)
         approvals.decider(request, plan, environment, state.clock())
         await still_current(session, plan, environment)
+        glass = who.method == "break_glass"
+        if not await approvals.requester_may(state, plan, environment):  # nothing runs
+            await approvals.record(state, who.actor, "change_review", label(environment),
+                                   approvals.review(plan, "no_access", reason, who),
+                                   approvals.NO_ACCESS)  # fmt: skip
+            approvals.decide(plan, "no_access", who.name, reason, glass)
+            await session.commit()
+            raise fail(409, "no_access", approvals.NO_ACCESS)
         details = {"plan": plan.id, "changes": counts_of(plan), "approved_by": who.actor,
-                   "request": plan.id, "approver_reason": reason}  # fmt: skip
+                   "request": plan.id, "approver_reason": reason,
+                   **approvals.sign_in(who)}  # fmt: skip
         if asked := plan.approval.get("requester_reason"):
             details["reason"] = asked
         await begin_apply(request, plan, environment, details)
-        approvals.decide(plan, "approved", who.name, reason)
+        approvals.decide(plan, "approved", who.name, reason, glass)
         await session.commit()
     except BaseException:
         runs.release(environment.id)
@@ -1005,7 +1014,7 @@ async def approve_plan(
     runs.start_apply(plan)
     try:  # the change's own record already names the approver
         await approvals.record(state, who.actor, "change_review", label(environment),
-                               approvals.review(plan, "approved", reason))  # fmt: skip
+                               approvals.review(plan, "approved", reason, who))  # fmt: skip
     except Exception:
         log.exception("The approval of %s could not be recorded on its own", plan.id)
     return plan_out(plan, environment, request)
@@ -1025,8 +1034,8 @@ async def reject_plan(
         await session.refresh(plan)
         approvals.decider(request, plan, environment, state.clock())
         await approvals.record(state, who.actor, "change_review", label(environment),
-                               approvals.review(plan, "rejected", reason))  # fmt: skip
-        approvals.decide(plan, "rejected", who.name, reason)
+                               approvals.review(plan, "rejected", reason, who))  # fmt: skip
+        approvals.decide(plan, "rejected", who.name, reason, who.method == "break_glass")
         await session.commit()
     return plan_out(plan, environment, request)
 

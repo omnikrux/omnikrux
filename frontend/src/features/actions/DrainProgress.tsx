@@ -13,15 +13,18 @@ export const LOST = "How the drain ended isn't known here: check the audit log."
  * latest answer: a failed poll says so instead (and keeps asking), and a job the server no longer
  * knows says its outcome is unknown here. Closing this leaves the drain running; the audit log
  * records how it ends. `onOutcome` hears how it ended, for the details once the dialog closes.
+ * `readOnly`: someone following another person's drain (its approver), without Cancel.
  */
 export function DrainProgress({
   jobId,
   onClose,
   onOutcome,
+  readOnly = false,
 }: {
   jobId: string;
   onClose: () => void;
   onOutcome?: (outcome: ActionOutcome | null) => void;
+  readOnly?: boolean;
 }) {
   const queryClient = useQueryClient();
   const job = useJob(jobId);
@@ -29,7 +32,7 @@ export function DrainProgress({
   const [cancelError, setCancelError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => closeRef.current?.focus(), []);
+  useEffect(() => { if (!readOnly) closeRef.current?.focus(); }, [readOnly]); // a list row never takes focus
 
   const cancel = async () => {
     setCancelling(true);
@@ -112,12 +115,12 @@ export function DrainProgress({
       {cancelError && <p className={s.error} role="alert">{cancelError}</p>}
       <div className={s.actions}>
         {running && <span className={s.note}>The drain carries on if you close this.</span>}
-        {running && job.data !== undefined && (
+        {running && job.data !== undefined && !readOnly && (
           <button type="button" className={`${s.btn} ${s.danger}`} onClick={() => void cancel()} disabled={cancelling}>
             {cancelling ? "Cancelling…" : "Cancel drain"}
           </button>
         )}
-        <button ref={closeRef} type="button" className={s.btn} onClick={onClose}>
+        <button ref={closeRef} type="button" className={s.btn} onClick={onClose} aria-label={readOnly ? "Close drain progress" : undefined}>
           Close
         </button>
       </div>

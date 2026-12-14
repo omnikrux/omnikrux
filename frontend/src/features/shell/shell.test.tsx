@@ -87,6 +87,8 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
   };
 });
 vi.mock("../../apps/infra/entry", () => ({ default: () => "The Cloud app", settings: () => null }));
+const complianceBroken = { current: false };
+vi.mock("../../apps/compliance/entry", () => ({ default: () => { if (complianceBroken.current) throw new Error("chunk"); return "The Compliance app"; } }));
 vi.mock("@xterm/addon-fit", () => ({FitAddon:class { fit() {} }}));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 // The YAML editor as CodeMirror draws it: a contenteditable box.
@@ -1534,4 +1536,53 @@ it.each<[string, Grant]>([
     renderShell();
     expect(await screen.findByText("The Cloud app")).toBeTruthy();
   } finally { hubFixture.current = bothRunning(); }
+});
+
+const everyApp = () => ({ ...bothRunning(), apps: [...withCloud().apps, hubApp("calendar"), hubApp("calendar", { id: "compliance", title: "Compliance", ui_entry: "/apps/compliance/entry.js" } as never)] });
+const emailOnly: Grant = { app: "email", role: "viewer", scope: {} };
+
+it.each([["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["calendar", "Calendar"], ["compliance", "Compliance"]])("without a role on %s the app says no access, and so does its Settings tab", async (id, title) => {
+  grantsFixture.current = [emailOnly];
+  hubFixture.current = everyApp();
+  try {
+    // Kubernetes' Settings tab holds the hub's own sections and Compliance has none.
+    for (const address of [`/#/${id}`, ...(id === "monitoring" || id === "calendar" ? [`/#/settings/${id}`] : [])]) {
+      // Kubernetes and Monitoring have no address of their own: the saved app names them.
+      history.replaceState(null, "", address);
+      if (address === `/#/${id}`) localStorage.setItem("omnikrux.workspace", JSON.stringify({ ...defaultWorkspace(), app: id }));
+      renderShell();
+      expect(await screen.findByText(new RegExp(`^No access to ${title} yet`))).toBeTruthy();
+      expect(screen.queryByText(/did not load/)).toBeNull();
+      expect(screen.queryByRole("button", { name: `${title} settings` })).toBeNull();
+      expect(screen.queryByRole("tablist", { name: "Kubernetes tabs" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /clusters, kinds|Find in Monitoring/ })).toBeNull();
+      cleanup();
+    }
+  } finally { hubFixture.current = bothRunning(); }
+});
+
+it.each<[string, Grant]>([
+  ["a Member", { app: "compliance", role: "member", scope: {} }],
+  ["an Auditor of one environment", { app: "compliance", role: "auditor", scope: { environment: "e1" } }],
+])("%s on Compliance gets the app", async (_who, grant) => {
+  grantsFixture.current = [grant];
+  hubFixture.current = everyApp();
+  try {
+    history.replaceState(null, "", "/#/compliance");
+    renderShell();
+    expect(await screen.findByText("The Compliance app")).toBeTruthy();
+  } finally { hubFixture.current = bothRunning(); }
+});
+
+it("with a role on an app, screens that really fail to load still say so", async () => {
+  grantsFixture.current = [{ app: "compliance", role: "viewer", scope: {} }];
+  hubFixture.current = everyApp();
+  complianceBroken.current = true;
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    history.replaceState(null, "", "/#/compliance");
+    renderShell();
+    expect(await screen.findByRole("heading", { name: "Compliance's screens did not load" })).toBeTruthy();
+    expect(screen.queryByText(/^No access/)).toBeNull();
+  } finally { complianceBroken.current = false; quiet.mockRestore(); hubFixture.current = bothRunning(); }
 });

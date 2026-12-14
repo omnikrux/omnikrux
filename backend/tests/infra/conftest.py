@@ -4,7 +4,7 @@ import asyncio
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 import httpx
@@ -50,6 +50,10 @@ class FakeHub:
     session: Callable[[str], Awaitable[dict]] | None = None  # what /session answers (OCI runs)
     state_keys: dict[str, dict] = field(default_factory=dict)  # what /state-key lends (OCI state)
     compliance: bool | None = False  # the hub switch; None: the hub can't answer
+    # /people/check `ids`: grants by user or token id as the hub has them now (unlisted: Cloud
+    # operator; None: gone); "down": the hub can't answer. `asked`: the ids it was asked about.
+    people: dict | str = field(default_factory=dict)
+    asked: list[dict] = field(default_factory=list)
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -100,6 +104,14 @@ class FakeHub:
             if hub.compliance is None:
                 raise HTTPException(503, {"reason": "down"})
             return {"on": hub.compliance}
+
+        @api.post("/internal/people/check")
+        async def check_people(body: dict) -> dict:
+            hub.asked.extend(body["ids"])
+            if hub.people == "down":
+                raise HTTPException(503, {"reason": "down"})
+            operator = [asdict(Grant("operator", "infra"))]
+            return {"grants": {}, "by_id": {i: hub.people.get(i, operator) for i in body["ids"]}}
 
         @api.post("/internal/notify")
         async def notify(body: dict) -> dict:

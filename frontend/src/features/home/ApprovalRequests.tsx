@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson } from "../../api/http";
 import type { Plan } from "../../api/types";
+import { DrainProgress } from "../actions/DrainProgress";
 import s from "./ApprovalRequests.module.css";
 
 export interface ChangeRequest {
@@ -9,13 +10,14 @@ export interface ChangeRequest {
   diff: Plan["diff"]; requester: string; requester_reason: string | null; requested_at: string; expires_at: string;
   status: "waiting" | "deciding" | "approved" | "rejected" | "withdrawn" | "expired" | "failed";
   decided_by: string | null; reason: string | null; message: string | null; mine: boolean; can_decide: boolean;
+  break_glass: boolean; job_id: string | null; // job_id: the approved change's progress, for its requester and approver
 }
 
 const KEY = ["actions", "requests"] as const;
 const url = (id: string, verb: string) => `/api/actions/requests/${encodeURIComponent(id)}/${verb}`;
 
 function outcome(r: ChangeRequest): string | null {
-  const why = r.reason ? `: ${r.reason}` : "";
+  const why = `${r.break_glass ? " with a break-glass sign-in" : ""}${r.reason ? `: ${r.reason}` : ""}`;
   switch (r.status) {
     case "approved": return `Approved by ${r.decided_by ?? "someone"}${why}`;
     case "rejected": return `Rejected by ${r.decided_by ?? "someone"}${why}`;
@@ -37,6 +39,7 @@ function Row({ r, now }: { r: ChangeRequest; now: Date }) {
   const client = useQueryClient();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
+  const [following, setFollowing] = useState(true);
   const field = useId();
   const act = useMutation({
     mutationFn: (call: () => Promise<unknown>) => call(),
@@ -52,6 +55,7 @@ function Row({ r, now }: { r: ChangeRequest; now: Date }) {
     {r.summary.length > 0 && <ul>{r.summary.map(line => <li key={line}>{line}</li>)}</ul>}
     {r.diff && <details><summary>Show change</summary><div className={s.diff}><pre aria-label="Before">{r.diff.before}</pre><pre aria-label="After">{r.diff.after}</pre></div></details>}
     {done && <p className={s.requestMeta} role="status">{done}</p>}
+    {r.job_id && following && <DrainProgress jobId={r.job_id} readOnly onClose={() => setFollowing(false)} />}
     {act.isError && <p role="alert" className={s.notice}>{failure(act.error)}</p>}
     {waiting && <div className={s.requestButtons}>
       {r.can_decide && <button type="button" disabled={act.isPending} onClick={() => run("approve", {})}>Approve</button>}

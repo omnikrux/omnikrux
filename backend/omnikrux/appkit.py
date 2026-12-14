@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,7 @@ from omnikrux.kube.tokens import (
     TokenSource,
 )
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
-from omnikrux.security.identity import Identity, IdentityFromHub
+from omnikrux.security.identity import Grant, Identity, IdentityFromHub
 from omnikrux.validation import validation_error
 from omnikrux.web_security import CrossOriginWriteGuard
 
@@ -73,6 +73,20 @@ class HubClient:
             message = "OmniKrux couldn't check whether compliance mode is on. Try again."
             detail = {"code": "compliance_unknown", "message": message}
             raise HTTPException(status_code=503, detail=detail) from exc
+
+    async def person_now(self, identity: Identity) -> Identity | None:
+        """`identity` with their grants on this app as the hub has them now, or None once their
+        account or token is gone. 503 when the hub can't answer: unknown is never allowed."""
+        try:
+            body = {"refs": [], "ids": [identity.id]}
+            grants = (await self.call("POST", "/internal/people/check", body))["by_id"][identity.id]
+        except (HubUnreachable, HubAnswered) as exc:
+            message = "OmniKrux couldn't check the requester's access now. Try again."
+            detail = {"code": "access_unknown", "message": message}
+            raise HTTPException(status_code=503, detail=detail) from exc
+        if grants is None:
+            return None
+        return replace(identity, grants=tuple(Grant(**g) for g in grants))
 
     async def call(
         self, method: str, path: str, body: Any = None, *, person: Identity | None = None
