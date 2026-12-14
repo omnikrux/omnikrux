@@ -213,6 +213,31 @@ async def test_a_token_asks_for_its_maker(env, switch):
     assert (await decide(env, pat, request_id, "withdraw")).status_code == 200
 
 
+@pytest.mark.parametrize("now", ["live", "revoked or expired", "maker lost the role"])
+async def test_a_token_request_is_checked_as_the_token(env, switch, now):
+    """X60: approving a token's request checks that token as the hub has it now (its maker,
+    unlisted here, still has access: only the token's answer decides)."""
+    prod = env.ids["prod-east"]
+    bot = Identity(
+        "token", "tok1", "ci", "token ci", "token", (Grant("operator", "kubernetes", prod),),
+        owner="pat",
+    )  # fmt: skip
+    _, r = await ask(env, bot)
+    request_id = r.json()["request_id"]
+    switch["now"]["tok1"] = {
+        "live": [Grant("operator", "kubernetes", prod)],
+        "revoked or expired": None,
+        "maker lost the role": [],
+    }[now]
+    r = await decide(env, operator(env, "sam"), request_id, "approve")
+    if now == "live":
+        assert r.status_code == 200, r.text
+        assert replicas(env) == 3
+    else:
+        assert r.status_code == 409 and "requester no longer has access" in r.text
+        assert replicas(env) == 2
+
+
 async def test_break_glass_applies_at_once_and_says_so(env, switch):
     root = operator(env, "root", method="break_glass")
     _, r = await ask(env, root)

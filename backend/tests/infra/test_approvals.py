@@ -19,7 +19,8 @@ AZURE = {"kind": "bearer", "token": "t", "expires_at": "2099-01-01T00:00:00+00:0
 def who(pid: str, role: str = "operator", environment: str | None = None, **kw) -> dict:
     kind, method = kw.get("kind", "user"), kw.get("method", "sso")
     grants = (Grant(role, "infra", environment=environment),)
-    identity = Identity(kind, pid, pid.title(), pid, method, grants, owner=kw.get("owner"))
+    actor = kw.get("actor", pid)
+    identity = Identity(kind, pid, pid.title(), actor, method, grants, owner=kw.get("owner"))
     return {HEADER: identity.encode()}
 
 
@@ -300,14 +301,20 @@ async def test_a_requester_who_lost_access_ends_the_request(cloud, now):
     assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 409
 
 
-async def test_a_token_requester_is_checked_as_the_token(cloud):
-    token = who("tok1", kind="token", method="token", owner="sam")
+@pytest.mark.parametrize(
+    ("now", "status"), [("live", 200), ("revoked or expired", 409), ("maker lost the role", 409)]
+)
+async def test_a_token_requester_is_checked_as_the_token(cloud, now, status):
+    """X60: a token's request is approved once the hub answers for that token, never its maker."""
+    token = who("tok1", kind="token", method="token", owner="sam", actor="token ci")
     env, plan = await ask(cloud, **token)
-    cloud.hub.people["tok1"] = None  # the token was deleted
+    if now != "live":  # the hub answers None for a revoked or expired token
+        cloud.hub.people["tok1"] = None if now == "revoked or expired" else []
     ann = who("ann", environment=env["id"])
     answer = await cloud.client.post(f"/api/infra/plans/{plan['id']}/approve", json={}, headers=ann)
-    assert answer.status_code == 409
-    assert cloud.hub.asked[-1] == "tok1"
+    assert answer.status_code == status, answer.text
+    assert cloud.hub.asked == ["tok1"]
+    assert cloud.started == ([(plan["id"], "applying")] if status == 200 else [])
 
 
 async def test_a_requester_check_the_hub_cannot_answer_leaves_the_request(cloud):
@@ -353,9 +360,24 @@ async def test_the_versioned_api_waits_too(cloud):
     assert shown.status_code == 200 and shown.json()["status"] == "approval"
 
 
-def test_an_older_request_is_rechecked_as_its_person_but_never_a_token_s():
-    """Requests kept before `requested_as` name only the person, not a token's own id."""
-    old = {"requested_by": "Sam", "requested_by_id": "u"}
-    asked = approvals.requester(Plan(actor="sam", approval=old))
-    assert asked is not None and (asked.kind, asked.id) == ("user", "u")
-    assert approvals.requester(Plan(actor="token deploy", approval=old)) is None
+@pytest.mark.parametrize("by", ["person", "token"])
+async def test_a_request_kept_before_x58(cloud, by):
+    """Older rows name only the person (`requested_by_id`), not a token's own id, and token
+    names are not unique: a person's is checked as them, a token's can't be checked, so it ends."""
+    token = who("tok1", kind="token", method="token", owner="sam", actor="token ci")
+    env, plan = await ask(cloud, **(token if by == "token" else {}))
+    async with cloud.app.state.sessionmaker() as session:
+        row = await session.get(Plan, plan["id"])
+        row.approval = {k: v for k, v in row.approval.items() if k != "requested_as"}
+        await session.commit()
+    ann = who("ann", environment=env["id"])
+    answer = await cloud.client.post(f"/api/infra/plans/{plan['id']}/approve", json={}, headers=ann)
+    if by == "person":
+        assert answer.status_code == 200, answer.text
+        assert cloud.hub.asked == ["u"] and cloud.started == [(plan["id"], "applying")]
+    else:
+        assert answer.status_code == 409
+        assert answer.json()["detail"]["message"] == "The requester no longer has access."
+        assert cloud.hub.asked == [] and cloud.started == []
+        [review] = records(cloud, "change_review")
+        assert review["details"]["decision"] == "no_access"
