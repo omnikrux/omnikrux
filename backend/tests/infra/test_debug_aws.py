@@ -291,3 +291,18 @@ async def test_a_database_on_a_group_outside_its_vpc_is_not_sure():
     got = net.check(lb, db, "tcp", 5432)
     assert got.verdict == "unsure", got
     assert any("sg-elsewhere" in reason for reason in got.reasons), got.reasons
+    step = next(h for h in got.hops if "security group sg-elsewhere" in h.name)
+    assert step.verdict == "unsure" and "sg-elsewhere" in step.text, got.hops
+
+
+async def test_one_missing_group_of_two_leaves_the_security_step_not_sure():
+    answers = world()
+    answers[("ec2", "describe_instances")]["Reservations"][0]["Instances"][0]["SecurityGroups"] = [
+        {"GroupId": "sg-web"},
+        {"GroupId": "sg-elsewhere"},
+    ]
+    lb = await ends(world(), LB, "elasticloadbalancing:loadbalancer")
+    web = await ends(answers, f"arn:aws:ec2:eu-west-1:{ACCT}:instance/i-web", "ec2:instance")
+    got = net.check(lb, web, "tcp", 443)
+    assert got.verdict == "unsure", got
+    assert any(h.verdict == "unsure" and "sg-elsewhere" in h.text for h in got.hops), got.hops

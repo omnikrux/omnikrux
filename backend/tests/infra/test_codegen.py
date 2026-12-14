@@ -11,7 +11,7 @@ import pytest
 from omnikrux.cloud.endpoints import CloudEndpoints
 from omnikrux.infra import codegen
 from omnikrux.infra.codegen import check
-from omnikrux.infra.codegen.check import secret_name, validate
+from omnikrux.infra.codegen.check import field_label, secret_name, validate
 from omnikrux.infra.codegen.hcl import quote
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -593,3 +593,8 @@ def test_cloudflare_types():
     files = codegen.render(environment)
     check_golden("cloudflare", files)
     assert "cloudflare_dns_record" in files["main.tf"] and "api_token" not in files["main.tf"]
+
+
+def test_a_missing_extra_is_named_in_plain_words():
+    assert field_label("extras.resource_pool_id") == "Resource pool"
+    assert field_label("extras.datastore_id") == "Datastore"
