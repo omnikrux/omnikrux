@@ -386,7 +386,7 @@ export function Mine() {
       <Load q={q} what="Your tasks">{() => {
         const { policies, training, tasks } = q.data!;
         const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length
-          + (reviews.data ?? []).reduce((n, r) => n + r.rows.filter(i => !i.decision).length, 0);
+          + (reviews.data ?? []).reduce((n, r) => n + r.rows.filter(i => !i.decision && i.mine !== false).length, 0);
         return <>
           <p className={s.lede}>{open === 0 ? "Nothing is waiting for you." : `${open} ${open === 1 ? "thing is" : "things are"} waiting for you.`}</p>
           <Reminders />

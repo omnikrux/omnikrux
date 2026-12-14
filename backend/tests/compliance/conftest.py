@@ -59,13 +59,15 @@ async def app_for(comp):
     """A client signed in with one role on Compliance."""
     async with AsyncExitStack() as stack:
 
-        async def make(role: str = "admin", email: str | None = None) -> httpx.AsyncClient:
+        async def make(
+            role: str = "admin", email: str | None = None, person: str = "u-ada"
+        ) -> httpx.AsyncClient:
             client = httpx.AsyncClient(
                 base_url=comp.base,
                 headers={
                     "X-OmniKrux-Join-Key": KEY,
                     "Origin": comp.base,
-                    **as_person("compliance", role=role, email=email),
+                    **as_person("compliance", role=role, person=person, email=email),
                 },
                 timeout=30,
             )

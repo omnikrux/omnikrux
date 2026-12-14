@@ -120,7 +120,7 @@ export const acceptItem = (body: { item: string; version: number }) => postEmpty
 // The Access area (compliance/access.py, reviews.py): who reaches what, as the latest scan read it.
 export type Revoke =
   | { kind: "omnikrux"; grant: string } | { kind: "token"; token: string } | { kind: "none" }
-  | { kind: "kubernetes"; cluster: string; resource: string; namespace: string | null; name: string }
+  | { kind: "kubernetes"; cluster: string; resource: string; namespace: string | null; name: string; uid?: string | null }
   | { kind: "cloud"; resource: string } | { kind: "idp"; group: string; person: string };
 export interface AccessRow {
   area: string; key: string; subject: { kind: string; name: string; id?: string }; what: string; revoke: Revoke;
@@ -135,7 +135,12 @@ export interface AccessView {
   directory: { provider: string | null; read_at: string | null; error: string | null; stale: boolean } | null;
 }
 export interface Review { id: string; area: string; area_name: string; reviewer: string; started_at: string; started_by: string; closed_at: string | null; cancelled: boolean; items: number; decided: number; removed: number; gone: number }
-export interface ReviewItem { key: string; row: AccessRow; decision: "keep" | "remove" | null; reason: string | null; decided_at: string | null; decided_by: string | null; gone_at: string | null }
+export interface ReviewItem { key: string; row: AccessRow; decision: "keep" | "remove" | null; reason: string | null; decided_at: string | null; decided_by: string | null; gone_at: string | null;
+  /** Who decides an item about the reviewer's own access: the starter's email or "admin"; null is the reviewer. */
+  decider: string | null;
+  /** In My tasks only: this person decides it. */
+  mine?: boolean;
+}
 export interface Reviews { areas: { id: string; name: string; kind: string; items: number; whole: boolean }[]; reviews: Review[] }
 
 const ACCESS = ["compliance", "access"];
