@@ -389,7 +389,14 @@ class Runs:
         """An adopt whose import plan changes nothing finishes on its own, audited as an apply."""
         try:
             plan.audit_id = await self.state.audit.begin_app(
-                AppAuditEntry(actor, "infra", "infra_apply", "environment", plan.environment_id)
+                AppAuditEntry(
+                    actor,
+                    "infra",
+                    "infra_apply",
+                    "environment",
+                    plan.environment_id,
+                    {"plan": plan.id},
+                )
             )
         except AuditUnavailable:
             return  # the plan stays ready; the user applies it

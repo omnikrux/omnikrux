@@ -26,6 +26,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel
 from sqlalchemy import and_, case, delete, func, not_, or_, select, text, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 from starlette.requests import HTTPConnection
 
 from omnikrux.audit.models import AuditRecord, ChainHead
@@ -906,12 +907,18 @@ class AuditLog:
         return past is not None and max(past, need or 0) <= status.good_through
 
     async def export(
-        self, start: datetime, end: datetime, after: tuple[datetime, int] | None = None
+        self,
+        start: datetime,
+        end: datetime,
+        after: tuple[datetime, int] | None = None,
+        where: ColumnElement[bool] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Every record started in [start, end), oldest first, as `fields` gives it; read in
-        batches, each its own short read."""
+        batches, each its own short read. With `where`, only the records it matches."""
         r = AuditRecord
         query = select(r).where(r.started_at >= start, r.started_at < end)
+        if where is not None:
+            query = query.where(where)
         last = after
         while True:
             page = query if last is None else query.where(tuple_(r.started_at, r.id) > last)

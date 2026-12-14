@@ -77,6 +77,46 @@ async def _audit_records(request: Request, start: date, end: date) -> tuple[list
             return records, chain
 
 
+async def _changes(request: Request, start: date, end: date) -> tuple[dict | None, str]:
+    """The period's change log from the hub, and the README line saying what came of it."""
+    query = urlencode({"start": start.isoformat(), "end": end.isoformat()})
+    try:
+        got = await request.app.state.hub.call(
+            "GET", f"/internal/compliance/changes?{query}", person=identity_of(request)
+        )
+    except HubAnswered as exc:
+        if exc.status == 403:
+            return None, "Change log: NOT included. Reading it takes Auditor on OmniKrux."
+        raise fail(502, "hub_unavailable", "The change log couldn't be read.") from None
+    except HubUnreachable:
+        raise fail(502, "hub_unavailable", "The hub can't be reached.") from None
+    if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
+        raise fail(502, "hub_unavailable", "The hub gave a change log this can't read.")
+    cut = " Only the oldest are here: the log was cut." if got["truncated"] else ""
+    return got, f"Change log: {len(got['changes'])} changes, in changes.csv and changes.json.{cut}"
+
+
+CHANGE_COLUMNS = ["when (UTC)", "app", "action", "target", "actor", "approver", "break-glass",
+                  "plan or request", "outcome"]  # fmt: skip
+
+
+def _change_row(c: dict) -> list:
+    target = "/".join(x for x in (c["cluster"], c["namespace"], c["kind"], c["name"]) if x)
+    return [c["at"][:19].replace("T", " "), c["app"], c["action"], target, c["actor"],
+            c["approver"] or "", "yes" if c["break_glass"] else "no",
+            c["plan"] or c["request"] or "", c["outcome"]]  # fmt: skip
+
+
+def add_changes(out, layout: str, log: dict) -> None:
+    """The change log under the change management control (OPS-17), as CSV and JSON."""
+    rows = [_change_row(c) for c in log["changes"]]
+    text = json.dumps({"read_at": log["read_at"], "truncated": log["truncated"],
+                       "changes": [dict(zip(CHANGE_COLUMNS, r)) for r in rows]})  # fmt: skip
+    for folder in folders(("OPS-17",), layout):
+        out.writestr(f"{folder}/changes.csv", _csv(CHANGE_COLUMNS, rows))
+        out.writestr(f"{folder}/changes.json", text)
+
+
 def add_file(out, layout: str, e, blob: bytes, box: SecretBox) -> None:
     data = box.decrypt(blob)
     for folder in folders(e.controls, layout):
@@ -109,16 +149,22 @@ def build(out, layout: str, found: dict, soa: list) -> None:
         for folder in folders(doc.controls, layout):
             out.writestr(f"{folder}/policies/{doc.id}.txt", text)
     checks: dict[str, list] = {}
+    each: dict[tuple[str, str], list] = {}  # one file per check too, for an auditor's sample
     for s in found["scans"]:
         for r in s.results:
+            row = [s.id, f"{s.finished_at:%Y-%m-%d %H:%M}", r["check"], r["target"] or "",
+                   r["status"], r["title"], r["found"]]  # fmt: skip
             for folder in folders(r["controls"], layout):
-                checks.setdefault(folder, []).append(
-                    [s.id, f"{s.finished_at:%Y-%m-%d %H:%M}", r["check"], r["target"] or "",
-                     r["status"], r["title"], r["found"]]
-                )  # fmt: skip
+                checks.setdefault(folder, []).append(row)
+                each.setdefault((folder, r["check"]), []).append(row)
+    header = ["scan", "when (UTC)", "check", "target", "status", "title", "found"]
     for folder, rows in checks.items():
-        header = ["scan", "when (UTC)", "check", "target", "status", "title", "found"]
         out.writestr(f"{folder}/omnikrux-checks.csv", _csv(header, rows))
+    for (folder, check), rows in each.items():
+        out.writestr(f"{folder}/checks/{check}.csv", _csv(header, rows))
+        out.writestr(
+            f"{folder}/checks/{check}.json", json.dumps([dict(zip(header, r)) for r in rows])
+        )
     for check in alerting.CHECKS:  # one CSV and one JSON a check, under each folder it answers
         rows, records = alerting.files(check, found["scans"])
         for folder in folders(check.controls, layout) if rows else ():
@@ -147,6 +193,7 @@ async def export(
         answered = await session.scalars(select(Record).where(Record.kind == "soa"))
         soa = [r.fields for r in answered]
     records, chain = await _audit_records(request, start, end)
+    log, changed = await _changes(request, start, end)
     name = row.fields["title"]
 
     async def work():
@@ -159,6 +206,8 @@ async def export(
                     if blob is not None:  # deleted since the export began
                         await asyncio.to_thread(add_file, out, layout, e, blob, box)
             await asyncio.to_thread(build, out, layout, found, soa)
+            if log is not None:
+                await asyncio.to_thread(add_changes, out, layout, log)
             if chain is None:
                 audit = (
                     "Audit records: NOT included. Reading them takes Auditor on OmniKrux; "
@@ -172,12 +221,13 @@ async def export(
                 f"OmniKrux evidence export, {layout}.\n"
                 f"Audit period: {name}, {start} to {end}.\n"
                 f"A folder holds what the period has for that control. A control with no folder "
-                f"has nothing recorded here.\n{audit}\n",
+                f"has nothing recorded here.\n{audit}\n{changed}\n",
             )
         file.seek(0)
         return file
 
-    details = {"period": row.id, "layout": layout, "audit_records": chain is not None}
+    details = {"period": row.id, "layout": layout, "audit_records": chain is not None,
+               "change_log": log is not None}  # fmt: skip
     file = await scan.audited(
         state, actor_of(request), "compliance_export", "Export", name, details, work
     )

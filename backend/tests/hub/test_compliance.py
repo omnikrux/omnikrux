@@ -14,7 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from omnikrux.audit.api import keep_floor, keep_setting
-from omnikrux.audit.store import AppAuditEntry, ChainStatus
+from omnikrux.audit.store import AppAuditEntry, AuditEntry, ChainStatus
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.config import Settings
 from omnikrux.hub.address import save_address
@@ -844,6 +844,51 @@ def test_the_periods_records_come_in_pages(hub, monkeypatch):
         after = {"after": page["next"]}
     assert seen == sorted(set(seen)) and len(seen) > 1
     assert len(records(hub, "audit_export")) == 1
+
+
+def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
+    audit = hub.app.state.audit
+    glass = f"{USERNAME} (break-glass)"
+
+    def change(action, actor, details=None, cluster="c1"):
+        entry = AuditEntry(actor, action, cluster, "web", "Deployment", "api", details)
+        return hub.run(audit.begin(entry))
+
+    change("scale", glass, {"title": "Scale", "approval": "break-glass, no second person"})
+    change("edit", "local", {"approved_by": glass, "request": "req-1"})
+    change("shell", glass)  # a session, never a change
+    hub.run(audit.begin_app(AppAuditEntry("ana", "monitoring", "delete", "dashboard", "x")))
+    hub.run(audit.begin_app(AppAuditEntry("token ci", "infra", "infra_apply", "environment",
+                                          "prod", {"plan": "plan-1", "approved_by": "x@y"})))  # fmt: skip
+    hub.run(audit.begin_app(AppAuditEntry(glass, "infra", "infra_plan", "environment", "prod")))
+    hub.run(audit.begin_app(AppAuditEntry("ana", "infra", "infra_protect", "environment", "prod",
+                                          {"protected": False})))  # fmt: skip
+    today = datetime.now(UTC).date().isoformat()
+    path = f"{INTERNAL}/internal/compliance/changes?start={today}&end={today}"
+    email = HUB_KEYS["join_key_email"]
+    assert hub.get(path, headers={HEADER: email}).status_code == 403
+    as_glass = hub.get(path, headers={HEADER: KEY, PERSON: person(hub, hub.secret)})
+    assert as_glass.status_code == 200  # break-glass holds Auditor on OmniKrux
+    read = hub.get(path, headers={HEADER: KEY}).json()
+    one, two, three, four = read["changes"]
+    assert (one["action"], one["actor_kind"], one["break_glass"]) == ("scale", "break_glass", True)
+    assert (one["cluster_id"], one["namespace"], one["name"], one["approver"]) == (
+        "c1",
+        "web",
+        "api",
+        None,
+    )
+    assert (two["actor_kind"], two["approver"]) == ("local", glass)
+    assert (two["request"], two["break_glass"]) == ("req-1", True)
+    assert (three["app"], three["plan"], three["actor_kind"]) == ("infra", "plan-1", "unknown")
+    assert (four["action"], four["protected"], three["protected"]) == ("infra_protect", False, None)
+    assert read["truncated"] is False and "diff" not in one and "details" not in one
+    monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_CAP", 2)
+    read = hub.get(path, headers={HEADER: KEY}).json()
+    assert len(read["changes"]) == 2 and read["truncated"] is True
+    bad = hub.get(f"{INTERNAL}/internal/compliance/changes?start={today}&end=9999-12-31",
+                  headers={HEADER: KEY})  # fmt: skip
+    assert bad.status_code == 422
 
 
 def test_only_compliance_paths_admit_a_member():

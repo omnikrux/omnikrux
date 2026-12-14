@@ -13,10 +13,17 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from omnikrux.audit.api import AUDIT_HOLD_KEY, keep_floor, keep_setting
-from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
+from omnikrux.audit.store import (
+    LOCAL_ACTOR,
+    SYSTEM_ACTOR,
+    AppAuditEntry,
+    AuditRecord,
+    AuditUnavailable,
+    no_audit_message,
+)
 from omnikrux.backup import CHAINS
 from omnikrux.clusters.kubeconfig import plain_cluster
 from omnikrux.hub.address import is_local, public_address
@@ -414,6 +421,76 @@ async def period_audit(
     more = len(records) == AUDIT_PAGE
     next_page = f"{records[-1]['started_at']},{records[-1]['id']}" if more else None
     return head | {"records": records, "next": next_page}
+
+
+# The audit actions that change a cluster or a cloud environment (G6b, OPS-17).
+KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
+                "uncordon", "drain")  # fmt: skip
+CHANGES = or_(
+    and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
+    AuditRecord.action.in_(("infra_apply", "infra_protect")),
+)
+# shortcut: the oldest 3,000 changes of a period only, said as truncated; page it like the
+# audit export when an install makes more changes than that in one audit period.
+CHANGES_CAP = 3000
+
+
+def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
+    def kind(actor: str) -> str:
+        known = {SYSTEM_ACTOR: "system", LOCAL_ACTOR: "local"}
+        return kinds.get(actor) or known.get(actor, "unknown")
+
+    details = json.loads(record["details"] or "{}")
+    actor, approver = record["actor"], details.get("approved_by")
+    return {
+        "id": record["id"],
+        "at": record["started_at"],
+        "app": record["app"],
+        "action": record["action"],
+        "cluster_id": record["cluster_id"],
+        "cluster": record["cluster_name"],
+        "namespace": record["namespace"],
+        "kind": record["kind"],
+        "name": record["name"],
+        "outcome": record["outcome"],
+        "actor": actor,
+        "actor_kind": kind(actor),
+        "approver": approver,
+        # "approval" is set only on a break-glass change made without a second person
+        "break_glass": "approval" in details
+        or details.get("approver_sign_in") == "break_glass"
+        or "break_glass" in (kind(actor), approver and kind(approver)),
+        "plan": details.get("plan"),
+        "request": details.get("request"),
+        "protected": details.get("protected"),
+    }
+
+
+@internal.get("/compliance/changes")
+async def period_changes(request: Request, start: date, end: date) -> dict[str, Any]:
+    """For the Compliance app's change checks and export only: every change to a cluster or a
+    cloud environment started from `start` to `end`, oldest first, with who made it, who
+    approved it and whether break-glass was used. Never the diff or the reasons. For a person
+    (the export), only with Auditor on OmniKrux, as the audit records."""
+    if caller(request) != "compliance":
+        raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
+    if PERSON in request.headers and not can(await _scanner(request), HUB_APP, "auditor"):
+        raise _fail(403, "forbidden", "Reading the change log takes Auditor on OmniKrux.")
+    try:
+        since = datetime.combine(start, time(), UTC)
+        until = datetime.combine(end + timedelta(days=1), time(), UTC)
+    except (ValueError, OverflowError):
+        raise _fail(422, "bad_range", "That range can't be read.") from None
+    kinds = await request.app.state.people.actors()
+    changes: list[dict[str, Any]] = []
+    truncated = False
+    async for record in request.app.state.audit.export(since, until, where=CHANGES):
+        if len(changes) == CHANGES_CAP:
+            truncated = True
+            break
+        changes.append(_change(record, kinds))
+    read_at = datetime.now(UTC).isoformat()
+    return {"read_at": read_at, "changes": changes, "truncated": truncated}
 
 
 @internal.post("/compliance/on")
