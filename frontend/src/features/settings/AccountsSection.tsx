@@ -50,7 +50,8 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
       {check.problems.map((problem, index) => <p className={s.warning} key={`${index}:${problem}`}>{problem}</p>)}
     </div>
     <div className={s.controls}>
-      <button type="button" disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => void checkNow()}>{checking ? "Checking…" : "Check now"}</button>
+      {/* aria-disabled, not disabled: a disabled button drops the keyboard focus to the page. */}
+      <button type="button" aria-disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => { if (!checking) void checkNow(); }}>{checking ? "Checking…" : "Check now"}</button>
       <button type="button" disabled={checking} aria-label={`Edit ${account.name}`} onClick={onEdit}>Edit</button>
       <button type="button" disabled={checking} aria-label={`Remove ${account.name}`} onClick={onRemove}>Remove</button>
     </div>

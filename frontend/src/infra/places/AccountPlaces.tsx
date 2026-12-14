@@ -76,7 +76,24 @@ function GitRow({ account }: { account: Account }) {
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
       {q.data !== undefined && (admin ? <GitForm account={account} repo={q.data} />
         : <p className={shared.hint}>{q.data ? `Also committed to ${q.data.url}, branch ${q.data.branch}.` : "The code stays inside OmniKrux."}</p>)}
-      {!admin && q.data?.error && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The last try failed.</b> {q.data.error.message}</span></p>}
+      {!admin && q.data?.error && <GitError title="The last try failed." raw={q.data.error.message} />}
+    </div>
+  );
+}
+
+/** Git's own words as one plain sentence; anything unknown says only that it failed. */
+export function gitProblem(raw: string): string {
+  if (/could not resolve host|connection (refused|timed out)|failed to connect|couldn't connect/i.test(raw)) return "No server answered at that address. Check the address.";
+  if (/authentication failed|could not read (username|password)|access denied|\b40[13]\b/i.test(raw)) return "The server refused the access token. Check the token and what it may read and write.";
+  if (/not found|does not appear to be a git repository|\b404\b/i.test(raw)) return "There is no repo at that address, or the token may not see it.";
+  return "Git could not use the repo.";
+}
+
+function GitError({ title, raw }: { title: string; raw: string }) {
+  const plain = gitProblem(raw);
+  return (
+    <div className={shared.alert} data-tone="bad" role="alert">
+      <span><b>{title}</b> {plain}<details><summary>What Git said</summary>{raw}</details></span>
     </div>
   );
 }
@@ -103,6 +120,9 @@ function GitForm({ account, repo }: { account: Account; repo: Repo | null }) {
   const save = () => run(async () => {
     client.setQueryData(repoKey(account.id), await saveRepo(account.id, { url: url.trim(), branch: branch.trim(), folder: folder.trim(), ...(token ? { token } : {}) }));
     setToken("");
+    // Saved is not working: ask the repo before saying the code is on its way.
+    const r = await testRepo(account.id);
+    if (!r.ok) throw new Error(r.message);
     return "Saved. OmniKrux is writing the code to the repo.";
   });
   const test = () => run(async () => {
@@ -147,8 +167,8 @@ function GitForm({ account, repo }: { account: Account; repo: Repo | null }) {
       </div>
       {removing && <p className={shared.hint} role="status">The code stays inside OmniKrux and in the repo. OmniKrux stops committing and reading it.</p>}
       <p role="status">{note}</p>
-      {bad && <p className={shared.alert} data-tone="bad" role="alert">{bad}</p>}
-      {repo?.error && repo.error.message !== bad && <p className={shared.alert} data-tone="bad" role="alert"><span><b>The last try failed.</b> {repo.error.message}</span></p>}
+      {bad && <GitError title="That did not work." raw={bad} />}
+      {repo?.error && repo.error.message !== bad && <GitError title="The last try failed." raw={repo.error.message} />}
       {repo && (
         <p className={shared.hint}>
           {repo.last_commit ? <>Last commit <code>{repo.last_commit.sha.slice(0, 8)}</code> {ago(repo.last_commit.at, now)}: {repo.last_commit.message}</> : "No commit yet."}

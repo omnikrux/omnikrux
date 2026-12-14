@@ -3,22 +3,25 @@ put it back, accept it into the code, or always expect this kind of change. Who 
 is read lazily from the resource's activity log, the same reader and cache Debug uses, and only
 from the one event on that resource that explains it. Nothing is guessed."""
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from omnikrux.audit.store import actor_of
 from omnikrux.infra import code_edit, debug, history  # debug is still loading: it imports routes
 from omnikrux.infra.engine.changes import ARGUMENT, SENSITIVE, UNKNOWN, _plain
 from omnikrux.infra.engine.runs import Busy
+from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.environments import (
     MISSING,
     RUN_GOING,
     begin,
+    draft_of,
     drift_items,
     finish,
     keep,
@@ -29,6 +32,7 @@ from omnikrux.infra.environments import (
     put_back,
     state_of,
 )
+from omnikrux.infra.migrations.versions.i0009_drift import BUILTIN
 from omnikrux.infra.models import (
     Account,
     Drift,
@@ -62,14 +66,20 @@ PREFIXES = {
     "cloudflare_": "cloudflare",
     "oci_": "oci",
 }
+# a field of a key with several cloud resources is named `<address>.<name>`
+ADDRESS = re.compile(rf"((?:{'|'.join(PREFIXES)})\w*\.[^.\[]+(?:\[[^\]]*\])?)\.(.+)")
+TAGS_ALL = re.compile(r"(^|\.)tags_all(?=\.|$)")  # AWS says every tag twice
+TAG_MAP = re.compile(r"(tags|labels|resource_labels)\.[^.\[\]]+")
 PAGES = 5  # activity-log pages read to reach back to the change
 LATE = timedelta(minutes=15)  # how late CloudTrail may deliver an event
 NO_EVENT = ("No activity-log event explains this change. It may be older than 90 days, or "
             "logging was off when it happened.")  # fmt: skip
 CANT_KEEP = ("OmniKrux can't write this value into the definition. Put it back, or change the "
              "definition in Build.")  # fmt: skip
-OTHERS = ("Accepting this takes every live value of the resource, so decide its other changes "
-          "first.")  # fmt: skip
+OTHERS = ("Accepting this takes every live value of the resource, and one of them is a secret "
+          "OmniKrux does not write. Put that one back first.")  # fmt: skip
+TOGETHER = ("Accepting takes every change of this resource, and the list is not the one you "
+            "confirmed. Reload, check it and accept again.")  # fmt: skip
 IN_CODE = ("OmniKrux can't write this value into the code field by field. Put it back, or change "
            "the code in Code mode.")  # fmt: skip
 # Azure application ids of its portal and CLI, as an Activity Log event's claims name them
@@ -82,6 +92,20 @@ router = APIRouter()
 
 class Choice(BaseModel):
     choice: Literal["accept", "put_back", "expect"]
+    # accept: the resource's other changes the person confirmed it takes along
+    together: list[str] = Field(default=[], max_length=500)
+
+
+class NewRule(BaseModel):
+    provider: Literal[tuple(sorted(set(PREFIXES.values())))]
+    resource_type: str = Field(min_length=1, max_length=200)
+    field: str = Field(min_length=1, max_length=500)
+
+
+def split(field: str) -> tuple[str | None, str]:
+    """(the address in front of the field's name, or None; the name)."""
+    found = ADDRESS.fullmatch(field)
+    return (found[1], found[2]) if found else (None, field)
 
 
 def suggestion_of(field: str | None, missing: bool, extra: bool) -> str | None:
@@ -116,8 +140,10 @@ def found_in(listed: list[dict]) -> list[dict]:
         elif change["action"] == "delete":
             out.append(base | {"extra": True})
         elif change["action"] in FIELDED:
+            names = {f["name"] for f in change["fields"]}
             for field in change["fields"]:
-                if field["after"] == UNKNOWN:
+                twin = TAGS_ALL.sub(r"\1tags", field["name"])
+                if field["after"] == UNKNOWN or (twin != field["name"] and twin in names):
                     continue
                 hidden = SENSITIVE in (field["before"], field["after"])
                 out.append(base | {"field": field["name"], "sensitive": hidden,
@@ -136,13 +162,17 @@ def counted(listed: list[dict], expected: set[tuple[str, str | None]]) -> list[d
     return out
 
 
-# shortcut: rules match field names exactly, so a key with several cloud resources (fields named
-# `<address>.<field>`) is not hidden by them; match by address too if users ask
+def covers(rule: ExpectedRule, field: str | None) -> bool:
+    """A rule names the field alone; one saved with the address in front still matches."""
+    return field is not None and rule.field in (field, split(field)[1])
+
+
 def rule_for(rules: list[ExpectedRule], provider: str, type_: str, field: str | None):
     return next(
-        (r for r in rules if (r.provider, r.resource_type, r.field) == (provider, type_, field)),
+        (r for r in rules
+         if (r.provider, r.resource_type) == (provider, type_) and covers(r, field)),
         None,
-    )
+    )  # fmt: skip
 
 
 async def record(session, environment: Environment, listed: list[dict], now: datetime) -> list:
@@ -202,7 +232,7 @@ async def recount(request: Request, session, environment: Environment) -> None:
     now expected left out: only expected drift left is In sync, with no bell."""
     drift = environment.drift or {}
     row = drift.get("history_id") and await session.get(History, drift["history_id"])
-    if drift.get("status") != "drifted" or not row:
+    if drift.get("status") not in ("drifted", "in_sync") or not row or row.result != "done":
         return
     expected = set(
         (await session.execute(
@@ -217,6 +247,8 @@ async def recount(request: Request, session, environment: Environment) -> None:
         drift, row, drift["checked_at"], history.counts(counted(row.changes, expected))
     )
     new["actor"] = actor_of(request) if new["status"] == "in_sync" else drift.get("actor")
+    if drift["status"] == "in_sync" and new["status"] == "drifted":
+        new["noticed"] = True  # shown again by hand: no bell
     environment.drift = new
 
 
@@ -333,7 +365,7 @@ async def decide(decision_id: str, body: Choice, request: Request, session: Sess
             other.decided_by, other.decided_at = actor_of(request), request.app.state.clock()
         await session.commit()
     elif body.choice == "accept":
-        await accept(request, session, environment, row)
+        await accept(request, session, environment, row, body.together)
         from omnikrux.infra import places  # places builds on these routes
 
         places.commit_soon(request.app.state, environment.id,
@@ -358,9 +390,89 @@ async def list_rules(session: Session) -> dict:
     return {"items": [rule_out(r) for r in rules]}
 
 
+async def recount_all(request: Request, session, environment_ids: set[str]) -> None:
+    for environment_id in environment_ids:
+        environment = await session.get(Environment, environment_id)
+        if environment is not None:
+            await recount(request, session, environment)
+
+
+async def hide(request: Request, session, rule: ExpectedRule) -> int:
+    """Every pending row the rule matches is expected now, and its environment counted again."""
+    now, actor = request.app.state.clock(), actor_of(request)
+    await session.flush()
+    pending = await session.scalars(
+        select(Drift).where(
+            Drift.outcome == "pending",
+            Drift.provider == rule.provider,
+            Drift.resource_type == rule.resource_type,
+        )
+    )
+    matched = [row for row in pending if covers(rule, row.field)]
+    for row in matched:
+        row.outcome, row.rule_id = "expected", rule.id
+        row.decided_by, row.decided_at = actor, now
+    await session.flush()
+    await recount_all(request, session, {row.environment_id for row in matched})
+    return len(matched)
+
+
+async def rule_of(request: Request, session, provider: str, type_: str, field: str):
+    """The rule for this kind of change, made if there is none; a built-in one comes back as
+    built-in."""
+    rule = await session.scalar(
+        select(ExpectedRule).where(
+            ExpectedRule.provider == provider,
+            ExpectedRule.resource_type == type_,
+            ExpectedRule.field == field,
+        )
+    )
+    if rule is not None:
+        return rule
+    number = next((n for n, b in enumerate(BUILTIN, 1) if b == (provider, type_, field)), None)
+    rule = ExpectedRule(
+        id=f"builtin{number}" if number else uuid.uuid4().hex, provider=provider,
+        resource_type=type_, field=field, source="builtin" if number else "user",
+        created_by=None if number else actor_of(request), created_at=request.app.state.clock(),
+    )  # fmt: skip
+    session.add(rule)
+    return rule
+
+
+async def add_rules(request: Request, session, wanted: list[tuple], target: str) -> list:
+    record = await begin(request, "infra_environment_change", "expected_change", target,
+                         {"add": [list(w) for w in wanted]})  # fmt: skip
+    try:
+        rules = []
+        for provider, type_, field in wanted:
+            rules.append(await rule_of(request, session, provider, type_, field))
+            await hide(request, session, rules[-1])
+        await session.commit()
+    except BaseException:
+        await finish(request, record, False, "The rule could not be saved.")
+        raise
+    await finish(request, record, True)
+    return rules
+
+
+@router.post("/drift/expected")
+async def add_rule(body: NewRule, request: Request, session: Session) -> dict:
+    require(request, "infra", "operator")
+    wanted = (body.provider, body.resource_type, body.field)
+    rules = await add_rules(request, session, [wanted], f"{body.resource_type}.{body.field}")
+    return rule_out(rules[0])
+
+
+@router.post("/drift/expected/builtin")
+async def restore_builtin(request: Request, session: Session) -> dict:
+    require(request, "infra", "operator")
+    rules = await add_rules(request, session, BUILTIN, "built-in rules")
+    return {"items": [rule_out(r) for r in rules]}
+
+
 @router.delete("/drift/expected/{rule_id}", status_code=204)
 async def remove_rule(rule_id: str, request: Request, session: Session) -> Response:
-    """Rows it hid stay hidden until the next check, which shows them again if still there."""
+    """What the rule hid is listed again."""
     rule = await session.get(ExpectedRule, rule_id)
     if rule is None:
         raise fail(404, "not_found", "This expected change is no longer listed.")
@@ -368,6 +480,20 @@ async def remove_rule(rule_id: str, request: Request, session: Session) -> Respo
                          f"{rule.resource_type}.{rule.field}", {"remove": rule.provider})  # fmt: skip
     try:
         await session.delete(rule)
+        await session.flush()
+        rules = list(await session.scalars(select(ExpectedRule)))
+        hidden = list(
+            await session.scalars(
+                select(Drift).where(Drift.rule_id == rule_id, Drift.outcome == "expected")
+            )
+        )
+        for row in hidden:
+            other = rule_for(rules, row.provider, row.resource_type, row.field)
+            row.rule_id = other and other.id
+            if other is None:
+                row.outcome, row.decided_by, row.decided_at = "pending", None, None
+        await session.flush()
+        await recount_all(request, session, {row.environment_id for row in hidden})
         await session.commit()
     except BaseException:
         await finish(request, record, False, "The rule could not be removed.")
@@ -379,45 +505,107 @@ async def remove_rule(rule_id: str, request: Request, session: Session) -> Respo
 # ---------------------------------------------------------------- the three choices
 
 
-async def accept(request: Request, session, environment: Environment, row: Drift) -> None:
-    """Today's keep, for this one field: a top-level argument of the main resource is written
-    into the definition's extras (which win over what is written); anything else takes the live
-    values the last sync read for the resource, the way Build's keep does."""
+async def taken_along(
+    session, environment: Environment, row: Drift, together: list[str]
+) -> tuple[list[Drift], bool]:
+    """The resource's other pending changes this accept writes too (exactly the ones the person
+    confirmed), and whether one is left that is never written (a secret, a missing resource)."""
+    others = list(
+        await session.scalars(
+            select(Drift).where(
+                Drift.environment_id == environment.id, Drift.key == row.key,
+                Drift.outcome == "pending", Drift.id != row.id,
+            )
+        )
+    )  # fmt: skip
+    writable = [o for o in others if not (o.missing or o.extra or o.sensitive)]
+    if {o.id for o in writable} != set(together):
+        raise fail(409, "confirm_all", TOGETHER)
+    return writable, len(writable) < len(others)
+
+
+async def build_items(
+    request: Request, session, environment: Environment, rows: list[Drift]
+) -> tuple[list[dict], bool]:
+    """What each row writes into its definition, and whether a row has no place of its own."""
+    key = rows[0].key
+    code, _ = await draft_of(request, session, environment)
+    main = next(
+        (b.address for f, t in sorted(code.items()) for b in code_edit.blocks(f, t)
+         if key_of(b.address) == key),
+        None,
+    )  # fmt: skip
+    items, unwritten = {}, False
+    for row in rows:
+        address, name = split(row.field or "")
+        name = TAGS_ALL.sub(r"\1tags", name)
+        type_ = address.split(".")[0] if address else row.resource_type
+        on_main = address in (None, main)
+        if on_main and ARGUMENT.fullmatch(name) and _plain(row.cloud):
+            items[f"extras.{name}"] = row.cloud
+        elif on_main and main and (entry := TAG_MAP.fullmatch(name)):
+            # the whole map, as written, with this one entry changed
+            try:
+                code = code_edit.accepted(code, key, type_, f"{main}.{name}", row.cloud)
+            except ValueError:
+                unwritten = True
+                continue
+            items[f"extras.{entry[1]}"] = next(
+                code_edit.literal(i.value)
+                for f, t in code.items() for b in code_edit.blocks(f, t) if b.address == main
+                for i in b.items if i.name == entry[1]
+            )  # fmt: skip
+        elif (type_, name) == (
+            "aws_s3_bucket_versioning",
+            "versioning_configuration[0].status",
+        ) and (row.cloud in ("Enabled", "Suspended")):
+            items["core.versioning"] = row.cloud == "Enabled"
+        else:
+            unwritten = True
+    return [{"key": key, "field": f, "live": v} for f, v in items.items()], unwritten
+
+
+async def accept(
+    request: Request, session, environment: Environment, row: Drift, together: list[str]
+) -> None:
+    """Today's keep, for this change and the resource's others: each is written into the
+    definition's extras (which win over what is written) or core; one with no place of its own
+    takes the live values the last sync read for the resource, the way Build's keep does."""
     if environment.code:
-        return await accept_in_code(request, session, environment, row)
+        return await accept_in_code(request, session, environment, row, together)
     if row.missing:
         raise fail(409, "missing", MISSING)
     if row.extra or row.sensitive:
         raise fail(422, "cant_keep", CANT_KEEP)
-    if ARGUMENT.fullmatch(row.field or "") and _plain(row.cloud):
-        items = [{"key": row.key, "field": f"extras.{row.field}", "live": row.cloud}]
-    else:  # keeps every live value of the resource: only when it is the last change left
-        others = await session.scalar(
-            select(func.count()).where(
-                Drift.environment_id == environment.id, Drift.key == row.key,
-                Drift.outcome == "pending", Drift.id != row.id,
-            )
-        )  # fmt: skip
-        if others:
+    others, left = await taken_along(session, environment, row, together)
+    rows = [row, *others]
+    items, unwritten = await build_items(request, session, environment, rows)
+    if unwritten:  # keeps every live value of the resource
+        if left:
             raise fail(422, "cant_keep", OTHERS)
-        items = [
+        live = [
             i
             for i in await drift_items(request, session, environment)
             if i["key"] == row.key and not i.get("missing")
         ]
-    if not items:
-        raise fail(422, "cant_keep", CANT_KEEP)
-    await keep(request, session, environment, row.key, items, [row])
+        if not live:
+            raise fail(422, "cant_keep", CANT_KEEP)
+        items = live + items  # what the check saw is newer than the last sync
+    await keep(request, session, environment, row.key, items, rows)
 
 
-async def accept_in_code(request: Request, session, environment: Environment, row: Drift) -> None:
-    """Written code: the field's cloud value is written into its block (only that argument's
+async def accept_in_code(
+    request: Request, session, environment: Environment, row: Drift, together: list[str]
+) -> None:
+    """Written code: each field's cloud value is written into its block (only that argument's
     lines change), the way keep writes it into a definition. The cloud has it already, so
     nothing is planned; ready plans of the old code are cancelled."""
     if row.missing:
         raise fail(409, "missing", MISSING)
     if row.extra or row.sensitive:
         raise fail(422, "cant_keep", IN_CODE)
+    others, _ = await taken_along(session, environment, row, together)
+    rows = [row, *others]
     runs = request.app.state.runs
     try:
         runs.claim(environment.id)  # never under a plan or apply of this code
@@ -425,16 +613,17 @@ async def accept_in_code(request: Request, session, environment: Environment, ro
         raise fail(409, "run_going", RUN_GOING) from None
     try:
         await session.refresh(environment)  # the code an apply kept while this waited
+        files = environment.code
         try:
-            files = code_edit.accepted(
-                environment.code, row.key, row.resource_type, row.field or "", row.cloud
-            )
+            for one in rows:
+                field = TAGS_ALL.sub(r"\1tags", one.field or "")
+                files = code_edit.accepted(files, one.key, one.resource_type, field, one.cloud)
         except ValueError:
             raise fail(422, "cant_keep", IN_CODE) from None
         files = await code_edit.formatted(runs, files)
         await code_edit.refuse_secrets(request, session, environment, files)
-        await keep(request, session, environment, row.key, [{"field": row.field}], [row],
-                   code=files)  # fmt: skip
+        await keep(request, session, environment, row.key, [{"field": r.field} for r in rows],
+                   rows, code=files)  # fmt: skip
     finally:
         runs.release(environment.id)
 
@@ -442,57 +631,30 @@ async def accept_in_code(request: Request, session, environment: Environment, ro
 async def expect(
     request: Request, session, environment: Environment, row: Drift
 ) -> tuple[ExpectedRule, int]:
-    """A rule for this kind of change; every pending row it matches is hidden, and each
-    environment they belong to is counted again."""
+    """A rule for this kind of change (its plain field name); every pending row it matches is
+    hidden, and each environment they belong to is counted again."""
     if row.field is None:
         raise fail(422, "cant_expect", "Only a changed field can be expected. Put the resource "
                                        "back or change the code.")  # fmt: skip
-    what = f"{row.resource_type}.{row.field}"
+    field = split(row.field)[1]
+    what = f"{row.resource_type}.{field}"
     record = await begin(request, "infra_environment_change", "expected_change", what,
                          {"add": row.provider, "environment": environment.id})  # fmt: skip
     try:
         now, actor = request.app.state.clock(), actor_of(request)
-        rule = await session.scalar(
-            select(ExpectedRule).where(
-                ExpectedRule.provider == row.provider,
-                ExpectedRule.resource_type == row.resource_type,
-                ExpectedRule.field == row.field,
-            )
-        )
-        if rule is None:
-            rule = ExpectedRule(id=uuid.uuid4().hex, provider=row.provider,
-                                resource_type=row.resource_type, field=row.field, source="user",
-                                created_by=actor, created_at=now)  # fmt: skip
-            session.add(rule)
-        matched = list(
-            await session.scalars(
-                select(Drift).where(
-                    Drift.outcome == "pending",
-                    Drift.provider == row.provider,
-                    Drift.resource_type == row.resource_type,
-                    Drift.field == row.field,
-                )
-            )
-        )
-        for found in matched:
-            found.outcome, found.rule_id = "expected", rule.id
-            found.decided_by, found.decided_at = actor, now
-        await session.flush()
-        for environment_id in {m.environment_id for m in matched}:
-            other = await session.get(Environment, environment_id)
-            if other is not None:
-                await recount(request, session, other)
+        rule = await rule_of(request, session, row.provider, row.resource_type, field)
+        hidden = await hide(request, session, rule)
         await history.record(
             request.app.state, session, environment_id=environment.id, kind="decision",
             actor=actor, started=now, result="done", changes=[], output=[],
-            message=f"Expected: {row.resource_type}.{row.field}, {len(matched)} hidden.",
+            message=f"Expected: {what}, {hidden} hidden.",
         )  # fmt: skip
         await session.commit()
     except BaseException:
         await finish(request, record, False, "The rule could not be saved.")
         raise
     await finish(request, record, True)
-    return rule, len(matched)
+    return rule, hidden
 
 
 # ---------------------------------------------------------------- the source

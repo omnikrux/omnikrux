@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { CloudSettings } from "../CloudSettings";
 import { headline } from "./Drift";
+import { gitProblem } from "../places/AccountPlaces";
+import { inputProblem } from "../../features/settings/ConnectAccountDialog";
 import type { Decision, Rule, Source } from "./api";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -87,7 +89,8 @@ describe("drift decisions", () => {
     routes["GET /api/infra/drift/decisions/d1/source"] = () => (tries++ ? [200, found] : [200, { ...found, status: "unavailable", reason: null, message: "Access was refused." }]);
     open();
     expect(await screen.findByText(/Access was refused/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("Who made it: unknown")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check the log again" }));
     expect(await screen.findByText("ModifyDBInstance")).toBeTruthy();
   });
 
@@ -140,14 +143,32 @@ describe("drift decisions", () => {
     expect(document.activeElement?.textContent).toContain("core.instance_type Hidden: 3 changes");
   });
 
-  it("shows hidden rows read only with the rule", async () => {
+  it("shows hidden rows with the rule and stops hiding them, with Undo", async () => {
     open();
     await screen.findByRole("heading", { name: "Public access setting changed" });
     routes["GET /api/infra/drift/decisions?expected=1"] = () => [200, { items: [row("x1", { rule, field: "core.desired_capacity" })], total: 0, expected: 1, environments: [], checked_at: iso() }];
     fireEvent.click(screen.getByRole("button", { name: "1 expected change hidden, show" }));
     const list = within(await screen.findByRole("list", { name: "Expected changes" }));
     expect(list.getByText(/Hidden by a built-in rule/)).toBeTruthy();
-    expect(list.queryByRole("button")).toBeNull();
+    expect(list.queryByRole("button", { name: "Put it back" })).toBeNull();
+    routes["POST /api/infra/drift/expected"] = () => [201, rule];
+    fireEvent.click(list.getByRole("button", { name: /Stop hiding/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(posted()[0]?.body).toEqual({ provider: "aws", resource_type: "aws_autoscaling_group", field: "desired_capacity" }));
+    expect(calls.some(c => c.method === "DELETE" && c.url === "/api/infra/drift/expected/r1")).toBe(true);
+  });
+
+  it("takes every change of one resource with one Accept, after listing them", async () => {
+    rows = [row("d1", { field: "extras.tags.owner" }), row("d2", { field: "core.versioning" })];
+    routes["POST /api/infra/drift/decisions/d1"] = () => { rows = []; return [200, { decision: row("d1", { outcome: "accepted" }), plan: null, rule: null, hidden: 0 }]; };
+    open();
+    const c = await card("Tag owner changed");
+    fireEvent.click(c.getByRole("button", { name: "Accept into code" }));
+    expect(c.getByText(/Accepting takes all 2 changes/)).toBeTruthy();
+    expect(posted()).toHaveLength(0);
+    fireEvent.click(c.getByRole("button", { name: "Accept all 2" }));
+    await waitFor(() => expect(posted()[0]?.body).toEqual({ choice: "accept", together: ["d2"] }));
+    expect(await screen.findByText(/Accepted all 2 changes into code/)).toBeTruthy();
   });
 
   it("does not claim a match it cannot know, and checks now", async () => {
@@ -164,5 +185,22 @@ describe("drift decisions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove aws_autoscaling_group desired_capacity" }));
     expect(await screen.findByText(/No rules/)).toBeTruthy();
     expect(calls.some(c => c.method === "DELETE" && c.url === "/api/infra/drift/expected/r1")).toBe(true);
+    routes["POST /api/infra/drift/expected"] = () => [201, rule];
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Restore built-in rules" }));
+    await waitFor(() => expect(posted()[1]?.url).toBe("/api/infra/drift/expected/builtin"));
+  });
+});
+
+describe("plain words for what a server or Git would refuse", () => {
+  it("says which ID is wrong before anything is sent", () => {
+    expect(inputProblem({ provider: "gcp", source: "entered", project_id: "BAD ID!", service_account_key: "{}" })).toMatch(/^Project ID is/);
+    expect(inputProblem({ provider: "azure", source: "cli", subscription_id: "nope" })).toMatch(/^Subscription ID is/);
+    expect(inputProblem({ provider: "gcp", source: "entered", project_id: "engineering-dev", service_account_key: "{}" })).toBeNull();
+  });
+
+  it("turns a Git error into a sentence", () => {
+    expect(gitProblem("fatal: unable to access 'https://nope.invalid/x.git/': Could not resolve host: nope.invalid")).not.toMatch(/fatal|unable to access/);
   });
 });

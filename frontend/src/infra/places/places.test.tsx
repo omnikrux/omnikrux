@@ -59,6 +59,7 @@ describe("Settings, per account", () => {
   });
   it("keeps the confirmation after the first connect", async () => {
     routes["PUT /api/infra/accounts/a1/repo"] = [200, { url: "https://git.example.com/me/infra.git", branch: "main", folder: "", connected_at: new Date().toISOString(), last_pull_at: null, last_commit: null, error: null }];
+    routes["POST /api/infra/accounts/a1/repo/test"] = [200, { ok: true, message: "" }];
     show(<AccountPlaces />);
     fireEvent.change(await screen.findByLabelText("Repo address (https)"), { target: { value: "https://git.example.com/me/infra.git" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));

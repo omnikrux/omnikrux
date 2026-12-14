@@ -471,7 +471,8 @@ async def test_a_google_or_oci_bucket_is_fixed_edited_accepted_and_put_back(infr
                           cloud="sre", found_at=NOW, seen_at=NOW, outcome="pending"))  # fmt: skip
         session.add(Drift(id="d2", environment_id="env1", key="logs", resource_type=code.split('"')[1],
                           provider=account["provider"], field="name", code="shop-public",
-                          cloud="shop-old", found_at=NOW, seen_at=NOW, outcome="pending"))  # fmt: skip
+                          cloud="shop-old", found_at=NOW, seen_at=NOW, outcome="pending",
+                          sensitive=True))  # never accepted along with d1  # fmt: skip
         await session.commit()
     accepted = await infra.client.post("/api/infra/drift/decisions/d1", json={"choice": "accept"})
     assert accepted.status_code == 200, accepted.text

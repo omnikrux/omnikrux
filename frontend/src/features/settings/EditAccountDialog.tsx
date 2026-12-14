@@ -141,6 +141,7 @@ function StateKey({ account }: { account: CloudAccount }) {
 export function EditAccountDialog({ account, onClose }: { account: CloudAccount; onClose: () => void }) {
   const client = useQueryClient();
   const title = useId();
+  const formId = useId();
   const first = useRef<HTMLInputElement>(null);
   const { provider } = account;
   const hasRegions = provider === "aws" || provider === "oci";
@@ -175,7 +176,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
 
   return createPortal(<DialogShell provider={CLOUD_PROVIDERS[provider].kube} role="dialog" busy={busy} onCancel={onClose} first={first} labelledBy={title} className={s.dialog}>
     <h2 className={dialog.title} id={title}>Edit {shown}</h2>
-    <form onSubmit={save} autoComplete="off" aria-label="Edit account" onChange={() => setSaved("")}>
+    <form id={formId} onSubmit={save} autoComplete="off" aria-label="Edit account" onChange={() => setSaved("")}>
       <fieldset disabled={busy} className={s.fields}>
         <label className={s.field}>
           Name
@@ -188,18 +189,19 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
         </label>}
         <p className={s.muted}>The account keeps its environments, states and snapshots.</p>
       </fieldset>
-      {error && !keys && <p className={dialog.error} role="alert">{error}</p>}
-      {saved && <p className={s.muted} role="status">{saved}</p>}
-      <div className={dialog.actions}>
-        <button type="button" className={dialog.btn} disabled={busy} onClick={onClose}>Close</button>
-        <button type="submit" className={`${dialog.btn} ${dialog.go}`} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
-      </div>
     </form>
-    {account.source === "entered" && <section aria-label="Keys">
+    {account.source === "entered" && <section aria-label="Keys" className={s.keys}>
       <h3 className={dialog.title}>Keys</h3>
       {!keys ? <button type="button" className={dialog.btn} autoFocus={saved === "Keys replaced."} onClick={() => { setSaved(""); setKeys(true); }}>Replace keys…</button>
         : <ReplaceKeys account={account} onDone={() => { setKeys(false); setSaved("Keys replaced."); }} />}
     </section>}
     {provider === "oci" && <StateKey account={account} />}
+    {/* Last, so Save and Close end the dialog; Save still submits the form above. */}
+    {error && !keys && <p className={dialog.error} role="alert">{error}</p>}
+    {saved && <p className={s.muted} role="status">{saved}</p>}
+    <div className={`${dialog.actions} ${s.last}`}>
+      <button type="button" className={dialog.btn} disabled={busy} onClick={onClose}>Close</button>
+      <button type="submit" form={formId} className={`${dialog.btn} ${dialog.go}`} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </div>
   </DialogShell>, document.body);
 }
