@@ -296,7 +296,7 @@ export function Evidence({ library }: { library: Library }) {
   return (
     <section className={s.island} aria-labelledby="cmp-files">
       <h2 id="cmp-files" className={s.h2}>Evidence</h2>
-      <p className={s.lede}>Files that show a control was at work: a signed review, a screenshot, a report. Stored encrypted; 25 MB each at most. A file can be deleted only once neither the audit trail retention nor an open audit period covers its date.</p>
+      <p className={s.lede}>Files that show a control was at work: a signed review, a screenshot, a report. Stored encrypted; 25 MB each at most. A file can be deleted only once neither the audit trail retention nor an audit period that isn’t closed covers its date.</p>
       {operator && (
         <form className={s.form} aria-label="Upload evidence" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); data.set("controls", data.getAll("controls").join(" ")); add.mutate(data, { onSuccess: () => form.reset() }); }}>
           <label>File<input name="file" type="file" required /></label>

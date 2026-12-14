@@ -50,6 +50,9 @@ async def test_evidence_stays_while_retention_or_an_open_period_covers_it(comp, 
     assert (await admin.post(remove, json={"reason": " "})).status_code == 422
 
     setting = next(s for s in comp.hub.facts["settings"] if s["id"] == "audit_retention")
+    clock(comp, datetime.now(UTC))  # dated long ago, but uploaded today
+    assert (await admin.post(remove, json=body)).status_code == 409
+    clock(comp, datetime.now(UTC) + timedelta(days=100))
     for days, words in ((0, "for ever"), (400, "400 days")):
         setting["value"] = days
         refused = await admin.post(remove, json=body)
@@ -64,6 +67,9 @@ async def test_evidence_stays_while_retention_or_an_open_period_covers_it(comp, 
     held, comp.hub.facts = comp.hub.facts, None
     assert (await admin.post(remove, json=body)).status_code == 503  # unknown is never yes
     comp.hub.facts = held
+    before, setting["value"] = setting["value"], "unknown"
+    assert (await admin.post(remove, json=body)).status_code == 503
+    setting["value"] = before
     assert (await admin.post(remove, json=body)).status_code == 204
     assert (await admin.get(f"{API}/evidence")).json() == []
     gone = [a for a in comp.hub.audit if a["action"] == "compliance_evidence_delete"]
@@ -93,6 +99,12 @@ async def test_a_reminder_goes_once_then_weekly_while_it_stays_open(comp, app_fo
     clock(comp, NOW + timedelta(days=7))
     await reminders.remind(state)
     assert len(comp.hub.notices) == 2
+    other = (await admin.post(f"{API}/policies", json=OWN | {"title": "Visitors"})).json()
+    await admin.post(f"{API}/policies/{other['id']}/publish")
+    await reminders.remind(state)  # something new doesn't wait for the week
+    assert len(comp.hub.notices) == 3
+    await reminders.remind(state)
+    assert len(comp.hub.notices) == 3
 
 
 async def test_the_page_learns_whether_a_channel_is_set(comp, app_for):

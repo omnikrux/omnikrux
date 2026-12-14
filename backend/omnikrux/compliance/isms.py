@@ -525,7 +525,7 @@ async def _kept_by(state, session, row: Evidence) -> str | None:
     facts = await state.read_facts(state)
     try:
         days = checks.number(facts, "audit_retention")
-    except (TypeError, KeyError, AttributeError):  # a read that failed is words
+    except (checks.Unread, TypeError, KeyError, AttributeError):  # a read that failed is words
         raise fail(
             503,
             "facts_unread",
@@ -534,10 +534,11 @@ async def _kept_by(state, session, row: Evidence) -> str | None:
     for p in await session.scalars(select(Record).where(Record.kind == "audit-period")):
         f = p.fields
         if f["status"] != "closed" and f["from"] <= row.evidence_date.isoformat() <= f["to"]:
-            return f"The open audit period {f['title']!r} covers this file's date."
+            return f"The audit period {f['title']!r} covers this file's date and isn't closed."
     if days == 0:
         return "The audit trail is kept for ever, so evidence is too."
-    if row.evidence_date >= state.clock().date() - timedelta(days=days):
+    # the date is typed by the uploader, so a file also stays for as long as it was uploaded
+    if max(row.evidence_date, row.added_at.date()) >= state.clock().date() - timedelta(days=days):
         return f"The audit trail retention of {days} days still covers this file's date."
     return None
 
