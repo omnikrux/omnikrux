@@ -3,6 +3,7 @@ reads the whole document of the common types, for typed columns and who owns wha
 is signed by the hub."""
 
 import json
+import re
 from collections import Counter
 from typing import Any
 from urllib.parse import quote
@@ -100,6 +101,11 @@ _BACKUPS = {"VolumeBackup", "BootVolumeBackup", "DbBackup", "AutonomousDatabaseB
 _GRANT = "Grant 'read all-resources' in compartment {} to this login's group."
 _TIERS = {0: "Lower cost", 10: "Balanced", 20: "Higher performance"}
 _ATTACHED = ("ATTACHING", "ATTACHED")
+_PRINCIPALS = (("User", "users"), ("Group", "groups"), ("DynamicGroup", "dynamicGroups"))
+_SUBJECT = re.compile(
+    r"^\s*allow\s+(group|dynamic-group|any-user|any-group)\b(.*?)\s+to\s", re.IGNORECASE
+)
+_SHOWN = 3  # statements in the table cell; the properties hold them all
 
 
 async def _send(ctx, method, url, action, body: bytes = b"") -> object:
@@ -214,6 +220,8 @@ async def collect(ctx: Ctx) -> Collected:
         raise denied
     out = list(seen.values())
     names = {tenancy: "root"} | _compartments(out)
+    iam = await _identity(ctx, regions[0], tenancy, names, seen)
+    out = list(seen.values())
     for f in out:
         f.cells["compartment"] = names.get(f.scope, f.scope)
     refused: dict[tuple[str, str], str] = {}  # (type, region) to the compartment that refused it
@@ -236,7 +244,100 @@ async def collect(ctx: Ctx) -> Collected:
             row |= {"status": "denied", "action": "read all-resources",
                     "message": _GRANT.format(refused[(t, region)])}  # fmt: skip
         coverage.append(row)
-    return Collected(out, len({f.scope for f in out}), [], problems, coverage=coverage)
+    unread = set()
+    if iam["status"] != "read":
+        problems.append(iam["message"])
+        unread = {(t, None) for t, _ in _PRINCIPALS}
+    coverage.append(iam)
+    return Collected(
+        out, len({f.scope for f in out}), [], problems, coverage=coverage, unread=unread
+    )
+
+
+def _bare(name: str) -> str:
+    """A group as a policy names it: `Admins`, `'Default'/'Admins'` or `id ocid1...`."""
+    name = name.strip()
+    if name.lower().startswith("id "):
+        name = name[3:]
+    domain, slash, last = name.rpartition("/")
+    if slash and domain.strip(" '\"").casefold() != "default":
+        return ""  # another identity domain's group, which isn't listed
+    return last.strip(" '\"").casefold()
+
+
+def _grants(policies: list[dict], principals: list[Found]) -> dict[str, list[str]]:
+    """Principal OCID to the policy statements that grant it something."""
+    out: dict[str, list[str]] = {}
+    for p in policies:
+        for statement in p.get("statements") or []:
+            if not (m := _SUBJECT.match(statement)):
+                continue
+            kind = m[1].lower()
+            if kind.startswith("any-"):
+                hit = [f for f in principals if kind == "any-user" or f.type == "Group"]
+            else:
+                who = {_bare(n) for n in m[2].split(",")} - {""}
+                wanted = "Group" if kind == "group" else "DynamicGroup"
+                hit = [f for f in principals if f.type == wanted
+                       and {f.name.casefold(), f.native_id.casefold()} & who]  # fmt: skip
+            for f in hit:
+                out.setdefault(f.native_id, []).append(statement.strip())
+    return out
+
+
+async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str, Found]) -> dict:
+    """The tenancy's users, groups and dynamic groups with the statements that grant them, added
+    to `seen`; answers the coverage row that says whether all of it was read.
+    shortcut: the classic IAM lists answer for the Default identity domain only, so a tenancy
+    with more domains is reported as not fully read; read each domain's users when one needs it."""
+    base = f"{ctx.endpoints.url('oci_identity', region)}/20160918"
+    row = {"service": "iam", "region": "global", "status": "read", "count": 0, "action": None,
+           "message": None}  # fmt: skip
+
+    async def every(path: str) -> list[dict]:
+        return [d for c in names
+                for d in await _list(ctx, f"{base}/{path}?compartmentId={quote(c, safe='')}",
+                                     f"read {path}")]  # fmt: skip
+
+    principals: list[Found] = []
+    try:
+        for type_, path in _PRINCIPALS:
+            url = f"{base}/{path}?compartmentId={quote(tenancy, safe='')}"
+            for d in await _list(ctx, url, f"read {path}"):
+                if d.get("lifecycleState") == "DELETED":
+                    continue
+                f = seen.setdefault(
+                    d["id"],
+                    _found(d | {"identifier": d["id"], "resourceType": type_}, None, tenancy),
+                )
+                f.name = d.get("name") or f.name
+                f.state = (d.get("lifecycleState") or "").lower() or None
+                f.props = _hide(d)
+                if type_ == "User":
+                    # an unverified address could be anyone's, and Access matches people by it
+                    f.facts["email"] = d.get("email") if d.get("emailVerified") else None
+                principals.append(f)
+        for f_id, statements in _grants(await every("policies"), principals).items():
+            f = seen[f_id]
+            more = f"; {len(statements) - _SHOWN} more" if len(statements) > _SHOWN else ""
+            f.props["grants"] = statements
+            f.cells["grants"] = "; ".join(statements[:_SHOWN]) + more
+        others = [d.get("displayName") for d in await every("domains")
+                  if d.get("type") != "DEFAULT" and d.get("lifecycleState") != "DELETED"]  # fmt: skip
+    except CloudError as exc:  # IAM is an extra read: it never fails the whole scan
+        if exc.status in _DENIED:
+            row |= {"status": "denied", "action": "read all-resources",
+                    "message": "IAM could not be read in full. Grant 'read all-resources' in "
+                               "tenancy to this login's group."}  # fmt: skip
+        else:
+            row |= {"status": "failed", "message": f"IAM could not be read. {exc.message}"}
+    else:
+        if others:
+            row |= {"status": "failed",
+                    "message": "Only the Default identity domain is read, not "
+                               f"{', '.join(map(str, others))}."}  # fmt: skip
+    row["count"] = len(principals)
+    return row
 
 
 async def _documents(ctx, out: list[Found], names: dict, refused: dict) -> tuple[dict, list, bool]:

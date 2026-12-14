@@ -61,7 +61,7 @@ API = {
 }
 _QUERY = (
     "Resources | project id, name, type, location, resourceGroup, subscriptionId, tags, "
-    "managedBy, sku, kind, zones, properties | order by id asc"
+    "managedBy, sku, kind, zones, identity, properties | order by id asc"
 )
 _GROUPS = (
     "ResourceContainers | where type =~ 'microsoft.resources/subscriptions/resourcegroups' "
@@ -76,6 +76,10 @@ _POOL = f"{_AKS}/agentpools"
 _SQL_DB = "microsoft.sql/servers/databases"
 _STACK = "/providers/microsoft.resources/deploymentstacks/"
 _INTERNET = ("*", "internet", "any", "0.0.0.0/0", "::/0")
+_USER_IDENTITY = "microsoft.managedidentity/userassignedidentities"
+_AUTH = "2022-04-01"
+# role assignment principal type to ours; anything else is an app's identity
+_PRINCIPAL = {"User": "entra:user", "Group": "entra:group", "ForeignGroup": "entra:group"}
 
 
 async def _send(ctx, method, url, action, **kw):
@@ -151,6 +155,66 @@ async def _stacked(ctx: Ctx, sub: str) -> dict[str, str]:
     }
 
 
+async def _assigned(ctx: Ctx, sub: str, found: dict[str, dict]) -> int:
+    """Adds who holds a role anywhere in (or above) the subscription, to `found` by principal id."""
+    base = f"{ctx.endpoints.url('azure_arm')}/subscriptions/{sub}/providers/Microsoft.Authorization"
+    names = {
+        _tail(str(r.get("id"))).lower(): pick(r, "properties.roleName")
+        for r in await _listed(ctx, f"{base}/roleDefinitions?api-version={_AUTH}", "read roles")
+    }
+    url = f"{base}/roleAssignments?api-version={_AUTH}"
+    mine = set()
+    for a in await _listed(ctx, url, "read role assignments"):
+        p = a.get("properties") or {}
+        if not (pid := p.get("principalId")):
+            continue
+        mine.add(pid)
+        role = _tail(str(p.get("roleDefinitionId") or ""))
+        entry = found.setdefault(
+            pid, {"kind": p.get("principalType"), "scope": sub, "roles": set()}
+        )
+        entry["roles"].add(f"{names.get(role.lower()) or role} at {p.get('scope')}")
+    return len(mine)
+
+
+def _principals(assigned: dict[str, dict], rows: list[dict]) -> list[Found]:
+    """The principals that hold a role. A managed identity takes its name from the resource it
+    belongs to.
+    shortcut: users, groups and apps show by object id, since names live in Microsoft Graph and the
+    hub lends an ARM token only; lend a Graph token when reviewers need names here. Compliance
+    matches an id to a directory person by itself."""
+    identities = {}
+    for r in rows:
+        own = r["type"].lower() == _USER_IDENTITY
+        if pid := pick(r, "properties.principalId") if own else pick(r, "identity.principalId"):
+            identities[pid] = r["name"]
+    out = []
+    for pid, a in assigned.items():
+        type_ = _PRINCIPAL.get(a["kind"]) or (
+            "entra:managedidentity" if pid in identities else "entra:serviceprincipal"
+        )
+        roles = sorted(a["roles"])
+        out.append(
+            Found(
+                pid,
+                identities.get(pid, pid),
+                type_,
+                None,
+                a["scope"],
+                props={"principalId": pid, "principalType": a["kind"], "roles": roles},
+                cells={"roles": "; ".join(roles)},
+                ownership="elsewhere",
+                reason="Kept in Microsoft Entra ID, so it is not written as code here.",
+            )
+        )
+    return out
+
+
+def _iam_row(label: str, status: str, count: int | None, message: str | None) -> dict:
+    return {"service": "iam", "region": label, "status": status, "count": count,
+            "action": "Reader" if status == "denied" else None, "message": message}  # fmt: skip
+
+
 async def collect(ctx: Ctx) -> Collected:
     arm = ctx.endpoints.url("azure_arm")
     ctx.phase("Finding subscriptions")
@@ -176,6 +240,8 @@ async def collect(ctx: Ctx) -> Collected:
     unread: set[str] = set()
     refused: CloudError | None = None
     stacks: dict[str, str] = {}
+    assigned: dict[str, dict] = {}
+    iam: list[dict] = []
     answered = 0
     stop_at = time.monotonic() + _BUDGET_SECONDS
     for sub, label in labels.items():
@@ -189,6 +255,7 @@ async def collect(ctx: Ctx) -> Collected:
             problems.append(f"Subscription {label}: {row['message']}")
             ctx.step("resource-graph", label, "failed", None)
             coverage.append(row)
+            iam.append(_iam_row(label, "failed", None, row["message"]))
             continue
         try:
             mine = await _graph(ctx, sub, _QUERY)
@@ -205,6 +272,7 @@ async def collect(ctx: Ctx) -> Collected:
                 "Grant the Reader role on this subscription." if denied else exc.message
             )
             problems.append(f"Subscription {label}: {row['message']}")
+            iam.append(_iam_row(label, row["status"], None, row["message"]))
         else:
             rows += mine
             for g in containers:
@@ -230,6 +298,18 @@ async def collect(ctx: Ctx) -> Collected:
                 if _lost_login(exc):
                     raise
                 problems.append(f"Subscription {label}: deployment stacks couldn't be read.")
+            try:
+                count = await _assigned(ctx, sub, assigned)
+            except CloudError as exc:
+                if _lost_login(exc):
+                    raise
+                status = "denied" if exc.status == 403 else "failed"
+                message = f"Subscription {label}: role assignments couldn't be read. {exc.message}"
+                problems.append(message)
+                iam.append(_iam_row(label, status, None, message))
+            else:  # a login that reads only part of the subscription may see only part of these
+                message = None if row["status"] == "read" else row["message"]
+                iam.append(_iam_row(label, row["status"], count, message))
         status = "done" if row["status"] == "read" else row["status"]
         ctx.step("resource-graph", label, status, row["count"])
         coverage.append(row)
@@ -246,6 +326,8 @@ async def collect(ctx: Ctx) -> Collected:
         raise refused
     found = _resources(rows)
     _own(found, rows, groups, stacks)
+    found += _principals(assigned, rows)
+    coverage += iam
     regions = sorted({f.region for f in found if f.region and f.region != "global"})
     return Collected(
         found,
@@ -254,6 +336,7 @@ async def collect(ctx: Ctx) -> Collected:
         problems,
         coverage=coverage,
         regions=[{"region": r, "enabled": True} for r in regions],
+        unread={("entra", None)} if any(r["status"] != "read" for r in iam) else set(),
         unread_scopes=unread,
     )
 

@@ -224,7 +224,7 @@ async def test_the_whole_subscription_is_read_sorted_and_owned(tmp_path, fake_cl
         disk_rows = [s for s in coverage["services"] if s["service"] == "microsoft.compute/disks"]
         assert disk_rows[0]["count"] == 3 and coverage["next_scan_at"] and coverage["read_at"]
         it.app.state.syncer.scans.clear()  # as after a restart
-        assert [s["service"] for s in (await get(it, "scan"))["steps"]] == ["resource-graph"]
+        assert [s["service"] for s in (await get(it, "scan"))["steps"]] == ["resource-graph", "iam"]
 
         # nothing seeded as a secret is kept or answered
         asked = ["inventory", "map", "overview", "coverage", f"search?q={SECRET}"]
@@ -334,3 +334,45 @@ def test_one_day_of_backups_reads_as_one_day():
     props = {"backup": {"backupRetentionDays": 1}}
     _, cells, _ = azure._typed({}, low, props, {}, {})
     assert cells["backups"] == "1 day"
+
+
+async def access(it) -> dict:
+    return (await it.client.get("/internal/access")).json()["accounts"][0]
+
+
+async def test_who_holds_a_role_is_listed_and_a_refused_read_never_passes(tmp_path, fake_cloud):
+    estate(fake_cloud)
+    az = fake_cloud.azure
+    az.add_resource(SUB, "microsoft.web/sites", "api", identity={"principalId": "p-mi"})
+    az.roles[SUB] = [
+        {
+            "id": f"/subscriptions/{SUB}/x/roleDefinitions/owner-role",
+            "properties": {"roleName": "Owner"},
+        }
+    ]
+    scope = f"/subscriptions/{SUB}"
+    az.assignments[SUB] = [
+        {"properties": {"principalId": pid, "principalType": kind, "scope": scope,
+                        "roleDefinitionId": f"{scope}/x/roleDefinitions/owner-role"}}
+        for pid, kind in (("p-user", "User"), ("p-group", "Group"), ("p-app", "ServicePrincipal"),
+                          ("p-mi", "ServicePrincipal"))
+    ]  # fmt: skip
+    async with azure_app(tmp_path, fake_cloud) as it:
+        shared = await access(it)
+        assert shared["iam"] and not shared["error"]
+        got = {p["native_id"]: (p["type"], p["name"], p["person"]) for p in shared["principals"]}
+        assert got == {
+            "p-user": ("entra:user", "p-user", True),
+            "p-group": ("entra:group", "p-group", False),
+            "p-app": ("entra:serviceprincipal", "p-app", False),
+            "p-mi": ("entra:managedidentity", "api", False),
+        }
+        user = await one(it, "p-user")
+        assert user["resource"]["ownership"]["status"] == "elsewhere"
+        assert f"Owner at {scope}" in json.dumps(user)
+
+        az.iam_denied.add(SUB)
+        await it.synced(seconds=20)
+        shared = await access(it)
+        assert "IAM was not fully read" in shared["error"]
+        assert len(shared["principals"]) == 4  # a refused read keeps what was known
