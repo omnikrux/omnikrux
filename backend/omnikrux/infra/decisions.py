@@ -16,11 +16,11 @@ from omnikrux.audit.store import actor_of
 from omnikrux.infra import code_edit, debug, history  # debug is still loading: it imports routes
 from omnikrux.infra.engine.changes import ARGUMENT, SENSITIVE, UNKNOWN, _plain
 from omnikrux.infra.engine.runs import Busy
-from omnikrux.infra.engine.tofu import key_of
 from omnikrux.infra.environments import (
     MISSING,
     RUN_GOING,
     begin,
+    codegen,
     draft_of,
     drift_items,
     finish,
@@ -30,6 +30,7 @@ from omnikrux.infra.environments import (
     managed_ids,
     plan_out,
     put_back,
+    render_input,
     state_of,
 )
 from omnikrux.infra.migrations.versions.i0009_drift import BUILTIN
@@ -68,6 +69,7 @@ PREFIXES = {
 }
 # a field of a key with several cloud resources is named `<address>.<name>`
 ADDRESS = re.compile(rf"((?:{'|'.join(PREFIXES)})\w*\.[^.\[]+(?:\[[^\]]*\])?)\.(.+)")
+MARK = "omnikrux_main"
 TAGS_ALL = re.compile(r"(^|\.)tags_all(?=\.|$)")  # AWS says every tag twice
 TAG_MAP = re.compile(r"(tags|labels|resource_labels)\.[^.\[\]]+")
 PAGES = 5  # activity-log pages read to reach back to the change
@@ -78,6 +80,8 @@ CANT_KEEP = ("OmniKrux can't write this value into the definition. Put it back, 
              "definition in Build.")  # fmt: skip
 OTHERS = ("Accepting this takes every live value of the resource, and one of them is a secret "
           "OmniKrux does not write. Put that one back first.")  # fmt: skip
+UNCOVERED = ("OmniKrux can't write every one of these changes into the definition. Put back the "
+             "ones it can't, or change the definition in Build.")  # fmt: skip
 TOGETHER = ("Accepting takes every change of this resource, and the list is not the one you "
             "confirmed. Reload, check it and accept again.")  # fmt: skip
 IN_CODE = ("OmniKrux can't write this value into the code field by field. Put it back, or change "
@@ -524,18 +528,33 @@ async def taken_along(
     return writable, len(writable) < len(others)
 
 
-async def build_items(
-    request: Request, session, environment: Environment, rows: list[Drift]
-) -> tuple[list[dict], bool]:
-    """What each row writes into its definition, and whether a row has no place of its own."""
-    key = rows[0].key
-    code, _ = await draft_of(request, session, environment)
-    main = next(
-        (b.address for f, t in sorted(code.items()) for b in code_edit.blocks(f, t)
-         if key_of(b.address) == key),
+def main_of(request: Request, environment: Environment, key: str) -> str | None:
+    """The address of the resource that takes the definition's extras, which is often not the
+    first one written (a VM's network card comes before it): the one a marker extra lands on."""
+    data = render_input(environment, {}, request.app.state.endpoints)
+    data = data | {"definitions": [
+        d | {"extras": {**(d.get("extras") or {}), MARK: True}} if d.get("key") == key else d
+        for d in data["definitions"]
+    ]}  # fmt: skip
+    try:
+        files = codegen(request).render(data)
+    except ValueError:
+        return None
+    return next(
+        (b.address for f, text in files.items() for b in code_edit.blocks(f, text)
+         if any(i.name == MARK for i in b.items)),
         None,
     )  # fmt: skip
-    items, unwritten = {}, False
+
+
+async def build_items(
+    request: Request, session, environment: Environment, rows: list[Drift]
+) -> tuple[list[dict], list[Drift]]:
+    """What each row writes into its definition, and the rows with no place of their own."""
+    key = rows[0].key
+    code, _ = await draft_of(request, session, environment)
+    main = main_of(request, environment, key)
+    items, unwritten = {}, []
     for row in rows:
         address, name = split(row.field or "")
         name = TAGS_ALL.sub(r"\1tags", name)
@@ -548,7 +567,7 @@ async def build_items(
             try:
                 code = code_edit.accepted(code, key, type_, f"{main}.{name}", row.cloud)
             except ValueError:
-                unwritten = True
+                unwritten.append(row)
                 continue
             items[f"extras.{entry[1]}"] = next(
                 code_edit.literal(i.value)
@@ -561,7 +580,7 @@ async def build_items(
         ) and (row.cloud in ("Enabled", "Suspended")):
             items["core.versioning"] = row.cloud == "Enabled"
         else:
-            unwritten = True
+            unwritten.append(row)
     return [{"key": key, "field": f, "live": v} for f, v in items.items()], unwritten
 
 
@@ -591,6 +610,10 @@ async def accept(
         if not live:
             raise fail(422, "cant_keep", CANT_KEEP)
         items = live + items  # what the check saw is newer than the last sync
+        # Several confirmed together: none is marked accepted unless it is really written.
+        written = {i["field"] for i in items}
+        if others and any(r.field not in written for r in unwritten):
+            raise fail(422, "cant_keep", UNCOVERED)
     await keep(request, session, environment, row.key, items, rows)
 
 

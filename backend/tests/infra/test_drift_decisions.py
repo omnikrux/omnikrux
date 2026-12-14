@@ -9,12 +9,13 @@ from sqlalchemy import select
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import codegen, drift
-from omnikrux.infra.decisions import NO_EVENT
+from omnikrux.infra.decisions import NO_EVENT, main_of
 from omnikrux.infra.engine.changes import SENSITIVE
 from omnikrux.infra.environments import render_input
 from omnikrux.infra.models import Drift, Environment, Plan
 from omnikrux.infra.providers.base import Event, History
 from tests.infra.conftest import NOW, found
+from tests.infra.test_codegen import everything
 from tests.infra.test_debug_routes import FakeDebugger, rid
 from tests.infra.test_environments import StandIn, new_env, vm
 
@@ -293,20 +294,38 @@ async def test_accept_is_refused_for_code_it_cant_write_and_a_missing_resource(i
     assert gone.status_code == 404 and gone.json()["detail"]["code"] == "not_found"
 
 
-async def test_accept_takes_every_change_of_a_resource_once_confirmed(infra):
-    t = await setup(infra)
+@pytest.mark.parametrize("live_size", ["s", "m"])  # the last sync saw nothing, or only the size
+async def test_accept_takes_every_change_of_a_resource_once_confirmed(infra, live_size):
+    t = await setup(infra, live_size)
     disk = {"name": "os_disk[0].caching", "before": "None", "after": "ReadWrite"}
     await checked(t, [SIZE | {"fields": SIZE["fields"] + [disk]}])
     rows = {r["field"]: r for r in (await listed(t))["items"]}
     first, other = rows["os_disk[0].caching"]["id"], rows["size"]["id"]
     unconfirmed = await decide(t, first, "accept")
     assert unconfirmed.status_code == 409 and unconfirmed.json()["detail"]["code"] == "confirm_all"
-    # the last sync saw nothing of the disk's cache: all or nothing, so nothing is written
+    # nothing knows where the disk's cache goes: all or nothing, so nothing is written
     refused = await decide(t, first, "accept", together=[other])
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "cant_keep"
     assert (await listed(t))["total"] == 2
     async with t.state.sessionmaker() as session:
         assert not (await session.get(Environment, t.id)).definitions[0].get("extras")
+
+
+@pytest.mark.parametrize(
+    ("cloud", "key", "kind"),
+    [
+        ("azure", "web", "azurerm_linux_virtual_machine"),  # its network card is written first
+        ("aws", "db", "aws_db_instance"),  # its subnet group is written first
+        ("aws", "cluster", "aws_eks_cluster"),  # its role is written first
+    ],
+)
+async def test_extras_go_to_the_resource_that_takes_them(infra, cloud, key, kind):
+    t = await setup(infra)
+    t.state.codegen = codegen
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        environment.definitions = environment.applied = everything(cloud)["definitions"]
+        assert main_of(SimpleNamespace(app=infra.app), environment, key).startswith(f"{kind}.")
 
 
 async def test_accept_writes_a_tag_and_versioning_of_one_bucket_into_the_code(infra):
