@@ -20,7 +20,9 @@ export function anyGrant(grants: Grant[], app: string): boolean {
 }
 
 export function useAnyGrant(app: string): boolean {
-  return anyGrant(useMe().data?.grants ?? [], app);
+  const me = useMe().data;
+  // Without an answer about the person, do not claim "no access": the app's own load speaks.
+  return !me || anyGrant(me.grants, app);
 }
 
 export function useCan(app: string, role: Role, scope?: Scope): boolean {
