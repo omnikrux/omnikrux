@@ -20,6 +20,9 @@ class Needs:
     note: str | None = None  # what the number leaves out
 
 
+ZONE_FEE = "DNS zone fee not included"
+
+
 class NoPrice(Exception):
     pass
 
@@ -243,7 +246,8 @@ def _bucket(d: dict, core: dict, out: Needs) -> None:
 
 def _dns_zone(d: dict, core: dict, out: Needs) -> None:
     # shortcut: no unit price for zones and queries, add one when someone asks
-    out.usage = d["provider"] != "digitalocean"  # its DNS is free
+    if d["provider"] != "digitalocean":  # its DNS is free
+        out.usage, out.note = True, ZONE_FEE
 
 
 def _free(d: dict, core: dict, out: Needs) -> None:

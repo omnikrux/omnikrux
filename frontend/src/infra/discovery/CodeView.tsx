@@ -9,6 +9,8 @@ import type { ViewProps } from "./InventoryView";
 import { Failed, num, plural, Skeleton } from "./parts";
 import { AnswerFields, AnsweredList, GroupCard, groupKey, initial, toAnswer } from "./Answers";
 import { BUCKETS, useSplit } from "./split";
+import { useNow } from "../../hooks/useNow";
+import { elapsed } from "../build/model";
 import base from "../Infra.module.css";
 import shared from "./Discovery.module.css";
 import styles from "./Split.module.css";
@@ -22,17 +24,18 @@ const STEP_LABEL: Record<Step, string> = {
 const Alert = ({ error }: { error: unknown }) => <p className={base.alert} data-tone="bad" role="alert"><span>{failure(error)}</span></p>;
 
 /** One state's way through the four steps; the words say what the colours show. */
-function Track({ step, changes }: { step: Step; changes: number | null }) {
+function Track({ step, changes, since }: { step: Step; changes: number | null; since?: string }) {
+  const now = useNow(1000);
   const at = step === "done" ? WORKING.length : WORKING.indexOf(step as (typeof WORKING)[number]);
   return (
     <span className={styles.stepCell}>
       <span className={styles.steps} data-step={step} aria-hidden="true">{WORKING.map((s, i) => <i key={s} data-done={i < at || undefined} data-now={i === at || undefined} />)}</span>
-      <span>{STEP_LABEL[step] ?? step}{step === "planning" && changes != null ? `, ${plural(changes, "change")} left` : ""}</span>
+      <span>{STEP_LABEL[step] ?? step}{step === "planning" && changes != null ? `, ${plural(changes, "change")} left` : ""}{since && at >= 0 && at < WORKING.length && <span role="timer">, {elapsed(since, now)}</span>}</span>
     </span>
   );
 }
 
-function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now: Date; asking: number; asks(stateId: string): boolean; onJump(stateId?: string): void; onCancel(): void }) {
+function Progress({ run, now, asking, asks, onJump, onCancel, onRetry }: { run: Run; now: Date; asking: number; asks(stateId: string): boolean; onJump(stateId?: string): void; onCancel(): void; onRetry(stateId: string): void }) {
   const cancel = useChange(async () => { await cancelRun(run.id); onCancel(); });
   const operator = useCan("infra", "operator");
   const running = run.status === "running";
@@ -51,16 +54,16 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
         <span className={base.hint}>{running ? "Started" : "Ended"} <time dateTime={at} title={new Date(at).toLocaleString()}>{ago(at, now)}</time></span>
         {operator && running && !run.cancel && <button type="button" className={`${base.btn} ${base.push}`} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancel</button>}
       </div>
-      <p className={base.hint}>{running ? "Nothing changes in the cloud. You can leave this page, it goes on." : run.status === "cancelled" ? "What was finished is kept. Nothing changed in the cloud." : "Nothing changed in the cloud."}</p>
+      <p className={base.hint}>{running ? "Nothing changes in the cloud. You can leave this page, it goes on. The first run for a cloud downloads its OpenTofu provider and can take minutes." : run.status === "cancelled" ? "What was finished is kept. Nothing changed in the cloud." : "Nothing changed in the cloud."}</p>
       {cancel.isError && <Alert error={cancel.error} />}
       <div className={shared.wrapTable}>
-        <table className={shared.tbl}>
+        <table className={`${shared.tbl} ${styles.runs}`}>
           <thead><tr><th scope="col">State</th><th scope="col">Progress</th><th scope="col">What happened</th></tr></thead>
           <tbody>
             {run.states.map(s => (
               <tr key={s.state_id} data-tone={s.gone || s.step === "needs_you" ? "warn" : s.step === "failed" ? "bad" : undefined}>
-                <th scope="row">{s.environment_id ? <a href={`#/infra/build/${encodeURIComponent(s.environment_id)}`}>{s.name}</a> : s.name}</th>
-                <td><Track step={s.step} changes={s.changes_left} /></td>
+                <th scope="row" className={styles.stateName}>{s.environment_id ? <a href={`#/infra/build/${encodeURIComponent(s.environment_id)}`}>{s.name}</a> : s.name}</th>
+                <td><Track step={s.step} changes={s.changes_left} since={running ? s.started_at : undefined} /></td>
                 <td className={shared.missing} style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
                   {/* The stored "N resources need you." is as old as the run; the count under it is now. */}
                   {s.gone ? `Out of date: ${goneText(s.gone)}.` : s.needs_you !== undefined && /^\d+ resources? needs? you\.$/.test(s.message ?? "") ? "" : s.message ?? (s.step === "done" ? "The plan shows 0 changes, apart from listed exceptions." : "")}
@@ -72,6 +75,8 @@ function Progress({ run, now, asking, asks, onJump, onCancel }: { run: Run; now:
                         : `${num(s.needs_you)} ${s.needs_you === 1 ? "needs" : "need"} you`}</> : ""}
                     </span>
                   )}
+                  {s.log && (s.step === "failed" || s.step === "needs_you") && <details><summary>Show the log</summary><pre className={styles.rawLog} tabIndex={0}>{s.log}</pre></details>}
+                  {s.step === "failed" && operator && !running && <button type="button" className={`${base.btn} ${base.btnSm}`} aria-label={`Retry ${s.name}`} onClick={() => onRetry(s.state_id)}>Retry</button>}
                 </td>
               </tr>
             ))}
@@ -179,7 +184,7 @@ export default function CodeView(view: ViewProps) {
       {pending.map(s => (
         <li key={s.id}>
           <label>
-            <input type="checkbox" checked={!unticked.includes(s.id)} onChange={e => setUnticked(u => (e.target.checked ? u.filter(x => x !== s.id) : [...u, s.id]))} />
+            <input type="checkbox" aria-label={`${s.name}, ${plural(s.count, "resource")}`} checked={!unticked.includes(s.id)} onChange={e => setUnticked(u => (e.target.checked ? u.filter(x => x !== s.id) : [...u, s.id]))} />
             <span>{s.name}</span><small>{plural(s.count, "resource")}</small>
           </label>
         </li>
@@ -195,7 +200,7 @@ export default function CodeView(view: ViewProps) {
         {run.data && <span className={base.push}>{write}</span>}
       </div>
       <div className={styles.work} data-panel={view.openId ? true : undefined}>
-        <div ref={list} tabIndex={-1} className={`${styles.list} ${styles.scroll}`}>
+        <div ref={list} tabIndex={-1} className={`${styles.list} ${styles.scroll} ${styles.quiet}`}>
           {run.isPending && <Skeleton what="the run" />}
           {run.isError && <Failed error={run.error} kept={!!run.data} retry={() => void run.refetch()} />}
           {split.isError && <Failed error={split.error} kept={!!split.data} retry={() => void split.refetch()} />}
@@ -208,7 +213,7 @@ export default function CodeView(view: ViewProps) {
                   <p>OmniKrux reads each resource of the accepted states, writes the code and plans it until nothing would change. It asks you about what it cannot finish alone. Nothing changes in the cloud.</p>
                   {picks}
                   {write}
-                  <p className={base.hint}>Two states are written at a time, about half a minute each.</p>
+                  <p className={base.hint}>Two states are written at a time, about half a minute each. The first run for a cloud downloads its OpenTofu provider and can take minutes.</p>
                   {unaccepted > 0 && <p className={base.hint}>{plural(unaccepted, "state")} {unaccepted === 1 ? "is" : "are"} not accepted yet. <a href="#/infra/split">Open Split</a></p>}
                 </>
               ) : (
@@ -222,7 +227,7 @@ export default function CodeView(view: ViewProps) {
           )}
           {added !== null && <p className={base.hint} role="status">{added === "failed" || added === "cancelled" ? `${adopted!.resource} is not in code yet: writing ${adopted!.state} did not finish.` : `${adopted!.resource} added to ${adopted!.state}.`}</p>}
           {run.data && !running && pending.length > 0 && picks}
-          {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} />}
+          {run.data && <Progress run={run.data} now={view.now} asking={open.length} asks={id => open.some(q => q.state_id === id)} onJump={jump} onCancel={() => setCancelled(true)} onRetry={id => start.mutate([id])} />}
           {leftOut > 0 && <p className={base.hint}>{plural(leftOut, "resource")} {leftOut === 1 ? "is" : "are"} left out. <a href="#/infra/split/left_out">See them</a></p>}
           <p className={saved ? base.hint : base.sr} role="status" tabIndex={-1} data-saved>{saved}</p>
           {run.data !== undefined && <AnsweredList states={names} running={running} onOpen={view.onOpen} onAnswered={said => { setSaved(said); setWant("saved"); }} />}

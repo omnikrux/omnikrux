@@ -211,6 +211,7 @@ async def test_a_code_edit_plans_then_applies_into_the_code_with_a_history_line(
     assert answer.status_code == 201, answer.text
     plan = await ended(written, answer.json()["id"])
     assert plan["status"] == "ready" and plan["code"]["main.tf"] == edited
+    assert plan["edit"] is True
     assert [c["key"] for c in plan["changes"]] == ["logs"]
     assert (await code_of(written))["main.tf"] == MAIN  # nothing changes before the apply
     assert any(a["action"] == "infra_plan" and a["details"].get("edit") == "Code edited: main.tf"
@@ -224,6 +225,21 @@ async def test_a_code_edit_plans_then_applies_into_the_code_with_a_history_line(
     assert (history[0]["kind"], history[0]["message"]) == ("apply", "Code edited: main.tf")
     after = (await client.get("/api/infra/environments/env1/code")).json()
     assert after["version"] != got["version"] and after["updated_at"] == NOW.isoformat()
+
+
+async def test_an_edit_that_changes_no_resource_is_still_saved_by_applying_it(written):
+    client = written.client
+    got = (await client.get("/api/infra/environments/env1/code")).json()
+    edited = "# our buckets\n" + MAIN
+    answer = await client.post("/api/infra/environments/env1/code/plan", json={
+        "files": [{"name": "main.tf", "text": edited}, {"name": "variables.tf", "text": VARS}],
+        "version": got["version"]})  # fmt: skip
+    plan = await ended(written, answer.json()["id"])
+    assert plan["edit"] is True
+    applied = await client.post(f"/api/infra/plans/{plan['id']}/apply", json={})
+    assert applied.status_code == 200, applied.text
+    assert (await ended(written, plan["id"]))["status"] == "applied"
+    assert (await code_of(written))["main.tf"] == edited
 
 
 async def test_a_code_edit_is_refused_when_stale_unchanged_unnamed_or_holding_a_secret(

@@ -7,11 +7,12 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime
+from unittest import mock
 
 import pytest
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.engine import creds
+from omnikrux.infra.engine import creds, tofu
 from omnikrux.infra.engine.changes import SENSITIVE, UNKNOWN, changes, destructive, kept_values
 from omnikrux.infra.engine.runs import (
     accounts_of,
@@ -400,3 +401,50 @@ def test_a_cloud_error_drops_the_request_ids_from_the_summary():
         "BucketAlreadyOwnedByYou: Your previous request to create the named bucket succeeded "
         "and you already own it."
     )
+
+
+BLOCK = """provider "registry.opentofu.org/hashicorp/aws" {
+  version     = "6.73.0"
+  constraints = "6.73.0"
+  hashes = [
+    "h1:abc=",
+  ]
+}
+"""
+ASKS = {"providers.tf": 'aws = {\n  source = "hashicorp/aws"\n  version = "6.73.0"\n}\n'}
+
+
+def test_a_run_with_no_lock_gets_the_one_a_past_run_verified(tmp_path):
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        run.lock_file = BLOCK
+        run._remember()
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        assert [p.read_text() for p in run._saved()] == [BLOCK]
+    other = {"providers.tf": ASKS["providers.tf"].replace("6.73.0", "7.0.0")}
+    with tofu.Run("tofu", tmp_path, other) as run:
+        assert not any(p.exists() for p in run._saved())
+
+
+@pytest.mark.parametrize(
+    "why, code",
+    [("dial tcp: no such host", "no_provider"), ("no version 6.73.0 is available", None)],
+)
+async def test_only_a_network_failure_is_said_as_a_download_problem(tmp_path, why, code):
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run:
+        run.lock_file = BLOCK
+        run._remember()
+
+    async def refuse(self, *args, **kwargs):
+        self.plain += ["Error: Failed to query available provider packages", why]
+        raise tofu.TofuFailed("OpenTofu stopped with an error. The output says why.")
+
+    with tofu.Run("tofu", tmp_path, dict(ASKS)) as run, mock.patch.object(tofu.Run, "_run", refuse):
+        with pytest.raises(tofu.TofuFailed) as failed:
+            await run.init()
+        assert failed.value.code == (code or tofu.TofuFailed("x").code)
+        assert not any(p.exists() for p in run._saved())  # the entry it was given is dropped
+
+
+def test_the_quoted_keys_of_generated_files_are_read_too():
+    text = '"source" = "hashicorp/aws"\n      "version" = "6.73.0"'
+    assert tofu._WANTED.findall(text) == [("hashicorp/aws", "6.73.0")]

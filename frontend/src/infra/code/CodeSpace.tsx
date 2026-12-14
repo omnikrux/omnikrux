@@ -18,7 +18,8 @@ import { setMode } from "./mode";
 import { conflictLine } from "./text";
 
 /** Unplanned edits per environment, so looking at another page does not lose them. */
-const drafts = new Map<string, { version: string; files: CodeFile[]; plan?: string }>();
+// `base` is the saved text the edits started from: a file is edited only when the user changed it.
+const drafts = new Map<string, { version: string; files: CodeFile[]; base: Record<string, string>; plan?: string }>();
 export const forgetDrafts = () => drafts.clear();
 // Here and not in the editor, so closing the tab warns from any page.
 window.addEventListener("beforeunload", e => { if (drafts.size) e.preventDefault(); });
@@ -77,7 +78,8 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
   const stale = !!draft && draft.version !== code.version && !planned.isLoading;
   const files = draft?.files ?? code.files;
   const file = files.find(f => f.name === chosen) ?? files[0];
-  const dirty = new Set(files.filter(f => saved.get(f.name) !== f.text).map(f => f.name));
+  const base = draft?.base ?? Object.fromEntries(saved);
+  const dirty = new Set(files.filter(f => base[f.name] !== f.text).map(f => f.name));
   const unsaved = dirty.size > 0;
 
   const placed = new Map<string, { d: Decision; line: number }[]>();
@@ -95,18 +97,29 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
   const edit = (text: string) => {
     setError(null);
     const next = files.map(f => (f.name === file.name ? { ...f, text } : f));
-    keep(next.every(f => saved.get(f.name) === f.text) ? null : { version: draft?.version ?? code.version, files: next });
+    keep(next.every(f => base[f.name] === f.text) ? null : { version: draft?.version ?? code.version, files: next, base });
   };
   const plan = () => {
     if (busy || !draft || !unsaved || stale || !code.editable) return;
     setBusy(true);
     setError(null);
-    planCode(env.id, files, draft.version).then(p => { keep({ ...draft, plan: p.id }); openPlan(env.id, p.id); }, setError).finally(() => setBusy(false));
+    planCode(env.id, files, draft.version).then(p => { keep({ ...draft, plan: p.id }); openPlan(env.id, p.id); }, err => {
+      setError(err);
+      const why = refusalOf(err).code;
+      if (why === "changed") reload();
+      if (why === "run_going") void client.invalidateQueries({ queryKey: ["infra", "environment", env.id] });
+    }).finally(() => setBusy(false));
   };
   const discard = () => { keep(null); setError(null); reload(); };
   const refusal = refusalOf(error);
   const changed = stale || refusal.code === "changed";
   const bad = refusal.file && refusal.line ? refusal : null;
+  // The edits can move onto the newer code only if nobody else touched the files they are in.
+  const movable = stale && unsaved && [...dirty].every(n => saved.get(n) === base[n]);
+  const move = () => {
+    keep({ version: code.version, base: Object.fromEntries(saved), files: code.files.map(f => (dirty.has(f.name) ? files.find(x => x.name === f.name)! : f)) });
+    setError(null);
+  };
 
   return (
     <div className={styles.space} onKeyDown={saveKey(plan)}>
@@ -114,7 +127,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
       <section className={`${shared.island} ${styles.editor}`} aria-label="Code">
         <div className={styles.head}>
           <b>{file?.name ?? "No files"}</b>
-          <span className={shared.hint}>{code.updated_at ? `Code saved ${ago(code.updated_at, now)}` : "Not edited yet"}{unsaved && `, ${plural(dirty.size, "file")} edited here and not saved`}</span>
+          <span className={shared.hint}>{[code.updated_at && `Code saved ${ago(code.updated_at, now)}`, unsaved && `${plural(dirty.size, "file")} edited here, not saved yet`].filter(Boolean).join(", ") || "Not edited yet"}</span>
           <span className={shared.push} />
           {file && <CopyButton text={file.text} label="Copy this file" className={`${shared.btn} ${shared.btnSm}`} />}
           {unsaved && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={discard}>Discard edits</button>}
@@ -123,17 +136,25 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
             : <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => setMode("interactive")}>Edit it in the form</button>}
         </div>
         {!code.editable && code.why_not && <p className={shared.alert}>{code.why_not}</p>}
-        {changed && <p className={shared.alert} data-tone="warn" role="alert"><span><b>Someone else changed this code.</b> Reload to see it. Your edits here are dropped.</span><button type="button" className={shared.btn} onClick={discard}>Reload</button></p>}
+        {changed && (
+          <p className={shared.alert} data-tone="warn" role="alert">
+            <span><b>Someone else changed this code.</b> {movable ? "They did not touch the files you edited." : unsaved ? "Copy your edits before you reload: reloading drops them." : "Reload to see it."}</span>
+            {[...dirty].map(n => <CopyButton key={n} text={files.find(f => f.name === n)!.text} label={`Copy my ${n}`} className={`${shared.btn} ${shared.btnSm}`} />)}
+            {movable && <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={move}>Keep my edits</button>}
+            <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={discard}>Reload</button>
+          </p>
+        )}
         {error !== null && !changed && (
           <p className={shared.alert} data-tone="bad" role="alert">
             <span>{bad && <><b>{bad.file}, line {bad.line}.</b> </>}{failure(error)}</span>
+            {refusal.code === "run_going" && env.plan_id && <button type="button" className={shared.btn} onClick={() => openPlan(env.id, env.plan_id!)}>Open the plan</button>}
             {bad && bad.file !== file?.name && <button type="button" className={shared.btn} onClick={() => setChosen(bad.file!)}>Open {bad.file}</button>}
           </p>
         )}
         {elsewhere.length > 0 && <p className={shared.alert} data-tone="warn"><span>{plural(elsewhere.length, "drift decision")} with no matching block here: {elsewhere.map(d => `${d.key} (${headline(d).toLowerCase()})`).join(", ")}. <a href={`#/infra/drift?environment=${encodeURIComponent(env.id)}`}>Decide on the Drift page</a></span></p>}
         {file
           ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || !can || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit}
-              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} blocked={unsaved} can={can} onDone={decided} /> }))} />
+              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} siblings={decisions.filter(o => o.id !== d.id && o.key === d.key)} blocked={unsaved} can={can} onDone={decided} /> }))} />
           : <p className={`${shared.hint} ${styles.pad}`}>No code yet. Add a resource in the form.</p>}
       </section>
     </div>

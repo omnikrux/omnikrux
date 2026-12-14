@@ -126,7 +126,12 @@ async def test_a_starter_asks_for_what_is_missing_and_nothing_is_made_until_it_i
     use = {"template_id": "static-site/azure", "service": "site", "name": "dev",
            "account_id": "az1", "region": "northeurope"}  # fmt: skip
     peek = (await client.post("/api/infra/templates/use/preview", json=use)).json()
-    assert {r["path"] for r in peek["rows"] if r["missing"]} == {"extras.key_vault_id"}
+    # the certificate and zone never start with a made-up domain
+    assert {r["path"] for r in peek["rows"] if r["missing"]} == {
+        "extras.key_vault_id",
+        "core.domains",
+        "core.domain",
+    }
     refused = await client.post("/api/infra/templates/use", json=use)
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "pick_needed"
     assert (await client.get("/api/infra/environments")).json()["environments"] == []

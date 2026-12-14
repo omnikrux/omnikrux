@@ -45,6 +45,7 @@ function serve() {
     if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env], suggested: [{ service: "shop", environment: "prod", resources: 2 }] });
     if (url === "/api/infra/environments/e1") return answer(env);
     if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [] });
+    if (url === "/api/infra/environments/e1/code") return answer({ files: [{ name: "main.tf", text: `resource "x" {}\n# ${env.definitions.length}` }] });
     if (url === "/api/infra/environments/e1/history") return answer({ items: [] });
     if (url === "/api/infra/environments/e1/drift") return answer({ items: [], checked_at: iso() });
     if (url === "/api/infra/environments/e1/plans") return answer(current);
@@ -158,7 +159,8 @@ describe("editor", () => {
   it("shows a problem at its field and does not plan", async () => {
     routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [{ key: "orders-db", field: "core.size", message: "Choose a size." }] }];
     open("#/infra/build/e1");
-    fireEvent.click(await screen.findByRole("button", { name: "Review plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     expect(await screen.findByText("Choose a size.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
@@ -172,7 +174,8 @@ describe("editor", () => {
   it("does not plan when the save failed", async () => {
     routes["PUT /api/infra/environments/e1/definitions"] = () => [500, { detail: { code: "x", message: "Disk full." } }];
     open("#/infra/build/e1");
-    fireEvent.click(await screen.findByRole("button", { name: "Review plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     expect(await screen.findByText(/nothing safe to plan/)).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
   });
@@ -203,18 +206,27 @@ describe("editor", () => {
       return { ok: false, status: 500, json: async () => ({}) } as Response;
     }));
     open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
     await waitFor(() => expect(puts).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "VM" }));
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     release();
     await waitFor(() => expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(1));
-    expect(sent("PUT", "/api/infra/environments/e1/definitions").at(-1)!.body.definitions).toHaveLength(3);
+    expect(sent("PUT", "/api/infra/environments/e1/definitions").at(-1)!.body.definitions).toHaveLength(4);
     expect(puts).toBe(2);
   });
   it("removes a selected block with Delete", async () => {
     open("#/infra/build/e1");
     fireEvent.keyDown(await screen.findByRole("button", { name: /orders-db, Database/ }), { key: "Delete" });
     await waitFor(() => expect(sent("PUT", "/api/infra/environments/e1/definitions").at(-1)!.body.definitions.map((d: Definition) => d.key)).toEqual(["orders-net"]), { timeout: 3000 });
+  });
+  it("writes nothing on open, and brings a deleted block back with Undo", async () => {
+    open("#/infra/build/e1");
+    const block = await screen.findByRole("button", { name: /orders-db, Database/ });
+    expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(0);
+    fireEvent.keyDown(block, { key: "Delete" });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: /orders-db, Database/ })).toBeTruthy();
   });
   it("reveals a secret and hides it after 30 seconds", async () => {
     routes["POST /api/infra/secrets/s1/reveal"] = () => [200, { value: "hunter2-test" }];
@@ -646,7 +658,7 @@ describe("the review fixes of the build screens", () => {
     current = plan({ changes: [{ key: "orders-db", action: "update", note: null, fields: [{ name: "aws_db_instance.orders.tags_all.Name", before: "a", after: "b" }, { name: "size", before: "s", after: "m" }] }] });
     open("#/infra/build/e1");
     expect((await screen.findByText("aws_db_instance.orders.tags_all.Name: a to b")).closest("details")).toBeTruthy();
-    expect(screen.getByText("size: s to m").closest("details")).toBeNull();
+    expect(screen.getByText("size: s to m").closest("details")!.querySelector("summary")!.textContent).toBe("Changes size");
   });
   it("shows what an update takes away without opening anything", async () => {
     env = environment({ plan_id: "p1", status: "plan_waiting" });
@@ -934,7 +946,7 @@ describe("templates", () => {
     open("#/infra/build/templates");
     expect(await screen.findByText(/No templates saved yet/)).toBeTruthy();
     expect(screen.getByText(/choose Save as template/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Use Postgres with backups on Azure" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use Postgres with backups on Azure, no login yet" })).toBeTruthy();
   });
 
   it("keeps the plan shut until every missing value is filled, then makes the plan", async () => {

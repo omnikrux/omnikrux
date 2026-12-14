@@ -150,6 +150,12 @@ export function diagram(defs: Definition[]) {
   return { blocks, lines };
 }
 
+/** "45 s", "2 min 05 s": how long something has been running. */
+export function elapsed(from: string, now: Date) {
+  const s = Math.max(0, Math.floor((now.getTime() - new Date(from).getTime()) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
 /** Which lines of `now` are new or different from `before` (longest common subsequence). */
 export function changedLines(before: string, now: string): boolean[] {
   const a = before.split("\n"), b = now.split("\n");

@@ -8,7 +8,7 @@ import styles from "./Build.module.css";
 const COLUMNS: Record<GraphNode["column"], string> = {
   outside: "From other states", network: "Network and access", blocks: "Building blocks", running: "Running things", users: "What uses them",
 };
-const W = 190, H = 52, GAP_X = 60, GAP_Y = 14, EDGE = 24, HEAD = 34;
+const W = 240, H = 52, GAP_X = 60, GAP_Y = 14, EDGE = 24, HEAD = 34;
 // Arrows between two boxes of one column bow out to the left by BOW, so the first column starts further in.
 const BOW = 44;
 interface Box { x: number; y: number }
@@ -55,6 +55,8 @@ function line(a: Box, b: Box) {
   return `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
 }
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// Types of one kind differ at their end (…_bucket_policy), so that is the part to keep.
+const tail = (s: string, n: number) => { const t = s.replace(/^(aws|azurerm|google|oci|hcloud|digitalocean|proxmox|vsphere|cloudflare)_/, ""); return t.length > n ? `…${t.slice(1 - n)}` : t; };
 const subtitle = (n: GraphNode) => (n.count > 1 ? plural(n.count, "resource") : n.type);
 const changes = (n: number) => `${plural(n, "change")} to decide`;
 
@@ -114,8 +116,8 @@ export default function Graph({ envId, onOpen }: { envId: string; onOpen(id: str
                   <title>{n.id}</title>
                   {n.count > 1 && <rect className={shared.b} x={box.x + 5} y={box.y + 5} width={W} height={H} rx={14} />}
                   <rect className={shared.b} x={box.x} y={box.y} width={W} height={H} rx={14} />
-                  <text className={shared.t} x={box.x + 14} y={box.y + 22}>{clip(n.name, 24)}</text>
-                  <text className={shared.s} x={box.x + 14} y={box.y + 40}>{clip(subtitle(n), 28)}</text>
+                  <text className={shared.t} x={box.x + 14} y={box.y + 22}>{clip(n.name, 30)}</text>
+                  <text className={shared.s} x={box.x + 14} y={box.y + 40}>{tail(subtitle(n), 32)}</text>
                   {n.drift > 0 && <g className={styles.badge}><circle cx={box.x + W - 4} cy={box.y + 4} r={10} /><text x={box.x + W - 4} y={box.y + 8} textAnchor="middle">{n.drift}</text></g>}
                 </g>
               );

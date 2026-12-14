@@ -96,6 +96,7 @@ td .whys { margin: 0; }
 @media (max-width: 900px) {
   td .whys span { white-space: normal; }
   .states th, .states td { white-space: normal; padding-inline: 6px; }
+  .states th[scope="row"] { min-width: 130px; }
 }
 .newSecret { display: grid; gap: 6px; margin: 6px 0 0 24px; width: min(360px, calc(100% - 24px)); }
 .newSecret small { margin-left: 0; }
@@ -112,3 +113,16 @@ td .whys { margin: 0; }
 .changeForm label { display: flex; gap: 8px; align-items: baseline; font-weight: 600; }
 .changeForm select, .changeForm textarea { margin: 6px 0 0 24px; }
 .changeForm > button { justify-self: start; }
+/* The list only takes the focus by script, when a control leaves, and Tab never reaches it: no ring. */
+.quiet:focus { outline: none; }
+/* Outranks the shared table rule that lets a first column break anywhere. */
+tr th.stateName:first-child { white-space: nowrap; }
+.rawLog { max-width: 60ch; max-height: 180px; margin: 4px 0; overflow: auto; font: 11.5px/1.5 var(--okx-font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A phone stacks each run row, so the message and its log get the full width. */
+@media (max-width: 600px) {
+  .runs, .runs tbody { display: block; }
+  .runs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .runs tbody tr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--okx-border); }
+  .runs tbody tr > * { border: 0; }
+  .runs tbody td:last-child { flex-basis: 100%; }
+}

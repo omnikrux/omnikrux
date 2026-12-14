@@ -10,7 +10,7 @@ export interface Run {
   id: string; status: "running" | "done" | "cancelled"; cancel: boolean; created_at: string; finished_at: string | null;
   states: {
     state_id: string; name: string; step: Step; changes_left: number | null; message: string | null;
-    environment_id?: string | null; in_code?: number; exceptions?: number; needs_you?: number; gone?: number;
+    environment_id?: string | null; log?: string | null; started_at?: string; in_code?: number; exceptions?: number; needs_you?: number; gone?: number;
   }[];
 }
 export interface Choice { id: string; label: string; needs: "secret" | "reason" | null }

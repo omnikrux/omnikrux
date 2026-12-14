@@ -119,6 +119,21 @@ describe("code mode", () => {
     expect(screen.getByText(/A closing brace is missing/)).toBeTruthy();
   });
 
+  it("opens the waiting plan, and offers a copy after someone else changed the code", async () => {
+    routes["GET /api/infra/environments/e1"] = () => [200, { ...env, plan_id: "p9" }];
+    routes["POST /api/infra/environments/e1/code/plan"] = () => [409, { detail: { code: "run_going", message: "A change is running or waiting." } }];
+    openCode();
+    fireEvent.change(await screen.findByRole("textbox", { name: "main.tf" }), { target: { value: `${MAIN}# mine` } });
+    fireEvent.click(screen.getByRole("button", { name: "Make plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open the plan" }));
+    expect(location.hash).toContain("plan=p9");
+    routes["GET /api/infra/environments/e1/code"] = () => [200, { files: [{ name: "main.tf", text: `${MAIN}# theirs` }], version: "v2", editable: true, why_not: null, updated_at: null }];
+    cleanup();
+    openCode();
+    expect(await screen.findByRole("button", { name: "Copy my main.tf" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
   it("shows drift under its line and accepts it", async () => {
     decisions = [decision];
     routes["POST /api/infra/drift/decisions/d1"] = () => [200, { decision, plan: null, rule: null, hidden: 0 }];
@@ -126,6 +141,16 @@ describe("code mode", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     await waitFor(() => expect(posted()[0].body).toEqual({ choice: "accept" }));
     expect(screen.getByRole("textbox", { name: "main.tf, lines 1 to 6" })).toBeTruthy();
+  });
+
+  it("lists the other changes an accept takes along, and sends their ids", async () => {
+    decisions = [decision, { ...decision, id: "d2", field: "extras.tags.owner" }];
+    routes["POST /api/infra/drift/decisions/d1"] = () => [200, { decision, plan: null, rule: null, hidden: 0 }];
+    openCode();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Accept" }))[0]);
+    expect(posted()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Accept all 2" }));
+    await waitFor(() => expect(posted()).toHaveLength(1));
   });
 
   it("keeps the cursor on a new line typed above a drift note", async () => {
