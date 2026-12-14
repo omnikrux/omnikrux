@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { KindInfo } from "../../api/types";
-import { useCan } from "../../api/useCan";
+import { useAnyGrant, useCan } from "../../api/useCan";
 import { parseHash, settingsHash, SETTINGS_TABS, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -51,10 +51,12 @@ function General({ saveProblem }: { saveProblem: string | null }) {
 function AppSettings({ id, onOpenGeneral }: { id: Exclude<SettingsTab, "general" | "accounts">; onOpenGeneral(section?: "mail-accounts" | "channels"): void }) {
   const hub = useHubApps();
   const canEmail = useCan("email", "viewer");
+  const anyCloud = useAnyGrant("infra");
   const app = hub.data?.apps.find(a => a.id === id);
   if (!app) return null;
   // The hub refuses the app's own files without a role on it: say that, not "did not load".
   if (id === "email" && !canEmail) return <p className={s.notice} role="status">No access to Email yet. Ask an administrator to grant you a role on Email.</p>;
+  if (id === "infra" && !anyCloud) return <p className={s.notice} role="status">No access to Cloud yet. Ask an administrator to grant you a role on Cloud.</p>;
   if (app.state !== "running") return <p className={s.notice} role="status">{app.state === "not_responding"
     ? `${app.title} is not responding. Start its container (for example docker compose start ${app.id}) and this tab comes back.`
     : `${app.title} is not loaded. Update the hub image (see General, Apps) and this tab comes back.`}</p>;

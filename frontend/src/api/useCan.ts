@@ -14,6 +14,11 @@ export function canDo(grants: Grant[], app: string, role: Role, scope: Scope = {
     (["cluster", "namespace", "environment"] as const).every((k) => g.scope?.[k] == null || g.scope[k] === scope[k]));
 }
 
+/** Any grant on the app, whatever its scope: what the hub asks before serving the app's files. */
+export function useAnyGrant(app: string): boolean {
+  return (useMe().data?.grants ?? []).some((g) => g.app === app);
+}
+
 export function useCan(app: string, role: Role, scope?: Scope): boolean {
   return canDo(useMe().data?.grants ?? [], app, role, scope);
 }
