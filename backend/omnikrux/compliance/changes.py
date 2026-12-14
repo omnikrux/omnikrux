@@ -70,25 +70,60 @@ async def window(session, today: date) -> tuple[date, date] | None:
     return (date.fromisoformat(min(starts)), today) if starts else None
 
 
-async def log(state: Any, start: date, end: date) -> dict:
-    """The hub's change records from `start` to `end`, or {"error": words}."""
-    query = urlencode({"start": start.isoformat(), "end": end.isoformat()})
-    try:
-        got = await state.hub.call("GET", f"/internal/compliance/changes?{query}")
-    except (HubUnreachable, HubAnswered) as exc:
-        return {"error": _words(exc, "OmniKrux")}
-    return got if isinstance(got, dict) else {"error": "The hub gave an answer this can't read."}
+# shortcut: at most 200 pages (about 200,000 changes) a read, the rest said as cut; raise it when
+# an install makes more changes than that in its open audit periods.
+MAX_PAGES = 200
+PLANS_ASKED = 3000  # the plans the Cloud app's evidence takes in one call
+
+
+async def log(state: Any, start: date, end: date, person=None) -> dict:
+    """Every page of the hub's change records from `start` to `end`. A failed first page raises
+    (HubAnswered, HubUnreachable); a later one, or more pages than MAX_PAGES, keeps what was read
+    and says it as `truncated`. An answer this can't read is {"error": words}."""
+    out: dict = {"read_at": None, "changes": [], "sessions": [], "truncated": False}
+    after = None
+    for _ in range(MAX_PAGES):
+        query = {"start": start.isoformat(), "end": end.isoformat()} | (
+            {"after": after} if after else {}
+        )
+        try:
+            got = await state.hub.call(
+                "GET", f"/internal/compliance/changes?{urlencode(query)}", person=person
+            )
+        except (HubUnreachable, HubAnswered):
+            if after is None:
+                raise
+            return out | {"truncated": True}
+        if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
+            if after is None:
+                return {"error": "The hub gave an answer this can't read."}
+            return out | {"truncated": True}
+        out["read_at"] = out["read_at"] or got.get("read_at")
+        out["changes"] += got["changes"]
+        out["sessions"] += got.get("sessions") or []
+        after = got.get("next")
+        if not after:  # an older hub with no `next` says a cut read as truncated
+            return out | {"truncated": bool(got.get("truncated"))}
+    return out | {"truncated": True}
 
 
 async def read(state: Any, now: datetime) -> dict:
     async with state.sessionmaker() as session:
         span = await window(session, now.date())
-    changes = await log(state, *span) if span else None
-    plans = [c["plan"] for c in (changes or {}).get("changes", []) if c["plan"]]
-    kube, cloud = await asyncio.gather(
+    changes = None
+    if span:
+        try:
+            changes = await log(state, *span)
+        except (HubUnreachable, HubAnswered) as exc:
+            changes = {"error": _words(exc, "OmniKrux")}
+    plans = sorted({c["plan"] for c in (changes or {}).get("changes", []) if c["plan"]})
+    asks = [plans[i : i + PLANS_ASKED] for i in range(0, len(plans), PLANS_ASKED)] or [[]]
+    kube, *clouds = await asyncio.gather(
         _relay(state, "kubernetes/evidence", "Kubernetes"),
-        _relay(state, "infra/evidence", "Cloud", {"plans": sorted(set(plans))}),
+        *(_relay(state, "infra/evidence", "Cloud", {"plans": a}) for a in asks),
     )
+    bad = [c for c in clouds if c is None or "error" in c]  # None: Cloud is not installed
+    cloud = bad[0] if bad else clouds[0] | {"plans": {k: p for c in clouds for k, p in c["plans"].items()}}  # fmt: skip
     return {"window": span and [d.isoformat() for d in span], "changes": changes,
             "kubernetes": kube, "cloud": cloud}  # fmt: skip
 

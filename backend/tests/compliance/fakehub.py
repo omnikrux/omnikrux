@@ -38,7 +38,8 @@ class FakeHub:
     iam: dict | tuple | None = None  # the relay to the Cloud app's IAM principals
     # GET /internal/compliance/changes: the records, or (status, detail) refused
     changes: list[dict] | tuple = field(default_factory=list)
-    changes_truncated: bool = False
+    changes_page: int = 0  # how many records a page holds; 0: one page
+    changes_fail_after: int | None = None  # this page number and later answer 503
     asked_changes: list[dict] = field(default_factory=list)  # each read's query
     kube_evidence: dict | tuple | None = None  # the relay to Kubernetes; None: not installed
     cloud_evidence: dict | tuple | None = None  # the relay to Cloud; None: not installed
@@ -116,8 +117,16 @@ class FakeHub:
                 raise HTTPException(403)
             if isinstance(hub.changes, tuple):
                 raise HTTPException(*hub.changes)
-            return {"read_at": hub.now(), "changes": hub.changes,
-                    "truncated": hub.changes_truncated}  # fmt: skip
+            at = int(request.query_params.get("after") or 0)
+            if (
+                hub.changes_fail_after is not None
+                and at >= hub.changes_fail_after * hub.changes_page
+            ):
+                raise HTTPException(503)
+            size = hub.changes_page or len(hub.changes) or 1
+            more = at + size < len(hub.changes)
+            return {"read_at": hub.now(), "changes": hub.changes[at : at + size], "sessions": [],
+                    "next": str(at + size) if more else None, "truncated": more}  # fmt: skip
 
         @api.get("/internal/relay/kubernetes/evidence")
         async def kube_evidence(request: Request) -> dict:
