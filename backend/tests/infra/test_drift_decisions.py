@@ -270,6 +270,25 @@ async def test_accept_writes_the_live_value_and_ends_the_drift(infra):
     assert history["items"][0]["message"] == "Kept the live value of web."
 
 
+async def test_the_check_after_an_accept_compares_with_the_accepted_value(infra):
+    t = await setup(infra)
+    handed = []
+
+    async def check(session, environment, code, lines):
+        handed.append(code)
+        return [dict(c) for c in t.changes]
+
+    t.state.runs.check = check
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    assert (await decide(t, row["id"], "accept")).status_code == 200
+    await checked(t, [])
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        want = drift.applied_code(t.state, environment)
+    assert handed[0] == {"main.tf": "#"} and handed[1] == want != handed[0]
+
+
 async def test_accept_is_refused_for_code_it_cant_write_and_a_missing_resource(infra):
     t = await setup(infra)
     await checked(t, [SIZE, {"key": "db", "type": "vm", "action": "create", "fields": []}])
