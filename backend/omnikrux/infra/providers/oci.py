@@ -102,9 +102,14 @@ _GRANT = "Grant 'read all-resources' in compartment {} to this login's group."
 _TIERS = {0: "Lower cost", 10: "Balanced", 20: "Higher performance"}
 _ATTACHED = ("ATTACHING", "ATTACHED")
 _PRINCIPALS = (("User", "users"), ("Group", "groups"), ("DynamicGroup", "dynamicGroups"))
+# the same three in an identity domain's own API: type, list, the field that names one
+_SCIM = (("User", "Users", "userName"), ("Group", "Groups", "displayName"),
+         ("DynamicGroup", "DynamicResourceGroups", "displayName"))  # fmt: skip
 _SUBJECT = re.compile(
     r"^\s*allow\s+(group|dynamic-group|any-user|any-group)\b(.*?)\s+to\s", re.IGNORECASE
 )
+_QUOTES = " '\""
+_DOMAIN_CAP = 50_000
 _SHOWN = 3  # statements in the table cell; the properties hold them all
 
 
@@ -255,17 +260,19 @@ async def collect(ctx: Ctx) -> Collected:
 
 
 def _bare(name: str) -> str:
-    """A group as a policy names it: `Admins`, `'Default'/'Admins'` or `id ocid1...`."""
+    """A group as a policy names it, as `domain/group` (a bare `Admins` is in the Default domain),
+    or the OCID of `id ocid1...`."""
     name = name.strip()
     if name.lower().startswith("id "):
-        name = name[3:]
+        return name[3:].strip(_QUOTES).casefold()
     domain, slash, last = name.rpartition("/")
-    if slash and domain.strip(" '\"").casefold() != "default":
-        return ""  # another identity domain's group, which isn't listed
-    return last.strip(" '\"").casefold()
+    domain = domain.strip(_QUOTES) if slash else "Default"
+    return f"{domain}/{last.strip(_QUOTES)}".casefold()
 
 
-def _grants(policies: list[dict], principals: list[Found]) -> dict[str, list[str]]:
+def _grants(
+    policies: list[dict], principals: list[Found], domain_of: dict[str, str]
+) -> dict[str, list[str]]:
     """Principal OCID to the policy statements that grant it something."""
     out: dict[str, list[str]] = {}
     for p in policies:
@@ -276,20 +283,65 @@ def _grants(policies: list[dict], principals: list[Found]) -> dict[str, list[str
             if kind.startswith("any-"):
                 hit = [f for f in principals if kind == "any-user" or f.type == "Group"]
             else:
-                who = {_bare(n) for n in m[2].split(",")} - {""}
+                who = {_bare(n) for n in m[2].split(",")}
                 wanted = "Group" if kind == "group" else "DynamicGroup"
                 hit = [f for f in principals if f.type == wanted
-                       and {f.name.casefold(), f.native_id.casefold()} & who]  # fmt: skip
+                       and {f"{domain_of[f.native_id]}/{f.name}".casefold(),
+                            f.native_id.casefold()} & who]  # fmt: skip
             for f in hit:
                 out.setdefault(f.native_id, []).append(statement.strip())
     return out
 
 
+async def _scim(ctx, url: str, action: str) -> list[dict]:
+    """Every page of an identity domain's SCIM list.
+    shortcut: a domain past 50,000 entries (a customer-facing one) is reported as not read; read
+    it by filter when a customer needs one that large."""
+    out: list[dict] = []
+    start = 1
+    while True:
+        page = await _send(ctx, "GET", f"{url}&startIndex={start}", action)
+        got = page.get("Resources", []) if isinstance(page, dict) else None
+        total = page.get("totalResults") if isinstance(page, dict) else None
+        if not isinstance(got, list) or not isinstance(total, int):
+            raise CloudError(f"{_CLOUD} sent an unreadable reply while trying to {action}.")
+        if total > _DOMAIN_CAP:
+            raise CloudError(f"It holds more than {_DOMAIN_CAP:,} entries.")
+        out += [r for r in got if isinstance(r, dict)]
+        start += len(got)
+        if not got or start > total:
+            return out
+
+
+async def _domain(ctx, domain: dict, label: str, tenancy: str, seen: dict[str, Found]) -> list:
+    """A non-Default identity domain's users, groups and dynamic groups, through its own API
+    (the classic IAM lists answer for the Default domain only)."""
+    url = domain.get("url")
+    if not isinstance(url, str) or not url:
+        raise CloudError("Oracle Cloud gave no address for it.")
+    found = []
+    for type_, path, field in _SCIM:
+        for r in await _scim(ctx, f"{url.rstrip('/')}/admin/v1/{path}?count=500&attributes="
+                             "ocid,displayName,userName,active,emails", f"read {path} in {label}"):  # fmt: skip
+            if not isinstance(ocid := r.get("ocid") or r.get("id"), str):
+                continue
+            name = r.get(field) or r.get("displayName") or ocid
+            f = seen.setdefault(ocid, _found({"identifier": ocid, "resourceType": type_,
+                                              "displayName": name}, None, tenancy))  # fmt: skip
+            f.name, f.state = name, "inactive" if r.get("active") is False else "active"
+            f.props = _hide(r) | {"domain": label}
+            if type_ == "User":  # only a verified address, as for the Default domain
+                f.facts["email"] = next((e.get("value") for e in r.get("emails") or []
+                                         if isinstance(e, dict) and e.get("primary")
+                                         and e.get("verified")), None)  # fmt: skip
+            found.append(f)
+    return found
+
+
 async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str, Found]) -> dict:
-    """The tenancy's users, groups and dynamic groups with the statements that grant them, added
-    to `seen`; answers the coverage row that says whether all of it was read.
-    shortcut: the classic IAM lists answer for the Default identity domain only, so a tenancy
-    with more domains is reported as not fully read; read each domain's users when one needs it."""
+    """The tenancy's users, groups and dynamic groups in every identity domain, with the
+    statements that grant them, added to `seen`; answers the coverage row that says whether all
+    of it was read. A domain that could not be read makes the row not read in full."""
     base = f"{ctx.endpoints.url('oci_identity', region)}/20160918"
     row = {"service": "iam", "region": "global", "status": "read", "count": 0, "action": None,
            "message": None}  # fmt: skip
@@ -300,6 +352,8 @@ async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str,
                                      f"read {path}")]  # fmt: skip
 
     principals: list[Found] = []
+    domain_of: dict[str, str] = {}
+    unread: list[str] = []
     try:
         for type_, path in _PRINCIPALS:
             url = f"{base}/{path}?compartmentId={quote(tenancy, safe='')}"
@@ -317,13 +371,23 @@ async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str,
                     # an unverified address could be anyone's, and Access matches people by it
                     f.facts["email"] = d.get("email") if d.get("emailVerified") else None
                 principals.append(f)
-        for f_id, statements in _grants(await every("policies"), principals).items():
+                domain_of[f.native_id] = "Default"
+        for d in await every("domains"):
+            if d.get("type") == "DEFAULT" or d.get("lifecycleState") == "DELETED":
+                continue
+            label = str(d.get("displayName") or d.get("id"))
+            try:
+                mine = await _domain(ctx, d, label, tenancy, seen)
+            except CloudError as exc:  # the other domains are still read
+                unread.append(f"{label} ({exc.message.rstrip('.')})")
+                continue
+            principals += mine
+            domain_of |= dict.fromkeys((f.native_id for f in mine), label)
+        for f_id, statements in _grants(await every("policies"), principals, domain_of).items():
             f = seen[f_id]
             more = f"; {len(statements) - _SHOWN} more" if len(statements) > _SHOWN else ""
             f.props["grants"] = statements
             f.cells["grants"] = "; ".join(statements[:_SHOWN]) + more
-        others = [d.get("displayName") for d in await every("domains")
-                  if d.get("type") != "DEFAULT" and d.get("lifecycleState") != "DELETED"]  # fmt: skip
     except CloudError as exc:  # IAM is an extra read: it never fails the whole scan
         if exc.status in _DENIED:
             row |= {"status": "denied", "action": "read all-resources",
@@ -332,10 +396,10 @@ async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str,
         else:
             row |= {"status": "failed", "message": f"IAM could not be read. {exc.message}"}
     else:
-        if others:
+        if unread:
             row |= {"status": "failed",
-                    "message": "Only the Default identity domain is read, not "
-                               f"{', '.join(map(str, others))}."}  # fmt: skip
+                    "message": f"IAM was not read in full: identity domain {'; '.join(unread)} "
+                               "could not be read."}  # fmt: skip
     row["count"] = len(principals)
     return row
 
