@@ -291,3 +291,5 @@ async def test_a_database_on_a_group_outside_its_vpc_is_not_sure():
     got = net.check(lb, db, "tcp", 5432)
     assert got.verdict == "unsure", got
     assert any("sg-elsewhere" in reason for reason in got.reasons), got.reasons
+    step = next(h for h in got.hops if "security group sg-elsewhere" in h.name)
+    assert step.verdict == "unsure" and "sg-elsewhere" in step.text, got.hops
