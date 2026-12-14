@@ -1,6 +1,9 @@
 """X41: the hub tells an app who is calling, never what the browser claims, and closes a
 stream once its caller signs out or loses access."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+
 import aiohttp
 from fastapi import FastAPI, Request, WebSocket
 
@@ -165,3 +168,40 @@ async def test_an_app_asks_the_hub_for_grants_by_id_signed_in_or_not(tmp_path):
         await people.remove_grant(grant["id"])
         assert await by_id(user.id) == {user.id: []}
         assert await by_id(user.id, key="wrong") == 401
+
+
+async def test_a_token_is_checked_by_id_as_itself(tmp_path):
+    """X60: a token's change request is checked again as that token: gone once it is revoked or
+    expired, and never more than its maker still holds."""
+    async with split(tmp_path, apps=()) as s:
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u4", "di@example.com", "Di", [])
+        maker = Identity("user", user.id, "Di", "di@example.com", "sso")
+        held = await people.add_grant("user", user.id, Grant("operator", "infra"))
+        later = datetime.now(UTC) + timedelta(days=1)
+        _, ci = await people.create_token("ci", maker, later, [Grant("operator", "infra")])
+        _, old = await people.create_token(
+            "old", maker, datetime.now(UTC) + timedelta(seconds=1), [Grant("operator", "infra")]
+        )
+
+        async def by_id(*ids):
+            status, body = await call(
+                "POST",
+                f"{s.internal}/internal/people/check",
+                json={"refs": [], "ids": list(ids)},
+                headers={"x-omnikrux-join-key": KEYS["infra"]},
+            )
+            assert status == 200
+            return body["by_id"]
+
+        operator = {"role": "operator", "app": "infra"} | dict.fromkeys(
+            ("cluster", "namespace", "environment")
+        )
+        assert await by_id(ci["id"]) == {ci["id"]: [operator]}
+        await asyncio.sleep(1.1)
+        assert await by_id(old["id"]) == {old["id"]: None}  # expired
+        await people.remove_grant(held["id"])
+        assert await by_id(ci["id"]) == {ci["id"]: []}  # its maker lost the role
+        await people.add_grant("user", user.id, Grant("operator", "infra"))
+        await people.revoke_token(ci["id"])
+        assert await by_id(ci["id"]) == {ci["id"]: None}
