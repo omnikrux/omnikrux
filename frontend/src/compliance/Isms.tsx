@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
   acceptItem, addEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useCoverage, useEvidenceFiles,
-  useIsmsChange, useMine, usePolicies, useRecordKinds, useRecords, type Library, type Policy, type Rec, type RecordKind,
+  useIsmsChange, useMine, usePolicies, useRecordKinds, useRecords, type CountedOver, type Library, type Policy, type Rec, type RecordKind,
 } from "./api";
 import s from "./Compliance.module.css";
 import { ControlLinks, day, Failed, field, inDays, Load, when } from "./Process";
@@ -138,13 +138,23 @@ export function Soa({ library }: { library: Library }) {
 
 // Policies
 
+/** Which list acceptance is counted over, always with its read time; an old or failed read says so. */
+export function countedOver(o: CountedOver | null): string {
+  if (!o) return "Who has signed in can't be read just now, so acceptance is not counted.";
+  const failed = o.error && o.failed_at ? ` The directory read at ${when(o.failed_at)} failed: ${o.error}` : "";
+  if (o.list === "signed_in") return `Acceptance is counted over the people who have signed in.${failed}`;
+  const who = o.group ? `the active members of ${o.group}` : "everyone active";
+  const old = o.stale ? " That read is more than two days old." : "";
+  return `Acceptance is counted over ${who} in the sign-in directory, as read ${when(o.read_at!)}.${old}${failed}`;
+}
+
 export function Policies() {
   const q = usePolicies();
   return (
     <section className={s.island} aria-labelledby="cmp-policies">
       <h2 id="cmp-policies" className={s.h2}>Policies</h2>
       <p className={s.lede}>Each starts as a template in OmniKrux’s own words. Make it the company’s, save it, then publish it: people accept the published version.
-        {q.data && <span className={s.count}>{q.data.people === null ? "Who has signed in can't be read just now, so acceptance is not counted." : "Acceptance is counted over the people who have signed in."}</span>}</p>
+        {q.data && <span className={s.count}>{countedOver(q.data.counted_over)}</span>}</p>
       <Load q={q} what="The policies">{() => <ul className={s.list}>{q.data!.policies.map(p => <PolicyRow key={p.id} policy={p} people={q.data!.people} />)}</ul>}</Load>
     </section>
   );

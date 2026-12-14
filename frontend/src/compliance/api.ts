@@ -67,7 +67,9 @@ const ISMS = ["compliance", "isms"];
 const useIsms = <T,>(key: string[], path: string) => useQuery({ queryKey: [...ISMS, ...key], queryFn: () => getJson<T>(`/api/compliance/${path}`) });
 export const useRecordKinds = () => useQuery({ queryKey: ["compliance", "record-kinds"], queryFn: () => getJson<RecordKind[]>("/api/compliance/record-kinds"), staleTime: Infinity });
 export const useRecords = (kind: string) => useIsms<Rec[]>(["records", kind], `records/${kind}`);
-export const usePolicies = () => useIsms<{ policies: Policy[]; people: number | null }>(["policies"], "policies");
+/** Whom acceptance is counted over: the sign-in directory once read, else who has signed in. */
+export interface CountedOver { list: "directory" | "signed_in"; provider: string | null; read_at: string | null; failed_at: string | null; error: string | null; group: string | null; stale: boolean }
+export const usePolicies = () => useIsms<{ policies: Policy[]; people: number | null; counted_over: CountedOver | null }>(["policies"], "policies");
 export const useEvidenceFiles = () => useIsms<EvidenceFile[]>(["evidence"], "evidence");
 export const useCoverage = (period: string) => useIsms<Coverage>(["coverage", period], `coverage?period=${encodeURIComponent(period)}`);
 export const useMine = () => useIsms<MyTasks>(["me"], "me");

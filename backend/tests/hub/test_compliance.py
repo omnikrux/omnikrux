@@ -215,6 +215,7 @@ def test_the_compliance_app_reads_the_facts_alone_for_its_daily_rescan(hub):
     assert token(hub, "ci", 30).status_code == 201
     facts = hub.get(INTERNAL + "/internal/compliance", headers={HEADER: KEY}).json()
     assert {"settings", "checks", "plain_connections", "access"} <= set(facts)
+    assert facts["directory"] is None  # no directory read set up
     access = facts["access"]
     assert [(g["subject_kind"], g["subject"], g["role"]) for g in access["grants"]] == [
         ("group", "ops", "admin")

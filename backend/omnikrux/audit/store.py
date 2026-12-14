@@ -193,6 +193,8 @@ Action = Literal[
     "token_create",
     "token_revoke",
     "sso_change",
+    "directory_change",
+    "directory_read",
     "session_settings_change",
     "backup",
     "restore",

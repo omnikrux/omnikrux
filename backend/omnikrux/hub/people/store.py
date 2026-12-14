@@ -225,7 +225,13 @@ class People:
     # Single sign-on people
 
     async def sso_user(
-        self, issuer: str, subject: str, email: str | None, name: str, groups: list[str]
+        self,
+        issuer: str,
+        subject: str,
+        email: str | None,
+        name: str,
+        groups: list[str],
+        directory_id: str | None = None,
     ) -> UserRecord:
         """The person this provider account belongs to, made on first sign-in; their name, email
         and groups follow the provider each time."""
@@ -244,6 +250,7 @@ class People:
                 )
                 session.add(user)
             user.email, user.name, user.groups = email, name, groups
+            user.directory_id = directory_id or subject
             await session.commit()
             return user
 

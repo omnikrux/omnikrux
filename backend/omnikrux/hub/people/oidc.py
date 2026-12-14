@@ -46,6 +46,7 @@ class Person:
     email: str | None
     name: str
     groups: list[str]
+    directory_id: str | None = None  # how the provider's directory names them
 
 
 def _b64(data: bytes) -> str:
@@ -259,6 +260,8 @@ def person_of(claims: dict[str, Any], allowed_domain: str | None, provider: str 
     # get only their own grants; read the overage from Graph when a customer hits it.
     groups = claims.get("groups")
     name = claims.get("name")
+    # Entra's sub is per app; its directory (Graph) knows people by oid. Elsewhere sub is the id.
+    oid = claims.get("oid") if provider == "entra" else None
     return Person(
         subject=claims["sub"],
         email=email,
@@ -271,4 +274,5 @@ def person_of(claims: dict[str, Any], allowed_domain: str | None, provider: str 
             claims["sub"],
         ),
         groups=[g for g in groups if isinstance(g, str)] if isinstance(groups, list) else [],
+        directory_id=oid if isinstance(oid, str) and oid else claims["sub"],
     )

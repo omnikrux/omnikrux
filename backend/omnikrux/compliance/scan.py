@@ -120,6 +120,15 @@ async def blocking_then(session, scan: Scan | None) -> set[tuple[str, str | None
     return {(r["check"], r["target"]) for r in scan.results if checks.blocks(r, taken)}
 
 
+def _kept(facts: dict) -> dict:
+    """What a scan keeps as evidence: the directory's read and its count, not every person in it
+    (up to 50,000 a scan)."""
+    read = facts.get("directory")
+    if not read:
+        return facts
+    return facts | {"directory": read | {"people": len(read.get("people") or [])}}
+
+
 async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state)
@@ -134,7 +143,7 @@ async def _run(state: Any, actor: str) -> Scan:
         started_at=started,
         finished_at=state.clock(),
         started_by=actor,
-        facts=facts if isinstance(facts, dict) else {"unread": facts},
+        facts=_kept(facts) if isinstance(facts, dict) else {"unread": facts},
         results=results,
     )
     on = scan.facts.get("on") if isinstance(facts, dict) else _on(before)

@@ -578,7 +578,12 @@ async def sign_in_callback(
             ],
         )
     user = await people.sso_user(
-        config["issuer"], person.subject, person.email, person.name, person.groups
+        config["issuer"],
+        person.subject,
+        person.email,
+        person.name,
+        person.groups,
+        person.directory_id,
     )
     identity = identity_of_user(user, "sso", (), None)
     await _event(
@@ -636,6 +641,11 @@ async def put_sso(body: SsoIn | None, request: Request) -> dict[str, Any]:
             await request.app.state.oidc.meta(issuer)
         except OidcError as exc:
             raise _fail(422, "issuer_unreachable", exc.message) from None
+        old = await people.sso()
+        moved = old and (old["provider"], old["issuer"]) != (body.provider, issuer)
+        if moved and not body.client_secret and await people.sso_secret():
+            # The old secret belongs to the old provider: never send it to the new one.
+            raise _fail(422, "secret_needed", "Give the client secret for the new issuer.")
         config = {
             "provider": body.provider,
             "issuer": issuer,

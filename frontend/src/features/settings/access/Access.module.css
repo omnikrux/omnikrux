@@ -4,6 +4,7 @@
 .facts { display: flex; flex-wrap: wrap; gap: 24px; margin: 0 0 0 auto; font-size: 13px; color: var(--okx-text-muted); }
 .facts dd { margin: 0; color: var(--okx-text); font-weight: 500; }
 .actions { display: flex; gap: 8px; }
+.full { flex-basis: 100%; }
 .actions a { display: inline-flex; align-items: center; text-decoration: none; }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }

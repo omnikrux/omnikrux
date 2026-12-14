@@ -130,6 +130,8 @@ class UserRecord(Base):
     kind: Mapped[str] = mapped_column(String)  # "sso" or "break_glass"
     issuer: Mapped[str] = mapped_column(String)  # "local" for break-glass
     subject: Mapped[str] = mapped_column(String)  # the provider's id, or the username
+    # The directory's id for them (Entra's oid; elsewhere the subject), None before G2 sign-ins.
+    directory_id: Mapped[str | None] = mapped_column(String, nullable=True)
     email: Mapped[str | None] = mapped_column(String, nullable=True)
     name: Mapped[str] = mapped_column(String)
     groups: Mapped[list] = mapped_column(JSON, default=list)
