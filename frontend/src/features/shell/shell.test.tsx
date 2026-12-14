@@ -1554,6 +1554,8 @@ it.each([["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["calendar"
       expect(await screen.findByText(new RegExp(`^No access to ${title} yet`))).toBeTruthy();
       expect(screen.queryByText(/did not load/)).toBeNull();
       expect(screen.queryByRole("button", { name: `${title} settings` })).toBeNull();
+      expect(screen.queryByRole("tablist", { name: "Kubernetes tabs" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /clusters, kinds|Find in Monitoring/ })).toBeNull();
       cleanup();
     }
   } finally { hubFixture.current = bothRunning(); }

@@ -295,6 +295,7 @@ export function Shell() {
 
   // In Monitoring, Ctrl K is its Find and ":" (kinds) does nothing.
   usePaletteKeys((mode) => {
+    if (noAccess) return;
     if (!monitoring) setPalette(mode);
     else if (mode === "all") findInMonitoring();
   });
@@ -305,6 +306,7 @@ export function Shell() {
     const app = appForKey(e);
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
+    if (noAccess) return;
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
     if (pressed("enterLogs", e)) { e.preventDefault(); if (!e.repeat && !(kube && active.view.page === "home")) dockRef.current?.enter(); return; }
     if (monitoring) {
@@ -349,7 +351,7 @@ export function Shell() {
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar || infra ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar || infra) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
+            onPalette={email || calendar || infra || noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...((email || calendar || infra || noAccess) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
