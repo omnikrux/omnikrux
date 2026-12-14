@@ -45,6 +45,8 @@
 .pick select { width: auto; max-width: 220px; }
 
 .cards { display: flex; flex-direction: column; gap: 10px; }
+.card h4 small { font-weight: 400; color: var(--okx-text-muted); }
+.inner { margin-top: 10px; }
 .card { overflow: hidden; border-left: 4px solid var(--okx-border-strong); padding: 14px 18px; }
 .card[data-tone="bad"] { border-left-color: var(--okx-danger); }
 .card[data-tone="warn"] { border-left-color: var(--okx-warning); }

@@ -730,7 +730,8 @@ async def run(state, account_id: str, now: datetime) -> None:
             fresh = utc(r.last_seen) == utc(now)  # a kept row from a failed read is older
             done = []
             for rule in rules_for(r):
-                if not rule.when(seen):
+                # what the cloud made itself is not the person's to fix: its findings resolve
+                if r.ownership == "cloud_made" or not rule.when(seen):
                     if fresh:  # no longer applies (retagged off prod, say): its finding resolves
                         passed.add((r.id, rule.id))
                     continue
@@ -907,26 +908,53 @@ def letter(score: int | None) -> str | None:
     return next((x for x, low in (("A", 90), ("B", 80), ("C", 70), ("D", 60)) if score >= low), "F")
 
 
-def _score(checked: int, passed: int) -> int | None:
-    return round(100 * passed / checked) if checked else None
+TAG_RULES = frozenset({"no-owner-tag", "no-service-tag", "no-env-tag"})
 
 
-async def resource_weights(session, ids) -> dict[str, list[int]]:
-    """Each graded resource's [checked, passed] weights, the grade's sums one resource at a time."""
+def tally() -> list:
+    """[checked weight, passed weight, a high or medium rule failed, a rule beyond tags ran]."""
+    return [0, 0, False, False]
+
+
+def _count(points: list, rule: Rule, failed: bool) -> None:
+    weight = WEIGHT[rule.severity]
+    points[0] += weight
+    points[1] += 0 if failed else weight
+    points[2] |= failed and rule.severity != "low"
+    points[3] |= rule.id not in TAG_RULES
+
+
+def merged(found) -> list:
+    out = tally()
+    for p in found:
+        out = [out[0] + p[0], out[1] + p[1], out[2] or p[2], out[3] or p[3]]
+    return out
+
+
+def _score(points: list, tags_count: bool = False) -> int | None:
+    """Nothing but tag rules says nothing about the resource, so it has no score (`tags_count`
+    keeps one: the tidiness category is made of tags). Low findings alone never give an F."""
+    checked, passed, serious, real = points
+    if not checked or not (real or tags_count):
+        return None
+    score = round(100 * passed / checked)
+    return score if serious else max(score, 60)
+
+
+async def resource_weights(session, ids) -> dict[str, list]:
+    """Each graded resource's tally, the grade's sums one resource at a time."""
     failing = set(
         (await session.execute(
             select(Finding.resource_id, Finding.rule)
             .where(Finding.account_id.in_(ids), Finding.status == "open")
         )).all()
     )  # fmt: skip
-    weights: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    weights: dict[str, list] = defaultdict(tally)
     for g in await session.scalars(select(Grade).where(Grade.account_id.in_(ids))):
         for rid, line in g.checks.items():
             for rule_id in line.split():
                 if rule_id in RULES:
-                    weight = WEIGHT[RULES[rule_id].severity]
-                    weights[rid][0] += weight
-                    weights[rid][1] += 0 if (rid, rule_id) in failing else weight
+                    _count(weights[rid], RULES[rule_id], (rid, rule_id) in failing)
     return weights
 
 
@@ -957,6 +985,11 @@ async def _scope(request: Request, session, environment: str | None):
     return v, env_of, envs
 
 
+def _named(why, ids: set[str]) -> list[dict]:
+    return [{"rule": x, "title": RULES[x].title, "service": s, "reason": r}
+            for x, s, r in why if x in ids]  # fmt: skip
+
+
 @router.get("/grade")
 async def grade(
     request: Request, session: Session, environment: str | None = None, resource: str | None = None
@@ -981,11 +1014,11 @@ async def grade(
         )
     )
     failing = {(f.resource_id, f.rule) for f in open_}
-    totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # scope key: [checked, passed]
+    totals: dict[str, list] = defaultdict(tally)  # by scope key
     ran: set[str] = set()
     checked_resources: set[str] = set()
     not_run: set[str] = set()
-    why: dict[tuple[str, str], None] = {}
+    why: dict[tuple[str, str, str], None] = {}  # (rule, service, reason)
     for g in grades:
         in_scope = False
         for rid, line in g.checks.items():
@@ -999,12 +1032,9 @@ async def grade(
                     continue
                 ran.add(rule_id)
                 checked_resources.add(rid)
-                weight = WEIGHT[rule.severity]
-                ok = weight if (rid, rule_id) not in failing else 0
                 for key in ("all", rule.category, f"env:{env}" if env else None):
                     if key:
-                        totals[key][0] += weight
-                        totals[key][1] += ok
+                        _count(totals[key], rule, (rid, rule_id) in failing)
         for rid, missed in g.skipped.items():
             if not keep(rid):
                 continue
@@ -1012,34 +1042,40 @@ async def grade(
             for rule_id, reason in missed.items():
                 not_run.add(rule_id)
                 service = RULES[rule_id].service if rule_id in RULES else ""
-                why[(service or "scan", reason)] = None
+                why[(rule_id, service or "scan", reason)] = None
         # An unread service may hold this state's resources too, so a state shows its account's gaps.
         if resource is None and (in_scope or (environment is None and everything)):
             for gap in g.gaps:
                 not_run.update(gap["rules"])
-                why[(gap["service"], gap["reason"])] = None
+                for rule_id in gap["rules"]:
+                    why[(rule_id, gap["service"], gap["reason"])] = None
     shown = [f for f in open_ if keep(f.resource_id)]
     counts = Counter(f.severity for f in shown)
     by_category = Counter(f.category for f in shown)
     by_env = Counter(env_of.get(f.resource_id) for f in shown)
-    score = _score(*totals["all"])
+    score = _score(totals["all"])
+    not_run = {x for x in not_run - ran if x in RULES}
+    of_category = {c: _score(totals[c], tags_count=True) for c in CATEGORIES}
+    of_state = {k[4:]: _score(totals[k]) for k in totals if k.startswith("env:")}
     states = sorted(
         {k[4:] for k in totals if k.startswith("env:")} | {e for e in by_env if e},
         key=lambda e: label(envs[e]) if e in envs else e,
     )
     return {
         "score": score, "letter": letter(score),
-        "checked": len(ran), "not_checked": len(not_run - ran), "resources": len(checked_resources),
-        "not_checked_why": [{"service": s, "reason": r} for s, r in why],
+        "tags_only": score is None and bool(totals["all"][0]),
+        "checked": len(ran), "not_checked": len(not_run), "resources": len(checked_resources),
+        "not_checked_why": _named(why, not_run),
+        "partly_why": _named(why, ran),  # ran, but missed some resources or regions
         "counts": {s: counts.get(s, 0) for s in SEVERITIES},
         "categories": [
-            {"category": c, "score": _score(*totals[c]), "letter": letter(_score(*totals[c])),
+            {"category": c, "score": of_category[c], "letter": letter(of_category[c]),
              "open": by_category.get(c, 0)} for c in CATEGORIES
         ],
         "states": [
             {"environment_id": e, "name": label(envs[e]) if e in envs else e,
-             "score": _score(*totals[f"env:{e}"]), "letter": letter(_score(*totals[f"env:{e}"])),
-             "open": by_env.get(e, 0)} for e in states if environment in (None, e) and resource is None
+             "score": of_state.get(e), "letter": letter(of_state.get(e)),
+             "tags_only": e in of_state and of_state[e] is None, "open": by_env.get(e, 0)} for e in states if environment in (None, e) and resource is None
         ],
         "graded_at": iso(min((g.graded_at for g in grades), default=None)),
     }  # fmt: skip
@@ -1098,14 +1134,13 @@ async def security(session: Session) -> dict:
         })  # fmt: skip
 
     def score(g: Grade | None) -> int | None:
-        checked = passed = 0
+        points = tally()
         for rid, line in (g.checks if g else {}).items():
             for rule_id in line.split():
                 rule = RULES.get(rule_id)
                 if rule is not None and rule.category == "security":
-                    checked += WEIGHT[rule.severity]
-                    passed += 0 if (rid, rule_id) in failing else WEIGHT[rule.severity]
-        return _score(checked, passed)
+                    _count(points, rule, (rid, rule_id) in failing)
+        return _score(points)
 
     out = []
     for a in accounts:

@@ -75,7 +75,7 @@ describe("Cloud", () => {
     ov = overview({ has_logins: false, accounts: [] });
     show();
     const link = await screen.findByRole("link", { name: /Add a cloud account/ });
-    expect(link.getAttribute("href")).toBe("#/settings/kubernetes");
+    expect(link.getAttribute("href")).toBe("#/settings/cloud-accounts");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 

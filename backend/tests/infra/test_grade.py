@@ -315,3 +315,36 @@ async def test_grading_five_thousand_resources_stays_quick(infra):
     assert time.perf_counter() - started < 10
     total = (await infra.client.get("/api/infra/grade/findings")).json()["total"]
     assert total == 3 * sum(1 for n in range(5000) if n % 3)
+
+
+async def test_what_the_cloud_made_is_not_graded_and_its_findings_resolve(infra):
+    box = aws("i-made", "ec2:instance", state="running", tags={})
+    await _aws(infra, [box])
+    assert len(await _findings(infra)) == 3
+    box.ownership, box.reason = "cloud_made", "Made by AWS."
+    await infra.synced("aws1")
+    assert await _findings(infra) == []
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["resources"] == 0 and body["score"] is None
+
+
+async def test_tag_rules_alone_give_no_score_and_low_findings_no_f(infra):
+    # a VPC has tag rules only; a stopped VM with no tags fails nothing but low rules
+    await _aws(infra, [aws("vpc-1", "ec2:vpc", tags={})])
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["score"] is None and body["letter"] is None and body["tags_only"] is True
+    assert body["categories"][-1]["letter"] == "D"  # tidiness is the tags
+    await _aws(infra, [aws("i-stopped", "ec2:instance", state="stopped", tags={})])
+    body = (await infra.client.get("/api/infra/grade")).json()
+    assert body["counts"]["low"] >= 3 and body["counts"]["high"] == 0
+    assert body["score"] == 60 and body["letter"] == "D" and body["tags_only"] is False
+
+
+async def test_each_rule_that_did_not_run_is_named_once_and_counted(infra):
+    denied = {"service": "rds", "region": "eu-west-1", "status": "denied", "count": 0,
+              "action": "rds:DescribeDBInstances", "message": None}  # fmt: skip
+    await _aws(infra, [aws("acme-unknown", "s3:bucket")], [denied])
+    body = (await infra.client.get("/api/infra/grade")).json()
+    named = {(w["rule"], w["title"]) for w in body["not_checked_why"]}
+    assert body["not_checked"] == len(named) > 1
+    assert ("public-storage", grade.RULES["public-storage"].title) in named

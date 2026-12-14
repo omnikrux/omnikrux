@@ -275,3 +275,31 @@ async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, provider
         await session.commit()
     got = (await infra.client.get(f"/api/infra/resources/{rid('/bucket/logs')}/access")).json()
     assert got["reach"]["note"] == said and got["reach"]["lines"] == []
+
+
+async def test_canvas_draws_from_the_last_scan_while_a_sync_runs(infra, debug):
+    infra.readers["azure"].resources += [
+        found("/net/vnet/subnets/web", kind="subnet"),
+        found("/vm/inside", props={"nic": "/net/vnet/subnets/web"}),
+        found("/vm/url", props={"network": "https://cloud.example/global/networks/vnet"}),
+    ]
+    await infra.synced()
+    debug.canvas_answer = CloudError("slow")  # the live read is not even tried
+    async with infra.app.state.sessionmaker() as session:  # GCP networks are global
+        (await session.get(Resource, rid("/net/vnet"))).region = "global"
+        await session.commit()
+    infra.app.state.syncer.running["az1"] = object()
+    try:
+        got = (
+            await infra.client.get("/api/infra/canvas", params={"resource": rid("/net/vnet")})
+        ).json()
+    finally:
+        infra.app.state.syncer.running.clear()
+    parents = {b["id"]: b["parent"] for b in got["blocks"]}
+    assert parents == {
+        "/net/vnet": None,
+        "/net/vnet/subnets/web": "/net/vnet",
+        "/vm/inside": "/net/vnet/subnets/web",
+        "/vm/url": "/net/vnet",
+    }
+    assert got["syncing"] is True and got["error"] is None and "sync is running" in got["notes"][0]

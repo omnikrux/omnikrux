@@ -118,9 +118,9 @@ export function Clouds({ o, now, refreshing, onRefresh }: { o: Overview; now: Da
 }
 
 const LOOK: Record<string, [label: string, tone: "bad" | "warn" | "info", next: string]> = {
-  public_buckets: ["Public", "bad", "Check it should be open"], certs_expiring: ["Expiry", "warn", "Renew it"],
-  accounts_failing: ["Sync", "bad", "Check its login"], waste: ["Waste", "warn", "Delete what nobody uses"],
-  no_owner: ["Owner", "info", "Add an owner tag"],
+  public_buckets: ["Public", "bad", "To fix: check it should be open"], certs_expiring: ["Expiry", "warn", "To fix: renew it"],
+  accounts_failing: ["Sync", "bad", "To fix: check its login"], waste: ["Waste", "warn", "To fix: delete what nobody uses"],
+  no_owner: ["Owner", "info", "To fix: add an owner tag"],
 };
 const buildLink = (id: string) => `#/infra/build/${encodeURIComponent(id)}`;
 

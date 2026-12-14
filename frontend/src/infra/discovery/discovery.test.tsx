@@ -1,3 +1,4 @@
+import { shortId } from "../api";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -229,7 +230,7 @@ describe("Cloud discovery", () => {
   it("writes the tile names out inside a single group", async () => {
     show("#/infra/map?group=orders%20prod");
     fireEvent.click(await screen.findByRole("button", { name: /sqs:queue/ }));
-    expect(screen.getByText("queue-0, sqs:queue")).toBeTruthy();
+    expect(screen.getByText("queue-0").closest("[aria-hidden]")?.textContent).toContain("sqs:queue");
   });
 
   it("counts a type's problems and its warnings apart", async () => {
@@ -268,4 +269,9 @@ describe("Cloud discovery", () => {
     await screen.findByRole("button", { name: "assets" });
     expect(screen.queryByRole("columnheader", { name: /Region/ })).toBeNull();
   });
+});
+
+it("tells rows with the same name apart by the end of the native id, or the scope", () => {
+  expect(shortId({ native_id: "sg-0abc", name: "default", scope: "111" })).toBe("sg-0abc");
+  expect(shortId({ native_id: "/subscriptions/x/networkSecurityGroups/default", name: "default", scope: "rg-web" })).toBe("rg-web");
 });

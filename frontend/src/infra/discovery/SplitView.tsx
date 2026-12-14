@@ -381,7 +381,7 @@ export default function SplitView(view: ViewProps) {
           ) : (
             <>
               <h2>Split into states</h2>
-              <p>{code?.not_yet ? `${num(code.not_yet)} resources can be coded. ` : ""}OmniKrux proposes one state per service and environment, with shared things in a foundation. You review it before any code is written, and nothing changes in the cloud.</p>
+              <p>{code?.not_yet ? `${num(code.not_yet)} resources are not in code yet. ` : ""}OmniKrux proposes one state per service and environment, with shared things in a foundation. You review it before any code is written, and nothing changes in the cloud.</p>
               {again("Split into states")}
             </>
           )}
