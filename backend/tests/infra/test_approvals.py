@@ -250,6 +250,79 @@ async def test_a_request_expires_after_a_day(cloud):
     assert (review["actor"], review["details"]["decision"]) == ("omnikrux", "expired")
 
 
+async def test_break_glass_may_approve_and_it_is_flagged(cloud):
+    _env, plan = await ask(cloud)
+    root = who("root", "admin", method="break_glass")
+    answer = await cloud.client.post(
+        f"/api/infra/plans/{plan['id']}/approve", json={}, headers=root
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["approval"]["break_glass"] is True
+    [change] = records(cloud, "infra_apply")
+    [review] = records(cloud, "change_review")
+    assert change["details"]["approver_sign_in"] == "break_glass"
+    assert review["details"]["approver_sign_in"] == "break_glass"
+    shown = (await cloud.client.get(f"/api/infra/plans/{plan['id']}")).json()
+    assert shown["approval"]["break_glass"] is True
+
+
+async def test_an_ordinary_approval_is_not_flagged(cloud):
+    env, plan = await ask(cloud)
+    sam = who("sam", environment=env["id"])
+    answer = await cloud.client.post(f"/api/infra/plans/{plan['id']}/approve", json={}, headers=sam)
+    assert answer.json()["approval"]["break_glass"] is False
+    [change] = records(cloud, "infra_apply")
+    assert "approver_sign_in" not in change["details"]
+
+
+@pytest.mark.parametrize("now", ["viewer only", "gone", "another environment"])
+async def test_a_requester_who_lost_access_ends_the_request(cloud, now):
+    env, plan = await ask(cloud)
+    cloud.hub.people["u"] = {  # the requester, "tester"
+        "viewer only": [{"role": "viewer", "app": "infra", "environment": env["id"]}],
+        "gone": None,
+        "another environment": [{"role": "operator", "app": "infra", "environment": "other"}],
+    }[now]
+    sam = who("sam", environment=env["id"])
+    url = f"/api/infra/plans/{plan['id']}/approve"
+    answer = await cloud.client.post(url, json={}, headers=sam)
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"]["message"] == "The requester no longer has access."
+    assert cloud.started == [] and records(cloud, "infra_apply") == []
+    assert cloud.hub.asked[-1] == "u"
+    [review] = records(cloud, "change_review")
+    assert (review["actor"], review["details"]["decision"]) == ("sam", "no_access")
+    assert review["message"] == "The requester no longer has access."
+    shown = (await cloud.client.get(f"/api/infra/plans/{plan['id']}")).json()
+    assert shown["status"] == "cancelled"
+    assert (shown["approval"]["decision"], shown["approval"]["decided_by"]) == ("no_access", "Sam")
+    assert "requested_as" not in shown["approval"]
+    assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 409
+
+
+async def test_a_token_requester_is_checked_as_the_token(cloud):
+    token = who("tok1", kind="token", method="token", owner="sam")
+    env, plan = await ask(cloud, **token)
+    cloud.hub.people["tok1"] = None  # the token was deleted
+    ann = who("ann", environment=env["id"])
+    answer = await cloud.client.post(f"/api/infra/plans/{plan['id']}/approve", json={}, headers=ann)
+    assert answer.status_code == 409
+    assert cloud.hub.asked[-1] == "tok1"
+
+
+async def test_a_requester_check_the_hub_cannot_answer_leaves_the_request(cloud):
+    env, plan = await ask(cloud)
+    cloud.hub.people = "down"
+    sam = who("sam", environment=env["id"])
+    url = f"/api/infra/plans/{plan['id']}/approve"
+    assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 503
+    shown = (await cloud.client.get(f"/api/infra/plans/{plan['id']}")).json()
+    assert shown["status"] == "approval" and records(cloud, "change_review") == []
+    cloud.hub.people = {}
+    assert (await cloud.client.post(url, json={}, headers=sam)).status_code == 200
+    assert cloud.started == [(plan["id"], "applying")]
+
+
 async def test_break_glass_applies_at_once_and_says_so(cloud):
     _, plan = await ask(cloud, **who("root", "admin", method="break_glass"))
     assert plan["status"] == "applying"
@@ -278,3 +351,11 @@ async def test_the_versioned_api_waits_too(cloud):
     assert answer.json()["status"] == "approval" and cloud.started == []
     shown = await cloud.client.get(f"/api/infra/v1/plans/{plan_id}")
     assert shown.status_code == 200 and shown.json()["status"] == "approval"
+
+
+def test_an_older_request_is_rechecked_as_its_person_but_never_a_token_s():
+    """Requests kept before `requested_as` name only the person, not a token's own id."""
+    old = {"requested_by": "Sam", "requested_by_id": "u"}
+    asked = approvals.requester(Plan(actor="sam", approval=old))
+    assert asked is not None and (asked.kind, asked.id) == ("user", "u")
+    assert approvals.requester(Plan(actor="token deploy", approval=old)) is None

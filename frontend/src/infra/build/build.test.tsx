@@ -429,7 +429,7 @@ describe("plan", () => {
     expect(await screen.findByText("orders-db failed.", { exact: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Plan again" })).toBeTruthy();
   });
-  const approval = (over = {}) => ({ requested_by: "Ana", requested_at: iso(5), expires_at: new Date(Date.now() + 3_000_000).toISOString(), decision: null, decided_by: null, reason: null, mine: false, can_decide: true, ...over });
+  const approval = (over = {}) => ({ requested_by: "Ana", requested_at: iso(5), expires_at: new Date(Date.now() + 3_000_000).toISOString(), decision: null, decided_by: null, reason: null, mine: false, can_decide: true, break_glass: false, ...over });
   it("asks for approval on a production plan and waits for a second person", async () => {
     env = environment({ protected: false, status: "plan_waiting", plan_id: "p1" });
     current = plan({ asks_approval: true });
@@ -463,6 +463,15 @@ describe("plan", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Approved by Sam: Checked")).toBeTruthy();
     expect(sent("POST", "/api/infra/plans/p1/approve")[0].body).toEqual({ reason: "Checked" });
+  });
+  it("says a break-glass approval, and a request that ended because the requester lost access", async () => {
+    current = plan({ status: "applying", approval: approval({ decision: "approved", decided_by: "Sam", break_glass: true }) });
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Approved by Sam with a break-glass sign-in")).toBeTruthy();
+    cleanup();
+    current = plan({ status: "cancelled", approval: approval({ decision: "no_access", decided_by: "Sam" }) });
+    open("#/infra/build/e1");
+    expect(await screen.findByText("Not applied: the requester no longer has access")).toBeTruthy();
   });
   it("labels an environment that waits for approval", () => {
     render(<StatusBadge status="approval" />);

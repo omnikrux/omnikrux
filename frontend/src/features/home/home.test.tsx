@@ -865,7 +865,7 @@ const request = (over = {}) => ({
   id: "r1", action: "scale", title: "Scale web to 5", summary: ["web goes from 3 to 5 replicas"], target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, kind: "Deployment",
   cluster: { id: "c1", name: "prod-east", provider: "aks", environment: "production" }, diff: { before: "replicas: 3", after: "replicas: 5" },
   requester: "Ana", requester_reason: null, requested_at: new Date(Date.now() - 300_000).toISOString(), expires_at: new Date(Date.now() + 3_000_000).toISOString(),
-  status: "waiting", decided_by: null, reason: null, message: null, mine: false, can_decide: true, ...over,
+  status: "waiting", decided_by: null, reason: null, message: null, mine: false, can_decide: true, break_glass: false, job_id: null, ...over,
 });
 function serveRequests(list: () => unknown[]) {
   const base = vi.mocked(globalThis.fetch);
@@ -899,4 +899,19 @@ it("lists changes waiting for approval only when there are some, and decides the
   await waitFor(() => expect(posts).toContainEqual({ url: "/api/actions/requests/r1/reject", body: { reason: "Not today" } }));
   fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
   await waitFor(() => expect(posts).toContainEqual({ url: "/api/actions/requests/r2/withdraw", body: {} }));
+});
+
+it("shows an approved drain's progress to its approver, read only, and a break-glass approval", async () => {
+  const base = serveRequests(() => [request({ status: "approved", decided_by: "Sam", break_glass: true, can_decide: false, job_id: "j1" })]);
+  const served = vi.mocked(globalThis.fetch);
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url === "/api/actions/jobs/j1"
+    ? json({ id: "j1", state: "running", done: 2, total: 5, blocked: [], message: "" })
+    : served(url, init)));
+  show();
+  await screen.findByText("2 of 5 pods evicted");
+  expect(screen.getByText("Approved by Sam with a break-glass sign-in")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Cancel drain" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close drain progress" }));
+  expect(screen.queryByText("2 of 5 pods evicted")).toBeNull();
+  expect(base).toEqual([]);
 });

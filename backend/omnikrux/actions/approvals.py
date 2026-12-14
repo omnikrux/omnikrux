@@ -12,6 +12,7 @@ import asyncio
 import logging
 import secrets
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -19,6 +20,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnikrux.actions import authz
 from omnikrux.actions.pipeline import (
     ApplyOut,
     ClusterRef,
@@ -61,6 +63,7 @@ NOT_YOUR_OWN = "A second person must decide on your own change."
 ONLY_REQUESTER = "Only the person who asked can withdraw this request."
 REASON_NEEDED = "Say why you reject this change."
 TOO_MANY = "Too many changes are waiting for approval. Wait for decisions, then try again."
+NO_ACCESS = "The requester no longer has access."
 
 Status = Literal["waiting", "deciding", "approved", "rejected", "withdrawn", "expired", "failed"]
 
@@ -78,6 +81,9 @@ class ChangeRequest:
     reason: str | None = None  # the decider's
     message: str | None = None  # what the approved change answered, or why it failed
     why: dict = field(default_factory=dict)  # the requester's compliance reason, for both records
+    decider: str | None = None  # the decider's actor
+    break_glass: bool = False  # decided from a break-glass sign-in
+    job_id: str | None = None  # the approved change's job, for the requester and the approver
 
 
 class RequestOut(BaseModel):
@@ -99,6 +105,8 @@ class RequestOut(BaseModel):
     message: str | None
     mine: bool
     can_decide: bool
+    break_glass: bool
+    job_id: str | None
 
 
 class DecisionIn(BaseModel):
@@ -246,17 +254,32 @@ async def _closed_record(audit: AuditLog, entry: AuditEntry, message: str) -> in
     return audit_id
 
 
+def _sign_in(who: Identity) -> dict:
+    """Said in a decision's records when it came from a break-glass sign-in."""
+    return {"approver_sign_in": "break_glass"} if who.method == "break_glass" else {}
+
+
 async def _review(
-    audit: AuditLog, req: ChangeRequest, actor: str, decision: str, reason: str | None
+    audit: AuditLog,
+    req: ChangeRequest,
+    actor: str,
+    decision: str,
+    reason: str | None,
+    *,
+    by: Identity | None = None,
+    message: str | None = None,
 ) -> None:
     details = {
         "request": req.id,
         "requester": req.requester.actor,
         "decision": decision,
         "reason": reason,
+        **(_sign_in(by) if by else {}),
     }
     await _closed_record(
-        audit, _entry(req.plan, actor, "change_review", details), f"Request {decision}."
+        audit,
+        _entry(req.plan, actor, "change_review", details),
+        message or f"Request {decision}.",
     )
 
 
@@ -276,6 +299,28 @@ async def _may_decide(state, identity: Identity | None, req: ChangeRequest) -> I
     return identity
 
 
+async def _requester_may(state, req: ChangeRequest) -> bool:
+    """The check the requester passed when they asked, with their grants as the hub has them
+    now (a hub that can't answer raises 503)."""
+    now = await state.person_now(req.requester)
+    if now is None:  # their account or token is gone
+        return False
+    target = req.plan.target
+    try:
+        await authz.authorize(
+            now,
+            state.registry,
+            req.plan.action,
+            target.cluster_id,
+            target.namespace,
+            target.kind_key,
+            target.name,
+        )
+    except authz.NotAllowed:
+        return False
+    return True
+
+
 def _reason(body: DecisionIn) -> str | None:
     return (body.reason or "").strip() or None
 
@@ -293,6 +338,7 @@ async def list_requests(request: Request) -> list[RequestOut]:
     out = []
     for req in reversed(_store(request).all()):
         mine = identity is not None and identity.person == req.requester.person
+        follows = identity is not None and identity.actor in (req.requester.actor, req.decider)
         try:
             await _may_decide(state, identity, req)
             allowed = True
@@ -323,6 +369,8 @@ async def list_requests(request: Request) -> list[RequestOut]:
                 message=req.message,
                 mine=mine,
                 can_decide=allowed and req.status == "waiting" and req.expires_at > now,
+                break_glass=req.break_glass,
+                job_id=req.job_id if follows else None,
             )
         )
     return out
@@ -337,6 +385,30 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
     approver = await _may_decide(state, identity_of(request), req)
     store.claim(req)
     reason = _reason(body)
+    try:
+        allowed = await _requester_may(state, req)
+        if not allowed:  # nothing runs: the request ends, audited first
+            await _review(
+                state.audit,
+                req,
+                approver.actor,
+                "no_access",
+                reason,
+                by=approver,
+                message=NO_ACCESS,
+            )
+    except AuditUnavailable as exc:
+        req.status = "waiting"
+        raise _refused(exc) from exc
+    except BaseException:  # the hub can't answer, or a cancel: the request still waits
+        req.status = "waiting"
+        raise
+    if not allowed:
+        store.decided(
+            req, "failed", approver.name, reason=reason, message=NO_ACCESS, **_by(approver)
+        )
+        raise HTTPException(status_code=409, detail=NO_ACCESS)
+    flag = _sign_in(approver)
     started = True
 
     def not_started() -> None:
@@ -353,6 +425,7 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
                 "approved_by": approver.actor,
                 "request": req.id,
                 "approver_reason": reason,
+                **flag,
             },
             not_started=not_started,
         )
@@ -361,19 +434,33 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
             req.status = "waiting"
             raise
         message = exc.detail if isinstance(exc, HTTPException) else "The change failed."
-        store.decided(req, "failed", approver.name, reason=reason, message=str(message))
-        await _review_logged(state.audit, req, approver.actor, "approved", reason)
+        store.decided(
+            req, "failed", approver.name, reason=reason, message=str(message), **_by(approver)
+        )
+        await _review_logged(state.audit, req, approver, reason)
         raise
-    store.decided(req, "approved", approver.name, reason=reason, message=out.message)
-    await _review_logged(state.audit, req, approver.actor, "approved", reason)
+    store.decided(
+        req, "approved", approver.name, reason=reason, message=out.message, job_id=out.job_id,
+        **_by(approver),
+    )  # fmt: skip
+    if out.job_id is not None:  # who approved it follows its progress, read only
+        with suppress(KeyError):  # already forgotten: nothing to follow
+            state.jobs.watch(out.job_id, approver.actor)
+    await _review_logged(state.audit, req, approver, reason)
     return out
 
 
-async def _review_logged(audit, req, actor, decision, reason) -> None:
+def _by(who: Identity) -> dict:
+    return {"decider": who.actor, "break_glass": who.method == "break_glass"}
+
+
+async def _review_logged(audit, req, approver: Identity, reason) -> None:
     """After the change ran: its own record already names the approver, so a review record
     that can't be written is only logged."""
     try:
-        await finish_even_if_cancelled(_review(audit, req, actor, decision, reason))
+        await finish_even_if_cancelled(
+            _review(audit, req, approver.actor, "approved", reason, by=approver)
+        )
     except AuditUnavailable as exc:
         log.warning("Could not write the review of request %s (%s)", req.id, exc)
 
@@ -411,14 +498,14 @@ async def _decide(
 ) -> None:
     store.claim(req)
     try:
-        await _review(audit, req, who.actor, decision, reason)
+        await _review(audit, req, who.actor, decision, reason, by=who)
     except AuditUnavailable as exc:
         req.status = "waiting"
         raise _refused(exc) from exc
     except BaseException:
         req.status = "waiting"
         raise
-    store.decided(req, decision, who.name, reason=reason)
+    store.decided(req, decision, who.name, reason=reason, **_by(who))
 
 
 async def sweep_forever(state) -> None:

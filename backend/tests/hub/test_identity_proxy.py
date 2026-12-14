@@ -135,3 +135,33 @@ async def test_an_app_asks_the_hub_whether_a_caller_may_still_use_what_they_open
         await call("POST", f"{s.public}/api/hub/signout", headers=cookie)
         assert (await check(ref))[1]["grants"] == {ref: None}
         assert (await check(ref, key="wrong"))[0] == 401
+
+
+async def test_an_app_asks_the_hub_for_grants_by_id_signed_in_or_not(tmp_path):
+    """X58: an approval checks the requester again, hours later and maybe signed out."""
+    async with split(tmp_path, apps=()) as s:
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u3", "cy@example.com", "Cy", [])
+        grant = await people.add_grant("user", user.id, Grant("operator", "kubernetes"))
+        await people.add_grant("user", user.id, Grant("admin", "email"))
+        cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
+
+        async def by_id(*ids, key=KEYS["kubernetes"]):
+            status, body = await call(
+                "POST",
+                f"{s.internal}/internal/people/check",
+                json={"refs": [], "ids": list(ids)},
+                headers={"x-omnikrux-join-key": key},
+            )
+            return body["by_id"] if status == 200 else status
+
+        operator = {"role": "operator", "app": "kubernetes", "cluster": None, "namespace": None}
+        assert await by_id(user.id, "nobody") == {  # the caller's app only
+            user.id: [operator | {"environment": None}],
+            "nobody": None,
+        }
+        await call("POST", f"{s.public}/api/hub/signout", headers=cookie)
+        assert (await by_id(user.id))[user.id] == [operator | {"environment": None}]
+        await people.remove_grant(grant["id"])
+        assert await by_id(user.id) == {user.id: []}
+        assert await by_id(user.id, key="wrong") == 401

@@ -59,21 +59,26 @@ async def heartbeat(beat: Heartbeat, request: Request) -> dict[str, str]:
 
 class RefsIn(BaseModel):
     refs: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=1000)
+    ids: list[Annotated[str, Field(max_length=64)]] = Field(default=[], max_length=1000)
 
 
 @router.post("/people/check")
 async def check_people(body: RefsIn, request: Request) -> dict[str, dict[str, list | None]]:
     """For each `Identity.ref` the calling app was sent: that caller's grants on the app now, or
     None once they signed out or were revoked (an app's long-lived things, such as port-forwards,
-    end then)."""
+    end then). `by_id`: for each user or token id, the same, signed in or not, None once the
+    account or token is gone (a change request's requester is checked again at approval)."""
     app, people = caller(request), request.app.state.people
-    grants: dict[str, list | None] = {}
-    for ref in body.refs:
-        identity = await people.by_ref(ref)
-        grants[ref] = (
-            None if identity is None else [asdict(g) for g in identity.for_app(app).grants]
-        )
-    return {"grants": grants}
+
+    def granted(identity: Identity | None) -> list | None:
+        return None if identity is None else [asdict(g) for g in identity.for_app(app).grants]
+
+    grants = {ref: granted(await people.by_ref(ref)) for ref in body.refs}
+    by_id = {}
+    for id_ in body.ids:  # users and tokens both have uuid4 ids, so one list holds either
+        who = await people.by_id(Identity("user", id_, "", "", "sso"))
+        by_id[id_] = granted(who or await people.by_id(Identity("token", id_, "", "", "token")))
+    return {"grants": grants, "by_id": by_id}
 
 
 @router.get("/public-address")
