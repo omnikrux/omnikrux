@@ -180,9 +180,10 @@ async def _assigned(ctx: Ctx, sub: str, found: dict[str, dict]) -> int:
 def _principals(assigned: dict[str, dict], rows: list[dict]) -> list[Found]:
     """The principals that hold a role. A managed identity takes its name from the resource it
     belongs to.
-    shortcut: users, groups and apps show by object id, since names live in Microsoft Graph and the
-    hub lends an ARM token only; lend a Graph token when reviewers need names here. Compliance
-    matches an id to a directory person by itself."""
+    Users, groups and apps show by object id: names live in Microsoft Graph, and the hub lends an
+    ARM token only. Compliance names users and groups from the hub's own directory read.
+    shortcut: apps (service principals) show by object id everywhere, as the directory read lacks
+    Application.Read.All; add a read-only hub lookup when reviewers need their names."""
     identities = {}
     for r in rows:
         own = r["type"].lower() == _USER_IDENTITY

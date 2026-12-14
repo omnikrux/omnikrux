@@ -41,6 +41,7 @@ class Layer:
     egress: list[Rule] = field(default_factory=list)
     # Nothing matched: deny. Readers add a cloud's implied rules (GCP's allow-all egress) as rules.
     edge: bool = False  # checked only where traffic crosses a subnet edge (AWS network ACLs)
+    unread: str = ""  # why this place could not be checked; its step is then "not sure"
 
 
 @dataclass
@@ -165,6 +166,8 @@ def describe(rule: Rule, out: bool) -> str:
 def evaluate(layer: Layer, out: bool, proto: str, ports: tuple[int, int], addr: str,
              groups: set[str], internet: bool = False) -> tuple[str, str]:  # fmt: skip
     """What `layer` does to traffic leaving (out) or entering its owner, and the words why."""
+    if layer.unread:
+        return UNSURE, layer.unread
     rules = layer.egress if out else layer.ingress
     way = "to" if out else "from"
     if layer.first:

@@ -110,3 +110,23 @@ def test_compartments_that_share_a_name_are_told_apart_by_their_path():
            comp("c.sd", "dev", "c.shop"), comp("c.dd", "dev", "c.data")]  # fmt: skip
     assert _compartments(out) == {"c.shop": "shop", "c.data": "data", "c.sd": "shop/dev",
                                   "c.dd": "data/dev"}  # fmt: skip
+
+
+async def test_an_identity_domain_list_that_stops_short_is_not_read(monkeypatch):
+    pages = {1: {"Resources": [{"id": "u1"}], "totalResults": 3}, 2: {"totalResults": 3}}
+
+    async def send(ctx, method, url, action, body=b""):
+        return pages[int(url.rsplit("=", 1)[1])]
+
+    monkeypatch.setattr(oci, "_send", send)
+    with pytest.raises(CloudError, match="stopped after 1 of 3"):
+        await oci._scim(None, "https://d/admin/v1/Users?count=500", "read Users")
+    pages[2] = {"Resources": [{"id": "u2"}, {"id": "u3"}], "totalResults": 3}
+    assert [r["id"] for r in await oci._scim(None, "https://d/x?count=500", "read")] == [
+        "u1",
+        "u2",
+        "u3",
+    ]
+    pages[2] = {"Resources": [{"id": "u3"}], "totalResults": 2}  # one was deleted between pages
+    with pytest.raises(CloudError, match="changed the list"):
+        await oci._scim(None, "https://d/x?count=500", "read")
