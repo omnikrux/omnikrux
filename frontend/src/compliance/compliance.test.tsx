@@ -48,6 +48,8 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk") return [];
   if (url === "/api/compliance/policies") return { people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
+  if (url === "/api/compliance/me/channel") return { known: true, channel: null };
+  if (url === "/api/compliance/evidence") return [{ id: "e-1", name: "restore-test.pdf", size: 10, sha256: "ab", controls: ["OPS-3"], note: null, evidence_date: "2026-11-02", added_at: SCAN.started_at, added_by: "Ada" }];
   return {};
 }
 beforeEach(() => {
@@ -349,5 +351,36 @@ describe("Security", () => {
     go("#/compliance/secrets");
     show();
     expect(await screen.findByText("Nothing has been read yet")).toBeTruthy();
+  });
+});
+
+describe("Follow-ups", () => {
+  it("lists a control's files and policies, each opening where it lives", async () => {
+    location.hash = "#/compliance/controls/OPS-3";
+    show();
+    expect((await screen.findByRole("link", { name: "restore-test.pdf" })).getAttribute("href")).toBe("/api/compliance/evidence/e-1/file");
+    expect(screen.getByRole("link", { name: "Access control" }).getAttribute("href")).toBe("#/compliance/policies/access-control");
+    expect(screen.getByText(/Version 1, published/)).toBeTruthy();
+  });
+
+  it("deletes a file only with a reason, and says when no mail will go out", async () => {
+    location.hash = "#/compliance/evidence";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete restore-test.pdf" }));
+    fireEvent.change(screen.getByLabelText(/Why delete it/), { target: { value: "wrong file" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete it" })); });
+    expect(calls.find(c => c.method === "POST")).toEqual({ method: "POST", url: "/api/compliance/evidence/e-1/delete", body: { reason: "wrong file" } });
+    cleanup();
+    location.hash = "#/compliance/policies";
+    show();
+    expect(await screen.findByText(/nobody gets mail/)).toBeTruthy();
+  });
+
+  it("asks a task's owner from the issue", async () => {
+    view = scanned;
+    location.hash = "#/compliance";
+    show();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Request from owner" })); });
+    expect(calls.some(c => c.method === "POST" && c.url === "/api/compliance/tasks/t-1/remind")).toBe(true);
   });
 });

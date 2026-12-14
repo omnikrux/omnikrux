@@ -103,7 +103,7 @@ def build(out, layout: str, found: dict, soa: list) -> None:
             ),
         )
     for v in found["policies"]:
-        doc = isms.POLICIES[v.policy_id]
+        doc = found["docs"][v.policy_id]
         head = f"{doc.title}, version {v.version}, published {v.published_at:%Y-%m-%d} by "
         text = f"{head}{v.published_by}\n\n{v.body}\n"
         for folder in folders(doc.controls, layout):
@@ -151,7 +151,8 @@ async def export(
             async with state.sessionmaker() as session:
                 for e in found["evidence"]:  # one file in memory at a time
                     blob = await session.scalar(select(Evidence.data).where(Evidence.id == e.id))
-                    await asyncio.to_thread(add_file, out, layout, e, blob, box)
+                    if blob is not None:  # deleted since the export began
+                        await asyncio.to_thread(add_file, out, layout, e, blob, box)
             await asyncio.to_thread(build, out, layout, found, soa)
             if chain is None:
                 audit = (

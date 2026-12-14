@@ -18,7 +18,7 @@ export interface Result {
   check: string; target: string | null; title: string; severity: "blocker" | "warning" | "task";
   status: "pass" | "fail" | "unread"; found: string; fix: Fix; controls: string[]; attest: boolean;
 }
-export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null }
+export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null; reminded_at: string | null }
 export interface Risk { id: string; check: string; target: string | null; title: string; reason: string; owner: string; expires: string; created_at: string; created_by: string; ended_at: string | null; ended_by: string | null; active: boolean }
 export interface ScanRow { id: string; started_at: string; finished_at: string; started_by: string; unread: string | null; issues: number }
 export interface Issue extends Result { task: Task | null; risk: Risk | null }
@@ -72,13 +72,15 @@ export const turnOn = () => postJson<Process>("/api/compliance/on");
 export const addTask = (body: { check: string; target: string | null; owner: string; due: string | null }) => postJson<Task>("/api/compliance/tasks", body);
 export const attest = ({ id, note }: { id: string; note: string }) => postJson<Task>(`/api/compliance/tasks/${id}/attest`, { note });
 export const acceptRisk = (body: { check: string; target: string | null; reason: string; owner: string; expires: string }) => postJson<Risk>("/api/compliance/risks", body);
+/** "Request from owner": a notice naming the owner and the task, once a day at most. */
+export const remindOwner = (id: string) => postJson<Task>(`/api/compliance/tasks/${id}/remind`);
 export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${id}/end`);
 
 // The ISMS core. Every change reads all of it again: one records change can move coverage and tasks.
 export interface Field { name: string; label: string; type: "text" | "long" | "date" | "choice" | "person"; required: boolean; choices: string[] }
 export interface RecordKind { id: string; title: string; hint: string; controls: string[]; fields: Field[] }
 export interface Rec { id: string; kind: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
-export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
+export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
 export interface EvidenceFile { id: string; name: string; size: number; sha256: string; controls: string[]; note: string | null; evidence_date: string; added_at: string; added_by: string }
 export interface Coverage { controls: Record<string, Record<string, number>> }
 export interface MyTasks {
@@ -104,7 +106,12 @@ export function useIsmsChange<T>(send: (body: T) => Promise<unknown>) {
 export const saveRecord = ({ kind, id, fields }: { kind: string; id?: string; fields: Record<string, string> }) =>
   id ? putJson<Rec>(`/api/compliance/records/${kind}/${id}`, { fields }) : postJson<Rec>(`/api/compliance/records/${kind}`, { fields });
 export const deleteRecord = ({ kind, id }: { kind: string; id: string }) => deleteEmpty(`/api/compliance/records/${kind}/${id}`);
-export const savePolicy = ({ id, ...body }: { id: string; draft: string; owner: string | null; review_due: string | null }) => putJson<Policy>(`/api/compliance/policies/${id}`, body);
+/** Without an id, a new company policy. A title and controls go with a company policy only. */
+export const savePolicy = ({ id, ...body }: { id?: string; draft: string; owner: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
+  id ? putJson<Policy>(`/api/compliance/policies/${id}`, body) : postJson<Policy>("/api/compliance/policies", body);
 export const publishPolicy = (id: string) => postJson<Policy>(`/api/compliance/policies/${id}/publish`);
 export const addEvidence = async (body: FormData) => { const res = await fetch("/api/compliance/evidence", { method: "POST", body }); if (!res.ok) return fail(res); };
+export const deleteEvidence = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/evidence/${encodeURIComponent(id)}/delete`, { reason });
+/** Where reminders go besides the bell; `known` is false while the hub can't say. */
+export const useChannel = () => useIsms<{ known: boolean; channel: string | null }>(["channel"], "me/channel");
 export const acceptItem = (body: { item: string; version: number }) => postEmpty("/api/compliance/me/accept", body);

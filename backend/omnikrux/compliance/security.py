@@ -101,6 +101,15 @@ def _secrets(part: dict | None) -> dict | None:
     }
 
 
+def _whole(summary: dict, kept: dict) -> dict:
+    """What the checks decide on: the Trivy reports as the Kubernetes app sent them, before the
+    caps, so a report past a cap never makes a check pass."""
+    trivy = summary["trivy"]
+    if not trivy.get("installed"):
+        return kept
+    return kept | {"trivy": trivy | {"newest": _newest(trivy)}}
+
+
 def kept(summary: dict) -> dict:
     """What a scan keeps of one cluster's summary."""
     trivy = summary["trivy"]
@@ -135,7 +144,8 @@ async def _cluster(state: Any, cluster: dict) -> dict:
         parts = (got["trivy"], got["certificates"]["tls"], got["secrets"])
         if all(isinstance(p, dict) and "error" in p for p in parts):
             return {"name": name, "error": parts[0]["error"]}  # nothing read: it did not answer
-        return {"name": name, **kept(got)}
+        keep = {"name": name, **kept(got)}
+        return keep | {"checked": _whole(got, keep)}
     except (AttributeError, TypeError, KeyError):
         return {"name": name, "error": "The Kubernetes app gave an answer this can't read."}
 
@@ -162,11 +172,13 @@ async def _cloud(state: Any) -> dict | None:
 
 
 async def read(state: Any, clusters: list[dict] | str) -> dict:
-    """Every cluster at once (each relay call ends within the hub's 8 s), then the Cloud grade."""
+    """Every cluster at once (each relay call ends within the hub's 8 s), then the Cloud grade.
+    `clusters` is what a scan keeps, `checked` what its checks decide on, never stored."""
     known = [
         c for c in (clusters if isinstance(clusters, list) else ())
         if isinstance(c, dict) and isinstance(c.get("id"), str)
     ]  # fmt: skip
     answers = await asyncio.gather(*(_cluster(state, c) for c in known), _cloud(state))
-    return {"clusters": {c["id"]: a for c, a in zip(known, answers, strict=False)},
-            "cloud": answers[-1]}  # fmt: skip
+    keep = {c["id"]: a for c, a in zip(known, answers, strict=False)}
+    checked = {i: a.pop("checked", a) for i, a in keep.items()}
+    return {"clusters": keep, "checked": checked, "cloud": answers[-1]}
