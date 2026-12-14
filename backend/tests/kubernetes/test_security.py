@@ -355,7 +355,8 @@ async def test_every_page_of_secrets_is_read_and_a_cut_read_says_so(monkeypatch)
     got = await security._read(
         None, "/api/v1/secrets", "list secrets", security._secret_row, **every
     )
-    assert "error" in got  # an error on any page is never a shorter list
+    # a later page failed: the pages read are kept, marked as a cut read
+    assert [s["name"] for s in got["items"]] == ["a", "b"] and got["truncated"]
     pages["p2"] = _page(["b"], "p3")
     monkeypatch.setattr(security, "SECONDS", 0.0)  # out of time after the first page
     got = await security._read(

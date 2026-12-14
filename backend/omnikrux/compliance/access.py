@@ -546,8 +546,15 @@ def ids(people: People, key: str) -> set[str]:
 
 
 def about(rows: list[dict], people: People) -> dict[str, set[str]]:
-    """Whose access each row is, by `ids`: its holder, and for a group grant every member."""
-    out = {r["key"]: ids(people, r["person"]) if r["person"] else set() for r in rows}
+    """Whose access each row is, by `ids`: its holder or owner (a token's maker, a service's
+    owner), and for a group grant every member."""
+
+    def whose(r: dict) -> set[str]:
+        owner = (r.get("owner") or "").strip()
+        owner = owner if owner in people.by else people.email.get(owner.casefold())
+        return set().union(*(ids(people, k) for k in (r["person"], owner) if k))
+
+    out = {r["key"]: whose(r) for r in rows}
     for r in rows:
         if r.get("group") in out:
             out[r["group"]] |= out[r["key"]]

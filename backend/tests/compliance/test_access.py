@@ -414,6 +414,36 @@ async def test_a_starter_reviewing_themself_sends_their_items_to_an_admin(comp, 
     assert (await other.post(decide, json={"key": "g:g1", "decision": "keep"})).status_code == 204
 
 
+async def test_owned_access_counts_as_own_break_glass_never_decides_old_reviews_refuse(
+    comp, app_for
+):
+    from omnikrux.security.identity import HEADER, Grant, Identity
+
+    tokens = [{"id": "t1", "name": "ci", "created_by": "ana@x.io", "revoked_at": None,
+               "grants": [{"app": "kubernetes", "role": "operator", "scope": None}]}]  # fmt: skip
+    an_access(comp, tokens=tokens)
+    await (await app_for()).post("/api/compliance/scans")
+    ana = await app_for("admin", "ana@x.io", "u-ana")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await ana.post("/api/compliance/access/reviews", json=start)).json()
+    decide = f"/api/compliance/me/reviews/{review['id']}/decide"
+    rows = {i["key"]: i for i in (await ana.get("/api/compliance/me/reviews")).json()[0]["rows"]}
+    token = next(k for k in rows if k.startswith("t:t1:"))
+    assert rows[token]["decider"] == "admin"  # the token she made is her own access
+    assert (await ana.post(decide, json={"key": token, "decision": "keep"})).status_code == 403
+    glass = await app_for()
+    glass.headers[HEADER] = Identity(
+        "user", "u-bg", "admin", "admin", "break_glass", (Grant("admin", "compliance"),), None
+    ).encode()
+    assert (await glass.post(decide, json={"key": token, "decision": "keep"})).status_code == 404
+    async with comp.app.state.sessionmaker() as session:  # as if started before g0005
+        item = await session.get(ReviewItem, (review["id"], "g:g3"))
+        item.not_by = None
+        await session.commit()
+    old = await ana.post(decide, json={"key": "g:g3", "decision": "keep"})
+    assert old.status_code == 409 and "start it again" in old.json()["detail"]["message"]
+
+
 async def test_a1_and_a2_pass_only_from_the_read_never_by_hand(comp, app_for):
     an_access(comp)
     admin = await app_for()

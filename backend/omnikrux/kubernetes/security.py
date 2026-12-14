@@ -65,7 +65,9 @@ async def _read(
                 accept=TABLE if table else JSON,
             )
         except KUBE_ERRORS as exc:
-            if isinstance(exc, ApiException) and exc.status == 404 and not more:
+            if more:  # a later page failed: keep what was read and say the read was cut
+                return {"items": items, "truncated": True}
+            if isinstance(exc, ApiException) and exc.status == 404:
                 return None
             return {"error": words(exc, action, cloud=isinstance(api, CloudApiClient))}
         except ValueError:  # a 2xx that is not JSON, such as a proxy's page
@@ -83,7 +85,7 @@ async def _read(
             if item is not None:
                 items.append(item)
         more = _d(body.get("metadata")).get("continue")
-        if not (every and more) or loop.time() >= end:
+        if not (every and more) or loop.time() >= end - 0.5:  # too little time for one more page
             return {"items": items, "truncated": bool(more)}
 
 

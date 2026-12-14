@@ -67,6 +67,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const pick = target.select;
       const base = kindView(tab.view, target.legacyKind, pick && [pick.cluster]);
       const view = pick ? {
+        // the name goes in the text filter, a substring match; the uid picks the one row
         ...base, filters: { ...NO_FILTER, namespace: pick.namespace ?? null, text: pick.name ?? "" },
         ...(pick.uid && { selected: { clusterId: pick.cluster, uid: pick.uid }, open: true }),
       } : base;

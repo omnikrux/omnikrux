@@ -185,7 +185,8 @@ class ReviewItem(Base):
     gone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Who decides, fixed when the review starts: None is the reviewer. An item about the
     # reviewer's own access goes to the starter's email, or to "admin" (any Admin on Compliance);
-    # never to one of `not_by`, the ids of the people it is about (access.about).
+    # never to one of `not_by`, the ids of the people it is about (access.about). A NULL `not_by`
+    # is a review started before this routing (g0005): it can't be decided, only cancelled.
     decider: Mapped[str | None] = mapped_column(String, nullable=True)
     not_by: Mapped[list | None] = mapped_column(JSON, nullable=True)
 

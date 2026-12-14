@@ -88,7 +88,6 @@ export function parseHash(hash: string): HashTarget {
   if (!cluster) return { legacyKind: kind[1] };
   const pick = (k: "namespace" | "name" | "uid") => q.get(k) || undefined;
   return { legacyKind: kind[1], select: { cluster, namespace: pick("namespace"), name: pick("name"), uid: pick("uid") } };
-  return null;
 }
 export function hashFor(app: import("./features/shell/workspace").AppId, tabId?: string): string {
   return `#/${app}${(app === "kubernetes" || app === "monitoring") && tabId ? `/${encodeURIComponent(tabId)}` : ""}`;

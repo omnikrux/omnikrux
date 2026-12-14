@@ -75,7 +75,10 @@ def _caller(request: Request) -> set[str]:
 
 
 def _routed_to(i: ReviewItem, request: Request) -> bool:
-    """An item about the reviewer's own access, routed to this caller, who is not concerned by it."""
+    """An item about the reviewer's own access, routed to this caller, who is not concerned by it.
+    Never the break-glass account: it carries no email, so who is behind it is not known."""
+    if identity_of(request).method == "break_glass":
+        return False
     if not i.decider or _caller(request) & set(i.not_by or ()):
         return False
     if i.decider == "admin":
@@ -251,6 +254,10 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
                    reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip
     # Nobody decides their own access: such an item goes to the starter, or to any Admin when
     # the starter is the reviewer, has no email (a token) or is concerned by it too.
+    # shortcut: an RBAC or IAM subject matched to nobody cannot be routed, so it stays with the
+    # reviewer; upgrade when unmatched subjects can be linked to a person by hand.
+    # shortcut: an "admin" item where every Admin on Compliance is concerned too is decided by
+    # nobody, so the review must be cancelled; upgrade by refusing such a start.
     about, own = access.about(rows, people), access.ids(people, reviewer)
     starter_key = people.email.get(_email(request))
     starter = _caller(request) | (access.ids(people, starter_key) if starter_key else set())
@@ -262,7 +269,7 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
         if concerned & own:
             decider = _email(request) if by_starter and not starter & concerned else "admin"
         made.append(ReviewItem(review_id=found.id, key=r["key"], row=r, decider=decider,
-                               not_by=sorted(concerned) if decider else None))  # fmt: skip
+                               not_by=sorted(concerned)))  # fmt: skip
 
     async def work() -> None:
         async with state.sessionmaker() as session:
@@ -333,10 +340,11 @@ async def my_reviews(request: Request) -> list[dict]:
         own = [i for i in items if i.review_id == r.id]
         if email and r.reviewer.casefold() == email:
             rows = [_item(i) | {"mine": not i.decider} for i in own]
-        else:
-            rows = [_item(i) | {"mine": True} for i in own if _routed_to(i, request)]
+        else:  # a routed decider sees and counts only the items routed to them
+            own = [i for i in own if _routed_to(i, request)]
+            rows = [_item(i) | {"mine": True} for i in own]
         if rows:
-            out.append(_review(r, items) | {"rows": rows})
+            out.append(_review(r, own) | {"rows": rows})
     return out
 
 
@@ -375,9 +383,14 @@ async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
             raise fail(409, "closed", "That review is finished.")
         if item is None:
             raise fail(404, "not_found", "That item is not in this review.")
-        if item.decider and not _routed_to(item, request):
+        if item.not_by is None:  # started before own-access routing (g0005)
+            raise fail(409, "started_before", "This review started before own access was routed: "
+                       "cancel it and start it again.")  # fmt: skip
+        mine = _caller(request) & set(item.not_by)  # also covers a reviewer `about` missed
+        if mine or item.decider and not _routed_to(item, request):
             to = "an Admin on Compliance" if item.decider == "admin" else item.decider
-            raise fail(403, "own_access", f"This is your own access: {to} decides it.")
+            say = f"This is your own access: {to} decides it." if to else "This is your own access."
+            raise fail(403, "own_access", say)
         if item.gone_at:
             raise fail(409, "gone", "That grant was already removed.")
         if body.decision == "remove" and item.row.get("revoke", {}).get("kind") == "none":
