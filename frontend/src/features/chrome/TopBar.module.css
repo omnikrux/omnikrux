@@ -141,3 +141,8 @@
   .cmd.live .hint, .cmd.live .cap { display: none; }
   .tools { margin-left: auto; }
 }
+
+/* The narrowest phones: an app's Settings button would push Sign out off the screen. */
+@media (max-width: 374px) {
+  .top { flex-wrap: wrap; height: auto; min-height: 44px; }
+}
