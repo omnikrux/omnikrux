@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { STATE_SERVICE } from "../roles";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson } from "../../api/http";
 import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
@@ -9,7 +9,8 @@ import { useEnvironments } from "../build/api";
 import { plural } from "../discovery/parts";
 import { DRIFT_KEY, DRIFT_URL, type DriftSettings } from "../CloudSettings";
 import shared from "../Infra.module.css";
-import { decide, DECISIONS_KEY, getSource, RULES_KEY, useDecisions, type Choice, type Decided, type Decision, type Source } from "./api";
+import { addRule, decide, DECISIONS_KEY, getSource, removeRule, RULES_KEY, useDecisions, type Choice, type Decided, type Decision, type Rule, type Source } from "./api";
+import Toast from "./Toast";
 import styles from "./Drift.module.css";
 
 const NO_EVENT = "No activity-log event explains this change. It may be older than 90 days, or logging was off when it happened.";
@@ -21,10 +22,13 @@ const HEADLINE: Record<string, string> = {
   encrypted: "Encryption setting changed", storage_encrypted: "Encryption setting changed", kms_key_id: "Encryption key changed", policy: "Access policy changed",
   instance_type: "Instance size changed", instance_class: "Instance size changed", size: "Size changed", desired_capacity: "Number of instances changed",
 };
+const ADDRESS = /^(aws|azurerm|azapi|google|hcloud|proxmox|vsphere|digitalocean|cloudflare|oci)_\w+\.[^.[]+(\[[^\]]*\])?\./;
 export function headline(d: Pick<Decision, "field" | "missing" | "extra">): string {
   if (d.missing) return "Gone from the cloud";
   if (d.extra) return "In the cloud but not in your code";
-  const parts = (d.field ?? "").replace(/^(core|extras)\./, "").split(".");
+  // A key with several cloud resources names each field `<address>.<field>`.
+  const parts = (d.field ?? "").replace(/^(core|extras)\./, "").replace(ADDRESS, "").split(".");
+  if (parts[0] === "versioning_configuration[0]") return "Versioning changed";
   const name = parts[parts.length - 1];
   if (parts.length > 1 && parts[parts.length - 2] === "tags") return `Tag ${name} changed`;
   const words = name.replace(/_/g, " ");
@@ -62,17 +66,19 @@ function useSeen<T extends Element>() {
   return [ref, seen] as const;
 }
 
-function SourceLine({ d, now, seen }: { d: Decision; now: Date; seen: boolean }) {
+/** `onLog` hears why the log could not be read (null once it could), so the page says it once. */
+function SourceLine({ d, now, seen, onLog }: { d: Decision; now: Date; seen: boolean; onLog(id: string, why: string | null): void }) {
   const q = useQuery({
     // A changed cloud value is another change, so it is looked up again.
     queryKey: ["infra", "drift-source", d.id, JSON.stringify(d.cloud)], queryFn: () => getSource(d.id),
     enabled: seen && !d.source, staleTime: Infinity, retry: false,
   });
   const s: Source | undefined = d.source ?? q.data;
-  const again = <button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={q.isFetching} onClick={() => void q.refetch()}>Try again</button>;
-  if (q.isError && !s) return <p className={styles.why} role="alert">The activity log could not be read. {failure(q.error)} {again}</p>;
+  const why = s?.status === "unavailable" ? s.message ?? "" : q.isError && !s ? failure(q.error) : null;
+  useEffect(() => { onLog(d.id, why); }, [d.id, why, onLog]);
+  useEffect(() => () => onLog(d.id, null), [d.id, onLog]);
+  if (why !== null) return <p className={styles.nolog}>Who made it: unknown</p>;
   if (!s) return <p className={styles.nolog} role="status">Looking in the activity log</p>;
-  if (s.status === "unavailable") return <p className={styles.why}>The activity log could not be read. {s.message} {again}</p>;
   if (s.status === "none") return <p className={styles.nolog}>{NO_EVENT}</p>;
   const who = s.who && s.reason?.startsWith(s.who) ? s.who : null;
   return (
@@ -86,24 +92,41 @@ function SourceLine({ d, now, seen }: { d: Decision; now: Date; seen: boolean })
   );
 }
 
-function Card({ d, now, checkedAt, fromCloud, service, onDone }: { d: Decision; now: Date; checkedAt: string | null; fromCloud: boolean; service?: string; onDone(r: Decided): void }) {
+/** A secret, or a resource that is gone or new, has no live value to write. */
+const writable = (d: Decision) => d.can_accept && !d.missing && !d.extra && !d.sensitive;
+
+function Card({ d, siblings, now, checkedAt, fromCloud, service, onDone, onLog }: { d: Decision; siblings: Decision[]; now: Date; checkedAt: string | null; fromCloud: boolean; service?: string; onDone(r: Decided, together: string[]): void; onLog(id: string, why: string | null): void }) {
   const [ref, seen] = useSeen<HTMLLIElement>();
   const operator = useCan("infra", service === STATE_SERVICE ? "admin" : "operator", { environment: d.environment_id });
   const viewer = useCan("infra", "viewer");
   const everywhere = useCan("infra", "operator");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const others = siblings.filter(writable);
+  const left = siblings.length - others.length;
+  const acceptButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  // Focus follows the question: onto its answer, and back to Accept on Cancel.
+  useEffect(() => {
+    if (confirming) confirmButton.current?.focus();
+    else if (wasConfirming.current) acceptButton.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
   const choose = (choice: Choice) => {
+    const together = choice === "accept" ? others.map(o => o.id) : [];
     setBusy(true);
     setError(null);
-    decide(d.id, choice).then(onDone, err => setError(failure(err))).finally(() => setBusy(false));
+    decide(d.id, choice, together).then(r => onDone(r, together), err => { setConfirming(false); setError(failure(err)); }).finally(() => setBusy(false));
   };
   const hot = d.suggestion === "put_back";
   const button = (choice: "put_back" | "accept", label: string) => (
-    <button key={choice} type="button" className={`${shared.btn} ${d.suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy} onClick={() => choose(choice)}>{label}</button>
+    <button key={choice} ref={choice === "accept" ? acceptButton : undefined} type="button" className={`${shared.btn} ${d.suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy}
+      onClick={() => (choice === "accept" && others.length ? setConfirming(true) : choose(choice))}>{label}</button>
   );
   // The server refuses to accept these: there is no live value to write into the code.
-  const canAccept = d.can_accept && !d.missing && !d.extra && !d.sensitive;
+  const canAccept = writable(d);
   const buttons = [button("put_back", "Put it back"), canAccept && button("accept", "Accept into code")];
   if (d.suggestion === "accept") buttons.reverse();
   const title = `drift-${d.id}`;
@@ -122,21 +145,35 @@ function Card({ d, now, checkedAt, fromCloud, service, onDone }: { d: Decision; 
         <div><dt>In your code</dt><dd className={d.sensitive || d.missing || d.extra ? undefined : styles.old}>{value(d, "code")}</dd></div>
         <div className={styles.now}><dt>In the cloud now</dt><dd>{value(d, "cloud")}</dd></div>
       </dl>
-      <div className={styles.source}><SourceLine d={d} now={now} seen={seen} /></div>
-      <div className={styles.acts}>
+      <div className={styles.source}><SourceLine d={d} now={now} seen={seen} onLog={onLog} /></div>
+      {confirming ? (
+        <div className={styles.confirm} role="group" aria-labelledby={`${title}-all`}>
+          <p id={`${title}-all`}><b>Accepting takes all {others.length + 1} changes of {resourceName(d)} into the code:</b></p>
+          <ul>
+            {[d, ...others].map(o => (
+              <li key={o.id}>{headline(o)}: <code>{value(o, "code")}</code> becomes <code>{value(o, "cloud")}</code>{o.suggestion === "put_back" && <b className={styles.security}> Security setting</b>}</li>
+            ))}
+          </ul>
+          {left > 0 && <p className={shared.hint}>{plural(left, "other change")} of this resource cannot be written and {left === 1 ? "stays" : "stay"} listed.</p>}
+          <div>
+            <button ref={confirmButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy} onClick={() => choose("accept")}>Accept all {others.length + 1}</button>
+            <button type="button" className={shared.btn} disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      ) : <div className={styles.acts}>
         {operator && buttons}
         {viewer && !d.can_accept && fromCloud && <a className={shared.btn} href="#/infra/code">Write the code again to take the cloud's values</a>}
         {operator && d.suggestion && (hot || canAccept) && <span className={shared.hint}>
           {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting" : "Suggested: Accept into code, not a security setting"}
         </span>}
         {everywhere && d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
-      </div>
+      </div>}
       {error && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{error}</p>}
     </li>
   );
 }
 
-function Expected({ environment, count }: { environment: string | null; count: number }) {
+function Expected({ environment, count, onStop }: { environment: string | null; count: number; onStop?(rule: Rule): void }) {
   const [open, setOpen] = useState(false);
   const q = useDecisions(environment, true, open);
   return (
@@ -153,21 +190,23 @@ function Expected({ environment, count }: { environment: string | null; count: n
               <span><b>{d.environment_name}</b> <code>{resourceName(d)}</code> <code>{d.field}</code></span>
               <span><code>{value(d, "code")}</code> in your code, <code>{value(d, "cloud")}</code> in the cloud</span>
               {d.rule && <small className={shared.hint}>Hidden by {d.rule.source === "builtin" ? "a built-in rule" : `a rule ${d.rule.created_by ?? "someone"} added`}: {d.rule.resource_type}, {d.rule.field}</small>}
+              {d.rule && onStop && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Stop hiding ${d.rule.resource_type} ${d.rule.field}`} onClick={() => onStop(d.rule!)}>Stop hiding</button>}
             </li>
           ))}
         </ul>
       )}
+      {open && <p className={shared.hint}><a href="#/settings/infra">All expected change rules, in Settings</a></p>}
     </div>
   );
 }
 
-interface Done { id: string; name: string; text: string; build?: string; at?: string | null }
-function said(r: Decided): Done {
+interface Done { id: string; also: string[]; name: string; text: string; build?: string; rule?: Rule; at?: string | null }
+function said(r: Decided, also: string[]): Done {
   const d = r.decision;
   const id = d.id, name = [resourceName(d), d.field].filter(Boolean).join(" ");
-  if (r.rule) return { id, name, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
-  if (r.plan) return { id, name, text: "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
-  return { id, name, text: "Accepted into code" };
+  if (r.rule) return { id, also, name, rule: r.rule, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
+  if (r.plan) return { id, also, name, text: "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
+  return { id, also, name, text: also.length ? `Accepted all ${also.length + 1} changes into code` : "Accepted into code" };
 }
 
 const environmentOf = (hash: string) => new URLSearchParams(hash.split("?")[1]).get("environment");
@@ -196,10 +235,30 @@ export default function Drift({ hash }: { hash: string }) {
     was.current = checking;
   }, [checking, client]);
 
-  const onDone = (r: Decided) => {
-    setDone(list => [...list, { ...said(r), at: data?.checked_at }]);
+  const refresh = () => {
     for (const key of [DECISIONS_KEY, RULES_KEY, ["infra", "environments"], ["infra", "environment"], ["infra", "drift"]]) void client.invalidateQueries({ queryKey: key });
   };
+  const onDone = (r: Decided, together: string[]) => {
+    setDone(list => [...list, { ...said(r, together), at: data?.checked_at }]);
+    refresh();
+  };
+  const [toast, setToast] = useState<{ text: string; undo(): void } | null>(null);
+  const stopHiding = (rule: Rule, after?: () => void) => {
+    setNote(null);
+    removeRule(rule.id).then(() => {
+      after?.();
+      refresh();
+      setToast({ text: `${rule.field} changes are listed again.`, undo: () => { setToast(null); addRule(rule).then(refresh, err => setNote(failure(err))); } });
+    }, err => setNote(failure(err)));
+  };
+  const [unread, setUnread] = useState<Record<string, string>>({});
+  const onLog = useCallback((id: string, why: string | null) => setUnread(all => {
+    if (why === null ? !(id in all) : all[id] === why) return all;
+    const { [id]: _, ...rest } = all;
+    return why === null ? rest : { ...rest, [id]: why };
+  }), []);
+  const whys = [...new Set(Object.values(unread))];
+  const readingLog = useIsFetching({ queryKey: ["infra", "drift-source"] }) > 0;
   const checkNow = () => {
     setNote(null);
     postJson<DriftSettings>(`/api/infra/drift/check`).then(s => client.setQueryData(DRIFT_KEY, s), err => setNote(failure(err)));
@@ -207,7 +266,7 @@ export default function Drift({ hash }: { hash: string }) {
   const pick = (id: string | null) => { location.hash = id ? `#/infra/drift?environment=${encodeURIComponent(id)}` : "#/infra/drift"; };
 
   const data = q.data;
-  const items = [...(data?.items ?? [])].filter(d => !done.some(x => x.id === d.id && x.at === data?.checked_at)).sort((a, b) => b.found_at.localeCompare(a.found_at));
+  const items = [...(data?.items ?? [])].filter(d => !done.some(x => (x.id === d.id || x.also.includes(d.id)) && x.at === data?.checked_at)).sort((a, b) => b.found_at.localeCompare(a.found_at));
   const chips = all.data?.environments ?? [];
   const failed = environments.filter(e => e.drift?.status === "failed" && (!chosen || e.id === chosen));
   // The editor sees drift from the last scan before a check has made a decision of it.
@@ -222,7 +281,7 @@ export default function Drift({ hash }: { hash: string }) {
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Drift could not be loaded.</b> {failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
       {done.length > 0 && (
         <ul ref={outcomes} className={`${shared.plain} ${styles.done}`} role="status">
-          {done.map(x => <li key={x.id} tabIndex={-1}><code>{x.name}</code> {x.text}{x.build && <> <a href={x.build}>open in Build</a></>}</li>)}
+          {done.map(x => <li key={x.id} tabIndex={-1}><code>{x.name}</code> {x.text}{x.build && <> <a href={x.build}>open in Build</a></>}{x.rule && operator && <> <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => stopHiding(x.rule!, () => setDone(list => list.filter(y => y !== x)))}>Undo</button></>}</li>)}
         </ul>
       )}
       {data && (
@@ -231,11 +290,18 @@ export default function Drift({ hash }: { hash: string }) {
             {chips.length > 0 && <button type="button" className="okx-chip" aria-pressed={!chosen} onClick={() => pick(null)}>All ({all.data!.total})</button>}
             {chips.map(e => <button key={e.id} type="button" className="okx-chip" aria-pressed={chosen === e.id} onClick={() => pick(e.id)}>{e.name} ({e.count})</button>)}
           </div>
-          {data.expected > 0 && <Expected key={chosen ?? ""} environment={chosen} count={data.expected} />}
+          {data.expected > 0 && <Expected key={chosen ?? ""} environment={chosen} count={data.expected} onStop={operator ? rule => stopHiding(rule) : undefined} />}
+          {whys.length > 0 && (
+            <p className={shared.alert} data-tone="warn" role="alert">
+              <span><b>The activity log could not be read,</b> so who made some changes is unknown. {whys.join(" ")}</span>
+              {/* aria-disabled keeps the focus on the button while the log is read. */}
+              <button type="button" className={shared.btn} aria-disabled={readingLog} onClick={() => { if (!readingLog) void client.refetchQueries({ queryKey: ["infra", "drift-source"] }); }}>Check the log again</button>
+            </p>
+          )}
           {failed.length > 0 && <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> {names(failed)}, so changes there may be missing from this page.</span></p>}
           {items.length > 0 ? (
             <ul className={`${shared.plain} ${styles.cards}`}>
-              {items.map(d => <Card key={d.id} d={d} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} service={environments.find(e => e.id === d.environment_id)?.service} onDone={onDone} />)}
+              {items.map(d => <Card key={d.id} d={d} siblings={items.filter(o => o.id !== d.id && o.environment_id === d.environment_id && o.key === d.key)} onLog={onLog} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} service={environments.find(e => e.id === d.environment_id)?.service} onDone={onDone} />)}
             </ul>
           ) : (
             <div className={`${shared.island} ${styles.empty}`}>
@@ -248,11 +314,12 @@ export default function Drift({ hash }: { hash: string }) {
                   : `No drift. Every environment matches its code as of the last check (${ago(data.checked_at, now)}).`}</p>}
               {operator && <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>}
               {checking && <p role="status">Checking every environment now.</p>}
-              {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
             </div>
           )}
         </>
       )}
+      {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
+      {toast && <Toast text={toast.text} onUndo={toast.undo} onClose={() => setToast(null)} />}
     </div>
   );
 }

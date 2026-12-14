@@ -165,7 +165,14 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["compliance_accept", "Accepted a policy or training"],
   ["compliance_evidence_add", "Uploaded evidence"],
   ["compliance_evidence_download", "Downloaded evidence"],
+  ["compliance_evidence_delete", "Deleted evidence"],
+  ["compliance_task_remind", "Asked a task owner"],
   ["compliance_export", "Exported compliance evidence"],
+  ["compliance_access_link", "Linked an access identity"],
+  ["compliance_access_prefix", "Set a cluster's sign-in prefix"],
+  ["compliance_review_start", "Started an access review"],
+  ["compliance_review_decide", "Decided an access review item"],
+  ["compliance_review_cancel", "Cancelled an access review"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

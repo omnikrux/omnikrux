@@ -254,10 +254,14 @@ class People:
             await session.commit()
             return user
 
-    async def users(self) -> list[dict[str, Any]]:
+    async def users(self, created: bool = False) -> list[dict[str, Any]]:
+        """Every user; with created, when each first signed in too (for the Compliance leavers)."""
         async with self._sessionmaker() as session:
             rows = await session.scalars(select(UserRecord).order_by(UserRecord.name))
-            return [user_out(u) for u in rows]
+            return [
+                user_out(u) | ({"created_at": aware(u.created_at).isoformat()} if created else {})
+                for u in rows
+            ]
 
     # Sessions
 

@@ -50,12 +50,14 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
     client = await app_for()
     view = (await client.post("/api/compliance/scans")).json()
     assert view["open_blockers"] == 6  # H1, H8, H11, H12, H13, H19
-    assert {p["check"] for p in view["passed"]} == {"H4", "H7", "H9", "H15", "H16"}
+    # A1, A2: nobody holds a grant, so no leaver and nothing to review
+    assert {p["check"] for p in view["passed"]} == {"H4", "H7", "H9", "H15", "H16", "A1", "A2"}
     kept = (
         await (await app_for("viewer")).get(f"/api/compliance/scans/{view['scan']['id']}")
     ).json()
+    assert kept["facts"].pop("access_area")["leavers"] == []
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
-    assert len(kept["results"]) == 17
+    assert len(kept["results"]) == 19
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 

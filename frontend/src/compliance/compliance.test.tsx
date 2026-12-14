@@ -39,7 +39,11 @@ let status = 200;
 let view: object = fresh;
 let calls: { method: string; url: string; body?: unknown }[] = [];
 let security: object | null = null;
+let extra: Record<string, unknown> = {};
 function answer(method: string, url: string): unknown {
+  const key = `${method} ${url.split("?")[0]}`;
+  if (key in extra) return extra[key];
+  if (url === "/api/compliance/me/reviews") return [];
   if (url === "/api/compliance/controls") return library;
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
   if (method === "POST" && url === "/api/compliance/on") return { ...view, on: true };
@@ -48,10 +52,12 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk") return [];
   if (url === "/api/compliance/policies") return { people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
+  if (url === "/api/compliance/me/channel") return { known: true, channel: null };
+  if (url === "/api/compliance/evidence") return [{ id: "e-1", name: "restore-test.pdf", size: 10, sha256: "ab", controls: ["OPS-3"], note: null, evidence_date: "2026-11-02", added_at: SCAN.started_at, added_by: "Ada" }];
   return {};
 }
 beforeEach(() => {
-  status = 200; view = fresh; calls = []; security = null;
+  status = 200; view = fresh; calls = []; security = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -349,5 +355,151 @@ describe("Security", () => {
     go("#/compliance/secrets");
     show();
     expect(await screen.findByText("Nothing has been read yet")).toBeTruthy();
+  });
+});
+
+describe("Access", () => {
+  const READ = new Date(Date.now() - 3600_000).toISOString();
+  const row = (over: object) => ({ area: "omnikrux", subject: { kind: "User", name: "ana" }, person: "d:ana", match: "directory id", service: false, owner: null, flags: null, ...over });
+  const grant = row({ key: "g:g-1", what: "Operator on kubernetes", revoke: { kind: "omnikrux", grant: "g-1" } });
+  const binding = row({ area: "cluster:c1", key: "b:rb", subject: { kind: "User", name: "oidc:ana@shop.io", id: "User:oidc:ana@shop.io" }, what: "ClusterRole edit in shop, through RoleBinding ana-edit", match: "email",
+    flags: ["secrets"], revoke: { kind: "kubernetes", cluster: "c1", resource: "rolebindings.rbac.authorization.k8s.io", namespace: "shop", name: "ana-edit" } });
+  const loose = row({ area: "cluster:c1", key: "b:x", subject: { kind: "User", name: "ci-bot", id: "User:ci-bot" }, what: "ClusterRole view", person: null, match: null,
+    revoke: { kind: "kubernetes", cluster: "c1", resource: "clusterrolebindings.rbac.authorization.k8s.io", namespace: null, name: "ci" } });
+  const leaver = row({ key: "g:g-2", person: "d:bo", subject: { kind: "User", name: "bo" }, what: "Viewer on monitoring", revoke: { kind: "omnikrux", grant: "g-2" } });
+  const reach = {
+    read_at: READ, stale: false, leavers: ["d:bo"],
+    directory: { provider: "Google Workspace", read_at: READ, error: null, stale: false },
+    areas: [{ id: "omnikrux", kind: "omnikrux", name: "OmniKrux", error: null, truncated: false }, { id: "cluster:c1", kind: "cluster", name: "prod", error: null, truncated: true, prefix: "oidc:" },
+      { id: "cloud:a1", kind: "cloud", name: "Shop Azure", provider: "azure", error: "IAM not read yet for this provider.", truncated: false, iam: false }],
+    people: [{ key: "d:ana", name: "Ana", email: "ana@shop.io", status: "active", break_glass: false, marked: null, rows: [grant, binding] },
+      { key: "d:bo", name: "Bo", email: "bo@shop.io", status: "disabled", break_glass: false, marked: null, rows: [leaver] }],
+    unmatched: [loose], services: [],
+  };
+  const open = { id: "r-1", area: "omnikrux", area_name: "OmniKrux", reviewer: "ana@shop.io", started_at: READ, started_by: "u-ada", closed_at: null, cancelled: false, items: 2, decided: 0, removed: 0, gone: 0 };
+  const item = (key: string, r: object) => ({ key, row: r, decision: null, reason: null, decided_at: null, decided_by: null, gone_at: null });
+  beforeEach(() => { extra = { "GET /api/compliance/access": reach }; });
+
+  it("shows each person with what they reach, what was read, and a cut list as cut", async () => {
+    location.hash = "#/compliance/access";
+    show();
+    expect(await screen.findByText("Ana")).toBeTruthy();
+    expect(screen.getByText("Cut short")).toBeTruthy();
+    expect(screen.getByText("IAM not read yet for this provider.")).toBeTruthy();
+    expect(screen.getByText("Reads Secrets")).toBeTruthy();
+    expect(screen.getByText("Not matched")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "People and grants" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getAllByRole("link", { name: "Open clusterrolebindings in Kubernetes", hidden: true })[0].getAttribute("href")).toBe("#kind=clusterrolebindings.rbac.authorization.k8s.io");
+  });
+
+  it("removes an OmniKrux grant only after a second click", async () => {
+    location.hash = "#/compliance/access";
+    show();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Remove grant…", hidden: true }))[0]);
+    expect(calls.some(c => c.method === "DELETE")).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove grant", hidden: true })); });
+    expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/hub/grants/g-1");
+    expect(await screen.findByText(/The next scan shows it gone/)).toBeTruthy();
+  });
+
+  it("lets an Admin link a subject the read could not match, with a reason", async () => {
+    extra["GET /api/compliance/access/people"] = [{ key: "d:ana", name: "Ana", email: "ana@shop.io", status: "active" }];
+    location.hash = "#/compliance/access";
+    show();
+    fireEvent.change(await screen.findByLabelText("Find a person", { selector: "input" }), { target: { value: "ana" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Find", hidden: true })); });
+    fireEvent.change(screen.getByLabelText("Person", { selector: "select" }), { target: { value: "d:ana" } });
+    fireEvent.change(screen.getAllByLabelText("Why", { selector: "input" })[0], { target: { value: "Ana's CI login" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Link to this person", hidden: true })); });
+    expect(calls.find(c => c.url === "/api/compliance/access/links")?.body).toEqual({ area: "cluster:c1", subject: "User:ci-bot", reason: "Ana's CI login", person: "d:ana" });
+  });
+
+  it("names leavers who still hold a grant", async () => {
+    location.hash = "#/compliance/leavers";
+    show();
+    expect(await screen.findByText("Bo", { selector: "b" })).toBeTruthy();
+    expect(screen.getByText("Disabled")).toBeTruthy();
+    expect(screen.getByText(/so this list may be short/)).toBeTruthy();
+    expect(screen.queryByText("Ana")).toBeNull();
+  });
+
+  it("keeps the area from a Viewer, and shows an Operator only the reviews", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "viewer", scope: {} }];
+    location.hash = "#/compliance/access";
+    const { unmount } = show();
+    expect(await screen.findByText("This needs Auditor or Admin on Compliance")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Access reviews" })).toBeNull();
+    expect(calls.some(c => c.url === "/api/compliance/access")).toBe(false);
+    unmount();
+    grantsFixture.current = [{ app: "compliance", role: "operator", scope: {} }];
+    extra["GET /api/compliance/access/reviews"] = { areas: [{ id: "omnikrux", name: "OmniKrux", kind: "omnikrux", items: 2, whole: true }, { id: "cluster:c1", name: "prod", kind: "cluster", items: 3, whole: false }], reviews: [] };
+    extra["POST /api/compliance/access/reviews"] = open;
+    location.hash = "#/compliance/reviews";
+    show();
+    expect(await screen.findByText("Start a review")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "People and grants" })).toBeNull();
+    expect((screen.getByRole("option", { name: /prod, 3 grants, not read whole/, hidden: true }) as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Area", { selector: "select" }), { target: { value: "omnikrux" } });
+    fireEvent.change(screen.getByLabelText("Reviewer's email", { selector: "input" }), { target: { value: "ana@shop.io" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start review", hidden: true })); });
+    expect(calls.find(c => c.method === "POST" && c.url === "/api/compliance/access/reviews")?.body).toEqual({ area: "omnikrux", reviewer: "ana@shop.io" });
+  });
+
+  it("lets an Operator cancel an open review with a reason, without opening its items", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "operator", scope: {} }];
+    extra["GET /api/compliance/access/reviews"] = { areas: [], reviews: [open] };
+    extra["POST /api/compliance/access/reviews/r-1/cancel"] = { ...open, closed_at: READ, cancelled: true };
+    location.hash = "#/compliance/reviews";
+    show();
+    expect((await screen.findByRole("button", { name: /OmniKrux/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel review…" }));
+    fireEvent.change(screen.getByLabelText("Why it is cancelled"), { target: { value: "The reviewer left" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel review" })); });
+    expect(calls.find(c => c.method === "POST" && c.url === "/api/compliance/access/reviews/r-1/cancel")?.body).toEqual({ reason: "The reviewer left" });
+  });
+
+  it("lets a Member reviewer keep one grant and remove another with a reason, in My tasks", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant), item("g:g-2", leaver)] }];
+    show();
+    expect(await screen.findByText("Access review: OmniKrux")).toBeTruthy();
+    expect(screen.getByText("3 things are waiting for you.")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Keep", hidden: true })[0]); });
+    expect(calls.find(c => c.url === "/api/compliance/me/reviews/r-1/decide")?.body).toEqual({ key: "g:g-1", decision: "keep", reason: null });
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove…", hidden: true })[1]);
+    fireEvent.change(screen.getByLabelText("Why it is removed"), { target: { value: "Left the team" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove", hidden: true })); });
+    expect(calls.filter(c => c.url === "/api/compliance/me/reviews/r-1/decide").at(-1)?.body).toEqual({ key: "g:g-2", decision: "remove", reason: "Left the team" });
+  });
+});
+
+describe("Follow-ups", () => {
+  it("lists a control's files and policies, each opening where it lives", async () => {
+    location.hash = "#/compliance/controls/OPS-3";
+    show();
+    expect((await screen.findByRole("link", { name: "restore-test.pdf" })).getAttribute("href")).toBe("/api/compliance/evidence/e-1/file");
+    expect(screen.getByRole("link", { name: "Access control" }).getAttribute("href")).toBe("#/compliance/policies/access-control");
+    expect(screen.getByText(/Version 1, published/)).toBeTruthy();
+  });
+
+  it("deletes a file only with a reason, and says when no mail will go out", async () => {
+    location.hash = "#/compliance/evidence";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete restore-test.pdf" }));
+    fireEvent.change(screen.getByLabelText(/Why delete it/), { target: { value: "wrong file" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete it" })); });
+    expect(calls.find(c => c.method === "POST")).toEqual({ method: "POST", url: "/api/compliance/evidence/e-1/delete", body: { reason: "wrong file" } });
+    cleanup();
+    location.hash = "#/compliance/policies";
+    show();
+    expect(await screen.findByText(/nobody gets mail/)).toBeTruthy();
+  });
+
+  it("asks a task's owner from the issue", async () => {
+    view = scanned;
+    location.hash = "#/compliance";
+    show();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Request from owner" })); });
+    expect(calls.some(c => c.method === "POST" && c.url === "/api/compliance/tasks/t-1/remind")).toBe(true);
   });
 });

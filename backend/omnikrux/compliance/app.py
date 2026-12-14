@@ -20,7 +20,7 @@ from omnikrux.appkit import (
     secure_app,
 )
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
-from omnikrux.compliance import export, isms, scan
+from omnikrux.compliance import export, isms, reminders, reviews, scan
 from omnikrux.compliance.router import fail
 from omnikrux.compliance.router import router as compliance_router
 from omnikrux.config import Settings, load_settings
@@ -58,12 +58,13 @@ def create_app(
         state.read_facts = scan.read_facts
         state.switched_on = False  # the hub turned it on but no scan has said so yet
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
-        runner = asyncio.create_task(scan.daily(state)) if daily else None
+        jobs = (scan.daily, reminders.hourly) if daily else ()
+        runners = [asyncio.create_task(job(state)) for job in jobs]
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
-            if runner is not None:
+            for runner in runners:
                 runner.cancel()
                 with suppress(asyncio.CancelledError):
                     await runner
@@ -77,6 +78,8 @@ def create_app(
     app.include_router(compliance_router)
     app.include_router(isms.router)
     app.include_router(isms.mine)
+    app.include_router(reviews.router)
+    app.include_router(reviews.mine)
     app.include_router(export.router)
     mount_ui(app, me.id, settings.static_dir)
     return app

@@ -1,0 +1,359 @@
+"""The Access area's routes: who reaches what (Auditor or Admin), the Admins' links and cluster
+prefixes, and access reviews (Operator starts one, the reviewer decides each item in My tasks).
+Compliance never changes RBAC, IAM or the identity provider: each item says where it is removed."""
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+
+from omnikrux.audit.store import actor_of
+from omnikrux.compliance import access, scan
+from omnikrux.compliance.isms import a_member
+from omnikrux.compliance.models import AccessState, Link, Review, ReviewItem, utc
+from omnikrux.compliance.router import WRITE, fail, refuse_cross_origin
+from omnikrux.security.identity import can, identity_of, role_check
+
+LINKS = "/api/compliance/access/links"
+# GET needs more than Viewer here: each route asks for its own role below.
+router = APIRouter(
+    prefix="/api/compliance/access",
+    dependencies=[
+        Depends(refuse_cross_origin),
+        Depends(role_check("compliance", admin=frozenset({LINKS, "/api/compliance/access/prefixes/{cluster_id}"}))),
+    ],
+)  # fmt: skip
+mine = APIRouter(
+    prefix="/api/compliance/me/reviews",
+    dependencies=[Depends(refuse_cross_origin), Depends(a_member)],
+)
+
+
+def _may(request: Request, *roles: str) -> None:
+    who = identity_of(request)
+    if not any(can(who, "compliance", r) for r in roles):
+        raise fail(403, "forbidden", "The Access area needs Auditor or Admin on Compliance.")
+
+
+async def _now_view(request: Request) -> tuple[dict, dict]:
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        held = await access.stored(session)
+    return access.view(held["read"], held["links"], held["prefixes"], state.clock()), held
+
+
+def _public(v: dict) -> dict:
+    return {k: x for k, x in v.items() if not k.startswith("_")}
+
+
+def _review(r: Review, items: list[ReviewItem]) -> dict:
+    own = [i for i in items if i.review_id == r.id]
+    return {
+        "id": r.id, "area": r.area, "area_name": r.area_name, "reviewer": r.reviewer,
+        "started_at": utc(r.started_at).isoformat(), "started_by": r.started_by,
+        "closed_at": utc(r.closed_at).isoformat() if r.closed_at else None, "cancelled": r.cancelled,
+        "items": len(own), "decided": sum(bool(i.decision) for i in own),
+        "removed": sum(i.decision == "remove" for i in own),
+        "gone": sum(bool(i.gone_at) for i in own),
+    }  # fmt: skip
+
+
+def _item(i: ReviewItem) -> dict:
+    return {
+        "key": i.key, "row": i.row, "decision": i.decision, "reason": i.reason,
+        "decided_at": utc(i.decided_at).isoformat() if i.decided_at else None,
+        "decided_by": i.decided_by, "gone_at": utc(i.gone_at).isoformat() if i.gone_at else None,
+    }  # fmt: skip
+
+
+async def _all_items(session) -> list[ReviewItem]:
+    return list(await session.scalars(select(ReviewItem)))
+
+
+@router.get("")
+async def who_reaches_what(request: Request) -> dict:
+    _may(request, "auditor")
+    v, _ = await _now_view(request)
+    return _public(v)
+
+
+@router.get("/people")
+async def find_people(request: Request, q: str = "") -> list[dict]:
+    """Whom an Admin may link a subject to: up to 20 people by name or email."""
+    _may(request, "auditor")
+    _, held = await _now_view(request)
+    if not held["read"] or len(q.strip()) < 2:
+        return []
+    people = access.People(held["read"].get("hub") or {}, request.app.state.clock())
+    needle = q.strip().casefold()
+    found = [p for p in people.by.values()
+             if needle in p["name"].casefold() or needle in (p["email"] or "").casefold()]  # fmt: skip
+    return [{k: p[k] for k in ("key", "name", "email", "status")} for p in found[:20]]
+
+
+class LinkIn(BaseModel):
+    area: str = Field(max_length=200)  # an area id, or "people" to mark a person kept on purpose
+    subject: str = Field(max_length=500)  # a row's subject id, or a person key for "people"
+    person: str | None = Field(default=None, max_length=200)
+    service: bool = False
+    owner: str | None = Field(default=None, max_length=200)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def one_of(self):
+        if self.area == "people":
+            if self.person or self.service:
+                raise ValueError("A person is marked, not linked.")
+        elif self.service == bool(self.person):
+            raise ValueError("Link to one person, or mark a service identity.")
+        if self.service and not (self.owner or "").strip():
+            raise ValueError("A service identity needs an owner.")
+        return self
+
+
+@router.post("/links", dependencies=WRITE, status_code=204)
+async def link(body: LinkIn, request: Request) -> Response:
+    """An Admin links a subject the read could not match to a person, marks it a service identity
+    with its owner, or marks a person as kept outside the directory on purpose. Audited."""
+    state = request.app.state
+    v, held = await _now_view(request)
+    if not held["read"]:
+        raise fail(409, "not_read", "Run the scan first: who reaches what was not read yet.")
+    people = access.People(held["read"].get("hub") or {}, state.clock())
+    if body.area == "people":
+        if body.subject not in people.by:
+            raise fail(404, "not_found", "That person is not in the latest read.")
+    elif not any(
+        r["area"] == body.area and r["subject"].get("id") == body.subject for r in v["_rows"]
+    ):
+        raise fail(404, "not_found", "That subject is not in the latest read.")
+    if body.person and body.person not in people.by:
+        raise fail(404, "not_found", "That person is not in the latest read.")
+    actor = actor_of(request)
+
+    async def work() -> None:
+        async with state.sessionmaker() as session:
+            await session.merge(Link(area=body.area, subject=body.subject, person=body.person,
+                                     service=body.service, owner=(body.owner or "").strip() or None,
+                                     reason=body.reason.strip(), at=state.clock(), by=actor))  # fmt: skip
+            await session.commit()
+
+    await scan.audited(state, actor, "compliance_access_link", "Access", body.subject,
+                       body.model_dump(), work)  # fmt: skip
+    return Response(status_code=204)
+
+
+class PrefixIn(BaseModel):
+    prefix: str = Field(default="", max_length=100)
+
+
+@router.put("/prefixes/{cluster_id}", dependencies=WRITE, status_code=204)
+async def set_prefix(cluster_id: str, body: PrefixIn, request: Request) -> Response:
+    """The cluster's own OIDC username and group prefix (as set on its API server), stripped
+    before matching; never guessed.
+    shortcut: one prefix for users and groups, split it when a cluster sets them apart."""
+    state = request.app.state
+    _, held = await _now_view(request)
+    if cluster_id not in ((held["read"] or {}).get("clusters") or {}):
+        raise fail(404, "not_found", "That cluster is not in the latest read.")
+    actor = actor_of(request)
+
+    async def work() -> None:
+        async with state.sessionmaker() as session:
+            await session.merge(
+                AccessState(
+                    key=f"prefix:{cluster_id}",
+                    value={"prefix": body.prefix},
+                    at=state.clock(),
+                    by=actor,
+                )
+            )
+            await session.commit()
+
+    await scan.audited(state, actor, "compliance_access_prefix", "Cluster", cluster_id,
+                       {"prefix": body.prefix}, work)  # fmt: skip
+    return Response(status_code=204)
+
+
+@router.get("/reviews")
+async def reviews(request: Request) -> dict:
+    _may(request, "auditor", "operator")
+    v, held = await _now_view(request)
+    async with request.app.state.sessionmaker() as session:
+        items = await _all_items(session)
+    areas = [{"id": a["id"], "name": a["name"], "kind": a["kind"], "items": sum(r["area"] == a["id"] for r in v["_rows"]),
+              "whole": access.whole(v, a["id"])} for a in v["areas"] if a["id"] != "cloud"]  # fmt: skip
+    return {"areas": areas, "reviews": [_review(r, items) for r in reversed(held["reviews"])]}
+
+
+@router.get("/reviews/{review_id}")
+async def review(review_id: str, request: Request) -> dict:
+    _may(request, "auditor")  # its rows say who reaches what
+    async with request.app.state.sessionmaker() as session:
+        found = await session.get(Review, review_id)
+        if found is None:
+            raise fail(404, "not_found", "That review doesn't exist.")
+        items = list(
+            await session.scalars(select(ReviewItem).where(ReviewItem.review_id == review_id))
+        )
+    return _review(found, items) | {"rows": [_item(i) for i in items]}
+
+
+class ReviewIn(BaseModel):
+    area: str = Field(max_length=200)
+    reviewer: str = Field(min_length=3, max_length=200)  # an email, one person in the latest read
+
+
+@router.post("/reviews", dependencies=WRITE, status_code=201)
+async def start_review(body: ReviewIn, request: Request) -> dict:
+    """An Operator starts a review of one area: every grant in it, as the latest read has it."""
+    state = request.app.state
+    v, held = await _now_view(request)
+    area = next((a for a in v["areas"] if a["id"] == body.area and a["id"] != "cloud"), None)
+    if area is None:
+        raise fail(404, "not_found", "That area is not in the latest read.")
+    if not access.whole(v, area["id"]):
+        raise fail(
+            409, "not_whole", "This area was not read whole and current: run the scan first."
+        )
+    if any(r.area == area["id"] and not r.closed_at for r in held["reviews"]):
+        raise fail(409, "open", "This area already has a review going.")
+    rows = [r for r in v["_rows"] if r["area"] == area["id"]]
+    if not rows:
+        raise fail(409, "empty", "Nobody holds a grant here, so there is nothing to review.")
+    people = access.People(held["read"].get("hub") or {}, state.clock())
+    reviewer = people.email.get(body.reviewer.strip().casefold())
+    if reviewer is None:
+        raise fail(
+            422,
+            "reviewer_unknown",
+            "Name the reviewer by their email, as one person OmniKrux knows.",
+        )
+    actor = actor_of(request)
+    found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],
+                   reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip
+    made = [ReviewItem(review_id=found.id, key=r["key"], row=r) for r in rows]
+
+    async def work() -> None:
+        async with state.sessionmaker() as session:
+            session.add(found)
+            session.add_all(made)
+            await session.commit()
+
+    details = {"id": found.id, "area": area["id"], "reviewer": found.reviewer, "items": len(made)}
+    await scan.audited(
+        state, actor, "compliance_review_start", "Access review", area["name"], details, work
+    )
+    return _review(found, made)
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/reviews/{review_id}/cancel", dependencies=WRITE, status_code=204)
+async def cancel_review(review_id: str, body: CancelIn, request: Request) -> Response:
+    """An Operator ends a review that can't finish (the reviewer left). It never counts. Audited."""
+    state = request.app.state
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        found = await session.get(Review, review_id)
+        if found is None:
+            raise fail(404, "not_found", "That review doesn't exist.")
+        if found.closed_at:
+            raise fail(409, "closed", "That review is finished.")
+
+        async def work() -> None:
+            found.closed_at, found.cancelled = state.clock(), True
+            await session.commit()
+
+        details = {"id": review_id, "reviewer": found.reviewer, "reason": body.reason.strip()}
+        await scan.audited(
+            state,
+            actor,
+            "compliance_review_cancel",
+            "Access review",
+            found.area_name,
+            details,
+            work,
+        )
+    return Response(status_code=204)
+
+
+def _email(request: Request) -> str:
+    return (identity_of(request).email or "").casefold()
+
+
+@mine.get("")
+async def my_reviews(request: Request) -> list[dict]:
+    """The open reviews this person reviews (by their email), with every item: only theirs."""
+    email = _email(request)
+    async with request.app.state.sessionmaker() as session:
+        open_ = [r for r in await session.scalars(select(Review).where(Review.closed_at.is_(None)))
+                 if email and r.reviewer.casefold() == email]  # fmt: skip
+        items = list(
+            await session.scalars(
+                select(ReviewItem).where(ReviewItem.review_id.in_([r.id for r in open_]))
+            )
+        )
+    return [
+        _review(r, items) | {"rows": [_item(i) for i in items if i.review_id == r.id]}
+        for r in open_
+    ]
+
+
+class DecideIn(BaseModel):
+    key: str = Field(max_length=600)
+    decision: Literal["keep", "remove"]
+    reason: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def why_removed(self):
+        if self.decision == "remove" and len((self.reason or "").strip()) < 3:
+            raise ValueError("Say why it is removed.")
+        return self
+
+
+@mine.post("/{review_id}/decide", dependencies=WRITE, status_code=204)
+async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
+    """The reviewer keeps or removes one item. A removal counts once a later read shows it gone;
+    the review closes when every item is decided and every removal is gone."""
+    state = request.app.state
+    who = identity_of(request)
+    if who.kind == "token":
+        raise fail(403, "people_only", "Only a person reviews access.")
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        found = await session.get(Review, review_id)
+        if found is None or not _email(request) or found.reviewer.casefold() != _email(request):
+            raise fail(404, "not_found", "That review is not yours.")
+        if found.closed_at:
+            raise fail(409, "closed", "That review is finished.")
+        item = await session.get(ReviewItem, (review_id, body.key))
+        if item is None:
+            raise fail(404, "not_found", "That item is not in this review.")
+        if item.gone_at:
+            raise fail(409, "gone", "That grant was already removed.")
+        if body.decision == "remove" and item.row.get("revoke", {}).get("kind") == "none":
+            raise fail(409, "always_there", "The break-glass account can't be removed: keep it.")
+
+        async def work() -> None:
+            item.decision, item.decided_at, item.decided_by = body.decision, state.clock(), actor
+            item.reason = (body.reason or "").strip() or None
+            await session.flush()
+            await access.close_done(session, state.clock())
+            await session.commit()
+
+        details = {"review": review_id, "key": body.key, "decision": body.decision, "reason": body.reason,
+                   "what": item.row.get("what"), "subject": item.row.get("subject")}  # fmt: skip
+        await scan.audited(
+            state,
+            actor,
+            "compliance_review_decide",
+            "Access review",
+            found.area_name,
+            details,
+            work,
+        )
+    return Response(status_code=204)

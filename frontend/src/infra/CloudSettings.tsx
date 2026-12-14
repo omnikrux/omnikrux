@@ -7,7 +7,8 @@ import { useCloudAccounts } from "../api/useCloud";
 import { ago, PROVIDERS } from "./api";
 import { useEnvironments } from "./build/api";
 import AccountPlaces from "./places/AccountPlaces";
-import { removeRule, RULES_KEY, useRules } from "./drift/api";
+import { addRule, removeRule, restoreRules, RULES_KEY, useRules, type Rule } from "./drift/api";
+import Toast from "./drift/Toast";
 import shared from "./Infra.module.css";
 
 export interface DriftSettings {
@@ -36,6 +37,8 @@ export function CloudSettings() {
 }
 
 function AllSettings() {
+  // Cloud accounts live on the Kubernetes tab, which shows them only to these people.
+  const seesAccounts = useCan("omnikrux", "viewer");
   const operator = useCan("infra", "operator");
   const admin = useCan("infra", "admin");
   const client = useQueryClient();
@@ -77,6 +80,7 @@ function AllSettings() {
   </section>
   <ExpectedChanges />
   <AccountPlaces />
+  {seesAccounts && <p><a href="#/settings/kubernetes">Cloud accounts: connect, edit or check them</a></p>}
   </>;
 }
 
@@ -88,16 +92,28 @@ function ExpectedChanges() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  async function remove(id: string) {
+  const [removed, setRemoved] = useState<Rule | null>(null);
+  async function run(change: () => Promise<unknown>, done: string) {
     setBusy(true);
     setNote("");
-    try { await removeRule(id); setNote("Removed"); await client.invalidateQueries({ queryKey: RULES_KEY }); heading.current?.focus(); } catch (e) { setNote(failure(e)); }
-    setBusy(false);
+    try {
+      await change();
+      setNote(done);
+      // What a rule hides or lists again shows on the Drift page and on the environments.
+      for (const key of [["infra", "drift-decisions"], ["infra", "environments"]]) void client.invalidateQueries({ queryKey: key });
+      await client.invalidateQueries({ queryKey: RULES_KEY });
+      heading.current?.focus();
+      return true;
+    } catch (e) { setNote(failure(e)); return false; } finally { setBusy(false); }
   }
+  const remove = async (rule: Rule) => {
+    setRemoved(null);
+    if (await run(() => removeRule(rule.id), "")) setRemoved(rule);
+  };
   const rules = q.data?.items;
   return <section aria-labelledby="cloud-expected" style={{ maxWidth: "70ch", lineHeight: 1.5, marginTop: 24 }}>
     <h2 ref={heading} tabIndex={-1} id="cloud-expected" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Expected changes</h2>
-    <p>Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule takes effect at the next check; changes it already hid stay hidden until then.</p>
+    <p>Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule lists the changes it hid again.</p>
     {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
     {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
     {rules && rules.length === 0 && <p className={shared.hint}>No rules. Add one from a card on the Drift page.</p>}
@@ -106,9 +122,12 @@ function ExpectedChanges() {
       <tbody>{rules.map(r => <tr key={r.id}>
         <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
         <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
-        {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r.id)}>Remove</button></td>}
+        {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r)}>Remove</button></td>}
       </tr>)}</tbody>
     </table></div>}
+    {operator && rules && <button type="button" className={shared.btn} disabled={busy} style={{ marginTop: 12 }} onClick={() => void run(restoreRules, "Built-in rules restored")}>Restore built-in rules</button>}
     <p role="status">{note}</p>
+    {removed && <Toast text={`Removed the rule for ${removed.resource_type}, ${removed.field}.`} onClose={() => setRemoved(null)}
+      onUndo={() => { setRemoved(null); void run(() => addRule(removed), "Rule restored"); }} />}
   </section>;
 }

@@ -87,6 +87,8 @@ OPERATOR_WRITES = frozenset(
         "/secrets/{secret_id}/reveal",
         "/drift/check",
         "/drift/decisions/{decision_id}",
+        "/drift/expected",
+        "/drift/expected/builtin",
         "/drift/expected/{rule_id}",
         "/grade/findings/{finding_id}/dismiss",
         "/grade/findings/{finding_id}/reopen",

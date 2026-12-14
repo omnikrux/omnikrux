@@ -168,6 +168,11 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         hits.append(cluster)
         return {"cluster": cluster}
 
+    @api.get("/internal/access/{cluster}")
+    async def access(cluster: str):
+        hits.append(f"access {cluster}")
+        return {"bindings": cluster}
+
     sock = bind()
     async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
         status, _ = await call(
@@ -189,6 +194,9 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         for app in ("email", "monitoring", "calendar"):
             status, body = await get("kubernetes/security/c1", app)
             assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
+            status, body = await get("kubernetes/access/c1", app)
+            assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
+        assert await get("kubernetes/access/c1", "compliance") == (200, {"bindings": "c1"})
         status, body = await get("kubernetes/clusters", "compliance")
         assert (status, body["detail"]["code"]) == (400, "bad_relay_path")
         # Email still reaches Calendar's invites, and Compliance does not
@@ -201,4 +209,4 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
             headers={HEADER: KEYS["compliance"]},
         )
         assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
-        assert hits == ["c1"]
+        assert hits == ["c1", "access c1"]

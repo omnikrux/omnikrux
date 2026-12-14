@@ -8,12 +8,14 @@ import pytest
 from sqlalchemy import select
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra import drift
-from omnikrux.infra.decisions import NO_EVENT
+from omnikrux.infra import codegen, drift
+from omnikrux.infra.decisions import NO_EVENT, main_of
 from omnikrux.infra.engine.changes import SENSITIVE
+from omnikrux.infra.environments import render_input
 from omnikrux.infra.models import Drift, Environment, Plan
 from omnikrux.infra.providers.base import Event, History
 from tests.infra.conftest import NOW, found
+from tests.infra.test_codegen import everything
 from tests.infra.test_debug_routes import FakeDebugger, rid
 from tests.infra.test_environments import StandIn, new_env, vm
 
@@ -61,9 +63,9 @@ async def listed(t, query="") -> dict:
     return answer.json()
 
 
-async def decide(t, decision_id: str, choice: str):
+async def decide(t, decision_id: str, choice: str, **more):
     return await t.infra.client.post(f"/api/infra/drift/decisions/{decision_id}",
-                                     json={"choice": choice})  # fmt: skip
+                                     json={"choice": choice, **more})  # fmt: skip
 
 
 async def source(t, row: dict, provider: str | None = None) -> dict:
@@ -268,6 +270,25 @@ async def test_accept_writes_the_live_value_and_ends_the_drift(infra):
     assert history["items"][0]["message"] == "Kept the live value of web."
 
 
+async def test_the_check_after_an_accept_compares_with_the_accepted_value(infra):
+    t = await setup(infra)
+    handed = []
+
+    async def check(session, environment, code, lines):
+        handed.append(code)
+        return [dict(c) for c in t.changes]
+
+    t.state.runs.check = check
+    await checked(t, [SIZE])
+    row = (await listed(t))["items"][0]
+    assert (await decide(t, row["id"], "accept")).status_code == 200
+    await checked(t, [])
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        want = drift.applied_code(t.state, environment)
+    assert handed[0] == {"main.tf": "#"} and handed[1] == want != handed[0]
+
+
 async def test_accept_is_refused_for_code_it_cant_write_and_a_missing_resource(infra):
     t = await setup(infra)
     await checked(t, [SIZE, {"key": "db", "type": "vm", "action": "create", "fields": []}])
@@ -292,14 +313,92 @@ async def test_accept_is_refused_for_code_it_cant_write_and_a_missing_resource(i
     assert gone.status_code == 404 and gone.json()["detail"]["code"] == "not_found"
 
 
-async def test_accepting_a_nested_field_waits_for_the_other_changes_of_its_resource(infra):
-    t = await setup(infra)
+@pytest.mark.parametrize("live_size", ["s", "m"])  # the last sync saw nothing, or only the size
+async def test_accept_takes_every_change_of_a_resource_once_confirmed(infra, live_size):
+    t = await setup(infra, live_size)
     disk = {"name": "os_disk[0].caching", "before": "None", "after": "ReadWrite"}
     await checked(t, [SIZE | {"fields": SIZE["fields"] + [disk]}])
     rows = {r["field"]: r for r in (await listed(t))["items"]}
-    refused = await decide(t, rows["os_disk[0].caching"]["id"], "accept")
+    first, other = rows["os_disk[0].caching"]["id"], rows["size"]["id"]
+    unconfirmed = await decide(t, first, "accept")
+    assert unconfirmed.status_code == 409 and unconfirmed.json()["detail"]["code"] == "confirm_all"
+    # nothing knows where the disk's cache goes: all or nothing, so nothing is written
+    refused = await decide(t, first, "accept", together=[other])
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "cant_keep"
-    assert "other changes" in refused.json()["detail"]["message"]
+    assert (await listed(t))["total"] == 2
+    async with t.state.sessionmaker() as session:
+        assert not (await session.get(Environment, t.id)).definitions[0].get("extras")
+
+
+@pytest.mark.parametrize(
+    ("cloud", "key", "kind"),
+    [
+        ("azure", "web", "azurerm_linux_virtual_machine"),  # its network card is written first
+        ("aws", "db", "aws_db_instance"),  # its subnet group is written first
+        ("aws", "cluster", "aws_eks_cluster"),  # its role is written first
+    ],
+)
+async def test_extras_go_to_the_resource_that_takes_them(infra, cloud, key, kind):
+    t = await setup(infra)
+    t.state.codegen = codegen
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        environment.definitions = environment.applied = everything(cloud)["definitions"]
+        assert main_of(SimpleNamespace(app=infra.app), environment, key).startswith(f"{kind}.")
+
+
+async def test_accept_writes_a_tag_and_versioning_of_one_bucket_into_the_code(infra):
+    t = await setup(infra)
+    fields = [
+        {"name": "aws_s3_bucket.assets.tags.owner", "before": "ann", "after": None},
+        {"name": "aws_s3_bucket.assets.tags_all.owner", "before": "ann", "after": None},
+        {"name": "aws_s3_bucket_versioning.assets.versioning_configuration[0].status",
+         "before": "Enabled", "after": "Suspended"},
+    ]  # fmt: skip
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        bucket = vm("assets") | {"type": "bucket", "provider": "aws", "region": "eu-west-1",
+                                 "core": {"versioning": False, "public": False}, "extras": {}}  # fmt: skip
+        environment.definitions = environment.applied = [bucket]
+        await session.commit()
+    await checked(t, [{"key": "assets", "type": "bucket", "action": "update", "fields": fields}])
+    rows = (await listed(t))["items"]
+    assert len(rows) == 2  # tags_all says the same as tags
+    t.state.codegen = codegen
+    answer = await decide(t, rows[0]["id"], "accept", together=[rows[1]["id"]])
+    assert answer.status_code == 200, answer.text
+    async with t.state.sessionmaker() as session:
+        environment = await session.get(Environment, t.id)
+        kept = environment.definitions[0]
+        assert kept["core"]["versioning"] is True
+        assert kept["extras"]["tags"]["owner"] == "ann"
+        assert kept["extras"]["tags"]["managed-by"] == "omnikrux"  # the other tags stay
+        written = "".join(codegen.render(render_input(environment, {}, t.state.endpoints)).values())
+    assert '"Enabled"' in written and '"ann"' in written
+    assert (await listed(t))["total"] == 0
+
+
+async def test_a_rule_is_saved_on_the_plain_field_and_can_be_removed_and_restored(infra):
+    t = await setup(infra)
+    tag = {"name": "aws_s3_bucket.assets.tags.owner", "before": "ann", "after": None}
+    await checked(t, [{"key": "web", "type": "vm", "action": "update", "fields": [tag]}])
+    row = (await listed(t))["items"][0]
+    rule = (await decide(t, row["id"], "expect")).json()["rule"]
+    assert rule["field"] == "tags.owner"
+    api = t.infra.client
+    assert (await api.delete(f"/api/infra/drift/expected/{rule['id']}")).status_code == 204
+    assert (await listed(t))["total"] == 1  # shown again at once
+    drift = (await api.get(f"/api/infra/environments/{t.id}")).json()["drift"]
+    assert drift["status"] == "drifted" and len(t.infra.hub.notices) == 1
+    body = {k: rule[k] for k in ("provider", "resource_type", "field")}
+    assert (await api.post("/api/infra/drift/expected", json=body)).status_code == 200
+    assert (await listed(t))["total"] == 0
+
+    await api.delete("/api/infra/drift/expected/builtin1")
+    restored = (await api.post("/api/infra/drift/expected/builtin")).json()["items"]
+    assert [r["id"] for r in restored] == ["builtin1", "builtin2", "builtin3", "builtin4"]
+    rules = (await api.get("/api/infra/drift/expected")).json()["items"]
+    assert sorted(r["source"] for r in rules) == ["builtin"] * 4 + ["user"]
 
 
 async def test_expect_hides_the_change_and_the_environment_is_in_sync(infra):
