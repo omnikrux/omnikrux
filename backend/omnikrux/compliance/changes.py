@@ -22,9 +22,13 @@ from omnikrux.compliance.security import _words
 
 SECOND = Check(
     "C1", "Production clusters and cloud environments need a second approver", "warning", ("OPS-17",),
-    _task("Mark each cluster's environment in Kubernetes (Clusters, the cluster's settings).",
-          "Protect each production environment in Cloud (Build, the environment's settings).",
-          "With compliance mode on, a change to production then waits for a second person.",
+    _task("Kubernetes takes a cluster's environment from its kubeconfig context name: put "
+          "\"prod\" in each production cluster's context name (a kind cluster is always "
+          "development).",
+          "Protect each production environment in Cloud (Build, the environment's settings), and "
+          "keep it protected: turning protection off fails this check for the audit period.",
+          "With compliance mode on, a change to production made in Kubernetes or Cloud then "
+          "waits for a second person.",
           "Run the scan again."),
     lambda _: (False, ""),
 )  # fmt: skip
@@ -108,6 +112,8 @@ def _when(c: dict) -> str:
 def _what(c: dict) -> str:
     if c["action"] == "infra_apply":
         return f"apply to {c['name']}"
+    if c["action"] == "infra_protect":
+        return f"protection {'on' if c['protected'] else 'off'} for {c['name']}"
     where = "/".join(x for x in (c["cluster"], c["namespace"]) if x)
     return f"{c['action']} {c['kind']} {c['name'] or ''} on {where}".replace("  ", " ")
 
@@ -118,7 +124,7 @@ def _said(c: dict) -> str:
 
 def _policies(r: dict) -> dict:
     """C1, and each change's target: production (True), not (False), or unknown (None)."""
-    out: dict = {"missing": [], "unmarked": [], "errors": [], "production": 0,
+    out: dict = {"missing": [], "unmarked": [], "errors": [], "production": 0, "other": [],
                  "clusters": {}, "environments": {}, "plans": {}}  # fmt: skip
     for app, read, rows in (("Kubernetes", r["kubernetes"], "clusters"),
                             ("Cloud", r["cloud"], "environments")):  # fmt: skip
@@ -136,6 +142,8 @@ def _policies(r: dict) -> dict:
             elif production and not row["second_approver"]:
                 out["missing"].append(name)
             out["production"] += bool(production)
+            if production is False:
+                out["other"].append(name)
             out[rows][row["id"]] = production
     if isinstance(r["cloud"], dict):
         out["plans"] = r["cloud"].get("plans", {})
@@ -161,17 +169,23 @@ def results(r: dict) -> list[dict]:
     p = _policies(r)
     names = [f"{n} (production not marked)" for n in p["unmarked"]]
     names += [f"{n} (changes go at once)" for n in p["missing"]]
-    good = (f"All {p['production']} production clusters and environments wait for a second person."
-            if p["production"] else "No cluster or cloud environment is marked production.")  # fmt: skip
-    out = [_verdict(SECOND, names, p["errors"], "without a second approver", good)]
     got = r["changes"]
-    if got is None or "error" in got:
+    read = got is not None and "error" not in got
+    # ended: cancelled, never ran
+    changes = [c for c in got["changes"] if c["outcome"] != "ended"] if read else []
+    cut = ["only the oldest changes were read"] if read and got["truncated"] else []
+    names += [f"{_said(c)} (protection turned off)" for c in changes
+              if c["action"] == "infra_protect" and c["protected"] is False]  # fmt: skip
+    good = (f"All {p['production']} production clusters and environments wait for a second person "
+            "on changes made in Kubernetes and Cloud."
+            if p["production"] else "No cluster or cloud environment is marked production.")  # fmt: skip
+    if p["other"]:
+        good += f" Counted as not production: {_some(p['other'])}."
+    errors = p["errors"] + cut + ([f"the change log: {got['error']}"] if got and not read else [])
+    out = [_verdict(SECOND, names, errors, "without a second approver", good)]
+    if not read:
         why = (got or {}).get("error") or "No audit period is open: add one in ISMS, Audit periods."
         return out + [_result(c, "unread", why) for c in (ACTORS, PLANS, GLASS)]
-    changes = [
-        c for c in got["changes"] if c["app"] == "kubernetes" or c["action"] == "infra_apply"
-    ]
-    cut = ["only the oldest changes were read"] if got["truncated"] else []
     since = f"since {r['window'][0]}"
 
     bad, unsure = [], list(cut)
@@ -181,7 +195,9 @@ def results(r: dict) -> list[dict]:
             bad.append(f"{_said(c)} ({NOT_PEOPLE[c['actor_kind']]})")
         elif c["approver"] and c["approver"] == c["actor"]:
             bad.append(f"{_said(c)} (approved by the same person)")
-        elif c["approver"] or c["break_glass"] or production is False:
+        elif c["action"] == "infra_protect" or c["approver"] or c["break_glass"]:
+            continue  # turning protection off is C1's; the person who did it is checked above
+        elif production is False:
             continue
         elif production:
             bad.append(f"{_said(c)} (production, no second person)")
@@ -202,7 +218,9 @@ def results(r: dict) -> list[dict]:
             unsure.append(f"{_said(c)} (Cloud no longer has plan {c['plan']})")
         elif plan["audit_id"] != c["id"]:
             bad.append(f"{_said(c)} (not the apply of plan {c['plan']})")
-        elif p["environments"].get(plan["environment_id"]) and not (
+        elif plan["environment_id"] not in p["environments"]:
+            unsure.append(f"{_said(c)} (Cloud no longer has its environment)")
+        elif p["environments"][plan["environment_id"]] and not (
             plan["decision"] == "approved" or c["break_glass"]
         ):
             bad.append(f"{_said(c)} (protected, the plan was not approved)")

@@ -26,6 +26,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel
 from sqlalchemy import and_, case, delete, func, not_, or_, select, text, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 from starlette.requests import HTTPConnection
 
 from omnikrux.audit.models import AuditRecord, ChainHead
@@ -910,14 +911,14 @@ class AuditLog:
         start: datetime,
         end: datetime,
         after: tuple[datetime, int] | None = None,
-        actions: tuple[str, ...] | None = None,
+        where: ColumnElement[bool] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Every record started in [start, end), oldest first, as `fields` gives it; read in
-        batches, each its own short read. With `actions`, only those."""
+        batches, each its own short read. With `where`, only the records it matches."""
         r = AuditRecord
         query = select(r).where(r.started_at >= start, r.started_at < end)
-        if actions:
-            query = query.where(r.action.in_(actions))
+        if where is not None:
+            query = query.where(where)
         last = after
         while True:
             page = query if last is None else query.where(tuple_(r.started_at, r.id) > last)

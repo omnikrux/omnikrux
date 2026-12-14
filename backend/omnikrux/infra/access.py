@@ -70,7 +70,7 @@ class EvidenceIn(BaseModel):
 async def evidence(body: EvidenceIn, request: Request, session: Session) -> dict:
     """Each environment, whether it is protected (production) and whether an apply to it waits
     for a second person (`approvals.mode` for a person signed in the usual way), and of each
-    asked plan: its environment, status, apply record and approval."""
+    asked plan: its environment, apply record and decision."""
     try:
         on = await compliance.is_on(request.app.state)
     except HTTPException as exc:  # the hub can't say whether compliance mode is on
@@ -80,7 +80,7 @@ async def evidence(body: EvidenceIn, request: Request, session: Session) -> dict
         select(e.id, e.service, e.name, e.protected).order_by(e.service, e.name)
     )
     plans = await session.execute(
-        select(Plan.id, Plan.environment_id, Plan.status, Plan.audit_id, Plan.approval).where(
+        select(Plan.id, Plan.environment_id, Plan.audit_id, Plan.approval).where(
             Plan.id.in_(body.plans)
         )
     )
@@ -92,9 +92,8 @@ async def evidence(body: EvidenceIn, request: Request, session: Session) -> dict
             for r in rows
         ],
         "plans": {
-            p.id: {"environment_id": p.environment_id, "status": p.status, "audit_id": p.audit_id,
-                   "decision": (p.approval or {}).get("decision"),
-                   "break_glass": bool((p.approval or {}).get("break_glass"))}
+            p.id: {"environment_id": p.environment_id, "audit_id": p.audit_id,
+                   "decision": (p.approval or {}).get("decision")}
             for p in plans
         },
     }  # fmt: skip

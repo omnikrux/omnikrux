@@ -857,9 +857,12 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
     change("scale", glass, {"title": "Scale", "approval": "break-glass, no second person"})
     change("edit", "local", {"approved_by": glass, "request": "req-1"})
     change("shell", glass)  # a session, never a change
+    hub.run(audit.begin_app(AppAuditEntry("ana", "monitoring", "delete", "dashboard", "x")))
     hub.run(audit.begin_app(AppAuditEntry("token ci", "infra", "infra_apply", "environment",
                                           "prod", {"plan": "plan-1", "approved_by": "x@y"})))  # fmt: skip
     hub.run(audit.begin_app(AppAuditEntry(glass, "infra", "infra_plan", "environment", "prod")))
+    hub.run(audit.begin_app(AppAuditEntry("ana", "infra", "infra_protect", "environment", "prod",
+                                          {"protected": False})))  # fmt: skip
     today = datetime.now(UTC).date().isoformat()
     path = f"{INTERNAL}/internal/compliance/changes?start={today}&end={today}"
     email = HUB_KEYS["join_key_email"]
@@ -867,7 +870,7 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
     as_glass = hub.get(path, headers={HEADER: KEY, PERSON: person(hub, hub.secret)})
     assert as_glass.status_code == 200  # break-glass holds Auditor on OmniKrux
     read = hub.get(path, headers={HEADER: KEY}).json()
-    one, two, three = read["changes"]
+    one, two, three, four = read["changes"]
     assert (one["action"], one["actor_kind"], one["break_glass"]) == ("scale", "break_glass", True)
     assert (one["cluster_id"], one["namespace"], one["name"], one["approver"]) == (
         "c1",
@@ -875,18 +878,10 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
         "api",
         None,
     )
-    assert (two["actor_kind"], two["approver"], two["approver_kind"]) == (
-        "local",
-        glass,
-        "break_glass",
-    )
+    assert (two["actor_kind"], two["approver"]) == ("local", glass)
     assert (two["request"], two["break_glass"]) == ("req-1", True)
-    assert (three["app"], three["plan"], three["actor_kind"], three["approver_kind"]) == (
-        "infra",
-        "plan-1",
-        "unknown",
-        "unknown",
-    )
+    assert (three["app"], three["plan"], three["actor_kind"]) == ("infra", "plan-1", "unknown")
+    assert (four["action"], four["protected"], three["protected"]) == ("infra_protect", False, None)
     assert read["truncated"] is False and "diff" not in one and "details" not in one
     monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_CAP", 2)
     read = hub.get(path, headers={HEADER: KEY}).json()

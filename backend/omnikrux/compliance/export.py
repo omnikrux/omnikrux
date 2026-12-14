@@ -87,9 +87,11 @@ async def _changes(request: Request, start: date, end: date) -> tuple[dict | Non
     except HubAnswered as exc:
         if exc.status == 403:
             return None, "Change log: NOT included. Reading it takes Auditor on OmniKrux."
-        return None, "Change log: NOT included, the hub couldn't read it. Export again later."
+        raise fail(502, "hub_unavailable", "The change log couldn't be read.") from None
     except HubUnreachable:
-        return None, "Change log: NOT included, the hub can't be reached. Export again later."
+        raise fail(502, "hub_unavailable", "The hub can't be reached.") from None
+    if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
+        raise fail(502, "hub_unavailable", "The hub gave a change log this can't read.")
     cut = " Only the oldest are here: the log was cut." if got["truncated"] else ""
     return got, f"Change log: {len(got['changes'])} changes, in changes.csv and changes.json.{cut}"
 

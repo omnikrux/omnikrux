@@ -13,13 +13,14 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from omnikrux.audit.api import AUDIT_HOLD_KEY, keep_floor, keep_setting
 from omnikrux.audit.store import (
     LOCAL_ACTOR,
     SYSTEM_ACTOR,
     AppAuditEntry,
+    AuditRecord,
     AuditUnavailable,
     no_audit_message,
 )
@@ -423,8 +424,12 @@ async def period_audit(
 
 
 # The audit actions that change a cluster or a cloud environment (G6b, OPS-17).
-CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
-           "uncordon", "drain", "infra_apply")  # fmt: skip
+KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
+                "uncordon", "drain")  # fmt: skip
+CHANGES = or_(
+    and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
+    AuditRecord.action.in_(("infra_apply", "infra_protect")),
+)
 # shortcut: the oldest 3,000 changes of a period only, said as truncated; page it like the
 # audit export when an install makes more changes than that in one audit period.
 CHANGES_CAP = 3000
@@ -451,13 +456,13 @@ def _change(record: dict[str, Any], kinds: dict[str, str]) -> dict[str, Any]:
         "actor": actor,
         "actor_kind": kind(actor),
         "approver": approver,
-        "approver_kind": approver and kind(approver),
         # "approval" is set only on a break-glass change made without a second person
         "break_glass": "approval" in details
         or details.get("approver_sign_in") == "break_glass"
         or "break_glass" in (kind(actor), approver and kind(approver)),
         "plan": details.get("plan"),
         "request": details.get("request"),
+        "protected": details.get("protected"),
     }
 
 
@@ -479,7 +484,7 @@ async def period_changes(request: Request, start: date, end: date) -> dict[str, 
     kinds = await request.app.state.people.actors()
     changes: list[dict[str, Any]] = []
     truncated = False
-    async for record in request.app.state.audit.export(since, until, actions=CHANGES):
+    async for record in request.app.state.audit.export(since, until, where=CHANGES):
         if len(changes) == CHANGES_CAP:
             truncated = True
             break

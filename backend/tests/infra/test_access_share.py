@@ -54,8 +54,9 @@ async def test_shares_each_environments_second_approver_and_the_asked_plans(infr
     got = {e["id"]: e for e in body["environments"]}
     assert (got[prod["id"]]["protected"], got[prod["id"]]["second_approver"]) == (True, True)
     assert (got[dev["id"]]["protected"], got[dev["id"]]["second_approver"]) == (False, False)
-    assert body["plans"] == {plan: {"environment_id": prod["id"], "status": "ready",
-                                    "audit_id": None, "decision": None, "break_glass": False}}  # fmt: skip
+    assert body["plans"] == {
+        plan: {"environment_id": prod["id"], "audit_id": None, "decision": None}
+    }
     switch(infra, False)
     body = (await infra.client.post("/internal/evidence", json={})).json()
     assert not any(e["second_approver"] for e in body["environments"]) and body["plans"] == {}

@@ -29,7 +29,7 @@ def change(
             "cluster_id": cluster_id, "cluster": "prod", "namespace": "shop", "kind": "Deployment",
             "name": "web", "outcome": "success", "actor": actor, "actor_kind": actor_kind,
             "approver": approver, "approver_kind": approver and "person",
-            "break_glass": break_glass, "plan": plan, "request": None}  # fmt: skip
+            "break_glass": break_glass, "plan": plan, "request": None, "protected": None}  # fmt: skip
 
 
 def apply(cid, plan, **over):
@@ -47,8 +47,7 @@ def cloud(envs=(), plans=None):
 
 
 def plan(env, audit_id, decision="approved"):
-    return {"environment_id": env, "status": "applied", "audit_id": audit_id,
-            "decision": decision, "break_glass": False}  # fmt: skip
+    return {"environment_id": env, "audit_id": audit_id, "decision": decision}
 
 
 def read(found=(), *, truncated=False, kubernetes=None, cloud_read=None):
@@ -79,6 +78,17 @@ def test_production_without_a_second_approver_or_unmarked_fails_in_words():
     assert "aws/e1" in c1["found"] and "c3" not in c1["found"] and "aws/e2" not in c1["found"]
 
 
+def test_turning_protection_off_fails_c1_and_not_production_is_named():
+    got = by_id(read(kubernetes=kube(("c1", "production", True), ("c3", "development", True))))
+    assert got["C1"]["status"] == "pass" and "Counted as not production: c3." in got["C1"]["found"]
+    off = change("a1", action="infra_protect", app="infra", cluster_id=None) | {"protected": False,
+                                                                            "name": "aws/e1"}  # fmt: skip
+    on = change("a2", action="infra_protect", app="infra", cluster_id=None) | {"protected": True}
+    got = by_id(read([off, on]))
+    assert got["C1"]["status"] == "fail" and "protection off for aws/e1" in got["C1"]["found"]
+    assert "protection on" not in got["C1"]["found"] and got["C2"]["status"] == "pass"
+
+
 def test_an_app_that_cant_be_read_never_passes_and_a_missing_one_is_skipped():
     r = read(kubernetes={"error": "Kubernetes didn't answer."}, cloud_read=None) | {"cloud": None}
     assert by_id(r)["C1"]["status"] == "unread"
@@ -92,12 +102,14 @@ def test_without_an_open_period_or_with_a_failed_log_the_changes_are_unread():
     ):
         got = by_id(r)
         assert [got[c]["status"] for c in ("C2", "C3", "C4")] == ["unread"] * 3
+    assert by_id(read() | {"changes": {"error": "No hub."}})["C1"]["status"] == "unread"
+    assert by_id(read() | {"window": None, "changes": None})["C1"]["status"] == "pass"
     assert "audit period" in by_id(read() | {"changes": None})["C2"]["found"]
 
 
 def test_a_cut_log_never_passes():
     got = by_id(read([change("a1", approver="bo@x.io")], truncated=True))
-    assert [got[c]["status"] for c in ("C2", "C3", "C4")] == ["unread"] * 3
+    assert [got[c]["status"] for c in ("C1", "C2", "C3", "C4")] == ["unread"] * 4
 
 
 def test_who_made_and_approved_each_change():
@@ -130,6 +142,12 @@ def test_every_cloud_apply_ran_from_its_own_saved_approved_plan():
     assert "no plan named" in c3["found"] and "a4" not in c3["found"]
     gone = by_id(read([apply("a1", "p9", approver="bo@x.io")], cloud_read=cloud(envs)))["C3"]
     assert gone["status"] == "unread" and "no longer has plan p9" in gone["found"]
+    moved = cloud(envs, {"p1": plan("e9", "a1")})
+    gone = by_id(read([apply("a1", "p1", approver="bo@x.io")], cloud_read=moved))["C3"]
+    assert gone["status"] == "unread" and "no longer has its environment" in gone["found"]
+    # an apply cancelled in its wait never ran: Cloud clears the plan's record, nothing to judge
+    cancelled = apply("a1", "p2") | {"outcome": "ended"}
+    assert by_id(read([cancelled], cloud_read=cloud(envs, plans)))["C3"]["status"] == "pass"
     down = read([], cloud_read={"error": "Cloud didn't answer."})
     assert by_id(down)["C3"]["status"] == "unread"
 
