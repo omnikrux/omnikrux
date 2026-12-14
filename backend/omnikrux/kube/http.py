@@ -46,6 +46,7 @@ async def call_json(
     query: Sequence[tuple[str, str]] = (),
     body: object = None,
     content_type: str = "application/json",
+    accept: str = "application/json",
 ) -> dict:
     """Send one request to a Kubernetes path and read the JSON answer; a non-2xx answer raises
     ApiException."""
@@ -54,7 +55,7 @@ async def call_json(
             path,
             method,
             query_params=list(query),
-            header_params={"Accept": "application/json", "Content-Type": content_type},
+            header_params={"Accept": accept, "Content-Type": content_type},
             body=body,
             auth_settings=["BearerToken"],
             _preload_content=False,

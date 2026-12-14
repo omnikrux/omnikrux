@@ -581,6 +581,8 @@ class FakeKubeApi:
         selected = self._selected(request, res.key, ns)
         if isinstance(selected, web.Response):
             return selected
+        if "as=Table" in request.headers.get("Accept", ""):
+            return web.json_response(_table(res, selected))
         return web.json_response(
             {
                 "kind": f"{res.kind}List",
@@ -741,7 +743,7 @@ class FakeKubeApi:
         """Objects of `kind_key` in `ns` (None: every namespace) matching a `labelSelector`
         (`k=v`, `k!=v`, `k in (a,b)`, `k notin (a,b)`, `k`, `!k`; see `_label_matches`) and a
         `fieldSelector` on `metadata.name`,
-        `metadata.namespace`, `spec.nodeName` or (events) `involvedObject.uid`; a 400 for any
+        `metadata.namespace`, `spec.nodeName`, (events) `involvedObject.uid` or (secrets) `type`; a 400 for any
         other field."""
 
         def terms(name: str) -> list[list[str]]:
@@ -754,11 +756,15 @@ class FakeKubeApi:
                 return key[0]
             if name == "involvedObject.uid":
                 return (obj.get("involvedObject") or {}).get("uid")
+            if name == "type":  # Secrets
+                return obj.get("type")
             return (obj.get("spec") or {}).get("nodeName")
 
         labels = _label_terms(request.query.get("labelSelector", ""))
         fields = terms("fieldSelector")
-        supported = ("metadata.name", "metadata.namespace", "spec.nodeName", "involvedObject.uid")
+        supported = (
+            "metadata.name", "metadata.namespace", "spec.nodeName", "involvedObject.uid", "type"
+        )  # fmt: skip
         for name, _ in fields:
             if name not in supported:
                 return bad_request(f'field label not supported: "{name}"')
@@ -1094,6 +1100,27 @@ class FakeKubeApi:
 
 
 _SET_TERM = re.compile(r"^(?P<key>\S+)\s+(?P<op>in|notin)\s+\((?P<values>[^)]*)\)$")
+
+
+def _table(res: FakeResource, selected: list[tuple[tuple[str, str], dict]]) -> dict:
+    """A list as `kubectl get` asks for it (`as=Table`, `includeObject=Metadata`): the
+    columns and each object's metadata, never its data."""
+    secrets = res.key == "secrets"
+    columns = ["Name", "Type", "Data", "Age"] if secrets else ["Name", "Age"]
+    rows = []
+    for (_, name), obj in selected:
+        cells = (
+            [name, obj.get("type"), len(obj.get("data") or {}), "1d"] if secrets else [name, "1d"]
+        )
+        meta = {"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1"}
+        rows.append({"cells": cells, "object": meta | {"metadata": obj.get("metadata", {})}})
+    return {
+        "kind": "Table",
+        "apiVersion": "meta.k8s.io/v1",
+        "metadata": {"resourceVersion": "42"},
+        "columnDefinitions": [{"name": c, "type": "string"} for c in columns],
+        "rows": rows,
+    }
 
 
 def _label_terms(text: str) -> list[str]:

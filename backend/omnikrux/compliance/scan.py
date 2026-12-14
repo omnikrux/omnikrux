@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
-from omnikrux.compliance import checks
+from omnikrux.compliance import checks, security
 from omnikrux.compliance.models import Risk, Scan, Task, utc
 
 log = logging.getLogger(__name__)
@@ -133,17 +133,21 @@ async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state)
     clusters = await read_clusters(state)
+    read = await security.read(state, clusters)
     async with state.sessionmaker() as session:
         before = await latest_read(session)
         was = await blocking_then(session, before)
         taken = await accepted(session, started.date())
-        results = checks.evaluate(facts, clusters, await attested(session, started))
+        results = checks.evaluate(
+            facts, clusters, await attested(session, started), read["clusters"], started
+        )
     scan = Scan(
         id=new_id("scan"),
         started_at=started,
         finished_at=state.clock(),
         started_by=actor,
-        facts=_kept(facts) if isinstance(facts, dict) else {"unread": facts},
+        # each read kept as it was, dated by its read_at: an old one shows as old, never current
+        facts=(_kept(facts) if isinstance(facts, dict) else {"unread": facts}) | {"security": read},
         results=results,
     )
     on = scan.facts.get("on") if isinstance(facts, dict) else _on(before)

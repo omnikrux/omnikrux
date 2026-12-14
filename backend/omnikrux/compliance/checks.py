@@ -5,6 +5,7 @@ the results. The ids follow the G0 gap report (H: the hub, K: clusters)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 Status = Literal["pass", "fail", "unread"]
@@ -50,7 +51,7 @@ class Check:
     severity: Severity
     controls: tuple[str, ...]
     fix: dict
-    test: Callable[[dict], tuple[bool, str]]  # passes, and what was found in words
+    test: Callable[..., tuple[bool, str]]  # (facts) or (summary, now): passes, and in words
     attest: bool = False  # OmniKrux can't see it: a person confirms it
 
 
@@ -304,10 +305,192 @@ HUB = Check(
     _task("Run the scan again once the hub answers."),
     _idp_mfa,
 )
-K0 = Check("K0", "Clusters", "warning", ("OPS-4",),
-           _task("Check this cluster against your own baseline: OmniKrux does not check "
-                 "clusters yet."), _idp_mfa)  # fmt: skip
-BY_ID = {c.id: c for c in (*CHECKS, HUB, K0)}
+K0 = Check("K0", "The cluster's security summary could be read", "warning", ("OPS-3", "OPS-4"),
+           _task("Check the cluster is connected and answers in the Kubernetes app.",
+                 "Run the scan again."), _idp_mfa)  # fmt: skip
+
+# The cluster checks read the summary the Kubernetes app gives through the hub relay, as the
+# scan keeps it (compliance/security.py). OmniKrux only reads: it never installs, patches,
+# rotates or deletes anything in a cluster for these checks.
+FRESH_DAYS = 2  # a Trivy report older than this is not current
+FIX_DAYS = 30  # a critical vulnerability with a fix gets this long to be patched
+CERT_DAYS = 30  # a certificate expiring sooner is a warning
+SECRET_DAYS = 365  # a credential older than this is due to be rotated
+SHOWN = 5  # names in a result's words, then "and N more"
+NO_TRIVY = "Trivy Operator is not installed in this cluster, so this is not checked."
+
+
+def _when(stamp: Any) -> datetime:
+    """A timestamp the Kubernetes app gave; a missing or odd one raises (never a pass)."""
+    if not isinstance(stamp, str):
+        raise TypeError(stamp)
+    when = datetime.fromisoformat(stamp)
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _part(part: Any, what: str) -> dict:
+    if part is None:
+        raise Unread(f"This cluster does not serve {what}.")
+    if "error" in part:
+        raise Unread(part["error"])
+    return part
+
+
+def _trivy_part(s: dict, key: str, what: str) -> dict:
+    trivy = s["trivy"]
+    if "error" in trivy:
+        raise Unread(trivy["error"])
+    if not trivy["installed"]:
+        raise Unread(NO_TRIVY)
+    return _part(trivy[key], what)
+
+
+def _some(names: list[str]) -> str:
+    shown = ", ".join(names[:SHOWN])
+    return shown if len(names) <= SHOWN else f"{shown} and {len(names) - SHOWN} more"
+
+
+def _more(part: dict) -> str:
+    return " Only the first page was read." if part.get("truncated") else ""
+
+
+def _scanning(s: dict, now: datetime) -> tuple[bool, str]:
+    trivy = s["trivy"]
+    if "error" in trivy:
+        raise Unread(trivy["error"])
+    if not trivy["installed"]:
+        return False, "Trivy Operator is not installed: images and settings are not scanned."
+    if trivy["newest"] is None:
+        return False, "Trivy Operator is installed but has not written a report yet."
+    newest = _when(trivy["newest"])
+    day = f"{newest:%Y-%m-%d}"
+    if now - newest > timedelta(days=FRESH_DAYS):
+        return False, f"The newest Trivy report is from {day}, more than two days old."
+    return True, f"Trivy Operator scans this cluster; its newest report is from {day}."
+
+
+def _late_fixes(s: dict, now: datetime) -> tuple[bool, str]:
+    part = _trivy_part(s, "vulnerabilities", "vulnerability reports")
+    late = {
+        f"{r['image'] or r['workload']} ({v['id']})"
+        for r in part["items"]
+        for v in r["top"]
+        if v["severity"] == "CRITICAL" and v["fixed"]
+        and (v["published"] is None or now - _when(v["published"]) > timedelta(days=FIX_DAYS))
+    }  # fmt: skip
+    if late:
+        return False, f"A critical vulnerability with a fix, out over 30 days: {_some(sorted(late))}."
+    return True, f"No critical vulnerability has waited 30 days for its fix.{_more(part)}"
+
+
+def _audits(s: dict, _: datetime) -> tuple[bool, str]:
+    part = _trivy_part(s, "config", "configuration audit reports")
+    failed = [
+        f"{r['namespace']}/{r['workload']} ({', '.join(c['id'] for c in r['failed'])})"
+        for r in part["items"]
+    ]
+    if failed:
+        return False, f"Critical or high configuration checks fail in: {_some(failed)}."
+    return True, f"No critical or high configuration check fails.{_more(part)}"
+
+
+def _exposed(s: dict, _: datetime) -> tuple[bool, str]:
+    part = _trivy_part(s, "secrets", "exposed secret reports")
+    found = [f"{r['image'] or r['workload']} ({len(r['secrets'])})" for r in part["items"]]
+    if found:
+        return False, f"Images with a secret inside: {_some(found)}."
+    return True, f"No image holds a secret Trivy can find.{_more(part)}"
+
+
+def _certificates(s: dict) -> list[tuple[str, datetime]]:
+    """Each certificate once: a TLS Secret, then a cert-manager Certificate whose Secret was
+    not listed."""
+    tls = _part(s["certificates"]["tls"], "TLS secrets")
+    listed = {(c["namespace"], c["name"]) for c in tls["items"]}
+    found = [(f"{c['namespace']}/{c['name']}", _when(c["not_after"]))
+             for c in tls["items"] if "error" not in c]  # fmt: skip
+    managed = s["certificates"]["cert_manager"]
+    if managed.get("installed") and "error" not in managed:
+        found += [
+            (f"{c['namespace']}/{c['name']}", _when(c["not_after"]))
+            for c in managed["items"]
+            if (c["namespace"], c["secret"]) not in listed and c["not_after"]
+        ]
+    return found
+
+
+def _expired(s: dict, now: datetime) -> tuple[bool, str]:
+    gone = [name for name, end in _certificates(s) if end <= now]
+    if gone:
+        return False, f"Expired certificates: {_some(gone)}."
+    return True, "No certificate has expired."
+
+
+def _expiring(s: dict, now: datetime) -> tuple[bool, str]:
+    soon = [
+        f"{name} ({end:%Y-%m-%d})"
+        for name, end in _certificates(s)
+        if now < end <= now + timedelta(days=CERT_DAYS)
+    ]
+    if soon:
+        return False, f"Certificates expiring within 30 days: {_some(soon)}."
+    return True, "No certificate expires within 30 days."
+
+
+def _old_secrets(s: dict, now: datetime) -> tuple[bool, str]:
+    part = _part(s["secrets"], "secrets")
+    old = [
+        f"{x['namespace']}/{x['name']}"
+        for x in part["items"]
+        if now - _when(x["created"]) > timedelta(days=SECRET_DAYS)
+    ]
+    if old:
+        return False, f"Credentials not changed for over a year: {_some(old)}."
+    return True, f"No credential Secret is older than a year.{_more(part)}"
+
+
+CLUSTER_CHECKS: tuple[Check, ...] = (
+    Check("K1", "Trivy Operator scans the cluster, reports under two days old", "warning",
+          ("OPS-3",),
+          _task("Install Trivy Operator in this cluster with its Helm chart "
+                "(aquasecurity/trivy-operator), the way your team installs cluster tools.",
+                "Check its reports appear: kubectl get vulnerabilityreports -A.",
+                "If reports are old, check the trivy-operator pod runs and its scan jobs finish.",
+                "OmniKrux only reads the reports; it never installs anything in the cluster."),
+          _scanning),
+    Check("K2", "No critical vulnerability with a fix older than 30 days", "warning",
+          ("OPS-3",),
+          _task("Update each listed image to a version with the fix, or rebuild it on a "
+                "patched base image, and roll it out.",
+                "Trivy Operator scans the new image; the next scan closes this.",
+                "The age is the vulnerability's published date, so a fix published later still "
+                "counts from then.",
+                "If a fix can't go in yet, accept the risk with a reason and an end date."),
+          _late_fixes),
+    Check("K3", "No failed critical or high configuration check", "warning", ("OPS-4",),
+          _task("Fix each listed setting in the workload's manifest, as Trivy's check id "
+                "describes.",
+                "Apply it the way the workload is deployed (Git, Argo CD, Helm)."),
+          _audits),
+    Check("K4", "No secret inside an image", "warning", ("ACC-3", "OPS-3"),
+          _task("Treat each found secret as leaked: rotate it where it is issued.",
+                "Rebuild the image without it and pass the secret at runtime from a Secret "
+                "or a secret store."),
+          _exposed),
+    Check("K5", "No expired certificate", "blocker", ("OPS-16",),
+          _task("Renew each listed certificate, or fix cert-manager so it renews it.",
+                "Check the service now presents the new certificate."),
+          _expired),
+    Check("K6", "No certificate expiring within 30 days", "warning", ("OPS-16",),
+          _task("Renew each listed certificate before it expires, or check cert-manager renews "
+                "it in time."),
+          _expiring),
+    Check("K7", "No credential older than 365 days", "warning", ("ACC-3",),
+          _task("Rotate each listed credential where it is issued and update its Secret.",
+                "Delete the Secret if nothing uses it any more."),
+          _old_secrets),
+)  # fmt: skip
+BY_ID = {c.id: c for c in (*CHECKS, HUB, K0, *CLUSTER_CHECKS)}
 
 
 def _result(check: Check, status: Status, found: str, target: str | None = None, title=None):
@@ -324,9 +507,36 @@ def _result(check: Check, status: Status, found: str, target: str | None = None,
     }
 
 
-def evaluate(facts: dict | str, clusters: list[dict] | str, attested: set[str]) -> list[dict]:
+def _cluster(cluster: dict, read: dict | None, now: datetime) -> list[dict]:
+    target, name = cluster["id"], cluster.get("name") or cluster["id"]
+    if read is None or "error" in read:
+        why = read["error"] if read else "This cluster was not read."
+        return [_result(K0, "unread", why, target, f"{name}: {K0.title.lower()}")]
+    out = []
+    for check in CLUSTER_CHECKS:
+        title = f"{name}: {check.title}"
+        try:
+            ok, found = check.test(read, now)
+            out.append(_result(check, "pass" if ok else "fail", found, target, title))
+        except Unread as exc:
+            out.append(_result(check, "unread", str(exc), target, title))
+        except (TypeError, ValueError, AttributeError, KeyError):  # a wrong shape never passes
+            found = "The Kubernetes app gave a value this can't read."
+            out.append(_result(check, "unread", found, target, title))
+    return out
+
+
+def evaluate(
+    facts: dict | str,
+    clusters: list[dict] | str,
+    attested: set[str],
+    security: dict | None = None,
+    now: datetime | None = None,
+) -> list[dict]:
     """Every result of one scan. `facts` and `clusters` are a string when they could not be read
-    (why, in words); `attested` holds the checks someone attested in the last year."""
+    (why, in words); `attested` holds the checks someone attested in the last year; `security`
+    is each cluster's kept summary by id."""
+    now = now or datetime.now(UTC)
     results = []
     for check in CHECKS:
         if check.attest and check.id in attested:
@@ -349,10 +559,7 @@ def evaluate(facts: dict | str, clusters: list[dict] | str, attested: set[str]) 
     for cluster in clusters if isinstance(clusters, list) else ():
         if not isinstance(cluster, dict) or not isinstance(cluster.get("id"), str):
             continue
-        title = f"Cluster {cluster.get('name') or cluster['id']}"
-        results.append(
-            _result(K0, "unread", "Cluster checks are not built yet.", cluster["id"], title)
-        )
+        results += _cluster(cluster, (security or {}).get(cluster["id"]), now)
     return results
 
 

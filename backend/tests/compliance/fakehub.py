@@ -23,6 +23,21 @@ class FakeHub:
     holds: list[dict] = field(default_factory=list)  # audit-period starts told to the hub
     hold_down: bool = False
     audit_refused: bool = False  # the person may not read the audit records
+    # The relay to the Kubernetes app: cluster id to its summary, or (status, detail) refused;
+    # a cluster missing here is answered as the relay does when the app is not installed.
+    security: dict = field(default_factory=dict)
+    cloud: dict | tuple | None = None  # the relay to the Cloud app; None: not installed
+    relayed: list[tuple[str, bool]] = field(default_factory=list)  # each relay: path, person
+
+    def _relay(self, request: Request, answer):
+        self.relayed.append((request.url.path, PERSON in request.headers))
+        if answer is None:
+            raise HTTPException(
+                404, {"code": "app_not_installed", "message": "That app is not installed."}
+            )
+        if isinstance(answer, tuple):
+            raise HTTPException(*answer)
+        return answer
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -45,6 +60,14 @@ class FakeHub:
             if hub.facts is None:
                 raise HTTPException(404)
             return hub.facts
+
+        @api.get("/internal/relay/kubernetes/security/{cluster_id}")
+        async def cluster_security(cluster_id: str, request: Request) -> dict:
+            return hub._relay(request, hub.security.get(cluster_id))
+
+        @api.get("/internal/relay/infra/security")
+        async def cloud_security(request: Request) -> dict:
+            return hub._relay(request, hub.cloud)
 
         @api.post("/internal/compliance/on")
         async def turn_on(request: Request) -> dict:
