@@ -24,7 +24,7 @@ import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
 import { useMe } from "../../api/session";
-import { useAnyGrant, useCan } from "../../api/useCan";
+import { useAnyGrant } from "../../api/useCan";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
@@ -146,9 +146,10 @@ export function Shell() {
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
   const email = current === "email";
-  const canEmail = useCan("email", "viewer");
   const calendar = current === "calendar";
-  const anyCloud = useAnyGrant("infra");
+  const anyRole = useAnyGrant(current);
+  // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
+  const noAccess = current !== "audit" && current !== "settings" && !anyRole;
   // Cloud and Compliance take no props from the shell.
   const infra = current === "infra" || current === "compliance";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
@@ -294,6 +295,7 @@ export function Shell() {
 
   // In Monitoring, Ctrl K is its Find and ":" (kinds) does nothing.
   usePaletteKeys((mode) => {
+    if (noAccess) return;
     if (!monitoring) setPalette(mode);
     else if (mode === "all") findInMonitoring();
   });
@@ -304,6 +306,7 @@ export function Shell() {
     const app = appForKey(e);
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
+    if (noAccess) return;
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
     if (pressed("enterLogs", e)) { e.preventDefault(); if (!e.repeat && !(kube && active.view.page === "home")) dockRef.current?.enter(); return; }
     if (monitoring) {
@@ -346,11 +349,11 @@ export function Shell() {
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
-            onAppSettings={kube || monitoring || email || calendar || (current === "infra" && anyCloud) ? () => openAppSettings(current as SettingsTab) : undefined}
+            onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar || infra ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && MONITORING_FIND_BOX)} {...((email || calendar || infra) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
+            onPalette={email || calendar || infra || noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...((email || calendar || infra || noAccess) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {!monitoring && !email && !calendar && !infra && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
@@ -359,8 +362,8 @@ export function Shell() {
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
-              ) : email && !canEmail ? <AppStop title="No access to Email yet" text="Ask an administrator to grant you a role on Email." />
-                : current === "infra" && !anyCloud ? <AppStop title="No access to Cloud yet" text="Ask an administrator to grant you a role on Cloud." /> : (
+              ) : noAccess ? <AppStop title={`No access to ${appById(current)!.title} yet`} text={`Ask an administrator to grant you a role on ${appById(current)!.title}.`} />
+                : (
                 <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
                   onRetry={() => retryApp(current)} onSettings={openSettings}
                   render={(Entry) => kube ? (
@@ -390,10 +393,10 @@ export function Shell() {
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
           {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow, and in every other app (X30: the dock belongs to Kubernetes). */}
-          <div style={{ display: kube && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
+          <div style={{ display: kube && !noAccess && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
             <Dock ref={dockRef} emptyHint={kube ? EMPTY_DOCK : ""} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>
-          {(kind || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
+          {((kind && !noAccess) || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
         </div>
       </div>
