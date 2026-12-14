@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
-  cancelReview, decideItem, findPeople, linkSubject, removeGrant, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
+  cancelReview, decideItem, findPeople, linkSubject, removeGrant, unlinkSubject, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
   type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem, type Revoke,
 } from "./api";
 import s from "./Compliance.module.css";
@@ -83,6 +83,17 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
   return <span className={s.hint}>Always there, for when sign-in fails.</span>;
 }
 
+// Matched to nobody: no person, not a service identity, not a group the directory knows.
+const loose = (r: AccessRow) => !r.person && !r.service && !(r.subject.kind === "Group" && r.members);
+
+/** An Admin undoes a link or a service mark: the subject is matched as the read finds it again. Audited. */
+function Unlink({ row }: { row: AccessRow }) {
+  const admin = useCan("compliance", "admin");
+  const undo = useAccessChange(unlinkSubject);
+  if (!admin || !row.link || !row.subject.id) return null;
+  return <><button type="button" className={s.btn} disabled={undo.isPending} onClick={() => undo.mutate({ area: row.area, subject: row.subject.id! })}>Undo link</button><Failed error={undo.error} /></>;
+}
+
 function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: string }) {
   return (
     <li className={s.li}>
@@ -91,7 +102,7 @@ function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: str
         {areaName(v, row.area)}, as {row.subject.name}{row.match && `, matched by ${row.match}`}{row.link && ` (${row.link.reason}, ${row.link.by})`}
         {row.flags === null && row.area.startsWith("cluster:") ? ". What the role allows was not read." : ""}
       </span>{row.flags?.map(f => <span key={f} className={s.badge} data-g="warn">{FLAG[f] ?? f}</span>)}</span>
-      <RevokeAt row={row} person={person} />
+      <span className={s.act}><RevokeAt row={row} person={person} /><Unlink row={row} /></span>
     </li>
   );
 }
@@ -280,10 +291,13 @@ const decidedBy = (i: ReviewItem) => i.decider === "admin" ? "an Admin on Compli
 
 function Detail({ id }: { id: string }) {
   const q = useReview(id);
+  const admin = useCan("compliance", "admin");
   return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
     <li key={i.key} className={s.li}>
       <Decision i={i} />
-      <span><b>{i.row.subject.name}</b><span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}{!i.decision && i.decider && `. The reviewer's own access: ${decidedBy(i)} decides it`}</span></span>
+      <span><b>{i.row.subject.name}</b>{loose(i.row) && <span className={s.badge} data-g="warn">Not matched to a person</span>}<span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}{!i.decision && i.decider && `. The reviewer's own access: ${decidedBy(i)} decides it`}</span>
+        {admin && loose(i.row) && i.row.subject.id && !i.gone_at && !q.data!.closed_at && <details><summary className={s.hint}>Link to a person</summary><LinkForm row={i.row} /></details>}
+      </span>
       <span className={s.r}>{i.decided_at && when(i.decided_at)}</span>
     </li>
   ))}</ul>}</Load></div>;
@@ -320,7 +334,7 @@ function Item({ id, i }: { id: string; i: ReviewItem }) {
   const decide = useAccessChange(decideItem);
   return (
     <li className={s.risk}>
-      <div><b>{i.row.subject.name}</b><p>{i.row.what}</p>{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
+      <div><b>{i.row.subject.name}</b><p>{i.row.what}{loose(i.row) && ". Not matched to a person: a Compliance Admin can link it to someone"}</p>{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
       <Decision i={i} />
       {i.gone_at ? <span /> : i.mine === false ? <span className={s.hint}>Your own access: {decidedBy(i)} decides it.</span> : removing ? (
         <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, { onSuccess: () => setRemoving(false) }); }}>

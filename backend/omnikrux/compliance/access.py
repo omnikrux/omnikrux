@@ -112,6 +112,9 @@ def _after(stamp: Any, than: str) -> bool:
         return False
 
 
+LEFT = ("gone", "disabled")
+
+
 class People:
     """Everyone known: directory people (key "d:<id>") and OmniKrux users not in the directory
     (key "u:<id>"), with indexes by email and group. An email two people share matches nobody."""
@@ -559,6 +562,60 @@ def about(rows: list[dict], people: People) -> dict[str, set[str]]:
         if r.get("group") in out:
             out[r["group"]] |= out[r["key"]]
     return out
+
+
+def holders(hub: dict, people: People, roles: set[str]) -> set[str]:
+    """Who holds one of `roles` on the whole Compliance app, by a grant to them or a group."""
+    out: set[str] = set()
+    for g in hub.get("grants", []):
+        if g["app"] != "compliance" or g["role"] not in roles or g.get("scope"):
+            continue
+        if g["subject_kind"] == "group":
+            out.update(people.members(g["subject"]))
+        elif g["subject"] in people.of_user:
+            out.add(people.of_user[g["subject"]])
+    return out
+
+
+def deciders(hub: dict, people: People) -> list[set[str]]:
+    """The ids of each Admin on Compliance who may decide a routed item: never break-glass (who
+    is behind it is not known), never someone who left."""
+    return [ids(people, k) for k in holders(hub, people, {"admin"})
+            if not people.by[k]["break_glass"] and people.by[k]["status"] not in LEFT]  # fmt: skip
+
+
+def ids_of(people: People, email: str) -> set[str]:
+    """`ids` for a person named by their email, as a review stores its reviewer and deciders."""
+    key = people.email.get(email.casefold())
+    return {email.casefold()} | (ids(people, key) if key else set())
+
+
+def reroute(v: dict, hub: dict, reviews: list[Review], items: list[ReviewItem], now: datetime):
+    """After a whole people read: an open item routed to a starter who left (not in the read, gone,
+    disabled, or no longer Operator on Compliance) goes to any Admin it is not about (with none, it
+    stays: the review can only be cancelled). In memory; returns the items moved."""
+    if not whole(v, "omnikrux"):
+        return []
+    people = People(hub, now)
+    staying = {k for k in holders(hub, people, {"operator", "admin"})
+               if people.by[k]["status"] not in LEFT}  # fmt: skip
+    admins = deciders(hub, people)
+    going = {r.id for r in reviews if not r.closed_at}
+    moved = []
+    for i in items:
+        if (
+            i.review_id not in going
+            or i.decision
+            or i.not_by is None
+            or i.decider in (None, "admin")
+        ):
+            continue
+        if people.email.get(i.decider) in staying:
+            continue
+        if any(not a & set(i.not_by) for a in admins):
+            i.decider = "admin"
+            moved.append(i)
+    return moved
 
 
 def whole(v: dict, area: str) -> bool:
