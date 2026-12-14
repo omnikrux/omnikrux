@@ -390,7 +390,6 @@ describe("Access", () => {
     expect(screen.getByText("Not matched")).toBeTruthy();
     expect(screen.getByRole("link", { name: "People and grants" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getAllByRole("link", { name: "Open clusterrolebindings in Kubernetes", hidden: true })[0].getAttribute("href")).toBe("#kind=clusterrolebindings.rbac.authorization.k8s.io");
-    expect(screen.getByText("shop/ana-edit on c1")).toBeTruthy();
   });
 
   it("removes an OmniKrux grant only after a second click", async () => {
@@ -420,6 +419,7 @@ describe("Access", () => {
     show();
     expect(await screen.findByText("Bo", { selector: "b" })).toBeTruthy();
     expect(screen.getByText("Disabled")).toBeTruthy();
+    expect(screen.getByText(/so this list may be short/)).toBeTruthy();
     expect(screen.queryByText("Ana")).toBeNull();
   });
 

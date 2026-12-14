@@ -77,7 +77,7 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
     ) : <button type="button" className={s.btn} onClick={() => setSure(true)}>Remove grant…</button>;
   }
   // shortcut: opens the binding kind's list, not the one binding, until the Kubernetes app takes a link to one object
-  if (r.kind === "kubernetes") return <span className={s.act}><span className={s.hint}>{r.namespace ? `${r.namespace}/` : ""}{r.name} on {r.cluster}</span><a className={s.btn} href={`#kind=${r.resource}`}>Open {r.resource.split(".")[0]} in Kubernetes</a></span>;
+  if (r.kind === "kubernetes") return <a className={s.btn} href={`#kind=${r.resource}`}>Open {r.resource.split(".")[0]} in Kubernetes</a>;
   if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
   if (r.kind === "token") return <a className={s.btn} href="#/settings/accounts">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
@@ -173,7 +173,7 @@ function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: Reac
         const gone = v.people.filter(p => v.leavers.includes(p.key));
         return <>{top}<section className={s.island}>
           {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in Settings, Sign-in.</Empty>
-            : gone.length ? <ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul>
+            : gone.length ? <>{partial(v) && <p className={s.hint}>Part of the read is missing, cut short or old (see People and grants), so this list may be short.</p>}<ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul></>
             : partial(v) ? <Empty title="Not checked">Part of the read is missing, cut short or old (see People and grants), so someone who left may still have access there.</Empty>
             : <Empty title="Nobody who left still has access">Every person disabled in or gone from the directory holds no grant.</Empty>}
           <Marked v={v} gone={gone} />
@@ -271,7 +271,7 @@ function Cancel({ id }: { id: string }) {
 
 function Detail({ id }: { id: string }) {
   const q = useReview(id);
-  return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={s.plain}>{q.data!.rows.map(i => (
+  return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={`${s.plain} ${s.decided}`}>{q.data!.rows.map(i => (
     <li key={i.key} className={s.li}>
       <Decision i={i} />
       <span><b>{i.row.subject.name}</b><span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}</span></span>

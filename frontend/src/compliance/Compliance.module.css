@@ -121,6 +121,10 @@ a.primary { color: var(--okx-bg) !important; }
 .pass b { font-weight: 550; }
 .scan { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) auto; gap: 12px; padding: 7px 6px; text-decoration: none; }
 .scan:hover { background: var(--okx-surface-2); }
+.scan > .badge { align-self: start; }
+/* One badge column for every item of a review, so the names line up. */
+.decided { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.decided > li { grid-column: 1 / -1; grid-template-columns: subgrid; }
 button.scan { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .risk { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 6px; }
 .risk p { margin: 2px 0; line-height: 1.5; }
