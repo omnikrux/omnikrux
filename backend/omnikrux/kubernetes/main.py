@@ -10,19 +10,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from omnikrux.actions.approvals import ApprovalStore, sweep_forever
 from omnikrux.actions.approvals import router as approvals_router
 from omnikrux.actions.jobs import JobRunner
-from omnikrux.actions.pipeline import PlanStore
+from omnikrux.actions.pipeline import PlanStore, approval_mode
 from omnikrux.actions.pipeline import router as actions_router
 from omnikrux.appkit import (
     AppIdentity,
     HubAnswered,
     HubClient,
     HubClusters,
+    HubUnreachable,
     RemoteAudit,
     heartbeat,
     mount_ui,
@@ -37,6 +38,7 @@ from omnikrux.kube.client import CloudApiClient
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kube.source import KubeResourceSource
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes import KUBERNETES_VERSION
 from omnikrux.kubernetes.access import summary as access_summary
 from omnikrux.kubernetes.security import summary as security_summary
@@ -49,6 +51,7 @@ from omnikrux.portforward.manager import PortForwardManager
 from omnikrux.resources.api import router as resources_router
 from omnikrux.resources.catalog import KindCatalog
 from omnikrux.resources.kinds_api import router as kinds_router
+from omnikrux.security.identity import Identity
 from omnikrux.stream_sessions import StreamSessions
 from omnikrux.watch.api import router as watch_router
 from omnikrux.watch.hub import WatchHub
@@ -153,6 +156,28 @@ async def access(cluster_id: str, request: Request) -> dict:
     except (*KUBE_ERRORS, HubAnswered) as exc:
         cloud = await state.registry.is_cloud(cluster_id)
         return {"error": words(exc, "open the cluster connection", cloud=cloud)}
+
+
+@internal.get("/evidence")
+async def evidence(request: Request) -> dict:
+    """Each cluster's environment and whether a change to it waits for a second person, read
+    only, for the Compliance change checks through the hub relay: `approval_mode` asked for a
+    person signed in the usual way (break-glass goes at once, and is said in the audit)."""
+    state = request.app.state
+    person = Identity("user", "", "", "", "sso")
+    try:
+        clusters = await state.registry.list()
+        waits = {
+            e: await approval_mode(state, person, e) == "wait"
+            for e in {c.environment for c in clusters}
+        }
+    except HTTPException as exc:  # the hub can't say whether compliance mode is on
+        return {"error": exc.detail["message"] if isinstance(exc.detail, dict) else str(exc.detail)}
+    except (ClusterUnavailable, HubUnreachable, HubAnswered):
+        return {"error": "The cluster list couldn't be read from the hub."}
+    rows = [{"id": c.id, "name": c.name, "environment": c.environment.value,
+             "second_approver": waits[c.environment]} for c in clusters]  # fmt: skip
+    return {"read_at": datetime.now(UTC).isoformat(), "clusters": rows}
 
 
 @internal.post("/streams/removing")

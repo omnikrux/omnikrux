@@ -1,11 +1,16 @@
 """Who reaches each cloud account, read only, for the Compliance Access area through the hub relay:
-the IAM principals the inventory already lists. Nothing new is asked of any cloud."""
+the IAM principals the inventory already lists. Nothing new is asked of any cloud. And, for the
+Compliance change checks, each environment's second-approver policy and the applied plans."""
 
-from fastapi import APIRouter
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from omnikrux.infra.models import Account, Resource
+from omnikrux.infra.models import Account, Environment, Plan, Resource
 from omnikrux.infra.routes import Session, iso
+from omnikrux.security import compliance
 
 internal = APIRouter(prefix="/internal")
 
@@ -55,3 +60,41 @@ async def access(session: Session) -> dict:
         ],
         "truncated": len(rows) > CAP,
     }
+
+
+class EvidenceIn(BaseModel):
+    plans: list[str] = Field(default_factory=list, max_length=3000)  # the hub's CHANGES_CAP
+
+
+@internal.post("/evidence")
+async def evidence(body: EvidenceIn, request: Request, session: Session) -> dict:
+    """Each environment, whether it is protected (production) and whether an apply to it waits
+    for a second person (`approvals.mode` for a person signed in the usual way), and of each
+    asked plan: its environment, status, apply record and approval."""
+    try:
+        on = await compliance.is_on(request.app.state)
+    except HTTPException as exc:  # the hub can't say whether compliance mode is on
+        return {"error": exc.detail["message"] if isinstance(exc.detail, dict) else str(exc.detail)}
+    e = Environment
+    rows = await session.execute(
+        select(e.id, e.service, e.name, e.protected).order_by(e.service, e.name)
+    )
+    plans = await session.execute(
+        select(Plan.id, Plan.environment_id, Plan.status, Plan.audit_id, Plan.approval).where(
+            Plan.id.in_(body.plans)
+        )
+    )
+    return {
+        "read_at": datetime.now(UTC).isoformat(),
+        "environments": [
+            {"id": r.id, "label": f"{r.service}/{r.name}", "protected": r.protected,
+             "second_approver": r.protected and on}
+            for r in rows
+        ],
+        "plans": {
+            p.id: {"environment_id": p.environment_id, "status": p.status, "audit_id": p.audit_id,
+                   "decision": (p.approval or {}).get("decision"),
+                   "break_glass": bool((p.approval or {}).get("break_glass"))}
+            for p in plans
+        },
+    }  # fmt: skip

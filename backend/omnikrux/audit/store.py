@@ -906,12 +906,18 @@ class AuditLog:
         return past is not None and max(past, need or 0) <= status.good_through
 
     async def export(
-        self, start: datetime, end: datetime, after: tuple[datetime, int] | None = None
+        self,
+        start: datetime,
+        end: datetime,
+        after: tuple[datetime, int] | None = None,
+        actions: tuple[str, ...] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Every record started in [start, end), oldest first, as `fields` gives it; read in
-        batches, each its own short read."""
+        batches, each its own short read. With `actions`, only those."""
         r = AuditRecord
         query = select(r).where(r.started_at >= start, r.started_at < end)
+        if actions:
+            query = query.where(r.action.in_(actions))
         last = after
         while True:
             page = query if last is None else query.where(tuple_(r.started_at, r.id) > last)

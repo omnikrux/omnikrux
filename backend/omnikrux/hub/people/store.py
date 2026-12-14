@@ -84,6 +84,14 @@ def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]
     }
 
 
+def actor_of_user(user: UserRecord) -> str:
+    """What the audit log records for this user's changes."""
+    if user.kind == "break_glass":
+        return f"{user.subject} (break-glass)"
+    # Without a verified email the name is free text at many providers: add the subject.
+    return user.email or f"{user.name or user.subject} (sso {user.subject})"
+
+
 def identity_of_user(
     user: UserRecord, method: str, grants: tuple[Grant, ...], credential: tuple[str, str] | None
 ) -> Identity:
@@ -92,7 +100,7 @@ def identity_of_user(
             "user",
             user.id,
             user.name,
-            f"{user.subject} (break-glass)",
+            actor_of_user(user),
             "break_glass",
             BREAK_GLASS_GRANTS,
             None,
@@ -102,8 +110,7 @@ def identity_of_user(
         "user",
         user.id,
         user.name or user.email or user.subject,
-        # Without a verified email the name is free text at many providers: add the subject.
-        user.email or f"{user.name or user.subject} (sso {user.subject})",
+        actor_of_user(user),
         method,
         grants,
         user.email,
@@ -464,6 +471,15 @@ class People:
             session.add_all([row, *rows])
             await session.commit()
         return secret, token_out(row, rows)
+
+    async def actors(self) -> dict[str, str]:
+        """Each audit actor a user or token signs with: "person", "break_glass" or "token"."""
+        async with self._sessionmaker() as session:
+            users = await session.scalars(select(UserRecord))
+            kinds = {actor_of_user(u): "break_glass" if u.kind == "break_glass" else "person"
+                     for u in users}  # fmt: skip
+            tokens = await session.scalars(select(TokenRecord.name))
+            return kinds | {f"token {name}": "token" for name in tokens}
 
     async def tokens(self) -> list[dict[str, Any]]:
         async with self._sessionmaker() as session:

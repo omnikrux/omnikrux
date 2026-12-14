@@ -36,6 +36,13 @@ class FakeHub:
     # The relay to each cluster's RBAC bindings; a cluster missing here has none
     bindings: dict = field(default_factory=dict)
     iam: dict | tuple | None = None  # the relay to the Cloud app's IAM principals
+    # GET /internal/compliance/changes: the records, or (status, detail) refused
+    changes: list[dict] | tuple = field(default_factory=list)
+    changes_truncated: bool = False
+    asked_changes: list[dict] = field(default_factory=list)  # each read's query
+    kube_evidence: dict | tuple | None = None  # the relay to Kubernetes; None: not installed
+    cloud_evidence: dict | tuple | None = None  # the relay to Cloud; None: not installed
+    asked_plans: list[list[str]] = field(default_factory=list)
 
     def now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -98,6 +105,23 @@ class FakeHub:
         @api.get("/internal/relay/infra/access")
         async def cloud_access(request: Request) -> dict:
             return hub._relay(request, hub.iam)
+
+        @api.get("/internal/compliance/changes")
+        async def changes(request: Request) -> dict:
+            hub.asked_changes.append(dict(request.query_params))
+            if isinstance(hub.changes, tuple):
+                raise HTTPException(*hub.changes)
+            return {"read_at": hub.now(), "changes": hub.changes,
+                    "truncated": hub.changes_truncated}  # fmt: skip
+
+        @api.get("/internal/relay/kubernetes/evidence")
+        async def kube_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.kube_evidence)
+
+        @api.post("/internal/relay/infra/evidence")
+        async def cloud_evidence(request: Request) -> dict:
+            hub.asked_plans.append((await request.json())["plans"])
+            return hub._relay(request, hub.cloud_evidence)
 
         @api.post("/internal/compliance/on")
         async def turn_on(request: Request) -> dict:
