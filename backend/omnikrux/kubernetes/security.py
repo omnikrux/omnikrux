@@ -21,7 +21,8 @@ from omnikrux.kube.http import KUBE_ERRORS, call_json
 
 TRIVY = "/apis/aquasecurity.github.io/v1alpha1"
 SECONDS = 6.0  # under the relay's 8 s
-# shortcut: one page of each kind, flagged `truncated`; page through once a cluster needs more
+# shortcut: one page of each kind but Secrets (every page), flagged `truncated`; page through
+# the others once a cluster needs more
 LIMIT = 500
 TOP_CRITICAL, TOP_HIGH, TOP_FAILED, TOP_DNS = 20, 10, 20, 10
 JSON = "application/json"
@@ -45,38 +46,45 @@ def _list(value) -> list:
     return value if isinstance(value, list) else []
 
 
-async def _read(api: ApiClient, path: str, action: str, shape: Callable, *, table=False, query=()):
+async def _read(
+    api: ApiClient, path: str, action: str, shape: Callable, *, table=False, query=(), every=False
+):
     """One page of a list, each item shaped by `shape` (an odd item is left out); None when the
-    kind is not served."""
-    try:
-        body = await call_json(
-            api,
-            "GET",
-            path,
-            timeout=SECONDS,
-            query=[("limit", str(LIMIT)), *query],
-            accept=TABLE if table else JSON,
-        )
-    except KUBE_ERRORS as exc:
-        if isinstance(exc, ApiException) and exc.status == 404:
-            return None
-        return {"error": words(exc, action, cloud=isinstance(api, CloudApiClient))}
-    except ValueError:  # a 2xx that is not JSON, such as a proxy's page
-        body = None
-    if not isinstance(body, dict):
-        return {"error": f"Couldn't {action}: the cluster did not answer with a list."}
-    columns = [_d(c).get("name") for c in _list(body.get("columnDefinitions"))]
-    if table and (body.get("kind") != "Table" or "Type" not in columns):
-        return {"error": f"Couldn't {action}: the cluster did not answer as a table."}
-    items = []
-    for raw in _list(body.get("rows" if table else "items")):
+    kind is not served. `every`: each page in turn, all within SECONDS; out of time is `truncated`,
+    an error on any page is the error."""
+    loop = asyncio.get_running_loop()
+    end, items, more = loop.time() + SECONDS, [], None
+    while True:
         try:
-            item = shape(raw, body) if table else shape(raw)
-        except ODD:
-            continue
-        if item is not None:
-            items.append(item)
-    return {"items": items, "truncated": bool(_d(body.get("metadata")).get("continue"))}
+            body = await call_json(
+                api,
+                "GET",
+                path,
+                timeout=end - loop.time(),
+                query=[("limit", str(LIMIT)), *query, *([("continue", more)] if more else [])],
+                accept=TABLE if table else JSON,
+            )
+        except KUBE_ERRORS as exc:
+            if isinstance(exc, ApiException) and exc.status == 404 and not more:
+                return None
+            return {"error": words(exc, action, cloud=isinstance(api, CloudApiClient))}
+        except ValueError:  # a 2xx that is not JSON, such as a proxy's page
+            body = None
+        if not isinstance(body, dict):
+            return {"error": f"Couldn't {action}: the cluster did not answer with a list."}
+        columns = [_d(c).get("name") for c in _list(body.get("columnDefinitions"))]
+        if table and (body.get("kind") != "Table" or "Type" not in columns):
+            return {"error": f"Couldn't {action}: the cluster did not answer as a table."}
+        for raw in _list(body.get("rows" if table else "items")):
+            try:
+                item = shape(raw, body) if table else shape(raw)
+            except ODD:
+                continue
+            if item is not None:
+                items.append(item)
+        more = _d(body.get("metadata")).get("continue")
+        if not (every and more) or loop.time() >= end:
+            return {"items": items, "truncated": bool(more)}
 
 
 def _workload(item: dict) -> dict:
@@ -288,7 +296,7 @@ async def summary(api: ApiClient, now: datetime) -> dict:
         _read(api, "/apis/cert-manager.io/v1/certificates", "list cert-manager certificates",
               _cert_manager),
         _read(api, "/api/v1/secrets", "list secrets", _secret_row, table=True,
-              query=[("includeObject", "Metadata")]),
+              query=[("includeObject", "Metadata")], every=True),  # K7 needs them all
     )  # fmt: skip
     if secrets and "items" in secrets:
         secrets["items"].sort(key=lambda s: s["created"] or "")

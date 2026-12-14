@@ -132,6 +132,17 @@ def test_the_cluster_checks_read_the_summary():
     assert (found["K5"]["severity"], found["K6"]["severity"]) == ("blocker", "warning")
 
 
+def test_k7_is_not_checked_on_a_cut_read_of_the_secrets():
+    cut = summary()
+    cut["secrets"]["truncated"] = True
+    cut["secrets"]["items"] = [secret("new-key", "Opaque", 10)]
+    k7 = results(security.kept(cut))["K7"]
+    assert k7["status"] == "unread" and "Only part of the Secrets was read" in k7["found"]
+    cut["secrets"]["items"].append(secret("db-password", "Opaque", 500))
+    k7 = results(security.kept(cut))["K7"]  # an old one is a finding, read whole or not
+    assert k7["status"] == "fail" and "Not every Secret was read." in k7["found"]
+
+
 def test_an_expired_certificate_blocks():
     raw = summary()
     raw["certificates"]["tls"]["items"][0]["not_after"] = until(-1)
