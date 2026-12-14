@@ -6,9 +6,6 @@ import shared from "../Infra.module.css";
 import { openPlan } from "./api";
 import styles from "./Code.module.css";
 
-// the third argument names the resource's other changes an accept takes along
-const send: (id: string, choice: "accept" | "put_back", together?: string[]) => ReturnType<typeof decide> = decide;
-
 /** One pending drift decision where it happens in the file: what the code says, what the cloud has. */
 export default function Conflict({ d, siblings, blocked, can, onDone }: { d: Decision; siblings: Decision[]; blocked: boolean; can: boolean; onDone(): void }) {
   const [confirming, setConfirming] = useState(false);
@@ -20,7 +17,7 @@ export default function Conflict({ d, siblings, blocked, can, onDone }: { d: Dec
     setBusy(true);
     setError(null);
     const together = choice === "accept" && others.length ? others.map(o => o.id) : undefined;
-    send(d.id, choice, together).then(r => { onDone(); if (r.plan) openPlan(d.environment_id, r.plan.id); }, err => { setConfirming(false); setError(failure(err)); }).finally(() => setBusy(false));
+    decide(d.id, choice, together).then(r => { onDone(); if (r.plan) openPlan(d.environment_id, r.plan.id); }, err => { setConfirming(false); setError(failure(err)); }).finally(() => setBusy(false));
   };
   const button = (choice: "accept" | "put_back", label: string) =>
     <button type="button" className={`${shared.btn} ${shared.btnSm} ${d.suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy || blocked} onClick={() => (choice === "accept" && others.length ? setConfirming(true) : choose(choice))}>{label}</button>;
