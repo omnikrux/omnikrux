@@ -324,7 +324,7 @@ async def internal_compliance(request: Request) -> dict[str, Any]:
         person = await state.people.person_of(who)
         accounts = [a for a in accounts if person is not None and a.usable_by(person)]
     facts = await _facts(request, "the internal port", accounts)
-    return facts | {"access": await _access(state)}
+    return facts | {"access": await _access(state), "directory": await state.sso_directory.facts()}
 
 
 class HoldIn(BaseModel):

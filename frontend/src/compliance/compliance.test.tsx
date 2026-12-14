@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
+import { countedOver } from "./Isms";
+import { when } from "./Process";
 
 const library = {
   frameworks: {
@@ -44,7 +46,7 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/me") return { policies: [{ id: "access-control", title: "Access control", version: 2, body: "Least access.", accepted: false }], training: [], tasks: [] };
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk") return [];
-  if (url === "/api/compliance/policies") return { people: 3, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
+  if (url === "/api/compliance/policies") return { people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
   return {};
 }
 beforeEach(() => {
@@ -264,5 +266,14 @@ describe("ISMS core", () => {
     expect(await screen.findByText("Accepted by 2 of 3 people")).toBeTruthy();
     expect(screen.getByText(/people who have signed in/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Publish", hidden: true })).toBeNull();
+  });
+
+  it("names the directory list with its read time, and an old or failed read as such", () => {
+    const read = { list: "directory" as const, provider: "entra", read_at: "2026-12-10T08:00:00+00:00", failed_at: null, error: null, group: null, stale: false };
+    expect(countedOver(read)).toBe(`Acceptance is counted over everyone active in the sign-in directory, as read ${when(read.read_at)}.`);
+    const failed = { ...read, group: "Staff", stale: true, failed_at: "2026-12-13T08:00:00+00:00", error: "The directory answered 401." };
+    expect(countedOver(failed)).toBe(`Acceptance is counted over the active members of Staff in the sign-in directory, as read ${when(read.read_at)}. That read is more than two days old. The directory read at ${when(failed.failed_at)} failed: The directory answered 401.`);
+    expect(countedOver({ ...failed, list: "signed_in", read_at: null })).toMatch(/^Acceptance is counted over the people who have signed in\. The directory read at .* failed/);
+    expect(countedOver(null)).toMatch(/can't be read just now/);
   });
 });

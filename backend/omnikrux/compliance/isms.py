@@ -5,7 +5,7 @@ Admins publish and delete. No audit record, no change."""
 import hashlib
 import re
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from urllib.parse import quote
 
@@ -32,6 +32,7 @@ from omnikrux.security.identity import identity_of, require
 from omnikrux.security.secrets import SecretBox
 
 EVIDENCE_LIMIT = 25 * MB
+STALE = timedelta(days=2)  # a directory read older than this is shown as old, never as current
 KINDS = {k.id: k for k in documents.RECORDS}
 # Kept and edited like a policy, but nobody has to accept it.
 DESCRIPTION = documents.Policy(
@@ -235,12 +236,25 @@ async def _published(session) -> dict[str, PolicyVersion]:
     return {v.policy_id: v for v in rows}
 
 
-async def _people(state) -> set[str] | None:
-    """Ids of the people who have signed in: whom acceptance is counted over. None: unknown."""
+async def _people(state) -> tuple[set[str], dict] | None:
+    """Whom acceptance is counted over, and which list that is: the directory's people who count
+    once a read exists (a person not signed in yet by their directory id), else the people who
+    have signed in. Break-glass accounts never count. None: the hub can't be read."""
     facts = await state.read_facts(state)
     if isinstance(facts, str) or "access" not in facts:
         return None
-    return {p["id"] for p in facts["access"]["people"] if p.get("last_seen_at")}
+    read = facts.get("directory") or {}
+    about = {k: read.get(k) for k in ("provider", "read_at", "failed_at", "error", "group")}
+    if read.get("read_at"):
+        ids = {p["user_id"] or f"directory:{p['id']}" for p in read["people"]}
+        old = now() - datetime.fromisoformat(read["read_at"]) > STALE
+        return ids, about | {"list": "directory", "stale": old}
+    signed_in = {
+        p["id"]
+        for p in facts["access"]["people"]
+        if p.get("last_seen_at") and p.get("kind") != "break_glass"
+    }
+    return signed_in, about | {"list": "signed_in", "stale": False}
 
 
 def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | None) -> dict:
@@ -262,7 +276,8 @@ def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | No
 @router.get("/policies")
 async def policies(request: Request) -> dict:
     state = request.app.state
-    people = await _people(state)
+    found = await _people(state)
+    people, counted_over = found or (None, None)
     async with state.sessionmaker() as session:
         rows = {p.id: p for p in await session.scalars(select(Policy))}
         versions = await _published(session)
@@ -274,7 +289,11 @@ async def policies(request: Request) -> dict:
         done = {a.person_id for a in acks if v and (a.item, a.version) == (doc.id, v.version)}
         item["accepted"] = None if people is None else len(done & people)
         out.append(item)
-    return {"policies": out, "people": None if people is None else len(people)}
+    return {
+        "policies": out,
+        "people": None if people is None else len(people),
+        "counted_over": counted_over,
+    }
 
 
 class PolicyIn(BaseModel):

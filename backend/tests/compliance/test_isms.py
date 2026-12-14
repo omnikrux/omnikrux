@@ -136,3 +136,58 @@ async def test_coverage_and_export_hold_what_the_period_has(comp, app_for):
         assert "NOT included" in z.read("README.txt").decode()
         assert "management-system/records/risk.csv" in z.namelist()  # no Annex A id
         assert "statement-of-applicability.csv" in z.namelist()
+
+
+async def test_acceptance_counts_the_directory_once_it_is_read(comp, app_for):
+    """G2: everyone the directory counts, signed in or not; else who signed in, said which."""
+    from datetime import UTC, datetime, timedelta
+
+    from omnikrux.compliance.scan import _kept
+
+    admin, member = await app_for("admin"), await app_for("member")
+    policy = "/api/compliance/policies/access-control"
+    await admin.put(policy, json={"draft": "Acme gives the least access."})
+    await admin.post(f"{policy}/publish")
+    await member.post("/api/compliance/me/accept", json={"item": "access-control", "version": 1})
+    read_at = datetime.now(UTC).isoformat()
+    people = [
+        {"id": "oid-ada", "user_id": "u-ada"},
+        {"id": "oid-bo", "user_id": None},
+        {"id": "oid-cy", "user_id": None},
+    ]
+    read = {"provider": "entra", "read_at": read_at, "failed_at": None, "error": None,
+            "group": "Staff", "people": people}  # fmt: skip
+    signed_in = [
+        {"id": "u-ada", "last_seen_at": read_at},
+        {"id": "u-glass", "kind": "break_glass", "last_seen_at": read_at},
+    ]
+    access = FRESH["access"] | {"people": signed_in}
+    comp.hub.facts = FRESH | {"access": access, "directory": read}
+
+    async def counted() -> tuple[int, int, dict]:
+        out = (await admin.get("/api/compliance/policies")).json()
+        found = next(p for p in out["policies"] if p["id"] == "access-control")
+        return found["accepted"], out["people"], out["counted_over"]
+
+    accepted, total, over = await counted()
+    assert (accepted, total) == (1, 3)
+    assert over == {"list": "directory", "provider": "entra", "read_at": read_at,
+                    "failed_at": None, "error": None, "group": "Staff", "stale": False}  # fmt: skip
+
+    old = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+    failed = read | {"read_at": old, "failed_at": read_at, "error": "The directory answered 401."}
+    comp.hub.facts = FRESH | {"access": access, "directory": failed}
+    accepted, total, over = await counted()
+    assert (accepted, total) == (1, 3)  # the last good list still counts, shown as old and failed
+    assert over["stale"] is True and over["error"] == "The directory answered 401."
+
+    never = failed | {"read_at": None, "people": []}
+    comp.hub.facts = FRESH | {"access": access, "directory": never}
+    accepted, total, over = await counted()
+    assert (accepted, total) == (1, 1)  # who signed in, never the break-glass account
+    assert over["list"] == "signed_in" and over["error"] == "The directory answered 401."
+
+    comp.hub.facts_refused = (503, {"code": "down", "message": "Down."})
+    assert (await counted())[1:] == (None, None)
+    kept = _kept(FRESH | {"directory": read})
+    assert kept["directory"]["people"] == 3 and kept["directory"]["read_at"] == read_at

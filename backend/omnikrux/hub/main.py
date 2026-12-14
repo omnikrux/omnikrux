@@ -48,6 +48,8 @@ from omnikrux.hub.notify.notifier import Notifier
 from omnikrux.hub.notify.routes import internal as notify_internal
 from omnikrux.hub.notify.routes import router as notify_router
 from omnikrux.hub.people.credentials import new_setup_code
+from omnikrux.hub.people.directory import Directory
+from omnikrux.hub.people.directory import router as directory_router
 from omnikrux.hub.people.gate import SignInGate
 from omnikrux.hub.people.oidc import Oidc
 from omnikrux.hub.people.routes import Failures
@@ -183,6 +185,9 @@ def create_app(
         await mark_interrupted(audit, opened_by=None)  # the hub's own; apps' close on restart
         keeper = keep_audit(audit, lambda: keep_days(settings, sessionmaker))
         app.state.oidc = Oidc(outside)
+        app.state.sso_directory = sso_directory = Directory(
+            sessionmaker, box, people, outside, audit
+        )
         app.state.streams = streams = Streams(people)
         app.state.failures = Failures()
         app.state.setup_lock = asyncio.Lock()
@@ -220,6 +225,7 @@ def create_app(
         )
         await strict_notices(app.state)
         watcher = asyncio.create_task(watch(app.state))
+        reader = asyncio.create_task(sso_directory.run())
         try:
             for cluster_id in await import_kubeconfig_files(settings, registry):
                 await apps.forget(cluster_id)
@@ -228,7 +234,8 @@ def create_app(
         finally:
             checker.cancel()
             watcher.cancel()
-            await asyncio.gather(checker, watcher, return_exceptions=True)
+            reader.cancel()
+            await asyncio.gather(checker, watcher, reader, return_exceptions=True)
             await streams.close()
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
@@ -279,6 +286,7 @@ def create_app(
     app.include_router(compliance_internal)
     app.include_router(compliance_router)
     app.include_router(people_router)
+    app.include_router(directory_router)
     app.include_router(accounts_internal)
     app.include_router(notify_internal)
     app.include_router(hub_router)

@@ -11,6 +11,13 @@ export type Sso = {
   settings: { provider: string; issuer: string; client_id: string; allowed_domain: string | null; label: string | null } | null;
 };
 
+export type Directory = {
+  provider: string | null; supported: boolean; reuses_sign_in: boolean; reading: boolean;
+  settings: { client_id: string | null; admin_email: string | null; group: string | null; secret_saved: boolean } | null;
+  read_at: string | null; error: string | null; failed_at: string | null;
+  people: number; counted: number; signed_in: number; groups: { id: string; name: string }[];
+};
+
 export type Compliance = {
   on: boolean; scan_id: string | null; changed_at?: string; changed_by?: string; reason: string | null;
   settings: { id: string; title: string; value: string | number | boolean; on_requires: string }[];
@@ -20,6 +27,7 @@ export type Compliance = {
 
 export const useCompliance = () => useQuery({ queryKey: ["access", "compliance"], queryFn: () => getJson<Compliance>("/api/hub/compliance"), retry: false });
 export const usePeople = () => useQuery({ queryKey: ["access", "people"], queryFn: () => getJson<People>("/api/hub/people"), retry: false });
+export const useDirectory = () => useQuery({ queryKey: ["access", "directory"], queryFn: () => getJson<Directory>("/api/hub/sso/directory"), retry: false });
 export const useSso = () => useQuery({ queryKey: ["access", "sso"], queryFn: () => getJson<Sso>("/api/hub/sso"), retry: false });
 
 /** The real clusters and Cloud environments a grant can name, and their names for the chips. */

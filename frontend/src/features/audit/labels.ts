@@ -115,6 +115,8 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["token_create", "Made a service token"],
   ["token_revoke", "Revoked a service token"],
   ["sso_change", "Changed single sign-on"],
+  ["directory_change", "Changed the directory read"],
+  ["directory_read", "Read the sign-in directory"],
   ["session_settings_change", "Changed session timeouts"],
   ["backup", "Backed up OmniKrux's data"],
   ["restore", "Restored OmniKrux's data"],

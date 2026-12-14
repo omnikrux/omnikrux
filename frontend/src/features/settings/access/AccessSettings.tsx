@@ -3,6 +3,7 @@ import { useCan } from "../../../api/useCan";
 import s from "../SettingsView.module.css";
 import { AuthenticatorCard } from "./AuthenticatorCard";
 import { ComplianceSection } from "./ComplianceSection";
+import { DirectoryCard } from "./DirectoryCard";
 import { PeopleSection } from "./PeopleSection";
 import { SessionsSection } from "./SessionsSection";
 import { SsoCard } from "./SsoCard";
@@ -14,6 +15,7 @@ export default function AccessSettings() {
     <section id="people" aria-labelledby="people-heading" className={s.section}>
       <div className={s.sh}><h2 id="people-heading">People and roles</h2></div>
       <SsoCard admin={admin} />
+      <DirectoryCard admin={admin} />
       <AuthenticatorCard />
       <PeopleSection admin={admin} />
     </section>

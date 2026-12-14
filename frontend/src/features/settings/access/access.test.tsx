@@ -14,7 +14,7 @@ const compliance = {
   plain_connections: [{ kind: "mail", id: "m1", name: "ana@example.com" }],
 };
 
-function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] = null) {
+function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] = null, more: Record<string, unknown> = {}) {
   grantsFixture.current = [{ role, app: "omnikrux", scope: null }];
   const sent: [string, string, unknown][] = [];
   const answers: Record<string, unknown> = {
@@ -27,6 +27,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     "/api/hub/apps": { apps: [] },
     "/api/clusters": [],
     "/api/hub/me/totp/new": { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" },
+    ...more,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -96,6 +97,34 @@ describe("People and roles", () => {
     fireEvent.change(screen.getByLabelText("6-digit code from the app"), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: "Add authenticator" }));
     await waitFor(() => expect(sent).toEqual([["POST", "/api/hub/me/totp/new", null], ["PUT", "/api/hub/me/totp", { totp_key: "ABCDEFGHIJKLMNOP", code: "123456" }]]));
+  });
+
+  it("shows a failed directory read as failed, keeps the last list, and never shows the secret", async () => {
+    const readAt = new Date(Date.now() - 3600_000).toISOString();
+    const directory = {
+      provider: "entra", supported: true, reuses_sign_in: true, reading: false,
+      settings: { client_id: null, admin_email: null, group: "g1", secret_saved: true },
+      read_at: readAt, error: "The directory answered 403.", failed_at: new Date().toISOString(),
+      people: 40, counted: 12, signed_in: 9, groups: [{ id: "g1", name: "Staff" }],
+    };
+    const sent = serve("admin", false, null, { "/api/hub/sso/directory": directory });
+    expect((await screen.findByText(/failed: The directory answered 403/)).textContent).toContain("is kept");
+    expect(screen.getByText("Last read failed")).toBeTruthy();
+    expect(screen.getByText("12 in Staff")).toBeTruthy();
+    expect(screen.getByText("9 of 12")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Read now" }));
+    await waitFor(() => expect(sent).toEqual([["POST", "/api/hub/sso/directory/read", null]]));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByText(/A secret is saved and is never shown/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Client secret/)).toHaveProperty("value", "");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent[1]).toEqual(["PUT", "/api/hub/sso/directory", { client_id: null, admin_email: null, group: "g1" }]));
+  });
+
+  it("says plainly when the sign-in provider has no directory to read", async () => {
+    serve("admin", false, null, { "/api/hub/sso/directory": { provider: "oidc", supported: false, reuses_sign_in: false, reading: false, settings: null, read_at: null, error: null, failed_at: null, people: 0, counted: 0, signed_in: 0, groups: [] } });
+    expect(await screen.findByText(/has no directory OmniKrux reads/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /directory read/ })).toBeNull();
   });
 
   it("keeps the drawer open and says why when removing the old grant fails", async () => {

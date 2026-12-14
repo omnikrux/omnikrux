@@ -13,7 +13,9 @@ const view = () => render(<QueryClientProvider client={new QueryClient({ default
 beforeEach(() => {
   grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
   history.replaceState(null, "", "/#/settings");
-  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }))));
+  // The hub's own settings answer as unread (these tests are about the tabs); every other list is empty.
+  const answer = (url: unknown) => String(url).startsWith("/api/hub/") ? new Response("{}", { status: 404 }) : new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+  vi.stubGlobal("fetch", vi.fn((url: unknown) => Promise.resolve(answer(url))));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); apps = [app("kubernetes"), app("monitoring"), app("calendar")]; });
 
