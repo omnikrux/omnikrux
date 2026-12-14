@@ -1,0 +1,310 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { useCan } from "../api/useCan";
+import {
+  decideItem, findPeople, linkSubject, removeGrant, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
+  type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem,
+} from "./api";
+import s from "./Compliance.module.css";
+import { Failed, Load, when } from "./Process";
+
+// The Access area: who reaches what in OmniKrux, each cluster's RBAC and each cloud account's IAM, read only.
+// Compliance never changes RBAC, IAM or the identity provider: each grant says where it is removed.
+export const ACCESS = ["access", "reviews", "leavers"] as const;
+export type AccessPage = (typeof ACCESS)[number];
+export const ACCESS_TITLE: Record<AccessPage, string> = { access: "People and grants", reviews: "Access reviews", leavers: "Leavers" };
+const LEDE: Record<AccessPage, string> = {
+  access: "Each person with what they reach: OmniKrux grants and tokens, each cluster's RoleBindings and ClusterRoleBindings, and each cloud account's IAM users and roles. People are matched by their directory id or email, never by a guess.",
+  reviews: "Once a quarter, someone keeps or removes each grant in an area. A review is finished when every grant is decided and every removal shows gone on a later read.",
+  leavers: "People disabled in or gone from the sign-in directory who still hold a grant. Each one blocks until the grant is removed through the app that owns it.",
+};
+const STATUS: Record<AccessPerson["status"], [string, string]> = {
+  active: ["", "Active"], disabled: ["blocks", "Disabled"], gone: ["blocks", "Not in directory"], unknown: ["warn", "Not checked"], break_glass: ["switch", "Break-glass"],
+};
+const FLAG: Record<string, string> = { cluster_admin: "Cluster admin", secrets: "Reads Secrets", exec: "Exec into pods" };
+
+function Empty({ title, children }: { title: string; children: ReactNode }) {
+  return <div className={s.empty}><b>{title}</b><p>{children}</p></div>;
+}
+
+/** Which part of the read this is, and whether it can be trusted as current. */
+function Parts({ v }: { v: AccessView }) {
+  const d = v.directory;
+  return (
+    <ul className={s.plain}>
+      <li className={s.li}><span className={s.badge} data-g={!d ? "warn" : d.stale ? "warn" : "done"}>{!d ? "Not set up" : d.stale ? "Not current" : "Read"}</span>
+        <span><b>Sign-in directory</b><span className={s.count}>{!d ? "Set up the directory read in Settings, Sign-in: without it, leavers can't be seen." : `${d.provider ?? "Directory"}, read ${d.read_at ? when(d.read_at) : "never"}${d.error ? `. ${d.error}` : ""}`}</span></span><span /></li>
+      {v.areas.map(a => <AreaLine key={a.id} a={a} />)}
+    </ul>
+  );
+}
+
+function AreaLine({ a }: { a: AccessArea }) {
+  const admin = useCan("compliance", "admin");
+  const [prefix, setText] = useState(a.prefix ?? "");
+  const save = useAccessChange(setPrefix);
+  const iamMissing = a.kind === "cloud" && a.iam === false;
+  return (
+    <li className={s.li}>
+      <span className={s.badge} data-g={iamMissing ? "" : a.error ? "warn" : a.truncated ? "warn" : "done"}>{iamMissing ? "Not read" : a.error ? "Did not answer" : a.truncated ? "Cut short" : "Read"}</span>
+      <span><b>{a.name}</b><span className={s.count}>{a.error ?? (a.truncated ? "Only part of the list was read, so no check passes on it." : a.kind === "cluster" ? (a.prefix ? `Names start with ${a.prefix}, stripped before matching.` : "No sign-in prefix set: names are matched as they are.") : "")}</span></span>
+      {admin && a.kind === "cluster" ? (
+        <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate({ cluster: a.id.slice("cluster:".length), prefix: prefix.trim() }); }}>
+          <label className={s.hint}>Sign-in prefix <input value={prefix} onChange={e => setText(e.target.value)} placeholder="oidc:" maxLength={100} /></label>
+          <button type="submit" className={s.btn} disabled={save.isPending}>Save</button><Failed error={save.error} />
+        </form>
+      ) : <span />}
+    </li>
+  );
+}
+
+const areaName = (v: AccessView, id: string) => v.areas.find(a => a.id === id)?.name ?? id;
+
+/** Where a grant is removed. Compliance itself never removes a cluster binding, an IAM principal or a group membership. */
+export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
+  const [sure, setSure] = useState(false);
+  const remove = useAccessChange(removeGrant);
+  const r = row.revoke;
+  if (r.kind === "omnikrux") {
+    if (remove.isSuccess) return <span className={s.hint} role="status">Removed in OmniKrux. The next scan shows it gone.</span>;
+    return sure ? (
+      <span className={s.act}>
+        <span className={s.hint}>Remove {row.what} from {person ?? row.subject.name}?</span>
+        <button type="button" className={`${s.btn} ${s.primary}`} disabled={remove.isPending} onClick={() => remove.mutate(r.grant)}>Remove grant</button>
+        <button type="button" className={s.btn} onClick={() => setSure(false)}>Keep it</button><Failed error={remove.error} />
+      </span>
+    ) : <button type="button" className={s.btn} onClick={() => setSure(true)}>Remove grant…</button>;
+  }
+  // shortcut: opens the binding kind's list, not the one binding, until the Kubernetes app takes a link to one object
+  if (r.kind === "kubernetes") return <span className={s.act}><span className={s.hint}>{r.namespace ? `${r.namespace}/` : ""}{r.name} on {r.cluster}</span><a className={s.btn} href={`#kind=${r.resource}`}>Open {r.resource.split(".")[0]} in Kubernetes</a></span>;
+  if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
+  if (r.kind === "token") return <a className={s.btn} href="#/settings/accounts">Revoke the token in Settings</a>;
+  if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
+  return <span className={s.hint}>Always there, for when sign-in fails.</span>;
+}
+
+function Grant({ v, row, person }: { v: AccessView; row: AccessRow; person?: string }) {
+  return (
+    <li className={s.li}>
+      <span className={s.badge}>{row.subject.kind}</span>
+      <span><b>{row.what}</b><span className={s.count}>
+        {areaName(v, row.area)}, as {row.subject.name}{row.match && `, matched by ${row.match}`}{row.link && ` (${row.link.reason}, ${row.link.by})`}
+        {row.flags === null && row.area.startsWith("cluster:") ? ". What the role allows was not read." : ""}
+      </span>{row.flags?.map(f => <span key={f} className={s.badge} data-g="warn">{FLAG[f] ?? f}</span>)}</span>
+      <RevokeAt row={row} person={person} />
+    </li>
+  );
+}
+
+function Person({ v, p }: { v: AccessView; p: AccessPerson }) {
+  const [g, label] = STATUS[p.status];
+  return (
+    <li><details className={s.issue}>
+      <summary><span className={s.badge} data-g={p.marked ? "risk" : g}>{p.marked ? "Kept on purpose" : label}</span><span><b>{p.name}</b>{p.email && <span className={s.count}>{p.email}</span>}</span><span className={s.r}>{p.rows.length} {p.rows.length === 1 ? "grant" : "grants"}</span></summary>
+      <div className={s.fix}>
+        {p.marked && <p className={s.hint}>Marked by {p.marked.by}: {p.marked.reason}</p>}
+        <ul className={s.plain}>{p.rows.map(r => <Grant key={r.key} v={v} row={r} person={p.name} />)}</ul>
+      </div>
+    </details></li>
+  );
+}
+
+/** An Admin links a subject the read could not match, or marks it a service identity with its owner. Audited. */
+function LinkForm({ row }: { row: AccessRow }) {
+  const [service, setService] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<{ key: string; name: string; email: string | null }[] | null>(null);
+  const [person, setPerson] = useState("");
+  const [owner, setOwner] = useState("");
+  const [reason, setReason] = useState("");
+  const link = useAccessChange(linkSubject);
+  const look = async () => { setFound(await findPeople(q)); setPerson(""); };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner: owner.trim() } : { person }) });
+  };
+  return (
+    <form className={s.form} onSubmit={submit}>
+      <label>This is<select value={service ? "service" : "person"} onChange={e => setService(e.target.value === "service")}><option value="person">a person</option><option value="service">a service identity</option></select></label>
+      {service ? <label>Owner<input value={owner} onChange={e => setOwner(e.target.value)} required maxLength={200} /></label> : <>
+        <label>Find a person<input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void look(); } }} placeholder="Name or email" /></label>
+        <button type="button" className={s.btn} disabled={q.trim().length < 2} onClick={() => void look()}>Find</button>
+        {found && <label>Person<select value={person} onChange={e => setPerson(e.target.value)} required><option value="">{found.length ? "Pick one" : "Nobody found"}</option>{found.map(p => <option key={p.key} value={p.key}>{p.name}{p.email ? ` (${p.email})` : ""}</option>)}</select></label>}
+      </>}
+      <label className={s.wide}>Why<input value={reason} onChange={e => setReason(e.target.value)} required minLength={3} maxLength={500} /></label>
+      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={link.isPending || (!service && !person)}>{service ? "Mark as service identity" : "Link to this person"}</button>
+      <Failed error={link.error} />
+    </form>
+  );
+}
+
+function Loose({ v, row }: { v: AccessView; row: AccessRow }) {
+  const admin = useCan("compliance", "admin");
+  return (
+    <li><details className={s.issue}>
+      <summary><span className={s.badge} data-g={row.service ? "" : "warn"}>{row.service ? "Service" : "Not matched"}</span><span><b>{row.subject.name}</b><span className={s.count}>{row.what}, {areaName(v, row.area)}</span></span><span className={s.r}>{row.service ? (row.owner ? `Owner ${row.owner}` : "No owner") : row.subject.kind}</span></summary>
+      <div className={s.fix}>
+        {row.link && <p className={s.hint}>{row.link.by}: {row.link.reason}</p>}
+        <ul className={s.plain}><Grant v={v} row={row} /></ul>
+        {admin && row.subject.id ? <LinkForm row={row} /> : !row.service && <p className={s.hint}>A Compliance Admin links it to a person or marks it a service identity.</p>}
+      </div>
+    </details></li>
+  );
+}
+
+export function Access({ page }: { page: AccessPage }) {
+  const auditor = useCan("compliance", "auditor");
+  const head = <div className={s.head}><h2>{ACCESS_TITLE[page]}</h2></div>;
+  if (page === "reviews") return <Reviews head={head} />;
+  if (!auditor) return <section className={s.island}>{head}<Empty title="This needs Auditor or Admin on Compliance">Who reaches what is shown to Compliance Auditors and Admins only.</Empty></section>;
+  return <Read page={page} head={head} />;
+}
+
+function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: ReactNode }) {
+  const q = useAccess();
+  return (
+    <Load q={q} what="Who reaches what">{() => {
+      const v = q.data!;
+      const top = <section className={s.island}>{head}<p className={s.lede}>{LEDE[page]}</p>
+        {v.read_at ? <p className={s.hint}>{v.stale ? <span className={s.badge} data-g="warn">Not current</span> : null} Read by the scan of {when(v.read_at)}. Removals show after the next scan.</p> : null}</section>;
+      if (!v.read_at) return <>{top}<section className={s.island}><Empty title="Nothing has been read yet">The scan on the <a href="#/compliance">Overview</a> reads who reaches what.</Empty></section></>;
+      if (page === "leavers") {
+        const gone = v.people.filter(p => v.leavers.includes(p.key));
+        return <>{top}<section className={s.island}>
+          {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in Settings, Sign-in.</Empty>
+            : gone.length ? <ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul>
+            : <Empty title="Nobody who left still has access">{v.directory.stale ? "But the directory read is not current, so this is not checked." : "Every person disabled in or gone from the directory holds no grant."}</Empty>}
+          <Marked v={v} gone={gone} />
+        </section></>;
+      }
+      return <>{top}
+        <section className={s.island} aria-labelledby="acc-parts"><h2 id="acc-parts" className={s.h2}>What was read</h2><Parts v={v} /></section>
+        <section className={s.island} aria-labelledby="acc-people"><h2 id="acc-people" className={s.h2}>People</h2>
+          {v.people.length ? <ul className={s.list}>{v.people.map(p => <Person key={p.key} v={v} p={p} />)}</ul> : <Empty title="Nobody holds a grant">Nothing in the read is matched to a person.</Empty>}</section>
+        <section className={s.island} aria-labelledby="acc-loose"><h2 id="acc-loose" className={s.h2}>Not matched and service identities</h2>
+          <p className={s.lede}>A subject the read could not tie to one person, and every token, service account and role. Each service identity needs an owner.</p>
+          {v.unmatched.length + v.services.length ? <ul className={s.list}>{[...v.unmatched, ...v.services].map(r => <Loose key={r.key} v={v} row={r} />)}</ul> : <Empty title="Everything is matched">Every subject is a known person.</Empty>}</section>
+      </>;
+    }}</Load>
+  );
+}
+
+/** An Admin marks a leaver as kept on purpose (a guest the directory leaves out), with a reason. Audited. */
+function Marked({ v, gone }: { v: AccessView; gone: AccessPerson[] }) {
+  const admin = useCan("compliance", "admin");
+  const [who, setWho] = useState("");
+  const [reason, setReason] = useState("");
+  const mark = useAccessChange(linkSubject);
+  const kept = v.people.filter(p => p.marked);
+  return <>
+    {kept.length > 0 && <div className={s.group}><h3>Kept on purpose<span>{kept.length}</span></h3><ul className={s.list}>{kept.map(p => <Person key={p.key} v={v} p={p} />)}</ul></div>}
+    {admin && gone.length > 0 && (
+      <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); mark.mutate({ area: "people", subject: who, reason: reason.trim() }); }}>
+        <label>Keep on purpose<select value={who} onChange={e => setWho(e.target.value)} required><option value="">Pick a person</option>{gone.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}</select></label>
+        <label className={s.wide}>Why<input value={reason} onChange={e => setReason(e.target.value)} required minLength={3} maxLength={500} placeholder="A guest the directory read leaves out" /></label>
+        <button type="submit" className={s.btn} disabled={mark.isPending}>Mark as kept</button><Failed error={mark.error} />
+      </form>
+    )}
+  </>;
+}
+
+function Reviews({ head }: { head: ReactNode }) {
+  const operator = useCan("compliance", "operator");
+  const auditor = useCan("compliance", "auditor");
+  const q = useReviews();
+  const [open, setOpen] = useState<string | null>(null);
+  if (!operator && !auditor) return <section className={s.island}>{head}<Empty title="This needs Operator, Auditor or Admin on Compliance">Reviewers decide their own items in <a href="#/compliance/mine">My tasks</a>.</Empty></section>;
+  return (
+    <>
+      <section className={s.island}>{head}<p className={s.lede}>{LEDE.reviews}</p></section>
+      <Load q={q} what="The access reviews">{() => <>
+        {operator && <Start areas={q.data!.areas} going={q.data!.reviews.filter(r => !r.closed_at).map(r => r.area)} />}
+        <section className={s.island} aria-labelledby="acc-reviews"><h2 id="acc-reviews" className={s.h2}>Reviews</h2>
+          {q.data!.reviews.length ? <ul className={s.list}>{q.data!.reviews.map(r => (
+            <li key={r.id}><button type="button" className={s.scan} aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>
+              <span><b>{r.area_name}</b><span className={s.count}>{r.reviewer}, started {when(r.started_at)}</span></span>
+              <span>{r.decided} of {r.items} decided, {r.removed} removed, {r.gone} seen gone</span>
+              <span className={s.badge} data-g={r.closed_at ? "done" : "warn"}>{r.closed_at ? `Finished ${when(r.closed_at)}` : "Going"}</span>
+            </button>{open === r.id && <Detail id={r.id} />}</li>
+          ))}</ul> : <Empty title="No review yet">{operator ? "Start one above: pick an area and who reviews it." : "An Operator starts a review for each area."}</Empty>}
+        </section>
+      </>}</Load>
+    </>
+  );
+}
+
+function Start({ areas, going }: { areas: { id: string; name: string; items: number; whole: boolean }[]; going: string[] }) {
+  const [area, setArea] = useState("");
+  const [reviewer, setReviewer] = useState("");
+  const start = useAccessChange(startReview);
+  const picked = areas.find(a => a.id === area);
+  return (
+    <section className={s.island} aria-labelledby="acc-start"><h2 id="acc-start" className={s.h2}>Start a review</h2>
+      <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); start.mutate({ area, reviewer: reviewer.trim() }, { onSuccess: () => { setArea(""); setReviewer(""); } }); }}>
+        <label>Area<select value={area} onChange={e => setArea(e.target.value)} required><option value="">Pick an area</option>
+          {areas.map(a => <option key={a.id} value={a.id} disabled={!a.whole || !a.items || going.includes(a.id)}>{a.name}, {a.items} grants{going.includes(a.id) ? ", review going" : !a.whole ? ", not read whole" : ""}</option>)}</select></label>
+        <label>Reviewer<input value={reviewer} onChange={e => setReviewer(e.target.value)} required minLength={2} maxLength={200} placeholder="Name or email, as they sign in" /></label>
+        <button type="submit" className={`${s.btn} ${s.primary}`} disabled={start.isPending || !picked}>Start review</button>
+        <Failed error={start.error} />
+      </form>
+      <p className={s.hint}>The reviewer sees each grant in My tasks, with a Member role or more on Compliance.</p>
+    </section>
+  );
+}
+
+function Detail({ id }: { id: string }) {
+  const q = useReview(id);
+  return <div className={s.fix}><Load q={q} what="The review">{() => <ul className={s.plain}>{q.data!.rows.map(i => (
+    <li key={i.key} className={s.li}>
+      <Decision i={i} />
+      <span><b>{i.row.subject.name}</b><span className={s.count}>{i.row.what}{i.reason && `. ${i.reason}`}{i.decided_by && `, ${i.decided_by}`}</span></span>
+      <span className={s.r}>{i.decided_at && when(i.decided_at)}</span>
+    </li>
+  ))}</ul>}</Load></div>;
+}
+
+function Decision({ i }: { i: ReviewItem }) {
+  if (!i.decision) return <span className={s.badge} data-g="warn">To decide</span>;
+  if (i.decision === "keep") return <span className={s.badge} data-g="done">Kept</span>;
+  return <span className={s.badge} data-g={i.gone_at ? "done" : "blocks"}>{i.gone_at ? "Removed, gone" : "Remove, still there"}</span>;
+}
+
+/** In My tasks: the reviews this person reviews, item by item. */
+export function MyReviews() {
+  const q = useMyReviews();
+  if (!q.data?.length) return null;
+  return <>{q.data.map(r => <MyReview key={r.id} r={r} />)}</>;
+}
+
+function MyReview({ r }: { r: Review & { rows: ReviewItem[] } }) {
+  return (
+    <div className={s.group}>
+      <h3>Access review: {r.area_name}<span>{r.decided} of {r.items} decided</span></h3>
+      <p className={s.hint}>Keep each grant this person still needs, or remove it with a reason. A removal counts once the next scan shows it gone.</p>
+      <ul className={s.list}>{r.rows.map(i => <Item key={i.key} id={r.id} i={i} />)}</ul>
+    </div>
+  );
+}
+
+function Item({ id, i }: { id: string; i: ReviewItem }) {
+  const [why, setWhy] = useState(i.reason ?? "");
+  const [removing, setRemoving] = useState(false);
+  const decide = useAccessChange(decideItem);
+  return (
+    <li className={s.risk}>
+      <div><b>{i.row.subject.name}</b><p>{i.row.what}</p>{i.decision === "remove" && !i.gone_at && <RevokeAt row={i.row} person={i.row.subject.name} />}</div>
+      <Decision i={i} />
+      {i.gone_at ? <span /> : removing ? (
+        <form className={s.act} onSubmit={(e: FormEvent) => { e.preventDefault(); decide.mutate({ id, key: i.key, decision: "remove", reason: why.trim() }, { onSuccess: () => setRemoving(false) }); }}>
+          <input aria-label="Why it is removed" value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="Why it is removed" />
+          <button type="submit" className={`${s.btn} ${s.primary}`} disabled={decide.isPending}>Remove</button>
+          <button type="button" className={s.btn} onClick={() => setRemoving(false)}>Back</button><Failed error={decide.error} />
+        </form>
+      ) : (
+        <span className={s.act}>
+          <button type="button" className={s.btn} disabled={decide.isPending} onClick={() => decide.mutate({ id, key: i.key, decision: "keep", reason: null })}>Keep</button>
+          <button type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button><Failed error={decide.error} />
+        </span>
+      )}
+    </li>
+  );
+}

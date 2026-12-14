@@ -112,8 +112,8 @@ a.primary { color: var(--okx-bg) !important; }
 .form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; padding-top: 10px; border-top: 1px dashed var(--okx-border); }
 .form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--okx-text-muted); }
 .form .wide { flex: 1 1 100%; }
-.form input, .form textarea, .form select, .pick select { font: 13px var(--okx-font-ui); padding: 5px 9px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-bg); color: var(--okx-text); }
-.form input, .form select:not([multiple]), .pick select { height: 30px; }
+.form input, .form textarea, .form select, .pick select, .act input { font: 13px var(--okx-font-ui); padding: 5px 9px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-bg); color: var(--okx-text); }
+.form input, .form select:not([multiple]), .pick select, .act input { height: 30px; }
 .form input[type="file"] { height: auto; }
 .form textarea { resize: vertical; }
 .form input:focus-visible, .form textarea:focus-visible, .form select:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
@@ -121,6 +121,7 @@ a.primary { color: var(--okx-bg) !important; }
 .pass b { font-weight: 550; }
 .scan { display: grid; grid-template-columns: minmax(0, 14em) minmax(0, 1fr) auto; gap: 12px; padding: 7px 6px; text-decoration: none; }
 .scan:hover { background: var(--okx-surface-2); }
+button.scan { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .risk { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 6px; }
 .risk p { margin: 2px 0; line-height: 1.5; }
 .li > span:nth-child(2) .hint { font-size: 12px; }
