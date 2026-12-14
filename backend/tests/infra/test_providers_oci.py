@@ -127,3 +127,6 @@ async def test_an_identity_domain_list_that_stops_short_is_not_read(monkeypatch)
         "u2",
         "u3",
     ]
+    pages[2] = {"Resources": [{"id": "u3"}], "totalResults": 2}  # one was deleted between pages
+    with pytest.raises(CloudError, match="changed the list"):
+        await oci._scim(None, "https://d/x?count=500", "read")

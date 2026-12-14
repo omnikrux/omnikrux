@@ -298,7 +298,7 @@ async def _scim(ctx, url: str, action: str) -> list[dict]:
     shortcut: a domain past 50,000 entries (a customer-facing one) is reported as not read; read
     it by filter when a customer needs one that large."""
     out: list[dict] = []
-    start = 1
+    start, first = 1, None
     while True:
         page = await _send(ctx, "GET", f"{url}&startIndex={start}", action)
         got = page.get("Resources", []) if isinstance(page, dict) else None
@@ -307,6 +307,13 @@ async def _scim(ctx, url: str, action: str) -> list[dict]:
             raise CloudError(f"{_CLOUD} sent an unreadable reply while trying to {action}.")
         if total > _DOMAIN_CAP:
             raise CloudError(f"It holds more than {_DOMAIN_CAP:,} entries.")
+        # shortcut: a delete and an add between two pages can still hide one entry, read by a
+        # sorted cursor when a domain needs it.
+        first = total if first is None else first
+        if total != first:
+            raise CloudError(
+                f"{_CLOUD} changed the list while it was read; the next scan reads it again."
+            )
         out += [r for r in got if isinstance(r, dict)]
         start += len(got)
         if start > total:
@@ -321,13 +328,14 @@ async def _domain(ctx, domain: dict, label: str, tenancy: str, seen: dict[str, F
     url = domain.get("url")
     if not isinstance(url, str) or not url:
         raise CloudError("Oracle Cloud gave no address for it.")
-    found = []
+    found, done = [], set()
     for type_, path, field in _SCIM:
         asked = "ocid,userName,displayName,active,emails" if type_ == "User" else "ocid,displayName"
         for r in await _scim(ctx, f"{url.rstrip('/')}/admin/v1/{path}?count=500&attributes={asked}",
                              f"read {path} in {label}"):  # fmt: skip
-            if not isinstance(ocid := r.get("ocid") or r.get("id"), str):
+            if not isinstance(ocid := r.get("ocid") or r.get("id"), str) or ocid in done:
                 continue
+            done.add(ocid)
             name = r.get(field) or r.get("displayName") or ocid
             f = seen.setdefault(ocid, _found({"identifier": ocid, "resourceType": type_,
                                               "displayName": name}, None, tenancy))  # fmt: skip
@@ -376,7 +384,7 @@ async def _identity(ctx, region: str, tenancy: str, names: dict, seen: dict[str,
                 principals.append(f)
                 domain_of[f.native_id] = "Default"
         for d in await every("domains"):
-            if d.get("type") == "DEFAULT" or d.get("lifecycleState") == "DELETED":
+            if d.get("type") == "DEFAULT" or d.get("lifecycleState") in ("DELETING", "DELETED"):
                 continue
             label = str(d.get("displayName") or d.get("id"))
             try:
