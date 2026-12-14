@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
-  decideItem, findPeople, linkSubject, removeGrant, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
+  cancelReview, decideItem, findPeople, linkSubject, removeGrant, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
   type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem,
 } from "./api";
 import s from "./Compliance.module.css";
@@ -57,6 +57,8 @@ function AreaLine({ a }: { a: AccessArea }) {
   );
 }
 
+// Whether a part the leaver check needs did not answer, was cut short or is old (IAM not read aside).
+const partial = (v: AccessView) => v.stale || !!v.directory?.stale || v.areas.some(a => a.truncated || (a.error && !(a.kind === "cloud" && a.iam === false)));
 const areaName = (v: AccessView, id: string) => v.areas.find(a => a.id === id)?.name ?? id;
 
 /** Where a grant is removed. Compliance itself never removes a cluster binding, an IAM principal or a group membership. */
@@ -145,7 +147,7 @@ function Loose({ v, row }: { v: AccessView; row: AccessRow }) {
       <div className={s.fix}>
         {row.link && <p className={s.hint}>{row.link.by}: {row.link.reason}</p>}
         <ul className={s.plain}><Grant v={v} row={row} /></ul>
-        {admin && row.subject.id ? <LinkForm row={row} /> : !row.service && <p className={s.hint}>A Compliance Admin links it to a person or marks it a service identity.</p>}
+        {admin && row.subject.id ? <LinkForm row={row} /> : !row.service && <p className={s.hint}>{row.subject.id ? "A Compliance Admin links it to a person or marks it a service identity." : "No directory group or person has this name: check the grant or the group in your identity provider."}</p>}
       </div>
     </details></li>
   );
@@ -172,7 +174,8 @@ function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: Reac
         return <>{top}<section className={s.island}>
           {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in Settings, Sign-in.</Empty>
             : gone.length ? <ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul>
-            : <Empty title="Nobody who left still has access">{v.directory.stale ? "But the directory read is not current, so this is not checked." : "Every person disabled in or gone from the directory holds no grant."}</Empty>}
+            : partial(v) ? <Empty title="Not checked">Part of the read is missing, cut short or old (see People and grants), so someone who left may still have access there.</Empty>
+            : <Empty title="Nobody who left still has access">Every person disabled in or gone from the directory holds no grant.</Empty>}
           <Marked v={v} gone={gone} />
         </section></>;
       }
@@ -220,11 +223,11 @@ function Reviews({ head }: { head: ReactNode }) {
         {operator && <Start areas={q.data!.areas} going={q.data!.reviews.filter(r => !r.closed_at).map(r => r.area)} />}
         <section className={s.island} aria-labelledby="acc-reviews"><h2 id="acc-reviews" className={s.h2}>Reviews</h2>
           {q.data!.reviews.length ? <ul className={s.list}>{q.data!.reviews.map(r => (
-            <li key={r.id}><button type="button" className={s.scan} aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>
+            <li key={r.id}><button type="button" className={s.scan} aria-expanded={auditor ? open === r.id : undefined} disabled={!auditor} onClick={() => setOpen(open === r.id ? null : r.id)}>
               <span><b>{r.area_name}</b><span className={s.count}>{r.reviewer}, started {when(r.started_at)}</span></span>
               <span>{r.decided} of {r.items} decided, {r.removed} removed, {r.gone} seen gone</span>
-              <span className={s.badge} data-g={r.closed_at ? "done" : "warn"}>{r.closed_at ? `Finished ${when(r.closed_at)}` : "Going"}</span>
-            </button>{open === r.id && <Detail id={r.id} />}</li>
+              <span className={s.badge} data-g={r.cancelled ? "" : r.closed_at ? "done" : "warn"}>{r.cancelled ? "Cancelled" : r.closed_at ? `Finished ${when(r.closed_at)}` : "Going"}</span>
+            </button>{operator && !r.closed_at && <Cancel id={r.id} />}{open === r.id && <Detail id={r.id} />}</li>
           ))}</ul> : <Empty title="No review yet">{operator ? "Start one above: pick an area and who reviews it." : "An Operator starts a review for each area."}</Empty>}
         </section>
       </>}</Load>
@@ -242,12 +245,27 @@ function Start({ areas, going }: { areas: { id: string; name: string; items: num
       <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); start.mutate({ area, reviewer: reviewer.trim() }, { onSuccess: () => { setArea(""); setReviewer(""); } }); }}>
         <label>Area<select value={area} onChange={e => setArea(e.target.value)} required><option value="">Pick an area</option>
           {areas.map(a => <option key={a.id} value={a.id} disabled={!a.whole || !a.items || going.includes(a.id)}>{a.name}, {a.items} grants{going.includes(a.id) ? ", review going" : !a.whole ? ", not read whole" : ""}</option>)}</select></label>
-        <label>Reviewer<input value={reviewer} onChange={e => setReviewer(e.target.value)} required minLength={2} maxLength={200} placeholder="Name or email, as they sign in" /></label>
+        <label>Reviewer's email<input type="email" value={reviewer} onChange={e => setReviewer(e.target.value)} required maxLength={200} placeholder="As they sign in" /></label>
         <button type="submit" className={`${s.btn} ${s.primary}`} disabled={start.isPending || !picked}>Start review</button>
         <Failed error={start.error} />
       </form>
       <p className={s.hint}>The reviewer sees each grant in My tasks, with a Member role or more on Compliance.</p>
     </section>
+  );
+}
+
+/** An Operator ends a review that can't finish, with a reason. It never counts as a review. */
+function Cancel({ id }: { id: string }) {
+  const [asking, setAsking] = useState(false);
+  const [why, setWhy] = useState("");
+  const cancel = useAccessChange(cancelReview);
+  if (!asking) return <button type="button" className={s.btn} onClick={() => setAsking(true)}>Cancel review…</button>;
+  return (
+    <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); cancel.mutate({ id, reason: why.trim() }); }}>
+      <label className={s.wide}>Why it is cancelled<input value={why} onChange={e => setWhy(e.target.value)} required minLength={3} maxLength={500} placeholder="The reviewer left the company" /></label>
+      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={cancel.isPending}>Cancel review</button>
+      <button type="button" className={s.btn} onClick={() => setAsking(false)}>Back</button><Failed error={cancel.error} />
+    </form>
   );
 }
 
@@ -302,7 +320,7 @@ function Item({ id, i }: { id: string; i: ReviewItem }) {
       ) : (
         <span className={s.act}>
           <button type="button" className={s.btn} disabled={decide.isPending} onClick={() => decide.mutate({ id, key: i.key, decision: "keep", reason: null })}>Keep</button>
-          <button type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button><Failed error={decide.error} />
+          {i.row.revoke.kind !== "none" && <button type="button" className={s.btn} onClick={() => setRemoving(true)}>Remove…</button>}<Failed error={decide.error} />
         </span>
       )}
     </li>

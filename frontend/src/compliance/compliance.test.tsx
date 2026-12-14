@@ -374,7 +374,7 @@ describe("Access", () => {
       { key: "d:bo", name: "Bo", email: "bo@shop.io", status: "disabled", break_glass: false, marked: null, rows: [leaver] }],
     unmatched: [loose], services: [],
   };
-  const open = { id: "r-1", area: "omnikrux", area_name: "OmniKrux", reviewer: "ana@shop.io", started_at: READ, started_by: "u-ada", closed_at: null, items: 2, decided: 0, removed: 0, gone: 0 };
+  const open = { id: "r-1", area: "omnikrux", area_name: "OmniKrux", reviewer: "ana@shop.io", started_at: READ, started_by: "u-ada", closed_at: null, cancelled: false, items: 2, decided: 0, removed: 0, gone: 0 };
   const item = (key: string, r: object) => ({ key, row: r, decision: null, reason: null, decided_at: null, decided_by: null, gone_at: null });
   beforeEach(() => { extra = { "GET /api/compliance/access": reach }; });
 
@@ -438,9 +438,22 @@ describe("Access", () => {
     expect(screen.queryByRole("link", { name: "People and grants" })).toBeNull();
     expect((screen.getByRole("option", { name: /prod, 3 grants, not read whole/, hidden: true }) as HTMLOptionElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Area", { selector: "select" }), { target: { value: "omnikrux" } });
-    fireEvent.change(screen.getByLabelText("Reviewer", { selector: "input" }), { target: { value: "ana@shop.io" } });
+    fireEvent.change(screen.getByLabelText("Reviewer's email", { selector: "input" }), { target: { value: "ana@shop.io" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start review", hidden: true })); });
     expect(calls.find(c => c.method === "POST" && c.url === "/api/compliance/access/reviews")?.body).toEqual({ area: "omnikrux", reviewer: "ana@shop.io" });
+  });
+
+  it("lets an Operator cancel an open review with a reason, without opening its items", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "operator", scope: {} }];
+    extra["GET /api/compliance/access/reviews"] = { areas: [], reviews: [open] };
+    extra["POST /api/compliance/access/reviews/r-1/cancel"] = { ...open, closed_at: READ, cancelled: true };
+    location.hash = "#/compliance/reviews";
+    show();
+    expect((await screen.findByRole("button", { name: /OmniKrux/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel review…" }));
+    fireEvent.change(screen.getByLabelText("Why it is cancelled"), { target: { value: "The reviewer left" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel review" })); });
+    expect(calls.find(c => c.method === "POST" && c.url === "/api/compliance/access/reviews/r-1/cancel")?.body).toEqual({ reason: "The reviewer left" });
   });
 
   it("lets a Member reviewer keep one grant and remove another with a reason, in My tasks", async () => {

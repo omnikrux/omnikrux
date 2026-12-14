@@ -44,7 +44,7 @@ async def _now_view(request: Request) -> tuple[dict, dict]:
 
 
 def _public(v: dict) -> dict:
-    return {k: x for k, x in v.items() if k != "_rows"}
+    return {k: x for k, x in v.items() if not k.startswith("_")}
 
 
 def _review(r: Review, items: list[ReviewItem]) -> dict:
@@ -52,7 +52,7 @@ def _review(r: Review, items: list[ReviewItem]) -> dict:
     return {
         "id": r.id, "area": r.area, "area_name": r.area_name, "reviewer": r.reviewer,
         "started_at": utc(r.started_at).isoformat(), "started_by": r.started_by,
-        "closed_at": utc(r.closed_at).isoformat() if r.closed_at else None,
+        "closed_at": utc(r.closed_at).isoformat() if r.closed_at else None, "cancelled": r.cancelled,
         "items": len(own), "decided": sum(bool(i.decision) for i in own),
         "removed": sum(i.decision == "remove" for i in own),
         "gone": sum(bool(i.gone_at) for i in own),
@@ -189,7 +189,7 @@ async def reviews(request: Request) -> dict:
 
 @router.get("/reviews/{review_id}")
 async def review(review_id: str, request: Request) -> dict:
-    _may(request, "auditor", "operator")
+    _may(request, "auditor")  # its rows say who reaches what
     async with request.app.state.sessionmaker() as session:
         found = await session.get(Review, review_id)
         if found is None:
@@ -202,7 +202,7 @@ async def review(review_id: str, request: Request) -> dict:
 
 class ReviewIn(BaseModel):
     area: str = Field(max_length=200)
-    reviewer: str = Field(min_length=2, max_length=200)  # a name or email, as in My tasks
+    reviewer: str = Field(min_length=3, max_length=200)  # an email, one person in the latest read
 
 
 @router.post("/reviews", dependencies=WRITE, status_code=201)
@@ -222,9 +222,13 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
     rows = [r for r in v["_rows"] if r["area"] == area["id"]]
     if not rows:
         raise fail(409, "empty", "Nobody holds a grant here, so there is nothing to review.")
+    people = access.People(held["read"].get("hub") or {}, state.clock())
+    reviewer = people.email.get(body.reviewer.strip().casefold())
+    if reviewer is None:
+        raise fail(422, "reviewer_unknown", "Name the reviewer by their email, as one person OmniKrux knows.")
     actor = actor_of(request)
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],
-                   reviewer=body.reviewer.strip(), started_by=actor)  # fmt: skip
+                   reviewer=people.by[reviewer]["email"], started_by=actor)  # fmt: skip
     made = [ReviewItem(review_id=found.id, key=r["key"], row=r) for r in rows]
 
     async def work() -> None:
@@ -240,19 +244,42 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
     return _review(found, made)
 
 
-def _names(request: Request) -> set[str]:
-    who = identity_of(request)
-    return {n.casefold() for n in (who.name, who.email) if n}
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/reviews/{review_id}/cancel", dependencies=WRITE, status_code=204)
+async def cancel_review(review_id: str, body: CancelIn, request: Request) -> Response:
+    """An Operator ends a review that can't finish (the reviewer left). It never counts. Audited."""
+    state = request.app.state
+    actor = actor_of(request)
+    async with state.sessionmaker() as session:
+        found = await session.get(Review, review_id)
+        if found is None:
+            raise fail(404, "not_found", "That review doesn't exist.")
+        if found.closed_at:
+            raise fail(409, "closed", "That review is finished.")
+
+        async def work() -> None:
+            found.closed_at, found.cancelled = state.clock(), True
+            await session.commit()
+
+        details = {"id": review_id, "reviewer": found.reviewer, "reason": body.reason.strip()}
+        await scan.audited(state, actor, "compliance_review_cancel", "Access review", found.area_name, details, work)
+    return Response(status_code=204)
+
+
+def _email(request: Request) -> str:
+    return (identity_of(request).email or "").casefold()
 
 
 @mine.get("")
 async def my_reviews(request: Request) -> list[dict]:
-    """The open reviews this person reviews, with every item: only theirs.
-    shortcut: the reviewer is free text, matched by name or email like a task's owner."""
-    names = _names(request)
+    """The open reviews this person reviews (by their email), with every item: only theirs."""
+    email = _email(request)
     async with request.app.state.sessionmaker() as session:
         open_ = [r for r in await session.scalars(select(Review).where(Review.closed_at.is_(None)))
-                 if r.reviewer.casefold() in names]  # fmt: skip
+                 if email and r.reviewer.casefold() == email]  # fmt: skip
         items = list(
             await session.scalars(
                 select(ReviewItem).where(ReviewItem.review_id.in_([r.id for r in open_]))
@@ -287,7 +314,7 @@ async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
     actor = actor_of(request)
     async with state.sessionmaker() as session:
         found = await session.get(Review, review_id)
-        if found is None or found.reviewer.casefold() not in _names(request):
+        if found is None or not _email(request) or found.reviewer.casefold() != _email(request):
             raise fail(404, "not_found", "That review is not yours.")
         if found.closed_at:
             raise fail(409, "closed", "That review is finished.")
@@ -296,15 +323,14 @@ async def decide(review_id: str, body: DecideIn, request: Request) -> Response:
             raise fail(404, "not_found", "That item is not in this review.")
         if item.gone_at:
             raise fail(409, "gone", "That grant was already removed.")
+        if body.decision == "remove" and item.row.get("revoke", {}).get("kind") == "none":
+            raise fail(409, "always_there", "The break-glass account can't be removed: keep it.")
 
         async def work() -> None:
             item.decision, item.decided_at, item.decided_by = body.decision, state.clock(), actor
             item.reason = (body.reason or "").strip() or None
-            own = list(
-                await session.scalars(select(ReviewItem).where(ReviewItem.review_id == review_id))
-            )
-            if all(i.decision == "keep" or i.gone_at for i in own):
-                found.closed_at = state.clock()
+            await session.flush()
+            await access.close_done(session, state.clock())
             await session.commit()
 
         details = {"review": review_id, "key": body.key, "decision": body.decision, "reason": body.reason,

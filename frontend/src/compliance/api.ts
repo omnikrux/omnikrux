@@ -126,7 +126,7 @@ export interface AccessView {
   unmatched: AccessRow[]; services: AccessRow[]; leavers: string[];
   directory: { provider: string | null; read_at: string | null; error: string | null; stale: boolean } | null;
 }
-export interface Review { id: string; area: string; area_name: string; reviewer: string; started_at: string; started_by: string; closed_at: string | null; items: number; decided: number; removed: number; gone: number }
+export interface Review { id: string; area: string; area_name: string; reviewer: string; started_at: string; started_by: string; closed_at: string | null; cancelled: boolean; items: number; decided: number; removed: number; gone: number }
 export interface ReviewItem { key: string; row: AccessRow; decision: "keep" | "remove" | null; reason: string | null; decided_at: string | null; decided_by: string | null; gone_at: string | null }
 export interface Reviews { areas: { id: string; name: string; kind: string; items: number; whole: boolean }[]; reviews: Review[] }
 
@@ -143,6 +143,7 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
 export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
 export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putJson(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);
+export const cancelReview = ({ id, reason }: { id: string; reason: string }) => postEmpty(`/api/compliance/access/reviews/${encodeURIComponent(id)}/cancel`, { reason });
 export const decideItem = ({ id, ...body }: { id: string; key: string; decision: "keep" | "remove"; reason: string | null }) => postEmpty(`/api/compliance/me/reviews/${encodeURIComponent(id)}/decide`, body);
 /** Removes an OmniKrux grant through the hub's own audited route, as the signed-in person (Admin on OmniKrux). */
 export const removeGrant = (id: string) => deleteEmpty(`/api/hub/grants/${encodeURIComponent(id)}`);

@@ -91,7 +91,17 @@ def test_people_are_matched_by_directory_id_email_and_group_never_a_guess():
 def test_without_the_prefix_set_a_prefixed_name_matches_nobody():
     v = access.view(a_read(), [], {}, NOW)
     assert "d:oid-bo" not in by_key(v)
-    assert {r["subject"]["name"] for r in v["unmatched"]} == {"oidc:bo@x.io", "eve@x.io"}
+    # a Group no directory group is named after reaches nobody known: listed, never hidden
+    assert {r["subject"]["name"] for r in v["unmatched"]} == {"oidc:bo@x.io", "eve@x.io", "oidc:Ops"}
+
+
+def test_a_new_sign_in_after_the_directory_read_is_not_a_leaver():
+    h = hub()
+    h["users"].append({"id": "u-new", "kind": "sso", "name": "Nia", "email": "nia@x.io", "groups": [],
+                       "created_at": (NOW + timedelta(minutes=5)).isoformat()})  # fmt: skip
+    h["grants"].append(grant("g9", "u-new"))
+    v = access.view(a_read(h), [], {"c1": "oidc:"}, NOW)
+    assert by_key(v)["u:u-new"]["status"] == "unknown" and "u:u-new" not in v["leavers"]
 
 
 def test_an_email_two_people_share_matches_nobody():
@@ -158,6 +168,12 @@ def test_each_area_needs_a_finished_review_this_quarter():
     going = Review(id="r3", area="omnikrux", area_name="OmniKrux", reviewer="Ana", started_by="u-ada",
                    started_at=NOW - timedelta(days=1))  # fmt: skip
     assert a2([recent, old, going]) == {"omnikrux": "fail", "cluster:c1": "pass"}
+    cancelled = Review(id="r4", area="omnikrux", area_name="OmniKrux", reviewer="Ana", started_by="u-ada",
+                       started_at=NOW - timedelta(days=2), closed_at=NOW, cancelled=True)  # fmt: skip
+    assert a2([cancelled])["omnikrux"] == "fail"  # a cancelled review is never one
+    empty_but_cut = access.view(a_read(clusters={"c1": cluster(truncated=True)}), [], {}, NOW)
+    statuses = {r["target"]: r["status"] for r in access.results(empty_but_cut, [], NOW)[1:]}
+    assert statuses["cluster:c1"] == "unread"  # a cut list never shows "nobody to review"
 
 
 def test_a_removal_counts_once_a_later_whole_read_shows_it_gone():
@@ -180,9 +196,32 @@ def test_a_removal_counts_once_a_later_whole_read_shows_it_gone():
     )
     access.settle(before, [review], [kept, removed], NOW)
     assert removed.gone_at is None  # read before the decision
+    back = access.view(a_read(), [], {"c1": "oidc:"}, NOW)
+    removed.gone_at = NOW - timedelta(hours=1)
+    access.settle(back, [review], [kept, removed], NOW)
+    assert removed.gone_at is None and review.closed_at is None  # removed, then given back
     after = access.view(a_read(clusters={"c1": without}), [], {}, NOW)
     access.settle(after, [review], [kept, removed], NOW)
     assert removed.gone_at == NOW and review.closed_at == NOW
+
+
+def test_a_group_member_is_seen_gone_only_on_a_whole_people_read():
+    review = Review(id="r1", area="cluster:c1", area_name="prod", reviewer="Ana", started_by="u-ada",
+                    started_at=NOW - timedelta(days=1))  # fmt: skip
+    base = "m:b:RoleBinding/dev/devs/Group//oidc:Ops"
+
+    def removed(person):
+        return ReviewItem(review_id="r1", key=f"{base}:{person}", row={}, decision="remove",
+                          reason="left the team", decided_at=NOW - timedelta(hours=2))  # fmt: skip
+
+    down = access.view(a_read(hub(error="Not responding.")), [], {"c1": "oidc:"}, NOW)
+    item = removed("d:oid-ana")
+    access.settle(down, [review], [item], NOW)
+    assert item.gone_at is None  # the people were not read: nobody left the group
+    # Ana was decided on as a plain user, then the directory found her: the same member still
+    item = removed("u:u-ana")
+    access.settle(access.view(a_read(), [], {"c1": "oidc:"}, NOW), [review], [item], NOW)
+    assert item.gone_at is None
 
 
 # Through the app
@@ -271,31 +310,38 @@ async def test_a_review_runs_from_start_to_evidence(comp, app_for):
     a1 = next(r for r in scanned["issues"] if r["check"] == "A1")
     assert a1["status"] == "fail" and "Dan" in a1["found"]
     operator = await app_for("operator")
-    start = {"area": "omnikrux", "reviewer": "u-ada"}
+    nobody = {"area": "omnikrux", "reviewer": "who@x.io"}
+    assert (await operator.post("/api/compliance/access/reviews", json=nobody)).status_code == 422
+    start = {"area": "omnikrux", "reviewer": "ANA@x.io"}
     review = (await operator.post("/api/compliance/access/reviews", json=start)).json()
-    assert review["items"] == 3  # Ana's grant, Dan's grant, break-glass
+    assert review["items"] == 3 and review["reviewer"] == "ana@x.io"  # Ana, Dan, break-glass
     assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 409
-    member = await app_for("member")
+    member = await app_for("member", "ana@x.io")
     mine = (await member.get("/api/compliance/me/reviews")).json()
     assert [r["id"] for r in mine] == [review["id"]]
     keys = {i["row"]["subject"]["name"]: i["key"] for i in mine[0]["rows"]}
     decide = f"/api/compliance/me/reviews/{review['id']}/decide"
     no_reason = {"key": keys["Dan"], "decision": "remove"}
     assert (await member.post(decide, json=no_reason)).status_code == 422
+    always = {"key": keys["admin"], "decision": "remove", "reason": "nobody uses it"}
+    assert (await member.post(decide, json=always)).status_code == 409
     for name, decision in (("Ana", "keep"), ("admin", "keep"), ("Dan", "remove")):
         body = {"key": keys[name], "decision": decision, "reason": "left in June"}
         assert (await member.post(decide, json=body)).status_code == 204
-    status = (await operator.get(f"/api/compliance/access/reviews/{review['id']}")).json()
+    detail = f"/api/compliance/access/reviews/{review['id']}"
+    assert (await operator.get(detail)).status_code == 403  # the items are for Auditors
+    auditor = await app_for("auditor")
+    status = (await auditor.get(detail)).json()
     assert status["closed_at"] is None and status["removed"] == 1 and status["gone"] == 0
     # the grant is removed in the hub, then the next read shows it gone
     comp.hub.access["grants"] = [grant("g1", "u-ana")]
     again = (await admin.post("/api/compliance/scans")).json()
-    status = (await operator.get(f"/api/compliance/access/reviews/{review['id']}")).json()
+    status = (await auditor.get(detail)).json()
     assert status["closed_at"] and status["gone"] == 1
     a2 = next(
         r for r in again["passed"] if r["check"] == "A2" and r["title"].startswith("OmniKrux")
     )
-    assert "Reviewed by u-ada" in a2["found"]
+    assert "Reviewed by ana@x.io" in a2["found"]
     assert (await member.get("/api/compliance/me/reviews")).json() == []
     actions = [r["action"] for r in comp.hub.audit]
     assert actions.count("compliance_review_decide") == 3 and "compliance_review_start" in actions
@@ -311,12 +357,30 @@ async def test_a_reviewer_sees_only_their_own_reviews(comp, app_for):
     operator = await app_for("operator")
     review = (
         await operator.post(
-            "/api/compliance/access/reviews", json={"area": "omnikrux", "reviewer": "Ana"}
+            "/api/compliance/access/reviews", json={"area": "omnikrux", "reviewer": "ana@x.io"}
         )
     ).json()
-    member = await app_for("member")
-    assert (await member.get("/api/compliance/me/reviews")).json() == []
-    body = {"key": "g:g1", "decision": "keep"}
-    assert (
-        await member.post(f"/api/compliance/me/reviews/{review['id']}/decide", json=body)
-    ).status_code == 404
+    for member in (await app_for("member"), await app_for("member", "dan@x.io")):
+        assert (await member.get("/api/compliance/me/reviews")).json() == []
+        body = {"key": "g:g1", "decision": "keep"}
+        assert (
+            await member.post(f"/api/compliance/me/reviews/{review['id']}/decide", json=body)
+        ).status_code == 404
+
+
+async def test_an_operator_cancels_a_review_that_cannot_finish(comp, app_for):
+    an_access(comp)
+    await (await app_for()).post("/api/compliance/scans")
+    operator = await app_for("operator")
+    start = {"area": "omnikrux", "reviewer": "ana@x.io"}
+    review = (await operator.post("/api/compliance/access/reviews", json=start)).json()
+    cancel = f"/api/compliance/access/reviews/{review['id']}/cancel"
+    assert (await (await app_for("auditor")).post(cancel, json={"reason": "she left"})).status_code == 403
+    assert (await operator.post(cancel, json={"reason": ""})).status_code == 422
+    assert (await operator.post(cancel, json={"reason": "she left"})).status_code == 204
+    listed = (await operator.get("/api/compliance/access/reviews")).json()["reviews"]
+    assert listed[0]["cancelled"] and listed[0]["closed_at"]
+    assert (await (await app_for("member", "ana@x.io")).get("/api/compliance/me/reviews")).json() == []
+    # a new review of the area may start, and the cancelled one never counts
+    assert (await operator.post("/api/compliance/access/reviews", json=start)).status_code == 201
+    assert "compliance_review_cancel" in [r["action"] for r in comp.hub.audit]

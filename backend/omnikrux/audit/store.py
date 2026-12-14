@@ -185,6 +185,7 @@ Action = Literal[
     "compliance_access_prefix",
     "compliance_review_start",
     "compliance_review_decide",
+    "compliance_review_cancel",
     "audit_chain_start",
     "audit_prune",
     "audit_export",

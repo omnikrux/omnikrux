@@ -173,7 +173,9 @@ async def _run(state: Any, actor: str) -> Scan:
             # replaced each scan; split it once the Access pages feel slow
             await session.merge(AccessState(key="read", value=reach, at=started, by=actor))
             fresh = await access.stored(session)  # a reviewer may have decided since the read
-            access.settle(seen, fresh["reviews"], fresh["items"], started)
+            access.settle(seen, fresh["reviews"], fresh["items"], started, close=False)
+            await session.flush()
+            await access.close_done(session, started)
             passed = {(r["check"], r["target"]) for r in results if r["status"] == "pass"}
             for task in await session.scalars(select(Task).where(Task.done_at.is_(None))):
                 if (task.check_id, task.target) in passed:

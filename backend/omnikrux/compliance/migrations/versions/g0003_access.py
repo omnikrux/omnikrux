@@ -36,6 +36,7 @@ _TABLES = {
     started_at DATETIME NOT NULL,
     started_by VARCHAR NOT NULL,
     closed_at DATETIME,
+    cancelled BOOLEAN NOT NULL,
     PRIMARY KEY (id)""",
     "compliance_review_items": """
     review_id VARCHAR NOT NULL,

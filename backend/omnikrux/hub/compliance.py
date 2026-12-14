@@ -335,7 +335,7 @@ async def internal_access(request: Request) -> dict[str, Any]:
         raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
     people = request.app.state.people
     return {
-        "users": await people.users(),
+        "users": await people.users(created=True),
         "grants": await people.grants(),
         "tokens": await people.tokens(),
         "directory": await request.app.state.sso_directory.everyone(),

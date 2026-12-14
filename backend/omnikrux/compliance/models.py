@@ -161,10 +161,11 @@ class Review(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     area: Mapped[str] = mapped_column(String)
     area_name: Mapped[str] = mapped_column(String)
-    reviewer: Mapped[str] = mapped_column(String)  # a name or email, as a task's owner
+    reviewer: Mapped[str] = mapped_column(String)  # the reviewer's email, one person in the read
     started_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     started_by: Mapped[str] = mapped_column(String)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)  # closed without counting
 
 
 class ReviewItem(Base):

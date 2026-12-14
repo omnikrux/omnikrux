@@ -54,9 +54,11 @@ class SignedIn:
         await self.app(scope, receive, send)
 
 
-def as_person(app: str, role: str | None = "admin", person: str = "u-ada") -> dict[str, str]:
+def as_person(
+    app: str, role: str | None = "admin", person: str = "u-ada", email: str | None = None
+) -> dict[str, str]:
     """For an app's own tests: the identity header the hub adds for a signed-in person with
     `role` on `app` (none: signed in with no grant there)."""
     grants = (Grant(role, app),) if role else ()
-    who = Identity("user", person, person, person, "sso", grants)
+    who = Identity("user", person, person, person, "sso", grants, email)
     return {HEADER: who.encode()}

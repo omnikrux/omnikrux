@@ -317,6 +317,7 @@ export function Mine() {
             </li>
           ))}</ul></div>}
           {tasks.length > 0 && <div className={s.group}><h3>Tasks with your name</h3><ul className={s.list}>{tasks.map(t => <li key={t.id} className={s.scan}><b>{t.title}</b><span>{t.due ? `Due ${day(t.due)}` : ""}</span></li>)}</ul></div>}
+          <Failed error={reviews.error} />
           <MyReviews />
         </>;
       }}</Load>

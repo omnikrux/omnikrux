@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.compliance.checks import Check, _result, _task
@@ -101,6 +101,13 @@ def _fresh(stamp: Any, now: datetime) -> bool:
         return False
 
 
+def _after(stamp: Any, than: str) -> bool:
+    try:
+        return utc(datetime.fromisoformat(stamp)) > utc(datetime.fromisoformat(than))
+    except (TypeError, ValueError):
+        return False
+
+
 class People:
     """Everyone known: directory people (key "d:<id>") and OmniKrux users not in the directory
     (key "u:<id>"), with indexes by email and group. An email two people share matches nobody."""
@@ -128,12 +135,13 @@ class People:
                 continue
             key = self.of_user[u["id"]] = f"u:{u['id']}"
             glass = u.get("kind") == "break_glass"
-            # Not in a directory read: gone, unless there is no read to say so.
+            # Not in a directory read: gone, unless no read says so or they first signed in after it.
+            read_at = (directory or {}).get("read_at")
             status = (
                 "break_glass"
                 if glass
                 else "gone"
-                if directory and directory.get("read_at")
+                if read_at and not _after(u.get("created_at"), read_at)
                 else "unknown"
             )
             self.by[key] = {
@@ -152,6 +160,11 @@ class People:
             n.casefold(): gid for gid, n in groups.items() if names[n.casefold()] == 1
         }
         self.group_name = dict(groups)
+
+    def aliases(self, key: str) -> list[str]:
+        """Every key this person may have had: a user found in the directory moves from u: to d:."""
+        user = self.by.get(key, {}).get("user")
+        return [key, f"u:{user}"] if user and key.startswith("d:") else [key]
 
     def members(self, group: str) -> list[str]:
         gid = self.group.get(group) or self.group.get(group.casefold())
@@ -191,6 +204,7 @@ def _omnikrux(hub: dict, people: People, rows: list[dict]) -> None:
                 )
             )
             continue
+        members = people.members(g["subject"])
         rows.append(
             _row(
                 area,
@@ -200,8 +214,9 @@ def _omnikrux(hub: dict, people: People, rows: list[dict]) -> None:
                 what,
                 revoke,
             )
+            | {"members": len(members)}
         )
-        for person in people.members(g["subject"]):
+        for person in members:
             rows.append(_row(area, f"m:{g['id']}:{person}", "Group member", people.by[person]["name"],
                              f"{what}, through the group {g['subject']}",
                              {"kind": "idp", "group": g["subject"], "person": person}, person, "group"))  # fmt: skip
@@ -281,8 +296,10 @@ def _cluster(cluster_id: str, read: dict, prefix: str, people: People, rows: lis
             row["subject"]["id"] = f"{kind}:{shown}"
             if kind == "User" and bare is not None:
                 row["person"], row["match"] = people.find(bare)
-            elif kind == "Group" and bare is not None:
-                for person in people.members(bare):
+            elif kind == "Group":
+                members = people.members(bare) if bare is not None else []
+                row["members"] = len(members)
+                for person in members:
                     rows.append(row | {"key": f"m:{key}:{person}", "subject": {"kind": "Group member", "name": people.by[person]["name"], "id": row["subject"]["id"]},
                                        "what": f"{what}, through the group {bare}", "service": False,
                                        "revoke": {"kind": "idp", "group": bare, "person": person}, "person": person, "match": "group"})  # fmt: skip
@@ -348,7 +365,7 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
     for a in (cloud or {}).get("accounts", []):
         areas.append({"id": f"cloud:{a['id']}", "kind": "cloud", "name": a["name"], "provider": a["provider"],
                       # shortcut: IAM from AWS and Google Cloud inventories only, see infra/access.py
-                      "error": None if a.get("iam") else "IAM not read yet for this provider.",
+                      "error": _inventory(a, now) if a.get("iam") else "IAM not read yet for this provider.",
                       "truncated": bool(cloud.get("truncated")), "iam": bool(a.get("iam"))})  # fmt: skip
         _cloud(a, people, rows)
 
@@ -362,7 +379,7 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
             row["link"] = {"reason": lk.reason, "by": lk.by, "at": utc(lk.at).isoformat()}
         if row["service"]:
             services.append(row)
-        elif row["person"] is None and row["subject"]["kind"] != "Group":
+        elif row["person"] is None and (row["subject"]["kind"] != "Group" or not row.get("members")):
             unmatched.append(row)
     held: dict[str, list[dict]] = {}
     for row in rows:
@@ -388,7 +405,7 @@ def view(read: dict | None, links: list[Link], prefixes: dict[str, str], now: da
         "read_at": read.get("read_at"), "stale": stale, "areas": areas, "groups": [r for r in rows if r["subject"]["kind"] == "Group"],
         "people": shown, "unmatched": unmatched, "services": services, "leavers": leavers,
         "directory": d and {"provider": d.get("provider"), "read_at": d.get("read_at"), "error": d.get("error"), "stale": not people.whole},
-        "_rows": rows,
+        "_rows": rows, "_aliases": {k: people.aliases(k) for k in people.by},
     }  # fmt: skip
 
 
@@ -401,6 +418,17 @@ def kept(v: dict) -> dict:
         "leavers": v["leavers"],
         "rows": [{k: r[k] for k in ("area", "key", "person", "match", "service")} for r in v["_rows"]],
     }  # fmt: skip
+
+
+def _inventory(account: dict, now: datetime) -> str | None:
+    """Why the Cloud app's inventory of this account can't be trusted as current, or None."""
+    if account.get("error"):
+        return f"The last inventory failed: {account['error']}"
+    if not account.get("updated_at"):
+        return "The Cloud app has not read this account's inventory yet."
+    if not _fresh(account["updated_at"], now):
+        return f"The inventory was last read {account['updated_at']}, over two days ago."
+    return None
 
 
 # Checks
@@ -466,15 +494,17 @@ def results(v: dict, reviews: list[Review], now: datetime) -> list[dict]:
             continue
         title = f"{a['name']}: {REVIEWED.title.lower()}"
         done = [
-            r for r in reviews if r.area == a["id"] and r.closed_at and utc(r.closed_at) >= since
-        ]
+            r for r in reviews
+            if r.area == a["id"] and r.closed_at and not r.cancelled and utc(r.closed_at) >= since
+        ]  # fmt: skip
         items = sum(r["area"] == a["id"] for r in v["_rows"])
         if done:
             last = max(done, key=lambda r: utc(r.closed_at))
             words = f"Reviewed by {last.reviewer}, finished {utc(last.closed_at).date()}."
             out.append(_result(REVIEWED, "pass", words, a["id"], title))
-        elif a["error"]:
-            out.append(_result(REVIEWED, "unread", a["error"], a["id"], title))
+        elif a["error"] or a["truncated"]:
+            words = a["error"] or "Only part of the list was read."
+            out.append(_result(REVIEWED, "unread", words, a["id"], title))
         elif not items:
             out.append(
                 _result(
@@ -513,10 +543,18 @@ def whole(v: dict, area: str) -> bool:
     )
 
 
-def settle(v: dict, reviews: list[Review], items: list[ReviewItem], now: datetime) -> None:
-    """After a read: a removal not on a whole, later read is gone; a review with every item decided
-    and every removal gone is closed."""
+def settle(
+    v: dict, reviews: list[Review], items: list[ReviewItem], now: datetime, close: bool = True
+) -> None:
+    """After a read: a removal not on a whole, later read is gone, and one seen again is not; with
+    close, a review with every item decided and every removal gone is closed (in memory only:
+    stored reviews close through close_done)."""
     present = {r["key"] for r in v["_rows"]}
+    aliases = v.get("_aliases", {})
+    for r in v["_rows"]:
+        if r["key"].startswith("m:") and r["person"]:
+            base = r["key"][: -len(r["person"]) - 1]
+            present.update(f"{base}:{a}" for a in aliases.get(r["person"], ()))
     read_at = datetime.fromisoformat(v["read_at"]) if v["read_at"] else None
     by_review: dict[str, list[ReviewItem]] = {}
     for item in items:
@@ -525,12 +563,36 @@ def settle(v: dict, reviews: list[Review], items: list[ReviewItem], now: datetim
         if review.closed_at:
             continue
         own = by_review.get(review.id, [])
+        # A group member's grant is only seen gone when the people and groups were read whole too.
         for item in own:
-            if (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
-                    and utc(item.decided_at) < read_at and whole(v, review.area) and item.key not in present):  # fmt: skip
+            if not (whole(v, review.area) and (not item.key.startswith("m:") or whole(v, "omnikrux"))):
+                continue
+            if item.key in present:
+                item.gone_at = None
+            elif (item.decision == "remove" and not item.gone_at and read_at and item.decided_at
+                    and utc(item.decided_at) < read_at):  # fmt: skip
                 item.gone_at = now
-        if all(i.decision == "keep" or (i.decision == "remove" and i.gone_at) for i in own):
+        if close and all(i.decision == "keep" or (i.decision == "remove" and i.gone_at) for i in own):
             review.closed_at = now
+
+
+async def close_done(session, now: datetime) -> None:
+    """Close every open review whose items are all kept or seen gone, in one statement, so a
+    decision written at the same time is never lost under a close."""
+    pending = (
+        select(ReviewItem.review_id)
+        .where(
+            ReviewItem.review_id == Review.id,
+            or_(
+                ReviewItem.decision.is_(None),
+                and_(ReviewItem.decision == "remove", ReviewItem.gone_at.is_(None)),
+            ),
+        )
+        .exists()
+    )
+    await session.execute(
+        update(Review).where(Review.closed_at.is_(None), ~pending).values(closed_at=now)
+    )
 
 
 async def stored(session) -> dict:
