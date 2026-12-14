@@ -1,5 +1,6 @@
 .card, .tableCard { background: var(--okx-surface-2); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); }
-.tableCard { overflow-x: auto; margin-bottom: 10px; }
+/* relative: a hidden (absolute) label in a header cell must be clipped by this box, not widen the page. */
+.tableCard { position: relative; overflow-x: auto; margin-bottom: 10px; }
 .sso { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 16px; margin-bottom: 20px; }
 .facts { display: flex; flex-wrap: wrap; gap: 24px; margin: 0 0 0 auto; font-size: 13px; color: var(--okx-text-muted); }
 .facts dd { margin: 0; color: var(--okx-text); font-weight: 500; }
