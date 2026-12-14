@@ -1,6 +1,6 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
   acceptItem, addEvidence, deleteEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useEvidenceFiles,
@@ -211,6 +211,8 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   const save = useIsmsChange(savePolicy);
   const publish = useIsmsChange(publishPolicy);
   const own = p.custom && admin ? library.data : undefined;
+  const row = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (open) row.current?.scrollIntoView?.(); }, [open]);
   const [dirty, setDirty] = useState(false);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -220,7 +222,7 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   };
   return (
     <li>
-      <details className={s.issue} open={open}>
+      <details ref={row} className={s.issue} open={open}>
         <summary>
           <span className={s.badge} data-g={p.version ? p.unpublished ? "warn" : "done" : undefined}>{p.version ? p.unpublished ? "Edited" : "Published" : p.custom ? "Draft" : "Template"}</span>
           <b>{p.title}</b>
