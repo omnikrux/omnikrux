@@ -39,5 +39,8 @@ spec:
     - from:
         - podSelector:
             matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
-      ports: [{port: 8082}, {port: 8083}, {port: 8084}, {port: 8085}]
+      ports:
+        {{- range include "omnikrux.appPorts" . | fromJson }}
+        - port: {{ . }}
+        {{- end }}
 {{- end }}

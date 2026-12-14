@@ -118,6 +118,9 @@ def check_keys_and_policies(docs: list[dict]) -> None:
     [rule] = hub["ingress"]  # the internal port, from the apps only: 8080 is open to no one
     assert rule["ports"] == [{"port": 8081}] and rule["from"][0]["podSelector"]
     [rule] = apps["ingress"]
+    app_ports = {c["ports"][0]["containerPort"] for _, c in _containers(docs) if c["name"] != "hub"}
+    assert len(app_ports) == len(APPS)
+    assert {p["port"] for p in rule["ports"]} == app_ports
     assert rule["from"] == [
         {
             "podSelector": {
