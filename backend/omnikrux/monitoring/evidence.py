@@ -8,18 +8,19 @@ import json
 from datetime import timedelta
 
 from fastapi import APIRouter, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from omnikrux.monitoring.alerts import owed as owing
 from omnikrux.monitoring.alerts.api import SilenceProblemOut, SilencesOut, list_silences
 from omnikrux.monitoring.alerts.silences import matches as silence_matches
-from omnikrux.monitoring.alerts.store import KEEP_FOR
+from omnikrux.monitoring.alerts.store import DELIVERIES_TOTAL, KEEP_FOR
 from omnikrux.monitoring.models import AlertHistoryRow, AlertOwedRow, DeliveryRow, now, utc
 
 internal = APIRouter(prefix="/internal")
 
 # Caps keep the answer under the relay's limit; a cut answer says so and never passes a check.
 RULES, CONTACTS, ITEMS = 500, 200, 200
+PROJECTS = 5000  # over all rules
 SENT_WITHIN = timedelta(hours=1)  # a firing younger than this may still be on its way
 SILENCE_SECONDS = 5  # under the relay's 8, so a silent Alertmanager doesn't lose the whole answer
 
@@ -37,6 +38,9 @@ async def evidence(request: Request) -> dict:
 
     async with services.sessionmaker() as session:
         deliveries = list(await session.scalars(select(DeliveryRow).where(DeliveryRow.ok)))
+        logged, oldest = (
+            await session.execute(select(func.count(), func.min(DeliveryRow.at)))
+        ).one()
         waiting = list(
             await session.scalars(select(AlertOwedRow).order_by(AlertOwedRow.created_at))
         )
@@ -79,7 +83,9 @@ async def evidence(request: Request) -> dict:
         rule = by_rule.get(target.rule_id) if target else None
         # Deleting a contact point deletes its deliveries and changes the rule, so for a firing
         # older than that change the log proves nothing either way.
-        if rule is None or rule.updated_at > at:
+        # A full delivery log has dropped its oldest rows while the firings stay.
+        pushed_out = logged >= DELIVERIES_TOTAL and at < utc(oldest)
+        if rule is None or rule.updated_at > at or pushed_out:
             unproven += 1
             continue
         project = projects.get(target.project_id)
@@ -122,6 +128,13 @@ async def evidence(request: Request) -> dict:
             "last_eval_at": target.last_eval_at and utc(target.last_eval_at).isoformat(),
         }
 
+    listed, room = [], PROJECTS
+    for r in every[:RULES]:
+        mine = [of_project(t) for t in targets if t.rule_id == r.id]
+        listed.append((r, mine[:room]))
+        room -= len(mine[:room])
+    cut_projects = sum(t.rule_id in by_rule for t in targets) > PROJECTS
+
     return {
         "read_at": moment.isoformat(),
         "history_days": KEEP_FOR.days,
@@ -134,9 +147,9 @@ async def evidence(request: Request) -> dict:
                 "every_seconds": r.condition.every_seconds,
                 "contact_ids": list(r.contact_point_ids),
                 "receiver": r.channel.receiver if r.channel else None,
-                "projects": [of_project(t) for t in targets if t.rule_id == r.id],
+                "projects": mine,
             }
-            for r in every[:RULES]
+            for r, mine in listed
         ],
         "contacts": [
             {
@@ -165,6 +178,7 @@ async def evidence(request: Request) -> dict:
         "truncated": any(
             (
                 len(every) > RULES,
+                cut_projects,
                 len(points) > CONTACTS,
                 len(waiting) > ITEMS,
                 len(unsent) > ITEMS,

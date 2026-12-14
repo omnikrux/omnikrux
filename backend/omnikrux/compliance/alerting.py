@@ -8,7 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from omnikrux.compliance.access import STALE, _relay, _some
-from omnikrux.compliance.checks import Check, Unread, _result, _task
+from omnikrux.compliance.checks import BY_ID, Check, Unread, _result, _task
 
 WORKED_WITHIN = timedelta(days=90)
 OWED_LIMIT = timedelta(hours=1)
@@ -62,6 +62,10 @@ ROTA = _check(
     "Cover each listed time, days off included.",
 )
 CHECKS = (RULES, CONTACTS, NOTIFIED, SILENCES, ROTA)
+BY_ID.update({c.id: c for c in CHECKS})  # none of these can be attested
+# shortcut: no capacity check, add one when alert rules carry a kind.
+# shortcut: M3 looks back only as far as Monitoring keeps history (7 days), not the whole
+# audit period; the daily scans add up to the longer record.
 
 
 async def read(state: Any, now: datetime) -> dict:
@@ -124,7 +128,7 @@ def _rules(m: dict, cluster_id: str, now: datetime) -> str:
             else:
                 broken.append(f"{rule['name']} in {p['name']} ({p['state'].replace('_', ' ')})")
     if found:
-        return f"{len(found)} active alert rules are evaluated."
+        return f"Active alert rules evaluated: {len(found)}."
     _cut(m)
     if broken:
         raise Failed("No active rule reaches its alert tool: " + _some(broken) + ".")
@@ -141,14 +145,20 @@ def _contacts(m: dict, now: datetime) -> str:
     bad = []
     for rule in (r for r in active if r["engine"] != "tool"):
         mine = [points[i] for i in rule["contact_ids"] if i in points]
-        if not mine:
-            bad.append(f"{rule['name']} (no contact point)")
-        elif not any(
+        if any(
             c["last_ok_at"] and now - datetime.fromisoformat(c["last_ok_at"]) <= WORKED_WITHIN
             for c in mine
         ):
-            names = ", ".join(c["name"] for c in mine)
-            bad.append(f"{rule['name']} ({names}: no delivery that worked on record in 90 days)")
+            continue
+        if len(mine) < len(rule["contact_ids"]):
+            _cut(m)  # the point that works may be among those left out
+        where = ", ".join(p["name"] for p in rule["projects"] if p["name"])
+        name = f"{rule['name']} in {where}" if where else rule["name"]
+        if not mine:
+            bad.append(f"{name} (no contact point)")
+        else:
+            points_named = ", ".join(c["name"] for c in mine)
+            bad.append(f"{name} ({points_named}: no delivery that worked on record in 90 days)")
     if bad:
         raise Failed(_some(bad) + ".")
     _cut(m)

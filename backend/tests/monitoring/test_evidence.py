@@ -4,7 +4,10 @@ import json
 from datetime import timedelta
 from types import SimpleNamespace
 
+from sqlalchemy import delete
+
 from omnikrux.config import Settings
+from omnikrux.monitoring import evidence as module
 from omnikrux.monitoring.app import create_app
 from omnikrux.monitoring.evidence import evidence
 from omnikrux.monitoring.models import (
@@ -12,6 +15,7 @@ from omnikrux.monitoring.models import (
     AlertOwedRow,
     AlertRuleRow,
     AlertTargetRow,
+    DeliveryRow,
     now,
 )
 from tests.hub.split import KEY
@@ -21,7 +25,7 @@ API = "/api/monitoring"
 
 
 async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
-    monitoring_app, linked_project
+    monitoring_app, linked_project, monkeypatch
 ):
     http, app = monitoring_app
     services = app.state.monitoring
@@ -94,11 +98,22 @@ async def test_evidence_lists_rules_contacts_owed_firings_and_silences(
     assert out["problems"] == [] and out["truncated"] is False
     assert "hooks.test" not in json.dumps(out) and out["unproven"] == 0
 
+    # A full delivery log may have dropped what was sent; too many projects cut the answer.
+    monkeypatch.setattr(module, "DELIVERIES_TOTAL", 1)
+    monkeypatch.setattr(module, "PROJECTS", 0)
+    async with services.sessionmaker.begin() as session:
+        await session.execute(delete(DeliveryRow))  # only a newer delivery is left
+    await services.contact_points.add_delivery(point.id, target.id, "firing", True, None, now())
+    out = await evidence(SimpleNamespace(app=app))
+    assert (out["unsent"], out["unproven"], out["truncated"]) == ([], 2, True)
+    assert out["rules"][0]["projects"] == []
+    monkeypatch.undo()
+
     # Changed since it fired: an unsent firing proves nothing.
     async with services.sessionmaker.begin() as session:
         (await session.get(AlertRuleRow, rule["id"])).updated_at = now()
     out = await evidence(SimpleNamespace(app=app))
-    assert (out["unsent"], out["unproven"]) == ([], 1)
+    assert (out["unsent"], out["unproven"]) == ([], 2)
 
     # A rule that runs in its own tool has no delivery of ours to look for.
     async with services.sessionmaker.begin() as session:

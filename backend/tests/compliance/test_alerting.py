@@ -71,8 +71,10 @@ def test_each_failure_names_what_is_wrong():
                                         "end": "2026-12-20T22:00:00+00:00"}])  # fmt: skip
     found = run(m, c, [*CLUSTERS, {"id": "c2", "name": "dev"}])
     assert set(statuses(found).values()) == {"fail"}
-    assert "Disk full (no contact point)" in found["M2"]["found"]
-    assert "Old (Pager: no delivery that worked on record in 90 days)" in found["M2"]["found"]
+    assert "Disk full in Shop (no contact point)" in found["M2"]["found"]
+    assert (
+        "Old in Shop (Pager: no delivery that worked on record in 90 days)" in found["M2"]["found"]
+    )
     assert "Disk full to Pager" in found["M3"]["found"] and "Old fired" in found["M3"]["found"]
     assert 'team="a"' in found["M4"]["found"] and "by Ana" in found["M4"]["found"]
     # the gap in the rota's own zone, by date and hour
@@ -90,6 +92,9 @@ def test_missing_old_cut_or_tool_reads_never_pass():
     cut = run(monitoring(truncated=True), calendar(truncated=True))
     assert statuses(cut) == {"M1": "pass"} | dict.fromkeys(["M2", "M3", "M4", "M5"], "unread")
     assert statuses(run(monitoring(unproven=1), calendar()))["M3"] == "unread"
+    left_out = monitoring(rules=[rule(contact_ids=["p1", "gone"])], contacts=[], truncated=True)
+    assert statuses(run(left_out, calendar()))["M2"] == "unread"
+    assert not any(alerting.BY_ID[c.id].attest for c in alerting.CHECKS)
     tool = run(monitoring(rules=[rule(engine="tool")]), calendar())
     assert statuses(tool)["M2"] == statuses(tool)["M3"] == "unread"
     assert "High latency" in tool["M2"]["found"]
