@@ -44,7 +44,7 @@ export function Overview() {
       <section className={`${s.island} ${s.hero}`} aria-labelledby="cmp-process">
         <h2 id="cmp-process">{PROCESS_TITLE}</h2>
         <div className={s.three}>
-          <div><h3>What it checks</h3><p>How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections.</p></div>
+          <div><h3>What it checks</h3><p>How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections. In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are.</p></div>
           <div><h3>What it changes</h3><p>No setting on its own. You apply each fix, and turning compliance mode on sets the strict sign-in and session rules. Every change is written to the audit trail.</p></div>
           <div><h3>What stays your company’s work</h3><p>Policies, people, suppliers, the identity provider’s own MFA and the audit itself. These become tasks with an owner, and attestations you sign.</p></div>
         </div>

@@ -8,6 +8,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, FastAPI, Request
 from pydantic import BaseModel, Field
@@ -19,6 +20,7 @@ from omnikrux.actions.pipeline import PlanStore
 from omnikrux.actions.pipeline import router as actions_router
 from omnikrux.appkit import (
     AppIdentity,
+    HubAnswered,
     HubClient,
     HubClusters,
     RemoteAudit,
@@ -33,8 +35,11 @@ from omnikrux.exec.api import router as exec_router
 from omnikrux.exec.sweep import NodeShellSweeper
 from omnikrux.kube.client import CloudApiClient
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
+from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kube.source import KubeResourceSource
 from omnikrux.kubernetes import KUBERNETES_VERSION
+from omnikrux.kubernetes.security import summary as security_summary
+from omnikrux.kubernetes.security import words
 from omnikrux.logs.api import router as logs_router
 from omnikrux.metrics.api import router as metrics_router
 from omnikrux.metrics.cache import MetricsCache
@@ -117,6 +122,21 @@ async def changed(request: Request) -> dict:
 async def uses(cluster_id: str) -> dict:
     # Watches, streams and forwards end with the cluster; nothing kept on it to warn about.
     return {"items": []}
+
+
+@internal.get("/security/{cluster_id}")
+async def security(cluster_id: str, request: Request) -> dict:
+    """The cluster's security summary, read only, for the Compliance app through the hub relay
+    (the relay lets only Compliance ask). A cluster that can't be opened answers in words."""
+    state = request.app.state
+    try:
+        async with state.connections.api(cluster_id) as api:
+            return await security_summary(api, datetime.now(UTC))
+    except KeyError:
+        return {"error": "OmniKrux doesn't know this cluster."}
+    except (*KUBE_ERRORS, HubAnswered) as exc:
+        cloud = await state.registry.is_cloud(cluster_id)
+        return {"error": words(exc, "open the cluster connection", cloud=cloud)}
 
 
 @internal.post("/streams/removing")

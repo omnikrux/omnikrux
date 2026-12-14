@@ -26,7 +26,31 @@ export interface Process {
   on: boolean | null; scan: ScanRow | null; open_blockers: number; issues: Issue[];
   passed: { check: string; title: string; found: string; controls: string[] }[]; tasks: Task[]; risks: Risk[]; scans: ScanRow[];
 }
-export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[] }; results: Result[] }
+export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[]; security?: SecurityRead }; results: Result[] }
+
+// What a scan kept of each cluster's security summary and of the Cloud grade (compliance/security.py).
+export type Part<T> = { items: T[]; truncated: boolean; scanned?: number; error?: never } | { error: string } | null;
+export interface Vuln { id: string; severity: string; package: string; installed: string; fixed: string | null; published: string | null }
+interface Workload { namespace: string; workload: string; container: string | null; updated: string | null }
+export interface VulnReport extends Workload { image: string | null; counts: Record<"critical" | "high" | "medium" | "low", number>; top: Vuln[] }
+export interface AuditReport extends Workload { failed: { id: string; title: string; severity: string }[] }
+export interface SecretReport extends Workload { image: string | null; secrets: { rule: string; title: string; severity: string; target: string }[] }
+export interface Tls { namespace: string; name: string; certificate: string | null; subject?: string | null; issuer?: string | null; dns?: string[]; not_after?: string; error?: string }
+export interface Managed { namespace: string; name: string; secret: string; ready: boolean; not_after: string | null; dns: string[] }
+export interface SecretRow { namespace: string; name: string; type: string; created: string; service_account: string | null }
+export type Trivy = { error: string } | { installed: false } | {
+  installed: true; newest: string | null;
+  vulnerabilities: { reports: number; critical: number; high: number; items: VulnReport[]; truncated: boolean } | { error: string };
+  config: Part<AuditReport>; secrets: Part<SecretReport>;
+};
+export type ClusterRead = { name: string; error: string } | {
+  name: string; read_at: string; trivy: Trivy;
+  certificates: { tls: Part<Tls>; cert_manager: { installed: false } | { error: string } | { installed: true; items: Managed[]; truncated: boolean } };
+  secrets: { count: number; credentials: number; items: SecretRow[]; truncated: boolean } | { error: string } | null;
+};
+export interface CloudFinding { rule: string; title: string; severity: string; resource: string; type: string; region: string | null; found_at: string }
+export interface CloudAccount { id: string; name: string; provider: string; graded_at: string | null; updated_at: string | null; error: string | null; score: number | null; letter: string | null; open: number; findings: CloudFinding[] }
+export interface SecurityRead { clusters: Record<string, ClusterRead>; cloud: { accounts: CloudAccount[]; truncated: boolean } | { error: string } | null }
 
 const PROCESS = ["compliance", "process"];
 // The library ships with the app: it changes only with a new version.

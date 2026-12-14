@@ -38,11 +38,12 @@ const fresh = { on: null, scan: null, open_blockers: 0, issues: [], passed: [], 
 let status = 200;
 let view: object = fresh;
 let calls: { method: string; url: string; body?: unknown }[] = [];
+let security: object | null = null;
 function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/controls") return library;
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
   if (method === "POST" && url === "/api/compliance/on") return { ...view, on: true };
-  if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }] }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
+  if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }], ...(security ? { security } : {}) }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
   if (url === "/api/compliance/me") return { policies: [{ id: "access-control", title: "Access control", version: 2, body: "Least access.", accepted: false }], training: [], tasks: [] };
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk") return [];
@@ -50,7 +51,7 @@ function answer(method: string, url: string): unknown {
   return {};
 }
 beforeEach(() => {
-  status = 200; view = fresh; calls = [];
+  status = 200; view = fresh; calls = []; security = null;
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -275,5 +276,78 @@ describe("ISMS core", () => {
     expect(countedOver(failed)).toBe(`Acceptance is counted over the active members of Staff in the sign-in directory, as read ${when(read.read_at)}. That read is more than two days old. The directory read at ${when(failed.failed_at)} failed: The directory answered 401.`);
     expect(countedOver({ ...failed, list: "signed_in", read_at: null })).toMatch(/^Acceptance is counted over the people who have signed in\. The directory read at .* failed/);
     expect(countedOver(null)).toMatch(/can't be read just now/);
+  });
+});
+
+const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const vuln = { namespace: "shop", workload: "ReplicaSet/web", container: "app", image: "docker.io/shop:1.2", updated: at(0),
+  counts: { critical: 2, high: 1, medium: 0, low: 0 }, top: [{ id: "CVE-2026-1", severity: "CRITICAL", package: "openssl", installed: "3.0.1", fixed: "3.0.9", published: "2026-10-01T00:00:00Z" }] };
+const prod = {
+  name: "prod", read_at: at(0),
+  trivy: { installed: true, newest: at(0), vulnerabilities: { reports: 4, critical: 2, high: 1, items: [vuln], truncated: false },
+    config: { items: [{ namespace: "shop", workload: "Deployment/web", container: null, updated: at(0), failed: [{ id: "KSV017", title: "Privileged container", severity: "HIGH" }] }], truncated: false, scanned: 9 },
+    secrets: { items: [], truncated: false, scanned: 4 } },
+  certificates: { tls: { items: [
+    { namespace: "shop", name: "old-tls", certificate: null, subject: "old.example", issuer: "Shop CA", dns: [], not_after: at(-3) },
+    { namespace: "shop", name: "web-tls", certificate: null, subject: "shop.example", issuer: "Shop CA", dns: [], not_after: at(10.5) },
+  ], truncated: false }, cert_manager: { installed: false } },
+  secrets: { count: 7, credentials: 1, truncated: false, items: [{ namespace: "shop", name: "db-password", type: "Opaque", created: at(-500), service_account: null }] },
+};
+
+describe("Security", () => {
+  beforeEach(() => { view = scanned; });
+
+  it("shows each cluster's vulnerabilities, and a cluster without Trivy, an old read or no answer as such", async () => {
+    security = { clusters: { c1: prod, c2: { ...prod, name: "test", read_at: at(-3), trivy: { installed: false } }, c3: { name: "edge", error: "Kubernetes is not responding." }, c4: { ...prod, name: "stale", trivy: { ...prod.trivy, newest: at(-5), vulnerabilities: { reports: 0, critical: 0, high: 0, items: [], truncated: false }, config: { items: [], truncated: false } } } }, cloud: null };
+    go("#/compliance/vulnerabilities");
+    show();
+    expect(await screen.findByRole("heading", { name: "prod" })).toBeTruthy();
+    expect(screen.getByText("docker.io/shop:1.2")).toBeTruthy();
+    expect(screen.getByText("2 critical")).toBeTruthy();
+    expect(screen.getByText(/openssl 3\.0\.1, fixed in 3\.0\.9/)).toBeTruthy();
+    expect(screen.getByText(/KSV017 Privileged container/)).toBeTruthy();
+    expect(screen.getByText(/shop\/Deployment\/web/)).toBeTruthy();
+    expect(screen.getByText("Trivy Operator is not installed in this cluster")).toBeTruthy();
+    expect(screen.getByText("Read 3 days ago, not current")).toBeTruthy();
+    expect(screen.getByText("Did not answer")).toBeTruthy();
+    expect(screen.getAllByText("Reports not current")).toHaveLength(1); // only the stale cluster
+    expect(screen.getByText(/Kubernetes is not responding\. Nothing from this cluster is current\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Vulnerabilities" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("orders certificates by expiry and flags old credentials", async () => {
+    security = { clusters: { c1: prod }, cloud: null };
+    go("#/compliance/certificates");
+    show();
+    expect(await screen.findByText("Expired")).toBeTruthy();
+    expect(screen.getByText("10 days left")).toBeTruthy();
+    const names = screen.getAllByText(/^shop\/(old|web)-tls$/).map(e => e.textContent);
+    expect(names).toEqual(["shop/old-tls", "shop/web-tls"]);
+    expect(screen.getByText(/cert-manager is not installed/)).toBeTruthy();
+    act(() => { go("#/compliance/secrets"); dispatchEvent(new HashChangeEvent("hashchange")); });
+    expect(await screen.findByText("shop/db-password")).toBeTruthy();
+    expect(screen.getByText("Over a year")).toBeTruthy();
+    expect(screen.getByText(/7 Secrets, 1 of them hold a credential/)).toBeTruthy();
+  });
+
+  it("shows the Cloud grade as the Cloud app gave it, or says no account is connected", async () => {
+    security = { clusters: {}, cloud: null };
+    go("#/compliance/cloud");
+    const { unmount } = show();
+    expect(await screen.findByText("No Cloud account is connected")).toBeTruthy();
+    unmount();
+    security = { clusters: {}, cloud: { truncated: false, accounts: [{ id: "a1", name: "Shop AWS", provider: "aws", graded_at: at(0), updated_at: at(0), error: null, score: 72, letter: "C", open: 1,
+      findings: [{ rule: "s3_public", title: "Bucket is public", severity: "high", resource: "logs", type: "s3_bucket", region: "eu-west-1", found_at: at(-1) }] }] } };
+    show();
+    expect(await screen.findByText("Bucket is public")).toBeTruthy();
+    expect(screen.getByText("Security C, 72 of 100")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open in Cloud" }).getAttribute("href")).toBe("#/infra/grade");
+  });
+
+  it("says nothing was read before the first scan", async () => {
+    view = fresh;
+    go("#/compliance/secrets");
+    show();
+    expect(await screen.findByText("Nothing has been read yet")).toBeTruthy();
   });
 });

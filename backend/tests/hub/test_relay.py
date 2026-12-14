@@ -156,3 +156,49 @@ async def test_relay_passes_the_person_along(tmp_path):
             status, body = await call("POST", url, json={}, headers=headers)
             assert (status, body["detail"]["code"]) == (400, "bad_identity")
         assert len(got) == 2
+
+
+async def test_relay_lets_only_the_named_caller_through(tmp_path):
+    """Compliance reads the cluster and Cloud security summaries; no other app may, and
+    Compliance reaches nothing else of theirs."""
+    api, hits = FastAPI(), []
+
+    @api.get("/internal/security/{cluster}")
+    async def security(cluster: str):
+        hits.append(cluster)
+        return {"cluster": cluster}
+
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        status, _ = await call(
+            "POST",
+            f"{s.internal}/internal/apps/heartbeat",
+            json=heartbeat(
+                "kubernetes", f"http://127.0.0.1:{sock.getsockname()[1]}", prefixes=["/api/watch"]
+            ),
+            headers={HEADER: KEYS["kubernetes"]},
+        )
+        assert status == 200
+
+        async def get(path: str, app: str):
+            return await call(
+                "GET", f"{s.internal}/internal/relay/{path}", headers={HEADER: KEYS[app]}
+            )
+
+        assert await get("kubernetes/security/c1", "compliance") == (200, {"cluster": "c1"})
+        for app in ("email", "monitoring", "calendar"):
+            status, body = await get("kubernetes/security/c1", app)
+            assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
+        status, body = await get("kubernetes/clusters", "compliance")
+        assert (status, body["detail"]["code"]) == (400, "bad_relay_path")
+        # Email still reaches Calendar's invites, and Compliance does not
+        status, body = await relay(s, "calendar/invites", json={})
+        assert body["detail"]["code"] == "app_not_installed"  # allowed, just not installed
+        status, body = await call(
+            "POST",
+            f"{s.internal}/internal/relay/calendar/invites",
+            json={},
+            headers={HEADER: KEYS["compliance"]},
+        )
+        assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
+        assert hits == ["c1"]

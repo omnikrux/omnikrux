@@ -1066,6 +1066,59 @@ def finding_out(
     }  # fmt: skip
 
 
+internal = APIRouter(prefix="/internal")
+
+
+@internal.get("/security")
+async def security(session: Session) -> dict:
+    """Each account's security score and open security findings, read only, for the Compliance
+    app through the hub relay (only Compliance may ask). The whole install, as the grade has it:
+    nothing is graded again here."""
+    # shortcut: every Viewer on Compliance sees all accounts, not only their Cloud scopes; pass the
+    # person's scopes through the relay once Compliance shows findings per person.
+    accounts = list(await session.scalars(select(Account).order_by(Account.name, Account.id)))
+    grades = {g.account_id: g for g in await session.scalars(select(Grade))}
+    rows = (await session.execute(
+        select(Finding, Resource)
+        .join(Resource, Resource.id == Finding.resource_id)
+        .where(Finding.status == "open", Finding.category == "security")
+        .order_by(Finding.found_at, Finding.id)
+        .limit(FINDINGS_CAP + 1)
+    )).all()  # fmt: skip
+    failing = set((await session.execute(  # every one, past the cap too: the score needs them
+        select(Finding.resource_id, Finding.rule)
+        .where(Finding.status == "open", Finding.category == "security")
+    )).all())  # fmt: skip
+    found: dict[str, list[dict]] = defaultdict(list)
+    for f, r in rows[:FINDINGS_CAP]:
+        rule = RULES.get(f.rule)
+        found[f.account_id].append({
+            "rule": f.rule, "title": rule.title if rule else f.rule, "severity": f.severity,
+            "resource": r.name, "type": r.type, "region": r.region, "found_at": iso(f.found_at),
+        })  # fmt: skip
+
+    def score(g: Grade | None) -> int | None:
+        checked = passed = 0
+        for rid, line in (g.checks if g else {}).items():
+            for rule_id in line.split():
+                rule = RULES.get(rule_id)
+                if rule is not None and rule.category == "security":
+                    checked += WEIGHT[rule.severity]
+                    passed += 0 if (rid, rule_id) in failing else WEIGHT[rule.severity]
+        return _score(checked, passed)
+
+    out = []
+    for a in accounts:
+        g, points = grades.get(a.id), score(grades.get(a.id))
+        out.append({
+            "id": a.id, "name": a.name, "provider": a.provider,
+            "graded_at": iso(g.graded_at) if g else None, "updated_at": iso(a.updated_at),
+            "error": (a.error or {}).get("message"), "score": points, "letter": letter(points),
+            "findings": found[a.id],
+        })  # fmt: skip
+    return {"accounts": out, "truncated": len(rows) > FINDINGS_CAP}
+
+
 @router.get("/grade/findings")
 async def findings(
     request: Request,

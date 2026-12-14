@@ -370,9 +370,13 @@ async def audit_finish_open(body: FinishOpenIn, request: Request) -> dict[str, b
 
 RELAY_SECONDS = 8  # under the callers' own 10 s, so the hub's clean 503 arrives first
 RELAY_MAX_BODY = 1_500_000
-# What one app may ask of another: only these first path segments, so a relay never reaches
-# an app's hub-only routes (forget, removed streams).
-RELAY_ALLOWED = {"calendar": ("invites",)}
+# What one app may ask of another: only these first path segments, and only from these
+# callers, so a relay never reaches an app's hub-only routes (forget, removed streams).
+RELAY_ALLOWED = {
+    "calendar": {"invites": ("email",)},
+    "kubernetes": {"security": ("compliance",)},  # read-only cluster security summaries
+    "infra": {"security": ("compliance",)},  # the Cloud grade's security findings, read only
+}
 _RELAY_PATH = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
 
 
@@ -389,8 +393,11 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         raise _relay_error(400, "bad_relay_path", "That app can't be called this way.")
     if not _RELAY_PATH.fullmatch(path) or ".." in path.split("/"):
         raise _relay_error(400, "bad_relay_path", "That path can't be relayed.")
-    if path.split("/")[0] not in RELAY_ALLOWED.get(app_id, ()):
+    callers = RELAY_ALLOWED.get(app_id, {}).get(path.split("/")[0])
+    if callers is None:
         raise _relay_error(400, "bad_relay_path", "That path can't be relayed.")
+    if caller(request) not in callers:
+        raise _relay_error(403, "relay_not_allowed", "That app can't make this call.")
     directory: AppDirectory = request.app.state.directory
     app = directory.get(app_id)
     if app is None:

@@ -188,7 +188,7 @@ def test_unreadable_facts_are_one_blocker_of_their_own():
     ]
 
 
-def test_each_cluster_is_an_issue_until_clusters_are_checked():
+def test_a_cluster_not_read_is_an_issue():
     results = run(clusters=[{"id": "c1", "name": "prod"}])
     found = result(results, "K0", "c1")
     assert found["status"] == "unread"

@@ -6,13 +6,14 @@ import { useLibrary, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
 import { Audits, Evidence, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
+import { Security, SECURITY, SECURITY_TITLE } from "./Security";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
 // Annex A's four themes, by the first digit of the id.
 const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
-const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits"] as const;
+const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY] as const;
 type Page = { page: "overview" | "controls" | (typeof PLAIN)[number] } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
@@ -23,6 +24,8 @@ function pageOf(hash: string): Page {
   if (!m[2]) return { page: m[1] === "controls" ? "controls" : "overview" };
   return { page: m[1] === "controls" ? "control" : "scan", id: decodeURIComponent(m[2]) };
 }
+
+const isSecurity = (page: Page["page"]): page is (typeof SECURITY)[number] => (SECURITY as readonly string[]).includes(page);
 
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
@@ -64,11 +67,13 @@ function Full() {
           <a href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
           <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
           <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
+          <h3>Security</h3>
+          {SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
         </nav>
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
             : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies /> : at.page === "mine" ? <Mine />
-            : at.page === "scan" ? <ScanPage id={at.id} /> : library.isError ? (
+            : at.page === "scan" ? <ScanPage id={at.id} /> : isSecurity(at.page) ? <Security page={at.page} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (
             <p className={s.hint} role="status">Loading the controls…</p>
