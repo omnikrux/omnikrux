@@ -16,6 +16,13 @@ export const CODE_LABEL = { not_yet: "Not in code yet", in_code: "In code", exce
 export type CodeStatus = keyof typeof CODE_LABEL;
 const CODE_TONE = { in_code: "ok", needs_you: "warn" } as Partial<Record<CodeStatus, string>>;
 export const Coded = ({ status }: { status: CodeStatus }) => <span className={status === "not_yet" ? styles.own : base.badge} data-tone={CODE_TONE[status]}>{CODE_LABEL[status]}</span>;
+/** One vocabulary: for what can be coded, the code status says it better than "not in code yet" twice. */
+export const Ownership = ({ own, code }: { own: OwnStatus; code?: CodeStatus | null }) => (
+  <>
+    {!(code && own === "codable") && <Own status={own} />}
+    {code && (own === "codable" || code !== "not_yet") && <> <Coded status={code} /></>}
+  </>
+);
 export const Looks = ({ looks }: { looks: Look[] }) => <>{looks.map(l => <span key={l.code} className={base.badge} data-tone={l.tone}>{l.text}</span>)}</>;
 
 /** Every view says how old what it shows is. */

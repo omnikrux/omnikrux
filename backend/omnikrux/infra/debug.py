@@ -3,6 +3,7 @@ live through the account's debug reader (`providers/<cloud>_debug.py`), keeps it
 answer, and shows that answer with its age when the cloud fails. Errors are {code, message}."""
 
 import asyncio
+import json
 import logging
 from collections import Counter
 from dataclasses import asdict
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra import net
-from omnikrux.infra.models import Change, Read, Resource
+from omnikrux.infra.models import Change, Properties, Read, Resource
 from omnikrux.infra.providers.base import Access, Block, Canvas, Line, Stored, Unsupported
 from omnikrux.infra.routes import (
     GUARDS,
@@ -322,6 +323,50 @@ def _block_kind(kind: str | None) -> str:
     return kind if kind in ("network", "subnet", "vm", "database", "lb", "gateway") else "other"
 
 
+SYNCING = ("A sync is running, so this is drawn from the last scan, without routes or rules. "
+           "Try again when it finishes.")  # fmt: skip
+
+
+async def _scanned(session: AsyncSession, network: Resource) -> Canvas:
+    """A network as the last scan left it: what names it, or one of its subnets, sits in it."""
+    query = select(Resource, Properties.doc).outerjoin(
+        Properties, Properties.resource_id == Resource.id
+    ).where(Resource.account_id == network.account_id,
+            Resource.kind.in_(("subnet", "vm", "database", "lb", "gateway")))  # fmt: skip
+    if network.region != "global":  # a GCP network spans regions
+        query = query.where(Resource.region == network.region)
+    rows = [(r, json.dumps(doc)) for r, doc in await session.execute(query.order_by(Resource.name))]
+
+    def names(r: Resource, doc: str, other: str, kind: str) -> bool:
+        short = other.rsplit("/", 1)[-1]  # AWS names its own by the id at the end of the ARN
+        return (r.native_id.startswith(f"{other}/")
+                or f'"{other}"' in doc or f'"{short}"' in doc
+                or f'/{kind}/{short}"' in doc)  # GCP names its own by URL  # fmt: skip
+
+    subnets = [
+        r for r, doc in rows if r.kind == "subnet" and names(r, doc, network.native_id, "networks")
+    ]
+    blocks = [Block(network.native_id, network.name, "network")]
+    blocks += [Block(s.native_id, s.name, "subnet", network.native_id) for s in subnets]
+    for r, doc in rows:
+        if r.kind == "subnet":
+            continue
+        home = next(
+            (s.native_id for s in subnets if names(r, doc, s.native_id, "subnetworks")), None
+        )
+        if home or names(r, doc, network.native_id, "networks"):
+            blocks.append(Block(r.native_id, r.name, r.kind, home or network.native_id))
+    return Canvas(blocks, [], [])
+
+
+async def _network(request, session, v: View, row: Resource) -> Any:
+    """Live from the cloud; from the scan while a sync holds the cloud's rate limit."""
+    if row.account_id in request.app.state.syncer.running:
+        return await _scanned(session, row)
+    (got,) = await _settled(_ask(request, v, row, "canvas", _stored(row)))
+    return got
+
+
 async def _env_canvas(request, session, v: View, service: str, env: str) -> tuple[Any, list[str]]:
     """One suggested environment: each of its networks drawn by its cloud, the rest of its
     resources in a block of their own."""
@@ -333,7 +378,11 @@ async def _env_canvas(request, session, v: View, service: str, env: str) -> tupl
     if not rows:
         raise fail(404, "not_found", "This service and environment have no resources now.")
     networks = [r for r in rows if r.kind == "network"][:MAX_NETWORKS]
-    got = await _settled(*(_ask(request, v, r, "canvas", _stored(r)) for r in networks))
+    # one at a time when from the scan: they share the session
+    if any(r.account_id in request.app.state.syncer.running for r in networks):
+        got = [await _network(request, session, v, r) for r in networks]
+    else:
+        got = await _settled(*(_ask(request, v, r, "canvas", _stored(r)) for r in networks))
     notes, blocks, lines = [], {}, {}
     for row, canvas in zip(networks, got, strict=True):
         if isinstance(canvas, Failed | Unsupported):
@@ -373,7 +422,7 @@ async def canvas(
         if row.kind != "network":
             raise fail(422, "unsupported", "The canvas draws one network (a VPC, VNet or VCN) "
                                            "or one suggested environment.")  # fmt: skip
-        (got,) = await _settled(_ask(request, v, row, "canvas", _stored(row)))
+        got = await _network(request, session, v, row)
         key, accounts, title = f"canvas:{row.id}", [row.account_id], row.name
     elif service:
         env = env or NO_ENV
@@ -382,9 +431,12 @@ async def canvas(
     else:
         raise fail(422, "missing", "Pick a network or a service and environment.")
 
+    syncing = any(a in request.app.state.syncer.running for a in accounts)
+
     async def shape(c: Canvas) -> dict:
         blocks, lines, grouped = _grouped(c.blocks, c.lines)
-        notes = list(dict.fromkeys(c.notes))  # one refused read, said once for all networks
+        # one refused read, said once for all networks
+        notes = list(dict.fromkeys(([SYNCING] if syncing else []) + c.notes))
         if grouped:
             notes.insert(0, f"This view has {len(c.blocks)} parts, more than {MAX_BLOCKS}, so "
                             "OmniKrux groups resources by subnet.")  # fmt: skip
@@ -395,7 +447,10 @@ async def canvas(
             "lines": [asdict(ln) for ln in lines],
             "notes": notes,
             "grouped": grouped,
+            "syncing": syncing,
         }
 
-    empty = {"title": title, "blocks": [], "lines": [], "notes": [], "grouped": False}
-    return await _kept(request, session, key, got, shape, empty)
+    empty = {"title": title, "blocks": [], "lines": [], "notes": [], "grouped": False,
+             "syncing": syncing}  # fmt: skip
+    # a drawing from the scan is not kept: the live one kept before has the routes and rules
+    return await _kept(request, session, None if syncing else key, got, shape, empty)

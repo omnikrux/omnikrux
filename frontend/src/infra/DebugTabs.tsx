@@ -125,7 +125,7 @@ export function HealthTab({ id, now }: { id: string; now: Date }) {
             ))}
           </ul>
           {!d.error && !d.note && d.checks.length === 0 && !d.state && <p className={styles.hint}>The cloud gave no status checks for this resource.</p>}
-          <p className={styles.hint}>Metrics come from Monitoring, later.</p>
+          <p className={styles.hint}>These are the status checks the cloud itself reports. No metrics or graphs are shown here.</p>
         </>
       )}
     </>

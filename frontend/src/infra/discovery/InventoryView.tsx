@@ -5,7 +5,7 @@ import { useCoverage, useInventory, useTypeRows, type Inventory, type OwnStatus,
 import { cellText, valueOf } from "./cells";
 import Inspector from "./Inspector";
 import { inventoryHash, type SortKey } from "./Discovery";
-import { Coded, Failed, num, Own, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
+import { Failed, num, Own, Ownership, plural, ReadAt, regionLabel, Skeleton, typeHash } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
 
@@ -153,7 +153,7 @@ function TypeTable({ type, account, region, q, scanning, now, openId, onOpen, on
                     const text = c.key === "tags" && Array.isArray(v) && v.length > TAGS_SHOWN ? `${v.slice(0, TAGS_SHOWN).join(", ")} +${v.length - TAGS_SHOWN}` : cellText(v);
                     return <td key={c.key} data-col={c.key} title={cellText(v)}>{text}</td>;
                   })}
-                  <td><Own status={r.ownership.status} />{r.status && <> <Coded status={r.status} /></>}</td>
+                  <td><Ownership own={r.ownership.status} code={r.status} /></td>
                 </tr>
               ))}
             </tbody>
@@ -183,6 +183,12 @@ export default function InventoryView({ type, sort, dir, ...p }: ViewProps & { t
   return (
     <>
       <div className={styles.tools}>
+        {inv && inv.totals.resources > 0 && (
+          <select className={`${styles.select} ${styles.picker}`} aria-label="Resource type" value={type ?? ""} onChange={e => { location.hash = e.target.value ? typeHash(e.target.value) : "#/infra/inventory"; }}>
+            <option value="">Everything found</option>
+            {inv.categories.map(c => <optgroup key={c.name} label={c.name}>{c.types.map(t => <option key={t.type} value={t.type}>{t.label} ({num(t.count)})</option>)}</optgroup>)}
+          </select>
+        )}
         <input className={styles.find} data-infra-search type="search" aria-label={type ? "Search this table" : "Filter the types"} placeholder={type ? "Search by name, id or tag  ( / )" : "Filter types  ( / )"} value={text} onChange={e => setText(e.target.value)} />
         <select className={styles.select} aria-label="Account" value={account} onChange={e => { setAccount(e.target.value); setRegion(""); }}>
           <option value="">All accounts</option>

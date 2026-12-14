@@ -45,7 +45,7 @@ export function GradeLink() {
   return (
     <a className={styles.chip} href="#/infra/grade">
       <Seal size="sm" score={g.score} letter={g.letter} />
-      <span>{g.letter ? `Grade ${g.score} of 100` : "Not graded"}</span>
+      <span>{g.letter ? `Grade ${g.score} of 100` : g.tags_only ? "Grade: only tag rules apply" : "Not graded"}</span>
     </a>
   );
 }

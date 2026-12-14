@@ -214,7 +214,29 @@ class _Vpc:
         return (self.subnets.get(subnet) or {}).get("CidrBlock") or "0.0.0.0/0"
 
 
+_VPC_SECONDS = 30.0
+# shortcut: a changed rule shows after 30 s; drop when the cloud's own change events clear this
+_vpcs: dict[tuple, tuple[float, asyncio.Task]] = {}
+
+
 async def _vpc(ctx: Ctx, keys, region: str, vpc_id: str) -> _Vpc:
+    """One network's rules and routes, shared by the two ends of a path check and the Access tab."""
+    key = (ctx.account["id"], keys.access_key_id, ctx.endpoints.url("aws_ec2", region),
+           ctx.aws_call, region, vpc_id)  # fmt: skip
+    now = time.monotonic()
+    for old in [k for k, (at, _) in _vpcs.items() if now - at > _VPC_SECONDS]:
+        del _vpcs[old]
+    if key not in _vpcs:
+        _vpcs[key] = now, asyncio.ensure_future(_read_vpc(ctx, keys, region, vpc_id))
+    task = _vpcs[key][1]
+    try:
+        return await asyncio.shield(task)
+    except Exception:
+        _vpcs.pop(key, None)  # a failed read is never kept
+        raise
+
+
+async def _read_vpc(ctx: Ctx, keys, region: str, vpc_id: str) -> _Vpc:
     f = [{"Name": "vpc-id", "Values": [vpc_id]}]
     subnets, groups, acls, tables = await asyncio.gather(
         _pages(ctx, keys, "ec2", "describe_subnets", region, "Subnets", Filters=f),

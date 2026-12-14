@@ -1,6 +1,9 @@
 /* Cloud in the Islands layout (L1): a title row, the search band, then islands. Colours and radii come from the okx tokens; provider colours are data. */
 .app { container-type: inline-size; position: relative; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: auto; }
 .top { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 6px; min-height: 36px; }
+.codeNote { flex-basis: 100%; margin: 0; color: var(--okx-text-muted); font-size: 12.5px; }
+.codeNote a { color: var(--okx-focus); font-weight: 600; }
+.empty h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .top h1, .empty h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
 .views { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--okx-surface-2); flex: none; max-width: 100%; min-width: 0; overflow-x: auto; }
 .views a { position: relative; white-space: nowrap; padding: 3px 14px; border-radius: 9px; color: var(--okx-text-muted); text-decoration: none; font-weight: 550; }
@@ -16,7 +19,8 @@ p.hint { margin: 6px 0; }
 .push { margin-left: auto; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .plain { list-style: none; margin: 0; padding: 0; }
-.scrollX { overflow-x: auto; max-width: 100%; }
+/* relative: the screen-reader labels inside stay in the box instead of widening the page. */
+.scrollX { position: relative; overflow-x: auto; max-width: 100%; }
 .wrap { overflow-wrap: anywhere; }
 .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -109,6 +113,7 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .results > p { margin-left: 18px; margin-right: 18px; }
 .sec { padding: 8px 18px 4px; font-size: 12.5px; font-weight: 600; color: var(--okx-text-faint); }
 .sec small { font-weight: 400; }
+.how { margin: 0; padding: 0 18px 8px; color: var(--okx-text-muted); font-size: 12.5px; }
 .res { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 7px 18px; font-size: 14px; border-left: 3px solid transparent; cursor: pointer; }
 .res:hover { background: var(--okx-hover); }
 .res[data-on] { background: var(--okx-selected); border-left-color: var(--okx-accent); }
@@ -126,9 +131,6 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .panel:focus { outline: none; }
 .panelHead { display: flex; align-items: center; gap: 10px; padding: 16px 18px 6px; }
 /* A resource has up to four buttons: the name keeps a row of its own. */
-.panelWrap { flex-wrap: wrap; }
-.panelWrap.panelHead h2 { flex-basis: 100%; }
-.panelWrap > :last-child { margin-left: auto; }
 .panelHead h2 { margin: 0; font-size: 18px; font-weight: 650; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .panelBody { padding: 8px 18px 20px; overflow: auto; flex: 1; }
 .dl { margin: 0; display: grid; gap: 6px; }
@@ -147,7 +149,7 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--okx-border-strong); border-top-color: var(--okx-accent); animation: spin .8s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-@media (max-width: 720px) { .panel { left: 0; right: 0; bottom: 0; top: 40px; width: auto; border-radius: 20px 20px 0 0; } }
+@media (max-width: 720px) { .panel.panel { left: 0; right: 0; bottom: 0; top: 40px; width: auto; border-radius: 20px 20px 0 0; } }
 
 /* Resource tabs (L2): scroll sideways when narrow */
 .tabs { display: flex; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--okx-border); overflow-x: auto; white-space: nowrap; flex: none; }

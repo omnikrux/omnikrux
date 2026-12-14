@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { failure } from "../../api/http";
+import { useCan } from "../../api/useCan";
 import { CopyButton } from "../../features/inspector/CopyButton";
 import { ago } from "../api";
 import { useCoverage, type CoverageAccount } from "./api";
-import { Failed, num, plural, ReadAt, regionLabel, Skeleton } from "./parts";
+import { Failed, num, plural, ReadAt, regionLabel, Skeleton, useRescan } from "./parts";
 import base from "../Infra.module.css";
 import styles from "./Discovery.module.css";
 
@@ -17,6 +19,8 @@ const nextText = (iso: string | null, now: Date) => {
 
 function One({ a, now }: { a: CoverageAccount; now: Date }) {
   const [only, setOnly] = useState(false);
+  const job = useRescan();
+  const operator = useCan("infra", "operator");
   const count = (s: string) => a.services.filter(x => x.status === s).length;
   const rows = a.services.filter(s => !only || s.status !== "read").sort((x, y) => ORDER[x.status] - ORDER[y.status] || x.service.localeCompare(y.service) || regionLabel(x.region).localeCompare(regionLabel(y.region)));
   const off = a.regions.filter(r => !r.enabled);
@@ -32,7 +36,9 @@ function One({ a, now }: { a: CoverageAccount; now: Date }) {
       <p className={styles.totals}>
         <b>{num(count("read"))}</b> reads worked, <b>{num(count("denied"))}</b> denied, <b>{num(count("failed"))}</b> failed, <b>{num(count("not_enabled"))}</b> not enabled
         <button type="button" className="okx-chip" aria-pressed={only} onClick={() => setOnly(o => !o)}>Only what was not read</button>
+        {operator && count("denied") + count("failed") > 0 && <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={job.isPending} onClick={() => job.mutate(a.id, { onSuccess: () => { location.hash = "#/infra/scan"; } })}>Scan again</button>}
       </p>
+      {job.isError && <p className={base.alert} data-tone="bad" role="alert">{failure(job.error)}</p>}
       {off.length > 0 && <p className={base.hint}>{plural(off.length, "region")} not enabled in this account, so not read: {off.map(r => r.region).join(", ")}.</p>}
       {a.services.length === 0 ? <p className={base.hint}>No scan has finished for this account yet.</p> : rows.length === 0 ? <p className={base.hint}>Everything was read.</p> : (
         <div className={`${base.island} ${styles.wrapTable}`}>

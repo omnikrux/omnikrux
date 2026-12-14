@@ -46,6 +46,11 @@ export interface Resource {
   /** Why it is in the list that was asked for. */
   reason?: string;
 }
+/** A short id that tells rows with the same name apart: the end of the native id, or the scope when that is only the name again. */
+export function shortId(r: { native_id: string; name: string; scope: string }) {
+  const end = r.native_id.split("/").pop()!;
+  return end === r.name ? r.scope : end.length > 24 ? `…${end.slice(-20)}` : end;
+}
 export interface SearchOut { total: number; groups: { service: string | null; resources: Resource[] }[]; stale_accounts: { id: string; name: string }[] }
 export interface Detail {
   fields: { label: string; value: string }[]; sections: { title: string; columns: string[]; rows: string[][] }[];
@@ -97,6 +102,8 @@ export type BlockKind = "network" | "subnet" | "vm" | "database" | "lb" | "gatew
 export type LineKind = "rule" | "route" | "peering" | "target" | "dns";
 export interface CanvasOut extends Live {
   title: string; grouped: boolean; notes: string[];
+  /** A sync is running: drawn from the last scan, without routes or rules. */
+  syncing?: boolean;
   blocks: { id: string; name: string; kind: BlockKind; parent: string | null; resource_id: string | null }[];
   lines: { a: string; b: string; kind: LineKind; label: string }[];
 }

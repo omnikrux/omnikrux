@@ -15,7 +15,7 @@ export default function CodeBar({ code, now }: { code: CodeCounts; now: Date }) 
   const { states_to_write: write = 0, states_to_review: review = 0 } = code;
   const [href, label, hint] = write ? ["#/infra/code", "Write the code", `${plural(write, "state")} accepted, ${num(review)} to review`]
     : review ? ["#/infra/split", "Review the split", `${plural(review, "state")} to review`]
-    : ["#/infra/split", "Split into states", code.not_yet > 0 ? `${num(code.not_yet)} can be coded` : ""];
+    : ["#/infra/split", "Split into states", code.not_yet > 0 ? `${num(code.not_yet)} not in code yet` : ""];
   return (
     <section className={`${base.island} ${styles.codeBar}`} aria-label="In code">
       <div className={styles.codeHead}>
