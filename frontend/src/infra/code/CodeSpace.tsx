@@ -154,7 +154,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
         {elsewhere.length > 0 && <p className={shared.alert} data-tone="warn"><span>{plural(elsewhere.length, "drift decision")} with no matching block here: {elsewhere.map(d => `${d.key} (${headline(d).toLowerCase()})`).join(", ")}. <a href={`#/infra/drift?environment=${encodeURIComponent(env.id)}`}>Decide on the Drift page</a></span></p>}
         {file
           ? <CodeText key={file.name} label={file.name} text={file.text} readOnly={!code.editable || !can || busy} marked={bad?.file === file.name ? bad.line : undefined} onChange={edit}
-              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} blocked={unsaved} can={can} onDone={decided} /> }))} />
+              notes={(placed.get(file.name) ?? []).map(({ d, line }) => ({ key: d.id, line, node: <Conflict d={d} siblings={decisions.filter(o => o.id !== d.id && o.key === d.key)} blocked={unsaved} can={can} onDone={decided} /> }))} />
           : <p className={`${shared.hint} ${styles.pad}`}>No code yet. Add a resource in the form.</p>}
       </section>
     </div>

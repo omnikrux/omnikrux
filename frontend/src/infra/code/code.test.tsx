@@ -143,6 +143,16 @@ describe("code mode", () => {
     expect(screen.getByRole("textbox", { name: "main.tf, lines 1 to 6" })).toBeTruthy();
   });
 
+  it("lists the other changes an accept takes along, and sends their ids", async () => {
+    decisions = [decision, { ...decision, id: "d2", field: "extras.tags.owner" }];
+    routes["POST /api/infra/drift/decisions/d1"] = () => [200, { decision, plan: null, rule: null, hidden: 0 }];
+    openCode();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Accept" }))[0]);
+    expect(posted()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Accept all 2" }));
+    await waitFor(() => expect(posted()).toHaveLength(1));
+  });
+
   it("keeps the cursor on a new line typed above a drift note", async () => {
     decisions = [decision];
     openCode();
