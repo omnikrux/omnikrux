@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
-import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result } from "./api";
+import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import s from "./Compliance.module.css";
 
 export const PROCESS_TITLE = "Make OmniKrux ISO 27001 and SOC 2 compliant";
@@ -133,6 +133,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
           {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} />}
+          {operator && i.task?.owner && <AskOwner task={i.task} />}
           {operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk && <TaskForm issue={i} />}
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
           {admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk && <RiskForm issue={i} />}
@@ -145,6 +146,13 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
 function Apply({ fix }: { fix: Extract<Result["fix"], { kind: "apply" }> }) {
   const m = useChange(applyFix);
   return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} disabled={m.isPending} onClick={() => m.mutate(fix)}>{m.isPending ? "Applying…" : fix.label}</button><span className={s.hint}>Changes the setting as you, audited, then scans again.</span><Failed error={m.error} /></div>;
+}
+
+function AskOwner({ task }: { task: Task }) {
+  const m = useChange(remindOwner);
+  const today = !!task.reminded_at && Date.now() - Date.parse(task.reminded_at) < 24 * 60 * 60 * 1000;
+  return <div className={s.act}><button type="button" className={s.btn} disabled={today || m.isPending} onClick={() => m.mutate(task.id)}>Request from owner</button>
+    {today && <span className={s.hint}>Asked {when(task.reminded_at!)}. Once a day at most.</span>}<Failed error={m.error} /></div>;
 }
 
 function TaskForm({ issue }: { issue: Issue }) {

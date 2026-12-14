@@ -4,7 +4,7 @@ import { useMe } from "../api/session";
 import { useCan } from "../api/useCan";
 import { useLibrary, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
-import { Audits, Evidence, Mine, Policies, Records, Soa } from "./Isms";
+import { Audits, ControlDocuments, Evidence, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 import { Security, SECURITY, SECURITY_TITLE } from "./Security";
 
@@ -14,12 +14,12 @@ const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All
 const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
 const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY] as const;
-type Page = { page: "overview" | "controls" | (typeof PLAIN)[number] } | { page: "control" | "scan"; id: string };
+type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: string } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (!m) return { page: "overview" };
   const plain = PLAIN.find(p => p === m[1]);
-  if (plain) return { page: plain };
+  if (plain) return { page: plain, id: m[2] && decodeURIComponent(m[2]) }; // a policy to open
   if (m[1] !== "controls" && m[1] !== "scans") return { page: "overview" };
   if (!m[2]) return { page: m[1] === "controls" ? "controls" : "overview" };
   return { page: m[1] === "controls" ? "control" : "scan", id: decodeURIComponent(m[2]) };
@@ -72,7 +72,7 @@ function Full() {
         </nav>
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
-            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies /> : at.page === "mine" ? <Mine />
+            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine />
             : at.page === "scan" ? <ScanPage id={at.id} /> : isSecurity(at.page) ? <Security page={at.page} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (
@@ -176,6 +176,7 @@ function ControlPage({ library, id }: { library: Library; id: string }) {
         </section>
       </div>
       <section className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
+      <ControlDocuments id={c.id} />
     </>
   );
 }

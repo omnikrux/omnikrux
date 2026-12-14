@@ -27,6 +27,8 @@ class FakeHub:
     # a cluster missing here is answered as the relay does when the app is not installed.
     security: dict = field(default_factory=dict)
     cloud: dict | tuple | None = None  # the relay to the Cloud app; None: not installed
+    channel: str | None = None  # the default delivery channel's name; None: only the bell
+    notify_down: bool = False
     relayed: list[tuple[str, bool]] = field(default_factory=list)  # each relay: path, person
 
     def _relay(self, request: Request, answer):
@@ -105,8 +107,18 @@ class FakeHub:
             hub.finished.append({"id": record_id, **await request.json()})
             return {"finished": True}
 
+        @api.get("/internal/channels")
+        async def channels() -> dict:
+            found = [{"id": "omnikrux", "kind": "omnikrux", "name": "Bell", "is_default": True}]
+            if hub.channel:
+                found[0]["is_default"] = False
+                found.append({"id": "c1", "kind": "email", "name": hub.channel, "is_default": True})
+            return {"channels": found, "default_id": found[-1]["id"]}
+
         @api.post("/internal/notify")
         async def notify(request: Request) -> dict:
+            if hub.notify_down:
+                raise HTTPException(503)
             hub.notices.append(await request.json())
             return {"sent": True}
 

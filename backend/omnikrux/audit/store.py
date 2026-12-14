@@ -180,6 +180,8 @@ Action = Literal[
     "compliance_accept",
     "compliance_evidence_add",
     "compliance_evidence_download",
+    "compliance_evidence_delete",
+    "compliance_task_remind",
     "compliance_export",
     "audit_chain_start",
     "audit_prune",

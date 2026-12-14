@@ -5,6 +5,7 @@ app's memory: a TLS Secret is read only to parse its tls.crt, every other Secret
 metadata only, and no value is returned, logged or kept."""
 
 import asyncio
+import json
 from base64 import b64decode
 from collections.abc import Callable
 from datetime import datetime
@@ -24,6 +25,7 @@ SECONDS = 6.0  # under the relay's 8 s
 LIMIT = 500
 TOP_CRITICAL, TOP_HIGH, TOP_FAILED, TOP_DNS = 20, 10, 20, 10
 JSON = "application/json"
+BUDGET = 1_400_000  # bytes of the answer: under the hub relay's RELAY_MAX_BODY (1,500,000)
 # Metadata only: the API server never sends a Secret's data in this form.
 TABLE = "application/json;as=Table;g=meta.k8s.io;v=v1"
 SKIPPED_TYPES = {"helm.sh/release.v1"}  # Helm's release history, not a credential
@@ -245,6 +247,39 @@ def _secret_row(row: dict, table: dict) -> dict | None:
     }
 
 
+def _size(value) -> int:
+    """Bytes as the answer is written."""
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def _fit(body: dict) -> dict:
+    """The answer under BUDGET, whatever the cluster holds: first without the named
+    vulnerabilities, then the biggest list halved. What is cut is flagged `truncated`."""
+    if _size(body) <= BUDGET:
+        return body
+    trivy = body["trivy"]
+    vulns = trivy.get("vulnerabilities")
+    if vulns and vulns.get("items"):
+        for report in vulns["items"]:
+            report["top"] = []
+        vulns["truncated"] = True
+    parts = (
+        vulns,
+        trivy.get("config"),
+        trivy.get("secrets"),
+        body["secrets"],  # oldest first, so the oldest stay
+        body["certificates"]["tls"],
+        body["certificates"]["cert_manager"],
+    )
+    lists = [p for p in parts if p and p.get("items")]
+    while lists and _size(body) > BUDGET:
+        part = max(lists, key=lambda p: _size(p["items"]))
+        part["items"] = part["items"][: len(part["items"]) // 2]
+        part["truncated"] = True
+        lists = [p for p in lists if p["items"]]
+    return body
+
+
 async def summary(api: ApiClient, now: datetime) -> dict:
     trivy, tls, managed, secrets = await asyncio.gather(
         _trivy(api),
@@ -257,7 +292,7 @@ async def summary(api: ApiClient, now: datetime) -> dict:
     )  # fmt: skip
     if secrets and "items" in secrets:
         secrets["items"].sort(key=lambda s: s["created"] or "")
-    return {
+    body = {
         "read_at": now.isoformat(),
         "trivy": trivy,
         "certificates": {
@@ -268,3 +303,4 @@ async def summary(api: ApiClient, now: datetime) -> dict:
         },
         "secrets": secrets,
     }
+    return _fit(body)
