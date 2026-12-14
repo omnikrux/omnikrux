@@ -29,6 +29,9 @@ export function useDecisions(environment: string | null = null, expected = false
   });
 }
 export const getSource = (id: string) => getJson<Source>(`${BASE}/decisions/${enc(id)}/source`);
-export const decide = (id: string, choice: Choice) => postJson<Decided>(`${BASE}/decisions/${enc(id)}`, { choice });
+/** `together`: the resource's other changes the person confirmed an accept takes along. */
+export const decide = (id: string, choice: Choice, together?: string[]) => postJson<Decided>(`${BASE}/decisions/${enc(id)}`, together?.length ? { choice, together } : { choice });
 export const useRules = () => useQuery({ queryKey: RULES_KEY, queryFn: () => getJson<{ items: Rule[] }>(`${BASE}/expected`), enabled: useCan("infra", "viewer") });
 export const removeRule = (id: string) => deleteEmpty(`${BASE}/expected/${enc(id)}`);
+export const addRule = ({ provider, resource_type, field }: Rule) => postJson<Rule>(`${BASE}/expected`, { provider, resource_type, field });
+export const restoreRules = () => postJson<{ items: Rule[] }>(`${BASE}/expected/builtin`);

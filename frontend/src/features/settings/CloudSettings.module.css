@@ -51,6 +51,8 @@
 
 .dialog { width: min(520px, 100%); max-height: calc(100dvh - 32px); overflow: auto; }
 .dialog :is(button, input, select, textarea) { box-sizing: border-box; }
+.keys { margin-top: 16px; border-top: 1px solid var(--rule); }
+.last { border-top: 1px solid var(--rule); padding-top: 12px; }
 .fields { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 14px 0 0; border: 0; }
 .field { display: grid; gap: 4px; min-width: 0; color: var(--ink); font-size: 13px; }
 .field :is(input, select, textarea) {

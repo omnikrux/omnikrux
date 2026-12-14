@@ -1,5 +1,5 @@
 /* Drift (L21): a column of decision cards, code beside cloud. Colours and radii come from the okx tokens. */
-.page { width: 100%; max-width: 1000px; margin: 0 auto; padding: 4px 6px 32px; display: flex; flex-direction: column; gap: 12px; }
+.page { box-sizing: border-box; width: 100%; max-width: 1000px; margin: 0 auto; padding: 4px 6px 32px; display: flex; flex-direction: column; gap: 12px; }
 .heading { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
 .lede { margin: -6px 0 0; max-width: 70ch; color: var(--okx-text-muted); line-height: 1.5; }
 .lede b { color: var(--okx-text); }
@@ -37,6 +37,14 @@
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--okx-border); background: var(--okx-surface-2); }
 .acts > a { height: auto; min-height: 32px; padding-block: 4px; }
 .error { margin: 0 18px 12px; }
+.confirm { display: grid; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--okx-border); background: var(--okx-surface-2); overflow-wrap: anywhere; }
+.confirm p, .confirm ul { margin: 0; }
+.confirm ul { padding-left: 18px; }
+.confirm code { font: 12px var(--okx-font-code); }
+.confirm > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.security { color: var(--okx-danger); font-weight: 600; }
+.expected ul li > button { justify-self: start; }
+.toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); box-shadow: var(--okx-shadow-lg); }
 .done { display: grid; gap: 4px; }
 .done li { padding: 8px 14px; border-radius: 12px; background: var(--okx-success-bg); }
 .done a { color: var(--okx-focus); font-weight: 600; }
