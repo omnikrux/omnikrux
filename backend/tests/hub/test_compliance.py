@@ -856,7 +856,9 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
 
     change("scale", glass, {"title": "Scale", "approval": "break-glass, no second person"})
     change("edit", "local", {"approved_by": glass, "request": "req-1"})
-    change("shell", glass)  # a session, never a change
+    change("shell", glass)  # a session: listed apart, never a change
+    change("debug_container", "ana")
+    change("port_forward", "ana")  # neither
     hub.run(audit.begin_app(AppAuditEntry("ana", "monitoring", "delete", "dashboard", "x")))
     hub.run(audit.begin_app(AppAuditEntry("token ci", "infra", "infra_apply", "environment",
                                           "prod", {"plan": "plan-1", "approved_by": "x@y"})))  # fmt: skip
@@ -883,6 +885,11 @@ def test_the_compliance_app_reads_a_periods_changes(hub, monkeypatch):
     assert (three["app"], three["plan"], three["actor_kind"]) == ("infra", "plan-1", "unknown")
     assert (four["action"], four["protected"], three["protected"]) == ("infra_protect", False, None)
     assert read["truncated"] is False and "diff" not in one and "details" not in one
+    assert [(c["action"], c["actor"]) for c in read["sessions"]] == [
+        ("shell", glass),
+        ("debug_container", "ana"),
+    ]
+    assert read["sessions_truncated"] is False
     monkeypatch.setattr("omnikrux.hub.compliance.CHANGES_CAP", 2)
     read = hub.get(path, headers={HEADER: KEY}).json()
     assert len(read["changes"]) == 2 and read["truncated"] is True

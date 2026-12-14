@@ -1,4 +1,4 @@
-"""The checks of "Make OmniKrux ISO 27001 and SOC 2 compliant". Each reads the facts the hub
+"""The checks of "Get ready for ISO 27001 and SOC 2". Each reads the facts the hub
 gives (GET /internal/compliance) and passes, fails or could not be read; a fact the hub does not
 share yet, or gave as unknown, is never a pass. Pure functions: `scan.py` reads the facts and keeps
 the results. The ids follow the G0 gap report (H: the hub, K: clusters)."""

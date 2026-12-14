@@ -92,8 +92,14 @@ async def _changes(request: Request, start: date, end: date) -> tuple[dict | Non
         raise fail(502, "hub_unavailable", "The hub can't be reached.") from None
     if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
         raise fail(502, "hub_unavailable", "The hub gave a change log this can't read.")
-    cut = " Only the oldest are here: the log was cut." if got["truncated"] else ""
-    return got, f"Change log: {len(got['changes'])} changes, in changes.csv and changes.json.{cut}"
+    sessions = got.get("sessions") or []
+    cut = got["truncated"] or got.get("sessions_truncated")
+    cut = " Only the oldest are here: the log was cut." if cut else ""
+    words = (
+        f"Change log: {len(got['changes'])} changes and {len(sessions)} shells and debug "
+        f"containers, in changes.csv and changes.json.{cut}"
+    )
+    return got | {"changes": sorted(got["changes"] + sessions, key=lambda c: c["at"])}, words
 
 
 CHANGE_COLUMNS = ["when (UTC)", "app", "action", "target", "actor", "approver", "break-glass",
