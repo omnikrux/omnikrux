@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
+import inspect
 import time
-from collections.abc import Awaitable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Iterable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -30,6 +33,36 @@ def decode(raw: bytes) -> str | None:
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
+        return None
+
+
+def parse_dt(text: str | None) -> datetime | None:
+    """An ISO time from a platform answer (Azure sends 7 fraction digits), or None."""
+    if not text:
+        return None
+    try:
+        d = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
+def utc(when: datetime) -> datetime:
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def seconds(a: datetime | None, b: datetime | None) -> float | None:
+    return max(0.0, (b - a).total_seconds()) if a and b else None
+
+
+async def guard(missing: dict[str, str], field: str, right: str, coro: Awaitable[Any]) -> Any:
+    """A part the token may not read: a 403 or 404 becomes None and a line in `missing`, never an error."""
+    try:
+        return await coro
+    except PlatformError as e:
+        if e.code not in ("forbidden", "not_found"):
+            raise
+        missing[field] = right
         return None
 
 
@@ -123,33 +156,40 @@ class Client:
             return r
         raise self._fail(r)
 
-    async def pages(self, url: str, **kw: Any) -> list[Any]:
-        """Every item of a list answer, following Link: rel=next.
+    async def each_page(
+        self, url: str, key: str | None = None, **kw: Any
+    ) -> AsyncIterator[list[Any]]:
+        """One list per answer, following Link: rel=next; `key` names the list inside an object answer.
 
         The next link is requested by its path and query on our own base address, so the token
         never goes to another host and a server behind a proxy with another public name still works.
         """
-        out: list[Any] = []
         nxt: Any = url
         for _ in range(MAX_PAGES):
             r = await self.call("GET", nxt, **kw)
             kw = {}  # the next link already carries the query
-            out.extend(r.json())
+            body = r.json()
+            yield body[key] if key else body
             link = r.links.get("next", {}).get("url")
             if not link:
-                return out
+                return
             u = httpx.URL(link)
             nxt = self._http.base_url.copy_with(path=u.path, query=u.query)
         raise PlatformError("unreachable", "too many pages")
+
+    async def pages(self, url: str, key: str | None = None, **kw: Any) -> list[Any]:
+        """Every item of a list answer."""
+        return [x async for page in self.each_page(url, key, **kw) for x in page]
 
     def __init_subclass__(cls, **kw: Any) -> None:
         super().__init_subclass__(**kw)
         for name in _API:
             if name in cls.__dict__:
-                setattr(cls, name, _safe(cls.__dict__[name]))
+                fn = cls.__dict__[name]
+                setattr(cls, name, (_safe_gen if inspect.isasyncgenfunction(fn) else _safe)(fn))
 
 
-_API = ("repos", "tree", "read", "can_write", "open_fix", "fix_state")
+_API = ("repos", "tree", "read", "can_write", "open_fix", "fix_state", "settings", "orgs", "runs")
 
 
 def _safe(fn: Any) -> Any:
@@ -162,6 +202,24 @@ def _safe(fn: Any) -> Any:
         except (KeyError, IndexError, TypeError, ValueError):
             bad = True
         if bad:  # raised outside the except block: the JSON error text holds the whole body
+            raise PlatformError("unreachable", f"{self.kind}: unexpected answer")
+
+    return wrapped
+
+
+def _safe_gen(fn: Any) -> Any:
+    """The same for an async generator (runs)."""
+
+    @functools.wraps(fn)
+    async def wrapped(self: Any, *a: Any, **kw: Any) -> Any:
+        bad = False
+        try:
+            async with contextlib.aclosing(fn(self, *a, **kw)) as inner:
+                async for item in inner:
+                    yield item
+        except (KeyError, IndexError, TypeError, ValueError):
+            bad = True
+        if bad:
             raise PlatformError("unreachable", f"{self.kind}: unexpected answer")
 
     return wrapped

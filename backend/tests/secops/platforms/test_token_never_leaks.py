@@ -2,6 +2,7 @@
 
 import base64
 import logging
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -44,6 +45,9 @@ async def test_nothing_leaks_on_any_call_or_error(make, status, caplog):
         lambda: p.can_write(REPO),
         lambda: p.open_fix(REPO, "b", "t", "b", {"f": "x"}),
         lambda: p.fix_state(REPO, "1"),
+        lambda: p.settings(REPO),
+        p.orgs,
+        lambda: anext(p.runs(REPO, datetime(2026, 1, 1, tzinfo=UTC))),
     )
     failed = 0
     for call in calls:
@@ -53,6 +57,6 @@ async def test_nothing_leaks_on_any_call_or_error(make, status, caplog):
             failed += 1
             texts += [str(e), repr(e), repr(e.args), repr(e.__cause__), repr(e.__context__)]
     await p.aclose()
-    assert failed >= 4 and urls
+    assert failed >= 6 and urls
     texts += [caplog.text, *urls]
     assert not [t for t in texts if TOKEN in t or BASIC in t]
