@@ -16,6 +16,8 @@ from .base import (
     Severity,
     apply_edits,
 )
+from .history import check_history, stats
+from .platform import check_org, check_repo_settings
 
 __all__ = [
     "CHECKS",
@@ -26,7 +28,11 @@ __all__ = [
     "RepoFacts",
     "Severity",
     "apply_edits",
+    "check_history",
+    "check_org",
+    "check_repo_settings",
     "scan",
+    "stats",
     "wanted",
 ]
 
@@ -52,6 +58,9 @@ _RULES: tuple[tuple[re.Pattern[str], _Scan], ...] = tuple(
 )
 
 
+_CODEOWNERS = re.compile(r"(?:CODEOWNERS|\.github/CODEOWNERS|docs/CODEOWNERS|\.gitlab/CODEOWNERS)")
+
+
 def _rule(path: str) -> _Scan | None:
     p = path.replace("\\", "/")
     return next((fn for rx, fn in _RULES if rx.fullmatch(p)), None)
@@ -59,7 +68,7 @@ def _rule(path: str) -> _Scan | None:
 
 def wanted(path: str) -> bool:
     """Files the scanner must read."""
-    return _rule(path) is not None
+    return _rule(path) is not None or _CODEOWNERS.fullmatch(path.replace("\\", "/")) is not None
 
 
 def scan(files: Mapping[str, str], facts: RepoFacts) -> list[Hit]:

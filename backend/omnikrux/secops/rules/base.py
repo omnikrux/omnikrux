@@ -28,13 +28,14 @@ class Hit:
     evidence: str
     edits: tuple[Edit, ...] = ()
     steps: str = ""
+    place: str = ""  # for findings with no file: "Branch protection on main"
 
 
 @dataclass(frozen=True)
 class Check:
     id: str
-    area: Literal["cicd", "dockerfile"]
-    system: Literal["github", "gitlab", "azure", "jenkins", "docker"]
+    area: Literal["cicd", "dockerfile", "platform", "identity", "runs"]
+    system: Literal["github", "gitlab", "azure", "jenkins", "docker", "any"]
     title: str
     severity: Severity
 
@@ -49,8 +50,10 @@ class RepoFacts:
 CHECKS: dict[str, Check] = {}
 
 
-def register(system: str, rows: Sequence[tuple[str, Severity, str]]) -> None:
-    area = "dockerfile" if system == "docker" else "cicd"
+def register(
+    system: str, rows: Sequence[tuple[str, Severity, str]], area: str | None = None
+) -> None:
+    area = area or ("dockerfile" if system == "docker" else "cicd")
     for cid, severity, title in rows:
         CHECKS[cid] = Check(cid, area, system, title, severity)  # type: ignore[arg-type]
 
@@ -92,6 +95,7 @@ def hit(
     evidence: str,
     edits: Sequence[Edit | None] = (),
     steps: str = "",
+    place: str = "",
 ) -> Hit:
     """`idx` is the 0-based line index; the Hit carries the 1-based line. Failed edits (None) fall
     back to the written steps."""
@@ -107,6 +111,7 @@ def hit(
         mask(evidence.strip())[:300],
         good,
         "" if good else steps,
+        place,
     )
 
 

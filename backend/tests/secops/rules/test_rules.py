@@ -21,7 +21,7 @@ def ids(files, facts=FACTS):
 
 
 def test_every_check_has_a_bad_sample():
-    assert set(BAD) == set(CHECKS)
+    assert set(BAD) == {c for c, k in CHECKS.items() if k.area in ("cicd", "dockerfile")}
 
 
 def test_clean_files_have_no_findings():
