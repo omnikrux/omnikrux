@@ -1,7 +1,7 @@
 """What Compliance reads from Security (S8): counts per area, never a finding's text, a path, a
 name or a secret. Only the hub's relay reaches it, and only for Compliance."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
@@ -49,6 +49,14 @@ async def last_scans(session) -> dict[str, object]:
         "identity": await session.scalar(select(func.max(IdentityPlace.read_at))),
         "siem": siem and siem.updated_at,
     } | dict.fromkeys(REPO_AREAS, repos)
+    reads = [
+        datetime.fromisoformat(d["last_read_at"])
+        for d in await session.scalars(
+            select(DetectionState.data).where(DetectionState.key.like("src:%"))
+        )
+        if d.get("last_read_at")
+    ]
+    got["detections"] = max(reads, key=utc) if reads else None  # the newest source read
     return {k: v for k, v in got.items() if v}
 
 

@@ -64,7 +64,8 @@ async def test_counts_by_area_without_any_finding_text(sec):
             repo("r1", "k1", 1), repo("r2", "k2", 9),
             SiemDestination(id="d1", kind="syslog", name="n", created_by="u", last_sent_at=NOW),
             detection(1, "critical", days=10), detection(2, "high"), detection(3, "critical", "looked"),
-            DetectionState(key="src:falco:c1", data={}),
+            DetectionState(key="src:falco:c1", data={"last_read_at": (NOW - dt.timedelta(hours=2)).replace(tzinfo=dt.UTC).isoformat()}),
+            DetectionState(key="src:wazuh", data={"last_read_at": None}),
         ])  # fmt: skip
         await session.commit()
     got = await read(sec)
@@ -76,6 +77,7 @@ async def test_counts_by_area_without_any_finding_text(sec):
         "dockerfile",
         "platform",
         "runs",
+        "detections",
     }  # a scanned repo gives its areas a row
     assert rows["code"]["open"] == {"critical": 1, "high": 2, "medium": 0, "low": 0}
     assert rows["code"]["overdue"] == 1 and rows["code"]["oldest_open_days"] == 9
@@ -89,4 +91,5 @@ async def test_counts_by_area_without_any_finding_text(sec):
     det = got["detections"]
     assert det["last_7_days"] == {"critical": 1, "high": 1}
     assert det["critical_new_over_7_days"] == 1 and det["falco_clusters"] == 1
+    assert rows["detections"]["last_scan_at"] is not None  # the newest source read, never invented
     assert "SECRET" not in str(got)

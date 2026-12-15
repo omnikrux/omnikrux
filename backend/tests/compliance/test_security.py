@@ -8,7 +8,7 @@ from omnikrux.compliance import checks, library, security
 from tests.compliance.test_checks import FRESH
 from tests.compliance.test_process import facts_are
 
-NOW = datetime(2026, 12, 14, 12, tzinfo=UTC)
+NOW = datetime.now(UTC).replace(microsecond=0)  # the scan reads the real clock
 PROD = [{"id": "c1", "name": "prod"}]
 
 
