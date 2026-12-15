@@ -32,6 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import func, select
 
+from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.secops import rules, scanner
 from omnikrux.secops.models import (
@@ -277,6 +278,15 @@ class ScanIn(BaseModel):
     repo_id: Annotated[str, Field(max_length=100)] | None = None  # one repo of that connection
 
 
+async def has_clusters(state) -> bool:
+    """Whether the hub knows a cluster. An unreachable hub counts as yes: the images scan then
+    says so as not checked."""
+    try:
+        return bool(await state.hub.call("GET", "/internal/clusters"))
+    except (HubUnreachable, HubAnswered):
+        return True
+
+
 @router.post("/scans", status_code=202)
 async def scan(body: ScanIn, request: Request) -> dict:
     state = request.app.state
@@ -291,10 +301,15 @@ async def scan(body: ScanIn, request: Request) -> dict:
             ids = [(await connection_or_404(session, body.connection_id)).id]
         else:
             ids = list(await session.scalars(select(Connection.id)))
-            if await session.scalar(select(func.count()).select_from(RegistryConn)):
-                ids.append(scanner.IMAGES)  # the images of clusters and registries too
-    if not ids:
-        raise fail(409, "no_connection", "Connect GitHub, GitLab or Azure DevOps first.")
+            registries = await session.scalar(select(func.count()).select_from(RegistryConn))
+    if body.connection_id is None:
+        if not ids and not registries and not await has_clusters(state):
+            raise fail(
+                409,
+                "no_connection",
+                "Connect GitHub, GitLab or Azure DevOps, add a registry, or join a cluster first.",
+            )
+        ids.append(scanner.IMAGES)  # the images of clusters and registries too
     started = [await scanner.start(state, i, actor_of(request)) for i in ids]
     return {"scans": [scan_out(s) for s in started]}
 
