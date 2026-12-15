@@ -45,6 +45,7 @@ from omnikrux.kubernetes.images import images as images_page
 from omnikrux.kubernetes.posture import posture as posture_page
 from omnikrux.kubernetes.security import summary as security_summary
 from omnikrux.kubernetes.security import words
+from omnikrux.kubernetes.wazuh.routes import router as wazuh_router
 from omnikrux.logs.api import router as logs_router
 from omnikrux.metrics.api import router as metrics_router
 from omnikrux.metrics.cache import MetricsCache
@@ -353,6 +354,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     app.state.settings = settings
     secure_app(app, settings)
     app.include_router(internal)
+    app.include_router(wazuh_router)
     app.include_router(watch_router)
     app.include_router(resources_router)
     app.include_router(kinds_router)
