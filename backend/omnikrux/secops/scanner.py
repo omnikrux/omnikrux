@@ -48,7 +48,7 @@ UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
 LIVE = ("open", "accepted")
 FILE_AREAS = frozenset({"cicd", "dockerfile"})
 TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline", "images": "image",
-               "exposure": "exposure", "siem": "siem"}  # fmt: skip
+               "exposure": "exposure", "siem": "siem", "detections": "detection"}  # fmt: skip
 IMAGES = "images"  # the connection id of the scan of images (clusters and registries)
 
 PLATFORM_SAYS = {
@@ -673,6 +673,11 @@ async def tick(state: Any) -> None:
     if state.fixes_looked_at is None or now - state.fixes_looked_at >= FIX_LOOK:
         state.fixes_looked_at = now
         await look_at_fixes(state)
+    from omnikrux.secops.detections import (
+        sources as detection_sources,
+    )  # lazy: sources imports this module
+
+    await detection_sources.poll(state)
 
 
 async def jobs(state: Any) -> None:

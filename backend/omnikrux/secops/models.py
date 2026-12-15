@@ -511,3 +511,44 @@ class SiemQueued(Base):
     destination_id: Mapped[str] = mapped_column(String, index=True)
     at: Mapped[datetime] = mapped_column(DateTime)
     event: Mapped[dict] = mapped_column(JSON)
+
+
+class Detection(Base):
+    """One match of a rule over an audit or alert event (S7c), unique per source event."""
+
+    __tablename__ = "secops_detections"
+    __table_args__ = (UniqueConstraint("source", "source_event_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String)  # omnikrux, cloud, events, falco, k8saudit
+    source_event_id: Mapped[str] = mapped_column(String)
+    time: Mapped[datetime] = mapped_column(DateTime, index=True)
+    rule_id: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    actor: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_kind: Mapped[str] = mapped_column(String)  # user, service, root, role, unknown
+    place: Mapped[dict] = mapped_column(JSON)
+    place_key: Mapped[str] = mapped_column(String)
+    fields: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String, default="new")  # new, looked, dismissed
+    state_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    state_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finding_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    sent: Mapped[bool] = mapped_column(Boolean, default=False)  # offered to the SIEM sending
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class DetectionRule(Base):
+    """An Admin's choice for one rule; a rule with no row is on with its default settings."""
+
+    __tablename__ = "secops_detection_rules"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class DetectionState(Base):
+    """Cursors, each source's last read and error, and the notice times."""
+
+    __tablename__ = "secops_detection_state"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
