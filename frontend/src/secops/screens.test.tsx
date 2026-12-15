@@ -1,0 +1,122 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Briefing } from "./Briefing";
+import { Connections } from "./Connections";
+import { FindingPage } from "./FindingPage";
+import { Layout, NotSetUp } from "./Layout";
+import type { Finding, FindingDetail, RepoScore } from "./model";
+
+afterEach(cleanup);
+const idle = { state: "idle" as const, last: "today at 06:02", next: "06:00 tomorrow", repos: 2 };
+const f = (id: string, severity: Finding["severity"], title: string): Finding => ({ id, severity, title, repo: "payments-api", path: "Dockerfile", line: 22, status: "Open", openFor: "3 days" });
+const none = { critical: 0, high: 0, medium: 0, low: 0 };
+const repos: RepoScore[] = [
+  { id: "r1", name: "web", platform: "GitHub", systems: "", score: 90, partly: false, counts: none },
+  { id: "r2", name: "api", platform: "GitLab", systems: "", score: 40, partly: true, counts: { ...none, high: 1 } },
+  { id: "r3", name: "big", platform: "GitLab", systems: "", score: null, partly: true, counts: none },
+];
+const props = { connected: true, scan: idle, findings: [], repos, onOpen: vi.fn(), onConnect: vi.fn(), onSeeAreas: vi.fn() };
+
+describe("Briefing", () => {
+  it("asks to connect a platform and shows no table when nothing is connected", () => {
+    render(<Briefing {...props} connected={false} />);
+    expect(screen.getByText("No platform connected")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+  it("lists the worst finding first and opens it from the row", () => {
+    const onOpen = vi.fn();
+    render(<Briefing {...props} onOpen={onOpen} findings={[f("a", "low", "Low one"), f("b", "critical", "Critical one")]} />);
+    const rows = screen.getAllByRole("row");
+    expect(rows[1].textContent).toContain("Critical one");
+    fireEvent.click(rows[1]);
+    expect(onOpen).toHaveBeenCalledWith("b");
+  });
+  it("shows a clean state, never fake rows, and says partly checked and not scored", () => {
+    render(<Briefing {...props} />);
+    expect(screen.getByText("Nothing open")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getAllByText("Partly checked").length).toBe(2);
+    expect(screen.getByText("Not scored")).toBeTruthy();
+  });
+  it("says findings fill in while a scan runs", () => {
+    render(<Briefing {...props} scan={{ state: "running", done: 1, total: 3 }} />);
+    expect(screen.getByText("Reading your repos")).toBeTruthy();
+  });
+});
+
+const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
+  ...f("a", "high", "Container runs as root"), platform: "GitHub", why: "Root in the container.", evidence: "CMD node",
+  edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, ...over,
+});
+const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onAccept: vi.fn() };
+
+describe("FindingPage", () => {
+  it("shows the fix and opens the PR on click", () => {
+    const onOpenFix = vi.fn();
+    render(<FindingPage {...fp} f={detail()} onOpenFix={onOpenFix} />);
+    expect(screen.getByText("Fix, ready to review")).toBeTruthy();
+    fireEvent.click(screen.getByText("Open fix PR"));
+    expect(onOpenFix).toHaveBeenCalled();
+  });
+  it("shows steps and no PR button when there is no edit", () => {
+    render(<FindingPage {...fp} f={detail({ edits: [], steps: "Pin it by hand." })} />);
+    expect(screen.getByText("Pin it by hand.")).toBeTruthy();
+    expect(screen.queryByText("Open fix PR")).toBeNull();
+  });
+  it("links an existing fix PR instead of offering another", () => {
+    render(<FindingPage {...fp} f={detail({ fixPr: { number: "#7", url: "https://x/7" } })} />);
+    expect(screen.queryByText("Open fix PR")).toBeNull();
+    expect(screen.getByText("Pull request #7 is open").getAttribute("href")).toBe("https://x/7");
+  });
+  it("accepts only with a reason and a date within a year", () => {
+    const onAccept = vi.fn();
+    render(<FindingPage {...fp} f={detail()} onAccept={onAccept} />);
+    fireEvent.click(screen.getByText("Accept risk"));
+    const submit = screen.getByText("Accept until this date", { selector: "button" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Fixed next sprint" } });
+    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2028-01-01" } });
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2026-12-31" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31", owner: "" });
+  });
+  it("disables actions for a viewer", () => {
+    render(<FindingPage {...fp} canFix={false} canAccept={false} f={detail()} />);
+    expect((screen.getByText("Open fix PR") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText("Accept risk") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Connections", () => {
+  const conn = { id: "c1", platform: "GitHub", label: "acme", mode: "all" as const, excludes: ["old"], repos: [{ name: "a", chosen: true }], reads: "GitHub Actions, Dockerfile", error: null };
+  const cp = { connections: [conn], canEdit: true, schedule: { onConnect: true, daily: true, time: "06:00" }, onConnect: vi.fn(), onMode: vi.fn(), onExclude: vi.fn(), onChoose: vi.fn(), onSchedule: vi.fn() };
+  it("adds and removes an exclude", () => {
+    const onExclude = vi.fn();
+    render(<Connections {...cp} onExclude={onExclude} />);
+    fireEvent.change(screen.getByLabelText("Exclude a repo"), { target: { value: "scratch" } });
+    fireEvent.click(screen.getByText("+ Add exclude"));
+    expect(onExclude).toHaveBeenCalledWith("c1", ["old", "scratch"]);
+    fireEvent.click(screen.getByLabelText("Remove exclude old"));
+    expect(onExclude).toHaveBeenCalledWith("c1", []);
+  });
+  it("shows the platform's reason and locks editing for non-admins", () => {
+    render(<Connections {...cp} canEdit={false} connections={[{ ...conn, error: "The token was refused." }]} />);
+    expect(screen.getByRole("alert").textContent).toBe("The token was refused.");
+    expect(screen.queryByText("+ Add exclude")).toBeNull();
+    expect((screen.getByText("Chosen repos") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Layout", () => {
+  it("shows later areas as not set up without numbers and disables Scan while running", () => {
+    render(<Layout page="overview" onPage={vi.fn()} scan={{ state: "running", done: 0, total: 2 }} counts={{ findings: null, repos: null }} canScan onScan={vi.fn()}>x</Layout>);
+    expect(screen.getAllByText("Not set up").length).toBe(5);
+    expect((screen.getByText("Scanning...") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("explains a later area", () => {
+    render(<NotSetUp area="images" />);
+    expect(screen.getByText("Images is not set up")).toBeTruthy();
+  });
+});
