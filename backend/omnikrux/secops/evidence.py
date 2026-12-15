@@ -32,6 +32,10 @@ AREAS = ("cicd", "dockerfile", "platform", "identity", "runs", "images", "code",
          "exposure", "siem", "detections")  # fmt: skip
 REPO_AREAS = {"cicd", "dockerfile", "platform", "runs", "code"}  # read with a repository
 STALE = timedelta(days=7)
+SECRET_CHECKS = (
+    "code.secret",
+    "docker.secret-in-env",
+)  # a secret kept in a file or in an image, not a setting or a log line
 
 
 async def last_scans(session) -> dict[str, object]:
@@ -66,7 +70,11 @@ def area_row(name: str, found: list[Finding], scanned, now) -> dict:
 
 async def siem_part(session) -> dict | None:
     sends = list(await session.scalars(select(SiemDestination).where(SiemDestination.enabled)))
-    linked = await session.get(SiemLink, "wazuh") is not None
+    link = await session.get(SiemLink, "wazuh")
+    linked = link is not None and link.mode in (
+        "linked",
+        "installed",
+    )  # not while it is still installing
     if not sends and not linked:
         return None
     sent = [d.last_sent_at for d in sends if d.last_sent_at]
@@ -108,7 +116,13 @@ async def evidence(request: Request) -> dict:
     state = request.app.state
     now = state.clock()
     async with state.sessionmaker() as session:
-        every = list(await session.scalars(select(Finding).where(Finding.area.in_(AREAS))))
+        every = list(
+            await session.scalars(
+                select(Finding).where(
+                    Finding.area.in_(AREAS), Finding.status.in_(("open", "accepted"))
+                )
+            )
+        )
         by_area = {a: [f for f in every if f.area == a] for a in AREAS}
         scanned = await last_scans(session)
         accepted = [f for f in every if f.status == "accepted"]
@@ -130,7 +144,7 @@ async def evidence(request: Request) -> dict:
             "scanned_repos": await count(Repo, Repo.state.in_(("checked", "partly"))),
             "accepted": len(accepted),
             "accepted_without_reason": sum(not (f.accept_reason or "").strip() for f in accepted),
-            "secrets_open": sum(f.status == "open" and "secret" in f.check_id for f in every),
+            "secrets_open": sum(f.status == "open" and f.check_id in SECRET_CHECKS for f in every),
             "fix_prs_open": await count(Fix, Fix.status == "open"),
             "siem": await siem_part(session),
             "detections": await detections_part(session, now),

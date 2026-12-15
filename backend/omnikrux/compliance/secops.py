@@ -6,7 +6,7 @@ and the Security area keeps its four pages. Wording: "helps you meet", never "co
 from typing import Any
 
 from omnikrux.compliance.access import _relay
-from omnikrux.compliance.checks import BY_ID, Check, Unread, _result, _task
+from omnikrux.compliance.checks import BY_ID, Check, _result, _task
 
 NEEDS = "Needs the Security app."
 
@@ -126,8 +126,6 @@ def results(read: dict | None) -> list[dict]:
         try:
             ok, found = test(read)
             out.append(_result(check, "pass" if ok else "fail", found))
-        except Unread as exc:
-            out.append(_result(check, "unread", str(exc)))
         except (TypeError, ValueError, AttributeError, KeyError):  # a wrong shape never passes
             out.append(_result(check, "unread", "The Security app gave a value this can't read."))
     return out

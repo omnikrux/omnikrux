@@ -4,17 +4,29 @@ import datetime as dt
 
 import httpx
 
-from omnikrux.secops.models import Detection, DetectionState, Finding, SiemDestination
+from omnikrux.secops.models import (
+    Connection,
+    Detection,
+    DetectionState,
+    Finding,
+    Repo,
+    SiemDestination,
+)
 from tests.secops.conftest import KEY
 
 NOW = dt.datetime.now(dt.UTC).replace(tzinfo=None)
 
 
-def finding(i, area, severity, status="open", due=None, days=3, reason=None):
-    return Finding(id=f"f{i}", repo_id="r1", check_id="code.secret" if area == "code" and severity == "critical" else "c", area=area, system="s", severity=severity,
+def finding(i, area, severity, status="open", due=None, days=3, reason=None, check=None):
+    return Finding(id=f"f{i}", repo_id="r1", check_id=check or ("code.secret" if area == "code" and severity == "critical" else "c"), area=area, system="s", severity=severity,
                    title="SECRET-TITLE", why="w", evidence=f"SECRET-{i}", edits=[], steps="",
                    status=status, first_seen=NOW - dt.timedelta(days=days), last_seen=NOW,
                    due=due, accept_reason=reason, path="p")  # fmt: skip
+
+
+def repo(i, connection, days):
+    return Repo(id=i, connection_id=connection, platform_id=i, full_name=f"o/{i}", default_branch="main", head="h", public=False,
+                archived=False, url="u", state="checked", checked_at=NOW - dt.timedelta(days=days))  # fmt: skip
 
 
 def detection(i, severity, state="new", days=1):
@@ -46,6 +58,10 @@ async def test_counts_by_area_without_any_finding_text(sec):
             finding(3, "images", "low"),
             finding(4, "code", "high", status="accepted", reason="  "),
             finding(5, "code", "high", status="accepted", reason="legacy"),
+            finding(6, "code", "high", check="plat.secret-any-branch"),  # a setting, not a committed secret
+            Connection(id="k1", kind="github", name="a", token=b"", mode="all", chosen=[], excluded=[], created_by="u"),
+            Connection(id="k2", kind="github", name="b", token=b"", mode="all", chosen=[], excluded=[], created_by="u"),
+            repo("r1", "k1", 1), repo("r2", "k2", 9),
             SiemDestination(id="d1", kind="syslog", name="n", created_by="u", last_sent_at=NOW),
             detection(1, "critical", days=10), detection(2, "high"), detection(3, "critical", "looked"),
             DetectionState(key="src:falco:c1", data={}),
@@ -53,11 +69,20 @@ async def test_counts_by_area_without_any_finding_text(sec):
         await session.commit()
     got = await read(sec)
     rows = {r["area"]: r for r in got["areas"]}
-    assert set(rows) == {"code", "images"}
-    assert rows["code"]["open"] == {"critical": 1, "high": 1, "medium": 0, "low": 0}
+    assert set(rows) == {
+        "code",
+        "images",
+        "cicd",
+        "dockerfile",
+        "platform",
+        "runs",
+    }  # a scanned repo gives its areas a row
+    assert rows["code"]["open"] == {"critical": 1, "high": 2, "medium": 0, "low": 0}
     assert rows["code"]["overdue"] == 1 and rows["code"]["oldest_open_days"] == 9
     assert rows["images"]["last_scan_at"] is None
-    assert got["connections_stale"] == 0 and got["connections"] == 0
+    assert (
+        got["connections"] == 2 and got["connections_stale"] == 1
+    )  # k2 was last checked 9 days ago
     assert rows["code"]["overdue_critical"] == 1 and got["secrets_open"] == 1
     assert (got["accepted"], got["accepted_without_reason"]) == (2, 1)
     assert got["siem"]["sending"] and got["siem"]["destinations"] == 1

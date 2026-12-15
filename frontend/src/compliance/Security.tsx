@@ -28,7 +28,7 @@ export function useSecops() {
   const p = useProcess();
   const e = useEvidence(p.data?.scan?.id);
   const fact = e.data?.facts.secops;
-  return { summary: isSummary(fact) ? fact : null, silent: !!fact && "error" in fact };
+  return { summary: isSummary(fact) ? fact : null };
 }
 
 export function Security({ page }: { page: SecurityPage | typeof SUMMARY }) {
@@ -70,6 +70,7 @@ const SUMMARY_LEDE = "What the Security app found, as counts. Compliance reads o
 const AREA: Record<string, [string, string]> = {
   cicd: ["Pipelines", "pipelines"], dockerfile: ["Dockerfiles", "repos"], platform: ["Code platforms", "repos"], identity: ["Identity", "identity"], runs: ["Pipeline runs", "pipelines"],
   images: ["Images", "images"], code: ["Code", "code"], clusters: ["Clusters", "clusters"], exposure: ["Exposure", "exposure"],
+  siem: ["SIEM", "settings"], detections: ["Detections", "findings"],
 };
 const LEVELS = ["critical", "high", "medium", "low"] as const;
 
@@ -118,7 +119,7 @@ function Summary({ id }: { id: string }) {
                 <span className={s.r}><a href="#/secops/settings">Open in Security</a></span>
               </li>
               <li className={s.li}>
-                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : "Handled"}</span>
+                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "Handled"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
                 <span className={s.r}><a href="#/secops/findings">Open in Security</a></span>
               </li>

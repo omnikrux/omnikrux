@@ -567,6 +567,7 @@ describe("Security summary", () => {
     expect(screen.getByText("3 open")).toBeTruthy();
     expect(screen.getByText(/4 of 5 default rules on/)).toBeTruthy();
     expect(screen.getByText("1 critical waiting")).toBeTruthy();
+    expect(screen.queryByText("Handled")).toBeNull();
     expect(screen.getAllByRole("link", { name: "Open in Security" })[0].getAttribute("href")).toBe("#/secops/code");
     expect(screen.queryByRole("link", { name: "Vulnerabilities" })).toBeNull();
     expect(screen.getByRole("link", { name: "Summary" }).getAttribute("aria-current")).toBe("page");
