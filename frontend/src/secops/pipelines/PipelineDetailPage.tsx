@@ -1,4 +1,5 @@
 import { duration, percent, PLATFORM_NAME, type PipelineDetail } from "./api";
+import { Weeks } from "./PipelinesPage";
 import s from "./Pipelines.module.css";
 
 export interface DetailProps {
@@ -16,7 +17,7 @@ export function PipelineDetailPage({ data: d, onBack, onFinding }: DetailProps) 
         <p className={s.sub}>{d.repo.full_name} · {PLATFORM_NAME[d.repo.platform]}</p>
         <dl className={s.facts}>
           <div><dt>Runs</dt><dd>{d.runs}</dd></div>
-          <div><dt>Success</dt><dd>{percent(d.success_rate)}</dd></div>
+          <div><dt>Success</dt><dd><Weeks weekly={d.weekly} />{percent(d.success_rate)}</dd></div>
           <div><dt>p50</dt><dd>{duration(d.p50_seconds)}</dd></div>
           <div><dt>p95</dt><dd>{duration(d.p95_seconds)}</dd></div>
           <div><dt>Queue</dt><dd>{duration(d.queue_p50_seconds)}</dd></div>

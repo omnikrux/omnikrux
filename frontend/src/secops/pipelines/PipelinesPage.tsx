@@ -2,7 +2,7 @@ import { duration, percent, PLATFORM_NAME, type Gap, type RunFinding, type Pipel
 import { NotChecked } from "./NotChecked";
 import s from "./Pipelines.module.css";
 
-function Weeks({ weekly }: { weekly: (number | null)[] }) {
+export function Weeks({ weekly }: { weekly: (number | null)[] }) {
   return (
     <span className={s.weeks} aria-hidden="true">
       {weekly.map((w, i) => (

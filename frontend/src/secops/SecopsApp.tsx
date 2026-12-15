@@ -18,7 +18,9 @@ import {
 import s from "./Secops.module.css";
 
 const PAGES = ["overview", "findings", "pipelines", "repos", "connections", ...Object.keys(AREAS)] as Page[];
-const parse = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
+// A hand-edited address with a broken % escape falls back to the overview instead of crashing.
+const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
+const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
   const m = /^#\/secops\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]) };
   const one = /^#\/secops\/pipeline\/([^/?]+)\/([^/?]+)/.exec(hash);
