@@ -3,7 +3,7 @@ signing, search, and who may change what."""
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from omnikrux.secops import imagenames
 from omnikrux.secops.code import refs_in, to_hits
@@ -149,6 +149,7 @@ async def test_cluster_images_are_scanned_and_rows_never_show_tokens(sec, app_fo
                 "tag": "1.0",
                 "digest": "sha256:aa",
                 "updated": None,
+                "vuln_report": True,
                 "workloads": [{"namespace": "default", "workload": "api", "container": "api"}],
                 "vulns": [
                     {
@@ -245,7 +246,7 @@ def running_api(sec):
     sec.hub.clusters = [{"id": "k1", "name": "prod"}]
     sec.hub.relay["k1"] = {"installed": True, "page": 0, "more": False, "images": [{
         "image": "ghcr.io/acme/api:1.0.0", "registry": "ghcr.io", "repository": "acme/api",
-        "tag": "1.0.0", "digest": DIGESTS["1.0.0"], "updated": None,
+        "tag": "1.0.0", "digest": DIGESTS["1.0.0"], "updated": None, "vuln_report": True,
         "workloads": [{"namespace": "d", "workload": "api", "container": "api"}],
         "vulns": [{"id": v.id, "severity": v.severity, "package": v.package,
                    "installed": v.installed, "fixed": v.fixed, "title": v.title} for v in OLD],
@@ -442,3 +443,95 @@ async def test_one_image_that_fails_does_not_block_the_others(sec, app_for):
     assert "1.0.1" in scanned and "1.0.0" in scanned
     need = [g["need"] for g in (await admin.get("/api/secops/images")).json()["not_checked"]]
     assert any("1.0.2" in n for n in need)
+
+
+async def test_a_running_image_without_its_vulnerability_report_is_not_scanned(sec, app_for):
+    running_api(sec)
+    entry = sec.hub.relay["k1"]["images"][0]
+    entry["vuln_report"] = False  # SBOM only: Trivy Operator has not written the report yet
+    entry["vulns"] = []
+    entry["packages"] = [{"name": "zlib", "version": "1.2", "purl": "", "kind": "alpine"}]
+    sec.state.make_registry = lambda *a, **k: FakeRegistry({})
+    admin = await app_for("admin")
+    await connect(admin)
+    await admin.post(  # a registry makes Scan now include the images scan
+        "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+    )
+    await run_images(admin)
+    for _ in range(250):  # run_images answers for the first scan; the images scan is the last
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    [row] = (await admin.get("/api/secops/images")).json()["images"]
+    assert row["scanned"] is False and row["worst"] is None and row["scanned_at"] is None
+    assert "acme/api" not in str((await admin.get("/api/secops/findings?area=images")).json())
+    needs = (await admin.get("/api/secops/images")).json()["not_checked"]
+    assert "Vulnerability report pending for 1 running images" in str(needs)
+
+    entry["vuln_report"] = True  # the report arrives: now it is counted
+    await run_images(admin)
+    for _ in range(250):  # run_images answers for the first scan; the images scan is the last
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    [row] = (await admin.get("/api/secops/images")).json()["images"]
+    assert row["scanned"] is True
+
+
+async def test_an_older_kubernetes_app_without_the_flag_is_never_clean(sec, app_for):
+    running_api(sec)
+    del sec.hub.relay["k1"]["images"][0]["vuln_report"]
+    sec.state.make_registry = lambda *a, **k: FakeRegistry({})
+    admin = await app_for("admin")
+    await connect(admin)
+    await admin.post(  # a registry makes Scan now include the images scan
+        "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+    )
+    await run_images(admin)
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    [row] = (await admin.get("/api/secops/images")).json()["images"]
+    assert row["scanned"] is False
+
+
+async def test_an_image_scanned_before_keeps_its_data_while_its_report_is_rewritten(sec, app_for):
+    sec.platform.files = {"acme/web": dict(FILES)}
+    running_api(sec)  # runs with a vulnerability report
+    sec.state.make_registry = lambda *a, **k: FakeRegistry({})
+    admin = await app_for("admin")
+    await connect(admin)
+    await admin.post(
+        "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+    )
+    await run_images(admin)
+    await _idle(sec)
+    before = (await admin.get("/api/secops/images")).json()["images"]
+    assert before[0]["scanned"] is True and before[0]["fixable"]
+    sec.hub.relay["k1"]["images"][0]["vuln_report"] = False  # Operator is rescanning
+    sec.hub.relay["k1"]["images"][0]["vulns"] = []
+    await run_images(admin)
+    await _idle(sec)
+    after = (await admin.get("/api/secops/images")).json()["images"]
+    assert after[0]["counts"] == before[0]["counts"] and after[0]["scanned"] is True
+    assert (await admin.get("/api/secops/findings?area=images")).json()["findings"]
+
+
+def test_a_new_running_digest_without_a_report_is_not_judged_by_an_older_digest():
+    from types import SimpleNamespace as R
+
+    from omnikrux.secops.images import current_rows
+
+    now = datetime(2026, 12, 15, tzinfo=UTC)
+    old = R(workloads=[], scanned_at=now, pushed=now)
+    new = R(workloads=[{"workload": "api"}], scanned_at=None, pushed=None)
+    assert current_rows([old, new]) == []
+    assert current_rows([old]) == [old]
+
+
+async def _idle(sec):
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break

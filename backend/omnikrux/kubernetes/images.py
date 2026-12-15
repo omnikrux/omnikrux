@@ -25,6 +25,7 @@ def _entry(report: dict, workload: dict) -> tuple[str, dict] | None:
         "digest": digest,
         "updated": report.get("updateTimestamp"),
         "workloads": [workload],
+        "vuln_report": False,  # true once a vulnerability report was read: [] then means clean
         "vulns": [],
         "packages": [],
     }
@@ -35,6 +36,7 @@ def _vuln_report(item: dict) -> tuple[str, dict] | None:
     got = _entry(report, _workload(item))
     if got is None:
         return None
+    got[1]["vuln_report"] = True
     for v in map(_d, _list(report.get("vulnerabilities"))):
         severity = str(v.get("severity") or "").lower()
         got[1]["vulns"].append({
@@ -75,6 +77,7 @@ def _sbom_report(item: dict) -> tuple[str, dict] | None:
 def _merge(into: dict, reports: list[tuple[str, dict]], field: str, key: tuple) -> None:
     for k, e in reports:
         have = into.setdefault(k, {**e, field: [], "workloads": []})
+        have["vuln_report"] = have["vuln_report"] or e["vuln_report"]
         have["updated"] = max(filter(None, (have["updated"], e["updated"])), default=None)
         seen = {tuple(w.values()) for w in have["workloads"]}
         have["workloads"] += [w for w in e["workloads"] if tuple(w.values()) not in seen]

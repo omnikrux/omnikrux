@@ -159,7 +159,10 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                     "registry": registry, "repository": repository, "tag": e.get("tag"),
                     "digest": digest, "ident": ident, "updated": e.get("updated"),
                     "workloads": [], "vulns": [], "packages": [], "cut": False,
+                    "vuln_report": False,
                 })  # fmt: skip
+                # an entry without the flag (or an older Kubernetes app) is not scanned yet
+                mine["vuln_report"] = mine["vuln_report"] or e.get("vuln_report") is True
                 mine["workloads"] += [{"cluster": name, **w} for w in e.get("workloads") or []]
                 mine["vulns"] += e.get("vulns") or []
                 mine["packages"] += e.get("packages") or []
@@ -169,6 +172,13 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                 ok = False
                 gaps.append((gap_id, "cluster", f"{name}: only part of its images could be read."))
             page += 1
+    pending = [r for r in found.values() if not r["vuln_report"]]
+    if pending:
+        note = (
+            f"Vulnerability report pending for {len(pending)} running images: Trivy Operator "
+            "has not written it yet, so they are not counted as clean."
+        )
+        gaps.append(("cluster:*pending", "cluster", note))
     return list(found.values()), gaps, ok
 
 
@@ -385,7 +395,11 @@ async def persist(state, session, now, running, listed, clusters_ok, failed_regs
                 updated = datetime.fromisoformat(str(r["updated"]))
             except ValueError:
                 updated = None
+        if not r["vuln_report"] and row.scanned_at is not None:
+            continue  # the report is being rewritten: keep what this digest was scanned as
         await store(row, vulns, pk, None, updated, None)
+        if not r["vuln_report"]:  # packages are known, vulnerabilities are not: not scanned
+            row.scanned_at = row.db_time = None
     for reg, items in listed:
         for ref, scanned in items:
             row = row_for(ref.registry, ref.repository, ref.tag, ref.digest,
@@ -418,9 +432,11 @@ async def persist(state, session, now, running, listed, clusters_ok, failed_regs
 
 def current_rows(rows: list[Image]) -> list[Image]:
     """What an image is judged by: the digests that run, else the newest scanned one."""
-    running = [r for r in rows if r.workloads and r.scanned_at is not None]
-    if running:
-        return running
+    running = [r for r in rows if r.workloads]
+    if (
+        running
+    ):  # never fall back to an older digest: a running image waiting for its report is unjudged
+        return [r for r in running if r.scanned_at is not None]
     scanned = [r for r in rows if r.scanned_at is not None]
     return sorted(scanned, key=lambda r: utc(r.pushed or r.scanned_at), reverse=True)[:1]
 

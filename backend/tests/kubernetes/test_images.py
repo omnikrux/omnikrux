@@ -73,6 +73,16 @@ async def test_images_are_grouped_by_digest_with_every_vulnerability(fake_api):
          "kind": "alpine"}]  # fmt: skip
     old = by["library/old:1"]  # no digest: kept by its image text
     assert old["digest"] is None and old["vulns"] == []
+    assert api["vuln_report"] is True and old["vuln_report"] is True
+
+
+async def test_an_image_with_only_an_sbom_report_says_its_vulnerabilities_are_not_read(fake_api):
+    seed(fake_api)
+    fake_api.objects[f"vulnerabilityreports.{TRIVY}"].clear()
+    fake_api.objects[f"vulnerabilityreports.{TRIVY}"][("z", "z")] = {}  # an odd one, skipped
+    got = await read(fake_api)
+    [api] = [i for i in got["images"] if i["digest"]]
+    assert api["vuln_report"] is False and api["vulns"] == [] and api["packages"]
 
 
 async def test_without_sbom_reports_vulnerabilities_still_come(fake_api):
@@ -103,3 +113,10 @@ async def test_pages_stay_under_the_budget_and_a_huge_image_drops_packages(fake_
     cut = [i for i in (await read(fake_api, 1))["images"] if i["digest"]]
     assert cut[0]["packages_cut"] is True and cut[0]["packages"] == []
     assert len(cut[0]["vulns"]) == 2
+
+
+async def test_a_vulnerability_report_and_an_sbom_report_of_one_digest_merge_to_scanned(fake_api):
+    seed(fake_api)
+    got = await read(fake_api)
+    [api] = [i for i in got["images"] if i["digest"]]
+    assert api["vuln_report"] is True and api["vulns"] and api["packages"]
