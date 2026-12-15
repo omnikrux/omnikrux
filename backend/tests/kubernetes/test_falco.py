@@ -68,7 +68,7 @@ def at(seconds: int) -> str:
     return f"2026-01-01T00:00:{seconds:02d}.123456789Z"
 
 
-async def ask(env, path: str, **body):
+async def ask(env, path: str, **body):  # noqa: F811
     r = await env.client.post(f"/internal/{path.format(id=env.ids['dev-a'])}", json=body)
     return r.status_code, r.json()
 
