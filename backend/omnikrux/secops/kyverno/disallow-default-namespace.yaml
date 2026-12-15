@@ -22,12 +22,24 @@ spec:
   evaluation:
     background: 
            enabled: true
+  # No autogen: it would test the pod template, which never carries a namespace.
+  autogen:
+    podControllers:
+      controllers: []
   matchConstraints:
         resourceRules:
           - apiGroups: ['']
             apiVersions: [v1]
             operations: [CREATE, UPDATE]
             resources: [pods]
+          - apiGroups: ['apps']
+            apiVersions: [v1]
+            operations: [CREATE, UPDATE]
+            resources: [deployments, statefulsets, daemonsets, replicasets]
+          - apiGroups: ['batch']
+            apiVersions: [v1]
+            operations: [CREATE, UPDATE]
+            resources: [jobs, cronjobs]
   validations:
           - expression: >-
               'namespace:default' in exceptions.allowedValues ||

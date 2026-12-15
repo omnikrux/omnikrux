@@ -317,3 +317,25 @@ def test_kyverno_dry_run_errors(monkeypatch, tmp_path):
         asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))
     assert e.value.code == "bad_output"
     assert asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path / "none")) == []
+
+
+def test_kyverno_files_skip_symlinks_and_broken_yaml(tmp_path):
+    out = tmp_path / "secret.yaml"
+    out.write_text("kind: Secret\nmetadata: {name: x}\n")
+    d = tmp_path / "in"
+    d.mkdir()
+    (d / "ok.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    (d / "tpl.yaml").write_text("name: {{ .Values.x }}\n")
+    try:
+        (d / "link.yaml").symlink_to(out)
+    except OSError:
+        pass  # no symlinks here (Windows without rights)
+    assert [f.name for f in kyverno._files(d)] == ["ok.yaml"]
+
+
+def test_kyverno_refuses_too_many_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(kyverno, "MAX_FILES", 1)
+    for n in "ab":
+        (tmp_path / f"{n}.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    with pytest.raises(ToolError):
+        asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))

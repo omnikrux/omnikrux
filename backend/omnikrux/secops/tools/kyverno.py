@@ -29,8 +29,26 @@ class PolicyResult:
 Origins = dict[tuple[str, str, str], tuple[str, int]]
 
 
+MAX_FILES = 2000
+MAX_BYTES = 1_000_000
+
+
 def _files(folder: Path) -> list[Path]:
-    return sorted([*folder.rglob("*.yaml"), *folder.rglob("*.yml")])
+    """Plain YAML files that really live inside `folder` and parse. A symlink, a huge file or a
+    template with {{ }} would otherwise leak a path outside, or make the whole run fail."""
+    root = folder.resolve()
+    out = []
+    for f in sorted([*folder.rglob("*.yaml"), *folder.rglob("*.yml")]):
+        if f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(root):
+            continue
+        try:
+            if f.stat().st_size > MAX_BYTES:
+                continue
+            list(yaml.safe_load_all(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        out.append(f)
+    return out
 
 
 def origins(resources: Path) -> Origins:
@@ -88,6 +106,8 @@ async def dry_run(policies: Path, resources: Path) -> list[PolicyResult]:
     files = _files(resources)
     if not files:
         return []
+    if len(files) > MAX_FILES:
+        raise ToolError("failed", f"Kyverno checks at most {MAX_FILES} files, found {len(files)}")
     argv = [
         KYVERNO,
         "apply",
