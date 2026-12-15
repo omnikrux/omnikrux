@@ -172,6 +172,7 @@ Action = Literal[
     "infra_git_commit",
     "infra_git_pull",
     "infra_state_move",
+    "infra_agent_install",
     "compliance_scan",
     "compliance_task_add",
     "compliance_attest",

@@ -518,6 +518,7 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
 
 
 from omnikrux.infra import (  # they build on the helpers above
+    agents,
     code_edit,
     codify_routes,
     cost_routes,
@@ -535,6 +536,7 @@ from omnikrux.infra import (  # they build on the helpers above
 from omnikrux.infra.cost import spend_routes
 
 router.include_router(environments.router)
+router.include_router(agents.browser)
 router.include_router(graph.router)
 router.include_router(inventory.router)
 router.include_router(split_routes.router)

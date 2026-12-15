@@ -147,6 +147,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["infra_git_commit", "Committed cloud code to Git"],
   ["infra_git_pull", "Pulled pushed cloud code from Git"],
   ["infra_state_move", "Moved a cloud state"],
+  ["infra_agent_install", "Installed the Wazuh agent on VMs"],
   ["infra_codify", "Started writing cloud code"],
   ["infra_codify_cancel", "Cancelled writing cloud code"],
   ["infra_codify_answer", "Answered a cloud code question"],
