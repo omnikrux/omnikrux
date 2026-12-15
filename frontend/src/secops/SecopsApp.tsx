@@ -8,6 +8,7 @@ import { ConnectForm } from "./ConnectForm";
 import { FindingPage } from "./FindingPage";
 import { Layout, NotSetUp, type Page } from "./Layout";
 import { AREAS, type AreaId } from "./model";
+import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
 import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
@@ -17,12 +18,14 @@ import {
 } from "./api";
 import s from "./Secops.module.css";
 
-const PAGES = ["overview", "findings", "pipelines", "repos", "connections", ...Object.keys(AREAS)] as Page[];
+const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", ...Object.keys(AREAS)] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
 const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
 const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
   const m = /^#\/secops\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]) };
+  if (m?.[1] === "image" && m[2]) return { page: "image", id: decodeURIComponent(m[2]) };
+  if (m?.[1] === "where") return { page: "where", id: m[2] ? decodeURIComponent(m[2]) : "" };
   const one = /^#\/secops\/pipeline\/([^/?]+)\/([^/?]+)/.exec(hash);
   if (one) return { page: "pipelines", pipeline: [decodeURIComponent(one[1]), decodeURIComponent(one[2])] };
   const page = PAGES.find(p => p === m?.[1]);
@@ -61,15 +64,20 @@ export default function SecopsApp() {
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("images")} />;
+    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
+  else if (at.page === "images") body = <ImagesScreen />;
+  else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;
+  else if (at.page === "code") body = <CodeScreen operator={operator} />;
+  else if (at.page === "where") body = <WhereScreen query={at.id ?? ""} />;
+  else if (at.page === "settings") body = <SettingsScreen admin={admin} />;
   else if (at.page === "pipelines") body = <PipelinesScreen at={at.pipeline} scanning={running} />;
   else if (at.page === "repos") body = <Repositories repos={repoRows} />;
   else if (at.page === "connections") body = <ConnectionsPage conns={connections} admin={admin} />;
   else body = <NotSetUp area={at.page as AreaId} />;
 
   return (
-    <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0}
+    <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null }} onScan={() => scan.mutate(undefined)}>
       {scan.error && <p className={s.err} role="alert">{failure(scan.error)}</p>}
       {body}
@@ -121,6 +129,7 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
       {conns.length > 0 && change.error && <p className={s.err} role="alert">{failure(change.error)}</p>}
       <ConnectionsList conns={conns} admin={admin} busy={change.isPending} onConnect={() => setAdding(true)} onChange={change.mutate} />
       {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
+      <Registries admin={admin} />
     </>
   );
 }

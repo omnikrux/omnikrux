@@ -5,10 +5,10 @@ import s from "../Secops.module.css";
 import i from "../images/Images.module.css";
 import { CODE_KINDS, type CodeKind, type CodeRow } from "../images/model";
 
-type Props = { rows: CodeRow[]; reposRead: number; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
+type Props = { rows: CodeRow[]; gaps?: string[]; reposRead: number; canFix: boolean; busy: boolean; onOpen: (id: string) => void; onOpenFix: (id: string) => void };
 
 /** Code findings from the connected repos: one table, a kind switch and a repo filter. */
-export function CodePage({ rows, reposRead, canFix, busy, onOpen, onOpenFix }: Props) {
+export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onOpenFix }: Props) {
   const [kind, setKind] = useState<CodeKind | "all">("all");
   const [repo, setRepo] = useState("all");
   const kinds = Object.keys(CODE_KINDS) as CodeKind[];
@@ -24,6 +24,7 @@ export function CodePage({ rows, reposRead, canFix, busy, onOpen, onOpenFix }: P
             {kinds.map(k => <div key={k}><b>{rows.filter(r => r.kind === k).length}</b>{CODE_KINDS[k][0]}</div>)}
             <div><b>{reposRead}</b>Repos read</div>
           </div>
+          {gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {gaps.join("; ")}</p>}
           <div className={i.tools}>
             <div className={s.seg} role="group" aria-label="Kind">
               <button aria-pressed={kind === "all"} onClick={() => setKind("all")}>All</button>

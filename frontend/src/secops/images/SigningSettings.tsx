@@ -16,7 +16,7 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
   const save = (n: Partial<Pick<SigningView, "identities" | "keys">>) => onSave({ identities: value.identities, keys: value.keys, ...n });
   const addIdentity = () => {
     try { new RegExp(identity); } catch { setBad("That identity is not a valid pattern."); return; }
-    setBad(null); save({ identities: [...value.identities, { issuer: issuer.trim(), identity: identity.trim() }] }); setIssuer(""); setIdentity("");
+    setBad(null); save({ identities: [...value.identities, { name: identity.trim().slice(0, 100), issuer: issuer.trim(), identity: identity.trim() }] }); setIssuer(""); setIdentity("");
   };
   const addKey = () => {
     if (!/-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----/.test(pem)) { setBad("Paste a public key, from BEGIN PUBLIC KEY to END PUBLIC KEY."); return; }

@@ -3,26 +3,27 @@ import { AREAS, type AreaId, type ScanView } from "./model";
 import { Empty, Head } from "./parts";
 import s from "./Secops.module.css";
 
-export type Page = "overview" | "findings" | "pipelines" | "repos" | "connections" | AreaId;
-const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
+export type Page = "overview" | "findings" | "images" | "image" | "code" | "where" | "pipelines" | "repos" | "connections" | "settings" | AreaId;
+const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["images", "Images"], ["code", "Code"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
 
 type Props = {
   page: Page; onPage: (p: Page) => void; scan: ScanView; counts: { findings: number | null; repos: number | null };
-  canScan: boolean; onScan: () => void; children: ReactNode;
+  canScan: boolean; onScan: () => void; admin: boolean; children: ReactNode;
 };
 
-export function Layout({ page, onPage, scan, counts, canScan, onScan, children }: Props) {
+export function Layout({ page, onPage, scan, counts, canScan, onScan, admin, children }: Props) {
   const running = scan.state === "running";
   const item = (p: Page, label: string, extra?: ReactNode) => (
-    <button key={p} className={s.nav} aria-current={page === p ? "page" : undefined} onClick={() => onPage(p)}>{label}{extra}</button>
+    <button key={p} className={s.nav} aria-current={page === p || (p === "images" && page === "image") ? "page" : undefined} onClick={() => onPage(p)}>{label}{extra}</button>
   );
   return (
     <div className={s.app}>
-      <header className={s.top}><h1>Security</h1></header>
+      <header className={s.top}><h1>Security</h1><button className="okx-btn okx-btn--sm" style={{ marginLeft: "auto" }} aria-current={page === "where" ? "page" : undefined} onClick={() => onPage("where")}>Where is it running?</button></header>
       <div className={s.body}>
         <nav className={`${s.island} ${s.menu}`} aria-label="Security areas">
           <button className={`okx-btn okx-btn--primary ${s.scanbtn}`} disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
           {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b>{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b>{counts.repos}</b> : undefined))}
+          {admin && item("settings", "Settings")}
           <div className={s.grp}>Areas to set up</div>
           {(Object.keys(AREAS) as AreaId[]).map(a => item(a, AREAS[a][0], <b>Not set up</b>))}
           <div className={s.scanline}>

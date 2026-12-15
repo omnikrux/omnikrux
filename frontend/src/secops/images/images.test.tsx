@@ -19,7 +19,7 @@ describe("ImagesPage", () => {
     page();
     const rows = names();
     expect(rows[0]).toContain("payments-api:1.8.3");
-    expect(rows.find(r => r.includes("batch-runner"))).toContain("Scanning now");
+    expect(rows.find(r => r.includes("batch-runner"))).toContain("Not scanned yet");
     expect(screen.getByText("Registry ACR")).toBeTruthy();
   });
   it("filters by scope, critical and unsigned, and opens a row with the keyboard", () => {

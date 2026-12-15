@@ -12,7 +12,7 @@ export const SIGNATURE: Record<SigState, [string, string]> = {
 
 export type ImageRow = {
   id: string; image: string; digest: string; // image: registry/repository:tag
-  clusters: string[]; registry: string; // registry: its name, shown when nothing runs it
+  workloads: number; registry: string; // workloads: how many run it; registry: where it is stored
   counts: Counts | null; fixable: number; // counts null: the scan is still running
   sig: SigState; provenance: string; scanned: string | null;
 };
@@ -24,7 +24,7 @@ export type FixView = {
   findingId: string | null; title: string; note: string; steps: string[];
   edits: { repo: string; path: string; old: string; new: string }[]; pr: { number: string; url: string } | null;
 };
-export type SigDetail = { signer: string; issuer: string; signedAt: string; log: string; provenance: string };
+export type SigDetail = { signer: string; issuer: string; provenance: string };
 export type ImageDetail = ImageRow & {
   vulnTotal: number; vulns: Vuln[]; runs: { cluster: string; namespace: string; workload: string }[];
   fix: FixView | null; signature: SigDetail | null; sigNote: string; sbomUrl: string; scanner: string;
@@ -39,6 +39,6 @@ export type SearchView = { hits: Hit[]; notChecked: string[]; read: string };
 
 export type SigningView = {
   defaults: { issuer: string; identity: string }[];
-  identities: { issuer: string; identity: string }[];
+  identities: { name: string; issuer: string; identity: string }[];
   keys: { name: string; pem: string }[];
 };

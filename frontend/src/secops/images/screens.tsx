@@ -1,0 +1,98 @@
+import { useState } from "react";
+import { failure } from "../../api/http";
+import { useOpenFix, useRepos } from "../api";
+import { Empty } from "../parts";
+import s from "../Secops.module.css";
+import { CodePage } from "../code/CodePage";
+import { ImagePage } from "./ImagePage";
+import { ImagesPage } from "./ImagesPage";
+import { RegistryForm, REGISTRY } from "./RegistryForm";
+import { SigningSettings } from "./SigningSettings";
+import { WherePage } from "./WherePage";
+import {
+  codeGaps, gapNames, toCode, toImageDetail, toImages, toSearch, useAddRegistry, useCode, useImage, useImages, useRegistries, useRemoveRegistry, useSaveSigning, useSearch, useSigning,
+} from "./api";
+
+const Loading = () => <p role="status" className={s.tiny}>Loading...</p>;
+const Down = ({ e }: { e: unknown }) => <Empty title="Security did not answer">{failure(e)}</Empty>;
+const go = (path: string) => { location.hash = `#/secops/${path}`; };
+
+export function ImagesScreen() {
+  const q = useImages();
+  if (q.isPending) return <Loading />;
+  if (q.error || !q.data) return <Down e={q.error} />;
+  return <ImagesPage view={toImages(q.data)} onOpen={id => go(`image/${encodeURIComponent(id)}`)} onWhere={() => go("where")} onConnect={() => go("connections")} />;
+}
+
+export function ImageScreen({ id, operator }: { id: string; operator: boolean }) {
+  const q = useImage(id);
+  const fix = useOpenFix();
+  if (q.isPending) return <Loading />;
+  if (q.error || !q.data) return <Empty title="This image is not available">{failure(q.error)}</Empty>;
+  return <ImagePage d={toImageDetail(q.data)} canFix={operator} busy={fix.isPending} error={fix.error ? failure(fix.error) : null}
+    onBack={() => go("images")} onOpenFix={fix.mutate} onFind={() => go("where")} />;
+}
+
+export function CodeScreen({ operator }: { operator: boolean }) {
+  const q = useCode();
+  const repos = useRepos(false);
+  const fix = useOpenFix();
+  if (q.isPending) return <Loading />;
+  if (q.error || !q.data) return <Down e={q.error} />;
+  return (
+    <>
+      {fix.error && <p className={s.err} role="alert">{failure(fix.error)}</p>}
+      <CodePage rows={toCode(q.data)} gaps={codeGaps(q.data)} reposRead={(repos.data ?? []).filter(r => r.score !== null).length} canFix={operator} busy={fix.isPending}
+        onOpen={id => go(`finding/${id}`)} onOpenFix={fix.mutate} />
+    </>
+  );
+}
+
+export function WhereScreen({ query }: { query: string }) {
+  const q = useSearch(query);
+  const imgs = useImages();
+  const unknown = imgs.isPending || imgs.error ? ["image gaps could not be read"] : [];
+  return <WherePage key={query} query={query} loading={q.isFetching} error={q.error ? failure(q.error) : null}
+    result={q.data ? toSearch(q.data, [...unknown, ...gapNames(imgs.data?.not_checked ?? [])]) : null}
+    onSearch={v => go(`where/${encodeURIComponent(v)}`)} onImage={id => go(`image/${encodeURIComponent(id)}`)} />;
+}
+
+export function SettingsScreen({ admin }: { admin: boolean }) {
+  const q = useSigning(admin);
+  const save = useSaveSigning();
+  if (!admin) return <Empty title="Settings are for admins">An admin sets which signatures count as yours.</Empty>;
+  if (q.isPending) return <Loading />;
+  if (q.error || !q.data) return <Down e={q.error} />;
+  return <SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={save.mutate} />;
+}
+
+/** The registries on the Connections page. The token is never read back: only its kind and name show. */
+export function Registries({ admin }: { admin: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const q = useRegistries();
+  const add = useAddRegistry();
+  const remove = useRemoveRegistry();
+  const regs = q.data ?? [];
+  return (
+    <>
+      <div className={s.chips} style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <h3 className={s.h3}>Container registries</h3>
+        {admin && <button className="okx-btn" onClick={() => setAdding(true)}>Connect a registry</button>}
+      </div>
+      {q.error ? <p className={s.err} role="alert">{failure(q.error)}</p> : regs.length === 0 ? <p className={s.tiny}>{q.isPending ? "Loading..." : "No registry connected. GHCR, Docker Hub, Harbor and Azure Container Registry can be read."}</p> : (
+        <div className={s.cards3}>
+          {regs.map(r => (
+            <div className={s.card} key={r.id}>
+              <b>{r.name}</b>
+              <small className={s.tiny} style={{ margin: 0 }}>{REGISTRY[r.kind]}{r.base_url ? `, ${r.base_url}` : ""}, {r.mode === "all" ? "all images" : "chosen images"}</small>
+              {admin && <div><button className="okx-btn okx-btn--sm" disabled={remove.isPending} aria-label={`Remove registry ${r.name}`} onClick={() => remove.mutate(r.id)}>Remove</button></div>}
+            </div>
+          ))}
+        </div>
+      )}
+      {remove.error && <p className={s.err} role="alert">{failure(remove.error)}</p>}
+      {adding && admin && <RegistryForm busy={add.isPending} error={add.error ? failure(add.error) : null}
+        onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
+    </>
+  );
+}
