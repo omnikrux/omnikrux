@@ -36,7 +36,7 @@ DEFAULT_CLASS = (
     "storageclass.kubernetes.io/is-default-class",
     "storageclass.beta.kubernetes.io/is-default-class",
 )
-READ_SECONDS = 6  # all of one opened Wazuh, under the hub relay's 8 s
+READ_SECONDS = 7  # all of one opened Wazuh, under the hub relay's 8 s
 MAX_ANSWER = 5 * 1024 * 1024
 ALERT_FIELDS = [  # never full_log or data: they can hold user names and secrets
     "id",

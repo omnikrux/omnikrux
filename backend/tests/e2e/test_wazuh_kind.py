@@ -82,7 +82,12 @@ def test_install_read_and_add_a_source(client, cluster):
     )
     assert "full_log" not in alerts[0] and alerts[0]["agent"]["name"]
     event = {"type": "audit", "at": datetime.now(UTC).isoformat(), "source": "omnikrux"}
-    assert ask(client, cluster, "index", events=[event]) == {"written": 1, "errors": 0}
+
+    def written():  # the month's first write makes its index, which can outlast one budget
+        r = client.post("/internal/wazuh/index", json={"cluster_id": cluster, "events": [event]})
+        return r.json() if r.status_code == 200 else None
+
+    assert wait_for(written, "the event written", 60, 5) == {"written": 1, "errors": 0}
 
     block = (
         "<localfile><log_format>syslog</log_format>"
