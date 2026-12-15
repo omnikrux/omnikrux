@@ -358,15 +358,18 @@ async def internal_people(request: Request) -> dict[str, Any]:
     people = request.app.state.people
     keys = ("id", "kind", "email", "name", "totp", "created_at", "last_seen_at")
     users = await people.users(created=True)
+    now = datetime.now(UTC).isoformat()
     # a grant to a group reaches each member, so one row per person
     who = {u["id"]: u for u in users}
     grants = [
         {"user_id": u, "app": g["app"], "role": g["role"], "scope": g["scope"]}
         for g in await people.grants()
         for u in (
-            [g["subject"]] * (g["subject_kind"] == "user" and g["subject"] in who)
-            or [i for i, p in who.items() if g["subject"] in p["groups"]]
+            [g["subject"]]
+            if g["subject_kind"] == "user"
+            else [i for i, p in who.items() if g["subject"] in p["groups"]]
         )
+        if u in who
     ]
     return {
         "users": [{k: u[k] for k in keys} for u in users],
@@ -376,6 +379,7 @@ async def internal_people(request: Request) -> dict[str, Any]:
             | {"apps": sorted({g["app"] for g in t["grants"]})}
             for t in await people.tokens()
             if t["revoked_at"] is None
+            and (t["expires_at"] or "9") > now  # an expired token is dead
         ],
     }
 

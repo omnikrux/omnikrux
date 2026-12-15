@@ -119,7 +119,11 @@ def _meta(raw: dict) -> dict:
     keep = ("name", "namespace", "labels", "annotations", "ownerReferences", "creationTimestamp")
     meta = {k: raw[k] for k in keep if k in raw}
     if isinstance(meta.get("annotations"), dict):
-        meta["annotations"] = {k: v for k, v in meta["annotations"].items() if k != LAST_APPLIED}
+        meta["annotations"] = {  # ingress snippets and auth URLs can hold literal credentials
+            k: MASK if k.endswith(("-snippet", "auth-url")) else v
+            for k, v in meta["annotations"].items()
+            if k != LAST_APPLIED
+        }
     return meta
 
 

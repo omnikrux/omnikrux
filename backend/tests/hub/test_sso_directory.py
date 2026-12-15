@@ -553,4 +553,7 @@ def test_the_security_people_read_is_for_security_alone_and_holds_no_secret(hub,
     mine = {(g["user_id"], g["app"], g["role"]) for g in body["grants"]}
     assert (bo.id, "kubernetes", "admin") in mine and (ana.id, "secops", "operator") in mine
     assert body["tokens"] == []
+    hub.run(people.add_grant("user", "gone-user", Grant("admin", "secops")))
+    again = hub.internal("GET", "/internal/secops/people", app="secops").json()
+    assert all(g["user_id"] != "gone-user" for g in again["grants"])
     assert SIGN_IN_SECRET not in answer.text and "hash" not in answer.text

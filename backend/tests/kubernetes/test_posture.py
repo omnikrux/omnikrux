@@ -196,7 +196,8 @@ async def test_services_and_ingresses_are_read_with_their_addresses(fake_api):
         "status": {"loadBalancer": {"ingress": [{"ip": "203.0.113.5"}]}},
     }  # fmt: skip
     fake_api.objects["ingresses.networking.k8s.io"][("shop", "site")] = {
-        "metadata": {"name": "site", "namespace": "shop"},
+        "metadata": {"name": "site", "namespace": "shop", "annotations": {
+            "nginx.ingress.kubernetes.io/server-snippet": LEAK, "keep": "yes"}},
         "spec": {"rules": [{"host": "a.example.com"}], "tls": [{"secretName": "tls-a"}]},
         "status": {"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}},
     }  # fmt: skip
