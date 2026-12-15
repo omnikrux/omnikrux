@@ -30,8 +30,8 @@ def full_web():
     w.on("GET", f"{P}/approvals", ok({"reset_approvals_on_push": True}))
     w.on(
         "GET",
-        f"{P}/protected_branches/main",
-        ok({"allow_force_push": False, "code_owner_approval_required": True}),
+        f"{P}/protected_branches",
+        ok([{"name": "ma*", "allow_force_push": False, "code_owner_approval_required": True}]),
     )
     w.on(
         "GET",
@@ -121,10 +121,10 @@ async def test_settings_reads_everything():
 
 async def test_unreadable_parts_are_missing_not_errors():
     w = Web()
-    w.on("GET", f"{P}/protected_branches/main", httpx.Response(403, json={}))
+    w.on("GET", f"{P}/protected_branches", httpx.Response(403, json={}))
     s = await gl(w).settings(REPO)
     assert set(s.missing) == {
-        "project",
+        "branch.required_checks",
         "branch",
         "branch.required_reviews",
         "branch.dismiss_stale_reviews",
@@ -140,7 +140,7 @@ async def test_unreadable_parts_are_missing_not_errors():
 
 async def test_unprotected_branch():
     w = full_web()
-    w.on("GET", f"{P}/protected_branches/main", httpx.Response(404, json={}))
+    w.on("GET", f"{P}/protected_branches", ok([{"name": "release", "allow_force_push": True}]))
     b = (await gl(w).settings(REPO)).branch
     assert (b.protected, b.force_push, b.deletions) == (False, True, True)
 
@@ -237,3 +237,10 @@ async def test_runs_rate_limit_part_way():
         async for r in gl(w).runs(REPO, SINCE):
             seen.append(r.id)
     assert e.value.code == "rate_limited" and seen == ["30", "28"]
+
+
+async def test_group_variables_denied_keeps_project_variables():
+    w = full_web()
+    w.on("GET", "/api/v4/groups/9/variables", httpx.Response(403, json={}))
+    s = await gl(w).settings(REPO)
+    assert {x.name for x in s.secrets} == {"A", "B", "C"} and "secrets.group" in s.missing

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
 from datetime import datetime, timedelta
+from fnmatch import fnmatch
 from typing import Any, Literal
 
 import httpx
@@ -185,13 +186,15 @@ class GitLab(Client):
     async def settings(self, repo: Repo) -> RepoSettings:
         w = f"projects/{repo.id}"
         missing: dict[str, str] = {}
-        proj = await guard(missing, "project", "Reporter role on the project", self.call("GET", w))
+        proj = await guard(
+            missing, "branch.required_checks", "Reporter role on the project", self.call("GET", w)
+        )
         proj = proj.json() if proj else {}
         ns = proj.get("namespace") or {}
         branch, secrets, runners, keys, people = await gather_limited(
             [
                 self._branch(w, repo, proj, missing),
-                guard(missing, "secrets", _MAINTAINER, self._secrets(w, ns)),
+                guard(missing, "secrets", _MAINTAINER, self._secrets(w, ns, missing)),
                 guard(missing, "runners", _MAINTAINER, self._runners(w, repo)),
                 guard(missing, "keys", _MAINTAINER, self._keys(w)),
                 guard(missing, "collaborators", _MAINTAINER, self._people(w, ns)),
@@ -215,24 +218,27 @@ class GitLab(Client):
             missing,
             "branch",
             _MAINTAINER,
-            self.call("GET", f"{w}/protected_branches/{enc(b)}", allow=(404,)),
+            self._list(f"{w}/protected_branches"),
         )
-        protected = None if got is None else got.status_code == 200
-        p = got.json() if protected else {}
+        # a rule may be a wildcard such as "ma*", so match by name
+        hit = [x for x in got or () if fnmatch(b, x["name"])]
+        protected = None if got is None else bool(hit)
         checks = proj.get("only_allow_merge_if_pipeline_succeeds")
         return BranchRules(
             b,
             protected,
             None if rules is None else max((r["approvals_required"] for r in rules), default=0),
-            None if protected is None else bool(p.get("code_owner_approval_required")),
+            None if protected is None else any(x.get("code_owner_approval_required") for x in hit),
             None if stale is None else bool(stale.json()["reset_approvals_on_push"]),
             None if checks is None else (("pipeline",) if checks else ()),
             None,
-            None if protected is None else (bool(p["allow_force_push"]) if protected else True),
+            None
+            if protected is None
+            else (any(x["allow_force_push"] for x in hit) if protected else True),
             None if protected is None else not protected,
         )
 
-    async def _secrets(self, w: str, ns: dict) -> tuple[Secret, ...]:
+    async def _secrets(self, w: str, ns: dict, missing: dict[str, str]) -> tuple[Secret, ...]:
         def reach(v: dict) -> Literal["all", "protected", "selected"]:
             if v.get("protected"):
                 return "protected"
@@ -242,10 +248,13 @@ class GitLab(Client):
         if (
             ns.get("kind") == "group"
         ):  # shortcut: the project's own group only, not its parent groups
-            out += [
-                Secret(v["key"], "org", reach(v))
-                for v in await self._list(f"groups/{ns['id']}/variables")
-            ]
+            group = await guard(
+                missing,
+                "secrets.group",
+                "Maintainer role on the group",
+                self._list(f"groups/{ns['id']}/variables"),
+            )
+            out += [Secret(v["key"], "org", reach(v)) for v in group or ()]
         return tuple(out)
 
     async def _runners(self, w: str, repo: Repo) -> tuple[Runner, ...]:

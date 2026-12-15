@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import inspect
 import time
@@ -213,8 +214,9 @@ def _safe_gen(fn: Any) -> Any:
     async def wrapped(self: Any, *a: Any, **kw: Any) -> Any:
         bad = False
         try:
-            async for item in fn(self, *a, **kw):
-                yield item
+            async with contextlib.aclosing(fn(self, *a, **kw)) as inner:
+                async for item in inner:
+                    yield item
         except (KeyError, IndexError, TypeError, ValueError):
             bad = True
         if bad:

@@ -245,19 +245,13 @@ class AzureDevOps(Client):
     async def settings(self, repo: Repo) -> RepoSettings:
         project = enc(repo.full_name.split("/")[1])
         missing: dict[str, str] = {}
-        branch, token, secrets, runners = await gather_limited(
+        branch, secrets, runners = await gather_limited(
             [
                 guard(
                     missing,
                     "branch",
                     "Code (read) scope on the project",
                     self._branch(project, repo),
-                ),
-                guard(
-                    missing,
-                    "token_write_default",
-                    "Project Administrator",
-                    self._token_write(project),
                 ),
                 guard(
                     missing,
@@ -273,12 +267,12 @@ class AzureDevOps(Client):
                 ),
             ]
         )
-        # shortcut: fork PR approval, keys and collaborators need per-pipeline or other-host reads, they stay None
+        # shortcut: fork PR approval, the default job token right, keys and collaborators need per-pipeline or other-host reads, they stay None
         return RepoSettings(
             repo.id,
             branch or BranchRules(repo.default_branch),
             None,
-            token,
+            None,
             secrets,
             runners,
             None,
@@ -296,7 +290,9 @@ class AzureDevOps(Client):
             params={"repositoryId": repo.id, "refName": f"refs/heads/{b}"},
         )
         # shortcut: first page of policies only (100), upgrade with the continuation token
-        pol = [p for p in r.json()["value"] if p.get("isEnabled")]
+        pol = [
+            p for p in r.json()["value"] if p.get("isEnabled") and p.get("isBlocking")
+        ]  # optional policies protect nothing
 
         def of(kind: str) -> list[dict]:
             return [p.get("settings") or {} for p in pol if p["type"]["id"] == kind]
@@ -317,14 +313,6 @@ class AzureDevOps(Client):
             any(x.get("resetOnSourcePush") for x in mins),
             tuple(checks),
         )
-
-    async def _token_write(self, project: str) -> bool:
-        r = await self.call(
-            "GET",
-            f"{project}/_apis/build/generalsettings",
-            params={"api-version": "7.1-preview.1"},
-        )
-        return not r.json()["enforceJobAuthScope"]
 
     async def _secrets(self, project: str) -> tuple[Secret, ...]:
         r = await self.call("GET", f"{project}/_apis/distributedtask/variablegroups")
@@ -357,21 +345,33 @@ class AzureDevOps(Client):
             members = await guard(
                 missing, "members", "Project Collection Administrator", self._owners()
             )
+        else:
+            missing["members"] = "Azure DevOps Services (dev.azure.com) only"
         return [OrgSettings(self._org, members, None, None, missing)]
 
     async def _owners(self) -> tuple[Member, ...]:
         g = f"https://vssps.dev.azure.com/{enc(self._org)}/_apis/graph"
-        groups = (await self.call("GET", f"{g}/groups", params=_GRAPH)).json()["value"]
-        pca = next(
-            (
-                x
-                for x in groups
-                if x["principalName"].endswith("\\Project Collection Administrators")
-            ),
-            None,
-        )
+        pca = None
+        token = ""
+        for _ in range(MAX_PAGES):  # the group may sit on a later page
+            r = await self.call(
+                "GET",
+                f"{g}/groups",
+                params={**_GRAPH, **({"continuationToken": token} if token else {})},
+            )
+            pca = next(
+                (
+                    x
+                    for x in r.json()["value"]
+                    if x["principalName"].endswith("\\Project Collection Administrators")
+                ),
+                None,
+            )
+            token = r.headers.get("x-ms-continuationtoken", "")
+            if pca or not token:
+                break
         if not pca:
-            return ()
+            raise PlatformError("not_found", "azure: group not found")  # becomes `missing`
         links = (
             await self.call(
                 "GET",

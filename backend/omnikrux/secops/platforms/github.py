@@ -225,11 +225,7 @@ class GitHub(Client):
                 g("fork_approval", _ADMIN, self._fork(w)),
                 g("token_write_default", _ADMIN, self._token_write(w)),
                 g("secrets", "Secrets and Environments read on the repo", self._secrets(w)),
-                g(
-                    "runners",
-                    "Administration read on the repo and its organization",
-                    self._runners(repo, w),
-                ),
+                g("runners", _ADMIN, self._runners(repo, w, missing)),
                 g("keys", _ADMIN, self._keys(w)),
                 g("collaborators", "Write access on the repo", self._collaborators(w)),
             ]
@@ -319,24 +315,21 @@ class GitHub(Client):
                 out.append(Secret(s["name"], "environment", reach))
         return tuple(out)
 
-    async def _runners(self, repo: Repo, w: str) -> tuple[Runner, ...]:
+    async def _runners(self, repo: Repo, w: str, missing: dict[str, str]) -> tuple[Runner, ...]:
         out = [
             Runner(r["name"], True, repo.public)
             for r in await self._list(f"{w}/actions/runners", "runners")
         ]
         owner = repo.full_name.split("/")[0]
         if owner not in self._groups:  # one read per organization, not per repo
-            found = []
-            for grp in await self._maybe(f"orgs/{owner}/actions/runner-groups", "runner_groups"):
-                u = f"orgs/{owner}/actions/runner-groups/{grp['id']}"
-                ids = (
-                    {str(x["id"]) for x in await self._list(f"{u}/repositories", "repositories")}
-                    if grp["visibility"] == "selected"
-                    else None
-                )
-                found.append(
-                    (grp, ids, [r["name"] for r in await self._list(f"{u}/runners", "runners")])
-                )
+            found = await guard(
+                missing,
+                "runners.org",
+                "Administration read on the organization",
+                self._org_groups(owner),
+            )
+            if found is None:
+                return tuple(out)
             self._groups[owner] = found
         for grp, ids, names in self._groups[owner]:
             if (ids is not None and repo.id not in ids) or (
@@ -348,6 +341,20 @@ class GitHub(Client):
                 continue
             out += [Runner(n, True, public) for n in names]
         return tuple(out)
+
+    async def _org_groups(self, owner: str) -> list[tuple[dict, set[str] | None, list[str]]]:
+        found = []
+        for grp in await self._maybe(f"orgs/{owner}/actions/runner-groups", "runner_groups"):
+            u = f"orgs/{owner}/actions/runner-groups/{grp['id']}"
+            ids = (
+                {str(x["id"]) for x in await self._list(f"{u}/repositories", "repositories")}
+                if grp["visibility"] == "selected"
+                else None
+            )
+            found.append(
+                (grp, ids, [r["name"] for r in await self._list(f"{u}/runners", "runners")])
+            )
+        return found
 
     async def _keys(self, w: str) -> tuple[Key, ...]:
         return tuple(
@@ -392,12 +399,7 @@ class GitHub(Client):
     async def _members(self, base: str, missing: dict[str, str]) -> tuple[Member, ...]:
         owners = {m["login"] for m in await self._list(f"{base}/members", role="admin")}
         rest = {m["login"] for m in await self._list(f"{base}/members", role="member")}
-        no_mfa = await guard(
-            missing,
-            "mfa",
-            "Organization owner",
-            self._logins(f"{base}/members", filter="2fa_disabled"),
-        )
+        no_mfa = await guard(missing, "mfa", "Organization owner", self._no_mfa(f"{base}/members"))
         return tuple(
             Member(
                 n,
@@ -408,8 +410,13 @@ class GitHub(Client):
             for n in sorted(owners | rest)
         )
 
-    async def _logins(self, url: str, **q: str) -> set[str]:
-        return {m["login"] for m in await self._list(url, None, **q)}
+    async def _no_mfa(self, url: str) -> set[str]:
+        try:
+            return {m["login"] for m in await self._list(url, None, filter="2fa_disabled")}
+        except PlatformError as e:
+            if "422" in str(e):  # a member who is not an owner may not use this filter
+                raise PlatformError("forbidden") from None
+            raise
 
     async def _apps(self, base: str) -> tuple[App, ...]:
         return tuple(
@@ -431,6 +438,7 @@ class GitHub(Client):
         w = f"repos/{repo.full_name}"
         since = utc(since)
         stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        # shortcut: GitHub stops a filtered list at 1,000 runs without a next link; upgrade with created windows
         params = {"per_page": 100, "status": "completed", "created": f">={stamp}"}
         async for page in self.each_page(f"{w}/actions/runs", "workflow_runs", params=params):
             fresh = [r for r in page if (parse_dt(r["created_at"]) or since) > since]

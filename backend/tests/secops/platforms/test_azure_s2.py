@@ -28,18 +28,27 @@ def full_web():
                 "value": [
                     {
                         "isEnabled": True,
+                        "isBlocking": True,
                         "type": {"id": "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd"},
                         "settings": {"minimumApproverCount": 2, "resetOnSourcePush": True},
                     },
                     {
                         "isEnabled": True,
+                        "isBlocking": True,
                         "type": {"id": "0609b952-1397-4640-95ec-e00a01b2c241"},
                         "settings": {"displayName": "CI", "buildDefinitionId": 4},
                     },
                     {
                         "isEnabled": True,
+                        "isBlocking": True,
                         "type": {"id": "cbdc66da-9728-4af8-aada-9a5a32e4a226"},
                         "settings": {"statusName": "scan"},
+                    },
+                    {
+                        "isEnabled": True,
+                        "isBlocking": False,
+                        "type": {"id": "fd2167ab-b0be-447a-8ec8-39368250530e"},
+                        "settings": {},
                     },
                     {
                         "isEnabled": False,
@@ -50,7 +59,6 @@ def full_web():
             }
         ),
     )
-    w.on("GET", f"{PX}/build/generalsettings", ok({"enforceJobAuthScope": False}))
     w.on(
         "GET",
         f"{PX}/distributedtask/variablegroups",
@@ -94,7 +102,7 @@ async def test_settings_reads_everything():
         False,
     )
     assert b.required_checks == ("CI", "scan") and b.force_push is None
-    assert s.token_write_default is True and s.fork_approval is None
+    assert s.token_write_default is None and s.fork_approval is None
     assert [(x.name, x.level, x.reach) for x in s.secrets] == [("KEY", "org", "all")]
     assert [(r.name, r.self_hosted) for r in s.runners] == [
         ("Azure Pipelines", False),
@@ -106,9 +114,8 @@ async def test_settings_reads_everything():
 
 async def test_unreadable_parts_are_missing_not_errors():
     s = await az(Web()).settings(REPO)
-    assert set(s.missing) == {"branch", "token_write_default", "secrets", "runners"}
+    assert set(s.missing) == {"branch", "secrets", "runners"}
     assert s.branch.protected is None and s.secrets is None
-    assert "Project Administrator" == s.missing["token_write_default"]
 
 
 async def test_no_policy_means_unprotected():
@@ -158,7 +165,7 @@ async def test_orgs_without_the_right_and_on_server():
     assert org.members is None and org.missing == {"members": "Project Collection Administrator"}
     w = Web()
     [org] = await az(w, "https://tfs.example.com/tfs/acme").orgs()
-    assert org.members is None and w.seen == []
+    assert org.members is None and w.seen == [] and "members" in org.missing
 
 
 def build(i, result="succeeded", finish="2026-12-01T10:10:00Z"):

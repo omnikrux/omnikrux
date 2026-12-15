@@ -194,7 +194,9 @@ async def test_orgs_without_owner_rights():
     w.on(
         "GET",
         "/orgs/acme/members",
-        lambda r: httpx.Response(403, json={}) if "2fa" in str(r.url) else ok([]),
+        lambda r: (
+            httpx.Response(422, json={"message": "owners only"}) if "2fa" in str(r.url) else ok([])
+        ),
     )
     [org] = await gh(w).orgs()
     assert org.missing["mfa"] == "Organization owner" and org.missing["apps"]
