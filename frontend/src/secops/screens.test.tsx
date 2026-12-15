@@ -91,7 +91,7 @@ describe("FindingPage", () => {
 
 describe("Connections", () => {
   const conn = { id: "c1", platform: "GitHub", label: "acme", mode: "all" as const, excludes: ["old"], repos: [{ name: "a", chosen: true }], reads: "GitHub Actions, Dockerfile", error: null };
-  const cp = { connections: [conn], canEdit: true, schedule: { onConnect: true, daily: true, time: "06:00" }, onConnect: vi.fn(), onMode: vi.fn(), onExclude: vi.fn(), onChoose: vi.fn(), onSchedule: vi.fn() };
+  const cp = { connections: [conn], canEdit: true, onConnect: vi.fn(), onMode: vi.fn(), onExclude: vi.fn(), onChoose: vi.fn() };
   it("adds and removes an exclude", () => {
     const onExclude = vi.fn();
     render(<Connections {...cp} onExclude={onExclude} />);

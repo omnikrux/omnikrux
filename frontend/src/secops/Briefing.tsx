@@ -23,7 +23,6 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
       </>
     );
   const counts = Object.fromEntries(SEVERITIES.map(k => [k, findings.filter(f => f.severity === k).length])) as Counts;
-  const worst = [...findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   const scored = [...repos].sort((a, b) => (a.score ?? -1) - (b.score ?? -1));
   return (
     <>
@@ -37,25 +36,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
             {scan.state === "running" ? "Findings show up here as each repo is read." : scan.state === "idle" && !scan.last ? "Press Scan now to read the connected repos." : "The last scan found nothing to fix in the repos it could read."}
           </Empty>
         ) : (
-          <div className={s.tablewrap}>
-            <table className={s.tbl}>
-              <thead><tr><th>Severity</th><th>Finding</th><th className={s.hm}>Repo</th><th>Status</th><th className={s.hm}>Open for</th></tr></thead>
-              <tbody>
-                {worst.map(f => (
-                  <tr key={f.id} onClick={() => onOpen(f.id)}>
-                    <td><Sev v={f.severity} /></td>
-                    <td>
-                      <button className={s.link} onClick={e => { e.stopPropagation(); onOpen(f.id); }}>{f.title}</button>
-                      <span className={s.file}>{where(f.path, f.line)}</span>
-                    </td>
-                    <td className={s.hm}>{f.repo}</td>
-                    <td>{f.status}</td>
-                    <td className={`${s.hm} ${s.age}`}>{f.openFor}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <FindingsTable findings={findings} onOpen={onOpen} />
         )}
         <div>
           <div className={s.box}>
@@ -77,5 +58,31 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
         </div>
       </div>
     </>
+  );
+}
+
+/** The dense table: worst first, a row opens the finding. */
+export function FindingsTable({ findings, onOpen }: { findings: Finding[]; onOpen: (id: string) => void }) {
+  const worst = [...findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  return (
+    <div className={s.tablewrap}>
+            <table className={s.tbl}>
+              <thead><tr><th>Severity</th><th>Finding</th><th className={s.hm}>Repo</th><th>Status</th><th className={s.hm}>Open for</th></tr></thead>
+              <tbody>
+                {worst.map(f => (
+                  <tr key={f.id} onClick={() => onOpen(f.id)}>
+                    <td><Sev v={f.severity} /></td>
+                    <td>
+                      <button className={s.link} onClick={e => { e.stopPropagation(); onOpen(f.id); }}>{f.title}</button>
+                      <span className={s.file}>{where(f.path, f.line)}</span>
+                    </td>
+                    <td className={s.hm}>{f.repo}</td>
+                    <td>{f.status}</td>
+                    <td className={`${s.hm} ${s.age}`}>{f.openFor}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
   );
 }

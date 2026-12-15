@@ -5,12 +5,10 @@ import s from "./Secops.module.css";
 
 type Props = {
   connections: ConnectionView[]; canEdit: boolean;
-  schedule: { onConnect: boolean; daily: boolean; time: string };
   onConnect: () => void;
   onMode: (id: string, mode: "all" | "chosen") => void;
   onExclude: (id: string, excludes: string[]) => void;
   onChoose: (id: string, repo: string, chosen: boolean) => void;
-  onSchedule: (next: { onConnect: boolean; daily: boolean; time: string }) => void;
 };
 
 function Card({ c, canEdit, onMode, onExclude, onChoose }: { c: ConnectionView; canEdit: boolean } & Pick<Props, "onMode" | "onExclude" | "onChoose">) {
@@ -54,7 +52,7 @@ function Card({ c, canEdit, onMode, onExclude, onChoose }: { c: ConnectionView; 
   );
 }
 
-export function Connections({ connections, canEdit, schedule, onConnect, onMode, onExclude, onChoose, onSchedule }: Props) {
+export function Connections({ connections, canEdit, onConnect, onMode, onExclude, onChoose }: Props) {
   return (
     <>
       <Head title="Connections" action={canEdit && <button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>}>
@@ -63,11 +61,7 @@ export function Connections({ connections, canEdit, schedule, onConnect, onMode,
       {connections.length === 0 && <Empty title="No platform connected">{canEdit ? "Connect GitHub, GitLab or Azure DevOps to start." : "An admin connects the platforms."}</Empty>}
       <div className={s.cards3}>{connections.map(c => <Card key={c.id} c={c} canEdit={canEdit} onMode={onMode} onExclude={onExclude} onChoose={onChoose} />)}</div>
       <h3 className={s.h3}>When to scan</h3>
-      <div className={`${s.card} ${s.sched}`}>
-        <label className={s.kv}><span>Scan when a repo is connected</span><input type="checkbox" className="okx-switch" disabled={!canEdit} checked={schedule.onConnect} onChange={e => onSchedule({ ...schedule, onConnect: e.target.checked })} /></label>
-        <label className={s.kv}><span>Scan every day</span><input type="checkbox" className="okx-switch" disabled={!canEdit} checked={schedule.daily} onChange={e => onSchedule({ ...schedule, daily: e.target.checked })} /></label>
-        <label className={s.kv}><span>Daily scan time</span><input type="time" className="okx-input" disabled={!canEdit || !schedule.daily} value={schedule.time} onChange={e => onSchedule({ ...schedule, time: e.target.value })} /></label>
-      </div>
+      <p className={s.tiny}>A platform is scanned as soon as it is connected, then every day. Press Scan now for one at any time.</p>
     </>
   );
 }
