@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Mapping
 
 from . import azure, docker, github, gitlab, jenkins
+from . import clusters as clusters  # registers the cluster checks
 from . import imagecode as imagecode  # registers the image and code checks
 from .base import (
     CHECKS,
