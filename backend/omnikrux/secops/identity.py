@@ -83,11 +83,14 @@ async def run(state: Any, scan_id: str) -> int:
                                  reason=str(acc.get("reason") or "This account could not be read.")[:300])  # fmt: skip
                     continue
                 nc = rules.identity.cloud_not_checked(acc)
+                cut = (
+                    set().union(*rules.identity.HELD.values()) if cloud.get("truncated") else set()
+                )  # a cut answer proves nothing is fixed
                 await _place(session, pid, kind, name, read=True, reason=None, now=now,
                              not_checked=nc)  # fmt: skip
                 critical += await _keep(state, session, scan_id, pid,
                                         rules.identity.check_cloud(acc, now),
-                                        rules.identity.held_by(nc) | rules.identity.unread(acc))  # fmt: skip
+                                        rules.identity.held_by(nc) | rules.identity.unread(acc) | cut)  # fmt: skip
             for row in await session.scalars(select(IdentityPlace).where(IdentityPlace.id.like(CLOUD + "%"))):  # fmt: skip
                 if row.id not in seen:  # the account is no longer connected
                     for f in await session.scalars(select(Finding).where(Finding.repo_id == row.id, Finding.status.in_(LIVE))):  # fmt: skip

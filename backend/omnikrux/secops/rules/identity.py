@@ -182,6 +182,7 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
             steps + "ask these users to turn on MFA, or remove their console password.",
             place,
         )
+    unseen = any(n.get("check") == "key_use" for n in acc.get("not_checked") or [])
     old, idle = [], []
     for p in principals:
         for k in p.get("keys") or []:
@@ -198,7 +199,7 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
         _add(out, "idn.key-old", "A key that never changes is easy to forget, and nobody notices "
              "if it leaks.", _ev("older than 90 days", old),
              steps + "make a new key, move what uses it, then delete the old one.", place)  # fmt: skip
-    if idle:
+    if idle and not unseen:  # the cloud cannot say when a key was used (GCP): no guess
         _add(
             out,
             "idn.key-unused",
@@ -213,12 +214,16 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
         _add(out, "idn.cloud-admin-unused", "An admin nobody uses is easy to forget, and nobody "
              "notices if it is taken over.", _ev("not used for 90 days", gone),
              steps + "remove the admin rights of these accounts.", place)  # fmt: skip
-    owners = [str(p.get("name")) for p in principals if p.get("owner")]
+    owners = list(
+        dict.fromkeys(str(p.get("name")) for p in principals if p.get("owner"))
+    )  # GCP lists one owner row per project
     if len(owners) > MAX_ADMINS:
         _add(out, "idn.cloud-owners", "Each owner can change everything, so each is one more "
              "account to lose.", _ev(f"owners (more than {MAX_ADMINS})", owners),
              steps + "keep a few owners and give the others a lower role.", place)  # fmt: skip
-    guests = [str(p.get("name")) for p in principals if p.get("owner") and p.get("guest")]
+    guests = list(
+        dict.fromkeys(str(p.get("name")) for p in principals if p.get("owner") and p.get("guest"))
+    )
     if guests:
         _add(out, "idn.guest-owner", "A guest account is managed by someone else's directory, "
              "and it can change everything here.", _ev("guest owners", guests),

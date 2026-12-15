@@ -155,3 +155,19 @@ def test_count_survives_long_lists_and_arns_are_scrubbed():
     ev = idn._ev("older than 90 days", [f"person{i}@acme.test (…ab12)" for i in range(30)])
     assert idn.count_items(ev[:300]) == 30
     assert "bob" not in idn.scrub("denied for arn:aws:iam::1:user/bob")
+
+
+def test_gcp_owner_rows_and_unknown_key_use() -> None:
+    owner = {"kind": "user", "name": "a@x.io", "owner": True, "admin": True, "keys": []}
+    acc = {
+        "account_id": "g", "name": "proj", "provider": "gcp", "principals": [
+            *({**owner, "id": f"p{i}#a"} for i in range(2)),
+            *({**owner, "name": f"{n}@x.io", "id": n} for n in "bcd"),
+            {"kind": "service_account", "name": "sa", "keys": [
+                {"hint": "1234", "created": "2020-01-01T00:00:00Z", "last_used": None, "active": True}]},
+        ],
+        "not_checked": [{"check": "key_use", "reason": "Google does not say when a key was used."}],
+    }  # fmt: skip
+    hits = {h.check: h for h in idn.check_cloud(acc, datetime(2026, 12, 1, tzinfo=UTC))}
+    assert "idn.key-unused" not in hits and "idn.key-old" in hits
+    assert hits["idn.cloud-owners"].evidence.startswith("4 owners")
