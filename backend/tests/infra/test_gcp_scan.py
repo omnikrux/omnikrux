@@ -26,7 +26,7 @@ from tests.infra.gcp_estate import (
 
 @asynccontextmanager
 async def gcp_app(tmp_path, cloud):
-    endpoints = json.dumps({"gcp_crm": cloud.url, "gcp_asset": cloud.url})
+    endpoints = json.dumps({"gcp_crm": cloud.url, "gcp_asset": cloud.url, "gcp_iam": cloud.url})
     async with served_gcp(tmp_path, endpoints) as it:
         await it.synced(seconds=20)
         yield it

@@ -24,7 +24,7 @@ from omnikrux.appkit import (
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.secops import api, clusterapi, code, fixes, pipelines, scanner
+from omnikrux.secops import api, clusterapi, code, exploits, exposureapi, fixes, pipelines, scanner
 from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.registries import make_registry
@@ -73,6 +73,7 @@ def create_app(
         state.make_platform = make_platform
         state.make_registry = make_registry
         state.tools = code.Tools()
+        state.fetch = exploits.download  # KEV and EPSS, replaced in tests
         state.data_dir = settings.data_dir
         state.trivy_cache = settings.data_dir / "trivy"
         state.trivy_lock = asyncio.Lock()  # one Trivy database refresh at a time
@@ -103,6 +104,7 @@ def create_app(
     app.include_router(pipelines.router)
     app.include_router(api.router)
     app.include_router(clusterapi.router)
+    app.include_router(exposureapi.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

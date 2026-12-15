@@ -392,7 +392,12 @@ RELAY_ALLOWED = {
     },
     # Read only, for Compliance: the Cloud grade's security findings, IAM principals, and each
     # environment's second-approver policy with the applied plans (G6b)
-    "infra": {"security": ("compliance",), "access": ("compliance",), "evidence": ("compliance",)},
+    "infra": {
+        "security": ("compliance", "secops"),  # S5a: exposure details for Security
+        "identity": ("secops",),
+        "access": ("compliance",),
+        "evidence": ("compliance",),
+    },
 }
 _RELAY_PATH = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
 

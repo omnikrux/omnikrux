@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     Integer,
     LargeBinary,
     String,
@@ -369,3 +370,81 @@ class RepoObject(Base):
     namespace: Mapped[str] = mapped_column(String)
     name: Mapped[str] = mapped_column(String)
     mode: Mapped[str] = mapped_column(String, default="")  # Kyverno policies: Enforce or Audit
+
+
+class ExploitMeta(Base):
+    """When the exploit data was last loaded (one row, id 1) and why a load failed."""
+
+    __tablename__ = "secops_exploit_meta"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    loaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # both lists loaded
+    kev_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    epss_date: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Kev(Base):
+    """A CVE on CISA's Known Exploited Vulnerabilities list."""
+
+    __tablename__ = "secops_kev"
+    cve: Mapped[str] = mapped_column(String, primary_key=True)
+
+
+class Epss(Base):
+    """FIRST's EPSS: the chance (0 to 1) that a CVE is exploited in the next 30 days."""
+
+    __tablename__ = "secops_epss"
+    cve: Mapped[str] = mapped_column(String, primary_key=True)
+    score: Mapped[float] = mapped_column(Float)
+
+
+class ExposureObj(Base):
+    """What entry points are made of, as one place last read it: Services, Ingresses and
+    workloads of a repo (`repo:<id>`) or a live cluster (`cluster:<id>`), cloud exposure findings
+    (`cloud:<account>`). Replaced whenever the place is read completely."""
+
+    __tablename__ = "secops_exposure_objs"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    place: Mapped[str] = mapped_column(String, index=True)
+    kind: Mapped[str] = mapped_column(String)  # Service, Ingress, Workload, Cloud
+    namespace: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    path: Mapped[str] = mapped_column(String)
+    line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    managed: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # live: {repo_id}
+
+
+class ExposureSource(Base):
+    """Whether a cluster or cloud account was read for entry points, and why not."""
+
+    __tablename__ = "secops_exposure_sources"
+    place: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    read: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ExposurePublic(Base):
+    """An entry point marked public on purpose."""
+
+    __tablename__ = "secops_exposure_public"
+    entry_id: Mapped[str] = mapped_column(String, primary_key=True)
+    reason: Mapped[str] = mapped_column(Text)
+    by: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class IdentityPlace(Base):
+    """A place identity is read from (S5d): OmniKrux's people or one cloud account. Replaced on
+    every read; a place not read keeps its earlier findings and says why."""
+
+    __tablename__ = "secops_identity_places"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # also the repo_id of its findings
+    kind: Mapped[str] = mapped_column(String)  # omnikrux, aws, gcp, azure, ...
+    name: Mapped[str] = mapped_column(String)
+    read: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    not_checked: Mapped[list] = mapped_column(JSON, default=list)

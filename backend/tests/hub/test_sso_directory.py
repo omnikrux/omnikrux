@@ -526,3 +526,34 @@ def test_the_compliance_access_read_has_everyone_disabled_included(hub, entra):
         ("oid-cy", False, None),  # disabled: still listed, so a leaver shows
     ]
     assert SIGN_IN_SECRET not in answer.text
+
+
+def test_the_security_people_read_is_for_security_alone_and_holds_no_secret(hub, entra):
+    from omnikrux.security.identity import Grant
+
+    people = hub.app.state.people
+    ana = hub.run(people.sso_user(ENTRA, "pairwise-ana", "ana@example.com", "Ana", ["g-ops"], "o1"))
+    bo = hub.run(people.sso_user(ENTRA, "pairwise-bo", "bo@example.com", "Bo", [], "o2"))
+    hub.run(people.add_grant("user", bo.id, Grant("admin", "kubernetes")))
+    hub.run(people.add_grant("group", "g-ops", Grant("operator", "secops")))
+    assert hub.internal("GET", "/internal/secops/people", app="compliance").status_code == 403
+    answer = hub.internal("GET", "/internal/secops/people", app="secops")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert {u["id"] for u in body["users"]} >= {ana.id, bo.id}
+    assert set(body["users"][0]) == {
+        "id",
+        "kind",
+        "email",
+        "name",
+        "totp",
+        "created_at",
+        "last_seen_at",
+    }
+    mine = {(g["user_id"], g["app"], g["role"]) for g in body["grants"]}
+    assert (bo.id, "kubernetes", "admin") in mine and (ana.id, "secops", "operator") in mine
+    assert body["tokens"] == []
+    hub.run(people.add_grant("user", "gone-user", Grant("admin", "secops")))
+    again = hub.internal("GET", "/internal/secops/people", app="secops").json()
+    assert all(g["user_id"] != "gone-user" for g in again["grants"])
+    assert SIGN_IN_SECRET not in answer.text and "hash" not in answer.text
