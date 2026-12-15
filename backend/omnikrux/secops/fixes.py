@@ -35,7 +35,11 @@ def branch_for(check: str) -> str:
 
 
 def body_for(finding: Finding) -> str:
-    where = finding.path if finding.line is None else f"{finding.path}, line {finding.line}"
+    where = (
+        (finding.path or finding.place)
+        if finding.line is None
+        else f"{finding.path}, line {finding.line}"
+    )
     return (f"**What:** {finding.title}\n\n**Why:** {finding.why}\n\n**Where:** `{where}`\n\n"
             "Opened from OmniKrux Security.")  # fmt: skip
 
@@ -66,7 +70,9 @@ async def plan(finding_id: str, request: Request) -> dict:
         going = select(Fix.id).where(Fix.finding_id == finding.id, Fix.status.in_(OPEN))
         if (await session.scalars(going)).first():
             raise fail(409, "fix_open", "A fix PR is already open for this finding.")
-        row, conn = await repo_and_connection(session, finding.repo_id)
+        row, conn = await repo_and_connection(
+            session, finding.target.get("fix_repo") or finding.repo_id
+        )
     platform = scanner.platform_for(state, conn)
     repo = scanner.platform_repo(row)
     files, diffs = {}, []

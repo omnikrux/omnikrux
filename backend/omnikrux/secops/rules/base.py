@@ -29,12 +29,13 @@ class Hit:
     edits: tuple[Edit, ...] = ()
     steps: str = ""
     place: str = ""  # for findings with no file: "Branch protection on main"
+    target: dict | None = None  # image and code findings: what they are about (S3)
 
 
 @dataclass(frozen=True)
 class Check:
     id: str
-    area: Literal["cicd", "dockerfile", "platform", "identity", "runs"]
+    area: Literal["cicd", "dockerfile", "platform", "identity", "runs", "images", "code"]
     system: Literal["github", "gitlab", "azure", "jenkins", "docker", "any"]
     title: str
     severity: Severity
