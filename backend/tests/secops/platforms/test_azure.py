@@ -99,6 +99,7 @@ async def test_tree_and_read():
     assert await p.read(REPO, "azure-pipelines.yml") == "trigger: none\n"
     assert await p.read(REPO, "gone") is None
     assert "versionDescriptor.version=sha1" in str(w.seen[-1].url)
+    assert "scopePath=%2F" in str(w.seen[0].url)
 
 
 async def test_can_write():
@@ -119,6 +120,7 @@ async def test_can_write():
 
 
 def fix_routes(w):
+    w.on("GET", f"{R}/refs", ok({"value": [{"name": "refs/heads/main", "objectId": "sha1"}]}))
     w.on("POST", f"{R}/refs", ok({"value": [{"success": True}]}))
     w.on("GET", f"{R}/items", lambda r: httpx.Response(404) if "new.yml" in str(r.url) else ok({}))
     w.on("POST", f"{R}/pushes", ok({}))
@@ -144,6 +146,25 @@ async def test_open_fix():
     assert w.bodies("POST", f"{R}/pullrequests")[0]["targetRefName"] == "refs/heads/main"
 
 
+async def test_conflict_when_the_default_branch_moved():
+    w = Web()
+    fix_routes(w)
+    w.on("GET", f"{R}/refs", ok({"value": [{"name": "refs/heads/main", "objectId": "other"}]}))
+    with pytest.raises(PlatformError) as e:
+        await az(w).open_fix(REPO, "br", "t", "b", {"Dockerfile": "x"})
+    assert e.value.code == "conflict"
+
+
+async def test_a_disabled_repo_is_listed_without_a_head_call():
+    w = Web()
+    w.on("GET", "/acme/_apis/projects", ok({"value": [{"name": "Proj X"}]}))
+    w.on(
+        "GET", "/acme/Proj%20X/_apis/git/repositories", ok({"value": [{**ROW, "isDisabled": True}]})
+    )
+    [r] = await az(w).repos()
+    assert (r.archived, r.head) == (True, "")
+
+
 async def test_open_fix_conflict_when_branch_exists():
     w = Web()
     fix_routes(w)
@@ -160,7 +181,12 @@ async def test_failed_pr_removes_the_branch():
     w = Web()
     fix_routes(w)
     w.on("POST", f"{R}/pullrequests", httpx.Response(403))
-    w.on("GET", f"{R}/refs", ok({"value": [{"name": "refs/heads/br", "objectId": "c9"}]}))
+    w.on(
+        "GET",
+        f"{R}/refs",
+        ok({"value": [{"name": "refs/heads/main", "objectId": "sha1"}]}),
+        ok({"value": [{"name": "refs/heads/br", "objectId": "c9"}]}),
+    )
     w.on("POST", f"{R}/refs", ok({"value": [{"success": True}]}))
     with pytest.raises(PlatformError):
         await az(w).open_fix(REPO, "br", "t", "b", {"Dockerfile": "x"})

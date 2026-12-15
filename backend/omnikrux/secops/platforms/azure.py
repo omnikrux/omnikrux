@@ -12,7 +12,7 @@ from typing import Literal
 import httpx
 
 from . import FixPr, PlatformError, Repo
-from ._http import Client, decode, enc, gather_limited
+from ._http import MAX_PAGES, Client, decode, enc, gather_limited
 
 _ZERO = "0" * 40
 _GIT_NS = "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87"
@@ -51,7 +51,7 @@ class AzureDevOps(Client):
     async def repos(self) -> list[Repo]:
         projects: list[str] = []
         token = ""
-        while True:  # projects page with a continuation token in the answer headers
+        for _ in range(MAX_PAGES):  # projects page with a continuation token in the answer headers
             r = await self.call(
                 "GET",
                 "_apis/projects",
@@ -62,18 +62,20 @@ class AzureDevOps(Client):
             if not token:
                 break
 
-        async def one(row: dict) -> Repo:
+        async def one(row: dict) -> Repo | None:
             ref = row.get("defaultBranch") or ""  # "refs/heads/main"; missing on an empty repo
             head = ""
-            if ref:  # shortcut: one call per repo for the head sha, upgrade when an organization passes ~1000 repos
-                refs = (
-                    await self.call(
-                        "GET",
-                        f"{enc(row['project']['name'])}/_apis/git/repositories/{row['id']}/refs",
-                        params={"filter": ref.removeprefix("refs/")},
+            if ref and not row.get(
+                "isDisabled"
+            ):  # a disabled repo refuses calls; S1a skips it anyway
+                try:  # shortcut: one call per repo for the head sha, upgrade when an organization passes ~1000 repos
+                    head = await self._head(
+                        f"{enc(row['project']['name'])}/_apis/git/repositories/{row['id']}", ref
                     )
-                ).json()["value"]
-                head = next((x["objectId"] for x in refs if x["name"] == ref), "")
+                except PlatformError as e:
+                    if e.code != "forbidden":
+                        raise
+                    return None  # one locked repo must not hide the rest
             name = f"{self._org}/{row['project']['name']}/{row['name']}"
             return Repo(
                 row["id"],
@@ -88,11 +90,16 @@ class AzureDevOps(Client):
         lists = await gather_limited(
             self.call("GET", f"{enc(p)}/_apis/git/repositories") for p in projects
         )
-        return await gather_limited(one(row) for r in lists for row in r.json()["value"])
+        rows = (row for r in lists for row in r.json()["value"])
+        return [r for r in await gather_limited(one(row) for row in rows) if r]
 
-    def _item(self, repo: Repo, path: str, **extra: str) -> dict[str, str]:
+    async def _head(self, base: str, ref: str) -> str:
+        refs = await self.call("GET", f"{base}/refs", params={"filter": ref.removeprefix("refs/")})
+        return next((x["objectId"] for x in refs.json()["value"] if x["name"] == ref), "")
+
+    def _item(self, repo: Repo, path: str, key: str = "path", **extra: str) -> dict[str, str]:
         return {
-            "path": "/" + path,
+            key: "/" + path,
             "versionDescriptor.version": repo.head,
             "versionDescriptor.versionType": "commit",
             **extra,
@@ -103,7 +110,7 @@ class AzureDevOps(Client):
             return []
         base = self._base(repo)
         r = await self.call(
-            "GET", f"{base}/items", params=self._item(repo, "", recursionLevel="Full")
+            "GET", f"{base}/items", params=self._item(repo, "", "scopePath", recursionLevel="Full")
         )
         return [i["path"].lstrip("/") for i in r.json()["value"] if not i.get("isFolder")]
 
@@ -134,6 +141,8 @@ class AzureDevOps(Client):
     ) -> FixPr:
         base = self._base(repo)
         ref = f"refs/heads/{branch}"
+        if await self._head(base, f"refs/heads/{repo.default_branch}") != repo.head:
+            raise PlatformError("conflict", "azure: the default branch moved")
         made = (
             await self.call(
                 "POST",

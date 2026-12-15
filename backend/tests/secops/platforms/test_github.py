@@ -53,13 +53,49 @@ async def test_repos_pages_and_head():
     assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in w.seen)
 
 
-async def test_paging_refuses_another_host():
+async def test_paging_never_leaves_our_host():
     w = Web()
-    w.on("GET", "/user/repos", ok([], headers={"Link": '<https://evil.example/x>; rel="next"'}))
+    w.on(
+        "GET",
+        "/user/repos",
+        lambda r: (
+            ok([], headers={"Link": '<https://evil.example/user/repos?page=2>; rel="next"'})
+            if "page=2" not in str(r.url)
+            else ok([])
+        ),
+    )
+    assert await gh(w).repos() == []
+    assert {r.url.host for r in w.seen} == {
+        "api.github.com"
+    }  # the token never went to the other host
+
+
+async def test_endless_paging_stops():
+    w = Web()
+    w.on(
+        "GET",
+        "/user/repos",
+        ok([], headers={"Link": '<https://api.github.com/user/repos>; rel="next"'}),
+    )
     with pytest.raises(PlatformError) as e:
         await gh(w).repos()
     assert e.value.code == "unreachable"
-    assert len(w.seen) == 1  # the token never went to the other host
+
+
+async def test_answer_that_is_not_json_is_a_platform_error():
+    w = Web()
+    w.on("GET", "/user/repos", httpx.Response(200, text="<html>portal " + TOKEN))
+    with pytest.raises(PlatformError) as e:
+        await gh(w).repos()
+    assert e.value.code == "unreachable" and TOKEN not in repr(e.value) + str(e.value.__context__)
+
+
+async def test_one_locked_repo_does_not_hide_the_rest():
+    w = Web()
+    w.on("GET", "/user/repos", ok([ROW, {**ROW, "id": 9, "full_name": "acme/locked"}]))
+    w.on("GET", "/repos/acme/app/commits/main", httpx.Response(200, text="abc123"))
+    w.on("GET", "/repos/acme/locked/commits/main", httpx.Response(403, json={"message": "blocked"}))
+    assert [r.full_name for r in await gh(w).repos()] == ["acme/app"]
 
 
 async def test_tree_and_read():
@@ -101,6 +137,7 @@ async def test_can_write():
 
 
 def fix_routes(w):
+    w.on("GET", "/repos/acme/app/commits/main", httpx.Response(200, text="abc123"))
     w.on("GET", "/repos/acme/app/git/commits/abc123", ok({"tree": {"sha": "t0"}}))
     w.on("POST", "/repos/acme/app/git/trees", ok({"sha": "t1"}))
     w.on("POST", "/repos/acme/app/git/commits", ok({"sha": "c1"}))
@@ -142,6 +179,28 @@ async def test_open_fix_conflict_when_branch_exists():
     with pytest.raises(PlatformError) as e:
         await gh(w).open_fix(REPO, "b", "t", "b", {"a": "b"})
     assert e.value.code == "conflict"
+
+
+async def test_conflict_when_the_default_branch_moved():
+    w = Web()
+    fix_routes(w)
+    w.on("GET", "/repos/acme/app/commits/main", httpx.Response(200, text="newer"))
+    with pytest.raises(PlatformError) as e:
+        await gh(w).open_fix(REPO, "b", "t", "b", {"a": "b"})
+    assert e.value.code == "conflict"
+    assert not [r for r in w.seen if r.method == "POST"]
+
+
+async def test_cleanup_encodes_the_branch_name():
+    w = Web()
+    fix_routes(w)
+    w.on("POST", "/repos/acme/app/pulls", httpx.Response(403))
+    w.on("DELETE", "/repos/acme/app/git/refs/heads/a%23b/c", httpx.Response(204))
+    with pytest.raises(PlatformError):
+        await gh(w).open_fix(REPO, "a#b/c", "t", "b", {"a": "b"})
+    assert [r.url.raw_path.decode() for r in w.seen if r.method == "DELETE"] == [
+        "/repos/acme/app/git/refs/heads/a%23b/c"
+    ]
 
 
 async def test_failed_pr_removes_the_branch():

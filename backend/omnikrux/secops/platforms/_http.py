@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections.abc import Awaitable, Iterable
 from typing import Any
@@ -14,6 +15,7 @@ from . import ErrorCode, PlatformError
 
 MAX_FILE = 1_000_000
 _UNKNOWN_WAIT = 60.0
+MAX_PAGES = 1000
 
 
 def enc(text: str) -> str:
@@ -122,23 +124,44 @@ class Client:
         raise self._fail(r)
 
     async def pages(self, url: str, **kw: Any) -> list[Any]:
-        """Every item of a list answer, following Link: rel=next on the same host only."""
+        """Every item of a list answer, following Link: rel=next.
+
+        The next link is requested by its path and query on our own base address, so the token
+        never goes to another host and a server behind a proxy with another public name still works.
+        """
         out: list[Any] = []
-        nxt: str | None = url
-        origin = self._http.base_url
-        while nxt:
+        nxt: Any = url
+        for _ in range(MAX_PAGES):
             r = await self.call("GET", nxt, **kw)
             kw = {}  # the next link already carries the query
-            out.extend(self.items(r.json()))
-            nxt = r.links.get("next", {}).get("url")
-            if nxt and not _same_origin(httpx.URL(nxt), origin):
-                raise PlatformError("unreachable", "paging pointed to another host")
-        return out
+            out.extend(r.json())
+            link = r.links.get("next", {}).get("url")
+            if not link:
+                return out
+            u = httpx.URL(link)
+            nxt = self._http.base_url.copy_with(path=u.path, query=u.query)
+        raise PlatformError("unreachable", "too many pages")
 
-    @staticmethod
-    def items(body: Any) -> list[Any]:
-        return body
+    def __init_subclass__(cls, **kw: Any) -> None:
+        super().__init_subclass__(**kw)
+        for name in _API:
+            if name in cls.__dict__:
+                setattr(cls, name, _safe(cls.__dict__[name]))
 
 
-def _same_origin(a: httpx.URL, b: httpx.URL) -> bool:
-    return (a.scheme, a.host, a.port) == (b.scheme, b.host, b.port)
+_API = ("repos", "tree", "read", "can_write", "open_fix", "fix_state")
+
+
+def _safe(fn: Any) -> Any:
+    """An answer that is not JSON or not the shape we know becomes a PlatformError, not a crash."""
+
+    @functools.wraps(fn)
+    async def wrapped(self: Any, *a: Any, **kw: Any) -> Any:
+        try:
+            return await fn(self, *a, **kw)
+        except (KeyError, IndexError, TypeError, ValueError):
+            bad = True
+        if bad:  # raised outside the except block: the JSON error text holds the whole body
+            raise PlatformError("unreachable", f"{self.kind}: unexpected answer")
+
+    return wrapped

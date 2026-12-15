@@ -47,20 +47,16 @@ class GitHub(Client):
     async def repos(self) -> list[Repo]:
         rows = await self.pages("user/repos", params={"per_page": 100})
 
-        async def one(row: dict) -> Repo:
+        async def one(row: dict) -> Repo | None:
             branch = row.get("default_branch") or ""
-            head = ""
-            if branch:  # shortcut: one call per repo for the head sha, upgrade to GraphQL when orgs pass ~1000 repos
-                try:
-                    r = await self.call(
-                        "GET",
-                        f"repos/{row['full_name']}/commits/{enc(branch)}",
-                        headers={"Accept": "application/vnd.github.sha"},
-                    )
-                    head = r.text.strip()
-                except PlatformError as e:
-                    if e.code not in ("not_found", "conflict"):  # an empty repo has no commit
-                        raise
+            try:  # shortcut: one call per repo for the head sha, upgrade to GraphQL when orgs pass ~1000 repos
+                head = await self._head(f"repos/{row['full_name']}", branch)
+            except PlatformError as e:
+                if e.code != "forbidden":
+                    raise
+                return (
+                    None  # one locked repo (blocked, or SSO not authorized) must not hide the rest
+                )
             return Repo(
                 str(row["id"]),
                 row["full_name"],
@@ -71,7 +67,22 @@ class GitHub(Client):
                 row["html_url"],
             )
 
-        return await gather_limited(one(r) for r in rows)
+        return [r for r in await gather_limited(one(r) for r in rows) if r]
+
+    async def _head(self, where: str, branch: str) -> str:
+        if not branch:
+            return ""
+        try:
+            r = await self.call(
+                "GET",
+                f"{where}/commits/{enc(branch)}",
+                headers={"Accept": "application/vnd.github.sha"},
+            )
+        except PlatformError as e:
+            if e.code in ("not_found", "conflict"):  # an empty repo has no commit
+                return ""
+            raise
+        return r.text.strip()
 
     async def tree(self, repo: Repo) -> list[str]:
         if not repo.head:
@@ -100,12 +111,15 @@ class GitHub(Client):
         if repo.archived:
             return False
         r = await self.call("GET", f"repos/{repo.full_name}")
+        # shortcut: this is the user's role, a read-only fine-grained token still says yes, so open_fix can fail with forbidden
         perms = r.json().get("permissions") or {}
         return bool(perms.get("push"))
 
     async def open_fix(
         self, repo: Repo, branch: str, title: str, body: str, files: Mapping[str, str]
     ) -> FixPr:
+        if await self._head(f"repos/{repo.full_name}", repo.default_branch) != repo.head:
+            raise PlatformError("conflict", "github: the default branch moved")
         base = f"repos/{repo.full_name}/git"
         commit = (await self.call("GET", f"{base}/commits/{repo.head}")).json()
         tree = await self.call(
@@ -142,7 +156,9 @@ class GitHub(Client):
 
     async def _drop(self, repo: Repo, branch: str) -> None:
         try:
-            await self.call("DELETE", f"repos/{repo.full_name}/git/refs/heads/{branch}")
+            await self.call(
+                "DELETE", f"repos/{repo.full_name}/git/refs/heads/{enc(branch).replace('%2F', '/')}"
+            )
         except PlatformError:
             pass  # best effort: an orphan branch is harmless
 

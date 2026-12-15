@@ -83,6 +83,7 @@ async def test_can_write(perms, want):
 
 
 def fix_routes(w):
+    w.on("GET", f"{P}/repository/branches/main", ok({"commit": {"id": "sha1"}}))
     w.on("GET", f"{P}/repository/files/Dockerfile", ok({}))
     w.on("GET", f"{P}/repository/files/new.yml", httpx.Response(404))
     w.on("POST", f"{P}/repository/commits", ok({"id": "c1"}))
@@ -107,6 +108,33 @@ async def test_open_fix():
         ("create", "new.yml"),
     ]
     assert w.bodies("POST", f"{P}/merge_requests")[0]["target_branch"] == "main"
+
+
+async def test_conflict_when_the_default_branch_moved():
+    w = Web()
+    fix_routes(w)
+    w.on("GET", f"{P}/repository/branches/main", ok({"commit": {"id": "other"}}))
+    with pytest.raises(PlatformError) as e:
+        await gl(w).open_fix(REPO, "br", "t", "b", {"Dockerfile": "x"})
+    assert e.value.code == "conflict"
+
+
+async def test_next_link_on_another_public_name_is_requested_on_our_host():
+    w = Web()
+    w.on(
+        "GET",
+        "/api/v4/projects",
+        lambda r: (
+            ok(
+                [],
+                headers={"Link": '<http://internal-name:8080/api/v4/projects?page=2>; rel="next"'},
+            )
+            if "page=2" not in str(r.url)
+            else ok([])
+        ),
+    )
+    assert await gl(w).repos() == []
+    assert {r.url.host for r in w.seen} == {"gitlab.com"}
 
 
 async def test_open_fix_conflict_when_branch_exists():

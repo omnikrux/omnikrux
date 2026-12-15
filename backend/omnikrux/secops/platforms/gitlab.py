@@ -35,18 +35,14 @@ class GitLab(Client):
             params={"membership": "true", "per_page": 100, "order_by": "id", "sort": "asc"},
         )
 
-        async def one(row: dict) -> Repo:
+        async def one(row: dict) -> Repo | None:
             branch = row.get("default_branch") or ""
-            head = ""
-            if branch:  # shortcut: one call per project for the head sha, upgrade when a token sees thousands of projects
-                try:
-                    r = await self.call(
-                        "GET", f"projects/{row['id']}/repository/branches/{enc(branch)}"
-                    )
-                    head = r.json()["commit"]["id"]
-                except PlatformError as e:
-                    if e.code != "not_found":  # an empty project has no branch
-                        raise
+            try:  # shortcut: one call per project for the head sha, upgrade when a token sees thousands of projects
+                head = await self._head(f"projects/{row['id']}", branch)
+            except PlatformError as e:
+                if e.code != "forbidden":
+                    raise
+                return None  # one locked project must not hide the rest
             return Repo(
                 str(row["id"]),
                 row["path_with_namespace"],
@@ -57,7 +53,18 @@ class GitLab(Client):
                 row["web_url"],
             )
 
-        return await gather_limited(one(r) for r in rows)
+        return [r for r in await gather_limited(one(r) for r in rows) if r]
+
+    async def _head(self, where: str, branch: str) -> str:
+        if not branch:
+            return ""
+        try:
+            r = await self.call("GET", f"{where}/repository/branches/{enc(branch)}")
+        except PlatformError as e:
+            if e.code == "not_found":  # an empty project has no branch
+                return ""
+            raise
+        return r.json()["commit"]["id"]
 
     async def tree(self, repo: Repo) -> list[str]:
         if not repo.head:
@@ -90,6 +97,8 @@ class GitLab(Client):
     async def open_fix(
         self, repo: Repo, branch: str, title: str, body: str, files: Mapping[str, str]
     ) -> FixPr:
+        if await self._head(f"projects/{repo.id}", repo.default_branch) != repo.head:
+            raise PlatformError("conflict", "gitlab: the default branch moved")
         actions = []
         for path, content in files.items():
             r = await self.call(
