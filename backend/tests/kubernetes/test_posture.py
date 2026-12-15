@@ -185,3 +185,26 @@ async def test_validating_policies_are_read_when_kyverno_serves_them(fake_api):
     policy = next(o for o in got["objects"] if o["kind"] == "ValidatingPolicy")
     assert (policy["apiVersion"], policy["spec"]) == (
         "policies.kyverno.io/v1", {"validationActions": ["Audit"]})  # fmt: skip
+
+
+async def test_services_and_ingresses_are_read_with_their_addresses(fake_api):
+    fake_api.objects["services"][("shop", "web")] = {
+        "metadata": {"name": "web", "namespace": "shop", "annotations": {LAST: LEAK},
+                     "managedFields": [{"manager": LEAK}]},
+        "spec": {"type": "LoadBalancer", "selector": {"app": "web"},
+                 "ports": [{"port": 80, "targetPort": 8080}]},
+        "status": {"loadBalancer": {"ingress": [{"ip": "203.0.113.5"}]}},
+    }  # fmt: skip
+    fake_api.objects["ingresses.networking.k8s.io"][("shop", "site")] = {
+        "metadata": {"name": "site", "namespace": "shop", "annotations": {
+            "nginx.ingress.kubernetes.io/server-snippet": LEAK, "keep": "yes"}},
+        "spec": {"rules": [{"host": "a.example.com"}], "tls": [{"secretName": "tls-a"}]},
+        "status": {"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}},
+    }  # fmt: skip
+    got = await read(fake_api)
+    assert LEAK not in json.dumps(got)
+    objs = {o["kind"]: o for o in got["objects"] if o["metadata"]["namespace"] == "shop"}
+    assert objs["Service"]["spec"]["type"] == "LoadBalancer"
+    assert objs["Service"]["status"]["loadBalancer"]["ingress"] == [{"ip": "203.0.113.5"}]
+    assert objs["Ingress"]["spec"]["rules"][0]["host"] == "a.example.com"
+    assert objs["Ingress"]["status"]["loadBalancer"]["ingress"][0]["hostname"] == "lb.example.com"

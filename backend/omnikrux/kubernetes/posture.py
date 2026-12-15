@@ -54,6 +54,8 @@ KINDS = [
     Kind("Job", "batch", ("v1",), "jobs"),
     Kind("CronJob", "batch", ("v1",), "cronjobs"),
     Kind("Pod", "", ("v1",), "pods"),
+    Kind("Service", "", ("v1",), "services", True),  # status.loadBalancer: the address
+    Kind("Ingress", "networking.k8s.io", ("v1",), "ingresses", True),
     Kind("Application", ARGO, ("v1alpha1",), "applications", True, "argocd"),
     Kind("ApplicationSet", ARGO, ("v1alpha1",), "applicationsets", True),
     Kind("AppProject", ARGO, ("v1alpha1",), "appprojects", True),
@@ -117,7 +119,11 @@ def _meta(raw: dict) -> dict:
     keep = ("name", "namespace", "labels", "annotations", "ownerReferences", "creationTimestamp")
     meta = {k: raw[k] for k in keep if k in raw}
     if isinstance(meta.get("annotations"), dict):
-        meta["annotations"] = {k: v for k, v in meta["annotations"].items() if k != LAST_APPLIED}
+        meta["annotations"] = {  # ingress snippets and auth URLs can hold literal credentials
+            k: MASK if k.endswith(("-snippet", "auth-url")) else v
+            for k, v in meta["annotations"].items()
+            if k != LAST_APPLIED
+        }
     return meta
 
 
