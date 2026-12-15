@@ -81,7 +81,7 @@ describe("TurnOnDialog", () => {
     const onSave = vi.fn();
     dlg(suggestions[0], onSave);
     fireEvent.click(screen.getByRole("button", { name: "Open pull request" }));
-    expect(onSave).toHaveBeenCalledWith({ repo: "acme/platform-gitops", folder: "kyverno", mode: "audit" });
+    expect(onSave).toHaveBeenCalledWith({ repo: "acme/platform-gitops", folder: "kyverno", mode: "audit", kind: "ValidatingPolicy" });
   });
   it("defaults to Enforce when nothing would fail and refuses a folder that leaves the repo", () => {
     const onSave = vi.fn();

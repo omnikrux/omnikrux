@@ -38,6 +38,6 @@ export const view: ClustersView = {
     { cluster: "prod-eu", state: "read", standard: "CIS Kubernetes 1.23", read: "today 06:02", pass: 71, warn: 8, fail: 12 },
     { cluster: "staging", state: "off", note: "CIS benchmark not checked: Trivy Operator's compliance report is off. Turn it on in the Trivy Operator chart (`operator.clusterComplianceEnabled`)." },
   ],
-  kyverno: { items: suggestions, clusterNote: "Target cluster prod-eu has no Kyverno. A policy takes effect once Kyverno runs there.", repos: ["acme/platform-gitops", "acme/infra-live"], defaultRepo: "acme/platform-gitops", defaultFolder: "kyverno" },
+  kyverno: { items: suggestions, clusterNote: "Target cluster prod-eu has no Kyverno. A policy takes effect once Kyverno runs there.", repos: ["acme/platform-gitops", "acme/infra-live"], defaultRepo: "acme/platform-gitops", defaultFolder: "kyverno", defaultKind: "ValidatingPolicy", kindNote: "" },
 };
 export const noCluster: ClustersView = { ...view, clusters: [], sources: "Read 0 clusters and 2 repos with Kubernetes files.", findings: findings.filter(x => x.source === "repo"), cis: [], gaps: [], kyverno: { ...view.kyverno, clusterNote: null } };

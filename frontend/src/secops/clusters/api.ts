@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../../api/http";
 import { KEY, useWrite } from "../api";
 import type { Severity } from "../model";
-import type { ClusterDetail, ClusterFinding, ClustersView, CisCluster, KyvSuggestion, KyvView, Source, Topic, TurnOnBody } from "./model";
+import type { ClusterDetail, ClusterFinding, ClustersView, CisCluster, KyvSuggestion, KyvView, PolicyKind, Source, Topic, TurnOnBody } from "./model";
 
 // The shapes /api/secops/clusters answers with (backend/omnikrux/secops/clusterapi.py), and the mapping into what the screens take.
 interface CisApi { state: "read" | "off" | "not_read"; sections: { section: string; pass: number; fail: number }[] }
@@ -14,7 +14,7 @@ interface PolicyApi {
   where: { label: string; path?: string }[]; places: { kind: "cluster" | "repo"; failing: FailApi[] }[];
   pr: { number: number | string; url: string } | null;
 }
-export interface KyvApi { policies: PolicyApi[]; defaults: { repo_id: string | null; folder: string; repos: { id: string; full_name: string }[] } }
+export interface KyvApi { policies: PolicyApi[]; defaults: { repo_id: string | null; folder: string; kind: PolicyKind; note: string; repos: { id: string; full_name: string }[] } }
 export interface FindingsApi {
   truncated?: boolean;
   findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; cluster?: string } }[];
@@ -27,7 +27,7 @@ export const useKyverno = () => useQuery({ queryKey: [...KEY, "kyverno"], queryF
 export const useClusterFindings = () => useQuery({ queryKey: [...KEY, "findings", "clusters"], queryFn: () => getJson<FindingsApi>("/api/secops/findings?area=clusters&status=open") });
 export const useClusterGaps = () => useQuery({ queryKey: [...KEY, "not-checked"], queryFn: () => getJson<{ not_checked: GapApi[] }>("/api/secops/not-checked"), select: d => d.not_checked.filter(g => g.platform === "cluster") });
 export const useDetail = (id: string | null) => useQuery({ queryKey: [...KEY, "finding", id], enabled: id !== null, queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id!)}`) });
-export const useTurnOn = () => useWrite((b: { policy: string; repo_id: string; folder: string; mode: "Enforce" | "Audit" }) => postJson("/api/secops/clusters/kyverno/turn-on", b));
+export const useTurnOn = () => useWrite((b: { policy: string; repo_id: string; folder: string; mode: "Enforce" | "Audit"; kind: PolicyKind }) => postJson("/api/secops/clusters/kyverno/turn-on", b));
 
 const fail = (repo: string): never => { throw new Error(`The repo ${repo} is not connected any more. Close this and try again.`); };
 const TOPIC_IDS = ["gitops", "access", "workloads", "network", "cis", "secrets"];
@@ -71,7 +71,7 @@ export function toKyverno(k: KyvApi, c: ClustersApi, note: string | null): KyvVi
   }));
   const repos = k.defaults.repos.map(r => r.full_name);
   return {
-    items, repos, defaultRepo: k.defaults.repos.find(r => r.id === k.defaults.repo_id)?.full_name ?? repos[0] ?? "", defaultFolder: k.defaults.folder,
+    items, repos, defaultRepo: k.defaults.repos.find(r => r.id === k.defaults.repo_id)?.full_name ?? repos[0] ?? "", defaultFolder: k.defaults.folder, defaultKind: k.defaults.kind, kindNote: k.defaults.note,
     clusterNote: c.clusters.flatMap(x => x.notes).find(n => /kyverno/i.test(n) && !n.includes("CIS benchmark")) ?? null,
   };
 }
@@ -84,5 +84,5 @@ export function toClusters(c: ClustersApi, f: ClusterFinding[], k: KyvView, gaps
 }
 export const kyvGap = (gaps: GapApi[]) => gaps.find(g => g.field === "kyverno")?.need ?? null;
 export const turnOnBody = (b: TurnOnBody, item: KyvSuggestion, k: KyvApi) => ({
-  policy: item.id, repo_id: k.defaults.repos.find(r => r.full_name === b.repo)?.id ?? fail(b.repo), folder: b.folder, mode: b.mode === "enforce" ? "Enforce" as const : "Audit" as const,
+  policy: item.id, repo_id: k.defaults.repos.find(r => r.full_name === b.repo)?.id ?? fail(b.repo), folder: b.folder, kind: b.kind, mode: b.mode === "enforce" ? "Enforce" as const : "Audit" as const,
 });

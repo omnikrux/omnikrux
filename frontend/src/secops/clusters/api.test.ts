@@ -14,7 +14,7 @@ const fs: FindingsApi = { findings: [
   { id: "3", check: "clusters.other.x", severity: "low", title: "v", repo: null, place: "", path: "", line: null, fixable: false, target: { kind: "cluster_object" } },
 ] };
 const kv: KyvApi = {
-  defaults: { repo_id: "r1", folder: "kyverno", repos: [{ id: "r1", full_name: "acme/g" }] },
+  defaults: { repo_id: "r1", folder: "kyverno", kind: "ValidatingPolicy", note: "", repos: [{ id: "r1", full_name: "acme/g" }] },
   policies: [
     { name: "p1", title: "P1", why: "w", state: "off", where: [], places: [{ kind: "cluster", failing: [{ kind: "Pod", namespace: "ns", name: "x", file: "", line: null }] }, { kind: "repo", failing: [{ kind: "Pod", namespace: "", name: "y", file: "k.yaml", line: 4 }] }], pr: null },
     { name: "p2", title: "P2", why: "w", state: "pr_open", where: [], places: [], pr: { number: 14, url: "https://github.com/acme/g/pull/14" } },
@@ -41,7 +41,7 @@ describe("clusters mapping", () => {
     expect(k.items[0].failing).toEqual([{ source: "live", where: "ns/Pod/x" }, { source: "repo", where: "k.yaml:4" }]);
     expect(k.items[1]).toMatchObject({ state: "pr", failing: null, note: "Kyverno CLI is missing.", pr: { number: "#14" } });
     expect(k.defaultRepo).toBe("acme/g");
-    expect(turnOnBody({ repo: "acme/g", folder: "kyverno", mode: "audit" }, k.items[0], kv)).toEqual({ policy: "p1", repo_id: "r1", folder: "kyverno", mode: "Audit" });
+    expect(turnOnBody({ repo: "acme/g", folder: "kyverno", mode: "audit", kind: "ClusterPolicy" }, k.items[0], kv)).toEqual({ policy: "p1", repo_id: "r1", folder: "kyverno", kind: "ClusterPolicy", mode: "Audit" });
   });
   it("splits steps and drops a pull request that is not open", () => {
     expect(toDetail({ why: "w", steps: "1. a\n2. b", edits: [], fix: { status: "merged", number: "3", url: "https://x" } })).toMatchObject({ steps: ["a", "b"], pr: null });

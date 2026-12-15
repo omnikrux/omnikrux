@@ -31,8 +31,9 @@ export type KyvSuggestion = {
   failing: KyvResource[] | null; // null: the dry run did not happen
   note: string | null; // why the dry run did not happen
 };
-export type KyvView = { items: KyvSuggestion[]; clusterNote: string | null; repos: string[]; defaultRepo: string; defaultFolder: string };
-export type TurnOnBody = { repo: string; folder: string; mode: "enforce" | "audit" };
+export type KyvView = { items: KyvSuggestion[]; clusterNote: string | null; repos: string[]; defaultRepo: string; defaultFolder: string; defaultKind: PolicyKind; kindNote: string };
+export type PolicyKind = "ValidatingPolicy" | "ClusterPolicy";
+export type TurnOnBody = { repo: string; folder: string; mode: "enforce" | "audit"; kind: PolicyKind };
 
 export type ClustersView = {
   clusters: string[]; // names of connected clusters read
