@@ -18,9 +18,9 @@ const FIELDS: Record<Kind, [string, string, boolean?, boolean?][]> = {
 function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean; onClose: () => void }) {
   const add = useAddDest(), change = useChangeDest(), remove = useRemoveDest();
   const [kind, setKind] = useState<Kind>(d?.kind ?? (wazuh ? "wazuh" : "splunk")), [name, setName] = useState(d?.name ?? "");
-  const [send, setSend] = useState(d?.send ?? { findings: true, audit: false }), [vals, setVals] = useState<Record<string, string>>({}), [replace, setReplace] = useState<string[]>([]), [sure, setSure] = useState(false);
+  const [send, setSend] = useState(d?.send ?? { findings: true, audit: false }), [vals, setVals] = useState<Record<string, string>>({}), [replace, setReplace] = useState(false), [sure, setSure] = useState(false);
   const fields = FIELDS[kind], err = add.error ?? change.error ?? remove.error;
-  const secretOpen = (k: string) => !d?.secret_set[k] || replace.includes(k);
+  const secretOpen = !d?.secret_set || replace;
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const config: Record<string, unknown> = {}, secrets: Record<string, string> = {};
@@ -28,7 +28,7 @@ function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean
       const x = (vals[k] ?? "").trim() || (!sec && d ? String(d.config[k] ?? "") : "");
       if (sec) { if (vals[k]) secrets[k] = vals[k]; } else if (x) config[k] = k === "port" ? Number(x) : x;
     }
-    const body: DestinationBody = { kind, name: name.trim(), enabled: d?.enabled ?? true, send, config, ...(Object.keys(secrets).length ? { secrets } : {}) };
+    const body: DestinationBody = { kind, name: name.trim(), enabled: d?.enabled ?? true, send, config, ...(Object.keys(secrets).length ? { secret: secrets } : {}) };
     (d ? change.mutateAsync({ id: d.id, body }) : add.mutateAsync(body)).then(onClose, () => undefined);
   };
   return (
@@ -36,9 +36,8 @@ function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean
       <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
         {!d && <div className={s.chips} role="group" aria-label="Kind">{(Object.keys(KINDS) as Kind[]).map(k => <button key={k} type="button" className="okx-btn okx-btn--sm" aria-pressed={kind === k} disabled={k === "wazuh" && !wazuh} title={k === "wazuh" && !wazuh ? "Link a Wazuh first" : undefined} onClick={() => setKind(k)}>{KINDS[k]}</button>)}</div>}
         <label>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
-        {fields.map(([k, label, sec, opt]) => sec && !secretOpen(k)
-          ? <div key={k}>{label}: <span className={i.set}>set</span> <button type="button" className="okx-btn okx-btn--sm" onClick={() => setReplace([...replace, k])}>Replace</button></div>
-          : <label key={k}>{label}{opt ? " (optional)" : ""}{k.endsWith("pem") || k.endsWith("cert") || k.endsWith("key") && kind === "syslog"
+        {d?.secret_set && !replace && fields.some(f => f[2]) && <div>Secrets: <span className={i.set}>set</span> <button type="button" className="okx-btn okx-btn--sm" onClick={() => setReplace(true)}>Replace</button></div>}
+        {fields.map(([k, label, sec, opt]) => sec && !secretOpen ? null : <label key={k}>{label}{opt ? " (optional)" : ""}{k.endsWith("pem") || k.endsWith("cert") || k.endsWith("key") && kind === "syslog"
             ? <textarea className="okx-field" rows={3} autoComplete="off" value={vals[k] ?? ""} onChange={e => setVals({ ...vals, [k]: e.target.value })} />
             : <input className="okx-input" type={sec ? "password" : "text"} autoComplete="off" value={vals[k] ?? (sec ? "" : String(d?.config[k] ?? ""))} onChange={e => setVals({ ...vals, [k]: e.target.value })} />}</label>)}
         {kind === "sentinel" && <p className={i.note}>Sentinel bills ingestion per GB in your Azure account.</p>}

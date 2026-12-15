@@ -18,4 +18,4 @@ export const sources: Sources = {
   ], read_at: null, stale: false,
 };
 export const agentPlan: AgentPlan = { plan_id: "ap1", approval: "none", machines: [{ id: "vm2", name: "db-1", method: "AWS Systems Manager", command_masked: "install.sh --password ****" }], skipped: [{ id: "vm4", name: "gcp-1", why_not: "Needs the guest agent turned on.", command: "curl ... | sh" }] };
-export const dest = (o: Partial<Destination> = {}): Destination => ({ id: "d1", kind: "splunk", name: "Splunk prod", enabled: true, send: { findings: true, audit: false }, config: { url: "https://splunk:8088", sourcetype: "omnikrux" }, secret_set: { token: true }, state: { last_sent_at: null, last_error: "connection refused", queued: 3, dropped: 0 }, ...o });
+export const dest = (o: Partial<Destination> = {}): Destination => ({ id: "d1", kind: "splunk", name: "Splunk prod", enabled: true, send: { findings: true, audit: false }, config: { url: "https://splunk:8088", sourcetype: "omnikrux" }, secret_set: true, state: { last_sent_at: null, last_error: "connection refused", queued: 3, dropped: 0 }, ...o });

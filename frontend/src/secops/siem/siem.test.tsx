@@ -127,8 +127,8 @@ describe("Settings, SIEM", () => {
     fireEvent.change(screen.getByLabelText("Token"), { target: { value: "hunter2" } });
     fireEvent.click(screen.getAllByText("Add destination").at(-1)!);
     await waitFor(() => expect(calls.some(c => c.key === "POST /api/secops/siem/destinations")).toBe(true));
-    const b = calls.find(c => c.key === "POST /api/secops/siem/destinations")!.body as { secrets: object; config: object };
-    expect(b.secrets).toEqual({ token: "hunter2" });
+    const b = calls.find(c => c.key === "POST /api/secops/siem/destinations")!.body as { secret: object; config: object };
+    expect(b.secret).toEqual({ token: "hunter2" });
     expect(b.config).toEqual({ url: "https://splunk:8088", sourcetype: "omnikrux" });
   });
 

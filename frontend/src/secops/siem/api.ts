@@ -49,9 +49,9 @@ export type AgentStatus = { status: "ready" | "approval" | "running" | "done" | 
 export type Kind = "wazuh" | "splunk" | "elastic" | "sentinel" | "syslog";
 export type Destination = {
   id: string; kind: Kind; name: string; enabled: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, string | number | boolean>;
-  secret_set: Record<string, boolean>; state: { last_sent_at: string | null; last_error: string | null; queued: number; dropped: number };
+  secret_set: boolean; state: { last_sent_at: string | null; last_error: string | null; queued: number; dropped: number };
 };
-export type DestinationBody = { kind: Kind; name: string; enabled: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, unknown>; secrets?: Record<string, string> };
+export type DestinationBody = { kind: Kind; name: string; enabled: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, unknown>; secret?: Record<string, string> };
 
 const useGet = <T,>(path: string, poll: number | false = false, on = true) => useQuery({ queryKey: [...KEY, "siem", path], queryFn: () => getJson<T>(`${P}${path}`), refetchInterval: poll, enabled: on, retry: false });
 export const useStatus = () => useGet<Status>("", 15000);
