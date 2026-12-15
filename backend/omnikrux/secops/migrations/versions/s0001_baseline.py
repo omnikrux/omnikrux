@@ -42,6 +42,8 @@ _SCHEMA = [
     system VARCHAR NOT NULL,
     severity VARCHAR NOT NULL,
     title VARCHAR NOT NULL,
+    target_kind VARCHAR NOT NULL,
+    target JSON NOT NULL,
     path VARCHAR NOT NULL,
     line INTEGER,
     why TEXT NOT NULL,

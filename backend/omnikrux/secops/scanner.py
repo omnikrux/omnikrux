@@ -79,15 +79,13 @@ def in_scope(conn: Connection, full_name: str) -> bool:
     return full_name not in conn.excluded
 
 
-async def notify(state: Any, title: str, link: str = "/#/secops") -> bool:
+async def notify(state: Any, title: str) -> None:
     """The bell, and the default notification channel the hub has set up."""
     try:
-        await state.hub.call("POST", "/internal/notify", {"title": title, "link": link,
+        await state.hub.call("POST", "/internal/notify", {"title": title, "link": "/#/secops",
                                                          "level": "warning"})  # fmt: skip
     except (HubUnreachable, HubAnswered) as exc:
         log.warning("Could not raise the Security notice (%s)", type(exc).__name__)
-        return False
-    return True
 
 
 async def running_scan(session, connection_id: str) -> Scan | None:
@@ -99,7 +97,7 @@ async def running_scan(session, connection_id: str) -> Scan | None:
 
 async def start(state: Any, connection_id: str, actor: str, repo_id: str | None = None) -> Scan:
     """A new scan in the background, or the one already going for this connection."""
-    async with state.sessionmaker() as session:
+    async with state.starting, state.sessionmaker() as session:  # one check-then-insert at a time
         going = await running_scan(session, connection_id)
         if going is not None:
             return going
@@ -142,7 +140,11 @@ async def _run(state: Any, scan_id: str) -> int:
     async with state.sessionmaker() as session:
         scan = await session.get(Scan, scan_id)
         conn = await session.get(Connection, scan.connection_id) if scan else None
-        if scan is None or conn is None:
+        if scan is None:
+            return 0
+        if conn is None:  # its connection was removed meanwhile: never relaunch it
+            await session.delete(scan)
+            await session.commit()
             return 0
         scan.state, scan.resume_at, scan.error = "running", None, None
         await session.commit()
@@ -208,7 +210,9 @@ async def _keep_listing(state: Any, conn: Connection, scan_id: str, listed) -> l
                 True,
             )
         gone = [
-            r.id for pid, r in rows.items() if pid not in seen or not in_scope(conn, r.full_name)
+            r.id
+            for pid, r in rows.items()
+            if pid not in seen or r.archived or not in_scope(conn, r.full_name)
         ]
         for pid, row in rows.items():
             if pid not in seen:
@@ -259,6 +263,14 @@ async def scan_repo(
                 platform_message(exc),
                 state.clock(),
             )
+            if exc.code == "not_found":  # the repo is gone: its findings come back if it returns
+                await session.execute(
+                    update(Finding)
+                    .where(Finding.repo_id == row.id, Finding.status.in_(LIVE))
+                    .values(
+                        status="gone", closed_at=state.clock(), note="The repo is no longer there."
+                    )
+                )
             await _done_one(session, scan_id)
             await session.commit()
         return 0
@@ -331,9 +343,18 @@ async def keep(
     for key, finding in existing.items():
         if key in hit_keys or finding.status not in LIVE:
             continue
-        if finding.check_id in off:
-            finding.status, finding.note = "gone", "The check was turned off."
-        elif finding.path in files or complete:
+        if finding.check_id in off or finding.check_id not in rules.CHECKS:
+            finding.status = "gone"
+            finding.note = (
+                "The check was turned off."
+                if finding.check_id in off
+                else "The check is no longer part of Security."
+            )
+        elif (
+            finding.path in files
+            or complete
+            or (finding.path not in paths and not _creates(finding))
+        ):
             gone = finding.path not in paths and not _creates(finding)
             finding.status = "gone" if gone else "fixed"
             finding.note = "The file is no longer there." if gone else None
@@ -380,19 +401,26 @@ async def look_at_fixes(state: Any) -> None:
         try:
             now_state = await platform.fix_state(platform_repo(row), fix.number)
         except PlatformError as exc:
-            log.info("Could not read fix PR state (%s)", exc.code)
-            continue
+            if exc.code != "not_found":
+                log.info("Could not read fix PR state (%s)", exc.code)
+                continue
+            now_state = "missing"
         finally:
             await platform.aclose()
         if now_state == "open":
             continue
         async with state.sessionmaker() as session:
             stored = await session.get(Fix, fix.id)
-            stored.status = now_state
-            if now_state == "closed":
-                finding = await session.get(Finding, fix.finding_id)
-                if finding is not None:
-                    finding.note = "The fix PR was closed without merging."
+            if stored is None:  # its connection was removed meanwhile
+                continue
+            stored.status = "closed" if now_state == "missing" else now_state
+            finding = await session.get(Finding, fix.finding_id)
+            if finding is not None and now_state != "merged":
+                finding.note = (
+                    "The fix PR was not found on the platform."
+                    if now_state == "missing"
+                    else "The fix PR was closed without merging."
+                )
             await session.commit()
         if now_state == "merged":
             await start(state, conn.id, "Security, after a fix PR merged", repo_id=row.id)

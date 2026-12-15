@@ -64,6 +64,27 @@ async def test_no_audit_no_pr(sec, app_for):
     assert (await operator.get(f"/api/secops/fixes/{fix['id']}")).json()["status"] == "planned"
 
 
+async def test_one_open_pr_per_finding_and_never_stuck_opening(sec, app_for):
+    operator, finding, first = await planned(sec, app_for)
+    second = (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).json()
+    assert (await operator.post(f"/api/secops/fixes/{first['id']}/apply")).status_code == 200
+    refused = await operator.post(f"/api/secops/fixes/{second['id']}/apply")
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "fix_open"
+    assert len(sec.platform.opened) == 1
+
+    sec.platform.states["1"] = "closed"
+    await scanner.look_at_fixes(sec.state)
+    third = (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).json()
+
+    async def broken(*_):
+        raise RuntimeError("boom")
+
+    sec.platform.open_fix = broken
+    assert (await operator.post(f"/api/secops/fixes/{third['id']}/apply")).status_code == 500
+    left = (await operator.get(f"/api/secops/fixes/{third['id']}")).json()
+    assert left["status"] == "failed" and sec.hub.finished[-1]["outcome"] == "failed"
+
+
 async def test_a_token_that_cannot_write(sec, app_for):
     sec.platform.writable = False
     operator, _, fix = await planned(sec, app_for)
@@ -92,10 +113,17 @@ async def test_merged_rechecks_and_closed_leaves_a_note(sec, app_for):
     assert (left["status"], left["note"]) == ("open", "The fix PR was closed without merging.")
     assert left["fix"]["status"] == "closed"
 
+    missing = (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).json()
+    await operator.post(f"/api/secops/fixes/{missing['id']}/apply")
+    sec.platform.states["2"] = "not_found"
+    await scanner.look_at_fixes(sec.state)
+    left = (await operator.get(f"/api/secops/findings/{finding['id']}")).json()
+    assert (left["status"], left["note"]) == ("open", "The fix PR was not found on the platform.")
+
     second = (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).json()
     await operator.post(f"/api/secops/fixes/{second['id']}/apply")
     sec.platform.files["acme/web"]["Dockerfile"] = "FROM node:22\nRUN npm ci\n"
-    sec.platform.states["2"] = "merged"
+    sec.platform.states["3"] = "merged"
     await scanner.look_at_fixes(sec.state)
     async with sec.state.sessionmaker() as session:
         again = (await session.scalars(select(Scan).where(Scan.repo_id.is_not(None)))).one()

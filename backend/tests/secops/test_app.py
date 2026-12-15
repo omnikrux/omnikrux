@@ -49,11 +49,17 @@ async def test_token_is_write_only_and_encrypted(sec, app_for):
     assert actions[1] == ("secops_connection_change", {"fields": ["name", "token"]})
     assert TOKEN not in str(sec.hub.audit) and "glpat-new" not in str(sec.hub.audit)
 
+    # A new address without the token again would send the stored token to that host.
+    moved = await admin.patch(f"/api/secops/connections/{conn['id']}",
+                              json={"base_url": "https://git.example"})  # fmt: skip
+    assert moved.status_code == 422 and moved.json()["detail"]["code"] == "token_needed"
+
 
 async def test_addresses_are_checked_and_not_echoed(sec, app_for):
     admin = await app_for("admin")
     for base_url, code in (("http://evil.example", "base_url_invalid"),
                            ("https://user:pw@git.example", "base_url_invalid"),
+                           ("https://git.example:99999", "base_url_invalid"),
                            (None, "base_url_needed")):  # fmt: skip
         body = {"kind": "azure" if base_url is None else "gitlab", "name": "X", "token": TOKEN,
                 "base_url": base_url}  # fmt: skip

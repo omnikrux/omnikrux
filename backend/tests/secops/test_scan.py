@@ -1,6 +1,8 @@
 """Scans: findings found, kept, closed only when their file was read; partly checked repos;
 rate limits wait and resume; accept; checks turned off; the critical notice."""
 
+import asyncio
+from dataclasses import replace
 from datetime import date, timedelta
 
 from omnikrux.secops import scanner
@@ -26,6 +28,7 @@ async def test_scan_finds_scores_and_closes(sec, app_for):
         ("gha.secret", "critical", ".github/workflows/ci.yml", 3),
         ("docker.latest", "high", "Dockerfile", 1),
     ]
+    assert found[0]["target"] == {"kind": "file"}
     today = date.today()
     assert found[0]["due"] == (today + timedelta(days=7)).isoformat()
     assert found[1]["due"] == (today + timedelta(days=30)).isoformat()
@@ -50,6 +53,16 @@ async def test_scan_finds_scores_and_closes(sec, app_for):
     assert [(f["check"], f["note"]) for f in again] == [
         ("docker.latest", "Found again after it was closed.")
     ]
+
+    # The repo answers not_found: its findings are gone, and open again once it is back.
+    sec.platform.raise_on_tree["acme/web"] = PlatformError("not_found")
+    await rescan(admin, conn["id"])
+    assert [(f["status"], f["note"]) for f in await findings(admin, "?status=all")] == [
+        ("gone", "The file is no longer there."),
+        ("gone", "The repo is no longer there."),
+    ]
+    await rescan(admin, conn["id"])
+    assert [f["check"] for f in await findings(admin)] == ["docker.latest"]
 
 
 async def test_files_not_read_are_not_checked(sec, app_for, monkeypatch):
@@ -84,6 +97,21 @@ async def test_a_rate_limit_waits_and_resumes(sec, app_for):
     assert done["state"] == "done" and done["repos_done"] == 2
     assert sec.platform.trees == ["acme/a", "acme/b", "acme/b"]  # acme/a was not read twice
     assert len(await findings(admin)) == 2
+
+
+async def test_one_scan_at_a_time_and_archived_repos_drop_out(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    both = await asyncio.gather(*(admin.post("/api/secops/scans", json={}) for _ in range(2)))
+    ids = {a.json()["scans"][0]["id"] for a in both}
+    assert len(ids) == 1  # a double click is one scan
+    await settled(admin, ids.pop())
+
+    archived = sec.platform.repo
+    sec.platform.repo = lambda name: replace(archived(name), archived=True)
+    await rescan(admin, conn["id"])
+    assert [f["status"] for f in await findings(admin, "?status=all")] == ["gone"]
 
 
 async def test_accept_for_at_most_a_year(sec, app_for):

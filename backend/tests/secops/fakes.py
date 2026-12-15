@@ -55,6 +55,8 @@ class FakePlatform:
         return FixPr(number, f"https://example.test/{repo.full_name}/pull/{number}")
 
     async def fix_state(self, repo, number):
+        if self.states[number] == "not_found":
+            raise PlatformError("not_found", "no such pull request")
         return self.states[number]
 
     async def aclose(self) -> None:

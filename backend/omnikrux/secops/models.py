@@ -85,6 +85,10 @@ class Finding(Base):
     system: Mapped[str] = mapped_column(String)
     severity: Mapped[str] = mapped_column(String)
     title: Mapped[str] = mapped_column(String)
+    # The target is a kind plus fields: "file" uses repo_id, path and line; later kinds (cluster,
+    # resource, image) keep their own fields in `target` and leave path "".
+    target_kind: Mapped[str] = mapped_column(String, default="file")
+    target: Mapped[dict] = mapped_column(JSON, default=dict)
     path: Mapped[str] = mapped_column(String)
     line: Mapped[int | None] = mapped_column(Integer, nullable=True)
     why: Mapped[str] = mapped_column(Text)

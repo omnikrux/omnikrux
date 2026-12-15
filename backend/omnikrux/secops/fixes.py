@@ -123,6 +123,11 @@ async def apply(fix_id: str, request: Request) -> dict:
         finding = await session.get(Finding, fix.finding_id)
         if finding is None or finding.status != "open":
             raise fail(409, "not_open", "The finding is no longer open.")
+        other = select(Fix.id).where(
+            Fix.finding_id == finding.id, Fix.status.in_(OPEN), Fix.id != fix.id
+        )
+        if (await session.scalars(other)).first() is not None:
+            raise fail(409, "fix_open", "A fix PR for this finding is already open.")
         row, conn = await repo_and_connection(session, fix.repo_id)
         fix.status = "opening"
         await session.commit()
@@ -137,16 +142,25 @@ async def apply(fix_id: str, request: Request) -> dict:
             await session.commit()
             raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
         repo = replace(scanner.platform_repo(row), head=fix.head)  # the commit the plan read
-        platform = scanner.platform_for(state, conn)
+        platform = None
         try:
+            platform = scanner.platform_for(state, conn)
             pr = await platform.open_fix(repo, fix.branch, fix.title, fix.body, fix.files)
-        except PlatformError as exc:
-            fix.status, fix.error = "failed", scanner.platform_message(exc)
+        except Exception as exc:  # any failure must leave the plan "failed", never "opening"
+            fix.status = "failed"
+            fix.error = (
+                scanner.platform_message(exc)
+                if isinstance(exc, PlatformError)
+                else f"The pull request could not be opened. Check the platform for branch {fix.branch}."
+            )
             await session.commit()
             await state.audit.finish(record, "failed", fix.error)
-            raise platform_failed(exc) from None
+            if isinstance(exc, PlatformError):
+                raise platform_failed(exc) from None
+            raise
         finally:
-            await platform.aclose()
+            if platform is not None:
+                await platform.aclose()
         fix.status, fix.number, fix.url = "open", pr.number, pr.url
         fix.opened_at, fix.opened_by = state.clock(), actor_of(request)
         finding.note = None

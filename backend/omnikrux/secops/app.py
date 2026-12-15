@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
+from sqlalchemy import update
 
 from omnikrux.appkit import (
     AppIdentity,
@@ -23,6 +24,7 @@ from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.secops import fixes, scanner
+from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.router import fail
 from omnikrux.secops.router import router as secops_router
@@ -32,6 +34,9 @@ SECOPS_VERSION = "0.1.0"
 PORT = 8088
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/secops"]
+STOPPED = (
+    "OmniKrux stopped while opening this PR. Check the platform for its branch, then plan again."
+)
 
 
 async def no_audit(request: Request, exc: AuditUnavailable):
@@ -51,6 +56,11 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings.db_url)
         await init_db(engine, (SECOPS_CHAIN,))
+        async with make_sessionmaker(engine)() as session:  # a stop while opening a PR
+            await session.execute(
+                update(Fix).where(Fix.status == "opening").values(status="failed", error=STOPPED)
+            )
+            await session.commit()
         hub_client = HubClient(settings.hub_url, settings.join_key or "")
         state = app.state
         state.sessionmaker = make_sessionmaker(engine)
@@ -62,6 +72,7 @@ def create_app(
         state.scans = {}  # scan id to its running task
         state.fixes_looked_at = None
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
+        state.starting = asyncio.Lock()  # one scan start at a time (add_connection holds writing)
         runner = asyncio.create_task(scanner.jobs(state)) if daily else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):

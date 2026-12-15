@@ -9,7 +9,7 @@ POST   /connections                    add one {kind, name, base_url?, token, mo
 PATCH  /connections/{id}               change any of those fields (a new token replaces the old)
 DELETE /connections/{id}               remove it with its repos, findings, fixes and scans
 GET    /connections/{id}/repos         every repo its token listed, in scope or not (to tick Chosen)
-POST   /scans {connection_id?}         scan one connection, or all; the running one if one is going
+POST   /scans {connection_id?, repo_id?}  scan one repo, one connection or all; the running one if going
 GET    /scans/{id}                     a scan's progress
 GET    /repos                          the repos in scope, with state and score (null: not checked)
 GET    /findings?status=&repo_id=&area=&severity=   worst first; status defaults to open
@@ -39,7 +39,6 @@ from omnikrux.web_security import is_cross_origin
 
 ACCEPT_DAYS = 365
 LIST_LIMIT = 2000  # shortcut: findings lists stop here, paging when a company has more
-STATUSES = ("open", "accepted", "fixed", "gone")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -111,6 +110,7 @@ def checked_url(kind: str, base_url: str | None) -> str | None:
     try:
         parts = urlsplit(base_url)
         host = parts.hostname
+        parts.port  # noqa: B018 (raises ValueError for a port out of range)
     except ValueError:
         host = None
     plain = parts.scheme == "http" and host in LOOPBACK if host else False
@@ -208,7 +208,12 @@ async def change_connection(connection_id: str, body: ConnectionChange, request:
         conn = await connection_or_404(session, connection_id)
         changed = body.model_dump(exclude_unset=True)
         if "base_url" in changed:
-            conn.base_url = checked_url(conn.kind, body.base_url)
+            new_url = checked_url(conn.kind, body.base_url)
+            if (
+                new_url != conn.base_url and body.token is None
+            ):  # else the token goes to the new host
+                raise fail(422, "token_needed", "A new address needs the token again.")
+            conn.base_url = new_url
         for field in ("name", "mode", "chosen", "excluded"):
             if changed.get(field) is not None:
                 setattr(conn, field, changed[field].strip() if field == "name" else changed[field])
@@ -229,10 +234,10 @@ async def remove_connection(connection_id: str, request: Request) -> None:
     async with state.sessionmaker() as session:
         conn = await connection_or_404(session, connection_id)
         going = await scanner.running_scan(session, connection_id)
-        if going is not None and (task := state.scans.get(going.id)) is not None:
-            task.cancel()
 
         async def work():
+            if going is not None and (task := state.scans.get(going.id)) is not None:
+                task.cancel()
             await scanner.forget(session, connection_id)
             await session.delete(conn)
             await session.commit()
@@ -256,12 +261,19 @@ async def connection_repos(connection_id: str, request: Request) -> dict:
 
 class ScanIn(BaseModel):
     connection_id: Annotated[str, Field(max_length=100)] | None = None
+    repo_id: Annotated[str, Field(max_length=100)] | None = None  # one repo of that connection
 
 
 @router.post("/scans", status_code=202)
 async def scan(body: ScanIn, request: Request) -> dict:
     state = request.app.state
     async with state.sessionmaker() as session:
+        if body.repo_id is not None:
+            row = await session.get(Repo, body.repo_id)
+            if row is None or body.connection_id not in (None, row.connection_id):
+                raise fail(404, "not_found", "This repo is not in Security.")
+            scan = await scanner.start(state, row.connection_id, actor_of(request), row.id)
+            return {"scans": [scan_out(scan)]}
         if body.connection_id is not None:
             ids = [(await connection_or_404(session, body.connection_id)).id]
         else:
@@ -322,7 +334,8 @@ def finding_out(f: Finding, repo: Repo | None, fix: Fix | None = None, full: boo
            "severity": f.severity, "title": f.title,
            "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
                                               "url": repo.url},
-           "path": f.path, "line": f.line, "status": f.status, "owner": f.owner,
+           "target": {"kind": f.target_kind, **f.target}, "path": f.path, "line": f.line,
+           "status": f.status, "owner": f.owner,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
            "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,
@@ -513,4 +526,4 @@ async def turn_on(off_id: str, request: Request) -> None:
                       {"check": off.check_id, "repo": repo.full_name if repo else None}, work)  # fmt: skip
 
 
-__all__ = ["STATUSES", "fail", "router"]
+__all__ = ["fail", "router"]
