@@ -3,11 +3,11 @@ import { deleteEmpty, getJson, postJson } from "../../api/http";
 import { KEY, useWrite } from "../api";
 import type { Severity } from "../model";
 
-// The shapes /api/secops/fix-first and /api/secops/exposure answer with (brief S5-exposure-identity.md).
+// The shapes /api/secops/fix-first and /api/secops/exposure answer with (backend/omnikrux/secops/exposureapi.py).
 export type Why = "internet_facing" | "may_be_reachable" | "known_exploited" | "epss" | "admin_port" | "public_database" | "open_api" | "identity";
 export interface ExploitData { loaded_at: string | null; kev_date: string | null; epss_date: string | null; error: string | null }
 export interface FixItem {
-  id: string; severity: Severity; title: string; repo: { full_name: string } | null; place?: string; path: string; line: number | null;
+  id: string; check?: string; severity: Severity; title: string; repo: { full_name: string } | null; place?: string; path: string; line: number | null;
   fixable: boolean; rank: number; why: Why[]; epss: number | null;
 }
 export interface FixFirstApi { items: FixItem[]; exploit_data: ExploitData }

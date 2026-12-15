@@ -9,7 +9,7 @@ import { Chip, pct, type ChipKind } from "./parts";
 
 type Props = {
   data: ExposureApi; canMark: boolean; busy: boolean; error: string | null;
-  onPublic: (id: string, reason: string | null) => void; onConnect: (what: "repo" | "cluster" | "cloud") => void;
+  onPublic: (id: string, reason: string | null, done?: () => void) => void; onConnect: (what: "repo" | "cluster" | "cloud") => void;
 };
 const SRC = { repo: "Repo", live: "Live", cloud: "Cloud" } as const;
 const KIND: Record<EntryPoint["kind"], string> = {
@@ -33,7 +33,7 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
   const [open, setOpen] = useState<string | null>(null);
   const line = exploitLine(data.exploit_data);
   const { repos, clusters, clouds } = data.sources;
-  const nothing = data.entry_points.length === 0 && repos.read === 0 && clusters.length === 0 && clouds.length === 0;
+  const nothing = data.entry_points.length === 0 && repos.read === 0 && clusters.length === 0 && clouds.length === 0 && repos.not_checked.length === 0;
   if (nothing)
     return (
       <>
@@ -46,7 +46,7 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
       </>
     );
   const places = [...new Set(data.entry_points.map(p => p.place.name))].sort();
-  const rows = sortEntries(data.entry_points.filter(p => (src === "all" || p.sources.includes(src as "repo")) && (place === "all" || p.place.name === place) && !(kev && !p.worst?.kev)));
+  const rows = sortEntries(data.entry_points.filter(p => (src === "all" || p.sources.includes(src as "repo")) && (place === "all" || p.place.name === place) && !(kev && line.ok && !p.worst?.kev)));
   const bad = (x: { read: boolean; reason: string | null }) => !x.read;
   const cloudOrCluster = (l: typeof clusters) => l.map(x => <span key={x.id}>{x.name}{bad(x) && <> <span className={e.nc}>Not checked{x.reason ? `: ${x.reason}` : ""}</span></>}</span>);
   return (
@@ -75,12 +75,12 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
   );
 }
 
-function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoint; line: boolean; open: boolean; canMark: boolean; busy: boolean; onToggle: () => void; onPublic: (id: string, reason: string | null) => void }) {
+function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoint; line: boolean; open: boolean; canMark: boolean; busy: boolean; onToggle: () => void; onPublic: (id: string, reason: string | null, done?: () => void) => void }) {
   const [ask, setAsk] = useState(false);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState(false);
   const w = p.worst, b = p.behind[0];
-  const save = () => { if (!reason.trim()) return setErr(true); onPublic(p.id, reason.trim()); setAsk(false); setReason(""); setErr(false); };
+  const save = () => { if (!reason.trim()) return setErr(true); setErr(false); onPublic(p.id, reason.trim(), () => { setAsk(false); setReason(""); }); };
   return (
     <div className={e.item} role="listitem">
       <button className={e.erow} aria-expanded={open} aria-controls={open ? `e-${p.id}` : undefined} onClick={onToggle}>
@@ -99,16 +99,17 @@ function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoi
             {p.behind.map(x => <span key={`${x.namespace}/${x.workload}/${x.image}`} style={{ display: "contents" }}><span aria-hidden="true">&rsaquo;</span><span><i>Workload</i>{x.namespace}/{x.workload}</span><span aria-hidden="true">&rsaquo;</span><span><i>Image</i>{x.image}</span></span>)}
           </div>
           {p.repo_file && <span className={`${e.sub} ${e.mono}`}>Found in {p.repo_file.path}{p.repo_file.line ? `:${p.repo_file.line}` : ""}</span>}
-          {p.finding_ids.length > 0 && <span className={e.sub}>{p.finding_ids.map(id => <a key={id} href={`#/secops/finding/${encodeURIComponent(id)}`} style={{ marginRight: 12 }}>Open the finding</a>)}</span>}
+          {p.finding_ids.length > 0 && <span className={e.sub}>{p.finding_ids.map((id, n) => <a key={id} href={`#/secops/finding/${encodeURIComponent(id)}`} style={{ marginRight: 12 }}>Open the finding{p.finding_ids.length > 1 ? ` ${n + 1} of ${p.finding_ids.length}` : ""}</a>)}</span>}
           <div className={e.pub}>
             {p.public ? <>
               <Chip k="pop">Public on purpose</Chip>
               <span className={e.sub} style={{ display: "inline" }}>{p.public.reason}, by {p.public.by}. {w?.kev && line ? "Priority stays because a known exploited vulnerability is behind it." : "Still listed, priority lowered."}</span>
               {canMark && <button className="okx-btn okx-btn--sm" disabled={busy} onClick={() => onPublic(p.id, null)}>Undo</button>}
             </> : ask ? <>
-              <input aria-label="Reason" placeholder="Reason, for example: public website by design" value={reason} onChange={x => setReason(x.target.value)} />
-              <button className="okx-btn okx-btn--sm okx-btn--primary" disabled={busy} onClick={save}>Save</button>
-              <button className="okx-btn okx-btn--sm" onClick={() => { setAsk(false); setErr(false); }}>Cancel</button>
+              <form style={{ display: "contents" }} onSubmit={x => { x.preventDefault(); save(); }}>
+              <input autoFocus aria-label="Reason" placeholder="Reason, for example: public website by design" value={reason} onChange={x => setReason(x.target.value)} />
+              <button type="submit" className="okx-btn okx-btn--sm okx-btn--primary" disabled={busy}>Save</button></form>
+              <button type="button" className="okx-btn okx-btn--sm" onClick={() => { setAsk(false); setErr(false); }}>Cancel</button>
               {err && <span className={s.err} role="alert">A reason is needed.</span>}
             </> : canMark && <button className="okx-btn okx-btn--sm" onClick={() => setAsk(true)}>Public on purpose</button>}
           </div>

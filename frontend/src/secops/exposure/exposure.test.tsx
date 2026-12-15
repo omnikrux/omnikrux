@@ -81,7 +81,7 @@ describe("ExposurePage", () => {
     expect(p.onPublic).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: " public site " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(p.onPublic).toHaveBeenCalledWith("e9", "public site");
+    expect(p.onPublic).toHaveBeenCalledWith("e9", "public site", expect.any(Function));
   });
   it("shows the chip and Undo on a public row, and no controls for a Viewer", () => {
     const data = { ...exposure, entry_points: [entry({ public: { reason: "site", by: "ana", at: "x" }, worst: null })] };
