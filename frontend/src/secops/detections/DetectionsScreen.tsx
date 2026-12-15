@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { failure } from "../../api/http";
-import { SEVERITIES, type Severity } from "../model";
+import { SEVERITIES } from "../model";
 import { Empty, Head, Sev } from "../parts";
 import { KEY } from "../api";
 import s from "../Secops.module.css";
@@ -16,7 +16,7 @@ export const SOURCE_NAME: Record<DetSource, string> = { omnikrux: "OmniKrux audi
 const SRC = Object.keys(SOURCE_NAME);
 const STATE_NAME: Record<DetState, string> = { new: "New", looked: "Looked at", dismissed: "Dismissed" };
 const RANGES: [string, string, number][] = [["1h", "Last hour", 1], ["24h", "24 hours", 24], ["7d", "7 days", 168], ["30d", "30 days", 720]];
-const NO_FILTER: Filters = { source: "", rule: "", state: "open", since: "" };
+const NO_FILTER: Filters = { source: "", rule: "", state: "open", severity: "", hours: 168 };
 
 const where = (p: Detection["place"]) => [p.account, p.cluster && `cluster ${p.cluster}`, p.namespace && `namespace ${p.namespace}`].filter(Boolean).join(", ") || "OmniKrux";
 
@@ -60,27 +60,23 @@ function StatusBar({ rows }: { rows?: SourceRow[] }) {
 
 function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[]; onView: (v: View) => void }) {
   const [f, setF] = useState<Filters>(NO_FILTER);
-  const [sev, setSev] = useState<Severity | "">("");
   const [range, setRange] = useState("7d");
   const [open, setOpen] = useState<string | null>(null);
-  const hours = RANGES.find(r => r[0] === range)![2];
-  // The time is read once per filter change: a clock in the query key would refetch in a loop.
-  const [since, setSince] = useState(() => new Date(Date.now() - hours * 3.6e6).toISOString());
-  const q = useDetections({ ...f, since });
+  const q = useDetections(f);
   const rules = useRules();
-  const all = (q.data?.pages.flatMap(p => p.items) ?? []).filter(x => f.state !== "open" || x.state !== "dismissed");
-  const shown = sev ? all.filter(x => x.severity === sev) : all;
-  const n = (k: Severity) => all.filter(x => x.severity === k).length;
-  const fresh = all.filter(x => x.state === "new").length;
+  const shown = (q.data?.pages.flatMap(p => p.items) ?? []).filter(x => f.state !== "open" || x.state !== "dismissed");
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
+  // "Not dismissed" is filtered here, so an all-dismissed page must not hide the next one.
+  useEffect(() => { if (f.state === "open" && !shown.length && hasNextPage && !isFetchingNextPage) void fetchNextPage(); }, [f.state, shown.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const set = (p: Partial<Filters>) => { setF({ ...f, ...p }); setOpen(null); };
-  const pickRange = (r: string) => { setRange(r); setSince(new Date(Date.now() - RANGES.find(x => x[0] === r)![2] * 3.6e6).toISOString()); };
+  const pickRange = (r: string) => { setRange(r); set({ hours: RANGES.find(x => x[0] === r)![2] }); };
   const off = (rows ?? []).filter(r => r.error);
   const none = !!rows && rows.length === 0;
   return (
     <>
       <div className={d.sevs} role="group" aria-label="Detections by severity">
-        {SEVERITIES.map(k => <button key={k} aria-pressed={sev === k} onClick={() => setSev(sev === k ? "" : k)}>{k[0].toUpperCase() + k.slice(1)}<b style={k === "critical" && n(k) ? { color: "var(--sev-c)" } : undefined}>{n(k)}</b></button>)}
-        <button aria-pressed={f.state === "new"} onClick={() => set({ state: f.state === "new" ? "open" : "new" })}>New, not looked at<b>{fresh}</b></button>
+        {SEVERITIES.map(k => <button key={k} aria-pressed={f.severity === k} onClick={() => set({ severity: f.severity === k ? "" : k })}>{k[0].toUpperCase() + k.slice(1)}</button>)}
+        <button aria-pressed={f.state === "new"} onClick={() => set({ state: f.state === "new" ? "open" : "new" })}>New, not looked at</button>
       </div>
       <div className={i.tools} style={{ marginTop: 16 }}>
         <select className={d.sel} aria-label="Source" value={f.source} onChange={e => set({ source: e.target.value })}><option value="">All sources</option>{(Object.keys(SOURCE_NAME) as DetSource[]).map(k => <option key={k} value={k}>{SOURCE_NAME[k]}</option>)}</select>
@@ -92,12 +88,13 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
       {none && <p className={d.note}><b>Not connected:</b> no source has been read yet. <a href="#/secops/detections" onClick={e => { e.preventDefault(); onView("sources"); }}>See Sources</a>.</p>}
       {off.map(r => <p key={r.key} className={d.note} data-bad=""><b>{SOURCE_NAME[r.source]}{r.source === "cloud" || r.source === "events" || r.source === "falco" ? `, ${r.place}` : ""} not read.</b> {r.error}</p>)}
       {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p>
-        : !all.length && !f.source && !f.rule && f.state === "open" && !sev ? <Empty title={`Nothing matched in the last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days"}`}>The rules read {rows?.length ?? 0} sources and found nothing to report. New detections show here as they arrive.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></span></Empty>
-        : !shown.length ? <Empty title="No detection matches these filters">Widen the time range or clear the filters.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => { setF(NO_FILTER); setSev(""); }}>Clear filters</button></span></Empty>
+        : !shown.length && !hasNextPage && !f.source && !f.rule && f.state === "open" && !f.severity ? <Empty title={`Nothing matched in the last ${RANGES.find(x => x[0] === range)![1].toLowerCase().replace("last ", "")}`}>The rules read {rows?.length ?? 0} sources and found nothing to report. New detections show here as they arrive.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></span></Empty>
+        : !shown.length && hasNextPage ? <p role="status" className={s.tiny}>Looking further back...</p>
+        : !shown.length ? <Empty title="No detection matches these filters">Widen the time range or clear the filters.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => { setF(NO_FILTER); setRange("7d"); }}>Clear filters</button></span></Empty>
         : (
-          <div role="list">
+          <div>
             <div className={d.cols} aria-hidden="true"><span>Time</span><span>Detection</span><span>Source</span><span>Who</span><span>Where</span><span>State</span><span /></div>
-            {shown.map(x => <Row key={x.id} x={x} open={open === x.id} operator={operator} onToggle={() => setOpen(open === x.id ? null : x.id)} />)}
+            <div role="list">{shown.map(x => <Row key={x.id} x={x} open={open === x.id} operator={operator} onToggle={() => setOpen(open === x.id ? null : x.id)} />)}</div>
             <p className={s.tiny}>Showing {shown.length}{q.hasNextPage ? " newest" : ""}, newest first.{q.hasNextPage && <> <button className="okx-btn okx-btn--sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Show more</button></>}</p>
           </div>
         )}
@@ -174,10 +171,10 @@ function Rules({ admin }: { admin: boolean }) {
                 <div><div className={d.rn}>{r.title}</div><div className={d.rd}>{r.why}</div>
                   {r.settings.night && (
                     <div className={d.ro}>
-                      <label>From <select className={d.sel} aria-label={`${r.title}: night from`} disabled={!admin} value={r.settings.night.from} onChange={e => change(r, { settings: { ...r.settings, night: { ...r.settings.night!, from: e.target.value } } })}>{HOURS(20).map(h => <option key={h}>{h}</option>)}</select></label>
-                      <label>to <select className={d.sel} aria-label={`${r.title}: night to`} disabled={!admin} value={r.settings.night.to} onChange={e => change(r, { settings: { ...r.settings, night: { ...r.settings.night!, to: e.target.value } } })}>{HOURS(4).map(h => <option key={h}>{h}</option>)}</select></label>
+                      <label>From <select className={d.sel} aria-label={`${r.title}: night from`} disabled={!admin || set.isPending} value={r.settings.night.from} onChange={e => change(r, { settings: { ...r.settings, night: { ...r.settings.night!, from: e.target.value } } })}>{HOURS(20).map(h => <option key={h}>{h}</option>)}</select></label>
+                      <label>to <select className={d.sel} aria-label={`${r.title}: night to`} disabled={!admin || set.isPending} value={r.settings.night.to} onChange={e => change(r, { settings: { ...r.settings, night: { ...r.settings.night!, to: e.target.value } } })}>{HOURS(4).map(h => <option key={h}>{h}</option>)}</select></label>
                       <span>Server time, {r.tz ?? "UTC"}</span>
-                      <label><input type="checkbox" disabled={!admin} checked={r.settings.production_only !== false} onChange={e => change(r, { settings: { ...r.settings, production_only: e.target.checked } })} />Production only</label>
+                      <label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.production_only !== false} onChange={e => change(r, { settings: { ...r.settings, production_only: e.target.checked } })} />Production only</label>
                     </div>
                   )}
                 </div>
@@ -193,13 +190,14 @@ function Rules({ admin }: { admin: boolean }) {
 
 const PLACE_KIND = (r: SourceRow) => r.key.slice(r.key.indexOf(":") + 1);
 function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; admin: boolean }) {
-  const [dlg, setDlg] = useState<{ kind: "install" | "audit"; row: SourceRow; audit?: boolean } | null>(null);
+  const [dlg, setDlg] = useState<{ kind: "install" | "audit"; key: string; audit?: boolean } | null>(null);
   const qc = useQueryClient();
   if (error) return <Empty title="Security did not answer">{failure(error)}</Empty>;
   if (!rows) return <p role="status" className={s.tiny}>Loading...</p>;
   const general = rows.filter(r => r.source === "omnikrux" || r.source === "cloud" || r.source === "events");
   const falcos = rows.filter(r => r.source === "falco");
   const audit = (id: string) => rows.find(r => r.key === `k8saudit:${id}`);
+  const row = dlg ? rows.find(r => r.key === dlg.key) : undefined;
   const has = (src: DetSource) => general.some(r => r.source === src);
   const link = (name: string, note: string, action: string) => (
     <div className={d.sx}><span><b style={{ fontWeight: 550, display: "block" }}>{name}</b><span className={d.sub}>{note}</span></span><span><span className={d.pill}>Not connected</span></span><span className={d.sub}>No read yet</span><span className={d.sub}>{action}</span></div>
@@ -226,20 +224,20 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
             <div className={d.sx} data-bad={r.error ? "" : undefined}>
               <span><b className={d.mono} style={{ display: "block" }}>{r.place}</b><span className={d.sub}>{r.error ?? (r.falco?.installed ? `Falco ${r.falco.version ?? ""}, ${r.falco.nodes_running} of ${r.falco.nodes_total} nodes running` : "Falco is not installed.")}</span></span>
               <span><Pill row={r} /></span><span className={d.sub}>{r.falco?.last_alert_at ? `Last alert ${when(r.falco.last_alert_at)}` : ""}</span>
-              <span>{none && <button className="okx-btn okx-btn--primary okx-btn--sm" disabled={!admin} title={admin ? undefined : "Only an Admin changes this"} onClick={() => setDlg({ kind: "install", row: r })}>Install Falco</button>}</span>
+              <span>{none && <button className="okx-btn okx-btn--primary okx-btn--sm" disabled={!admin} title={admin ? undefined : "Only an Admin changes this"} onClick={() => setDlg({ kind: "install", key: r.key })}>Install Falco</button>}</span>
             </div>
             <div className={d.sx} data-sub="">
               <span className={d.sub}>API audit log</span>
               {a?.state === "not_read" || (!a && !self) ? <><span className={d.sub} style={{ gridColumn: "span 3" }}>{a?.note ?? "Not available. The cloud runs this control plane, so its audit log arrives through the Cloud audit logs source."}</span></>
                 : <><span>{a ? <Pill row={a} /> : null}<span className={d.sub}>{none ? "Needs Falco on this cluster first" : ""}</span></span><span className={d.sub}>{a?.k8saudit?.last_event_at ? `Last event ${when(a.k8saudit.last_event_at)}` : ""}</span>
-                  <span>{a && !none && <button className="okx-btn okx-btn--sm" onClick={() => setDlg({ kind: "audit", row: a })}>{a.state === "not_set_up" ? "Set up" : "Steps"}</button>}</span></>}
+                  <span>{a && !none && <button className="okx-btn okx-btn--sm" onClick={() => setDlg({ kind: "audit", key: a.key })}>{a.state === "not_set_up" ? "Set up" : "Steps"}</button>}</span></>}
             </div>
           </div>
         );
       })}
-      {dlg?.kind === "install" && <InstallFalco row={dlg.row} k8saudit={dlg.audit ?? false} onClose={() => { setDlg(null); void qc.invalidateQueries({ queryKey: KEY }); }} />}
-      {dlg?.kind === "audit" && <AuditSetup row={dlg.row} onClose={() => setDlg(null)} onCheck={() => void qc.invalidateQueries({ queryKey: KEY })}
-        onInstall={() => setDlg({ kind: "install", row: falcos.find(f => PLACE_KIND(f) === PLACE_KIND(dlg.row))!, audit: true })} />}
+      {dlg && row && dlg.kind === "install" && <InstallFalco row={row} k8saudit={dlg.audit ?? false} onClose={() => { setDlg(null); void qc.invalidateQueries({ queryKey: KEY }); }} />}
+      {dlg && row && dlg.kind === "audit" && <AuditSetup row={row} onClose={() => setDlg(null)} onCheck={() => void qc.invalidateQueries({ queryKey: KEY })}
+        onInstall={() => setDlg({ kind: "install", key: `falco:${PLACE_KIND(row)}`, audit: true })} />}
     </>
   );
 }

@@ -10,17 +10,19 @@ const rule = { id: "det.night", title: "Sign-in at night", source: "omnikrux", s
 const falcoRow = { key: "falco:c1", source: "falco", place: "prod-1", state: "not_installed", last_read_at: null, error: null, falco: { installed: false, self_run: true } };
 let items: object[] = [];
 let calls: string[] = [];
+let urls: string[] = [];
 beforeEach(() => {
-  items = [det, low]; calls = [];
+  items = [det, low]; calls = []; urls = [];
   grantsFixture.current = [{ app: "secops", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
-    calls.push(key);
+    calls.push(key); urls.push(url);
     const body: Record<string, unknown> = {
       "GET /api/secops/detections": { items, cursor: null },
       "GET /api/secops/detections/d1": { ...det, why: "A shell can run anything.", check: "Who opened it?", fields: { user: "root" } },
       "POST /api/secops/detections/d1/state": {},
       "GET /api/secops/detections/rules": [rule],
+      "POST /api/secops/detections/falco/c1/plan": { plan_id: "p1", summary: ["Install Falco"], warnings: [], blocked: [], apply_label: "Install Falco" },
       "PUT /api/secops/detections/rules/det.night": {},
       "GET /api/secops/detections/sources": [{ key: "omnikrux", source: "omnikrux", place: "OmniKrux", state: "ok", last_read_at: "2026-12-15T03:00:00Z", error: null }, falcoRow],
     };
@@ -69,5 +71,18 @@ describe("DetectionsScreen", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Sources" }));
     expect(await screen.findByText("Install Falco")).toBeTruthy();
+  });
+  it("sends the severity and a sliding time window to the server", async () => {
+    show();
+    await screen.findByText("Shell opened in a container");
+    fireEvent.click(screen.getByRole("button", { name: "Critical" }));
+    await vi.waitFor(() => expect(urls.some(u => u.includes("severity=critical") && u.includes("since="))).toBe(true));
+  });
+  it("opens the Install Falco dialog with focus inside it", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Sources" }));
+    fireEvent.click(await screen.findByText("Install Falco"));
+    const dlg = await screen.findByRole("dialog");
+    await vi.waitFor(() => expect(dlg.contains(document.activeElement)).toBe(true));
   });
 });

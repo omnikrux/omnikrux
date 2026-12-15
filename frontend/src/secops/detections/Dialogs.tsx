@@ -10,7 +10,7 @@ import { planFalco, type SourceRow } from "./api";
 /** Focus moves in, Tab stays inside, Escape closes, and focus goes back to the button that opened it. */
 function Shell({ title, id, onClose, children }: { title: string; id: string; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const back = document.activeElement as HTMLElement | null; box.current?.querySelector<HTMLElement>("button, input")?.focus(); return () => back?.focus(); }, []);
+  useEffect(() => { const back = document.activeElement as HTMLElement | null; box.current?.querySelector<HTMLElement>("button:not(:disabled), input")?.focus(); return () => back?.focus(); }, []);
   const trap = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") return onClose();
     if (e.key !== "Tab") return;
@@ -89,7 +89,10 @@ export function InstallFalco({ row, k8saudit, onClose }: { row: SourceRow; k8sau
 export function AuditSetup({ row, onClose, onInstall, onCheck }: { row: SourceRow; onClose: () => void; onInstall: () => void; onCheck: () => void }) {
   const k = row.k8saudit;
   const [copied, setCopied] = useState("");
-  const copy = (name: string, text: string) => { void navigator.clipboard?.writeText(text); setCopied(name); };
+  const copy = (name: string, text: string) => {
+    if (!navigator.clipboard) return setCopied("failed:" + name);
+    navigator.clipboard.writeText(text).then(() => setCopied(name), () => setCopied("failed:" + name));
+  };
   const steps: [string, string, string, string | null][] = k?.enabled ? [
     ["Save the audit policy", "Save as /etc/kubernetes/audit-policy.yaml on the control plane node.", "policy", k.policy_yaml],
     ["Save the webhook config", "Save as /etc/kubernetes/audit-webhook.yaml. The address is the Falco service.", "webhook", k.webhook_config_yaml],
@@ -102,7 +105,7 @@ export function AuditSetup({ row, onClose, onInstall, onCheck }: { row: SourceRo
         : steps.map(([t, p, id, text], n) => (
           <div key={id} className={d.step}><span>{n + 1}</span><div><h4>{t}</h4><p>{p}</p>
             <pre className={d.pre}>{text ?? ""}</pre>
-            <div className={d.acts} style={{ marginTop: 6 }}><button className="okx-btn okx-btn--sm" onClick={() => copy(id, text ?? "")}>Copy</button>{copied === id && <span role="status" className={s.tiny}>Copied</span>}</div></div></div>
+            <div className={d.acts} style={{ marginTop: 6 }}><button className="okx-btn okx-btn--sm" onClick={() => copy(id, text ?? "")}>Copy</button>{copied === id && <span role="status" className={s.tiny}>Copied</span>}{copied === "failed:" + id && <span role="status" className={s.tiny}>Could not copy. Select the text and copy it.</span>}</div></div></div>
         ))}
       <div className={d.acts}><span>State</span><Pill row={row} /><span className={d.sub}>{k?.last_event_at ? `Last event ${when(k.last_event_at)}` : "Press Check now after the last step."}</span></div>
       <div className={s.chips}>

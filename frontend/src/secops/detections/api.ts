@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getJson, postJson, putJson } from "../../api/http";
 import type { Plan } from "../../api/types";
 import { KEY, useWrite } from "../api";
@@ -23,7 +23,7 @@ export interface SourceRow {
   key: string; source: DetSource; place: string; state: string; last_read_at: string | null; error: string | null;
   note?: string; falco?: FalcoState; k8saudit?: K8sAudit;
 }
-export interface Filters { source: string; rule: string; state: string; since: string }
+export interface Filters { source: string; rule: string; state: string; severity: string; hours: number }
 
 const base = "/api/secops/detections";
 const qs = (f: Filters) => {
@@ -31,7 +31,8 @@ const qs = (f: Filters) => {
   if (f.source) p.set("source", f.source);
   if (f.rule) p.set("rule", f.rule);
   if (f.state === "new" || f.state === "looked" || f.state === "dismissed") p.set("state", f.state);
-  if (f.since) p.set("since", f.since);
+  if (f.severity) p.set("severity", f.severity);
+  p.set("since", new Date(Date.now() - f.hours * 3.6e6).toISOString()); // read at each fetch so Refresh slides the window
   return p;
 };
 
@@ -39,6 +40,7 @@ const qs = (f: Filters) => {
 export const useDetections = (f: Filters) => useInfiniteQuery({
   queryKey: [...KEY, "detections", f], initialPageParam: "", refetchInterval: 30_000,
   queryFn: ({ pageParam }) => { const p = qs(f); if (pageParam) p.set("cursor", pageParam); return getJson<{ items: Detection[]; cursor: string | null }>(`${base}?${p}`); },
+  placeholderData: keepPreviousData,
   getNextPageParam: l => l.cursor ?? undefined,
 });
 export const useDetection = (id: string) => useQuery({ queryKey: [...KEY, "detection", id], queryFn: () => getJson<DetFull>(`${base}/${encodeURIComponent(id)}`) });
