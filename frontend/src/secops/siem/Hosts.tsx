@@ -56,12 +56,13 @@ export function HostsView({ data, status, admin, onInstall, onNodes }: { data: H
   const providers = [...new Set(data.items.map(h => h.provider))];
   const shown = data.items.filter(h => match(h, f) && (!prov || h.provider === prov));
   const bulk = data.items.filter(h => h.coverage === "no_agent" && h.one_click);
+  const install = (ids: string[]) => { setTicks([]); onInstall(ids); };
   const tick = (k: string) => setTicks(t => (t.includes(k) ? t.filter(x => x !== k) : [...t, k]));
   const groups = new Map<string, Host[]>();
   for (const h of shown) { const g = h.kind === "node" && h.cluster_id ? `cluster:${h.cluster_id}` : ""; groups.set(g, [...(groups.get(g) ?? []), h]); }
   if (!data.items.length) return <Empty title="No machines found">Add a cloud account or a cluster, then read again.</Empty>;
   const tiles: [Filter, string, number][] = [["all", "Machines", cov.machines], ["covered", "Covered", cov.covered], ["no_agent", "No agent", cov.no_agent], ["disconnected", "Disconnected", cov.disconnected]];
-  const row = (h: Host) => <Row key={h.key} h={h} open={open === h.key} onOpen={() => setOpen(open === h.key ? null : h.key)} ticked={ticks.includes(h.key)} onTick={() => tick(h.key)} admin={admin} onInstall={() => onInstall([h.key])} />;
+  const row = (h: Host) => <Row key={h.key} h={h} open={open === h.key} onOpen={() => setOpen(open === h.key ? null : h.key)} ticked={ticks.includes(h.key)} onTick={() => tick(h.key)} admin={admin} onInstall={() => install([h.key])} />;
   return (
     <>
       <div className={i.tiles}>{tiles.map(([k, l, n]) => <button key={k} className={i.tile} aria-pressed={f === k} onClick={() => setF(k)}><b>{n}</b>{l}</button>)}</div>
@@ -72,7 +73,7 @@ export function HostsView({ data, status, admin, onInstall, onNodes }: { data: H
       {bulk.length > 0 && (
         <div className={i.bulk}>
           <button className="okx-btn okx-btn--sm" onClick={() => setTicks(bulk.map(h => h.key))}>Tick all {bulk.length} machines with no agent</button>
-          {ticks.length > 0 && <><button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin installs agents"} onClick={() => onInstall(ticks)}>Install agent on {ticks.length} {ticks.length === 1 ? "machine" : "machines"}</button>
+          {ticks.length > 0 && <><button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin installs agents"} onClick={() => install(ticks.filter(k => bulk.some(h => h.key === k)))}>Install agent on {ticks.length} {ticks.length === 1 ? "machine" : "machines"}</button>
             <button className="okx-btn okx-btn--sm" onClick={() => setTicks([])}>Clear ticks</button></>}
         </div>
       )}

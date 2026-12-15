@@ -12,7 +12,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   const trap = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") return onClose();
     if (e.key !== "Tab") return;
-    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("select, input, textarea, button:not(:disabled)")], at = all.indexOf(document.activeElement as HTMLElement);
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("select:not(:disabled), input:not(:disabled), textarea:not(:disabled), button:not(:disabled)")], at = all.indexOf(document.activeElement as HTMLElement);
     if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1]?.focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0]?.focus(); }
   };
   return (

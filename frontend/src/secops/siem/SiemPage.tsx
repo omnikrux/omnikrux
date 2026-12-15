@@ -8,9 +8,10 @@ import { AgentPlanDialog, KubePlanDialog } from "./PlanDialogs";
 import { InstallFlow, LinkForm } from "./SetUp";
 import { SourcesView } from "./Sources";
 import { Dialog } from "./Dialog";
-import { clock, useAgentPlan, useHosts, useNodesPlan, useReadNow, useSourcePlan, useSources, useStatus, useUnlink, type AgentPlan, type Source, type Status } from "./api";
+import { clock, machineId, useAgentPlan, useHosts, useNodesPlan, useReadNow, useSourcePlan, useSources, useStatus, useUnlink, type AgentPlan, type Source, type Status } from "./api";
 import i from "./Siem.module.css";
 
+// shortcut: the agent group is always "default", add a picker when people ask for groups.
 const GROUP = "default";
 
 function AddToWazuh({ x, onPlan, onClose }: { x: Source; onPlan: (p: Plan) => void; onClose: () => void }) {
@@ -22,7 +23,7 @@ function AddToWazuh({ x, onPlan, onClose }: { x: Source; onPlan: (p: Plan) => vo
       <p className={s.tiny} style={{ margin: 0 }}>Secrets are write-only and stored encrypted. The Wazuh server restarts, about 1 minute.</p>
       {mk.error && <p className={s.err} role="alert">{failure(mk.error)}</p>}
       <div className={i.foot}><button className="okx-btn" onClick={onClose}>Cancel</button>
-        <button className="okx-btn okx-btn--primary" disabled={mk.isPending || x.secret_names.some(n => !v[n])} onClick={() => mk.mutate({ id: x.id, secrets: v }, { onSuccess: onPlan })}>Show the plan</button></div>
+        <button className="okx-btn okx-btn--primary" disabled={mk.isPending || x.secret_names.some(n => !v[n])} onClick={() => mk.mutateAsync({ id: x.id, secrets: v }).then(onPlan, () => undefined)}>Show the plan</button></div>
     </Dialog>
   );
 }
@@ -53,14 +54,14 @@ export function SiemPage({ admin }: { admin: boolean }) {
     return (
       <>
         <Head title="SIEM" />
-        {mode === "installing" && <Empty title="Wazuh is installing">It shows here when it answers. Open the Kubernetes app to follow the pods. Changed your mind, or closed the plan without applying it? Start over.
+        {mode === "installing" && <Empty title="Wazuh is installing">It shows here when it answers. Open the Kubernetes app to follow the pods. Changed your mind, or closed the plan without applying it? Start over forgets OmniKrux's record only. It removes nothing from the cluster.
           <div className={i.acts}><button className="okx-btn" disabled={!admin || reset.isPending} onClick={() => reset.mutate(undefined)}>Start over</button></div>
           {reset.error && <p className={s.err} role="alert">{failure(reset.error)}</p>}</Empty>}
         {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh you run, or install one in a cluster.
           <div className={i.acts}><button className="okx-btn okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin links a SIEM"} onClick={() => setSetup("link")}>Link my Wazuh</button><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div></Empty>}
         {mode === "none" && setup === "link" && <LinkForm onDone={() => setSetup("")} onCancel={() => setSetup("")} />}
         {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read." })} />}
-        {kube && <KubePlanDialog plan={kube.plan} done={kube.done} onClose={() => setKube(null)} />}
+        {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onClose={() => setKube(null)} />}
       </>
     );
   }
@@ -76,7 +77,7 @@ export function SiemPage({ admin }: { admin: boolean }) {
       {err && <p className={s.err} role="alert">{failure(err)}</p>}
       {data.isPending && <div className={i.skel} aria-busy="true"><span /><span /><span /></div>}
       {data.error && <p className={s.err} role="alert">{failure(data.error)}</p>}
-      {view === "hosts" && hosts.data && <HostsView data={hosts.data} status={status} admin={admin} onInstall={ids => agents.mutate({ machine_ids: ids, agent_group: GROUP }, { onSuccess: setAgentPlan })} onNodes={c => nodes.mutate(c, { onSuccess: plan => setKube({ plan, done: "Agents are running on every node. They show as connected once they report." }) })} />}
+      {view === "hosts" && hosts.data && <HostsView data={hosts.data} status={status} admin={admin} onInstall={ids => agents.mutate({ machine_ids: ids.map(machineId), agent_group: GROUP }, { onSuccess: setAgentPlan })} onNodes={c => nodes.mutate(c, { onSuccess: plan => setKube({ plan, done: "Agents are running on every node. They show as connected once they report." }) })} />}
       {view === "sources" && sources.data && <SourcesView data={sources.data} status={status} admin={admin} onAdd={setAdd} />}
       {agentPlan && <AgentPlanDialog plan={agentPlan} group={GROUP} onClose={() => setAgentPlan(null)} />}
       {kube && <KubePlanDialog plan={kube.plan} done={kube.done} onClose={() => setKube(null)} />}

@@ -14,7 +14,7 @@ function Detail({ x, installed, admin, onAdd }: { x: Source; installed: boolean;
       <section><h4>3. Wazuh configuration</h4>
         <pre className={i.pre}>{x.block}</pre>
         <div className={i.acts}>
-          <button className="okx-btn okx-btn--sm" onClick={() => navigator.clipboard?.writeText(x.block)}>Copy</button>
+          <button className="okx-btn okx-btn--sm" onClick={() => void navigator.clipboard?.writeText(x.block).catch(() => undefined)}>Copy</button>
           {installed && x.can_add && <button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin changes Wazuh"} onClick={onAdd}>Add to Wazuh</button>}
         </div>
         {!installed && <p className={s.tiny}>Linked Wazuh: add this block to its ossec.conf yourself, then restart the manager.</p>}

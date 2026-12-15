@@ -51,7 +51,7 @@ export type Destination = {
   id: string; kind: Kind; name: string; enabled: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, string | number | boolean>;
   secret_set: boolean; state: { last_sent_at: string | null; last_error: string | null; queued: number; dropped: number };
 };
-export type DestinationBody = { kind: Kind; name: string; enabled: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, unknown>; secret?: Record<string, string> };
+export type DestinationBody = { kind: Kind; name: string; enabled?: boolean; send: { findings: boolean; audit: boolean }; config: Record<string, unknown>; secret?: Record<string, string> };
 
 const useGet = <T,>(path: string, poll: number | false = false, on = true) => useQuery({ queryKey: [...KEY, "siem", path], queryFn: () => getJson<T>(`${P}${path}`), refetchInterval: poll, enabled: on, retry: false });
 export const useStatus = () => useGet<Status>("", 15000);
@@ -78,10 +78,14 @@ export const useChangeDest = () => useWrite((a: { id: string; body: Partial<Dest
 export const useRemoveDest = () => useWrite((id: string) => deleteEmpty(`${P}/destinations/${encodeURIComponent(id)}`));
 export const useTestDest = () => useWrite((id: string) => postJson<{ ok: boolean; error: string | null }>(`${P}/destinations/${encodeURIComponent(id)}/test`));
 
+// shortcut: times show in the browser time zone, and a host shows its latest 20 alerts (the API cap), add a zone setting and paging when asked.
 export const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "never");
 export const ago = (iso: string | null, now = Date.now()) => {
   if (!iso) return "never";
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
+/** The Cloud plan looks machines up by their own id; a host key is `vm:<account>:<id>`. */
+export const machineId = (key: string) => key.split(":").slice(2).join(":");
+
 export const KINDS: Record<Kind, string> = { wazuh: "Wazuh", splunk: "Splunk", elastic: "Elastic", sentinel: "Microsoft Sentinel", syslog: "Syslog" };

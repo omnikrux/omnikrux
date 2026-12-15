@@ -33,13 +33,14 @@ export function KubePlanDialog({ plan, done, onClose }: { plan: Plan; done: stri
         <div className={i.foot}><button className="okx-btn" onClick={onClose}>Cancel</button><button className="okx-btn okx-btn--primary" disabled={locked || apply.isPending} onClick={go}>{plan.apply_label}</button></div>
       </>}
       {phase === "wait" && <><p className={i.note}>Waiting for approval. Nothing changes until a second person approves.</p><div className={i.foot}><button className="okx-btn" onClick={onClose}>Close</button></div></>}
-      {phase === "run" && <><p aria-live="polite">{job?.message || "Working"}</p><progress aria-label="Progress" value={job?.done ?? 0} max={job?.total || 1} style={{ width: "100%" }} /></>}
+      {phase === "run" && <><p aria-live="polite">{job?.message || "Working"}</p><progress aria-label="Progress" value={job?.done ?? 0} max={job?.total || 1} style={{ width: "100%" }} /><div className={i.foot}><button className="okx-btn" onClick={onClose}>Close, it keeps running</button></div></>}
       {phase === "failed" && <><p className={s.err} role="alert">{job?.message || "It did not finish."}</p><div className={i.foot}><button className="okx-btn" onClick={onClose}>Close</button></div></>}
       {phase === "done" && <><p aria-live="polite">{done}</p><div className={i.foot}><button className="okx-btn okx-btn--primary" onClick={onClose}>Close</button></div></>}
     </Dialog>
   );
 }
 
+// shortcut: approval waits end at Close and are not polled, the Audit log shows the outcome; add polling when second person approvals are common.
 /** Agent installs through Cloud: the plan lists who gets what; the server runs it and the status is read until it ends. */
 export function AgentPlanDialog({ plan, group, onClose }: { plan: AgentPlan; group: string; onClose: () => void }) {
   const apply = useApplyAgents(), [started, setStarted] = useState(false), [reason, setReason] = useState("");
@@ -54,7 +55,7 @@ export function AgentPlanDialog({ plan, group, onClose }: { plan: AgentPlan; gro
         {plan.skipped.length > 0 && <>
           <p className={s.lbl}>{plan.skipped.length} cannot run from here. Run it yourself:</p>
           <ul className={i.lines}>{plan.skipped.map(k => <li key={k.id}><b>{k.name}</b>: {k.why_not}</li>)}</ul>
-          <button className="okx-btn okx-btn--sm" onClick={() => navigator.clipboard?.writeText(copy)}>Copy install commands for the {plan.skipped.length} that cannot run</button>
+          <button className="okx-btn okx-btn--sm" onClick={() => void navigator.clipboard?.writeText(copy).catch(() => undefined)}>Copy install commands for the {plan.skipped.length} that cannot run</button>
         </>}
         <p className={s.tiny} style={{ margin: 0 }}>Agent group: {group}. The agent reports to your Wazuh manager.</p>
         {ask && <Reason v={reason} set={setReason} />}

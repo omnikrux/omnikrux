@@ -3,7 +3,7 @@ import type { AgentPlan, Destination, Host, Hosts, Sources, Status } from "./api
 const lv = { critical: 0, high: 0, medium: 0, low: 0 };
 export const vm = (o: Partial<Host> = {}): Host => ({ key: "vm1", kind: "vm", name: "web-1", provider: "AWS", place: "eu-west-1", cluster_id: null, ips: ["10.0.0.4"], os: "Ubuntu 22.04", agent: { id: "001", status: "active", version: "4.14.1", last_seen: null }, coverage: "covered", alerts_24h: { ...lv, high: 2, medium: 1 }, findings: 1, one_click: true, why_not: null, ...o });
 export const hosts: Hosts = {
-  items: [vm(), vm({ key: "vm2", name: "db-1", agent: null, coverage: "no_agent", alerts_24h: lv, findings: 0 }), vm({ key: "vm3", name: "old-1", agent: { id: "003", status: "disconnected", version: null, last_seen: "2026-12-10T10:00:00Z" }, coverage: "disconnected" }),
+  items: [vm(), vm({ key: "vm:a1:vm2", name: "db-1", agent: null, coverage: "no_agent", alerts_24h: lv, findings: 0 }), vm({ key: "vm3", name: "old-1", agent: { id: "003", status: "disconnected", version: null, last_seen: "2026-12-10T10:00:00Z" }, coverage: "disconnected" }),
     vm({ key: "vm4", name: "gcp-1", provider: "GCP", agent: null, coverage: "no_agent", one_click: false, why_not: "Needs the guest agent turned on." })],
   not_checked: ["Azure: no read access to account b"], read_at: "2026-12-15T10:00:00Z", stale: false,
 };
