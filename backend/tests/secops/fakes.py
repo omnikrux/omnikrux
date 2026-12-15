@@ -121,6 +121,9 @@ class FakeTools:
         self.refreshed = 0
         self.error = None  # a ToolError raised by refresh_db
         self.age = None  # None means a minute old
+        self.dry_results: list = []  # PolicyResult rows
+        self.dry_error = None  # a ToolError
+        self.dry_folders: list[tuple] = []  # (folder, its files while it existed)
 
     def db_age(self, cache):
         from datetime import timedelta
@@ -131,6 +134,13 @@ class FakeTools:
         self.refreshed += 1
         if self.error:
             raise self.error
+
+    async def dry_run(self, policies, resources):
+        names = sorted(p.name for p in resources.rglob("*") if p.is_file())
+        self.dry_folders.append((resources, names, policies.name))
+        if self.dry_error:
+            raise self.dry_error
+        return list(self.dry_results)
 
     async def scan_fs(self, folder, cache):
         return list(self.hits), self.sbom

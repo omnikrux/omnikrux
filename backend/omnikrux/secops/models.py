@@ -304,3 +304,68 @@ class Trust(Base):
     pem: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     created_by: Mapped[str] = mapped_column(String)
+
+
+class ClusterSummary(Base):
+    """What the last scan read of one cluster: tools installed, CIS counts per section, when, and
+    why a part was not read. One row per cluster, replaced on every scan."""
+
+    __tablename__ = "secops_clusters"
+    cluster_id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    environment: Mapped[str] = mapped_column(String, default="")
+    read_at: Mapped[datetime] = mapped_column(DateTime)
+    installed: Mapped[dict] = mapped_column(JSON, default=dict)
+    cis: Mapped[dict] = mapped_column(JSON, default=dict)  # {section: {"pass": n, "fail": n}}
+    policies: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # Kyverno policies there: name, kind, mode
+    notes: Mapped[list] = mapped_column(JSON, default=list)  # plain reasons, as in Not checked
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class KyvernoResult(Base):
+    """What one suggested policy would do to one place (a repo's manifests or a cluster's live
+    workloads) in the last dry run."""
+
+    __tablename__ = "secops_kyverno_results"
+    __table_args__ = (UniqueConstraint("policy", "place"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    policy: Mapped[str] = mapped_column(String)
+    place: Mapped[str] = mapped_column(String, index=True)  # "repo:<repo id>" or "cluster:<id>"
+    would_fail: Mapped[int] = mapped_column(Integer)
+    resources: Mapped[list] = mapped_column(
+        JSON
+    )  # the first failing ones: kind, namespace, name, file, line
+    checked_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class KyvernoPr(Base):
+    """A Turn on pull request: a Kyverno policy file added to a repo."""
+
+    __tablename__ = "secops_kyverno_prs"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    policy: Mapped[str] = mapped_column(String, index=True)
+    repo_id: Mapped[str] = mapped_column(String, index=True)
+    path: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # ValidatingPolicy or ClusterPolicy
+    mode: Mapped[str] = mapped_column(String)  # Enforce or Audit
+    number: Mapped[str] = mapped_column(String)
+    url: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)  # open, merged, closed
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class RepoObject(Base):
+    """A Kubernetes object a repo file declares: what a live object managed by Argo CD or Flux is
+    matched to, and where the repo's Kyverno policies are."""
+
+    __tablename__ = "secops_repo_objects"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    repo_id: Mapped[str] = mapped_column(String, index=True)
+    path: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    namespace: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    mode: Mapped[str] = mapped_column(String, default="")  # Kyverno policies: Enforce or Audit

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops import code, images, reads, rules
+from omnikrux.secops import clusters, code, images, reads, rules
 from omnikrux.secops.models import (
     CheckOff,
     CodeRef,
@@ -162,7 +162,8 @@ async def _run(state: Any, scan_id: str) -> int:
         if scan.connection_id == IMAGES:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
-            return await images.run(state, scan_id)
+            critical = await clusters.run_live(state, scan_id)
+            return critical + await images.run(state, scan_id)
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
             await session.commit()
@@ -319,6 +320,9 @@ async def scan_repo(
         state, row, code_files, frozenset(paths), scan_id, complete=not code_notes
     )
     new_critical += found
+    new_critical += await clusters.scan_repo(
+        state, row, code_files, frozenset(paths), scan_id, complete=not code_notes
+    )
     notes += code_notes
     if code_gap:
         notes.append(f"Code was not checked: {code_gap}")
@@ -460,7 +464,8 @@ async def keep(
                               path=hit.path, evidence=hit.evidence, first_seen=now)  # fmt: skip
             finding.target = {} if check.area in FILE_AREAS else (
                 {"pipeline": hit.path} if check.area == "runs" else {"place": hit.place})  # fmt: skip
-            finding.target_kind = TARGET_KIND.get(check.area, "file")
+            live = hit.target is not None and hit.target.get("source") == "live"
+            finding.target_kind = "cluster_object" if live else TARGET_KIND.get(check.area, "file")
             session.add(finding)
             finding.status, finding.due = "open", due_for(hit.severity, today)
             added += 1
@@ -477,7 +482,10 @@ async def keep(
         finding.why, finding.steps, finding.last_seen = hit.why, hit.steps, now
         finding.edits = [{"path": e.path, "old": e.old, "new": e.new} for e in hit.edits]
         if hit.target is not None:
-            finding.target = hit.target
+            kept = {
+                k: v for k, v in finding.target.items() if k == "live"
+            }  # set by the cluster scan
+            finding.target = hit.target | kept
     for key, finding in existing.items():
         if key in hit_keys or finding.status not in LIVE:
             continue
@@ -508,7 +516,11 @@ def _key(
     """A file finding is its line (it keeps its history when the line moves). Settings, identity
     and run findings are one per check and place: their evidence (a share, a list of names)
     changes from scan to scan and must not make a new finding."""
-    if area in ("images", "code"):  # one finding per image, or per file and package, rule or id
+    if area in (
+        "images",
+        "code",
+        "clusters",
+    ):  # one per image, per file and package or rule, per object
         return (check_id, path, place)
     return (check_id, path, evidence if area in FILE_AREAS or not area else "")
 
@@ -571,6 +583,7 @@ async def look_at_fixes(state: Any) -> None:
             await session.commit()
         if now_state == "merged":
             await start(state, conn.id, "Security, after a fix PR merged", repo_id=row.id)
+    await clusters.look_at_prs(state)
 
 
 async def forget(session, connection_id: str) -> None:
@@ -593,6 +606,7 @@ async def forget(session, connection_id: str) -> None:
         delete(Sbom).where(Sbom.source_kind == "repo", Sbom.source_id.in_(repo_ids))
     )
     await session.execute(delete(CodeRef).where(CodeRef.repo_id.in_(repo_ids)))
+    await clusters.forget_repos(session, repo_ids)
 
 
 async def tick(state: Any) -> None:

@@ -30,6 +30,7 @@ KINDS = frozenset(
         "HelmRepository",
         "ClusterPolicy",
         "Policy",
+        "ValidatingPolicy",
         "ExternalSecret",
         "SecretStore",
         "ClusterSecretStore",

@@ -843,7 +843,7 @@ def not_checked(c: ClusterRead) -> list[str]:
     if c.installed and not c.installed.get("trivy_compliance"):
         out.append(
             "CIS benchmark not checked: Trivy Operator's compliance report is off. "
-            "Turn it on in the Trivy Operator chart (`compliance.cron`)."
+            "Turn it on in the Trivy Operator chart (`operator.clusterComplianceEnabled`)."
         )
     if c.security is None or "error" in _d(c.security):
         out.append(
