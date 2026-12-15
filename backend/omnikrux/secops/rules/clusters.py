@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
-from omnikrux.secops.clusterfacts import WORKLOADS, Obj, from_yaml, pod_spec
+from omnikrux.secops.clusterfacts import WORKLOADS, Obj, _d, _l, from_yaml, pod_spec
 
 from .base import Edit, Hit, Severity, find, hit, indent, mask, register, repl
 
@@ -61,7 +61,7 @@ SYSTEM_NS = frozenset({"kube-system", "kube-public", "kube-node-lease"})
 ARGO = ("Application", "ApplicationSet")
 FLUX = ("Kustomization", "HelmRelease", "GitRepository", "OCIRepository", "HelmRepository")
 DAY = timedelta(days=1)
-_PROD = re.compile(r"(?<![a-z])(?:prod|production|prd)(?![a-z])", re.IGNORECASE)
+_PROD = re.compile(r"(?<![a-z-])(?:prod|production|prd)(?![a-z])", re.IGNORECASE)
 _BRANCHES = {"", "HEAD", "main", "master", "trunk"}
 
 
@@ -71,21 +71,12 @@ class ClusterRead:
     not read); `skipped` the kinds the posture read was not allowed to list."""
 
     id: str
-    name: str = ""
     environment: str = ""  # "production" | "development" | ""
     installed: Mapping[str, bool] = field(default_factory=dict)
     objects: Sequence[Obj] = ()
     skipped: Sequence[str] = ()
     security: dict | None = None
     access: dict | None = None
-
-
-def _d(v) -> dict:
-    return v if isinstance(v, dict) else {}
-
-
-def _l(v) -> list:
-    return v if isinstance(v, list) else []
 
 
 def _ts(v) -> datetime | None:
@@ -150,7 +141,9 @@ def _set_true(o: Obj, text: str, key: str) -> Edit | None:
     a = find(seg, r"^\s*automated:\s*(#.*)?$")
     if a is None or a + 1 >= len(seg) or indent(seg[a + 1]) <= indent(seg[a]):
         return None
-    return repl(o.path, text, lo + a, f"{seg[a]}\n{' ' * indent(seg[a + 1])}{key}: true")
+    return repl(
+        o.path, text, lo + a, f"{seg[a].rstrip(chr(13))}\n{' ' * indent(seg[a + 1])}{key}: true"
+    )
 
 
 def _history_edit(o: Obj, text: str) -> Edit | None:
@@ -263,7 +256,7 @@ def gitops(o: Obj, now: datetime, text: str = "", env: str = "") -> list[Hit]:
                             "Set `selfHeal: true` under `syncPolicy.automated`.",
                         )
                     )
-        if s.get("revisionHistoryLimit") == 0:
+        if s.get("revisionHistoryLimit") == 0 and s["revisionHistoryLimit"] is not False:
             out.append(
                 _h(
                     "clusters.gitops.no-history",
@@ -356,7 +349,7 @@ def gitops(o: Obj, now: datetime, text: str = "", env: str = "") -> list[Hit]:
                     steps="Use `ref.tag`, `ref.semver` or `ref.commit` instead of a branch.",
                 )
             )
-    if o.kind in WORKLOADS and (o.source == "repo" or _managed(o)):
+    if o.kind in WORKLOADS and not _cron_job(o) and (o.source == "repo" or _managed(o)):
         loose = [i for i in _images(o) if _tag_only(i)]
         if loose:
             out.append(
@@ -464,8 +457,13 @@ def access(cluster: str, answer: dict | None) -> list[Hit]:
 # --- workloads ----------------------------------------------------------------------------------
 
 
+def _cron_job(o: Obj) -> bool:
+    """A Job a CronJob made: same spec as the CronJob, so its findings are the CronJob's."""
+    return o.kind == "Job" and "CronJob" in o.owners
+
+
 def workloads(o: Obj) -> list[Hit]:
-    if o.kind not in WORKLOADS or o.namespace in SYSTEM_NS:
+    if o.kind not in WORKLOADS or o.namespace in SYSTEM_NS or _cron_job(o):
         return []
     s = pod_spec(o)
     psc = _d(s.get("securityContext"))
@@ -530,7 +528,7 @@ def workloads(o: Obj) -> list[Hit]:
 
 def _denies(o: Obj) -> bool:
     s = o.spec
-    types = _l(s.get("policyTypes"))
+    types = _l(s.get("policyTypes")) or ["Ingress"]  # Kubernetes' default
     return not _d(s.get("podSelector")) and "Ingress" in types and not s.get("ingress")
 
 
@@ -540,7 +538,12 @@ def network(objs: Sequence[Obj], cluster_read: bool = True) -> list[Hit]:
     work: dict[str, Obj] = {}
     pols: dict[str, list[Obj]] = defaultdict(list)
     for o in objs:
-        if o.kind in WORKLOADS and o.namespace and o.namespace not in SYSTEM_NS:
+        if (
+            o.kind in WORKLOADS
+            and o.namespace
+            and o.namespace not in SYSTEM_NS
+            and not _cron_job(o)
+        ):
             work.setdefault(o.namespace, o)
         elif o.kind == "NetworkPolicy":
             pols[o.namespace].append(o)
@@ -589,7 +592,7 @@ def _controls(objs: Sequence[Obj]) -> list[tuple[Obj, dict]]:
     return [
         (o, _d(c))
         for o in objs
-        if o.kind == "ClusterComplianceReport"
+        if o.kind == "ClusterComplianceReport" and "cis" in o.name.lower()
         for c in _l(_d(o.status.get("summaryReport")).get("controlCheck"))
     ]
 
@@ -704,10 +707,17 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
                 )
             )
         cert("Certificate", t.get("namespace"), t.get("name"), t.get("not_after"), "")
+    rotated = _target_names(c.objects) | {
+        (o.namespace, o.name)
+        for o in c.objects
+        if o.kind == "Secret"
+        and (o.owners or any(k.startswith("cert-manager.io/") for k in o.annotations))
+    }
     for s in _l(_d(sec.get("secrets")).get("items")):
         s, born = _d(s), _ts(_d(s).get("created"))
         if (
             born
+            and (s.get("namespace"), s.get("name")) not in rotated
             and now - born > timedelta(days=365)
             and s.get("type") != "kubernetes.io/service-account-token"
         ):
@@ -770,7 +780,6 @@ def secrets(c: ClusterRead, now: datetime) -> list[Hit]:
                 and not o.owners
                 and o.namespace not in SYSTEM_NS
                 and (o.namespace, o.name) not in mine
-                and _d(o.labels).get("app.kubernetes.io/managed-by") != "Helm"
                 and not any(k.startswith("cert-manager.io/") for k in o.annotations)
             ):
                 out.append(

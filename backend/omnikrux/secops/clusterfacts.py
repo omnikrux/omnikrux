@@ -36,6 +36,7 @@ KINDS = frozenset(
         "ClusterComplianceReport",
     ]
 )
+MAX_BYTES = 1_000_000  # a bigger YAML file is not read (aliases can blow up in memory)
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod")
 
 
@@ -57,11 +58,14 @@ class Obj:
     line: int | None = None  # first line of the document, 1-based
     end: int | None = None  # last line, 1-based
     type: str = ""  # Secrets only
-    created: str = ""
 
 
 def _d(v) -> dict:
     return v if isinstance(v, dict) else {}
+
+
+def _l(v) -> list:
+    return v if isinstance(v, list) else []
 
 
 def _obj(raw: dict, **where) -> Obj | None:
@@ -82,7 +86,6 @@ def _obj(raw: dict, **where) -> Obj | None:
         _d(raw.get("spec")),
         _d(raw.get("status")),
         type=str(raw.get("type") or ""),
-        created=str(meta.get("creationTimestamp") or ""),
         **where,
     )
 
@@ -102,6 +105,8 @@ def from_yaml(repo_id: str, path: str, text: str) -> list[Obj]:
     """The Kubernetes objects of a (multi-document) YAML file, each with its first line. A file
     that does not parse, or is not Kubernetes, gives []."""
     out: list[Obj] = []
+    if len(text) > MAX_BYTES:
+        return []
     loader = yaml.SafeLoader(text)
     try:
         while loader.check_node():
@@ -118,7 +123,7 @@ def from_yaml(repo_id: str, path: str, text: str) -> list[Obj]:
                 )
                 if o:
                     out.append(o)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):  # ValueError: an impossible date such as 2024-02-30
         return []  # shortcut: a template or half-valid file is skipped whole, list it as not rendered
     finally:
         loader.dispose()

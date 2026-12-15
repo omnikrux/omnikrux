@@ -326,3 +326,55 @@ def test_image_tag_only_for_gitops_managed_live():
 def test_interval(v, s):
     got = rc._interval(v)
     assert (got.total_seconds() if got else None) == s
+
+
+def test_review_fixes():
+    # CRLF file: the fix keeps one \r per line
+    crlf = APP.replace("\n", "\r\n").replace(
+        "      selfHeal: false\r\n", "      selfHeal: true\r\n"
+    )
+    h = next(h for h in rc.check_repo("r", {"a.yaml": crlf}, NOW) if h.check.endswith("no-prune"))
+    assert "\r\r" not in apply_edits(crlf, h.edits)
+    # a bad date or a huge file does not stop the scan
+    assert from_yaml("r", "a.yaml", "kind: Pod\nmetadata: {name: a}\nx: 2024-02-30\n") == []
+    assert from_yaml("r", "a.yaml", "#" * 1_000_001) == []
+    # "non-prod" is not production; default policyTypes is a deny
+    app = (
+        APP.replace("prod", "non-prod").replace("main", "v1").replace("revisionHistoryLimit: 0", "")
+    )
+    assert "clusters.gitops.no-selfheal" not in ids(rc.check_repo("r", {"a.yaml": app}, NOW))
+    assert not rc._denies(
+        from_yaml(
+            "r",
+            "n.yaml",
+            "kind: NetworkPolicy\nmetadata: {name: a}\nspec: {podSelector: {}, ingress: [{}]}",
+        )[0]
+    )
+    assert rc._denies(
+        from_yaml(
+            "r", "n.yaml", "kind: NetworkPolicy\nmetadata: {name: a}\nspec: {podSelector: {}}"
+        )[0]
+    )
+    # Jobs of a CronJob repeat nothing; a second compliance report is not CIS
+    job = deploy(hostNetwork=True) | {"kind": "Job"}
+    job["metadata"]["ownerReferences"] = [{"kind": "CronJob", "name": "c"}]
+    nsa = obj(
+        "ClusterComplianceReport",
+        "k8s-nsa-1.0",
+        "",
+        status={"summaryReport": {"controlCheck": [{"id": "1.0", "name": "x", "totalFail": 1}]}},
+    )
+    assert rc.check_live(live(job, nsa), NOW) == []
+
+
+def test_no_secret_value_reaches_a_hit():
+    w = deploy(c={"env": [{"name": "TOKEN", "value": "<set>"}]})
+    raw = sec("plain") | {"data": {"k": "TOPSECRETVALUE"}}
+    c = live(w, raw, ext("e", "False", "2026-12-15T00:00:00Z"), security={"secrets": {"items": [
+        {"namespace": "a", "name": "plain", "type": "Opaque", "created": "2020-01-01T00:00:00Z"}]}})  # fmt: skip
+    hits = rc.check_live(c, NOW)
+    assert hits and "TOPSECRETVALUE" not in repr(hits)
+    assert "TOPSECRETVALUE" not in repr(
+        from_yaml("r", "s.yaml", "kind: Secret\nmetadata: {name: a}\ndata: {k: TOPSECRETVALUE}\n")
+    )
+    assert "TOPSECRETVALUE" not in repr(c.objects)
