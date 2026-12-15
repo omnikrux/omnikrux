@@ -4,7 +4,9 @@ no read covers, and the tags the list calls leave out. Each service and region e
 coverage row: read, denied (with the IAM action AWS refused), not_enabled or failed."""
 
 import asyncio
+import csv
 import functools
+import io
 from collections import defaultdict
 
 from botocore import xform_name
@@ -720,6 +722,96 @@ async def _iam(s: _Step) -> None:
         s.add(p["Arn"], p["PolicyName"], "iam:policy", created=p.get("CreateDate"), props=p)
 
 
+_ADMIN_POLICY = "AdministratorAccess"
+
+
+def _iso(value) -> str | None:
+    when = parse_time(value)
+    return when.isoformat() if when else None
+
+
+def _latest(*values) -> str | None:
+    """The newest of some times, as ISO text; the report's "N/A" and "no_information" count as none."""
+    whens = [w for v in values if (w := parse_time(v))]
+    return max(whens).isoformat() if whens else None
+
+
+async def _credentials(s: _Step) -> None:
+    """Who has a password, MFA and keys, and when each was last used, for the identity read.
+    Free, and part of ReadOnlyAccess. Keeps the last 4 characters of a key id, never the id, and
+    never a secret. Reads here are quiet: a refusal does not turn the IAM listing into "denied"
+    (Compliance and the grade read that); it becomes the `iam-credentials` coverage row, and the
+    identity read says Not checked.
+    shortcut: admin means AdministratorAccess attached to the user itself, not through a group;
+    read group memberships when that misses admins in use."""
+    users = {u.name: u for u in s.found if u.type == "iam:user"}
+    bad: list[CloudError] = []
+    denied: list[str] = []
+
+    async def quiet(op: str, **params) -> dict:
+        try:
+            return await s.call(op, **params)
+        except _Refused as exc:
+            denied.append(exc.action)
+            bad.append(exc.error)
+        except CloudError as exc:
+            if exc.status == 401:
+                raise
+            bad.append(exc)
+        return {}
+
+    report = {}
+    for attempt in range(5):
+        if (await quiet("generate_credential_report")).get("State") == "COMPLETE":
+            body = (await quiet("get_credential_report")).get("Content") or b""
+            text_ = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+            report = {r["user"]: r for r in csv.DictReader(io.StringIO(text_))}
+            break
+        if bad or attempt == 4:
+            break
+        await s.scan.ctx.sleep(2)
+    if root := report.get("<root_account>"):
+        used = _latest(root.get("password_last_used"), root.get("access_key_1_last_used_date"),
+                       root.get("access_key_2_last_used_date"))  # fmt: skip
+        keys = sum(root.get(f"access_key_{n}_active") == "true" for n in (1, 2))
+        found = s.add(f"arn:aws:iam::{s.scan.acct}:root", "root", "iam:root",
+                      facts={"identity": {"last_used": used, "mfa": root.get("mfa_active") == "true",
+                                          "keys": keys}})  # fmt: skip
+        _made(found, "The account's root user, not a resource.")
+
+    async def one(user: Found) -> None:
+        row = report.get(user.name)
+        keys = []
+        listed = await quiet("list_access_keys", UserName=user.name)
+        for k in listed.get("AccessKeyMetadata") or []:
+            last = (await quiet("get_access_key_last_used", AccessKeyId=k["AccessKeyId"])).get(
+                "AccessKeyLastUsed"
+            ) or {}
+            keys.append({"hint": k["AccessKeyId"][-4:], "created": _iso(k.get("CreateDate")),
+                         "last_used": _iso(last.get("LastUsedDate")),
+                         "active": k.get("Status") == "Active"})  # fmt: skip
+        attached = (await quiet("list_attached_user_policies", UserName=user.name)).get(
+            "AttachedPolicies"
+        ) or []
+        user.facts["identity"] = {
+            "console": row["password_enabled"] == "true" if row else None,
+            "mfa": row["mfa_active"] == "true" if row else None,
+            "admin": any(p.get("PolicyName") == _ADMIN_POLICY for p in attached),
+            "last_used": _latest(row and row.get("password_last_used"),
+                                 *(k["last_used"] for k in keys)),
+            "keys": keys,
+        }  # fmt: skip
+
+    if not bad:  # one refusal ends it: the same login would be refused for every user
+        await s.each(list(users.values()), one)
+    status = "denied" if denied else "failed" if bad or not report else "read"
+    s.scan.coverage.append({
+        "service": "iam-credentials", "region": "global", "status": status, "count": len(users),
+        "action": ", ".join(dict.fromkeys(denied)) or None,
+        "message": None if status == "read" else (bad[0].message if bad else "The report was not ready."),
+    })  # fmt: skip
+
+
 async def _zones(s: _Step) -> None:
     for z in await s.list("list_hosted_zones", "HostedZones", "Marker", out="NextMarker"):
         zid = z["Id"].rsplit("/", 1)[-1]
@@ -757,7 +849,7 @@ REGIONAL = {
     "kms": [_kms], "secretsmanager": [_secrets], "cloudwatch": [_alarms], "logs": [_log_groups],
     "efs": [_efs], "backup": [_backup],
 }  # fmt: skip
-GLOBAL = {"iam": [_iam], "route53": [_zones], "cloudfront": [_cloudfront]}
+GLOBAL = {"iam": [_iam, _credentials], "route53": [_zones], "cloudfront": [_cloudfront]}
 
 
 def type_of(arn: str) -> str:
@@ -851,7 +943,11 @@ async def collect(ctx: Ctx) -> Collected:
         if c["service"] in ("resource-explorer-2", "tagging") and c["status"] == "read":
             c["count"] = sum(c["region"] in ("global", f.region) for f in found[before:])
             ctx.step(c["service"], c["region"], "done", c["count"])
-    reads = [c for c in scan.coverage if c["service"] not in ("resource-explorer-2", "tagging")]
+    reads = [
+        c
+        for c in scan.coverage
+        if c["service"] not in ("resource-explorer-2", "tagging", "iam-credentials")
+    ]
     if scan.refused and not any(c["status"] == "read" for c in reads):
         raise scan.refused
     failed = [c for c in reads if c["status"] == "failed"]

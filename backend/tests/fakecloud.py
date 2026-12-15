@@ -548,6 +548,7 @@ _GCP_CLUSTERS = re.compile(
 )
 _GCP_JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 _GCP_PROJECTS = "/v1/projects"  # Resource Manager
+_GCP_KEYS = re.compile(r"/v1/projects/-/serviceAccounts/(?P<email>[^/]+)/keys")
 _GCP_SEARCH = re.compile(
     rf"/v1/projects/(?P<project>{GCP_PROJECT.pattern[1:-1]})"
     r":(?P<what>searchAllResources|searchAllIamPolicies)"
@@ -570,6 +571,8 @@ class FakeGcp:
         # the read login may not search, and the bearer tokens it accepts
         self.assets: dict[str, list[dict]] = {}
         self.public: set[str] = set()
+        self.owners: dict[str, list[str]] = {}  # project: members holding roles/owner on it
+        self.keys: dict[str, list[dict]] = {}  # service account email: its user-managed keys
         self.denied: set[str] = set()
         self.readers: set[str] = {"t"}
 
@@ -594,11 +597,30 @@ class FakeGcp:
         if project in self.denied:
             return _google_error(403, "PERMISSION_DENIED")
         found = self.assets.get(project, [])
+        if "roles/owner" in request.query.get("query", ""):
+            policy = {
+                "bindings": [{"role": "roles/owner", "members": self.owners.get(project, [])}]
+            }
+            return web.json_response(
+                {
+                    "results": [
+                        {
+                            "resource": "//cloudresourcemanager.googleapis.com/projects/1",
+                            "policy": policy,
+                        }
+                    ]
+                }
+            )
         if route["what"] == "searchAllResources":
             return web.json_response({"results": found})
         return web.json_response(
             {"results": [{"resource": a["name"]} for a in found if a["name"] in self.public]}
         )
+
+    def keys_response(self, request: web.Request, email: str) -> web.Response:
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.readers:
+            return _google_error(401, "UNAUTHENTICATED")
+        return web.json_response({"keys": self.keys.get(email, [])})
 
     def add_gke(
         self,
@@ -712,6 +734,7 @@ def _gcp_read_only(request: CloudRequest) -> bool:
             _GCP_CLUSTERS.fullmatch(request.path) is not None
             or request.path == _GCP_PROJECTS
             or _GCP_SEARCH.fullmatch(request.path) is not None
+            or _GCP_KEYS.fullmatch(request.path) is not None
         )
     return (
         request.method == "POST"
@@ -1232,6 +1255,8 @@ class FakeCloud:
             return self.gcp.list_response(gke["project"], request)
         if request.method == "GET" and request.path == _GCP_PROJECTS:
             return self.gcp.asset_response(request, None)
+        if request.method == "GET" and (keys := _GCP_KEYS.fullmatch(request.path)):
+            return self.gcp.keys_response(request, keys["email"])
         if request.method == "GET" and (search := _GCP_SEARCH.fullmatch(request.path)):
             return self.gcp.asset_response(request, search)
         for method, route in _READ_ONLY:

@@ -48,6 +48,7 @@ _GKE_MADE = {
     )
 }  # what its names mark
 ACCOUNT = "iam.googleapis.com/ServiceAccount"
+OWNER = "iam.googleapis.com/ProjectOwners"  # one per project: its owners, a role binding
 KIND = {
     VM: "vm",
     DISK: "disk",
@@ -317,6 +318,7 @@ async def collect(ctx: Ctx) -> Collected:
     for p in projects:
         ctx.step("cloud-asset", p, "waiting", None)
     out: list[Found] = []
+    owners: dict[str, set[str]] = {}  # project: its owners, only where the read worked
     notices, problems, coverage, unread = [], [], [], set()
     asset = ctx.endpoints.url("gcp_asset")
     for p in projects:
@@ -341,6 +343,7 @@ async def collect(ctx: Ctx) -> Collected:
                 "results",
             )
             public = {r.get("resource") for r in policies}
+            owners[p] = await _owners(ctx, asset, p)
             for f in out[mark:]:
                 # an enforced bucket stays private whatever its IAM grants (the public Fix)
                 if (
@@ -381,6 +384,7 @@ async def collect(ctx: Ctx) -> Collected:
             per_type = Counter(f.type for f in out[mark:])
             coverage += [row | {"service": t, "count": n} for t, n in sorted(per_type.items())]
     _own(out)
+    await _identity(ctx, out, owners, projects, coverage)
     _versions([f for f in out if f.type == GKE])
     regions = sorted({f.region for f in out if f.region and f.region != "global"})
     return Collected(
@@ -392,6 +396,93 @@ async def collect(ctx: Ctx) -> Collected:
         regions=[{"region": r, "enabled": True} for r in regions],
         unread_scopes=unread,
     )
+
+
+async def _owners(ctx: Ctx, asset: str, p: str) -> set[str]:
+    """Who holds roles/owner on the project itself ("user:a@x", "serviceAccount:b@y"). The same
+    policy search the public-bucket check uses, so it needs no new permission."""
+    found = set()
+    for r in await _pages(
+        ctx,
+        f"{asset}/v1/projects/{p}:searchAllIamPolicies?pageSize=500&query={quote('policy:roles/owner')}",
+        f"read owners of {p}",
+        "results",
+    ):
+        if not str(r.get("resource", "")).startswith(
+            "//cloudresourcemanager.googleapis.com/projects/"
+        ):
+            continue
+        for b in pick(r, "policy.bindings") or []:
+            if b.get("role") == "roles/owner":
+                found |= {m for m in b.get("members") or [] if ":" in m}
+    return found
+
+
+def _status(row: dict, status: str, message: str | None = None) -> dict:
+    return row | {"status": status, "message": message}
+
+
+async def _identity(ctx: Ctx, out: list[Found], owners: dict, projects: list[str], coverage: list[dict]) -> None:  # fmt: skip
+    """The identity read's facts: each project's owners (one row per project) and each service
+    account's user-managed keys (age only: Google tells nothing of a key's use here). Key ids
+    keep their last 4 characters. Coverage rows `iam-owners` and `iam-keys` say per project
+    whether it was read; a project the asset search could not read says denied."""
+    iam = ctx.endpoints.url("gcp_iam")
+    read = {r["region"] for r in coverage if r["service"] == "cloud-asset" and r["status"] == "read"}  # fmt: skip
+    by_email = {_tail(f.native_id): f for f in out if f.type == ACCOUNT}
+
+    def row(service: str, p: str, status: str = "read", message: str | None = None) -> dict:
+        return {"service": service, "region": p, "status": status, "count": None,
+                "action": "Security Reviewer" if status == "denied" else None,
+                "message": message}  # fmt: skip
+
+    for p in projects:
+        if p not in read:
+            why = "Not read: the project could not be searched."
+            coverage += [row("iam-owners", p, "denied", why), row("iam-keys", p, "denied", why)]
+            continue
+        if p in owners:
+            people = []
+            for member in sorted(owners[p]):
+                kind, _, email = member.partition(":")
+                f = by_email.get(email) if kind == "serviceAccount" else None
+                if f is not None:
+                    f.facts.setdefault("identity", {})["owner"] = True
+                elif kind in ("user", "group", "serviceAccount"):  # not deleted: or domain:
+                    people.append({"kind": kind, "email": email})
+            if people:  # no owner rows to keep when nobody is left to name
+                out.append(Found(
+                    f"//cloudresourcemanager.googleapis.com/projects/{p}#owners", f"Owners of {p}",
+                    OWNER, None, p, facts={"owners": people}, ownership="elsewhere",
+                    reason="The project's owners, not a resource.",
+                ))  # fmt: skip
+            coverage.append(row("iam-owners", p))
+        else:
+            coverage.append(row("iam-owners", p, "not_enabled", "The Cloud Asset API is off."))
+        keys = row("iam-keys", p)
+        for f in out:
+            if f.scope != p or f.type != ACCOUNT or f.ownership == "cloud_made":
+                continue
+            email = _tail(f.native_id)
+            try:
+                listed = await _get(
+                    ctx,
+                    f"{iam}/v1/projects/-/serviceAccounts/{quote(email)}/keys?keyTypes=USER_MANAGED",
+                    f"read keys of {email}",
+                )
+            except CloudError as exc:
+                if exc.status == 401:
+                    raise
+                if exc.status == 404:  # deleted since the search: the rest are still read
+                    continue
+                keys = row("iam-keys", p, "denied" if exc.status == 403 else "failed", exc.message)
+                break
+            f.facts.setdefault("identity", {})["keys"] = [
+                {"hint": str(k.get("name", ""))[-4:], "created": k.get("validAfterTime"),
+                 "last_used": None, "active": not k.get("disabled")}
+                for k in listed.get("keys") or []
+            ]  # fmt: skip
+        coverage.append(keys)
 
 
 # ---------------------------------------------------------------- ownership
