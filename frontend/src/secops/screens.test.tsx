@@ -4,7 +4,7 @@ import { Briefing } from "./Briefing";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
 import { FindingPage } from "./FindingPage";
-import { Layout, NotSetUp } from "./Layout";
+import { Layout } from "./Layout";
 import type { Finding, FindingDetail, RepoScore } from "./model";
 
 afterEach(cleanup);
@@ -113,14 +113,10 @@ describe("Connections", () => {
 describe("Layout", () => {
   it("shows later areas as not set up without numbers and disables Scan while running", () => {
     render(<Layout page="overview" onPage={vi.fn()} scan={{ state: "running", done: 0, total: 2 }} counts={{ findings: null, repos: null, clusters: null }} canScan admin onScan={vi.fn()}>x</Layout>);
-    expect(screen.getAllByText("Not set up").length).toBe(2);
+    expect(screen.getByText("SIEM")).toBeTruthy();
     expect(screen.getByText("Images").closest("button")?.textContent).toBe("Images");
     expect(screen.getByText("Settings")).toBeTruthy();
     expect((screen.getByText("Scanning...") as HTMLButtonElement).disabled).toBe(true);
-  });
-  it("explains a later area", () => {
-    render(<NotSetUp area="siem" />);
-    expect(screen.getByText("SIEM (Wazuh) is not set up")).toBeTruthy();
   });
 });
 
