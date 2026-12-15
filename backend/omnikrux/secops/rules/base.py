@@ -36,7 +36,7 @@ class Hit:
 class Check:
     id: str
     area: Literal[
-        "cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters"
+        "cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters", "exposure"
     ]
     system: Literal["github", "gitlab", "azure", "jenkins", "docker", "any"]
     title: str
