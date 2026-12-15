@@ -9,6 +9,8 @@ import { FindingPage } from "./FindingPage";
 import { Layout, NotSetUp, type Page } from "./Layout";
 import { AREAS, type AreaId } from "./model";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
+import { ClustersScreen } from "./clusters/screens";
+import { shown, useClusterFindings, useClusters } from "./clusters/api";
 import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
@@ -18,7 +20,7 @@ import {
 } from "./api";
 import s from "./Secops.module.css";
 
-const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", ...Object.keys(AREAS)] as Page[];
+const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", ...Object.keys(AREAS)] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
 const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
 const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
@@ -56,6 +58,7 @@ export default function SecopsApp() {
   const repoRows = (repos.data ?? []).map(r => toRepo(r, connections));
   const now = Date.now();
   const findings = (open.data?.findings ?? []).map(f => toFinding(f, now));
+  const cl = useClusters(), clf = useClusterFindings();
   const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
   const loading = conns.isPending;
 
@@ -68,6 +71,7 @@ export default function SecopsApp() {
   else if (at.page === "findings") body = <AllFindings poll={running} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;
+  else if (at.page === "clusters") body = <ClustersScreen operator={operator} />;
   else if (at.page === "code") body = <CodeScreen operator={operator} />;
   else if (at.page === "where") body = <WhereScreen query={at.id ?? ""} />;
   else if (at.page === "settings") body = <SettingsScreen admin={admin} />;
@@ -78,7 +82,9 @@ export default function SecopsApp() {
 
   return (
     <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} admin={admin}
-      counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null }} onScan={() => scan.mutate(undefined)}>
+      counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
+        // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
+        clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>
       {scan.error && <p className={s.err} role="alert">{failure(scan.error)}</p>}
       {body}
     </Layout>
