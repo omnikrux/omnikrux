@@ -19,6 +19,8 @@ KINDS = frozenset(
         "Job",
         "CronJob",
         "Pod",
+        "Service",
+        "Ingress",
         "Secret",
         "Application",
         "ApplicationSet",

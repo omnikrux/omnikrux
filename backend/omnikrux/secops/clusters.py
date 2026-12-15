@@ -25,11 +25,12 @@ from sqlalchemy import delete, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.secops import clusterfacts as cf
-from omnikrux.secops import code
+from omnikrux.secops import code, exposure
 from omnikrux.secops.clusterfacts import WORKLOADS, Obj
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
+    ExposureObj,
     Finding,
     Gap,
     KyvernoPr,
@@ -193,6 +194,9 @@ async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id
                                        namespace=o.namespace, name=o.name,
                                        mode=policy_mode(o) if o.kind in POLICY_KINDS else ""))  # fmt: skip
         await _store(state, session, f"repo:{row.id}", got, workloads)
+        if complete:  # what entry points are made of: replaced only after a complete read
+            await exposure.keep_place(session, f"repo:{row.id}", exposure.rows_of(
+                f"repo:{row.id}", [o for found in objs.values() for o in found]))  # fmt: skip
         await session.execute(delete(Gap).where(Gap.repo_id == row.id,
                                                 Gap.field.in_(("not rendered", "kyverno"))))  # fmt: skip
         if skipped:
@@ -212,6 +216,9 @@ async def forget_repos(session, repo_ids) -> None:
     """A removed connection's repos take their objects, dry runs and Turn on PRs with them."""
     ids = list(await session.scalars(repo_ids))
     await session.execute(delete(RepoObject).where(RepoObject.repo_id.in_(ids)))
+    await session.execute(
+        delete(ExposureObj).where(ExposureObj.place.in_([f"repo:{i}" for i in ids]))
+    )
     await session.execute(delete(KyvernoPr).where(KyvernoPr.repo_id.in_(ids)))
     await session.execute(
         delete(KyvernoResult).where(KyvernoResult.place.in_([f"repo:{i}" for i in ids]))
@@ -311,6 +318,27 @@ def _source_of(o: Obj, apps: dict, kusts: dict, gits: dict) -> tuple[str, str] |
     return None
 
 
+def _repo_for(src: tuple[str, str] | None, repos: dict, urls: dict) -> Repo | None:
+    """The connected repo whose address is the source's."""
+    return next((r for r in repos.values() if src and (urls.get(r.id) == _norm_url(src[0])
+                 or _norm_url(src[0]).endswith("/" + r.full_name.lower()))), None)  # fmt: skip
+
+
+async def _repo_finder(session, objs: list[Obj]):
+    """o to the id of the connected repo that declares it (Argo CD or Flux), or None."""
+    repos = {r.id: r for r in await session.scalars(select(Repo))}
+    urls = {r.id: _norm_url(r.url) for r in repos.values() if r.url}
+    apps = {o.name: o for o in objs if o.kind == "Application"}
+    kusts = {(o.namespace, o.name): o for o in objs if o.kind == "Kustomization"}
+    gits = {(o.namespace, o.name): o for o in objs if o.kind == "GitRepository"}
+
+    def find(o: Obj) -> str | None:
+        repo = _repo_for(_source_of(o, apps, kusts, gits), repos, urls)
+        return repo.id if repo else None
+
+    return find
+
+
 def _under(path: str, base: str) -> bool:
     base = base.strip("./")
     return not base or path == base or path.startswith(base + "/")
@@ -341,9 +369,7 @@ async def _link(session, now, cid: str, hits: list[Hit], objs: list[Obj], ok: bo
         t = h.target or {}
         live = by.get((t.get("kind"), t.get("namespace"), t.get("name")))
         src = _source_of(live, apps, kusts, gits) if live is not None else None
-        repo = next((r for r in repos.values()
-                     if src and (urls.get(r.id) == _norm_url(src[0])
-                                 or _norm_url(src[0]).endswith("/" + r.full_name.lower()))), None)  # fmt: skip
+        repo = _repo_for(src, repos, urls)
         match = next((o for o in robjs if repo and o.repo_id == repo.id and o.kind == live.kind
                       and o.name == live.name and o.namespace in (live.namespace, "")
                       and _under(o.path, src[1])), None)  # fmt: skip
@@ -414,6 +440,12 @@ async def _one(state: Any, scan_id: str, cid: str, name: str, env: str, gaps: li
         critical = await scanner.keep(state, session, scan_id, LIVE + cid, hits, {}, frozenset(),
                                       complete=True, areas=AREAS, hold=_held(read))  # fmt: skip
         await _store(state, session, LIVE + cid, got, live_files)
+        if read.ok:
+            await exposure.keep_place(session, LIVE + cid, exposure.rows_of(
+                LIVE + cid, c.objects, await _repo_finder(session, list(c.objects))))  # fmt: skip
+        await exposure.keep_source(session, LIVE + cid, name, read.ok,
+                                   read.error or (None if read.ok else "Only part of its objects could be read."),
+                                   state.clock())  # fmt: skip
         row = await session.get(ClusterSummary, cid) or ClusterSummary(
             cluster_id=cid, installed={}, cis={}, policies=[], notes=[]
         )
@@ -488,6 +520,7 @@ async def _forget_clusters(state: Any, session, ids: list[str]) -> None:
         if f.repo_id not in keep:
             f.status, f.closed_at = "gone", state.clock()
             f.note = "The cluster is no longer connected."
+    await exposure.forget(session, keep, LIVE)
     await session.execute(delete(ClusterSummary).where(ClusterSummary.cluster_id.not_in(ids)))
     await session.execute(delete(KyvernoResult).where(
         KyvernoResult.place.like(LIVE + "%"), KyvernoResult.place.not_in(keep)))  # fmt: skip

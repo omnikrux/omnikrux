@@ -102,6 +102,18 @@ async def test_scan_topics_and_viewer_masking(sec, app_for):
     assert "acme.test" not in (await viewer.get(f"/api/secops/findings/{one}")).text
 
 
+async def test_fix_first_hides_names_for_viewers(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin, viewer = await app_for("admin"), await app_for("viewer", "u-vi")
+    await scan_all(admin)
+    mine = [i for i in (await admin.get("/api/secops/fix-first")).json()["items"] if i["area"] == "identity"]  # fmt: skip
+    assert mine and all(i["owner"] is None for i in mine)
+    text = (await viewer.get("/api/secops/fix-first")).text
+    for name in ("bob", "Ada", "Root", "ci-token", "acme.test", "ab12"):
+        assert name not in text
+
+
 async def test_unread_place_keeps_findings_and_says_why(sec, app_for):
     sec.hub.clusters = [{"id": "c1", "name": "kind"}]  # Scan now needs something connected
     sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}

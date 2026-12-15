@@ -18,6 +18,7 @@ class FakeHub:
     kube: dict[str, dict] = field(default_factory=dict)  # "posture/c1/0" to the Kubernetes answer
     people: dict | None = None  # the hub's people read; None: the hub has no answer
     identity: dict | None = None  # the Cloud app's identity read through the relay
+    infra: dict | None = None  # Cloud's security answer; None means the app is not installed
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -60,6 +61,12 @@ class FakeHub:
         @api.get("/internal/relay/infra/identity")
         async def identity() -> dict:
             return hub.identity if hub.identity is not None else {"error": "not served"}
+
+        @api.get("/internal/relay/infra/security")
+        async def infra() -> dict:
+            if hub.infra is None:
+                raise HTTPException(404, {"code": "app_not_installed"})
+            return hub.infra
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
         async def images(cluster: str, page: int) -> dict:

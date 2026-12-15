@@ -1,13 +1,13 @@
 """Security S5d: the places identity is read from.
 
 Revision ID: s0006
-Revises: s0004 (s0005 after S5c)
+Revises: s0005
 """
 
 from alembic import op
 
 revision = "s0006"
-down_revision = "s0004"  # becomes s0005 once S5c is merged
+down_revision = "s0005"
 branch_labels = None
 depends_on = None
 
