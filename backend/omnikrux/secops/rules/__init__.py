@@ -34,14 +34,17 @@ _Scan = Callable[[str, str, RepoFacts], list[Hit]]
 _RULES: tuple[tuple[re.Pattern[str], _Scan], ...] = tuple(
     (re.compile(rx), fn)
     for rx, fn in (
-        (r"\.github/workflows/[^/]+\.ya?ml", github.scan_file),
-        (r"(?:\.gitlab-ci\.ya?ml|\.gitlab/.+\.ya?ml)", gitlab.scan_file),
-        (r"(?:.*/)?azure-pipelines[\w.-]*\.ya?ml|\.?azure-pipelines/.+\.ya?ml", azure.scan_file),
-        (r"(?:.*/)?(?:Jenkinsfile[\w.-]*|[\w.-]+\.jenkinsfile)", jenkins.scan_file),
+        (r"(?:.*/)?\.github/workflows/[^/]+\.ya?ml|(?:.*/)?action\.ya?ml", github.scan_file),
         (
-            r"(?:.*/)?(?:Dockerfile(?:\.(?!(?:md|txt|json|ya?ml)(?:\.|$))[\w.-]+)?|[\w.-]+\.Dockerfile)",
-            docker.scan_file,
+            r"(?:.*/)?(?:\.gitlab-ci\.ya?ml|[^/]*\.gitlab-ci\.ya?ml|\.gitlab/.+\.ya?ml)",
+            gitlab.scan_file,
         ),
+        (
+            r"(?:.*/)?azure-pipelines[^/]*\.ya?ml|(?:.*/)?\.(?:azure-pipelines|azuredevops)/.+\.ya?ml",
+            azure.scan_file,
+        ),
+        (r"(?:.*/)?(?:Jenkinsfile(?:\.[^/]+)?|[^/]+\.jenkinsfile)", jenkins.scan_file),
+        (r"(?:.*/)?(?:Dockerfile(?:\.[^/]+)?|[^/]+\.Dockerfile|Containerfile)", docker.scan_file),
     )
 )
 

@@ -37,7 +37,6 @@ _BUILD = re.compile(
 _SUDO = re.compile(
     r"(^\s*(?:RUN\s+(?:--\S+\s+)*)?|&&\s*|\|\|\s*|;\s*|\|\s*|\(\s*)sudo\s+(?:-\S+\s+)*"
 )
-_USER = "USER 10001:10001"
 
 
 @dataclass
@@ -335,23 +334,15 @@ def _root(path, text, lines, stages, stage_of, ev) -> list[Hit]:
         user and user not in ("root", "0") and not user.startswith(("root:", "0:"))
     ) or "nonroot" in base:
         return []
-    final = stages[-1]
-    entry = [n for n in final if n.op in ("CMD", "ENTRYPOINT")]
-    if entry:
-        at = entry[-1].first
-        new = f"{_USER}\n{lines[at].rstrip(chr(13))}"
-    else:
-        at = final[-1].last
-        new = f"{lines[at].rstrip(chr(13))}\n{_USER}"
     return [
         hit(
             "docker.runs-as-root",
             path,
-            users[-1].first if users else final[0].first,
+            users[-1].first if users else stages[-1][0].first,
             "If an attacker gets into the app, they are root inside the container, which makes "
             "a breakout and changes to the image's files much easier.",
-            ev(users[-1]) if users else ev(final[0]),
-            [repl(path, text, at, new)],
-            "Add a non-root `USER` before CMD.",
+            ev(users[-1]) if users else ev(stages[-1][0]),
+            steps="Create or pick a non-root user and add `USER <name>` before CMD. "
+            "Check that the app can write the folders it needs.",
         )
     ]

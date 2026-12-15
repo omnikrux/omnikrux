@@ -94,9 +94,22 @@ def test_wanted_paths():
         "Dockerfile",
         "api/Dockerfile.dev",
         "api/web.Dockerfile",
+        "svc/.github/workflows/ci.yaml",
+        ".github/actions/setup/action.yml",
+        "team.gitlab-ci.yml",
+        ".gitlab/ci/build.yaml",
+        "x/.azure-pipelines/build.yml",
+        ".azuredevops/pr.yaml",
+        "img/Containerfile",
     ):
         assert wanted(p), p
-    for p in ("README.md", "src/main.py", ".github/dependabot.yml", "docs/Dockerfile.md.txt"):
+    for p in (
+        "README.md",
+        "src/main.py",
+        ".github/dependabot.yml",
+        "docs/Dockerfile/readme.md",
+        ".github/workflows/notes.txt",
+    ):
         assert not wanted(p), p
 
 
