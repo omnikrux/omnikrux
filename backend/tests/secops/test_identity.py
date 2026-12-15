@@ -161,8 +161,8 @@ def test_gcp_owner_rows_and_unknown_key_use() -> None:
     owner = {"kind": "user", "name": "a@x.io", "owner": True, "admin": True, "keys": []}
     acc = {
         "account_id": "g", "name": "proj", "provider": "gcp", "principals": [
-            *({**owner, "id": f"p{i}#a"} for i in range(2)),
-            *({**owner, "name": f"{n}@x.io", "id": n} for n in "bcd"),
+            *({**owner, "id": "p0#a"} for _ in range(2)),
+            *({**owner, "name": f"{n}@x.io", "id": f"p0#{n}"} for n in "bcd"),
             {"kind": "service_account", "name": "sa", "keys": [
                 {"hint": "1234", "created": "2020-01-01T00:00:00Z", "last_used": None, "active": True}]},
         ],
@@ -171,3 +171,19 @@ def test_gcp_owner_rows_and_unknown_key_use() -> None:
     hits = {h.check: h for h in idn.check_cloud(acc, datetime(2026, 12, 1, tzinfo=UTC))}
     assert "idn.key-unused" not in hits and "idn.key-old" in hits
     assert hits["idn.cloud-owners"].evidence.startswith("4 owners")
+    assert "(p0)" in hits["idn.cloud-owners"].evidence
+    spread = {
+        **acc,
+        "principals": [{**owner, "name": f"{i}@x.io", "id": f"proj{i}#{i}"} for i in range(4)],
+    }
+    assert "idn.cloud-owners" not in {
+        h.check for h in idn.check_cloud(spread, datetime(2026, 12, 1, tzinfo=UTC))
+    }
+    one = {
+        **acc,
+        "principals": [{**owner, "name": f"{i}@x.io", "id": f"projA#{i}"} for i in range(4)],
+    }
+    ev = {h.check: h for h in idn.check_cloud(one, datetime(2026, 12, 1, tzinfo=UTC))}[
+        "idn.cloud-owners"
+    ].evidence
+    assert ev.startswith("4 owners") and "(projA)" in ev

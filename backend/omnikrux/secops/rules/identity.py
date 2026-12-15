@@ -214,12 +214,19 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
         _add(out, "idn.cloud-admin-unused", "An admin nobody uses is easy to forget, and nobody "
              "notices if it is taken over.", _ev("not used for 90 days", gone),
              steps + "remove the admin rights of these accounts.", place)  # fmt: skip
-    owners = list(
-        dict.fromkeys(str(p.get("name")) for p in principals if p.get("owner"))
-    )  # GCP lists one owner row per project
-    if len(owners) > MAX_ADMINS:
+    gcp = acc.get("provider") == "gcp"
+    scopes: dict[str, list[str]] = {}  # owners per project (GCP ids are `<project>#<email>`)
+    for p in principals:
+        if p.get("owner"):
+            scope = str(p.get("id") or "").partition("#")[0].rsplit("/", 1)[-1] if gcp else ""
+            names = scopes.setdefault(scope, [])
+            if str(p.get("name")) not in names:
+                names.append(str(p.get("name")))
+    big = [f"{n} ({s})" if s else n for s, ns in scopes.items() if len(ns) > MAX_ADMINS for n in ns]
+    if big:
         _add(out, "idn.cloud-owners", "Each owner can change everything, so each is one more "
-             "account to lose.", _ev(f"owners (more than {MAX_ADMINS})", owners),
+             "account to lose.",
+             _ev(f"owners (more than {MAX_ADMINS} in one {'project' if gcp else 'account'})", big),
              steps + "keep a few owners and give the others a lower role.", place)  # fmt: skip
     guests = list(
         dict.fromkeys(str(p.get("name")) for p in principals if p.get("owner") and p.get("guest"))
