@@ -28,6 +28,7 @@ from omnikrux.infra import (
     access,
     agents,
     approvals,
+    audit_events,
     debug,
     drift,
     grade,
@@ -170,6 +171,7 @@ def create_app(
     app.include_router(access.internal)
     app.include_router(identity.internal)
     app.include_router(agents.internal)
+    app.include_router(audit_events.internal)
     app.include_router(debug.router)
     mount_ui(app, me.id, settings.static_dir)
     return app

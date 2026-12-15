@@ -11,6 +11,8 @@ an exception (`CloudError`) means the whole account failed this time.
 """
 
 import asyncio
+import hashlib
+import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -216,6 +218,37 @@ class History:
     events: list[Event]  # newest first
     next: str | None  # cursor for the next page
     window: str  # how far back the cloud keeps it: "90 days"
+
+
+AUDIT_MAX_PAGES = (
+    100  # pages one account read may take, kept or not; past it the read says more is left
+)
+DETAIL_BYTES = 4000  # a bigger request is left out, never cut in the middle
+
+
+def audit_row(
+    id: str | None,
+    at: datetime,
+    actor: str | None,
+    actor_type: str,
+    action: str,
+    resource: str | None,
+    ip: str | None,
+    failed: bool,
+    region: str | None,
+    service: str | None,
+    request: Any = None,
+) -> dict:
+    """One management event for Security, in the shape `/internal/audit-events` answers. The
+    request is `scrub`bed (secret-sounding keys dropped); the cloud's reply is never kept."""
+    detail: dict = {"service": service, "request": redact(request) if request else None}
+    if len(json.dumps(detail, default=str)) > DETAIL_BYTES:
+        detail = {"service": service, "request": None, "trimmed": True}
+    key = id or hashlib.sha256(f"{at.isoformat()}|{actor}|{action}|{resource}".encode()).hexdigest()
+    return {"id": str(key), "at": at, "actor": actor or "unknown", "actor_type": actor_type,
+            "action": action, "resource": resource, "source_ip": ip,
+            "outcome": "failure" if failed else "success", "region": region,
+            "detail": json.loads(json.dumps(detail, default=str))}  # fmt: skip
 
 
 @dataclass

@@ -15,6 +15,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, End, Layer, Route, Rule
 from omnikrux.infra.providers.aws import _call, _keys
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -27,6 +28,7 @@ from omnikrux.infra.providers.base import (
     Line,
     Stored,
     Unsupported,
+    audit_row,
     can_text,
     parse_time,
     pick,
@@ -399,6 +401,61 @@ async def writes(
         else:
             cut = True
     return found, cut
+
+
+_WHO = {"Root": "root", "IAMUser": "user", "AssumedRole": "role", "FederatedUser": "user",
+        "SAMLUser": "user", "WebIdentityUser": "user", "AWSService": "service",
+        "AWSAccount": "unknown"}  # fmt: skip
+
+
+def _audit(e: dict, region: str) -> dict | None:
+    at = parse_time(e.get("EventTime"))
+    try:
+        raw = json.loads(e.get("CloudTrailEvent") or "{}")
+    except ValueError:
+        raw = {}
+    if not at or not e.get("EventName"):
+        return None
+    who = raw.get("userIdentity") or {}
+    names = [r["ResourceName"] for r in e.get("Resources") or [] if r.get("ResourceName")]
+    request = {"request": raw.get("requestParameters"), "extra": raw.get("additionalEventData")}
+    return audit_row(e.get("EventId"), at, who.get("arn") or e.get("Username"),
+                     _WHO.get(who.get("type"), "unknown"), e["EventName"],
+                     names[0] if names else None, raw.get("sourceIPAddress"),
+                     bool(raw.get("errorCode")), raw.get("awsRegion") or region,
+                     raw.get("eventSource"), request)  # fmt: skip
+
+
+async def audit(
+    ctx: Ctx, regions: list[str], since: datetime, until: datetime, cap: int
+) -> tuple[list[dict], bool]:
+    """Security's read: the management write events (sign-ins and IAM changes among them) of
+    each region, newest first, and whether more were left than `cap`. Free reads only."""
+    _, keys = await _keys(ctx)
+    found, seen = [], set()
+    for region in regions:
+        params = {
+            "LookupAttributes": [{"AttributeKey": "ReadOnly", "AttributeValue": "false"}],
+            "StartTime": since,
+            "EndTime": until,
+            "MaxResults": 50,
+        }
+        for _ in range(AUDIT_MAX_PAGES):
+            await _pace(ctx)
+            reply = await _r(ctx, keys, "cloudtrail", "lookup_events", region, **params)
+            for e in reply.get("Events") or []:
+                row = _audit(e, region)
+                if row and row["id"] not in seen:
+                    seen.add(row["id"])
+                    found.append(row)
+            if len(found) >= cap:
+                return found[:cap], len(found) > cap or bool(reply.get("NextToken"))
+            if not reply.get("NextToken"):
+                break
+            params["NextToken"] = reply["NextToken"]
+        else:  # too many pages that held nothing to keep: the rest was not read
+            return found, True
+    return found, False
 
 
 # ---------------------------------------------------------------- health
