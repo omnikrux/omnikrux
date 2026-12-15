@@ -7,6 +7,8 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from cryptography import x509
+
 from omnikrux.secops.imagefacts import ImageRef, Signature
 from omnikrux.secops.tools import ToolError, child_env, run
 from omnikrux.secops.tools.trivy import ref_text
@@ -32,6 +34,23 @@ def parse_signer(out: str) -> tuple[str, str]:
     except (ValueError, AttributeError, TypeError):
         pass
     return "", ""
+
+
+def parse_bundle_identity(out: str) -> str:
+    """The workflow identity (certificate SAN) from `cosign download signature` bundle lines.
+    cosign 3's verify JSON leaves it out, the signing certificate in the bundle has it."""
+    for line in out.splitlines():
+        try:
+            der = base64.b64decode(
+                json.loads(line)["verificationMaterial"]["certificate"]["rawBytes"]
+            )
+            san = x509.load_der_x509_certificate(der).extensions.get_extension_for_class(
+                x509.SubjectAlternativeName
+            )
+            return next(iter(san.value.get_values_for_type(x509.UniformResourceIdentifier)), "")
+        except (ValueError, KeyError, TypeError, x509.ExtensionNotFound):
+            continue
+    return ""
 
 
 def _docker_config(root: Path, registry: str, auth: tuple[str, str]) -> None:
@@ -85,6 +104,8 @@ async def verify(
                 code, out, err = await cosign("verify", "--output", "json", *args)
                 if code == 0:
                     who, iss = parse_signer(out)
+                    if not who and not name:
+                        who = await _identity(cosign)
                     prov = await _provenance(cosign, args)
                     return Signature(state, who or name, iss or issuer, prov)  # type: ignore[arg-type]
                 if _UNREACHABLE.search(err) and not _NO_SIG.search(err):
@@ -114,6 +135,14 @@ async def verify(
             return Signature("unsigned")
         except ToolError as e:
             return Signature("not_checked", note=e.message)
+
+
+async def _identity(cosign) -> str:
+    try:
+        code, out, _ = await cosign("download", "signature")
+    except ToolError:
+        return ""
+    return parse_bundle_identity(out) if code == 0 else ""
 
 
 async def _provenance(cosign, args: list[str]) -> bool | None:

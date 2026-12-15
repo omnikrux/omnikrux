@@ -158,3 +158,33 @@ def test_verify_login_file_is_private_and_removed(monkeypatch):
     monkeypatch.setattr(cosign, "run", fake)
     asyncio.run(cosign.verify(REF, [], [("https://i", "^x")], ("u", "tok")))
     assert not seen["dir"].exists()
+
+
+def test_bundle_identity():
+    import base64
+    from datetime import timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
+    now = datetime.now(UTC)
+    uri = "https://github.com/acme/api/.github/workflows/release.yml@refs/tags/v1"
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(minutes=10))
+        .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), False)
+        .sign(key, hashes.SHA256())
+    )
+    der = base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()
+    line = json.dumps({"verificationMaterial": {"certificate": {"rawBytes": der}}})
+    assert cosign.parse_bundle_identity("junk\n" + line) == uri
+    assert cosign.parse_bundle_identity("") == ""
