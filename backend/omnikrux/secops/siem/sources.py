@@ -10,6 +10,7 @@ lists them."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from xml.sax.saxutils import escape
 
 SILENT = timedelta(hours=24)
 FILES = "/var/ossec/etc/omnikrux/"  # where the manager mounts a source's secret files
@@ -27,7 +28,7 @@ def _aws_block(account: str, kind: str) -> str:
     return (f"<wodle name=\"aws-s3\">\n  <disabled>no</disabled>\n  <interval>10m</interval>\n"
             f"  <run_on_start>yes</run_on_start>\n  <skip_on_error>yes</skip_on_error>\n"
             f"  <bucket type=\"{_AWS[kind][3]}\">\n    <name>REPLACE_WITH_BUCKET_NAME</name>\n"
-            f"    <aws_account_id>{account}</aws_account_id>\n    <aws_profile>omnikrux</aws_profile>\n"
+            f"    <aws_profile>omnikrux</aws_profile>\n"
             f"  </bucket>\n</wodle>\n")  # fmt: skip
 
 
@@ -97,7 +98,7 @@ def _azure(account: dict) -> list[dict]:
 def _gcp(account: dict) -> list[dict]:
     aid = str(account["account_id"])
     block = ("<gcp-pubsub>\n  <pull_on_start>yes</pull_on_start>\n  <interval>1m</interval>\n"
-             "  <project_id>" + aid + "</project_id>\n  <subscription_name>REPLACE_WITH_SUBSCRIPTION</subscription_name>\n"
+             "  <project_id>REPLACE_WITH_PROJECT_ID</project_id>\n  <subscription_name>REPLACE_WITH_SUBSCRIPTION</subscription_name>\n"
              f"  <credentials_file>{FILES}gcp-credentials.json</credentials_file>\n</gcp-pubsub>\n")  # fmt: skip
     return [{
         "id": f"gcp:{aid}:audit", "group": account["name"], "place": f"GCP {aid}",
@@ -112,7 +113,7 @@ def _gcp(account: dict) -> list[dict]:
 def _github(conn: dict) -> dict:
     block = ("<github>\n  <enabled>yes</enabled>\n  <interval>1m</interval>\n  <time_delay>1m</time_delay>\n"
              "  <curl_max_size>1M</curl_max_size>\n  <only_future_events>yes</only_future_events>\n  <api_auth>\n"
-             f"    <org_name>{conn['name']}</org_name>\n    <api_token>{SECRET}</api_token>\n  </api_auth>\n"
+             f"    <org_name>{escape(conn['name'])}</org_name>\n    <api_token>{SECRET}</api_token>\n  </api_auth>\n"
              "  <api_parameters>\n    <event_type>all</event_type>\n  </api_parameters>\n</github>\n")  # fmt: skip
     return {"id": f"github:{conn['id']}", "group": "GitHub", "place": conn["name"], "name": "GitHub audit log",
             "tag": "github", "cloud_steps": ["The audit log API needs a GitHub Enterprise Cloud organization."],

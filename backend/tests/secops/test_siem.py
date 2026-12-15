@@ -90,7 +90,7 @@ def test_install_command_and_its_checks():
     assert "<enrollment password>" in deb
     assert "msiexec" in plans.install_command("windows", "10.0.0.1", "default", False)
     for bad in ("a;rm -rf /", "x y", "", None):
-        with pytest.raises(Exception):  # noqa: B017, PT011 (an HTTPException)
+        with pytest.raises(Exception):  # noqa: B017 (an HTTPException)
             plans.checked_address(bad)
 
 
@@ -464,3 +464,15 @@ async def test_a_source_plan_goes_to_kubernetes_without_markers_and_needs_its_se
     ask = sec.hub.calls[-1]["body"]
     assert ask["kind"] == "config" and ask["cluster_id"] == "c1" and "omnikrux:" not in ask["block"]
     assert "s3cr3t" in ask["secret_files"]["aws-credentials"]
+
+
+async def test_a_new_address_needs_its_password_again(sec, app_for, wazuh):
+    admin = await app_for("admin")
+    await link(admin, wazuh)
+    moved = body(wazuh, manager_url="https://attacker.example")
+    del moved["manager_password"]
+    for route in (admin.put, admin.post):
+        got = await route(
+            "/api/secops/siem/link" + ("/test" if route == admin.post else ""), json=moved
+        )
+        assert got.status_code == 422 and got.json()["detail"]["code"] == "password_needed"

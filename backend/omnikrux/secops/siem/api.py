@@ -116,6 +116,11 @@ async def merged(request: Request, body: LinkBody, row: SiemLink | None) -> dict
         out[k] = getattr(body, k) or old.get(k, "")
     out["ca_pem"] = (body.ca_pem if body.ca_pem is not None else old.get("ca_pem")) or None
     for part in ("manager", "indexer"):
+        moved = out[f"{part}_url"].rstrip("/") != str(old.get(f"{part}_url", "")).rstrip("/")
+        if moved and old and not getattr(body, f"{part}_password"):
+            raise fail(
+                422, "password_needed", f"Enter the {part} password again when its address changes."
+            )
         if not out[f"{part}_url"] or not out[f"{part}_user"] or not out[f"{part}_password"]:
             raise fail(
                 422, "link_incomplete", f"The {part} address, user and password are all needed."
@@ -246,7 +251,7 @@ async def link_delete(request: Request) -> dict:
             await session.commit()
         return {"mode": "none"}
 
-    return await audited(request, "secops_siem_link", "siem", "wazuh", {"removed": True}, work)
+    return await audited(request, "secops_siem_unlink", "siem", "wazuh", {"removed": True}, work)
 
 
 @router.post("/read", dependencies=WRITE)
@@ -372,8 +377,8 @@ async def agents_command(request: Request, os: Annotated[str, Query()] = "linux-
 async def sources_out(request: Request) -> dict:
     row = await stored(request)
     snap = await snapshot(request) if row is not None else {}
-    can = row is not None and row.mode == "installed"
-    return {"items": [{**s, "can_add": can} for s in snap.get("sources") or []],
+    installed = row is not None and row.mode == "installed"
+    return {"items": [{**s, "can_add": installed and "REPLACE_" not in s["block"]} for s in snap.get("sources") or []],
             "read_at": snap.get("read_at"), "stale": (snap.get("wazuh") or {}).get("status") == "error"}  # fmt: skip
 
 

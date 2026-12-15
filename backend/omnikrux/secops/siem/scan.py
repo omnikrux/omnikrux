@@ -1,5 +1,5 @@
 """The SIEM read (S6c), part of the images scan so the daily scan and Scan now reach it, and run
-by "Read now". It stores a snapshot the screens read, and the SIEM findings.
+by "Read now" (which refreshes the snapshot only: findings change on a scan, shortcut: no scan record is made for a button press). It stores a snapshot the screens read, and the SIEM findings.
 
 A read that fails keeps the last good snapshot and says so (`wazuh.status` error, `last_read`):
 numbers from before are never shown as current, and no finding closes on a read that did not
@@ -62,7 +62,7 @@ async def _hub(state: Any, method: str, path: str, body=None):
 async def read_inventory(state: Any, link_mode: str) -> dict:
     """VMs from Cloud, nodes and cloud accounts: what Wazuh should be watching. Each part that
     could not be read is a line in `not_checked`, never a quiet zero."""
-    out = {"vms": [], "nodes": [], "accounts": [], "not_checked": [], "machines_read": True,
+    out = {"vms": [], "nodes": [], "accounts": [], "not_checked": [], "machines_read": True, "accounts_read": False,
            "configured": set(), "agent_address": None}  # fmt: skip
     got, why = await _hub(state, "GET", "/internal/relay/infra/machines")
     if why is None and isinstance(got, dict):
@@ -79,7 +79,10 @@ async def read_inventory(state: Any, link_mode: str) -> dict:
     got, why = await _hub(state, "GET", "/internal/relay/infra/identity")
     if why is None and isinstance(got, dict):
         out["accounts"] = [a for a in got.get("accounts") or [] if isinstance(a, dict)]
-    elif why != "not_installed":
+        out["accounts_read"] = True
+    elif why == "not_installed":
+        out["accounts_read"] = True
+    else:
         out["not_checked"].append("Log sources: not checked, the cloud accounts could not be read.")
     listing, why = await _hub(state, "GET", "/internal/clusters")
     if why is not None or not isinstance(listing, list):
@@ -118,8 +121,8 @@ async def _read_wazuh(state: Any, row: SiemLink, now: datetime) -> dict:
     reader = reader_for(state, row)
     out: dict = {"agents": await reader.agents()}
     out["alerts_day"] = await reader.alerts(
-        now - timedelta(hours=24), 0, 10000
-    )  # shortcut: 10,000 newest alerts of 24 hours, counts are low past that
+        now - timedelta(hours=24), 0, 4000
+    )  # shortcut: 4,000 newest alerts of 24 hours (stays under the 5 MB cap), counts are low past that
     out["alerts_high"] = await reader.alerts(now - checks.FIRING, checks.HIGH_LEVEL, 1000)
     out["counts"] = await reader.source_counts(now - timedelta(hours=24))
     if row.mode == "linked":
@@ -152,9 +155,10 @@ async def read(state: Any, scan_id: str | None = None) -> int:
     inv = await read_inventory(state, row.mode)
     try:
         got = await _read_wazuh(state, row, now)
-    except SiemError as exc:
+    except (SiemError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        say = str(exc) if isinstance(exc, SiemError) else "The Wazuh answer could not be read."
         async with state.sessionmaker() as session:
-            wazuh.update(status="error", error=str(exc))
+            wazuh.update(status="error", error=say)
             await put_state(session, "read", {**snap, "wazuh": wazuh}, now)
             await session.commit()
         return 0
@@ -179,6 +183,10 @@ async def read(state: Any, scan_id: str | None = None) -> int:
         )
         hits += checks.check_sources(items)
         hold = set()
+        if not inv["accounts_read"]:
+            hold.add("siem.source-silent")
+        if len(got["alerts_high"]) >= 1000:
+            hold.add("siem.alert")  # the newest 1,000 may hide other rules: keep what is open
         if inv["machines_read"]:
             hits += checks.check_uncovered(
                 list(uncovered.values()), {k: parse(v) for k, v in seen.items()}, now
