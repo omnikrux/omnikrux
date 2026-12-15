@@ -27,7 +27,16 @@ export interface Process {
   on: boolean | null; scan: ScanRow | null; open_blockers: number; issues: Issue[];
   passed: { check: string; title: string; found: string; controls: string[] }[]; tasks: Task[]; risks: Risk[]; scans: ScanRow[];
 }
-export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[]; security?: SecurityRead }; results: Result[] }
+export interface Evidence extends ScanRow { facts: { unread?: string; settings?: { id: string; title: string; value: unknown }[]; checks?: { id: string; title: string; value: unknown }[]; security?: SecurityRead; secops?: SecopsFact | null }; results: Result[] }
+
+// What Security's evidence read gave the scan (secops/evidence.py): counts and ids only.
+export interface SecopsArea { area: string; open: Record<"critical" | "high" | "medium" | "low", number>; overdue: number; last_scan_at: string | null }
+export interface SecopsSummary {
+  generated_at: string; areas: SecopsArea[]; connections: number; scanned_repos: number; accepted: number;
+  siem: { sending: boolean; destinations: number; wazuh_linked: boolean; last_sent_at: string | null } | null;
+  detections: { rules_on: number; rules_total: number; last_7_days: { critical: number; high: number }; critical_new_over_7_days: number; falco_clusters: number } | null;
+}
+export type SecopsFact = SecopsSummary | { error: string };
 
 // What a scan kept of each cluster's security summary and of the Cloud grade (compliance/security.py).
 export type Part<T> = { items: T[]; truncated: boolean; scanned?: number; error?: never } | { error: string } | null;
@@ -57,7 +66,7 @@ const PROCESS = ["compliance", "process"];
 // The library ships with the app: it changes only with a new version.
 export const useLibrary = () => useQuery({ queryKey: ["compliance", "controls"], queryFn: () => getJson<Library>("/api/compliance/controls"), staleTime: Infinity });
 export const useProcess = () => useQuery({ queryKey: PROCESS, queryFn: () => getJson<Process>("/api/compliance/process") });
-export const useEvidence = (id: string) => useQuery({ queryKey: ["compliance", "scan", id], queryFn: () => getJson<Evidence>(`/api/compliance/scans/${encodeURIComponent(id)}`), staleTime: Infinity });
+export const useEvidence = (id: string | undefined) => useQuery({ queryKey: ["compliance", "scan", id], queryFn: () => getJson<Evidence>(`/api/compliance/scans/${encodeURIComponent(id!)}`), staleTime: Infinity, enabled: !!id });
 
 /** A change, then the process read again (a scan answers with the whole process). */
 export function useChange<T>(send: (body: T) => Promise<unknown>) {

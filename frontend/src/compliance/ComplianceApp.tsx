@@ -6,7 +6,7 @@ import { useLibrary, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
 import { Audits, ControlDocuments, Evidence, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
-import { Security, SECURITY, SECURITY_TITLE } from "./Security";
+import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
 
 type Framework = "all" | "iso" | "soc2";
@@ -14,7 +14,7 @@ const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All
 // Annex A's four themes, by the first digit of the id.
 const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
-const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, ...ACCESS] as const;
+const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, SUMMARY, ...ACCESS] as const;
 type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: string } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
@@ -27,7 +27,7 @@ function pageOf(hash: string): Page {
 }
 
 const isAccess = (page: Page["page"]): page is (typeof ACCESS)[number] => (ACCESS as readonly string[]).includes(page);
-const isSecurity = (page: Page["page"]): page is (typeof SECURITY)[number] => (SECURITY as readonly string[]).includes(page);
+const isSecurity = (page: Page["page"]): page is (typeof SECURITY)[number] | typeof SUMMARY => (SECURITY as readonly string[]).includes(page) || page === SUMMARY;
 
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
@@ -55,6 +55,7 @@ function Full() {
   const auditor = useCan("compliance", "auditor");
   const operator = useCan("compliance", "operator");
   const at = pageOf(hash);
+  const { summary } = useSecops();
   const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
   return (
     <div className={s.app}>
@@ -72,7 +73,8 @@ function Full() {
           <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
           <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
           <h3>Security</h3>
-          {SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
+          {summary ? <a href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>
+            : SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
           {(auditor || operator) && <h3>Access</h3>}
           {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
         </nav>
