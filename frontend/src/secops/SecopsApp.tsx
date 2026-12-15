@@ -9,6 +9,8 @@ import { FindingPage } from "./FindingPage";
 import { Layout, NotSetUp, type Page } from "./Layout";
 import { AREAS, type AreaId } from "./model";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
+import { ExposureScreen, FixFirstBlock } from "./exposure/screens";
+import { IdentityScreen } from "./identity/screens";
 import { ClustersScreen } from "./clusters/screens";
 import { shown, useClusterFindings, useClusters } from "./clusters/api";
 import { Empty, Head } from "./parts";
@@ -20,7 +22,7 @@ import {
 } from "./api";
 import s from "./Secops.module.css";
 
-const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", ...Object.keys(AREAS)] as Page[];
+const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", ...Object.keys(AREAS)] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
 const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
 const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
@@ -67,11 +69,13 @@ export default function SecopsApp() {
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} />;
+    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;
   else if (at.page === "clusters") body = <ClustersScreen operator={operator} />;
+  else if (at.page === "exposure") body = <ExposureScreen operator={operator} />;
+  else if (at.page === "identity") body = <IdentityScreen operator={operator} />;
   else if (at.page === "code") body = <CodeScreen operator={operator} />;
   else if (at.page === "where") body = <WhereScreen query={at.id ?? ""} />;
   else if (at.page === "settings") body = <SettingsScreen admin={admin} />;
