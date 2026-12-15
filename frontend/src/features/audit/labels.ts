@@ -188,6 +188,9 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["secops_check_off", "Turned a security check off"],
   ["secops_check_on", "Turned a security check back on"],
   ["secops_fix_open", "Opened a fix PR"],
+  ["secops_detection_state", "Marked a detection"],
+  ["secops_detection_rule_change", "Changed a detection rule"],
+  ["secops_falco_plan", "Planned a Falco install"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);

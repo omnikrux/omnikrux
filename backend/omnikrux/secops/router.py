@@ -428,6 +428,7 @@ async def findings(
         "clusters",
         "exposure",
         "siem",
+        "detections",
     ]
     | None = None,
     severity: Literal["critical", "high", "medium", "low"] | None = None,

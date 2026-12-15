@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, select
 
+from omnikrux.secops.detections import store as detections
 from omnikrux.secops.models import Finding, SiemDestination, SiemLink, SiemQueued, SiemState, utc
 from omnikrux.secops.siem import scan
 from omnikrux.secops.siem.senders import (
@@ -313,6 +314,7 @@ async def cycle(state: Any) -> None:
     async with state.sessionmaker() as session:
         dests = list(await session.scalars(select(SiemDestination)))
         findings = await finding_events(state, session)  # always: so the baseline is never stale
+        findings += await detections.detection_events(session, state.clock())
         audit = []
         if any(d.enabled and d.send_audit for d in dests):
             try:
