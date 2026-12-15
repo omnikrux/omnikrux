@@ -1,3 +1,4 @@
+import { SiemSettings } from "../siem/SiemSettings";
 import { useState } from "react";
 import { failure } from "../../api/http";
 import { useOpenFix, useRepos } from "../api";
@@ -61,9 +62,10 @@ export function SettingsScreen({ admin }: { admin: boolean }) {
   const q = useSigning(admin);
   const save = useSaveSigning();
   if (!admin) return <Empty title="Settings are for admins">An admin sets which signatures count as yours.</Empty>;
-  if (q.isPending) return <Loading />;
-  if (q.error || !q.data) return <Down e={q.error} />;
-  return <SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={save.mutate} />;
+  const siem = <SiemSettings onGo={() => { location.hash = "#/secops/siem"; }} />;
+  if (q.isPending) return <><Loading />{siem}</>;
+  if (q.error || !q.data) return <><Down e={q.error} />{siem}</>;
+  return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={save.mutate} />{siem}</>;
 }
 
 /** The registries on the Connections page. The token is never read back: only its kind and name show. */

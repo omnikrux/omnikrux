@@ -4,6 +4,7 @@ Health and the VM instance view. Access: role and deny assignments. All free ARM
 
 import asyncio
 import ipaddress
+import re
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from urllib.parse import quote, urlsplit
@@ -13,6 +14,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, INTERNET, UNSURE, End, Layer, Route, Rule
 from omnikrux.infra.providers import azure
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -25,6 +27,7 @@ from omnikrux.infra.providers.base import (
     Line,
     Stored,
     Unsupported,
+    audit_row,
     can_text,
     parse_time,
     pick,
@@ -464,6 +467,60 @@ async def writes(
         else:
             cut = True
     return found, cut
+
+
+_GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _audit(e: dict) -> dict | None:
+    at = parse_time(e.get("eventTimestamp"))
+    operation = str(pick(e, "operationName.value") or "")
+    status = pick(e, "status.value")
+    low = operation.lower()
+    # Started and Accepted come before the end of the same call: one event, not three
+    if (not at or not operation or pick(e, "category.value") != "Administrative"
+            or status not in ("Succeeded", "Failed") or low.endswith("/read")
+            or (low.endswith("/action") and "/list" in low)):  # fmt: skip
+        return None
+    caller = e.get("caller")
+    kind = "user" if caller and "@" in caller else "service" if caller and _GUID.fullmatch(caller) else "unknown"  # fmt: skip
+    return audit_row(e.get("eventDataId") or e.get("id"), at, caller, kind, operation,
+                     e.get("resourceId"), pick(e, "httpRequest.clientIpAddress"),
+                     status == "Failed", e.get("resourceLocation"), pick(e, "resourceProviderName.value"),
+                     {k: v for k, v in (e.get("properties") or {}).items()
+                      if k.lower() not in ("requestbody", "responsebody")})  # fmt: skip
+
+
+async def audit(
+    ctx: Ctx, subscriptions: list[str], since: datetime, until: datetime, cap: int
+) -> tuple[list[dict], bool]:
+    """Security's read: the administrative Activity Log entries of each subscription (role
+    assignments, firewall and storage changes, diagnostic settings), newest first, and whether
+    more were left than `cap`. Entra sign-ins are not in this log and need a paid licence."""
+    arm, found, seen = _arm(ctx), [], set()
+    query = (f"eventTimestamp ge '{since:%Y-%m-%dT%H:%M:%SZ}' and "
+             f"eventTimestamp le '{until:%Y-%m-%dT%H:%M:%SZ}'")  # fmt: skip
+    for sub in subscriptions:
+        url = (f"{arm}/subscriptions/{quote(sub, safe='')}/providers/Microsoft.Insights/eventtypes/"
+               f"management/values?api-version=2015-04-01&$filter={quote(query)}")  # fmt: skip
+        for _ in range(AUDIT_MAX_PAGES):
+            page = await _call(ctx, url, "read the Activity Log", sub,
+                               "Microsoft.Insights/eventtypes/values/read", "Microsoft.Insights")  # fmt: skip
+            for e in page.get("value") or []:
+                row = _audit(e)
+                if row and row["id"] not in seen:
+                    seen.add(row["id"])
+                    found.append(row)
+            nxt = page.get("nextLink")
+            more = isinstance(nxt, str) and same_origin(nxt, arm)  # never off-origin
+            if len(found) >= cap:
+                return found[:cap], len(found) > cap or more
+            if not more:
+                break
+            url = nxt
+        else:  # too many pages that held nothing to keep: the rest was not read
+            return found, True
+    return found, False
 
 
 # ---------------------------------------------------------------- health
