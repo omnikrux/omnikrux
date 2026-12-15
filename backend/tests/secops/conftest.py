@@ -38,7 +38,7 @@ def stand_in_checks(monkeypatch):
     real = {
         k: v
         for k, v in rules.CHECKS.items()
-        if k.startswith(("img.", "code.", "clusters.", "exposure."))
+        if k.startswith(("img.", "code.", "clusters.", "exposure.", "siem."))
     }
     monkeypatch.setattr(rules, "CHECKS", {**fakes.CHECKS, **real})
     monkeypatch.setattr(rules, "wanted", fakes.wanted)

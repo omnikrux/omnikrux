@@ -448,3 +448,34 @@ class IdentityPlace(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     not_checked: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class SiemLink(Base):
+    """The one Wazuh Security reads (S6c): linked by hand, or installed through Kubernetes. Every
+    login is encrypted with the app's SecretBox and never leaves this app."""
+
+    __tablename__ = "secops_siem_link"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # always "wazuh"
+    mode: Mapped[str] = mapped_column(String)  # linked, installing, installed
+    cluster_id: Mapped[str | None] = mapped_column(String, nullable=True)  # installing, installed
+    manager_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    manager_user: Mapped[str | None] = mapped_column(String, nullable=True)
+    manager_password: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    indexer_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    indexer_user: Mapped[str | None] = mapped_column(String, nullable=True)
+    indexer_password: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    ca_pem: Mapped[str | None] = mapped_column(Text, nullable=True)
+    agent_address: Mapped[str | None] = mapped_column(String, nullable=True)
+    enrollment_password: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class SiemState(Base):
+    """What the last good SIEM read saw (key "read"), when each machine was first seen without
+    an agent (key "seen") and when each log source last reported (key "sources")."""
+
+    __tablename__ = "secops_siem_state"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
