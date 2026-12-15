@@ -281,4 +281,9 @@ def scrub(text: str) -> str:
 def hide_names(evidence: str) -> str:
     """Evidence for a Viewer: the part before the first ": " and how many, never the names."""
     head, sep, _ = evidence.partition(": ")
-    return scrub(evidence) if not sep else f"{scrub(head)}: names are shown to Security operators"
+    if not sep:
+        return scrub(evidence)
+    n = (
+        "" if re.match(r"\d+ ", evidence) else f"{count_items(evidence)} "
+    )  # S2's evidence has no count
+    return f"{n}{scrub(head)}: names are shown to Security operators"
