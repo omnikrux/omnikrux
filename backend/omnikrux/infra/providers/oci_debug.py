@@ -23,6 +23,7 @@ from omnikrux.infra.providers.base import (
     Line,
     Stored,
     Unsupported,
+    audit_row,
     backoff,
     can_text,
     parse_time,
@@ -37,6 +38,9 @@ WINDOW = "90 days"
 DAYS = 90
 AUDIT_PAGES = 10  # shortcut: reads at most 10 Audit pages per call, then hands back a cursor; raise if users ask for long gaps
 WANT = 50
+AUDIT_MAX_PAGES = (
+    100  # pages one account read may take, kept or not; past it the read says more is left
+)
 NO_PATH = "A path check covers compute instances, databases and load balancers."
 NET, COMPUTE, LBS = "virtual-network-family", "instance-family", "load-balancers"
 _TENANCY = "ocid1.tenancy."
@@ -327,6 +331,49 @@ async def writes(
         else:
             cut = True
     return found, cut
+
+
+def _audit(e: dict, region: str) -> dict | None:
+    at, action = parse_time(e.get("eventTime")), str(pick(e, "data.eventName") or "")
+    verb = str(pick(e, "data.request.action") or "").upper()
+    if not at or not action or verb in ("GET", "HEAD"):
+        return None
+    pid = str(pick(e, "data.identity.principalId") or "")
+    kind = "user" if pid.startswith("ocid1.user.") else "service" if pid.startswith("ocid1.") else "unknown"  # fmt: skip
+    status = str(pick(e, "data.response.status") or "")
+    request = {"parameters": pick(e, "data.request.parameters"),
+               "details": pick(e, "data.additionalDetails")}  # fmt: skip
+    return audit_row(e.get("eventID"), at, pick(e, "data.identity.principalName") or pid or None,
+                     kind, action, pick(e, "data.resourceName") or pick(e, "data.resourceId"),
+                     pick(e, "data.identity.ipAddress"), status.isdigit() and int(status) >= 400,
+                     region, e.get("source"), request)  # fmt: skip
+
+
+async def audit(
+    ctx: Ctx, places: list[tuple[str, str]], since: datetime, until: datetime, cap: int
+) -> tuple[list[dict], bool]:
+    """Security's read: the write events of each (region, compartment) from Audit, newest first,
+    and whether more were left than `cap`. The tenancy compartment holds IAM changes."""
+    found, seen = [], set()
+    for region, comp in places:
+        base = (f"{ctx.endpoints.url('oci_audit', region)}/20190901/auditEvents?compartmentId={comp}"
+                f"&startTime={since:%Y-%m-%dT%H:%M:%SZ}&endTime={until:%Y-%m-%dT%H:%M:%SZ}")  # fmt: skip
+        url, grant = base, _grant("audit-events", comp)
+        for _ in range(AUDIT_MAX_PAGES):
+            rows, token = await _page(ctx, url, grant)
+            for e in rows:
+                row = _audit(e, region)
+                if row and row["id"] not in seen:
+                    seen.add(row["id"])
+                    found.append(row)
+            if len(found) >= cap:
+                return found[:cap], len(found) > cap or bool(token)
+            if not token:
+                break
+            url = _next(base, token)
+        else:  # too many pages that held nothing to keep: the rest was not read
+            return found, True
+    return found, False
 
 
 # ---------------------------------------------------------------- health

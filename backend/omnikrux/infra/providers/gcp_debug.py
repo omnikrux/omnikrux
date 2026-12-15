@@ -23,6 +23,7 @@ from omnikrux.infra.providers.base import (
     Line,
     Stored,
     Unsupported,
+    audit_row,
     backoff,
     can_text,
     parse_time,
@@ -32,6 +33,9 @@ from omnikrux.infra.providers.base import (
 )
 
 WINDOW = "400 days"  # Admin Activity audit logs are kept 400 days
+AUDIT_MAX_PAGES = (
+    100  # pages one account read may take, kept or not; past it the read says more is left
+)
 WRITE_PAGES = 10  # Admin Activity pages of 100 the watcher reads per project and round
 READS = ("get", "list", "aggregatedlist", "testiampermissions")  # rare in Admin Activity
 GOOGLE_RANGES = ["35.191.0.0/16", "130.211.0.0/22"]  # Google's proxies and health checks
@@ -384,6 +388,51 @@ async def writes(
         else:
             cut = True
     return found, cut
+
+
+def _audit(e: dict) -> dict | None:
+    pp, at = e.get("protoPayload") or {}, parse_time(e.get("timestamp"))
+    method = str(pp.get("methodName") or "")
+    if not at or not method or method.rsplit(".", 1)[-1].lower().startswith(READS):
+        return None
+    who = pick(pp, "authenticationInfo.principalEmail")
+    kind = ("service" if who and who.endswith(".gserviceaccount.com")
+            else "user" if who and "@" in who else "unknown")  # fmt: skip
+    return audit_row(e.get("insertId"), at, who, kind, method, pp.get("resourceName") or None,
+                     pick(pp, "requestMetadata.callerIp"), bool(pick(pp, "status.code")), None,
+                     pp.get("serviceName"), pp.get("request"))  # fmt: skip
+
+
+async def audit(
+    ctx: Ctx, projects: list[str], since: datetime, until: datetime, cap: int
+) -> tuple[list[dict], bool]:
+    """Security's read: the Admin Activity entries of each project (IAM, firewall and bucket
+    changes, log sinks), newest first, and whether more were left than `cap`. Free reads only."""
+    url, found, seen = f"{ctx.endpoints.url('gcp_logging')}/v2/entries:list", [], set()
+    for p in projects:
+        body = {
+            "resourceNames": [f"projects/{p}"],
+            "filter": f'logName="projects/{p}/logs/cloudaudit.googleapis.com%2Factivity" '
+            f'AND timestamp>="{since:%Y-%m-%dT%H:%M:%SZ}" AND timestamp<="{until:%Y-%m-%dT%H:%M:%SZ}"',
+            "orderBy": "timestamp desc",
+            "pageSize": 100,
+        }
+        for _ in range(AUDIT_MAX_PAGES):
+            reply = await _read(ctx, url, LOGS, p, body=body)
+            for e in reply.get("entries") or []:
+                row = _audit(e)
+                if row and row["id"] not in seen:
+                    seen.add(row["id"])
+                    found.append(row)
+            more = bool(reply.get("nextPageToken"))
+            if len(found) >= cap:
+                return found[:cap], len(found) > cap or more
+            if not more:
+                break
+            body["pageToken"] = reply["nextPageToken"]
+        else:  # too many pages that held nothing to keep: the rest was not read
+            return found, True
+    return found, False
 
 
 # ---------------------------------------------------------------- health
