@@ -9,7 +9,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
@@ -25,7 +25,10 @@ internal = APIRouter(prefix="/internal")
 CAP = 1000  # events per account and call
 FIRST = timedelta(hours=24)  # where an account without a cursor starts
 BACK = timedelta(days=90)  # CloudTrail keeps 90 days, so no cursor reaches further back
-LATE = timedelta(minutes=10)  # CloudTrail delivers late; the next read starts this much early
+LATE = timedelta(
+    minutes=30
+)  # CloudTrail and Azure deliver late; the next read starts this much early; events repeat, ids stay
+LEAST = timedelta(minutes=1)  # a capped window is halved until it is this short
 NO_HUB = "The hub did not list the cloud logins."
 NOT_LISTED = "The hub no longer lists this login."
 NO_PLACE = "No place was scanned yet, so there is no log to read. Scan this account first."
@@ -46,7 +49,8 @@ def _cursor(value: str | None, now: datetime) -> datetime:
         at = datetime.fromisoformat(value)
     except ValueError:
         raise fail(422, "cursor", "A cursor is the time text this read gave before.") from None
-    return max(at if at.tzinfo else at.replace(tzinfo=UTC), now - BACK)
+    at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    return min(max(at, now - BACK), now)
 
 
 async def _scopes(session, account: Account, listed: dict) -> list:
@@ -76,24 +80,35 @@ def _out(row: dict, account: Account) -> dict:
             "outcome": row["outcome"], "detail": row["detail"]}  # fmt: skip
 
 
+async def _bad():
+    return [], None, {"code": "cursor", "message": "The cursor is not a time this read gave."}
+
+
 async def _one(state, account: Account, listed: dict | None, scopes: list, since, until):
-    """(events, cursor, error) of one account; an error leaves the cursor where it was."""
+    """(events, cursor, error) of one account; an error leaves the cursor where it was. A read
+    over the cap is read again over half the window, so no scope hides the others and no event
+    falls between two calls."""
     reader = getattr(state.debuggers.get(account.provider), "audit", None)
     if listed is None:
         return [], None, {"code": "not_listed", "message": NOT_LISTED}
     if not scopes:
         return [], None, {"code": "no_place", "message": NO_PLACE}
+    end = until
     try:
-        found, capped = await reader(state.syncer.ctx(listed), scopes, since, until, CAP)
+        while True:
+            found, capped = await reader(state.syncer.ctx(listed), scopes, since, end, CAP)
+            if not capped or end - since <= LEAST:
+                break
+            end = since + (end - since) / 2
     except CloudError as exc:
         return [], None, {"code": exc.code or "cloud_error", "message": exc.message}
     except Exception as exc:  # noqa: BLE001 (said in words; logged by type, never the reply)
         log.error("Reading the audit log of %s failed: %s", account.id, type(exc).__name__)
         return [], None, {"code": "unreadable", "message": UNREADABLE}
     found.sort(key=lambda r: r["at"])
-    if capped:  # the newest were read; say the older ones were not, and go on from the newest
-        return found, found[-1]["at"], {"code": "too_many", "message": TOO_MANY}
-    return found, max(since, until - LATE), None
+    if capped:  # even the shortest window was over the cap: the newest are read
+        return found, found[-1]["at"] if found else end, {"code": "too_many", "message": TOO_MANY}
+    return found, end if end < until else max(since, until - LATE), None
 
 
 @internal.post("/audit-events")
@@ -101,7 +116,12 @@ async def audit_events(body: AuditBody, request: Request, session: Session) -> d
     state = request.app.state
     now = state.clock()
     now = now if now.tzinfo else now.replace(tzinfo=UTC)
-    since = {a: _cursor(c, now) for a, c in body.after.items()}
+    since, bad = {}, set()
+    for a, c in body.after.items():  # a bad cursor spoils its own account only
+        try:
+            since[a] = _cursor(c, now)
+        except HTTPException:
+            bad.add(a)
     try:
         listed = {a["id"]: a for a in await state.hub_cloud.accounts()}
     except CloudError as exc:
@@ -111,14 +131,17 @@ async def audit_events(body: AuditBody, request: Request, session: Session) -> d
         if getattr(state.debuggers.get(a.provider), "audit", None)
     ]  # fmt: skip
     work = [(a, listed.get(a.id), await _scopes(session, a, listed.get(a.id) or {})) for a in accounts]  # fmt: skip
-    results = await asyncio.gather(
-        *(_one(state, a, li, sc, since.get(a.id) or now - FIRST, now) for a, li, sc in work)
-    )
+    results = await asyncio.gather(*(
+        _bad() if a.id in bad else _one(state, a, li, sc, since.get(a.id) or now - FIRST, now)
+        for a, li, sc in work
+    ))  # fmt: skip
     events, cursors, errors = [], {}, []
     for (account, _, _), (found, cursor, error) in zip(work, results, strict=True):
         events += [_out(r, account) for r in found]
         if cursor:
             cursors[account.id] = cursor.astimezone(UTC).isoformat()
+        if not cursor and account.id in body.after:
+            cursors[account.id] = body.after[account.id]  # a failed read leaves it where it was
         if error:
             errors.append({"account_id": account.id, **error})
     events.sort(key=lambda e: e["time"])

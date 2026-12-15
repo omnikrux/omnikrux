@@ -14,6 +14,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, INTERNET, UNSURE, End, Layer, Route, Rule
 from omnikrux.infra.providers import azure
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -42,9 +43,6 @@ VM = "microsoft.compute/virtualmachines"
 VNET = "microsoft.network/virtualnetworks"
 WINDOW = "90 days"
 PAGE = 50
-AUDIT_MAX_PAGES = (
-    100  # pages one account read may take, kept or not; past it the read says more is left
-)
 WRITE_PAGES = 10  # Activity Log pages the watcher reads per subscription and round
 NO_PATH = ("A path check covers virtual machines, databases, load balancers and application "
            "gateways.")  # fmt: skip
@@ -489,7 +487,8 @@ def _audit(e: dict) -> dict | None:
     return audit_row(e.get("eventDataId") or e.get("id"), at, caller, kind, operation,
                      e.get("resourceId"), pick(e, "httpRequest.clientIpAddress"),
                      status == "Failed", e.get("resourceLocation"), pick(e, "resourceProviderName.value"),
-                     e.get("properties"))  # fmt: skip
+                     {k: v for k, v in (e.get("properties") or {}).items()
+                      if k.lower() not in ("requestbody", "responsebody")})  # fmt: skip
 
 
 async def audit(

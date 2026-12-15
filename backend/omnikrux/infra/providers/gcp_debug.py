@@ -11,6 +11,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
 from omnikrux.infra.providers import gcp
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -33,9 +34,6 @@ from omnikrux.infra.providers.base import (
 )
 
 WINDOW = "400 days"  # Admin Activity audit logs are kept 400 days
-AUDIT_MAX_PAGES = (
-    100  # pages one account read may take, kept or not; past it the read says more is left
-)
 WRITE_PAGES = 10  # Admin Activity pages of 100 the watcher reads per project and round
 READS = ("get", "list", "aggregatedlist", "testiampermissions")  # rare in Admin Activity
 GOOGLE_RANGES = ["35.191.0.0/16", "130.211.0.0/22"]  # Google's proxies and health checks

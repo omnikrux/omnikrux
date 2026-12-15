@@ -231,7 +231,44 @@ async def test_a_cursor_never_moves_back_and_a_bad_one_is_refused(cloud):
     recent = (NOW - timedelta(minutes=1)).isoformat()
     body = await ask(cloud, {"ok": recent})
     assert body["cursors"]["ok"] == recent
-    answer = await cloud.client.post("/internal/audit-events", json={"after": {"ok": "not a time"}})
-    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "cursor"
+    broken = await ask(cloud, {"ok": "not a time", "many": recent})  # only its own account fails
+    assert {e["account_id"]: e["code"] for e in broken["errors"]}["ok"] == "cursor"
+    assert broken["cursors"]["ok"] == "not a time" and "many" in broken["cursors"]
+    future = await ask(cloud, {"ok": (NOW + timedelta(days=1)).isoformat()})
+    assert future["cursors"]["ok"] == NOW.isoformat()  # never past now
     old = await ask(cloud, {"ok": "2000-01-01T00:00:00+00:00"})
     assert any(c[0] == "ok" and c[2] == NOW - audit_events.BACK for c in cloud.calls) and old
+
+
+async def test_a_read_over_the_cap_is_halved_and_one_that_kept_nothing_is_not_a_crash(cloud):
+    windows = []
+
+    async def reader(ctx, scopes, since, until, cap):
+        windows.append((since, until))
+        if ctx.account["id"] == "many" and until - since > timedelta(hours=7):
+            return [row("x", since)], True  # the whole day is too much; half of it is not
+        if ctx.account["id"] == "bad":
+            return [], True  # nothing kept, still over the pages
+        return [], False
+
+    cloud.app.state.debuggers = {"aws": SimpleNamespace(audit=reader)}
+    body = await ask(cloud)
+    many = [w for w in windows if w[0] == NOW - timedelta(hours=24)]
+    assert any(u - s == timedelta(hours=12) for s, u in many)
+    assert body["cursors"]["many"] == (NOW - timedelta(hours=18)).isoformat()  # goes on from there
+    errors = {e["account_id"]: e["code"] for e in body["errors"]}
+    assert errors["bad"] == "too_many" and "many" not in errors and "ok" not in errors
+
+
+async def test_azure_drops_the_request_and_reply_bodies():
+    from omnikrux.infra.providers.base import audit_row
+
+    got = azure_debug._audit({"eventDataId": "1", "eventTimestamp": "2026-12-07T09:50:00Z",
+                              "operationName": {"value": "Microsoft.Web/sites/config/write"},
+                              "status": {"value": "Succeeded"}, "category": {"value": "Administrative"},
+                              "properties": {"requestbody": "{conn}", "responseBody": "{key}",
+                                             "statusCode": "OK"}})  # fmt: skip
+    assert got["detail"]["request"] == {"statusCode": "OK"}
+    row = audit_row("1", NOW, None, "unknown", "A", None, None, False, None, "s",
+                    {"connection": "Server=x;Password=hunter2;"})  # fmt: skip
+    assert "hunter2" not in json.dumps(row, default=str)

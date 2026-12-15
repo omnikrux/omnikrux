@@ -11,6 +11,7 @@ from urllib.parse import quote
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -38,9 +39,6 @@ WINDOW = "90 days"
 DAYS = 90
 AUDIT_PAGES = 10  # shortcut: reads at most 10 Audit pages per call, then hands back a cursor; raise if users ask for long gaps
 WANT = 50
-AUDIT_MAX_PAGES = (
-    100  # pages one account read may take, kept or not; past it the read says more is left
-)
 NO_PATH = "A path check covers compute instances, databases and load balancers."
 NET, COMPUTE, LBS = "virtual-network-family", "instance-family", "load-balancers"
 _TENANCY = "ocid1.tenancy."

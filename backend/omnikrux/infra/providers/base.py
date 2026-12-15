@@ -220,6 +220,9 @@ class History:
     window: str  # how far back the cloud keeps it: "90 days"
 
 
+AUDIT_MAX_PAGES = (
+    100  # pages one account read may take, kept or not; past it the read says more is left
+)
 DETAIL_BYTES = 4000  # a bigger request is left out, never cut in the middle
 
 
@@ -238,7 +241,7 @@ def audit_row(
 ) -> dict:
     """One management event for Security, in the shape `/internal/audit-events` answers. The
     request is `scrub`bed (secret-sounding keys dropped); the cloud's reply is never kept."""
-    detail: dict = {"service": service, "request": scrub(request) if request else None}
+    detail: dict = {"service": service, "request": redact(request) if request else None}
     if len(json.dumps(detail, default=str)) > DETAIL_BYTES:
         detail = {"service": service, "request": None, "trimmed": True}
     key = id or hashlib.sha256(f"{at.isoformat()}|{actor}|{action}|{resource}".encode()).hexdigest()

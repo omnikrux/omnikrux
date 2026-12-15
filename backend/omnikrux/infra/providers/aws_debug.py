@@ -15,6 +15,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.net import ALLOW, DENY, End, Layer, Route, Rule
 from omnikrux.infra.providers.aws import _call, _keys
 from omnikrux.infra.providers.base import (
+    AUDIT_MAX_PAGES,
     Access,
     Block,
     Canvas,
@@ -36,9 +37,6 @@ from omnikrux.infra.providers.base import (
     verb_of,
 )
 
-AUDIT_MAX_PAGES = (
-    100  # pages one account read may take, kept or not; past it the read says more is left
-)
 DENIED_CODES = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
 PREFIX = {"elbv2": "elasticloadbalancing"}
 WINDOW = "90 days"
