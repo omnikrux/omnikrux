@@ -1,0 +1,129 @@
+"""Identity (S5d): OmniKrux's people and cloud accounts, the topics, and names left out for
+Viewers by the API."""
+
+from datetime import UTC, datetime, timedelta
+
+from omnikrux.secops.rules import identity as idn
+from tests.secops.test_clusters import scan_all
+
+NOW = datetime(2026, 12, 15, tzinfo=UTC)
+OLD = (NOW - timedelta(days=120)).isoformat()
+NEW = (NOW - timedelta(days=5)).isoformat()
+
+
+def people(**over):
+    base = {
+        "users": [
+            {"id": "u1", "kind": "sso", "email": "ada@acme.test", "name": "Ada", "totp": True,
+             "created_at": OLD, "last_seen_at": OLD},
+            {"id": "u2", "kind": "break_glass", "email": "root@acme.test", "name": "Root",
+             "totp": False, "created_at": OLD, "last_seen_at": NEW},
+        ],
+        "grants": [{"user_id": "u1", "app": "kubernetes", "role": "admin", "scope": None}],
+        "tokens": [{"id": "t1", "name": "ci-token", "created_at": OLD, "last_used_at": OLD,
+                    "apps": ["kubernetes"]}],
+    }  # fmt: skip
+    return base | over
+
+
+def aws(**over):
+    acc = {
+        "account_id": "1234", "provider": "aws", "name": "aws-prod", "read": True, "reason": None,
+        "read_at": NEW, "not_checked": [],
+        "root": {"last_used": NEW, "mfa": False, "keys": 1},
+        "principals": [
+            {"id": "p1", "kind": "user", "name": "bob", "email": "bob@acme.test", "console": True,
+             "mfa": False, "admin": True, "owner": False, "guest": None, "last_used": OLD,
+             "keys": [{"hint": "ab12", "created": OLD, "last_used": OLD, "active": True}]},
+        ],
+    }  # fmt: skip
+    return acc | over
+
+
+def test_omnikrux_checks():
+    ids = {h.check: h for h in idn.check_omnikrux(people(), NOW)}
+    assert set(ids) == {"idn.break-glass-no-totp", "idn.admin-unused", "idn.token-unused"}
+    assert "Root" in ids["idn.break-glass-no-totp"].evidence
+    assert "kubernetes" in ids["idn.admin-unused"].evidence
+    assert idn.check_omnikrux({"users": [], "grants": [], "tokens": []}, NOW) == []
+
+
+def test_too_many_admins_is_one_per_app():
+    users = [{"id": f"u{i}", "kind": "sso", "name": f"n{i}", "totp": True, "created_at": NEW,
+              "last_seen_at": NEW} for i in range(5)]  # fmt: skip
+    grants = [{"user_id": u["id"], "app": a, "role": "admin"} for u in users for a in ("k", "m")]
+    hits = [h for h in idn.check_omnikrux({"users": users, "grants": grants}, NOW)
+            if h.check == "idn.too-many-admins"]  # fmt: skip
+    assert sorted(h.path for h in hits) == ["k", "m"]
+
+
+def test_cloud_checks_and_null_means_not_read():
+    got = {h.check for h in idn.check_cloud(aws(), NOW)}
+    assert got == {"idn.root-used", "idn.root-keys", "idn.root-no-mfa", "idn.user-no-mfa",
+                   "idn.key-old", "idn.key-unused", "idn.cloud-admin-unused"}  # fmt: skip
+    blank = aws(root=None)
+    blank["principals"][0] |= {"mfa": None, "last_used": None, "keys": []}
+    assert idn.check_cloud(blank, NOW) == []
+
+
+def test_azure_mfa_is_always_not_checked_and_holds_findings():
+    nc = idn.cloud_not_checked({"provider": "azure", "not_checked": []})
+    assert [n["check"] for n in nc] == ["mfa"]
+    assert "idn.user-no-mfa" in idn.held_by(nc)
+
+
+def test_names_are_counted_not_shown():
+    ev = "no MFA: bob (a, b), carol@x.test and 3 more"
+    assert idn.count_items(ev) == 5
+    hidden = idn.hide_names(ev)
+    assert "bob" not in hidden and "carol" not in hidden and "5" in hidden
+    assert "carol@x.test" not in idn.hide_names("see carol@x.test")
+
+
+async def test_scan_topics_and_viewer_masking(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]  # Scan now needs something connected
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin, viewer = await app_for("admin"), await app_for("viewer", "u-vi")
+    await scan_all(admin)
+    full = (await admin.get("/api/secops/identity")).json()
+    assert full["names_hidden"] is False
+    assert {"no_mfa", "old_keys", "unused_admins", "root_used"} <= {
+        f["topic"] for f in full["findings"]}  # fmt: skip
+    assert any("bob" in f["evidence"] for f in full["findings"])
+    assert {p["id"] for p in full["places"]} == {"idn:omnikrux", "idn:cloud:1234"}
+    seen = (await viewer.get("/api/secops/identity")).text
+    assert (await viewer.get("/api/secops/identity")).json()["names_hidden"] is True
+    for name in ("bob", "Ada", "Root", "ci-token", "acme.test", "ab12"):
+        assert name not in seen
+    assert (await viewer.get("/api/secops/identity")).json()["topics"]["no_mfa"] >= 2
+    listed = (await viewer.get("/api/secops/findings?area=identity")).text
+    assert "bob" not in listed and "acme.test" not in listed
+    one = (await admin.get("/api/secops/findings?area=identity")).json()["findings"][0]["id"]
+    assert "acme.test" not in (await viewer.get(f"/api/secops/findings/{one}")).text
+
+
+async def test_unread_place_keeps_findings_and_says_why(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]  # Scan now needs something connected
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin = await app_for("admin")
+    await scan_all(admin)
+    before = (await admin.get("/api/secops/identity")).json()["findings"]
+    sec.hub.people = None
+    sec.hub.identity = {"accounts": [aws(read=False, reason="No access to the account.")]}
+    await scan_all(admin)
+    after = (await admin.get("/api/secops/identity")).json()
+    assert len(after["findings"]) == len(before)
+    places = {p["id"]: p for p in after["places"]}
+    assert places["idn:omnikrux"]["read"] is False
+    assert "No access" in places["idn:cloud:1234"]["reason"]
+
+
+async def test_removed_account_closes_its_findings(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]  # Scan now needs something connected
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin = await app_for("admin")
+    await scan_all(admin)
+    sec.hub.identity = {"accounts": []}
+    await scan_all(admin)
+    ids = {f["place_id"] for f in (await admin.get("/api/secops/identity")).json()["findings"]}
+    assert ids == {"idn:omnikrux"}

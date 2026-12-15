@@ -16,6 +16,8 @@ class FakeHub:
     clusters: list[dict] = field(default_factory=list)
     relay: dict[str, dict] = field(default_factory=dict)  # cluster id to its images answer
     kube: dict[str, dict] = field(default_factory=dict)  # "posture/c1/0" to the Kubernetes answer
+    people: dict | None = None  # the hub's people read; None: the hub has no answer
+    identity: dict | None = None  # the Cloud app's identity read through the relay
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -48,6 +50,16 @@ class FakeHub:
         @api.get("/internal/clusters")
         async def clusters() -> list[dict]:
             return hub.clusters
+
+        @api.get("/internal/secops/people")
+        async def people() -> dict:
+            if hub.people is None:
+                raise HTTPException(503, "no people")
+            return hub.people
+
+        @api.get("/internal/relay/infra/identity")
+        async def identity() -> dict:
+            return hub.identity if hub.identity is not None else {"error": "not served"}
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
         async def images(cluster: str, page: int) -> dict:

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops import clusters, code, images, reads, rules
+from omnikrux.secops import clusters, code, identity, images, reads, rules
 from omnikrux.secops.models import (
     CheckOff,
     CodeRef,
@@ -167,6 +167,10 @@ async def _run(state: Any, scan_id: str) -> int:
             except Exception as exc:  # noqa: BLE001 (the clusters part never stops the images scan)
                 log.warning("The clusters part of the scan failed (%s)", type(exc).__name__)
                 critical = 0
+            try:
+                critical += await identity.run(state, scan_id)
+            except Exception as exc:  # noqa: BLE001 (identity never stops the images scan)
+                log.warning("The identity part of the scan failed (%s)", type(exc).__name__)
             return critical + await images.run(state, scan_id)
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
