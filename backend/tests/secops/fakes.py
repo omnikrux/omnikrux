@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from omnikrux.secops import rules
+from omnikrux.secops.facts import BranchRules, OrgSettings, RepoSettings, Run
 from omnikrux.secops.platforms import FixPr, PlatformError, Repo
 
 TOKEN = "ghp_tokenTOKENtoken0123456789"
@@ -21,6 +22,12 @@ class FakePlatform:
     opened: list[dict] = field(default_factory=list)
     events: list[str] | None = None
     head: str = "abc123"
+    branch_rules: dict[str, BranchRules] = field(default_factory=dict)  # repo name to its rules
+    missing: dict[str, dict[str, str]] = field(default_factory=dict)  # repo name to its missing
+    org_list: list[OrgSettings] = field(default_factory=list)
+    run_list: dict[str, list[Run]] = field(default_factory=dict)  # repo name to its runs
+    run_error: dict[str, PlatformError] = field(default_factory=dict)
+    run_calls: list[tuple[str, object]] = field(default_factory=list)
 
     def make(self, kind, token, base_url=None):
         self.tokens.append(token)
@@ -37,7 +44,7 @@ class FakePlatform:
         self.trees.append(repo.full_name)
         if (exc := self.raise_on_tree.pop(repo.full_name, None)) is not None:
             raise exc
-        return list(self.files[repo.full_name])
+        return [*self.files[repo.full_name], "CODEOWNERS"]  # listed, never read: no owner finding
 
     async def read(self, repo: Repo, path: str) -> str | None:
         return self.files[repo.full_name].get(path)
@@ -59,6 +66,21 @@ class FakePlatform:
             raise PlatformError("not_found", "no such pull request")
         return self.states[number]
 
+    async def settings(self, repo: Repo) -> RepoSettings:
+        branch = self.branch_rules.get(repo.full_name, BranchRules("main"))
+        return RepoSettings(repo.id, branch, missing=self.missing.get(repo.full_name, {}))
+
+    async def orgs(self) -> list[OrgSettings]:
+        return self.org_list
+
+    async def runs(self, repo: Repo, since):
+        self.run_calls.append((repo.full_name, since))
+        for run in self.run_list.get(repo.full_name, []):
+            if run.created > since:
+                yield run
+        if (exc := self.run_error.pop(repo.full_name, None)) is not None:
+            raise exc
+
     async def aclose(self) -> None:
         pass
 
@@ -67,6 +89,7 @@ CHECKS = {
     "docker.latest": rules.Check("docker.latest", "dockerfile", "docker", "Image uses latest", "high"),
     "gha.secret": rules.Check("gha.secret", "cicd", "github", "Password in workflow", "critical"),
 }  # fmt: skip
+CHECKS |= {k: v for k, v in rules.CHECKS.items() if v.area in ("platform", "identity", "runs")}
 
 
 def wanted(path: str) -> bool:

@@ -70,6 +70,8 @@ class Repo(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     files_read: Mapped[int] = mapped_column(Integer, default=0)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Run history is read up to here; it moves only after a complete read.
+    runs_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Finding(Base):
@@ -106,6 +108,8 @@ class Finding(Base):
     accept_until: Mapped[date | None] = mapped_column(Date, nullable=True)
     accepted_by: Mapped[str | None] = mapped_column(String, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # For findings with no file: "Branch protection on main", "Organization acme".
+    place: Mapped[str] = mapped_column(String, default="")
 
 
 class CheckOff(Base):
@@ -161,3 +165,34 @@ class Fix(Base):
     created_by: Mapped[str] = mapped_column(String)
     opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     opened_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class RunRow(Base):
+    """One finished pipeline run, summarised (no logs). Kept 90 days, one row per platform run."""
+
+    __tablename__ = "secops_runs"
+    __table_args__ = (UniqueConstraint("repo_id", "run_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    repo_id: Mapped[str] = mapped_column(String, index=True)
+    run_id: Mapped[str] = mapped_column(String)
+    pipeline: Mapped[str] = mapped_column(String)
+    commit: Mapped[str] = mapped_column(String)
+    branch: Mapped[str] = mapped_column(String)
+    event: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    created: Mapped[datetime] = mapped_column(DateTime)
+    finished: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    jobs: Mapped[list] = mapped_column(JSON)
+
+
+class Gap(Base):
+    """A part a scan could not read: the right the token needs. Replaced on every scan of its
+    repo (`repo_id`) or organization (`org`)."""
+
+    __tablename__ = "secops_gaps"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, index=True)
+    repo_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    org: Mapped[str | None] = mapped_column(String, nullable=True)
+    field: Mapped[str] = mapped_column(String)
+    need: Mapped[str] = mapped_column(String)
