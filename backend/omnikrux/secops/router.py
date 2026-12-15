@@ -34,7 +34,17 @@ from sqlalchemy import func, select
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.secops import rules, scanner
-from omnikrux.secops.models import CheckOff, Connection, Finding, Fix, Repo, Scan, new_id, utc
+from omnikrux.secops.models import (
+    CheckOff,
+    Connection,
+    Finding,
+    Fix,
+    RegistryConn,
+    Repo,
+    Scan,
+    new_id,
+    utc,
+)
 from omnikrux.security.identity import role_check
 from omnikrux.web_security import is_cross_origin
 
@@ -56,7 +66,9 @@ async def refuse_cross_origin(request: Request) -> None:
 ROLES = role_check(
     "secops",
     admin=frozenset({"/api/secops/connections", "/api/secops/connections/{connection_id}",
-                     "/api/secops/checks/off", "/api/secops/checks/off/{off_id}"}),
+                     "/api/secops/checks/off", "/api/secops/checks/off/{off_id}",
+                     "/api/secops/registries", "/api/secops/registries/{registry_id}",
+                     "/api/secops/settings/signing"}),
 )  # fmt: skip
 DEPENDS = [Depends(refuse_cross_origin), Depends(ROLES)]
 router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
@@ -279,6 +291,8 @@ async def scan(body: ScanIn, request: Request) -> dict:
             ids = [(await connection_or_404(session, body.connection_id)).id]
         else:
             ids = list(await session.scalars(select(Connection.id)))
+            if await session.scalar(select(func.count()).select_from(RegistryConn)):
+                ids.append(scanner.IMAGES)  # the images of clusters and registries too
     if not ids:
         raise fail(409, "no_connection", "Connect GitHub, GitLab or Azure DevOps first.")
     started = [await scanner.start(state, i, actor_of(request)) for i in ids]
@@ -352,7 +366,8 @@ async def findings(
     request: Request,
     status: Literal["open", "accepted", "fixed", "gone", "all"] = "open",
     repo_id: str | None = None,
-    area: Literal["cicd", "dockerfile", "platform", "identity", "runs"] | None = None,
+    area: Literal["cicd", "dockerfile", "platform", "identity", "runs", "images", "code"]
+    | None = None,
     severity: Literal["critical", "high", "medium", "low"] | None = None,
 ) -> dict:
     query = select(Finding)

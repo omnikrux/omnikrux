@@ -109,3 +109,36 @@ def scan(files, facts) -> list[rules.Hit]:
                                       "Password in workflow", "Anyone with read access sees it.",
                                       "PASSWORD=***", (), "Move it to a secret."))  # fmt: skip
     return hits
+
+
+class FakeTools:
+    """Trivy and cosign stand-ins: a fresh database, no code hits, and no network."""
+
+    def __init__(self, state):
+        self.state = state
+        self.hits: list = []
+        self.sbom = b'{"components": []}'
+        self.refreshed = 0
+        self.error = None  # a ToolError raised by refresh_db
+        self.age = None  # None means a minute old
+
+    def db_age(self, cache):
+        from datetime import timedelta
+
+        return self.age or self.state.clock() - timedelta(minutes=1)
+
+    async def refresh_db(self, cache):
+        self.refreshed += 1
+        if self.error:
+            raise self.error
+
+    async def scan_fs(self, folder, cache):
+        return list(self.hits), self.sbom
+
+    async def scan_image(self, ref, cache, auth):
+        raise AssertionError("no image scan expected")
+
+    async def verify(self, ref, keys, identities, auth):
+        from omnikrux.secops.imagefacts import Signature
+
+        return Signature("unsigned")

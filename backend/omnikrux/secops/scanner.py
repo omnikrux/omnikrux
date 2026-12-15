@@ -14,15 +14,18 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops import reads, rules
+from omnikrux.secops import code, images, reads, rules
 from omnikrux.secops.models import (
     CheckOff,
+    CodeRef,
     Connection,
     Finding,
     Fix,
     Gap,
+    PackageRow,
     Repo,
     RunRow,
+    Sbom,
     Scan,
     new_id,
     utc,
@@ -43,7 +46,8 @@ TICK_SECONDS = 60
 UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
 LIVE = ("open", "accepted")
 FILE_AREAS = frozenset({"cicd", "dockerfile"})
-TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline"}  # else "file"
+TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline", "images": "image"}
+IMAGES = "images"  # the connection id of the scan of images (clusters and registries)
 
 PLATFORM_SAYS = {
     "auth": "The platform refused the token. Give the connection a new token.",
@@ -155,6 +159,10 @@ async def _run(state: Any, scan_id: str) -> int:
         conn = await session.get(Connection, scan.connection_id) if scan else None
         if scan is None:
             return 0
+        if scan.connection_id == IMAGES:
+            scan.state, scan.resume_at, scan.error = "running", None, None
+            await session.commit()
+            return await images.run(state, scan_id)
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
             await session.commit()
@@ -268,6 +276,7 @@ async def scan_repo(
                 unread += 1
             else:
                 files[path] = text
+        code_files, code_notes = await code.read_files(platform, repo, paths, files)
     except PlatformError as exc:
         if exc.code == "rate_limited":
             raise
@@ -305,6 +314,12 @@ async def scan_repo(
     async with state.sessionmaker() as session:
         new_critical += await keep(state, session, scan_id, row.id, hits, files, frozenset(paths),
                                    complete=not notes, areas=FILE_AREAS)  # fmt: skip
+        await session.commit()
+    new_critical += await code.scan_repo(
+        state, row, code_files, frozenset(paths), scan_id, complete=not code_notes
+    )
+    notes += code_notes
+    async with state.sessionmaker() as session:
         stored = await session.get(Repo, row.id)
         stored.state = "partly" if notes else "checked"
         stored.note = " ".join(notes) or None
@@ -423,7 +438,7 @@ async def keep(
     today = now.date()
     off = await checks_off(session, repo_id)
     existing = {
-        _key(f.area, f.check_id, f.path, f.evidence): f
+        _key(f.area, f.check_id, f.path, f.evidence, f.place): f
         for f in await session.scalars(select(Finding).where(Finding.repo_id == repo_id))
         if f.area in areas
     }
@@ -432,7 +447,7 @@ async def keep(
     added = 0
     for hit in hits:
         check = rules.CHECKS.get(hit.check)
-        key = _key(check.area if check else "", hit.check, hit.path, hit.evidence)
+        key = _key(check.area if check else "", hit.check, hit.path, hit.evidence, hit.place)
         if hit.check in off or check is None or key in hit_keys:
             continue
         hit_keys.add(key)
@@ -440,9 +455,9 @@ async def keep(
         if finding is None:
             finding = Finding(id=new_id("fnd"), repo_id=repo_id, check_id=hit.check,
                               path=hit.path, evidence=hit.evidence, first_seen=now)  # fmt: skip
-            finding.target_kind = TARGET_KIND.get(check.area, "file")
             finding.target = {} if check.area in FILE_AREAS else (
                 {"pipeline": hit.path} if check.area == "runs" else {"place": hit.place})  # fmt: skip
+            finding.target_kind = TARGET_KIND.get(check.area, "file")
             session.add(finding)
             finding.status, finding.due = "open", due_for(hit.severity, today)
             added += 1
@@ -458,6 +473,8 @@ async def keep(
         finding.place, finding.evidence = hit.place, hit.evidence
         finding.why, finding.steps, finding.last_seen = hit.why, hit.steps, now
         finding.edits = [{"path": e.path, "old": e.old, "new": e.new} for e in hit.edits]
+        if hit.target is not None:
+            finding.target = hit.target
     for key, finding in existing.items():
         if key in hit_keys or finding.status not in LIVE:
             continue
@@ -482,10 +499,14 @@ async def keep(
     return new_critical
 
 
-def _key(area: str, check_id: str, path: str, evidence: str) -> tuple[str, str, str]:
+def _key(
+    area: str, check_id: str, path: str, evidence: str, place: str = ""
+) -> tuple[str, str, str]:
     """A file finding is its line (it keeps its history when the line moves). Settings, identity
     and run findings are one per check and place: their evidence (a share, a list of names)
     changes from scan to scan and must not make a new finding."""
+    if area in ("images", "code"):  # one finding per image, or per file and package, rule or id
+        return (check_id, path, place)
     return (check_id, path, evidence if area in FILE_AREAS or not area else "")
 
 
@@ -562,6 +583,13 @@ async def forget(session, connection_id: str) -> None:
     await session.execute(delete(CheckOff).where(CheckOff.repo_id.in_(repo_ids)))
     await session.execute(delete(Repo).where(Repo.connection_id == connection_id))
     await session.execute(delete(Scan).where(Scan.connection_id == connection_id))
+    # What the repos' files gave: packages, SBOMs, the images they name, the code gaps.
+    await session.execute(delete(PackageRow).where(PackageRow.source_kind == "repo",
+                                                   PackageRow.source_id.in_(repo_ids)))  # fmt: skip
+    await session.execute(
+        delete(Sbom).where(Sbom.source_kind == "repo", Sbom.source_id.in_(repo_ids))
+    )
+    await session.execute(delete(CodeRef).where(CodeRef.repo_id.in_(repo_ids)))
 
 
 async def tick(state: Any) -> None:
@@ -580,6 +608,12 @@ async def tick(state: Any) -> None:
             )).first()  # fmt: skip
             if last is None or now - utc(last) >= EVERY:
                 await start(state, conn.id, "Security, the daily scan")
+        last = (await session.scalars(
+            select(Scan.started_at).where(Scan.connection_id == IMAGES)
+            .order_by(Scan.started_at.desc()).limit(1)
+        )).first()  # fmt: skip
+        if last is None or now - utc(last) >= EVERY:
+            await start(state, IMAGES, "Security, the daily scan")
     if state.fixes_looked_at is None or now - state.fixes_looked_at >= FIX_LOOK:
         state.fixes_looked_at = now
         await look_at_fixes(state)

@@ -3,6 +3,7 @@ hub signs people in, keeps the audit and sends the notices (`omnikrux.appkit`)."
 
 import asyncio
 import os
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -23,9 +24,10 @@ from omnikrux.appkit import (
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.secops import fixes, pipelines, scanner
+from omnikrux.secops import api, code, fixes, pipelines, scanner
 from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
+from omnikrux.secops.registries import make_registry
 from omnikrux.secops.router import fail
 from omnikrux.secops.router import router as secops_router
 from omnikrux.security.secrets import SecretBox
@@ -69,6 +71,12 @@ def create_app(
         state.clock = lambda: datetime.now(UTC)
         state.box = SecretBox.from_settings(settings)
         state.make_platform = make_platform
+        state.make_registry = make_registry
+        state.tools = code.Tools()
+        state.data_dir = settings.data_dir
+        state.trivy_cache = settings.data_dir / "trivy"
+        state.trivy_lock = asyncio.Lock()  # one Trivy database refresh at a time
+        shutil.rmtree(settings.data_dir / "tmp", ignore_errors=True)  # copies a stopped scan left
         state.scans = {}  # scan id to its running task
         state.fixes_looked_at = None
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
@@ -93,6 +101,7 @@ def create_app(
     app.include_router(secops_router)
     app.include_router(fixes.router)
     app.include_router(pipelines.router)
+    app.include_router(api.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

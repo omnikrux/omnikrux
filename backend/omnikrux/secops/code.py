@@ -1,0 +1,385 @@
+"""The Code area: dependencies, secrets and misconfigurations in a repo's files, found by Trivy
+on a temporary copy of the files the scan already read. Hits go through `scanner.keep`; a part
+that could not be checked is a Gap named "code", never a pass. The same pass records which
+images the files name (`CodeRef`) so a newer tag can be proposed as a fix."""
+
+import json
+import logging
+import re
+import shutil
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from sqlalchemy import delete
+
+from omnikrux.secops import imagenames
+from omnikrux.secops.imagefacts import CodeHit
+from omnikrux.secops.models import CodeRef, Gap, PackageRow, Repo, Sbom, new_id
+from omnikrux.secops.platforms import PlatformError
+from omnikrux.secops.rules.base import Edit, Hit, mask, repl
+from omnikrux.secops.tools import ToolError, cosign, trivy
+
+log = logging.getLogger(__name__)
+
+MAX_CODE_FILES = 300
+REFRESH = timedelta(hours=24)  # the Trivy database is fetched when older than this
+STALE = timedelta(hours=48)  # older than this: Trivy results are not trusted
+LOCKS = {
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "package.json", "requirements.txt",
+    "poetry.lock", "Pipfile.lock", "uv.lock", "go.mod", "go.sum", "Cargo.lock", "Gemfile.lock",
+    "composer.lock", "pom.xml", "build.gradle",
+}  # fmt: skip
+SECRETY = (".env", ".pem", ".properties", ".ini", ".cfg", ".conf", ".tfvars", ".tf")
+K8S_DIRS = ("k8s", "kubernetes", "manifests", "deploy", "helm", "charts", "chart", "kustomize")
+SKIP_DIRS = ("node_modules", "vendor", ".git", "dist", "build", "testdata", "fixtures")
+DB_OLD = (
+    "The Trivy vulnerability database is older than two days and could not be refreshed, "
+    "so code was not checked. OmniKrux tries again on the next scan."
+)
+
+
+def wanted(path: str) -> bool:
+    p = PurePosixPath(path.replace("\\", "/"))
+    if any(part in SKIP_DIRS for part in p.parts[:-1]):
+        return False
+    name = p.name
+    if name in LOCKS or name.startswith(".env") or name.lower().startswith("docker-compose"):
+        return True
+    if name.endswith(SECRETY):
+        return True
+    return (
+        name.endswith((".yaml", ".yml"))
+        and any(d in K8S_DIRS for d in p.parts[:-1])
+        or (name in ("Chart.yaml", "values.yaml"))
+    )
+
+
+async def read_files(
+    platform, repo, paths, files: dict[str, str]
+) -> tuple[dict[str, str], list[str]]:
+    """The files Code needs: what the scan already read plus the other wanted ones (capped).
+    A rate limit goes up and pauses the scan."""
+    want = sorted(p for p in paths if wanted(p) and p not in files)
+    out = {p: t for p, t in files.items() if wanted(p) or _is_docker(p)}
+    notes = []
+    for path in want[:MAX_CODE_FILES]:
+        try:
+            text = await platform.read(repo, path)
+        except PlatformError as exc:
+            if exc.code == "rate_limited":
+                raise
+            continue
+        if text is not None:
+            out[path] = text
+    if len(want) > MAX_CODE_FILES:
+        notes.append(
+            f"Checked the first {MAX_CODE_FILES} of {len(want)} dependency and config files."
+        )
+    return out, notes
+
+
+def _is_docker(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return name.startswith("Dockerfile") or name.endswith(".dockerfile")
+
+
+class Tools:
+    """The programs Security runs, in one place so tests can swap them."""
+
+    db_age = staticmethod(trivy.db_age)
+    refresh_db = staticmethod(trivy.refresh_db)
+    scan_fs = staticmethod(trivy.scan_fs)
+    scan_image = staticmethod(trivy.scan_image)
+    verify = staticmethod(cosign.verify)
+
+
+async def database(state: Any) -> str | None:
+    """Make sure Trivy has a recent database. None when it does; else why code and images
+    could not be checked, in plain words."""
+    async with state.trivy_lock:
+        now = state.clock()
+        age = state.tools.db_age(state.trivy_cache)
+        if age is None or now - age >= REFRESH:
+            try:
+                await state.tools.refresh_db(state.trivy_cache)
+            except ToolError as exc:
+                if age is None or now - age >= STALE:
+                    return exc.message
+            age = state.tools.db_age(state.trivy_cache)
+        if age is None:
+            return "Trivy has no vulnerability database yet."
+        if now - age >= STALE:
+            return DB_OLD
+    return None
+
+
+# ---------------------------------------------------------------- images the files name
+
+_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE)
+_IMAGE = re.compile(r"^(\s*-?\s*image:\s*[\"']?)([^\s\"'#]+)")
+_REPO = re.compile(r"^(\s*)repository:\s*[\"']?([^\s\"'#]+)")
+_TAG = re.compile(r"^(\s*)tag:\s*[\"']?([^\s\"'#]+)")
+
+
+def _window(text: str, idx: int) -> tuple[str, int] | None:
+    """The smallest run of lines around line `idx` that occurs once in the file, and where that
+    run's text starts inside the file's line `idx` offset."""
+    lines = text.split("\n")
+    a = b = idx
+    while True:
+        old = "\n".join(lines[a : b + 1])
+        if text.count(old) == 1:
+            return old, sum(len(x) + 1 for x in lines[a:idx])
+        if a > 0:
+            a -= 1
+        elif b < len(lines) - 1:
+            b += 1
+        else:
+            return None
+
+
+def refs_in(path: str, text: str) -> list[dict]:
+    """[{key, tag, old, start, length}] for each image with a tag these lines name."""
+    out = []
+    lines = text.split("\n")
+
+    def add(idx: int, name: str, col: int, tag: str) -> None:
+        win = _window(text, idx)
+        if win is None or not tag:
+            return
+        old, off = win
+        out.append({"key": name, "tag": tag, "old": old, "start": off + col, "length": len(tag)})
+
+    for i, line in enumerate(lines):
+        if _is_docker(path):
+            m = _FROM.match(line)
+            if m:
+                parsed = imagenames.split(m[1])
+                if parsed and parsed[2] and not parsed[3]:
+                    add(
+                        i,
+                        imagenames.key_of(parsed[0], parsed[1]),
+                        line.index(m[1]) + len(m[1]) - len(parsed[2]),
+                        parsed[2],
+                    )
+        elif path.endswith((".yaml", ".yml")):
+            m = _IMAGE.match(line)
+            if m:
+                parsed = imagenames.split(m[2])
+                if parsed and parsed[2] and not parsed[3]:
+                    add(
+                        i,
+                        imagenames.key_of(parsed[0], parsed[1]),
+                        len(m[1]) + len(m[2]) - len(parsed[2]),
+                        parsed[2],
+                    )
+                continue
+            r = _REPO.match(line)
+            if r:
+                for j in range(i + 1, min(i + 4, len(lines))):
+                    t = _TAG.match(lines[j])
+                    if t and t[1] == r[1]:
+                        parsed = imagenames.split(r[2])
+                        if parsed and not parsed[2]:
+                            add(j, imagenames.key_of(parsed[0], parsed[1]),
+                                lines[j].index(t[2]), t[2])  # fmt: skip
+                        break
+    return out
+
+
+# ---------------------------------------------------------------- dependency fixes
+
+
+def _version_choice(installed: str, fixed: str) -> str:
+    """Trivy lists several fixed versions ("1.2.9, 2.0.1"): the one on the installed major, else the first."""
+    options = [v.strip() for v in fixed.split(",") if v.strip()]
+    major = installed.lstrip("v").split(".")[0]
+    for v in options:
+        if v.lstrip("v").split(".")[0] == major:
+            return v
+    return options[0] if options else fixed
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def bump_edit(
+    lock: str, files: dict[str, str], package: str, installed: str, fixed: str
+) -> Edit | None:
+    """Raise the version in the manifest line (never in a lockfile: the user's install step
+    refreshes that). None when the manifest has no such line."""
+    fixed = _version_choice(installed, fixed)
+    folder = str(PurePosixPath(lock).parent)
+    sibling = lambda n: n if folder in ("", ".") else f"{folder}/{n}"
+    name = PurePosixPath(lock).name
+    if name in ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "package.json"):
+        path = sibling("package.json")
+        text = files.get(path)
+        rx = re.compile(rf'^(\s*"{re.escape(package)}"\s*:\s*")([\^~]?)([^"]+)(")')
+        new = lambda m: f"{m[1]}{m[2]}{fixed.lstrip('v')}{m[4]}"
+    elif name in ("requirements.txt",):
+        path, text = lock, files.get(lock)
+        rx = re.compile(rf"^({re.escape(package)}\s*(?:==|>=|~=)\s*)([\w.\-+]+)()", re.IGNORECASE)
+        new = lambda m: f"{m[1].replace('>=', '==').replace('~=', '==')}{fixed}"
+    elif name in ("go.mod", "go.sum"):
+        path = sibling("go.mod")
+        text = files.get(path)
+        rx = re.compile(rf"^(\s*(?:require\s+)?{re.escape(package)}\s+)(v[\w.\-+]+)()")
+        new = lambda m: f"{m[1]}v{fixed.lstrip('v')}"
+    else:
+        return None
+    if text is None:
+        return None
+    for i, line in enumerate(text.split("\n")):
+        m = rx.match(line.rstrip("\r"))
+        if m:
+            return repl(path, text, i, new(m))
+    return None
+
+
+# ---------------------------------------------------------------- hits
+
+SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
+    """Trivy's rows as Security hits: one per package and lockfile, one per secret, one per
+    misconfiguration. A secret's text is only ever its masked form."""
+    out: list[Hit] = []
+    deps: dict[tuple[str, str, str], list[CodeHit]] = {}
+    seen: dict[tuple[str, str], int] = {}
+    for h in sorted(raw, key=lambda h: (h.path, h.line or 0, h.check)):
+        if h.kind == "dependency":
+            deps.setdefault((h.path, h.package, h.installed), []).append(h)
+            continue
+        n = seen[(h.path, h.check)] = seen.get((h.path, h.check), 0) + 1
+        suffix = "" if n == 1 else f" #{n}"
+        secret = h.kind == "secret"
+        check = "code.secret" if secret else "code.config"
+        evidence = mask(h.evidence)[:300] + suffix
+        out.append(Hit(
+            check, h.severity, h.path, h.line, h.title,
+            "A secret in a file is readable by everyone with the repo and stays in its history."
+            if secret else "Trivy found a risky setting in this file.",
+            evidence, (),
+            "Remove the secret from the file, revoke it where it was issued, and keep it in a secret store."
+            if secret else "Change the setting as the rule describes.",
+            h.check + suffix, {"rule": h.check},
+        ))  # fmt: skip
+    for (path, package, installed), hs in sorted(deps.items()):
+        worst = min(hs, key=lambda h: SEV[h.severity]).severity
+        fixes = [h for h in hs if h.fixed]
+        fixed = fixes[0].fixed if fixes else None
+        edit = bump_edit(path, files, package, installed, fixed) if fixed else None
+        vulns = [{"id": h.check, "severity": h.severity, "fixed": h.fixed, "title": h.title}
+                 for h in sorted(hs, key=lambda h: (SEV[h.severity], h.check))]  # fmt: skip
+        out.append(Hit(
+            "code.dependency", worst, path, None,
+            f"{package} {installed}: {_plural(len(hs), 'known vulnerability')}",
+            "This version of the package has known vulnerabilities.",
+            package, (edit,) if edit else (),
+            f"Update {package} to {_version_choice(installed, fixed)} and refresh the lockfile." if fixed
+            else f"No fixed version of {package} exists yet. Watch for one or replace the package.",
+            package,
+            {"package": package, "installed": installed, "fixed": fixed, "lockfile": path,
+             "vulns": vulns},
+        ))  # fmt: skip
+    return out
+
+
+# ---------------------------------------------------------------- the scan of one repo
+
+
+def sbom_packages(body: bytes) -> list[tuple[str, str, str, str]]:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return []
+    out = []
+    for c in data.get("components") or []:
+        name, version = c.get("name"), c.get("version")
+        if name and version:
+            purl = c.get("purl") or ""
+            out.append(
+                (name, str(version), purl, purl.split(":", 1)[-1].split("/", 1)[0] if purl else "")
+            )
+    return out
+
+
+async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id: str, *,
+                    complete: bool = True) -> int:  # fmt: skip
+    """Check the dependencies, secrets and configuration of one repo; the number of new
+    critical findings. Failure of Trivy is a gap and leaves the findings as they were."""
+    from omnikrux.secops import scanner  # the scanner imports this module
+
+    await _record_refs(state, row.id, files)
+    reason = await database(state)
+    gap = reason
+    new_critical = 0
+    if reason is None:
+        folder = Path(state.data_dir) / "tmp" / uuid.uuid4().hex
+        try:
+            _write(folder, files)
+            raw, sbom = await state.tools.scan_fs(folder, state.trivy_cache)
+        except ToolError as exc:
+            gap = exc.message
+        except OSError:
+            gap = "The files could not be copied for scanning."
+        else:
+            gap = None
+            hits = to_hits(raw, files)
+            async with state.sessionmaker() as session:
+                new_critical = await scanner.keep(
+                    state, session, scan_id, row.id, hits, files, frozenset(paths),
+                    complete=complete, areas=frozenset({"code"}),
+                )  # fmt: skip
+                await _store_packages(session, row.id, sbom)
+                await session.commit()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    async with state.sessionmaker() as session:
+        await session.execute(delete(Gap).where(Gap.repo_id == row.id, Gap.field == "code"))
+        if gap:
+            session.add(Gap(id=new_id("gap"), connection_id=row.connection_id, repo_id=row.id,
+                            field="code", need=gap))  # fmt: skip
+        await session.commit()
+    return new_critical
+
+
+def _write(folder: Path, files: dict[str, str]) -> None:
+    root = folder.resolve()
+    for path, text in files.items():
+        target = (root / path).resolve()
+        if root not in target.parents:  # never outside the temporary folder
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="")
+
+
+async def _store_packages(session, repo_id: str, sbom: bytes) -> None:
+    await session.execute(delete(PackageRow).where(PackageRow.source_kind == "repo",
+                                                   PackageRow.source_id == repo_id))  # fmt: skip
+    await session.execute(delete(Sbom).where(Sbom.source_kind == "repo", Sbom.source_id == repo_id))
+    for name, version, purl, kind in sbom_packages(sbom):
+        session.add(PackageRow(id=new_id("pkg"), source_kind="repo", source_id=repo_id, name=name,
+                               name_lower=name.lower(), version=version, purl=purl, kind=kind))  # fmt: skip
+    session.add(Sbom(id=new_id("sbom"), source_kind="repo", source_id=repo_id, body=sbom,
+                     created_at=datetime.now(UTC)))  # fmt: skip
+
+
+async def _record_refs(state: Any, repo_id: str, files: dict[str, str]) -> None:
+    async with state.sessionmaker() as session:
+        await session.execute(delete(CodeRef).where(CodeRef.repo_id == repo_id))
+        for path, text in sorted(files.items()):
+            for r in refs_in(path, text):
+                session.add(CodeRef(id=new_id("ref"), repo_id=repo_id, path=path, key=r["key"],
+                                    tag=r["tag"], old=r["old"], start=r["start"],
+                                    length=r["length"]))  # fmt: skip
+        await session.commit()
