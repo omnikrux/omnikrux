@@ -36,11 +36,11 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def scrub(text: str, secrets: Sequence[str] = ()) -> str:
+def scrub(text: str, secrets: Sequence[str] = (), limit: int = 300) -> str:
     for s in secrets:
         if s:
             text = text.replace(s, "***")
-    return mask(re.sub(r"\s+", " ", text).strip())[:300]
+    return mask(re.sub(r"\s+", " ", text).strip())[:limit]
 
 
 async def run(
@@ -62,13 +62,16 @@ async def run(
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         raise ToolError(
             "timeout", f"{os.path.basename(argv[0])} took longer than {int(timeout)} seconds"
         ) from None
+    finally:
+        # Also when the caller is cancelled: no child may outlive its login.
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     return (
         proc.returncode or 0,
         out.decode(errors="replace"),
-        scrub(err.decode(errors="replace"), secrets),
+        scrub(err.decode(errors="replace"), secrets, 2000),
     )

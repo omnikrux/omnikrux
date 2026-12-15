@@ -36,7 +36,7 @@ def parse_signer(out: str) -> tuple[str, str]:
     return "", ""
 
 
-def parse_bundle_identity(out: str) -> str:
+def parse_bundle_identity(out: str, accept: str = "") -> str:
     """The workflow identity (certificate SAN) from `cosign download signature` bundle lines.
     cosign 3's verify JSON leaves it out, the signing certificate in the bundle has it."""
     for line in out.splitlines():
@@ -47,7 +47,11 @@ def parse_bundle_identity(out: str) -> str:
             san = x509.load_der_x509_certificate(der).extensions.get_extension_for_class(
                 x509.SubjectAlternativeName
             )
-            return next(iter(san.value.get_values_for_type(x509.UniformResourceIdentifier)), "")
+            for uri in san.value.get_values_for_type(x509.UniformResourceIdentifier):
+                if re.search(
+                    accept, uri
+                ):  # a stranger may attach more signatures: show the accepted one
+                    return uri
         except (ValueError, KeyError, TypeError, x509.ExtensionNotFound):
             continue
     return ""
@@ -69,7 +73,10 @@ async def verify(
     identities: Sequence[tuple[str, str]],
     auth: tuple[str, str] | None,
 ) -> Signature:
-    target = ref_text(ref)
+    try:
+        target = ref_text(ref)
+    except ToolError as e:
+        return Signature("not_checked", note=e.message)
     # mkdtemp is 0700; the login file and the public keys are deleted with it.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -81,7 +88,7 @@ async def verify(
         secrets = tuple(auth) if auth else ()
 
         async def cosign(*argv: str) -> tuple[int, str, str]:
-            return await run([COSIGN, *argv, target], env, 90, secrets)
+            return await run([COSIGN, *argv, "--", target], env, 90, secrets)
 
         key_files = []
         for i, (name, pem) in enumerate(keys):
@@ -94,7 +101,7 @@ async def verify(
                 "ours_keyless",
                 "",
                 iss,
-                ["--certificate-identity-regexp", rx, "--certificate-oidc-issuer", iss],
+                [f"--certificate-identity-regexp={rx}", f"--certificate-oidc-issuer={iss}"],
             )
             for iss, rx in identities
         ]
@@ -105,52 +112,56 @@ async def verify(
                 if code == 0:
                     who, iss = parse_signer(out)
                     if not who and not name:
-                        who = await _identity(cosign)
+                        who = await _identity(cosign, args[0].split("=", 1)[1])
                     prov = await _provenance(cosign, args)
                     return Signature(state, who or name, iss or issuer, prov)  # type: ignore[arg-type]
-                if _UNREACHABLE.search(err) and not _NO_SIG.search(err):
+                if not _NO_SIG.search(err):
                     problems.append(err)
             if problems:
                 return Signature(
-                    "not_checked", note=f"The registry did not answer cosign: {problems[0]}"
+                    "not_checked", note=f"cosign could not check it: {problems[0][:300]}"
                 )
             # Nobody we accept: is it signed at all? Any keyless signature, then any stored signature.
-            code, out, _ = await cosign(
+            code, out, err = await cosign(
                 "verify",
                 "--output",
                 "json",
-                "--certificate-identity-regexp",
-                ".*",
-                "--certificate-oidc-issuer-regexp",
-                ".*",
+                "--certificate-identity-regexp=.*",
+                "--certificate-oidc-issuer-regexp=.*",
             )
             if code == 0:
                 who, iss = parse_signer(out)
                 return Signature("other", who, iss)
+            if not _NO_SIG.search(err):
+                return Signature("not_checked", note=f"cosign could not check it: {err[:300]}")
             code, out, err = await cosign("download", "signature")
             if code == 0 and out.strip():
                 return Signature("other")
-            if code and _UNREACHABLE.search(err) and not _NO_SIG.search(err):
-                return Signature("not_checked", note=f"The registry did not answer cosign: {err}")
+            if code and not _NO_SIG.search(err):
+                return Signature("not_checked", note=f"cosign could not check it: {err[:300]}")
             return Signature("unsigned")
         except ToolError as e:
             return Signature("not_checked", note=e.message)
 
 
-async def _identity(cosign) -> str:
+async def _identity(cosign, accept: str) -> str:
     try:
         code, out, _ = await cosign("download", "signature")
     except ToolError:
         return ""
-    return parse_bundle_identity(out) if code == 0 else ""
+    return parse_bundle_identity(out, accept) if code == 0 else ""
 
 
 async def _provenance(cosign, args: list[str]) -> bool | None:
     for kind in ("slsaprovenance", "slsaprovenance1"):
         try:
-            code, _, _ = await cosign("verify-attestation", "--type", kind, *args)
+            code, _, err = await cosign("verify-attestation", "--type", kind, *args)
         except ToolError:
             return None
         if code == 0:
             return True
+        if not _NO_SIG.search(err) and not re.search(
+            r"no (matching )?attestations|not found", err, re.IGNORECASE
+        ):
+            return None  # the check itself failed: not "no provenance"
     return False

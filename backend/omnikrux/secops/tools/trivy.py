@@ -207,9 +207,23 @@ async def scan_fs(folder: Path, cache: Path) -> tuple[list[CodeHit], bytes]:
     return parse_fs(data), sbom
 
 
+_PARTS = (
+    ("registry", r"[A-Za-z0-9][A-Za-z0-9.\-]*(:\d+)?"),
+    ("repository", r"[A-Za-z0-9][A-Za-z0-9._/\-]*"),
+)
+
+
 def ref_text(ref: ImageRef) -> str:
+    """The image as one argument. Parts that could pass for a flag or hold spaces are refused."""
+    for (what, rx), v in zip(_PARTS, (ref.registry, ref.repository), strict=True):
+        if not re.fullmatch(rx, v):
+            raise ToolError("failed", f"The image {what} is not a valid name")
     if ref.digest:
+        if not re.fullmatch(r"sha256:[0-9a-f]{16,}", ref.digest):
+            raise ToolError("failed", "The image digest is not valid")
         return f"{ref.registry}/{ref.repository}@{ref.digest}"
+    if ref.tag and not re.fullmatch(r"\w[\w.\-]*", ref.tag):
+        raise ToolError("failed", "The image tag is not valid")
     return f"{ref.registry}/{ref.repository}:{ref.tag or 'latest'}"
 
 

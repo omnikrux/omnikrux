@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -128,7 +129,9 @@ def test_verify_states(monkeypatch):
     # signed by someone else: only the wildcard verify works
     fake, _ = _fake_cosign(
         lambda a, e: (
-            (0, load("cosign_verify.json"), "") if ".*" in a else (1, "", "no matching signatures")
+            (0, load("cosign_verify.json"), "")
+            if "--certificate-identity-regexp=.*" in a
+            else (1, "", "no matching signatures")
         )
     )
     monkeypatch.setattr(cosign, "run", fake)
@@ -157,6 +160,7 @@ def test_verify_login_file_is_private_and_removed(monkeypatch):
     fake, _ = _fake_cosign(script)
     monkeypatch.setattr(cosign, "run", fake)
     asyncio.run(cosign.verify(REF, [], [("https://i", "^x")], ("u", "tok")))
+    assert seen["mode"] == 0 or os.name == "nt"
     assert not seen["dir"].exists()
 
 
@@ -188,3 +192,50 @@ def test_bundle_identity():
     line = json.dumps({"verificationMaterial": {"certificate": {"rawBytes": der}}})
     assert cosign.parse_bundle_identity("junk\n" + line) == uri
     assert cosign.parse_bundle_identity("") == ""
+
+
+def test_target_follows_double_dash_and_bad_names_are_refused(monkeypatch):
+    fake, calls = _fake_cosign(lambda a, e: (1, "", "no signatures found"))
+    monkeypatch.setattr(cosign, "run", fake)
+    asyncio.run(cosign.verify(REF, [], [("https://i", "^x")], None))
+    assert all(a[-2:] == ["--", "ghcr.io/acme/api:1.0"] for a in calls)
+    bad = ImageRef("--output=/tmp/x", "acme/api", "1", None)
+    assert asyncio.run(cosign.verify(bad, [], [], None)).state == "not_checked"
+    with pytest.raises(ToolError):
+        asyncio.run(trivy.scan_image(ImageRef("ghcr.io", "-x", "1", None), Path("."), None))
+
+
+def test_odd_cosign_error_is_not_unsigned(monkeypatch):
+    fake, _ = _fake_cosign(lambda a, e: (1, "", "mkdir /root/.sigstore: read-only file system"))
+    monkeypatch.setattr(cosign, "run", fake)
+    assert asyncio.run(cosign.verify(REF, [], [("https://i", "^x")], None)).state == "not_checked"
+
+
+def test_provenance_registry_failure_is_none(monkeypatch):
+    def script(a, e):
+        if "verify-attestation" in a:
+            return 1, "", "TOOMANYREQUESTS"
+        return 0, load("cosign_verify.json"), ""
+
+    fake, _ = _fake_cosign(script)
+    monkeypatch.setattr(cosign, "run", fake)
+    assert (
+        asyncio.run(
+            cosign.verify(REF, [], [("https://i", "^https://github.com/")], None)
+        ).provenance
+        is None
+    )
+
+
+def test_cancel_kills_the_child():
+    from omnikrux.secops.tools import run
+
+    async def go():
+        t = asyncio.create_task(run(["sleep", "30"], {"PATH": os.environ.get("PATH", "")}, 60))
+        await asyncio.sleep(0.3)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+
+    if os.name != "nt":
+        asyncio.run(go())
