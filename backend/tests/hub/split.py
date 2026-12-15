@@ -17,6 +17,7 @@ from omnikrux.hub.main import create_app as create_hub
 from omnikrux.infra.app import create_app as create_infra
 from omnikrux.kubernetes.main import create_app as create_kubernetes
 from omnikrux.monitoring.app import create_app as create_monitoring
+from omnikrux.secops.app import create_app as create_secops
 from tests.signin import SignedIn, session_for
 
 # Each app's own join key, as the hub knows them (OMNIKRUX_JOIN_KEY_<APP>).
@@ -27,6 +28,7 @@ KEYS = {
     "calendar": "c" * 40,
     "infra": "i" * 40,
     "compliance": "g" * 40,
+    "secops": "s" * 40,
 }
 KEY = KEYS["kubernetes"]
 HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
@@ -98,6 +100,7 @@ async def split(
             "calendar": create_calendar,
             "infra": create_infra,
             "compliance": create_compliance,
+            "secops": create_secops,
         }
         for app_id in apps:
             sock = bind()

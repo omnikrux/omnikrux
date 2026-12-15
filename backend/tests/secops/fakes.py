@@ -1,0 +1,86 @@
+"""A platform behind S1c's shape, with repos held in memory, and a few stand-in checks."""
+
+import re
+from dataclasses import dataclass, field
+
+from omnikrux.secops import rules
+from omnikrux.secops.platforms import FixPr, PlatformError, Repo
+
+TOKEN = "ghp_tokenTOKENtoken0123456789"
+
+
+@dataclass
+class FakePlatform:
+    kind: str = "github"
+    files: dict[str, dict[str, str]] = field(default_factory=dict)  # repo name to its files
+    writable: bool = True
+    raise_on_tree: dict[str, PlatformError] = field(default_factory=dict)  # once per repo
+    states: dict[str, str] = field(default_factory=dict)  # PR number to its state
+    tokens: list[str] = field(default_factory=list)
+    trees: list[str] = field(default_factory=list)
+    opened: list[dict] = field(default_factory=list)
+    events: list[str] | None = None
+    head: str = "abc123"
+
+    def make(self, kind, token, base_url=None):
+        self.tokens.append(token)
+        return self
+
+    def repo(self, name: str) -> Repo:
+        return Repo(id=f"id-{name}", full_name=name, default_branch="main", head=self.head,
+                    public=False, archived=False, url=f"https://example.test/{name}")  # fmt: skip
+
+    async def repos(self) -> list[Repo]:
+        return [self.repo(n) for n in self.files]
+
+    async def tree(self, repo: Repo) -> list[str]:
+        self.trees.append(repo.full_name)
+        if (exc := self.raise_on_tree.pop(repo.full_name, None)) is not None:
+            raise exc
+        return list(self.files[repo.full_name])
+
+    async def read(self, repo: Repo, path: str) -> str | None:
+        return self.files[repo.full_name].get(path)
+
+    async def can_write(self, repo: Repo) -> bool:
+        return self.writable
+
+    async def open_fix(self, repo, branch, title, body, files) -> FixPr:
+        if self.events is not None:
+            self.events.append("platform:open_fix")
+        self.opened.append({"repo": repo, "branch": branch, "title": title, "body": body,
+                            "files": dict(files)})  # fmt: skip
+        number = str(len(self.opened))
+        self.states[number] = "open"
+        return FixPr(number, f"https://example.test/{repo.full_name}/pull/{number}")
+
+    async def fix_state(self, repo, number):
+        return self.states[number]
+
+    async def aclose(self) -> None:
+        pass
+
+
+CHECKS = {
+    "docker.latest": rules.Check("docker.latest", "dockerfile", "docker", "Image uses latest", "high"),
+    "gha.secret": rules.Check("gha.secret", "cicd", "github", "Password in workflow", "critical"),
+}  # fmt: skip
+
+
+def wanted(path: str) -> bool:
+    return path.endswith("Dockerfile") or path.startswith(".github/workflows/")
+
+
+def scan(files, facts) -> list[rules.Hit]:
+    hits = []
+    for path, text in files.items():
+        for number, line in enumerate(text.splitlines(), 1):
+            if re.fullmatch(r"FROM \w+:latest", line):
+                fix = (rules.Edit(path, line, line.replace(":latest", ":22")),)
+                hits.append(rules.Hit("docker.latest", "high", path, number, "Image uses latest",
+                                      "A moving tag changes under you.", line, fix))  # fmt: skip
+            if "PASSWORD=" in line:
+                hits.append(rules.Hit("gha.secret", "critical", path, number,
+                                      "Password in workflow", "Anyone with read access sees it.",
+                                      "PASSWORD=***", (), "Move it to a secret."))  # fmt: skip
+    return hits

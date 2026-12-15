@@ -1,0 +1,146 @@
+"""Scans: findings found, kept, closed only when their file was read; partly checked repos;
+rate limits wait and resume; accept; checks turned off; the critical notice."""
+
+from datetime import date, timedelta
+
+from omnikrux.secops import scanner
+from omnikrux.secops.platforms import PlatformError
+from tests.secops.conftest import connect, rescan, settled
+
+DOCKER = "FROM node:latest\nRUN npm ci\n"
+WORKFLOW = "on: push\nenv:\n  PASSWORD=hunter2\n"
+
+
+async def findings(client, query: str = "") -> list[dict]:
+    return (await client.get(f"/api/secops/findings{query}")).json()["findings"]
+
+
+async def test_scan_finds_scores_and_closes(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER, ".github/workflows/ci.yml": WORKFLOW,
+                                       "README.md": "PASSWORD=not read"}}  # fmt: skip
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    assert conn["scan"]["state"] == "done" and conn["scan"]["new_findings"] == 2
+    found = await findings(admin)
+    assert [(f["check"], f["severity"], f["path"], f["line"]) for f in found] == [
+        ("gha.secret", "critical", ".github/workflows/ci.yml", 3),
+        ("docker.latest", "high", "Dockerfile", 1),
+    ]
+    today = date.today()
+    assert found[0]["due"] == (today + timedelta(days=7)).isoformat()
+    assert found[1]["due"] == (today + timedelta(days=30)).isoformat()
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert (repo["state"], repo["score"], repo["files_read"]) == ("checked", 65, 2)
+    assert sec.hub.notices == [{"title": "Security: 1 new critical finding",
+                                "link": "/#/secops", "level": "warning"}]  # fmt: skip
+
+    # Fixed in one file, the other file deleted: fixed and gone, and nothing new to notify.
+    sec.platform.files["acme/web"] = {"Dockerfile": "FROM node:22\n"}
+    await rescan(admin, conn["id"])
+    closed = {f["check"]: (f["status"], f["note"]) for f in await findings(admin, "?status=all")}
+    assert closed == {"docker.latest": ("fixed", None),
+                      "gha.secret": ("gone", "The file is no longer there.")}  # fmt: skip
+    assert (await admin.get("/api/secops/repos")).json()["repos"][0]["score"] == 100
+    assert len(sec.hub.notices) == 1
+
+    # Found again: open once more, with a note.
+    sec.platform.files["acme/web"] = {"Dockerfile": DOCKER}
+    await rescan(admin, conn["id"])
+    again = await findings(admin)
+    assert [(f["check"], f["note"]) for f in again] == [
+        ("docker.latest", "Found again after it was closed.")
+    ]
+
+
+async def test_files_not_read_are_not_checked(sec, app_for, monkeypatch):
+    sec.platform.files = {"acme/web": {"a/Dockerfile": DOCKER, "b/Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    assert len(await findings(admin)) == 2
+    monkeypatch.setattr(scanner, "MAX_FILES", 1)
+    sec.platform.files["acme/web"] = {"a/Dockerfile": "FROM node:22\n", "b/Dockerfile": "x"}
+    await rescan(admin, conn["id"])
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert repo["state"] == "partly" and "first 1 of 2" in repo["note"]
+    left = {f["path"]: f["status"] for f in await findings(admin, "?status=all")}
+    assert left == {"a/Dockerfile": "fixed", "b/Dockerfile": "open"}  # b was not read
+
+
+async def test_a_rate_limit_waits_and_resumes(sec, app_for):
+    sec.platform.files = {"acme/a": {"Dockerfile": DOCKER}, "acme/b": {"Dockerfile": DOCKER}}
+    sec.platform.raise_on_tree["acme/b"] = PlatformError("rate_limited", "slow down", 30)
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    scan = conn["scan"]
+    assert scan["state"] == "waiting" and scan["repos_done"] == 1 and scan["resume_at"]
+    assert sec.platform.trees == ["acme/a", "acme/b"]
+
+    await scanner.tick(sec.state)  # too early: still waiting
+    assert (await admin.get(f"/api/secops/scans/{scan['id']}")).json()["state"] == "waiting"
+    real = sec.state.clock
+    sec.state.clock = lambda: real() + timedelta(minutes=1)
+    await scanner.tick(sec.state)
+    done = await settled(admin, scan["id"])
+    assert done["state"] == "done" and done["repos_done"] == 2
+    assert sec.platform.trees == ["acme/a", "acme/b", "acme/b"]  # acme/a was not read twice
+    assert len(await findings(admin)) == 2
+
+
+async def test_accept_for_at_most_a_year(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    await connect(admin)
+    operator = await app_for("operator")
+    finding = (await findings(operator))[0]
+    url = f"/api/secops/findings/{finding['id']}/accept"
+    too_far = (date.today() + timedelta(days=366)).isoformat()
+    assert (await operator.post(url, json={"reason": "ok", "until": too_far})).status_code == 422
+    past = date.today().isoformat()
+    assert (await operator.post(url, json={"reason": "ok", "until": past})).status_code == 422
+    until = (date.today() + timedelta(days=30)).isoformat()
+    sec.hub.audit_down = True
+    refused = await operator.post(
+        url, json={"reason": "Base image pinned upstream", "until": until}
+    )
+    assert refused.status_code == 503
+    assert (await findings(operator))[0]["status"] == "open"  # no audit, no change
+    sec.hub.audit_down = False
+    accepted = await operator.post(url, json={"reason": "Base image pinned upstream",
+                                              "until": until})  # fmt: skip
+    assert accepted.status_code == 200 and accepted.json()["status"] == "accepted"
+    record = sec.hub.audit[-1]
+    assert record["action"] == "secops_accept" and record["details"]["until"] == until
+    assert record["details"]["reason"] == "Base image pinned upstream"
+    viewer = await app_for("viewer")
+    assert (await viewer.post(url, json={"reason": "x", "until": until})).status_code == 403
+
+    # A scan keeps it accepted; its end date passing brings it back.
+    real = sec.state.clock
+    sec.state.clock = lambda: real() + timedelta(days=31)
+    await scanner.look_at_fixes(sec.state)
+    back = (await findings(operator))[0]
+    assert (back["status"], back["note"]) == ("open", "The acceptance ended.")
+
+
+async def test_a_check_turned_off_and_on(sec, app_for):
+    sec.platform.files = {"acme/a": {"Dockerfile": DOCKER}, "acme/b": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    repo_a = next(
+        f["repo"]["id"] for f in await findings(admin) if f["repo"]["full_name"] == "acme/a"
+    )
+    off = await admin.post(
+        "/api/secops/checks/off", json={"check": "docker.latest", "repo_id": repo_a}
+    )
+    assert off.status_code == 201
+    assert (await admin.post("/api/secops/checks/off", json={"check": "docker.latest",
+                                                             "repo_id": repo_a})).status_code == 409  # fmt: skip
+    assert [f["repo"]["full_name"] for f in await findings(admin)] == ["acme/b"]
+    await rescan(admin, conn["id"])
+    assert [f["repo"]["full_name"] for f in await findings(admin)] == ["acme/b"]
+    checks = (await admin.get("/api/secops/checks")).json()["checks"]
+    assert next(c for c in checks if c["id"] == "docker.latest")["off"][0]["repo_id"] == repo_a
+    assert (await admin.delete(f"/api/secops/checks/off/{off.json()['id']}")).status_code == 204
+    await rescan(admin, conn["id"])
+    assert len(await findings(admin)) == 2
+    assert [a["action"] for a in sec.hub.audit][-2:] == ["secops_check_off", "secops_check_on"]

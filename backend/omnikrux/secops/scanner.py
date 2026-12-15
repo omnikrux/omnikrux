@@ -223,13 +223,13 @@ async def _keep_listing(state: Any, conn: Connection, scan_id: str, listed) -> l
             )
         targets = [
             r.id
-            for r in rows.values()
+            for r in sorted(rows.values(), key=lambda r: r.full_name)
             if r.listed and not r.archived and in_scope(conn, r.full_name)
             and (scan.repo_id is None or r.id == scan.repo_id)
         ]  # fmt: skip
         scan.repos_total = len(targets)
         await session.commit()
-    return sorted(targets)
+    return targets
 
 
 async def scan_repo(
