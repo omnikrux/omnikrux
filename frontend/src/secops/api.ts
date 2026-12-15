@@ -13,7 +13,7 @@ interface FixPlan { id: string; can_write: boolean }
 
 export const PLATFORM: Record<Kind, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" };
 const READS: Record<Kind, string> = { github: "GitHub Actions, Jenkinsfile, Dockerfile", gitlab: "GitLab CI, Jenkinsfile, Dockerfile", azure: "Azure Pipelines, Jenkinsfile, Dockerfile" };
-const KEY = ["secops"];
+export const KEY = ["secops"];
 
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
 // Only Chosen connections need their repo list, to tick from.
@@ -24,7 +24,7 @@ export const useFindings = (status: string, poll: boolean) => useQuery({ queryKe
 export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`) });
 
 /** Every write refreshes everything Security shows. */
-function useWrite<A>(run: (a: A) => Promise<unknown>) {
+export function useWrite<A>(run: (a: A) => Promise<unknown>) {
   const qc = useQueryClient();
   return useMutation({ mutationFn: run, onSettled: () => qc.invalidateQueries({ queryKey: KEY }) });
 }

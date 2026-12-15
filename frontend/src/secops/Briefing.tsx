@@ -52,7 +52,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
           </div>
           <div className={`${s.box} ${s.dashed}`}>
             <h3>Not set up yet</h3>
-            <p className={s.tiny}>Images, Clusters, Exposure, Identity and SIEM (Wazuh) add their own findings here once connected.</p>
+            <p className={s.tiny}>Clusters, Exposure, Identity and SIEM (Wazuh) add their own findings here once connected.</p>
             <button className="okx-btn okx-btn--sm" onClick={onSeeAreas}>See what is missing</button>
           </div>
         </div>
