@@ -1,0 +1,403 @@
+Warning: backend\omnikrux\secops\kyverno\cluster\disallow-default-namespace.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\disallow-host-namespaces.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\disallow-host-path.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\disallow-latest-tag.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\disallow-privileged-containers.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\require-image-digest.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\require-requests-limits.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+Warning: backend\omnikrux\secops\kyverno\cluster\require-run-as-nonroot.yaml: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+{
+ "kind": "ClusterReport",
+ "apiVersion": "openreports.io/v1alpha1",
+ "metadata": {
+  "name": "merged"
+ },
+ "source": "",
+ "summary": {
+  "pass": 12,
+  "fail": 6,
+  "warn": 0,
+  "error": 0,
+  "skip": 0
+ },
+ "results": [
+  {
+   "source": "kyverno",
+   "policy": "disallow-latest-tag",
+   "rule": "autogen-require-image-tag",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "rule passed",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-latest-tag",
+   "rule": "autogen-validate-image-tag",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation failure: validation error: Using a mutable image tag e.g. 'latest' is not allowed. rule autogen-validate-image-tag failed at path /image/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-image-digest",
+   "rule": "autogen-require-image-checksum",
+   "category": "Sample",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation error: Images must use checksums rather than tags. rule autogen-require-image-checksum failed at path /spec/template/spec/containers/0/image/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-host-path",
+   "rule": "host-path",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'host-path' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-requests-limits",
+   "rule": "validate-resources",
+   "category": "Best Practices, EKS Best Practices",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'validate-resources' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-default-namespace",
+   "rule": "validate-podcontroller-namespace",
+   "category": "Multi-Tenancy",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation error: Using 'default' namespace is not allowed for pod controllers. rule validate-podcontroller-namespace failed at path /metadata/namespace/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-privileged-containers",
+   "rule": "autogen-privileged-containers",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation error: Privileged mode is disallowed. The fields spec.containers[*].securityContext.privileged, spec.initContainers[*].securityContext.privileged, and spec.ephemeralContainers[*].securityContext.privileged must be unset or set to `false`. rule autogen-privileged-containers failed at path /spec/template/spec/containers/0/securityContext/privileged/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-default-namespace",
+   "rule": "validate-namespace",
+   "category": "Multi-Tenancy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'validate-namespace' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-host-namespaces",
+   "rule": "host-namespaces",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'host-namespaces' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-image-digest",
+   "rule": "require-image-checksum",
+   "category": "Sample",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'require-image-checksum' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-run-as-nonroot",
+   "rule": "run-as-non-root",
+   "category": "Pod Security Standards (Restricted)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'run-as-non-root' anyPattern[1] passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-host-path",
+   "rule": "autogen-host-path",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation rule 'autogen-host-path' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-requests-limits",
+   "rule": "autogen-validate-resources",
+   "category": "Best Practices, EKS Best Practices",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation error: CPU and memory resource requests and memory limits are required for containers. rule autogen-validate-resources failed at path /spec/template/spec/containers/0/resources/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "require-run-as-nonroot",
+   "rule": "autogen-run-as-non-root",
+   "category": "Pod Security Standards (Restricted)",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation error: Running as root is not allowed. Either the field spec.securityContext.runAsNonRoot must be set to `true`, or the fields spec.containers[*].securityContext.runAsNonRoot, spec.initContainers[*].securityContext.runAsNonRoot, and spec.ephemeralContainers[*].securityContext.runAsNonRoot must be set to `true`. rule autogen-run-as-non-root[0] failed at path /spec/template/spec/securityContext/ rule autogen-run-as-non-root[1] failed at path /spec/template/spec/containers/0/securityContext/runAsNonRoot/",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-latest-tag",
+   "rule": "require-image-tag",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "rule passed",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-latest-tag",
+   "rule": "validate-image-tag",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "rule passed",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-privileged-containers",
+   "rule": "privileged-containers",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "validation rule 'privileged-containers' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "kyverno",
+   "policy": "disallow-host-namespaces",
+   "rule": "autogen-host-namespaces",
+   "category": "Pod Security Standards (Baseline)",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "validation rule 'autogen-host-namespaces' passed.",
+   "properties": {
+    "process": "background scan"
+   }
+  }
+ ]
+}

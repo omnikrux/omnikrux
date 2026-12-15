@@ -1,0 +1,12 @@
+These policies come from https://github.com/kyverno/policies (Apache License 2.0, see LICENSE).
+Each policy has two forms with the same name:
+
+validating/  ValidatingPolicy (policies.kyverno.io/v1, Kyverno 1.17 or later), taken at commit
+             39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27.
+cluster/     ClusterPolicy (kyverno.io/v1, runs on Kyverno up to 1.19), taken at commit
+             d12f1b56ff051b2b5e59ffd7d3d563f8add30547, before upstream removed it.
+
+Changes: all are set to Audit. require-image-checksum is named require-image-digest and
+require-pod-requests-limits is named require-requests-limits (both forms). In validating/,
+disallow-default-namespace reads object.metadata.namespace instead of namespaceObject (the CLI has no
+namespace object) and turns autogen off.

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from omnikrux.secops.imagefacts import ImageRef
-from omnikrux.secops.tools import ToolError, cosign, trivy
+from omnikrux.secops.tools import ToolError, cosign, kyverno, trivy
 
 S = Path(__file__).parent / "samples"
 REF = ImageRef("ghcr.io", "acme/api", "1.0", None)
@@ -239,3 +239,134 @@ def test_cancel_kills_the_child():
 
     if os.name != "nt":
         asyncio.run(go())
+
+
+# Kyverno
+
+
+NAMES = [
+    "disallow-default-namespace",
+    "disallow-host-namespaces",
+    "disallow-host-path",
+    "disallow-latest-tag",
+    "disallow-privileged-containers",
+    "require-image-digest",
+    "require-requests-limits",
+    "require-run-as-nonroot",
+]
+
+
+@pytest.mark.parametrize(
+    ("folder", "kind", "action"),
+    [
+        (kyverno.POLICIES, "ValidatingPolicy", lambda d: d["spec"]["validationActions"]),
+        (
+            kyverno.LEGACY_POLICIES,
+            "ClusterPolicy",
+            lambda d: [d["spec"]["validationFailureAction"]],
+        ),
+    ],
+)
+def test_kyverno_policies_are_complete(folder, kind, action):
+    import yaml
+
+    files = sorted(folder.glob("*.yaml"))
+    assert [f.stem for f in files] == NAMES
+    for f in files:
+        doc = yaml.safe_load(f.read_text())
+        notes = doc["metadata"]["annotations"]
+        assert doc["metadata"]["name"] == f.stem and doc["kind"] == kind
+        assert notes["policies.kyverno.io/title"] and notes["policies.kyverno.io/description"]
+        assert "Audit" in action(doc)
+    assert "Apache License" in (kyverno.POLICIES.parent / "LICENSE").read_text()
+    assert (kyverno.POLICIES.parent / "NOTICE").exists()
+
+
+def test_kyverno_parse_maps_file_and_line(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.yaml").write_text((S / "kyverno_resources.yaml").read_text())
+    got = kyverno.parse_report(json.loads(load("kyverno_report.json")), kyverno.origins(tmp_path))
+    bad = {(r.policy, r.name): r for r in got if r.result == "fail"}
+    priv = bad["disallow-privileged-containers", "web"]
+    assert (priv.resource_kind, priv.namespace, priv.file, priv.line) == (
+        "Deployment",
+        "default",
+        "sub/a.yaml",
+        1,
+    )
+    assert "Privileged mode" in priv.message
+    assert not any(n == "ok" for _, n in bad)
+    ok = [r for r in got if r.name == "ok"]
+    assert ok and {r.line for r in ok} == {14}
+
+
+def test_kyverno_legacy_report_skips_warnings(monkeypatch, tmp_path):
+    (tmp_path / "a.yaml").write_text((S / "kyverno_resources.yaml").read_text())
+
+    async def fake(argv, env, timeout, secrets=()):
+        return 1, load("kyverno_legacy_report.txt"), ""
+
+    monkeypatch.setattr(kyverno, "run", fake)
+    got = asyncio.run(kyverno.dry_run(kyverno.LEGACY_POLICIES, tmp_path))
+    bad = {r.policy for r in got if r.result == "fail"}
+    assert bad == set(NAMES) - {"disallow-host-namespaces", "disallow-host-path"}
+    assert {r.source for r in got} == {"kyverno"}
+    assert {
+        r.source for r in kyverno.parse_report(json.loads(load("kyverno_report.json")), {})
+    } == {"KyvernoValidatingPolicy"}
+
+
+def test_kyverno_dry_run_reads_every_file_and_tolerates_exit_one(monkeypatch, tmp_path):
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "a.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    (tmp_path / "b.yml").write_text("kind: Pod\nmetadata: {name: q}\n")
+    seen = {}
+
+    async def fake(argv, env, timeout, secrets=()):
+        seen["argv"] = argv
+        return 1, load("kyverno_report.json"), ""
+
+    monkeypatch.setattr(kyverno, "run", fake)
+    got = asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))
+    assert any(r.result == "fail" for r in got)
+    assert seen["argv"].count("--resource") == 2 and "--cluster" not in seen["argv"]
+
+
+def test_kyverno_dry_run_errors(monkeypatch, tmp_path):
+    (tmp_path / "a.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    results = iter([(1, "", "bad policy"), (0, "", ""), (0, "nonsense", "")])
+
+    async def fake(argv, env, timeout, secrets=()):
+        return next(results)
+
+    monkeypatch.setattr(kyverno, "run", fake)
+    with pytest.raises(ToolError) as e:
+        asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))
+    assert e.value.code == "failed" and "bad policy" in e.value.message
+    assert asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path)) == []
+    with pytest.raises(ToolError) as e:
+        asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))
+    assert e.value.code == "bad_output"
+    assert asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path / "none")) == []
+
+
+def test_kyverno_files_skip_symlinks_and_broken_yaml(tmp_path):
+    out = tmp_path / "secret.yaml"
+    out.write_text("kind: Secret\nmetadata: {name: x}\n")
+    d = tmp_path / "in"
+    d.mkdir()
+    (d / "ok.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    (d / "tpl.yaml").write_text("name: {{ .Values.x }}\n")
+    try:
+        (d / "link.yaml").symlink_to(out)
+    except OSError:
+        pass  # no symlinks here (Windows without rights)
+    assert [f.name for f in kyverno._files(d)] == ["ok.yaml"]
+
+
+def test_kyverno_refuses_too_many_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(kyverno, "MAX_FILES", 1)
+    for n in "ab":
+        (tmp_path / f"{n}.yaml").write_text("kind: Pod\nmetadata: {name: p}\n")
+    with pytest.raises(ToolError):
+        asyncio.run(kyverno.dry_run(kyverno.POLICIES, tmp_path))
