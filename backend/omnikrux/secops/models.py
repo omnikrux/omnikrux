@@ -479,3 +479,35 @@ class SiemState(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class SiemDestination(Base):
+    """Somewhere Security sends its findings and OmniKrux's audit log (S6d). The secret fields
+    (token, API key, client secret, client key) are one encrypted JSON, write only."""
+
+    __tablename__ = "secops_siem_destinations"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # wazuh, splunk, elastic, sentinel, syslog
+    name: Mapped[str] = mapped_column(String)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    send_findings: Mapped[bool] = mapped_column(Boolean, default=True)
+    send_audit: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    dropped: Mapped[int] = mapped_column(Integer, default=0)
+    fails: Mapped[int] = mapped_column(Integer, default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class SiemQueued(Base):
+    """One event waiting for one destination."""
+
+    __tablename__ = "secops_siem_queue"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    destination_id: Mapped[str] = mapped_column(String, index=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    event: Mapped[dict] = mapped_column(JSON)
