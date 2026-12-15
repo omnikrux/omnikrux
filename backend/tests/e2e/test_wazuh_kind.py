@@ -47,6 +47,13 @@ def ask(client, cluster: str, path: str, **body) -> dict:
     return r.json()
 
 
+def polled(client, cluster: str, path: str, **body) -> dict | None:
+    """`ask` for a wait: a busy kind cluster may answer 502 once, as Security's next poll sees."""
+    r = client.post(f"/internal/wazuh/{path}", json={"cluster_id": cluster, **body})
+    assert r.status_code in (200, 502), r.text
+    return r.json() if r.status_code == 200 else None
+
+
 def applied(client, planned: dict) -> None:
     body = {"confirm_text": planned["confirm_text"]}
     r = client.post(f"/api/actions/{planned['plan_id']}/apply", json=body)
@@ -61,15 +68,15 @@ def test_install_read_and_add_a_source(client, cluster):
     applied(client, ask(client, cluster, "plan", kind="install", namespace=NS))
 
     def ready():
-        state = ask(client, cluster, "state")
-        return state if state["manager_ready"] and state["indexer_ready"] else None
+        state = polled(client, cluster, "state")
+        return state if state and state["manager_ready"] and state["indexer_ready"] else None
 
     state = wait_for(ready, "the Wazuh manager and indexer to be ready", FIFTEEN_MINUTES, 10)
     assert state["namespace"] == NS and state["version"] == m.VERSION
     assert state["agent_address"] is None  # ClusterIP
 
     def both_agents():
-        found = ask(client, cluster, "agents")
+        found = polled(client, cluster, "agents") or {"items": []}
         active = [a for a in found["items"] if a["status"] == "active"]
         return found if len(active) >= state["nodes_total"] else None
 
@@ -78,14 +85,16 @@ def test_install_read_and_add_a_source(client, cluster):
 
     since = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     alerts = wait_for(
-        lambda: ask(client, cluster, "alerts", since=since)["items"], "a first alert", 300, 10
+        lambda: (polled(client, cluster, "alerts", since=since) or {}).get("items"),
+        "a first alert",
+        300,
+        10,
     )
     assert "full_log" not in alerts[0] and alerts[0]["agent"]["name"]
     event = {"type": "audit", "at": datetime.now(UTC).isoformat(), "source": "omnikrux"}
 
     def written():  # the month's first write makes its index, which can outlast one budget
-        r = client.post("/internal/wazuh/index", json={"cluster_id": cluster, "events": [event]})
-        return r.json() if r.status_code == 200 else None
+        return polled(client, cluster, "index", events=[event])
 
     assert wait_for(written, "the event written", 60, 5) == {"written": 1, "errors": 0}
 
@@ -104,7 +113,7 @@ def test_install_read_and_add_a_source(client, cluster):
     )
     applied(client, planned)
     wait_for(
-        lambda: ask(client, cluster, "state")["sources"] == ["e2e-test"],
+        lambda: (polled(client, cluster, "state") or {}).get("sources") == ["e2e-test"],
         "the source in the manager's config",
     )
 
