@@ -300,6 +300,13 @@ def test_a_run_writes_the_code_byte_for_byte(tmp_path):
         assert run.read("main.tf") == b"a\r\nb\n"
 
 
+def test_plain_output_is_kept_without_init(tmp_path):
+    # fmt and state push run without init(), and say their lines plainly
+    with Run("tofu", tmp_path, {"main.tf": ""}) as run:
+        assert run._line("main.tf", True) is None
+        assert run.plain == ["main.tf"]
+
+
 def test_a_run_leaves_no_provider_copy_behind(tmp_path):
     with Run("tofu", tmp_path, {"main.tf": ""}) as run:
         (run.folder / ".terraform" / "providers").mkdir(parents=True)

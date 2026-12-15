@@ -86,6 +86,8 @@ class Run:
     state_due: bool = field(default=False, init=False)
     # every error the last command reported: {message, address, file, line}
     errors: list[dict] = field(default_factory=list, init=False)
+    # plain output lines of the last init, fmt or state push
+    plain: list[str] = field(default_factory=list, init=False)
 
     def __enter__(self) -> Self:
         self.folder = Path(tempfile.mkdtemp(prefix="omnikrux-run-"))
@@ -119,7 +121,7 @@ class Run:
         seeded = [] if self.lock_file else [p for p in self._saved() if p.is_file()]
         if seeded:
             self.write(LOCK, "\n".join(p.read_text() for p in seeded).encode())
-        self.plain: list[str] = []
+        self.plain = []
         try:
             await self._run(["init", "-input=false", "-no-color"], PLAN_SECONDS, plain=True)
         except TofuFailed:
