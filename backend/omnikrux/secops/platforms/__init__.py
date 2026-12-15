@@ -5,9 +5,12 @@ The token goes only in the auth header: never in a URL, a log line, an exception
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
+
+from ..facts import OrgSettings, RepoSettings, Run
 
 Kind = Literal["github", "gitlab", "azure"]
 ErrorCode = Literal["auth", "forbidden", "not_found", "rate_limited", "unreachable", "conflict"]
@@ -52,6 +55,17 @@ class Platform(Protocol):
         self, repo: Repo, branch: str, title: str, body: str, files: Mapping[str, str]
     ) -> FixPr: ...  # on top of repo.head; "conflict" if the branch exists
     async def fix_state(self, repo: Repo, number: str) -> Literal["open", "merged", "closed"]: ...
+    async def settings(
+        self, repo: Repo
+    ) -> RepoSettings: ...  # unreadable parts go to missing, never raise forbidden
+    async def orgs(
+        self,
+    ) -> list[OrgSettings]: ...  # GitHub orgs, GitLab top groups, the Azure organization
+    def runs(
+        self, repo: Repo, since: datetime
+    ) -> AsyncIterator[
+        Run
+    ]: ...  # finished runs after since, newest first, page by page; may raise rate_limited part way
     async def aclose(self) -> None: ...
 
 
