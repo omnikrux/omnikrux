@@ -1,0 +1,56 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { grantsFixture } from "../test/grants";
+import SecopsApp from "./SecopsApp";
+
+const conn = { id: "c1", kind: "github", name: "acme", base_url: null, mode: "all", chosen: [], excluded: [], scan: { id: "s1", connection_id: "c1", state: "done", finished_at: "2026-12-15T06:00:00Z", resume_at: null, repos_total: 1, repos_done: 1, error: null } };
+const f = { id: "f1", severity: "high", title: "Container runs as root", repo: { full_name: "acme/api" }, path: "Dockerfile", line: 3, status: "open", first_seen: "2026-12-10T00:00:00Z", fixable: true };
+const full = { ...f, why: "Root in the container.", evidence: "CMD node", steps: "", edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], fix: null };
+let connections: object[] = [];
+let plan: object = { id: "fx1", can_write: true };
+let calls: string[] = [];
+beforeEach(() => {
+  connections = [conn]; plan = { id: "fx1", can_write: true }; calls = [];
+  grantsFixture.current = [{ app: "secops", role: "operator", scope: {} }];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+    calls.push(key);
+    const body: Record<string, unknown> = {
+      "GET /api/secops/connections": { connections },
+      "GET /api/secops/repos": { repos: [{ id: "r1", connection_id: "c1", full_name: "acme/api", state: "checked", note: null, score: 72, open: { critical: 0, high: 1, medium: 0, low: 0 } }] },
+      "GET /api/secops/findings": { findings: [f], truncated: false },
+      "GET /api/secops/findings/f1": full,
+      "POST /api/secops/findings/f1/fixes": plan,
+      "POST /api/secops/fixes/fx1/apply": { status: "open" },
+    };
+    return { ok: true, status: 200, json: async () => body[key] ?? {} } as Response;
+  }));
+  location.hash = "#/secops/overview";
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SecopsApp /></QueryClientProvider>);
+
+describe("SecopsApp", () => {
+  it("asks to connect a platform when none is connected", async () => {
+    connections = [];
+    show();
+    expect(await screen.findByText("No platform connected")).toBeTruthy();
+    expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("opens a finding and plans then applies the fix PR on one click", async () => {
+    show();
+    fireEvent.click(await screen.findByText("Container runs as root"));
+    fireEvent.click(await screen.findByText("Open fix PR"));
+    await vi.waitFor(() => expect(calls).toContain("POST /api/secops/fixes/fx1/apply"));
+    expect(calls.indexOf("POST /api/secops/findings/f1/fixes")).toBeLessThan(calls.indexOf("POST /api/secops/fixes/fx1/apply"));
+  });
+  it("stops with a plain reason when the token cannot write, and never applies", async () => {
+    plan = { id: "fx1", can_write: false };
+    show();
+    fireEvent.click(await screen.findByText("Container runs as root"));
+    fireEvent.click(await screen.findByText("Open fix PR"));
+    expect((await screen.findByRole("alert")).textContent).toContain("cannot open pull requests");
+    expect(calls).not.toContain("POST /api/secops/fixes/fx1/apply");
+  });
+});
