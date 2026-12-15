@@ -204,6 +204,8 @@ Action = Literal[
     "secops_registry_remove",
     "secops_signing_change",
     "secops_kyverno_turn_on",
+    "secops_exposure_public",
+    "secops_exposure_public_undo",
     "audit_chain_start",
     "audit_prune",
     "audit_export",

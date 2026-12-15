@@ -382,7 +382,15 @@ async def findings(
     status: Literal["open", "accepted", "fixed", "gone", "all"] = "open",
     repo_id: str | None = None,
     area: Literal[
-        "cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters"
+        "cicd",
+        "dockerfile",
+        "platform",
+        "identity",
+        "runs",
+        "images",
+        "code",
+        "clusters",
+        "exposure",
     ]
     | None = None,
     severity: Literal["critical", "high", "medium", "low"] | None = None,

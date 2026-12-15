@@ -16,6 +16,7 @@ class FakeHub:
     clusters: list[dict] = field(default_factory=list)
     relay: dict[str, dict] = field(default_factory=dict)  # cluster id to its images answer
     kube: dict[str, dict] = field(default_factory=dict)  # "posture/c1/0" to the Kubernetes answer
+    infra: dict | None = None  # Cloud's security answer; None means the app is not installed
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -48,6 +49,12 @@ class FakeHub:
         @api.get("/internal/clusters")
         async def clusters() -> list[dict]:
             return hub.clusters
+
+        @api.get("/internal/relay/infra/security")
+        async def infra() -> dict:
+            if hub.infra is None:
+                raise HTTPException(404, {"code": "app_not_installed"})
+            return hub.infra
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
         async def images(cluster: str, page: int) -> dict:

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops import clusters, code, images, reads, rules
+from omnikrux.secops import clusters, code, exploits, exposure, images, reads, rules
 from omnikrux.secops.models import (
     CheckOff,
     CodeRef,
@@ -46,7 +46,8 @@ TICK_SECONDS = 60
 UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
 LIVE = ("open", "accepted")
 FILE_AREAS = frozenset({"cicd", "dockerfile"})
-TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline", "images": "image"}
+TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline", "images": "image",
+               "exposure": "exposure"}  # fmt: skip
 IMAGES = "images"  # the connection id of the scan of images (clusters and registries)
 
 PLATFORM_SAYS = {
@@ -163,11 +164,20 @@ async def _run(state: Any, scan_id: str) -> int:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
             try:
+                await exploits.refresh(state)  # first: the findings below use it
+            except Exception as exc:  # noqa: BLE001 (exploit data never stops the scan)
+                log.warning("The exploit data refresh failed (%s)", type(exc).__name__)
+            try:
                 critical = await clusters.run_live(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (the clusters part never stops the images scan)
                 log.warning("The clusters part of the scan failed (%s)", type(exc).__name__)
                 critical = 0
-            return critical + await images.run(state, scan_id)
+            critical += await images.run(state, scan_id)
+            try:
+                critical += await exposure.run(state, scan_id)
+            except Exception as exc:  # noqa: BLE001 (exposure never stops the images scan)
+                log.warning("The exposure part of the scan failed (%s)", type(exc).__name__)
+            return critical
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
             await session.commit()
@@ -526,6 +536,8 @@ def _key(
         "clusters",
     ):  # one per image, per file and package or rule, per object
         return (check_id, path, place)
+    if area == "exposure":  # path is the entry point and vulnerability: a rename keeps the history
+        return (check_id, path, "")
     return (check_id, path, evidence if area in FILE_AREAS or not area else "")
 
 
