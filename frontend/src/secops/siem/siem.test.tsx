@@ -27,6 +27,22 @@ describe("SIEM page", () => {
     expect((screen.getByText("Link my Wazuh") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("keeps the install plan open when creating it flips the status to installing", async () => {
+    answers["GET /api/secops/siem"] = status({ mode: "none", wazuh: null, coverage: null, sources: null });
+    answers["GET /api/clusters"] = [{ id: "c1", name: "dev", status: "ready" }];
+    answers["POST /api/secops/siem/install/check"] = { ok: true, needs: [], existing: null };
+    answers["POST /api/secops/siem/install/plan"] = { plan_id: "p1", title: "Install Wazuh in dev", summary: ["Adds a namespace"], warnings: [], blocked: [], diff: null, confirm_text: null, apply_label: "Install", expires_at: "2026-12-15T11:00:00Z" };
+    wrap(<SiemPage admin />);
+    fireEvent.click(await screen.findByText("Install Wazuh"));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Cluster" }), { target: { value: "c1" } });
+    const go = await screen.findByText("Show the plan");
+    await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
+    answers["GET /api/secops/siem"] = status({ mode: "installing", wazuh: { version: null, place: null, status: "installing", error: null, last_read: null }, coverage: null, sources: null });
+    fireEvent.click(go);
+    expect(await screen.findByText("Install Wazuh in dev")).toBeTruthy();
+    expect(screen.getByText("Wazuh is installing")).toBeTruthy();
+  });
+
   it("shows coverage, filters machines and opens a row to its alerts", async () => {
     answers["GET /api/secops/siem"] = status();
     answers["GET /api/secops/siem/hosts"] = hosts;

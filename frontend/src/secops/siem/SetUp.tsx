@@ -3,7 +3,6 @@ import { failure } from "../../api/http";
 import type { Plan } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
 import s from "../Secops.module.css";
-import { KubePlanDialog } from "./PlanDialogs";
 import { useInstallCheck, useInstallPlan, useSaveLink, useTestLink, type InstallBody, type Link, type LinkBody } from "./api";
 import i from "./Siem.module.css";
 
@@ -43,9 +42,9 @@ export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null;
 }
 
 /** Install Wazuh in a cluster: check what it needs, then show the plan the server worked out. */
-export function InstallFlow({ onCancel }: { onCancel: () => void }) {
+export function InstallFlow({ onCancel, onPlan }: { onCancel: () => void; onPlan: (plan: Plan) => void }) {
   const clusters = useClusters(false).data ?? [], [cid, setCid] = useState(""), [ns, setNs] = useState("wazuh"), [svc, setSvc] = useState<InstallBody["service_type"]>("ClusterIP"), [nodes, setNodes] = useState(true), [group, setGroup] = useState("default");
-  const check = useInstallCheck(), mk = useInstallPlan(), [plan, setPlan] = useState<Plan | null>(null), r = check.data;
+  const check = useInstallCheck(), mk = useInstallPlan(), r = check.data;
   const pick = (id: string) => { setCid(id); check.mutate(id); };
   return (
     <div className={`${s.card} ${s.connect}`}>
@@ -64,10 +63,9 @@ export function InstallFlow({ onCancel }: { onCancel: () => void }) {
       </>}
       {mk.error && <p className={s.err} role="alert">{failure(mk.error)}</p>}
       <div className={i.acts}>
-        <button className="okx-btn okx-btn--primary" disabled={!r?.ok || !ns.trim() || mk.isPending} onClick={() => mk.mutate({ cluster_id: cid, namespace: ns.trim(), service_type: svc, agents_on_nodes: nodes, agent_group: group.trim() || "default" }, { onSuccess: setPlan })}>Show the plan</button>
+        <button className="okx-btn okx-btn--primary" disabled={!r?.ok || !ns.trim() || mk.isPending} onClick={() => mk.mutateAsync({ cluster_id: cid, namespace: ns.trim(), service_type: svc, agents_on_nodes: nodes, agent_group: group.trim() || "default" }).then(onPlan, () => undefined) /* the status flips to installing and unmounts this form, so a mutate callback would never run */}>Show the plan</button>
         <button className="okx-btn" onClick={onCancel}>Cancel</button>
       </div>
-      {plan && <KubePlanDialog plan={plan} done="Wazuh is installed. It shows here once it has been read." onClose={() => setPlan(null)} />}
     </div>
   );
 }
