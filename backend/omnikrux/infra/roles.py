@@ -106,6 +106,9 @@ OPERATOR_WRITES = frozenset(
         "/split/move",
         "/split/states/{state_id}/undo",
         "/split/accept",
+        "/agents/{agent_plan_id}/apply",
+        "/agents/{agent_plan_id}/approve",
+        "/agents/{agent_plan_id}/reject",
     ]
 )
 
