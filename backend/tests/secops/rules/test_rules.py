@@ -108,6 +108,10 @@ def test_wanted_paths():
         "src/main.py",
         ".github/dependabot.yml",
         "docs/Dockerfile/readme.md",
+        "Dockerfile.md",
+        "api/Dockerfile.txt",
+        "Dockerfile.rst",
+        "Dockerfile.orig",
         ".github/workflows/notes.txt",
     ):
         assert not wanted(p), p

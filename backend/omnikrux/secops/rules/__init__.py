@@ -44,7 +44,10 @@ _RULES: tuple[tuple[re.Pattern[str], _Scan], ...] = tuple(
             azure.scan_file,
         ),
         (r"(?:.*/)?(?:Jenkinsfile(?:\.[^/]+)?|[^/]+\.jenkinsfile)", jenkins.scan_file),
-        (r"(?:.*/)?(?:Dockerfile(?:\.[^/]+)?|[^/]+\.Dockerfile|Containerfile)", docker.scan_file),
+        (
+            r"(?:.*/)?(?:Dockerfile(?:\.(?!(?:md|txt|rst|orig|bak|json|ya?ml)$)[^/]+)?|[^/]+\.Dockerfile|Containerfile)",
+            docker.scan_file,
+        ),
     )
 )
 
