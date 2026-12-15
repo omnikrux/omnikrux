@@ -535,3 +535,15 @@ async def _idle(sec):
         await asyncio.sleep(0.02)
         if not sec.state.scans:
             break
+
+
+async def test_scan_now_scans_images_when_only_a_cluster_is_joined(sec, app_for):
+    operator = await app_for("operator")
+    assert (await operator.post("/api/secops/scans", json={})).status_code == 409  # nothing at all
+    sec.hub.clusters = [{"id": "k1", "name": "prod"}]
+    sec.hub.relay["k1"] = {"installed": True, "page": 0, "more": False, "images": []}
+    answer = await operator.post("/api/secops/scans", json={})
+    assert answer.status_code == 202
+    scans = answer.json()["scans"]
+    assert [s["connection_id"] for s in scans] == ["images"]
+    assert (await settled(operator, scans[0]["id"]))["state"] == "done"
