@@ -10,6 +10,7 @@ ASSET = (
     "https://cloudasset.googleapis.com/v1/projects/{}:searchAllResources?pageSize=500&readMask=*"
 )
 IAM = "https://cloudasset.googleapis.com/v1/projects/{}:searchAllIamPolicies?pageSize=500&query=policy%3A%28allUsers%20OR%20allAuthenticatedUsers%29"
+OWNERS = "https://cloudasset.googleapis.com/v1/projects/{}:searchAllIamPolicies?pageSize=500&query=policy%3Aroles/owner"
 CREDS = {"kind": "bearer", "token": "tok", "project": "p1"}
 COMPUTE = "https://compute.googleapis.com/compute/v1/projects/p2"
 OFF = CloudError("off", status=403, code="SERVICE_DISABLED")
@@ -28,7 +29,8 @@ async def test_asset_search_maps_kinds_states_pages_and_public_buckets():
     page2 = {"results": [{"name": "//storage.googleapis.com/logs", "assetType": "storage.googleapis.com/Bucket"},
                          {"name": "//x.googleapis.com/things/1", "assetType": "x.googleapis.com/Thing"}]}  # fmt: skip
     http = FakeHttp({CRM: projects("p1"), ASSET.format("p1"): page1, ASSET.format("p1") + "&pageToken=t2": page2,
-                     IAM.format("p1"): {"results": [{"resource": "//storage.googleapis.com/logs"}]}})  # fmt: skip
+                     IAM.format("p1"): {"results": [{"resource": "//storage.googleapis.com/logs"}]},
+                     OWNERS.format("p1"): {"results": []}})  # fmt: skip
     got = await gcp.collect(make_ctx(CREDS, http))
     by = {r.name: r for r in got.resources}
     assert by["web"].kind == "vm" and by["web"].state == "stopped" and by["web"].ips == ["10.0.0.2"]
