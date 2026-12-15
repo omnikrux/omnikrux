@@ -109,7 +109,7 @@ def test_verify_keyless_with_provenance(monkeypatch):
     def script(argv, env):
         return 0, load("cosign_verify.json"), ""
 
-    fake, calls = _fake_cosign(script)
+    fake, _ = _fake_cosign(script)
     monkeypatch.setattr(cosign, "run", fake)
     sig = asyncio.run(
         cosign.verify(
