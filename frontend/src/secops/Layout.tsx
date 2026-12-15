@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import type { ScanView } from "./model";
 import s from "./Secops.module.css";
 
-export type Page = "overview" | "findings" | "images" | "image" | "code" | "where" | "pipelines" | "repos" | "connections" | "settings" | "clusters" | "exposure" | "identity" | "siem";
-const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["images", "Images"], ["code", "Code"], ["clusters", "Clusters"], ["exposure", "Exposure"], ["identity", "Identity"], ["siem", "SIEM"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
+export type Page = "overview" | "findings" | "images" | "image" | "code" | "where" | "pipelines" | "repos" | "connections" | "settings" | "clusters" | "exposure" | "identity" | "siem" | "detections";
+const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["images", "Images"], ["code", "Code"], ["clusters", "Clusters"], ["exposure", "Exposure"], ["identity", "Identity"], ["detections", "Detections"], ["siem", "SIEM"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
 
 type Props = {
   page: Page; onPage: (p: Page) => void; scan: ScanView; counts: { findings: number | null; repos: number | null; clusters: string | null };

@@ -1,0 +1,88 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { grantsFixture } from "../../test/grants";
+import { DetectionsScreen } from "./DetectionsScreen";
+
+const det = { id: "d1", time: "2026-12-15T02:10:00Z", rule_id: "det.exec", rule_title: "Shell opened in a container", severity: "critical", source: "falco", actor: "root", actor_kind: "user", place: { kind: "cluster", cluster: "prod-1", namespace: "shop", resource: "pod/api-1" }, state: "new", finding_id: "f9" };
+const low = { ...det, id: "d2", rule_title: "Event noise", severity: "low", source: "events", state: "dismissed", finding_id: null };
+const rule = { id: "det.night", title: "Sign-in at night", source: "omnikrux", severity: "medium", on: true, settings: { night: { from: "22:00", to: "06:00" }, production_only: true }, tz: "UTC", why: "Odd hours.", check: "Ask who." };
+const falcoRow = { key: "falco:c1", source: "falco", place: "prod-1", state: "not_installed", last_read_at: null, error: null, falco: { installed: false, self_run: true } };
+let items: object[] = [];
+let calls: string[] = [];
+let urls: string[] = [];
+beforeEach(() => {
+  items = [det, low]; calls = []; urls = [];
+  grantsFixture.current = [{ app: "secops", role: "admin", scope: {} }];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+    calls.push(key); urls.push(url);
+    const body: Record<string, unknown> = {
+      "GET /api/secops/detections": { items, cursor: null },
+      "GET /api/secops/detections/d1": { ...det, why: "A shell can run anything.", check: "Who opened it?", fields: { user: "root" } },
+      "POST /api/secops/detections/d1/state": {},
+      "GET /api/secops/detections/rules": [rule],
+      "POST /api/secops/detections/falco/c1/plan": { plan_id: "p1", summary: ["Install Falco"], warnings: [], blocked: [], apply_label: "Install Falco" },
+      "PUT /api/secops/detections/rules/det.night": {},
+      "GET /api/secops/detections/sources": [{ key: "omnikrux", source: "omnikrux", place: "OmniKrux", state: "ok", last_read_at: "2026-12-15T03:00:00Z", error: null }, falcoRow],
+    };
+    return { ok: true, status: 200, json: async () => body[key] ?? {} } as Response;
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const show = (operator = true, admin = true) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><DetectionsScreen operator={operator} admin={admin} /></QueryClientProvider>);
+
+describe("DetectionsScreen", () => {
+  it("lists detections, hides dismissed ones and opens a row with its finding link", async () => {
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    expect(await screen.findByText("A shell can run anything.")).toBeTruthy();
+    expect((screen.getByText("Open finding") as HTMLAnchorElement).getAttribute("href")).toBe("#/secops/finding/f9");
+    expect(screen.queryByText("Event noise")).toBeNull();
+  });
+  it("marks a detection as looked at", async () => {
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Mark as looked at"));
+    await vi.waitFor(() => expect(calls).toContain("POST /api/secops/detections/d1/state"));
+  });
+  it("blocks the state buttons for a viewer", async () => {
+    show(false, false);
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    expect((await screen.findByText("Dismiss") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("says Nothing matched when there are no detections", async () => {
+    items = [];
+    show();
+    expect(await screen.findByText(/Nothing matched/)).toBeTruthy();
+  });
+  it("turns a rule off for an admin and keeps the switch read only for others", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
+    const sw = await screen.findByRole("switch", { name: "Sign-in at night" });
+    fireEvent.click(sw);
+    await vi.waitFor(() => expect(calls).toContain("PUT /api/secops/detections/rules/det.night"));
+    cleanup();
+    show(true, false);
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
+    expect(((await screen.findByRole("switch", { name: "Sign-in at night" })) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("offers Install Falco for a cluster without it", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Sources" }));
+    expect(await screen.findByText("Install Falco")).toBeTruthy();
+  });
+  it("sends the severity and a sliding time window to the server", async () => {
+    show();
+    await screen.findByText("Shell opened in a container");
+    fireEvent.click(screen.getByRole("button", { name: "Critical" }));
+    await vi.waitFor(() => expect(urls.some(u => u.includes("severity=critical") && u.includes("since="))).toBe(true));
+  });
+  it("opens the Install Falco dialog with focus inside it", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Sources" }));
+    fireEvent.click(await screen.findByText("Install Falco"));
+    const dlg = await screen.findByRole("dialog");
+    await vi.waitFor(() => expect(dlg.contains(document.activeElement)).toBe(true));
+  });
+});
