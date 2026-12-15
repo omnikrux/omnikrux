@@ -110,7 +110,7 @@ def platform_of(gap: Gap, conns: dict, regs: dict) -> str:
         return conns[gap.connection_id].kind
     if gap.connection_id in regs:
         return regs[gap.connection_id].kind
-    return "cluster" if gap.connection_id.startswith("cluster:") else "trivy"
+    return "cluster" if gap.connection_id.startswith(("cluster:", "posture:")) else "trivy"
 
 
 @router.get("/not-checked")

@@ -1,0 +1,343 @@
+{
+ "kind": "ClusterReport",
+ "apiVersion": "openreports.io/v1alpha1",
+ "metadata": {
+  "name": "merged"
+ },
+ "source": "",
+ "summary": {
+  "pass": 10,
+  "fail": 6,
+  "warn": 0,
+  "error": 0,
+  "skip": 0
+ },
+ "results": [
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-latest-tag",
+   "category": "Best Practices in VPOL",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Using a mutable image tag e.g. 'latest' is not allowed.",
+   "properties": {
+    "cel.validationIndex": "1",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-image-digest",
+   "category": "Sample in Vpol",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Images must use checksums rather than tags.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-namespaces",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-privileged-containers",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-privileged-containers",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Privileged mode is disallowed. All containers must set the securityContext.privileged field to `false` or unset the field.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-run-as-nonroot",
+   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Running as root is not allowed. Every container (spec.containers[*], spec.initContainers[*], and spec.ephemeralContainers[*]) must set securityContext.runAsNonRoot to `true`, or inherit `true` from spec.securityContext.runAsNonRoot. Neither spec.securityContext.runAsNonRoot nor container-level securityContext.runAsNonRoot may be set to `false`, unless the Pod sets spec.hostUsers to `false`.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-default-namespace",
+   "category": "Multi-Tenancy in VPOL",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-path",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-latest-tag",
+   "category": "Best Practices in VPOL",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-run-as-nonroot",
+   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-requests-limits",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-default-namespace",
+   "category": "Multi-Tenancy in VPOL",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Using 'default' namespace is not allowed.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-namespaces",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-requests-limits",
+   "category": "Best Practices",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "CPU and memory resource requests and memory limits are required for containers.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-image-digest",
+   "category": "Sample in Vpol",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-path",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  }
+ ]
+}

@@ -173,6 +173,10 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         hits.append(f"access {cluster}")
         return {"bindings": cluster}
 
+    @api.get("/internal/posture/{cluster}/{page}")
+    async def posture(cluster: str, page: int):
+        return {"posture": cluster, "page": page}
+
     @api.get("/internal/images/{cluster}/{page}")
     async def images(cluster: str, page: int):
         return {"images": cluster, "page": page}
@@ -212,8 +216,13 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         for app in ("compliance", "email", "monitoring"):
             status, body = await get("kubernetes/images/c1/0", app)
             assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
-        status, body = await get("kubernetes/security/c1", "secops")
-        assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
+        # cluster posture: Security only; Security also reads the security and access summaries
+        assert await get("kubernetes/posture/c1/2", "secops") == (200, {"posture": "c1", "page": 2})
+        for app in ("compliance", "email", "monitoring"):
+            status, body = await get("kubernetes/posture/c1/0", app)
+            assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
+        assert (await get("kubernetes/security/c1", "secops"))[0] == 200
+        assert (await get("kubernetes/access/c1", "secops"))[0] == 200
         status, body = await get("kubernetes/evidence", "email")
         assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
         status, body = await get("kubernetes/clusters", "compliance")
@@ -228,7 +237,7 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
             headers={HEADER: KEYS["compliance"]},
         )
         assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
-        assert hits == ["c1", "access c1", "evidence"]
+        assert hits == ["c1", "access c1", "evidence", "c1", "access c1"]
 
 
 async def test_relay_lets_only_compliance_read_alerting_and_on_call_evidence(tmp_path):

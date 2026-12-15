@@ -384,10 +384,11 @@ RELAY_ALLOWED = {
     # Read only, for Compliance: cluster security summaries, RBAC bindings (G3, G4) and each
     # cluster's second-approver policy (G6b)
     "kubernetes": {
-        "security": ("compliance",),
-        "access": ("compliance",),
+        "security": ("compliance", "secops"),  # S4a: Security reads certificates and Secret ages
+        "access": ("compliance", "secops"),
         "evidence": ("compliance",),
         "images": ("secops",),  # S3a: running images, for the Security app
+        "posture": ("secops",),  # S4a: cluster objects for the Clusters checks
     },
     # Read only, for Compliance: the Cloud grade's security findings, IAM principals, and each
     # environment's second-approver policy with the applied plans (G6b)

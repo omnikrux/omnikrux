@@ -35,7 +35,9 @@ class Hit:
 @dataclass(frozen=True)
 class Check:
     id: str
-    area: Literal["cicd", "dockerfile", "platform", "identity", "runs", "images", "code"]
+    area: Literal[
+        "cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters"
+    ]
     system: Literal["github", "gitlab", "azure", "jenkins", "docker", "any"]
     title: str
     severity: Severity
