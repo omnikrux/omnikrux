@@ -1,0 +1,139 @@
+import pytest
+
+from omnikrux.secops.rules import (
+    CHECKS,
+    Edit,
+    EditFailed,
+    RepoFacts,
+    apply_edits,
+    scan,
+    wanted,
+)
+from omnikrux.secops.rules.base import mask
+
+from .samples import BAD, FACTS, GOOD
+
+CASES = [(cid, i) for cid, (_, ms) in BAD.items() for i in range(len(ms))]
+
+
+def ids(files, facts=FACTS):
+    return [h.check for h in scan(files, facts)]
+
+
+def test_every_check_has_a_bad_sample():
+    assert set(BAD) == set(CHECKS)
+
+
+def test_clean_files_have_no_findings():
+    assert scan(GOOD, FACTS) == []
+
+
+@pytest.mark.parametrize(("cid", "n"), CASES)
+def test_bad_sample_is_found_and_its_edit_fixes_it(cid, n):
+    path, muts = BAD[cid]
+    text = muts[n](GOOD[path])
+    assert text != GOOD[path]
+    files = {path: text}
+    hits = [h for h in scan(files, FACTS) if h.check == cid]
+    assert len(hits) == 1, [h.check for h in scan(files, FACTS)]
+    h = hits[0]
+    assert h.path == path and h.severity == CHECKS[cid].severity and h.title and h.why
+    assert bool(h.edits) != bool(h.steps)  # exactly one of the two
+    paths = set(FACTS.paths)
+    for e in h.edits:
+        files[e.path] = apply_edits(files.get(e.path, ""), [e])
+        paths.add(e.path)
+    if h.edits:
+        facts = RepoFacts(True, "main", frozenset(paths))
+        assert cid not in ids(files, facts)
+
+
+def test_findings_name_their_line():
+    h = next(
+        h
+        for h in scan(
+            {
+                ".github/workflows/ci.yml": BAD["gha.unpinned-action"][1][0](
+                    GOOD[".github/workflows/ci.yml"]
+                )
+            },
+            FACTS,
+        )
+    )
+    assert h.line == 18 and h.evidence.startswith("- uses: actions/checkout@v4")
+
+
+def test_self_hosted_runner_only_matters_on_public_repos():
+    text = BAD["gha.self-hosted-public"][1][0](GOOD[".github/workflows/ci.yml"])
+    private = RepoFacts(False, "main", FACTS.paths)
+    assert "gha.self-hosted-public" in ids({".github/workflows/ci.yml": text})
+    assert "gha.self-hosted-public" not in ids({".github/workflows/ci.yml": text}, private)
+
+
+def test_secrets_are_masked_in_evidence():
+    text = BAD["docker.secret-in-env"][1][0](GOOD["Dockerfile"])
+    (h,) = [h for h in scan({"Dockerfile": text}, FACTS) if h.check == "docker.secret-in-env"]
+    assert "hunter22" not in h.evidence
+    gl = BAD["gitlab.job-token-scope"][1][0](GOOD[".gitlab-ci.yml"])
+    (g,) = [h for h in scan({".gitlab-ci.yml": gl}, FACTS) if h.check == "gitlab.job-token-scope"]
+    assert "gitlab-ci-token" not in g.evidence and "***" in g.evidence
+    assert mask("token: ghp_" + "a" * 30) == "token: ***"
+    assert mask("url https://bob:pw123@host/x") == "url https://***@host/x"
+    assert mask("x: ${{ secrets.A }}") == "x: ${{ secrets.A }}"
+    assert mask("AKIA" + "A" * 16) == "***"
+
+
+def test_wanted_paths():
+    for p in (
+        ".github/workflows/ci.yml",
+        ".gitlab-ci.yml",
+        "azure-pipelines.yml",
+        "ci/azure-pipelines-pr.yaml",
+        "Jenkinsfile",
+        "svc/Jenkinsfile.prod",
+        "Dockerfile",
+        "api/Dockerfile.dev",
+        "api/web.Dockerfile",
+    ):
+        assert wanted(p), p
+    for p in ("README.md", "src/main.py", ".github/dependabot.yml", "docs/Dockerfile.md.txt"):
+        assert not wanted(p), p
+
+
+def test_files_nobody_asked_for_are_ignored():
+    assert scan({"README.md": "FROM x\nuses: a@b"}, FACTS) == []
+
+
+def test_apply_edits_rules():
+    assert apply_edits("a b a", [Edit("f", "b", "c")]) == "a c a"
+    with pytest.raises(EditFailed):
+        apply_edits("a b a", [Edit("f", "a", "c")])
+    with pytest.raises(EditFailed):
+        apply_edits("a", [Edit("f", "zzz", "c")])
+    assert apply_edits("", [Edit("f", "", "new")]) == "new"
+    with pytest.raises(EditFailed):
+        apply_edits("old", [Edit("f", "", "new")])
+
+
+def test_edit_is_unique_even_when_the_line_repeats():
+    text = GOOD["Dockerfile"].replace("USER 10001:10001\n", "") + 'CMD ["a"]\n'
+    two = text.replace("EXPOSE 8080", "EXPOSE 22\nEXPOSE 22")
+    hits = [h for h in scan({"Dockerfile": two}, FACTS) if h.check == "docker.ssh-exposed"]
+    assert len(hits) == 2
+    for h in hits:
+        assert two.count(h.edits[0].old) == 1
+        apply_edits(two, h.edits)
+
+
+def test_windows_line_endings_keep_working():
+    path, muts = BAD["gha.no-timeout"]
+    text = muts[0](GOOD[path]).replace("\n", "\r\n")
+    (h,) = [h for h in scan({path: text}, FACTS) if h.check == "gha.no-timeout"]
+    fixed = apply_edits(text, h.edits)
+    assert "\r\n" in fixed and "\n" not in fixed.replace("\r\n", "")
+    assert "gha.no-timeout" not in ids({path: fixed})
+
+
+def test_broken_yaml_does_not_crash():
+    out = scan({".github/workflows/x.yml": "a: [\n  - uses: a/b@v1\n"}, FACTS)
+    assert [h.check for h in out] == ["gha.unpinned-action"]

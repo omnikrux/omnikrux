@@ -1,0 +1,65 @@
+"""Security checks for pipeline files and Dockerfiles. Pure functions: no network, no database."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+
+from . import azure, docker, github, gitlab, jenkins
+from .base import (
+    CHECKS,
+    Check,
+    Edit,
+    EditFailed,
+    Hit,
+    RepoFacts,
+    Severity,
+    apply_edits,
+)
+
+__all__ = [
+    "CHECKS",
+    "Check",
+    "Edit",
+    "EditFailed",
+    "Hit",
+    "RepoFacts",
+    "Severity",
+    "apply_edits",
+    "scan",
+    "wanted",
+]
+
+_Scan = Callable[[str, str, RepoFacts], list[Hit]]
+_RULES: tuple[tuple[re.Pattern[str], _Scan], ...] = tuple(
+    (re.compile(rx), fn)
+    for rx, fn in (
+        (r"\.github/workflows/[^/]+\.ya?ml", github.scan_file),
+        (r"(?:\.gitlab-ci\.ya?ml|\.gitlab/.+\.ya?ml)", gitlab.scan_file),
+        (r"(?:.*/)?azure-pipelines[\w.-]*\.ya?ml|\.?azure-pipelines/.+\.ya?ml", azure.scan_file),
+        (r"(?:.*/)?(?:Jenkinsfile[\w.-]*|[\w.-]+\.jenkinsfile)", jenkins.scan_file),
+        (
+            r"(?:.*/)?(?:Dockerfile(?:\.(?!(?:md|txt|json|ya?ml)(?:\.|$))[\w.-]+)?|[\w.-]+\.Dockerfile)",
+            docker.scan_file,
+        ),
+    )
+)
+
+
+def _rule(path: str) -> _Scan | None:
+    p = path.replace("\\", "/")
+    return next((fn for rx, fn in _RULES if rx.fullmatch(p)), None)
+
+
+def wanted(path: str) -> bool:
+    """Files the scanner must read."""
+    return _rule(path) is not None
+
+
+def scan(files: Mapping[str, str], facts: RepoFacts) -> list[Hit]:
+    out: list[Hit] = []
+    for path in sorted(files):
+        fn = _rule(path)
+        if fn:
+            out += fn(path, files[path], facts)
+    return out
