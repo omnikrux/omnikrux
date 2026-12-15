@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodePage } from "../code/CodePage";
 import { codeRows, imageDetail, imageRows, noFixDetail, searchView, signing } from "./fixtures";
@@ -22,7 +23,7 @@ describe("ImagesPage", () => {
     expect(rows.find(r => r.includes("batch-runner"))).toContain("Not scanned yet");
     expect(screen.getByText("Registry ACR")).toBeTruthy();
   });
-  it("filters by scope, critical and unsigned, and opens a row with the keyboard", () => {
+  it("filters by scope, critical and unsigned, and opens a row with the keyboard", async () => {
     const onOpen = vi.fn();
     render(<ImagesPage view={view} onOpen={onOpen} onWhere={vi.fn()} onConnect={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Registry only" }));
@@ -30,7 +31,9 @@ describe("ImagesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     fireEvent.click(screen.getByRole("button", { name: "Unsigned" }));
     expect(names()).toHaveLength(1);
-    fireEvent.keyDown(screen.getAllByRole("row")[1], { key: "Enter" });
+    const open = within(screen.getAllByRole("row")[1]).getByRole("button");
+    open.focus();
+    await userEvent.keyboard("{Enter}");
     expect(onOpen).toHaveBeenCalledWith("b");
   });
   it("says how to set up when there is no source, with no numbers", () => {

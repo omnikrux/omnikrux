@@ -37,9 +37,8 @@ export function WherePage({ query, result, loading, error, onSearch, onImage }: 
                   <div className={s.tablewrap}><table className={s.tbl}>
                     <thead><tr><th>Where</th><th>{k === "repo" ? "File" : "Image"}</th><th>Package</th><th>Version found</th></tr></thead>
                     <tbody>{g.map((h, n) => (
-                      <tr key={n} tabIndex={h.imageId ? 0 : undefined} style={h.imageId ? undefined : { cursor: "default" }}
-                        onClick={() => h.imageId && onImage(h.imageId)} onKeyDown={e => { if (e.key === "Enter" && h.imageId) onImage(h.imageId); }}>
-                        <td>{h.where}</td><td className={s.file}>{h.detail}</td><td>{h.package}</td><td className={i.mono}>{h.version}</td></tr>
+                      <tr key={n} style={h.imageId ? undefined : { cursor: "default" }} onClick={() => h.imageId && onImage(h.imageId)}>
+                        <td>{h.imageId ? <button className={s.link} onClick={e => { e.stopPropagation(); onImage(h.imageId!); }}>{h.where}</button> : h.where}</td><td className={s.file}>{h.detail}</td><td>{h.package}</td><td className={i.mono}>{h.version}</td></tr>
                     ))}</tbody></table></div>
                 )}
               </div>

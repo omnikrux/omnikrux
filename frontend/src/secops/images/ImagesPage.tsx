@@ -57,8 +57,8 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
             <thead><tr><th>Image and tags</th><th>Where it runs</th>{KEYS.map(k => <th key={k} className={i.num}>{k[0].toUpperCase() + k.slice(1)}</th>)}<th className={`${i.num} ${s.hm}`}>Fix exists</th><th>Signed</th><th className={s.hm}>Provenance</th><th className={s.hm}>Last scanned</th></tr></thead>
             <tbody>
               {rows.map(r => (
-                <tr key={r.id} tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={e => { if (e.key === "Enter") onOpen(r.id); }}>
-                  <td><div className={i.imgn}><b>{r.image}</b><small>{r.digest}</small></div></td>
+                <tr key={r.id} onClick={() => onOpen(r.id)}>
+                  <td><div className={i.imgn}><button className={s.link} onClick={e => { e.stopPropagation(); onOpen(r.id); }}><b>{r.image}</b></button><small>{r.digest}</small></div></td>
                   <td>{r.workloads ? <>{r.workloads} {r.workloads === 1 ? "workload" : "workloads"}</> : <span className={i.dim}>Registry only, {r.registry}</span>}</td>
                   {KEYS.map(k => <Num key={k} n={r.counts ? r.counts[k] : null} k={k} />)}
                   <td className={`${i.num} ${s.hm}`}>{r.counts ? `${r.fixable} of ${total(r)}` : <span className={i.dim}>-</span>}</td>
