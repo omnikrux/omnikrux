@@ -162,7 +162,11 @@ async def _run(state: Any, scan_id: str) -> int:
         if scan.connection_id == IMAGES:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
-            critical = await clusters.run_live(state, scan_id)
+            try:
+                critical = await clusters.run_live(state, scan_id)
+            except Exception as exc:  # noqa: BLE001 (the clusters part never stops the images scan)
+                log.warning("The clusters part of the scan failed (%s)", type(exc).__name__)
+                critical = 0
             return critical + await images.run(state, scan_id)
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)
@@ -595,6 +599,7 @@ async def forget(session, connection_id: str) -> None:
         delete(Finding).where(Finding.repo_id.like(f"{reads.ORG_PREFIX}{connection_id}:%"))
     )
     await session.execute(delete(RunRow).where(RunRow.repo_id.in_(repo_ids)))
+    await clusters.forget_repos(session, repo_ids)  # before the repos go
     await session.execute(delete(Gap).where(Gap.connection_id == connection_id))
     await session.execute(delete(CheckOff).where(CheckOff.repo_id.in_(repo_ids)))
     await session.execute(delete(Repo).where(Repo.connection_id == connection_id))
@@ -606,7 +611,6 @@ async def forget(session, connection_id: str) -> None:
         delete(Sbom).where(Sbom.source_kind == "repo", Sbom.source_id.in_(repo_ids))
     )
     await session.execute(delete(CodeRef).where(CodeRef.repo_id.in_(repo_ids)))
-    await clusters.forget_repos(session, repo_ids)
 
 
 async def tick(state: Any) -> None:

@@ -236,3 +236,28 @@ async def test_turn_on_checks_input_and_role(sec, app_for):
     assert (await viewer.post(url, json={"policy": names[0]})).status_code == 403
     assert (await viewer.get("/api/secops/clusters")).status_code == 200
     assert sec.platform.opened == []
+
+
+async def test_default_mode_is_audit_when_nothing_was_checked(sec, app_for):
+    sec.platform.files = {"acme/gitops": {"README.md": "x"}}
+    client = await app_for()
+    await connect(client)
+    got = (await client.get("/api/secops/clusters/kyverno")).json()
+    assert got["defaults"]["mode"] == "Audit"
+
+
+async def test_removing_a_connection_removes_its_cluster_rows(sec, app_for):
+    sec.platform.files = {"acme/gitops": {"k8s/web.yaml": WORKLOAD}}
+    client = await app_for()
+    conn = await connect(client)
+    from sqlalchemy import func, select
+
+    from omnikrux.secops.models import KyvernoResult, RepoObject
+
+    async def count(model):
+        async with sec.state.sessionmaker() as session:
+            return await session.scalar(select(func.count()).select_from(model))
+
+    assert await count(RepoObject) > 0
+    assert (await client.delete(f"/api/secops/connections/{conn['id']}")).status_code in (200, 204)
+    assert await count(RepoObject) == 0 and await count(KyvernoResult) == 0

@@ -103,22 +103,33 @@ def policy_mode(o: Obj) -> str:
     return "Enforce" if any(x.lower() == "enforce" for x in found) else "Audit"
 
 
-async def _dry_run(state: Any, session, place: str, files: dict[str, str]) -> str | None:
-    """Store what each suggested policy would do to `files` (a place's workloads); None when it
-    ran, else why not (the old results stay). No files: the old results go."""
+async def _dry_run(state: Any, files: dict[str, str]) -> tuple[list | None, str | None]:
+    """Run the suggested policies over `files` (a place's workloads), before any session is open
+    (the CLI is slow and a session holds the one database writer). (results, None) when it ran,
+    else (None, why not)."""
     if not files:
-        await session.execute(delete(KyvernoResult).where(KyvernoResult.place == place))
-        return None
+        return [], None
     folder = Path(state.data_dir) / "tmp" / uuid.uuid4().hex
     try:
         code._write(folder, files)
         got = await state.tools.dry_run(kyverno.POLICIES, folder)
     except ToolError as exc:
-        return FAILED + exc.message
+        return None, FAILED + exc.message
     except OSError:
-        return FAILED + "the workload files could not be copied for the check."
+        return None, FAILED + "the workload files could not be copied for the check."
     finally:
         shutil.rmtree(folder, ignore_errors=True)  # whatever happened, nothing stays
+    return got, None
+
+
+async def _store(state: Any, session, place: str, got: list | None, files: dict) -> None:
+    """Keep what each policy would do. Not run (got None): the old results stay. No files: the
+    old results go."""
+    if got is None:
+        return
+    await session.execute(delete(KyvernoResult).where(KyvernoResult.place == place))
+    if not files:
+        return
     failing: dict[str, dict[tuple, dict]] = defaultdict(dict)
     for r in got:
         if r.result == "fail":
@@ -128,13 +139,11 @@ async def _dry_run(state: Any, session, place: str, files: dict[str, str]) -> st
                  "message": r.message[:300], "file": r.file if place.startswith("repo:") else None,
                  "line": r.line},
             )  # fmt: skip
-    await session.execute(delete(KyvernoResult).where(KyvernoResult.place == place))
     now = state.clock()
     for name in policy_names():
         bad = list(failing.get(name, {}).values())
         session.add(KyvernoResult(id=new_id("kyr"), policy=name, place=place, would_fail=len(bad),
                                   resources=bad[:SHOWN], checked_at=now))  # fmt: skip
-    return None
 
 
 # ---------------------------------------------------------------- the repo part
@@ -157,28 +166,33 @@ async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id
     k8s: dict[str, str] = {}
     objs: dict[str, list[Obj]] = {}
     skipped = 0
+    unread: set[str] = set()  # not checked this time: its findings stay as they were
     for path, text in sorted(files.items()):
         if not path.endswith((".yaml", ".yml")):
             continue
         if cf.not_rendered(path, text) and "kyverno.io" not in text:
             skipped += 1
+            unread.add(path)
             continue
         found = cf.from_yaml(row.id, path, text)
         if found:
             k8s[path], objs[path] = text, found
+        else:
+            unread.add(path)
     hits = [_tag(h) for h in rc.check_repo(row.id, k8s, state.clock())]
-    problem = None
     workloads = {p: t for p, t in k8s.items() if any(o.kind in WORKLOADS for o in objs[p])}
+    got, problem = await _dry_run(state, workloads)
     async with state.sessionmaker() as session:
         critical = await scanner.keep(state, session, scan_id, row.id, hits, k8s, frozenset(paths),
-                                      complete=complete, areas=AREAS)  # fmt: skip
+                                      complete=complete, areas=AREAS,
+                                      hold=lambda f: f.path in unread)  # fmt: skip
         await session.execute(delete(RepoObject).where(RepoObject.repo_id == row.id))
         for path, found in objs.items():
             for o in found:
                 session.add(RepoObject(id=new_id("obj"), repo_id=row.id, path=path, kind=o.kind,
                                        namespace=o.namespace, name=o.name,
                                        mode=policy_mode(o) if o.kind in POLICY_KINDS else ""))  # fmt: skip
-        problem = await _dry_run(state, session, f"repo:{row.id}", workloads)
+        await _store(state, session, f"repo:{row.id}", got, workloads)
         await session.execute(delete(Gap).where(Gap.repo_id == row.id,
                                                 Gap.field.in_(("not rendered", "kyverno"))))  # fmt: skip
         if skipped:
@@ -302,7 +316,7 @@ def _under(path: str, base: str) -> bool:
     return not base or path == base or path.startswith(base + "/")
 
 
-async def _link(session, now, cid: str, hits: list[Hit], objs: list[Obj]) -> list[Hit]:
+async def _link(session, now, cid: str, hits: list[Hit], objs: list[Obj], ok: bool) -> list[Hit]:
     """Same problem once: a live hit whose object a connected repo declares, where the repo file
     has the same finding, goes onto that finding as a second place (the repo file is the fix
     target) and is dropped here. A match without that finding keeps its hit and says where the
@@ -311,8 +325,8 @@ async def _link(session, now, cid: str, hits: list[Hit], objs: list[Obj]) -> lis
     robjs = list(await session.scalars(select(RepoObject)))
     on_repo = list(await session.scalars(select(Finding).where(
         Finding.area == "clusters", Finding.target_kind == "file", Finding.status.in_(("open", "accepted")))))  # fmt: skip
-    for f in on_repo:  # this cluster's places are made again below
-        if "live" in f.target:
+    for f in on_repo:  # this cluster's places are made again below (not after a partial read)
+        if ok and "live" in f.target:
             f.target = {
                 **f.target,
                 "live": [x for x in f.target["live"] if x.get("cluster") != cid],
@@ -394,13 +408,12 @@ async def _one(state: Any, scan_id: str, cid: str, name: str, env: str, gaps: li
             live_files[f"{o.kind}-{o.namespace}-{o.name}.yaml"] = _workload_file(o)
     if sum(1 for o in c.objects if o.kind in WORKLOADS and o.namespace not in SYSTEM) > CAP:
         read.notes.append(f"{name}: Kyverno checked the first {CAP} workloads only.")
+    got, problem = await _dry_run(state, live_files) if read.ok else (None, None)
     async with state.sessionmaker() as session:
-        hits = await _link(session, state.clock(), cid, hits, list(c.objects))
+        hits = await _link(session, state.clock(), cid, hits, list(c.objects), read.ok)
         critical = await scanner.keep(state, session, scan_id, LIVE + cid, hits, {}, frozenset(),
                                       complete=True, areas=AREAS, hold=_held(read))  # fmt: skip
-        problem = None
-        if read.ok:
-            problem = await _dry_run(state, session, LIVE + cid, live_files)
+        await _store(state, session, LIVE + cid, got, live_files)
         row = await session.get(ClusterSummary, cid) or ClusterSummary(
             cluster_id=cid, installed={}, cis={}, policies=[], notes=[]
         )
@@ -427,8 +440,10 @@ async def run_live(state: Any, scan_id: str) -> int:
     critical, ids = 0, None
     try:
         listing = await state.hub.call("GET", "/internal/clusters")
+        if not isinstance(listing, list):
+            raise HubAnswered(200, "unexpected answer")
         ids = []
-        for c in listing if isinstance(listing, list) else []:
+        for c in listing:
             cid, name = str(c.get("id", "")), str(c.get("name") or c.get("id"))
             if not re.fullmatch(r"[A-Za-z0-9_-]+", cid):
                 continue

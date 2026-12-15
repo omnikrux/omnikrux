@@ -82,7 +82,7 @@ async def clusters_out(request: Request) -> dict:
     }  # fmt: skip
 
 
-async def defaults(session) -> dict:
+async def defaults(session, policy: str | None = None) -> dict:
     """What the Turn on dialog starts with: the repo holding Argo CD or Flux files (else the
     first one), where Kyverno policies already live (else kyverno/), the kind the clusters take
     and the mode (Enforce when nothing would fail anywhere)."""
@@ -100,9 +100,12 @@ async def defaults(session) -> dict:
         kind, note = "ClusterPolicy", ""
     else:
         kind, note = "ValidatingPolicy", NEEDS_17
-    failing = (await session.scalars(select(KyvernoResult.would_fail))).all()
+    asked = select(KyvernoResult.would_fail)
+    if policy:
+        asked = asked.where(KyvernoResult.policy == policy)
+    failing = (await session.scalars(asked)).all()
     return {"repo_id": repo, "folder": folder or "kyverno", "kind": kind, "note": note,
-            "mode": "Audit" if any(failing) else "Enforce",
+            "mode": "Enforce" if failing and not any(failing) else "Audit",  # never run: Audit
             "repos": [{"id": r.id, "full_name": r.full_name} for r in first]}  # fmt: skip
 
 
@@ -157,7 +160,7 @@ async def turn_on(body: TurnOnIn, request: Request) -> dict:
     if body.policy not in clusters.policy_names():
         raise fail(404, "not_found", "OmniKrux has no suggested policy of that name.")
     async with state.sessionmaker() as session:
-        dialog = await defaults(session)
+        dialog = await defaults(session, body.policy)
         repo_id = body.repo_id or dialog["repo_id"]
         if repo_id is None:
             raise fail(409, "no_repo", "Connect a repo first: the policy is added to one by a PR.")
@@ -165,7 +168,7 @@ async def turn_on(body: TurnOnIn, request: Request) -> dict:
         if not scanner.in_scope(conn, row.full_name):
             raise fail(404, "not_found", "This repo is no longer scanned.")
         folder = (body.folder if body.folder is not None else dialog["folder"]).strip().strip("/")
-        if not FOLDER.fullmatch(folder) or ".." in folder.split("/"):
+        if not FOLDER.fullmatch(folder) or {".", ".."} & set(folder.split("/")):
             raise fail(422, "folder_invalid", "Use a folder like kyverno or policies/kyverno.")
         mode, kind = body.mode or dialog["mode"], body.kind or dialog["kind"]
         there = await session.scalars(
