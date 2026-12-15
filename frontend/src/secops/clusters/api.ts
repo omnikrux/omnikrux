@@ -16,6 +16,7 @@ interface PolicyApi {
 }
 export interface KyvApi { policies: PolicyApi[]; defaults: { repo_id: string | null; folder: string; repos: { id: string; full_name: string }[] } }
 export interface FindingsApi {
+  truncated?: boolean;
   findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; cluster?: string } }[];
 }
 interface FullApi { why: string; steps: string; edits: ClusterDetail["edits"]; fix: { status: string; number: string | number | null; url: string | null } | null }
@@ -28,16 +29,18 @@ export const useClusterGaps = () => useQuery({ queryKey: [...KEY, "not-checked"]
 export const useDetail = (id: string | null) => useQuery({ queryKey: [...KEY, "finding", id], enabled: id !== null, queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id!)}`) });
 export const useTurnOn = () => useWrite((b: { policy: string; repo_id: string; folder: string; mode: "Enforce" | "Audit" }) => postJson("/api/secops/clusters/kyverno/turn-on", b));
 
+const fail = (repo: string): never => { throw new Error(`The repo ${repo} is not connected any more. Close this and try again.`); };
 const TOPIC_IDS = ["gitops", "access", "workloads", "network", "cis", "secrets"];
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "an unknown time");
 const pr = (p: { number: string | number | null; url: string | null } | null) => (p?.url ? { number: `#${String(p.number ?? "").replace(/^#/, "")}`, url: p.url } : null);
 const CIS_OFF = "CIS benchmark not checked: Trivy Operator's compliance report is off. Turn it on in the Trivy Operator chart (`operator.clusterComplianceEnabled`).";
 
+export const shown = (f: { check: string }) => TOPIC_IDS.includes((f.check ?? "").split(".")[1]);
 export function toFindings(d: FindingsApi, d2: ClustersApi): ClusterFinding[] {
   const names = new Map(d2.clusters.map(c => [c.id, c.name]));
   return d.findings.flatMap(f => {
-    const topic = f.check.split(".")[1];
-    if (!TOPIC_IDS.includes(topic)) return []; // a topic this screen has no tab for is never shown as another
+    if (!shown(f)) return [];
+    const topic = f.check.split(".")[1]; // a topic this screen has no tab for is never shown as another
     const live = f.target.kind === "cluster_object";
     const source: Source = live ? "live" : "repo";
     return [{
@@ -56,12 +59,12 @@ const cis = (c: ClusterApi): CisCluster => {
     const sum = (k: "pass" | "fail") => c.cis.sections.reduce((n, x) => n + x[k], 0);
     return { cluster: c.name, state: "read", standard: "CIS Kubernetes benchmark", read: when(c.read_at), pass: sum("pass"), warn: null, fail: sum("fail") };
   }
-  if (c.cis.state === "off") return { cluster: c.name, state: "off", note: c.notes.find(n => n.startsWith("CIS benchmark not checked")) ?? CIS_OFF };
+  if (c.cis.state === "off") return { cluster: c.name, state: "off", note: c.notes.find(n => n.includes("CIS benchmark not checked"))?.replace(/^[^:]+: /, "") ?? CIS_OFF };
   return { cluster: c.name, state: "error", note: c.error ?? "The cluster was not read, so the CIS report was not checked." };
 };
 export function toKyverno(k: KyvApi, c: ClustersApi, note: string | null): KyvView {
   const items: KyvSuggestion[] = k.policies.map(p => ({
-    id: p.name, name: p.title, why: p.why, state: p.state === "pr_open" || p.state === "pr_merged" ? "pr" : p.state,
+    id: p.name, name: p.title, why: p.why, state: p.state === "pr_open" ? "pr" : p.state === "pr_merged" ? "merged" : p.state,
     stateWhere: p.state === "on" || p.state === "audit" ? p.where.map(w => (w.path ? `${w.label}: ${w.path}` : w.label)).join(", ") || null : null,
     pr: pr(p.pr), note: p.places.length ? null : note,
     failing: p.places.length ? p.places.flatMap(pl => pl.failing.map(r => ({ source: pl.kind === "cluster" ? "live" as const : "repo" as const, where: pl.kind === "repo" ? `${r.file}${r.line ? `:${r.line}` : ""}` : [r.namespace, r.kind, r.name].filter(Boolean).join("/") }))) : null,
@@ -69,17 +72,17 @@ export function toKyverno(k: KyvApi, c: ClustersApi, note: string | null): KyvVi
   const repos = k.defaults.repos.map(r => r.full_name);
   return {
     items, repos, defaultRepo: k.defaults.repos.find(r => r.id === k.defaults.repo_id)?.full_name ?? repos[0] ?? "", defaultFolder: k.defaults.folder,
-    clusterNote: c.clusters.flatMap(x => x.notes).find(n => /kyverno/i.test(n) && !n.startsWith("CIS")) ?? null,
+    clusterNote: c.clusters.flatMap(x => x.notes).find(n => /kyverno/i.test(n) && !n.includes("CIS benchmark")) ?? null,
   };
 }
 export function toClusters(c: ClustersApi, f: ClusterFinding[], k: KyvView, gaps: GapApi[]): ClustersView {
   return {
     clusters: c.no_cluster ? [] : c.clusters.map(x => x.name), sources: c.sources.line, hasRepos: c.sources.repos > 0, findings: f, cis: c.clusters.map(cis),
-    gitopsNote: c.clusters.flatMap(x => x.notes).find(n => n.startsWith("Argo CD and Flux are not installed")) ?? null,
+    gitopsNote: c.clusters.flatMap(x => x.notes).find(n => n.includes("Argo CD and Flux are not installed")) ?? null,
     gaps: gaps.filter(g => g.field === "clusters" || g.field === "kyverno").map(g => ({ name: g.field === "kyverno" ? "Kyverno" : "Cluster", reason: g.need })), kyverno: k,
   };
 }
 export const kyvGap = (gaps: GapApi[]) => gaps.find(g => g.field === "kyverno")?.need ?? null;
 export const turnOnBody = (b: TurnOnBody, item: KyvSuggestion, k: KyvApi) => ({
-  policy: item.id, repo_id: k.defaults.repos.find(r => r.full_name === b.repo)?.id ?? "", folder: b.folder, mode: b.mode === "enforce" ? "Enforce" as const : "Audit" as const,
+  policy: item.id, repo_id: k.defaults.repos.find(r => r.full_name === b.repo)?.id ?? fail(b.repo), folder: b.folder, mode: b.mode === "enforce" ? "Enforce" as const : "Audit" as const,
 });

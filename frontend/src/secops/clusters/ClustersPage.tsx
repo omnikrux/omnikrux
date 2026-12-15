@@ -57,6 +57,7 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
         ))}
         <button aria-pressed={tab === "kyverno"} onClick={() => pick("kyverno")}>Kyverno suggestions<b>{view.kyverno.items.length}</b></button>
       </div>
+      {view.cis.some(x => x.state === "error") && <p className={c.note}>Not read: {view.cis.filter(x => x.state === "error").map(x => x.cluster).join(", ")}. Live findings for these clusters may be missing, so a count here is not a clean result.</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
       {tab === "kyverno" ? <KyvTab view={view.kyverno} canTurnOn={canFix} onTurnOn={onTurnOn} /> : (
         <>
@@ -88,7 +89,7 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
 function Row({ f, d, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFinding; d: ClusterDetail | null; open: boolean; canFix: boolean; busy: boolean; onToggle: () => void; onOpenFix: (id: string) => void }) {
   return (
     <div className={c.item} role="listitem">
-      <button className={c.row} aria-expanded={open} aria-controls={`d-${f.id}`} onClick={onToggle}>
+      <button className={c.row} aria-expanded={open} aria-controls={open ? `d-${f.id}` : undefined} onClick={onToggle}>
         <Sev v={f.severity} /><span className={c.t}>{f.title}</span><span className={c.loc}>{f.place}: {f.where}</span>
         <span className={c.pill} data-s={f.source}>{f.source === "live" ? "Live" : "Repo"}</span>
         <span className={c.fx}>{f.fixable ? <b>Open PR</b> : "Steps"}</span>
@@ -112,7 +113,7 @@ function Row({ f, d, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFind
 
 function CisCard({ c: x }: { c: CisCluster }) {
   if (x.state !== "read") return <div className={c.cis}><div><b>{x.cluster}</b><br /><span style={{ color: "var(--sev-m)" }}>Not checked.</span> <span className={i.dim}>{x.note}</span></div></div>;
-  const warn = x.warn ?? 0, t = x.pass + warn + x.fail, pct = (n: number) => `${(n / t) * 100}%`;
+  const warn = x.warn ?? 0, t = x.pass + warn + x.fail, pct = (n: number) => `${t ? (n / t) * 100 : 0}%`;
   const counts = `${x.pass} pass, ${x.warn === null ? "" : `${x.warn} warn, `}${x.fail} fail`;
   return (
     <div className={c.cis}>

@@ -10,7 +10,7 @@ import { Layout, NotSetUp, type Page } from "./Layout";
 import { AREAS, type AreaId } from "./model";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
 import { ClustersScreen } from "./clusters/screens";
-import { useClusterFindings, useClusters } from "./clusters/api";
+import { shown, useClusterFindings, useClusters } from "./clusters/api";
 import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
@@ -84,7 +84,7 @@ export default function SecopsApp() {
     <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
         // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
-        clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0) ? clf.data.findings.length : null }} onScan={() => scan.mutate(undefined)}>
+        clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>
       {scan.error && <p className={s.err} role="alert">{failure(scan.error)}</p>}
       {body}
     </Layout>

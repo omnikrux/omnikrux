@@ -23,7 +23,7 @@ export type CisCluster =
   | { cluster: string; state: "off" | "error"; note: string };
 
 export type KyvResource = { source: Source; where: string };
-export type KyvState = "off" | "on" | "audit" | "pr";
+export type KyvState = "off" | "on" | "audit" | "pr" | "merged";
 export type KyvSuggestion = {
   id: string; name: string; why: string; state: KyvState;
   stateWhere: string | null; // where it is on, or the PR link text

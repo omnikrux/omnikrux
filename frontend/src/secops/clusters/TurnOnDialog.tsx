@@ -11,10 +11,17 @@ export function TurnOnDialog({ item, view, busy, error, onSave, onCancel }: Prop
   const [folder, setFolder] = useState(view.defaultFolder || "kyverno");
   const [mode, setMode] = useState<TurnOnBody["mode"]>(item.failing && item.failing.length === 0 ? "enforce" : "audit");
   const first = useRef<HTMLSelectElement>(null);
-  useEffect(() => { first.current?.focus(); }, []);
+  // Focus moves in, Tab stays inside, and focus goes back to the button that opened it.
+  useEffect(() => { const back = document.activeElement as HTMLElement | null; first.current?.focus(); return () => back?.focus(); }, []);
+  const trap = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") return onCancel();
+    if (e.key !== "Tab") return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("select, input, button:not(:disabled)")], at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1]?.focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0]?.focus(); }
+  };
   const ok = repo !== "" && folder.trim() !== "" && !/(^|\/)\.\.(\/|$)|^\//.test(folder.trim());
   return (
-    <div className={c.scrim} onKeyDown={e => { if (e.key === "Escape") onCancel(); }}>
+    <div className={c.scrim} onKeyDown={trap}>
       <form className={c.dlg} role="dialog" aria-modal="true" aria-labelledby="turnon-h" onSubmit={e => { e.preventDefault(); if (ok) onSave({ repo, folder: folder.trim().replace(/\/+$/, ""), mode }); }}>
         <h3 id="turnon-h">Turn on: {item.name}</h3>
         <p className={s.tiny} style={{ margin: 0 }}>This opens a pull request that adds the policy file. Nothing changes until it is merged.</p>
