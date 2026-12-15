@@ -76,8 +76,8 @@ export function parseHash(hash: string): HashTarget {
   if (rule) { try { return { app: "monitoring", rule: decodeURIComponent(rule[1]) }; } catch { return null; } }
   const dashboard = /^#\/monitoring\/dashboard\/([^/?]+)(?:\?(.*))?$/.exec(hash);
   if (dashboard) { try { return { app: "monitoring", dashboard: dashboardLink(decodeURIComponent(dashboard[1]), dashboard[2] ?? "") }; } catch { return null; } }
-  // Email, Calendar, Cloud and Compliance read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
-  const own = /^#\/(email|calendar|infra|compliance)(\/|$)/.exec(hash);
+  // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
+  const own = /^#\/(email|calendar|infra|compliance|secops)(\/|$)/.exec(hash);
   if (own) return { app: own[1] as "email" };
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }

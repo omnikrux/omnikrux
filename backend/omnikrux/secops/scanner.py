@@ -302,6 +302,11 @@ async def _done_one(session, scan_id: str) -> None:
     scan.repos_done += 1
 
 
+def _file_gone(finding: Finding, paths) -> bool:
+    # Only a file finding can lose its file; other targets close when their check says so.
+    return finding.target_kind == "file" and finding.path not in paths and not _creates(finding)
+
+
 async def keep(
     state: Any, session, scan_id: str, repo_id: str, hits, files, paths, *, complete: bool
 ) -> int:
@@ -350,12 +355,8 @@ async def keep(
                 if finding.check_id in off
                 else "The check is no longer part of Security."
             )
-        elif (
-            finding.path in files
-            or complete
-            or (finding.path not in paths and not _creates(finding))
-        ):
-            gone = finding.path not in paths and not _creates(finding)
+        elif finding.path in files or complete or _file_gone(finding, paths):
+            gone = _file_gone(finding, paths)
             finding.status = "gone" if gone else "fixed"
             finding.note = "The file is no longer there." if gone else None
         else:
