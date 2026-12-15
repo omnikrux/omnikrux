@@ -42,6 +42,7 @@ from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes import KUBERNETES_VERSION
 from omnikrux.kubernetes.access import summary as access_summary
 from omnikrux.kubernetes.images import images as images_page
+from omnikrux.kubernetes.posture import posture as posture_page
 from omnikrux.kubernetes.security import summary as security_summary
 from omnikrux.kubernetes.security import words
 from omnikrux.logs.api import router as logs_router
@@ -152,6 +153,22 @@ async def running_images(cluster_id: str, request: Request, page: int = Path(ge=
     try:
         async with state.connections.api(cluster_id) as api:
             return await images_page(api, page)
+    except KeyError:
+        return {"error": "OmniKrux doesn't know this cluster."}
+    except (*KUBE_ERRORS, HubAnswered) as exc:
+        cloud = await state.registry.is_cloud(cluster_id)
+        return {"error": words(exc, "open the cluster connection", cloud=cloud)}
+
+
+@internal.get("/posture/{cluster_id}/{page}")
+async def cluster_posture(cluster_id: str, request: Request, page: int = Path(ge=0)) -> dict:
+    """The cluster's workload, GitOps, policy and secret-store objects with every secret value
+    removed, one page, read only, for the Security app through the hub relay (the relay lets
+    only Security ask). The page is in the path: the relay drops queries."""
+    state = request.app.state
+    try:
+        async with state.connections.api(cluster_id) as api:
+            return await posture_page(api, page)
     except KeyError:
         return {"error": "OmniKrux doesn't know this cluster."}
     except (*KUBE_ERRORS, HubAnswered) as exc:
