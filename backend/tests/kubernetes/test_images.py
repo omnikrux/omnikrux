@@ -73,6 +73,16 @@ async def test_images_are_grouped_by_digest_with_every_vulnerability(fake_api):
          "kind": "alpine"}]  # fmt: skip
     old = by["library/old:1"]  # no digest: kept by its image text
     assert old["digest"] is None and old["vulns"] == []
+    assert api["vuln_report"] is True and old["vuln_report"] is True
+
+
+async def test_an_image_with_only_an_sbom_report_says_its_vulnerabilities_are_not_read(fake_api):
+    seed(fake_api)
+    fake_api.objects[f"vulnerabilityreports.{TRIVY}"].clear()
+    fake_api.objects[f"vulnerabilityreports.{TRIVY}"][("z", "z")] = {}  # an odd one, skipped
+    got = await read(fake_api)
+    [api] = [i for i in got["images"] if i["digest"]]
+    assert api["vuln_report"] is False and api["vulns"] == [] and api["packages"]
 
 
 async def test_without_sbom_reports_vulnerabilities_still_come(fake_api):

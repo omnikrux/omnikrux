@@ -159,7 +159,10 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                     "registry": registry, "repository": repository, "tag": e.get("tag"),
                     "digest": digest, "ident": ident, "updated": e.get("updated"),
                     "workloads": [], "vulns": [], "packages": [], "cut": False,
+                    "vuln_report": False,
                 })  # fmt: skip
+                # an entry without the flag (or an older Kubernetes app) is not scanned yet
+                mine["vuln_report"] = mine["vuln_report"] or e.get("vuln_report") is True
                 mine["workloads"] += [{"cluster": name, **w} for w in e.get("workloads") or []]
                 mine["vulns"] += e.get("vulns") or []
                 mine["packages"] += e.get("packages") or []
@@ -169,6 +172,13 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                 ok = False
                 gaps.append((gap_id, "cluster", f"{name}: only part of its images could be read."))
             page += 1
+    pending = [r for r in found.values() if not r["vuln_report"]]
+    if pending:
+        note = (
+            f"Vulnerability report pending for {len(pending)} running images: Trivy Operator "
+            "has not written it yet, so they are not counted as clean."
+        )
+        gaps.append(("cluster:reports", "cluster", note))
     return list(found.values()), gaps, ok
 
 
@@ -386,6 +396,8 @@ async def persist(state, session, now, running, listed, clusters_ok, failed_regs
             except ValueError:
                 updated = None
         await store(row, vulns, pk, None, updated, None)
+        if not r["vuln_report"]:  # packages are known, vulnerabilities are not: not scanned
+            row.scanned_at = row.db_time = None
     for reg, items in listed:
         for ref, scanned in items:
             row = row_for(ref.registry, ref.repository, ref.tag, ref.digest,
