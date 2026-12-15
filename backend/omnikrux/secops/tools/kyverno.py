@@ -53,7 +53,9 @@ def origins(resources: Path) -> Origins:
             meta = doc.get("metadata") if isinstance(doc, dict) else None
             if isinstance(meta, dict) and doc.get("kind") and meta.get("name"):
                 key = (str(doc["kind"]), str(meta.get("namespace") or ""), str(meta["name"]))
-                found.setdefault(key, (f.relative_to(resources).as_posix(), node.start_mark.line + 1))
+                found.setdefault(
+                    key, (f.relative_to(resources).as_posix(), node.start_mark.line + 1)
+                )
     return found
 
 
