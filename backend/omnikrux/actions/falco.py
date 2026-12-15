@@ -54,17 +54,15 @@ class InstallAction:
         if k8saudit and cluster.provider not in SELF_RUN:
             raise ActionError(422, MANAGED)
         await _installed(api)
-        objects, namespace_there = [], False
+        objects = []
         # An install that stopped halfway keeps what it made, if it made it the same way.
         for obj in m.install_objects(k8saudit):
             name = obj["metadata"]["name"]
             live = await _get(api, f"{_path(obj)}/{name}")
             if live is None:
                 objects.append(obj)
-            elif obj["kind"] == "Namespace":
-                namespace_there = True
-            elif not _ours(live):
-                where = f"{m.NAMESPACE}/{name}"
+            elif not _ours(live):  # a namespace someone else made never turns privileged
+                where = name if obj["kind"] == "Namespace" else f"{m.NAMESPACE}/{name}"
                 raise ActionError(409, NOT_OURS.format(kind=obj["kind"], where=where))
             elif obj["kind"] == "ConfigMap" and live.get("data") != obj["data"]:
                 raise ActionError(409, OTHER_SETTINGS.format(namespace=m.NAMESPACE))
@@ -78,7 +76,7 @@ class InstallAction:
                 f"Also read the Kubernetes API audit log, on port {m.WEBHOOK_PORT} through a"
                 f" NodePort Service."
             )
-        if kept := len(m.install_objects(k8saudit)) - len(objects) - namespace_there:
+        if kept := len(m.install_objects(k8saudit)) - len(objects):
             summary.append(f"Keep {kept} objects an install that stopped made.")
         return Planned(
             title=f"Install Falco in {m.NAMESPACE}",
@@ -94,8 +92,14 @@ class InstallAction:
         self, ctx: ApplyContext, target: Target, spec: KindSpec, planned: Planned
     ) -> Applied:
         await _installed(ctx.api)  # a second person may approve a day later
-        made = await _create(ctx.api, planned.state["objects"])
+        made_later = await _get(ctx.api, f"/api/v1/namespaces/{m.NAMESPACE}")
+        if made_later and not _ours(made_later):
+            raise ActionError(409, NOT_OURS.format(kind="Namespace", where=m.NAMESPACE))
+        objects = planned.state["objects"]
+        pods = [o for o in objects if o["kind"] == "DaemonSet"]
+        made = await _create(ctx.api, [o for o in objects if o["kind"] != "DaemonSet"])
         await call_json(ctx.api, "PATCH", f"/api/v1/namespaces/{m.NAMESPACE}",
                         timeout=REQUEST_TIMEOUT, body={"metadata": {"labels": m.PRIVILEGED}},
                         content_type="application/merge-patch+json")  # fmt: skip
+        made += await _create(ctx.api, pods)  # after the label, or pod security refuses its pods
         return Applied(f"Created {made} objects of Falco in {m.NAMESPACE}; it starts in minutes.")

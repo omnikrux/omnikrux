@@ -139,7 +139,9 @@ async def test_alerts_page_after_the_cursor_without_copies(falco):
     _, rest = await ask(falco, "falco/{id}/alerts", after=page["cursor"], limit=2)
     assert [a["time"] for a in rest["alerts"]] == [at(5)]
     _, done = await ask(falco, "falco/{id}/alerts", after=rest["cursor"], limit=2)
-    assert done == {"alerts": [], "cursor": rest["cursor"]}
+    assert done["alerts"] == [] and done["cursor"] > rest["cursor"]  # up to now, less SETTLE
+    _, done = await ask(falco, "falco/{id}/alerts", after=done["cursor"], limit=2)
+    assert done["alerts"] == []
 
 
 async def test_first_read_and_the_byte_cap(falco, monkeypatch):
@@ -150,18 +152,49 @@ async def test_first_read_and_the_byte_cap(falco, monkeypatch):
     _, page = await ask(falco, "falco/{id}/alerts", after=None, limit=500)
     assert len(page["alerts"]) == 6
     line = len(f"{at(0)} {alert('r0', at(0))}\n")
-    monkeypatch.setattr(reads, "MAX_LOG_BYTES", line * 2)  # the read stops after two lines
+    monkeypatch.setattr(reads, "MAX_LOG_BYTES", line * 2)  # two lines after the cursor a read
     _, page = await ask(falco, "falco/{id}/alerts", after=START, limit=500)
-    assert [a["rule"] for a in page["alerts"]] == ["r0", "r1"]
+    assert [a["rule"] for a in page["alerts"]] == ["r0", "r1", "r2"]  # r0 is the cursor's time
     _, page = await ask(falco, "falco/{id}/alerts", after=page["cursor"], limit=500)
-    assert [a["rule"] for a in page["alerts"]] == ["r2"]  # the cursor's own line is read again
+    assert [a["rule"] for a in page["alerts"]] == ["r3", "r4"]
+
+
+async def test_a_busy_second_before_the_cursor_never_stops_the_reads(falco, monkeypatch):
+    fake = falco.fakes["dev-a"]
+    seed(fake, pods=("falco-a",))
+    busy = [(1 + i / 10, alert(f"b{i}", at(1))) for i in range(5)]  # all in the cursor's second
+    fake.logs[(NS, "falco-a", "falco", False)] = [*busy, (2, alert("next", at(2)))]
+    _, page = await ask(falco, "falco/{id}/alerts", after=START, limit=5)
+    assert len(page["alerts"]) == 5
+    line = len(f"{at(0)} {alert('b0', at(1))}\n")
+    monkeypatch.setattr(reads, "MAX_LOG_BYTES", line)
+    _, page = await ask(falco, "falco/{id}/alerts", after=page["cursor"], limit=5)
+    assert [a["rule"] for a in page["alerts"]] == ["next"]
+
+
+async def test_reads_wait_for_late_lines_and_read_a_restarted_pod(falco, monkeypatch):
+    fake = falco.fakes["dev-a"]
+    seed(fake, pods=("falco-a",))
+    status = fake.pods[(NS, "falco-a")]["status"]["containerStatuses"][0]
+    status["lastState"] = {"terminated": {"finishedAt": "2026-01-01T00:00:02Z"}}
+    fake.logs[(NS, "falco-a", "falco", True)] = [(1, alert("before the crash", at(1)))]
+    fake.logs[(NS, "falco-a", "falco", False)] = [(3, alert("r3", at(3))), (6, alert("r6", at(6)))]
+    settled = reads.ts_key("2026-01-01T00:00:04Z"), "2026-01-01T00:00:04Z"
+    monkeypatch.setattr(reads, "_settled", lambda: settled)  # now is 00:00:14
+    _, page = await ask(falco, "falco/{id}/alerts", after=START, limit=500)
+    assert [a["rule"] for a in page["alerts"]] == ["before the crash", "r3"]
+    _, page = await ask(falco, "falco/{id}/alerts", after=page["cursor"], limit=500)
+    assert page["alerts"] == [] and page["cursor"] == "2026-01-01T00:00:04Z|"
+    monkeypatch.undo()
+    _, page = await ask(falco, "falco/{id}/alerts", after=page["cursor"], limit=500)
+    assert [a["rule"] for a in page["alerts"]] == ["r6"]
 
 
 async def test_alert_refusals(falco):
     status, answer = await ask(falco, "falco/{id}/alerts", after=START)
     assert status == 404 and answer["detail"]["code"] == "not_installed"
     seed(falco.fakes["dev-a"])
-    for bad in ("nope", "2026-01-01T00:00:00Z|a b", "|"):
+    for bad in ("nope", "2026-01-01T00:00:00Z|a b", "2026-01-01T00:00:00Z|a,b", "|"):
         status, answer = await ask(falco, "falco/{id}/alerts", after=bad)
         assert status == 422 and answer["detail"]["code"] == "invalid", bad
 

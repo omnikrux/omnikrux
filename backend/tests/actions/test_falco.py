@@ -111,7 +111,7 @@ async def test_an_install_that_stopped_halfway(falco):
     del objects["daemonsets.apps"][("falco", "falco")]
     r = await plan(falco, pat)
     assert r.status_code == 200, r.text
-    assert "Keep 3 objects an install that stopped made." in r.json()["summary"]
+    assert "Keep 4 objects an install that stopped made." in r.json()["summary"]
     assert (await apply(falco, pat, r.json())).json()["outcome"] == "succeeded"
     assert ("falco", "falco") in objects["daemonsets.apps"]
     del objects["daemonsets.apps"][("falco", "falco")]
@@ -120,6 +120,21 @@ async def test_an_install_that_stopped_halfway(falco):
     objects["configmaps"][("falco", "falco")]["metadata"]["labels"] = {}
     r = await plan(falco, pat)
     assert r.status_code == 409 and "isn't OmniKrux's" in r.json()["detail"]["message"]
+
+
+async def test_a_falco_namespace_someone_else_made_stays_as_it_is(falco):
+    pat = operator(falco, "pat", "dev-a")
+    team = {"metadata": {"name": "falco", "labels": {"team": "blue"}}}
+    falco.fakes["dev-a"].objects["namespaces"][("", "falco")] = team
+    r = await plan(falco, pat)
+    assert r.status_code == 409 and "Namespace falco already" in r.json()["detail"]["message"]
+    del falco.fakes["dev-a"].objects["namespaces"][("", "falco")]
+    planned = (await plan(falco, pat)).json()
+    falco.fakes["dev-a"].objects["namespaces"][("", "falco")] = team  # made after the plan
+    done = await apply(falco, pat, planned)
+    assert done.status_code == 409 and "Namespace falco already" in done.text
+    assert team["metadata"]["labels"] == {"team": "blue"}
+    assert ("falco", "falco") not in falco.fakes["dev-a"].objects["daemonsets.apps"]
 
 
 async def test_install_needs_operator_on_the_whole_cluster_and_a_person(falco):

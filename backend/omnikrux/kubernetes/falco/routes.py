@@ -20,7 +20,7 @@ router = APIRouter(include_in_schema=False)
 
 class PageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    after: str | None = Field(None, max_length=100_000)
+    after: str | None = Field(None, max_length=200)
 
 
 class AlertsIn(PageIn):

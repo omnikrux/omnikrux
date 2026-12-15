@@ -1,9 +1,10 @@
 """What the Kubernetes app reads for Security's detections (S7): the state of the Falco on a
 cluster, its alerts from the Falco pods' logs, and the cluster's Kubernetes events.
 
-Alerts and events come in pages after an opaque cursor, `<timestamp>|<id>,<id>...`: the time of
-the last item answered and the ids answered at that time, so items sharing a time are neither
-lost nor sent twice. An alert's time in the cursor is when its log line was written."""
+Alerts and events come in pages after an opaque cursor, `<timestamp>|<id>`: the time and id of
+the last item answered, in (time, id) order. A read stops SETTLE before now, so items still on
+their way (a log line not yet written, a node's clock a little behind) come on a later page.
+An alert's time in the cursor is when its log line was written."""
 
 import asyncio
 import hashlib
@@ -26,6 +27,7 @@ FIRST_READ = timedelta(hours=24)
 STATE_TAIL = 500  # lines of each pod the state looks at for the last alert
 TRIM = 500
 CMDLINE = 200
+SETTLE = timedelta(seconds=10)  # shortcut: node clocks further apart than this lose alerts
 EVENT_PAGES = 20  # shortcut: at most 10,000 events a read, page by time when a cluster has more
 CURSOR_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 SOURCES = {"syscall": "syscall", "k8s_audit": "k8saudit"}
@@ -53,34 +55,33 @@ def _d(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def parse_cursor(cursor: str | None) -> tuple[tuple, str, set[str]] | None:
-    """(sort key, timestamp, ids) of a cursor, or None for the first read; BadCursor if it
+def parse_cursor(cursor: str | None) -> tuple[tuple, str, str] | None:
+    """(sort key, timestamp, last id) of a cursor, or None for the first read; BadCursor if it
     isn't one this app gave."""
     if cursor is None:
         return None
-    ts, sep, ids = cursor.partition("|")
+    ts, sep, last = cursor.partition("|")
     key = ts_key(ts)
-    found = set(ids.split(",")) if ids else set()
-    if not sep or key is None or not all(CURSOR_ID.fullmatch(i) for i in found):
+    if not sep or key is None or (last and not CURSOR_ID.fullmatch(last)):
         raise BadCursor(cursor)
-    return key, ts, found
+    return key, ts, last
 
 
 def _page(rows: list[tuple], after, limit: int) -> tuple[list, str | None]:
-    """Rows `(key, ts, id, item)` after the cursor, the first `limit` in time order, and the
-    cursor of the next page."""
+    """Rows `(key, ts, id, item)` after the cursor, the first `limit` in (time, id) order, and
+    the cursor of the next page. The rows must hold every item up to their last time."""
     if after:
-        key0, _, ids0 = after
-        rows = [r for r in rows if r[0] > key0 or (r[0] == key0 and r[2] not in ids0)]
+        rows = [r for r in rows if (r[0], r[2]) > (after[0], after[2])]
     rows.sort(key=lambda r: (r[0], r[2]))
     page = rows[:limit]
     if not page:
         return [], None
-    key, ts = page[-1][0], page[-1][1]
-    ids = {r[2] for r in page if r[0] == key}
-    if after and after[0] == key:
-        ids |= after[2]
-    return [r[3] for r in page], f"{ts}|{','.join(sorted(ids))}"
+    return [r[3] for r in page], f"{page[-1][1]}|{page[-1][2]}"
+
+
+def _settled() -> tuple[tuple, str]:
+    moment = datetime.now(UTC) - SETTLE
+    return (moment, moment.microsecond * 1000), moment.isoformat().replace("+00:00", "Z")
 
 
 def _seconds(key: tuple) -> str:
@@ -106,8 +107,9 @@ def _version(daemonset: dict) -> str | None:
     return None
 
 
-async def _pods(api: ApiClient, daemonset: dict) -> list[str]:
-    """The DaemonSet's pods whose falco container has started, so has a log."""
+async def _pods(api: ApiClient, daemonset: dict) -> list[tuple[str, tuple | None]]:
+    """The DaemonSet's pods whose falco container has started, so has a log, each with the key
+    of when its previous falco container stopped (None if it never restarted)."""
     namespace = daemonset["metadata"]["namespace"]
     labels = _d(_d(daemonset.get("spec")).get("selector")).get("matchLabels") or {}
     selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
@@ -117,7 +119,8 @@ async def _pods(api: ApiClient, daemonset: dict) -> list[str]:
         for status in _d(pod.get("status")).get("containerStatuses") or []:
             state = _d(status.get("state"))
             if status.get("name") == "falco" and ("running" in state or "terminated" in state):
-                started.append(pod["metadata"]["name"])
+                ended = _d(_d(status.get("lastState")).get("terminated")).get("finishedAt")
+                started.append((pod["metadata"]["name"], ts_key(ended) if ended else None))
     return sorted(started)
 
 
@@ -140,8 +143,9 @@ def _alert(line: str) -> dict | None:
         return None if value is None else str(value)[:size]
 
     # Both nodes of a kind cluster share one kernel, so two Falco pods report the same system
-    # call: the id is the event, not the pod (shortcut: copies a millisecond apart get two ids,
-    # good enough until a real cluster shows it).
+    # call: the id is the event, not the pod. A copy that lands on a later page comes again with
+    # the same id, so Security keeps alerts by id (shortcut: copies a millisecond apart get two
+    # ids, good enough until a real cluster shows it).
     same = {k: v for k, v in fields.items() if k == "container.id" or not k.startswith(
         ("container.", "k8s.", "evt.time", "evt.hostname"))}  # fmt: skip
     identity = [raw.get("rule"), source, key[0].isoformat(), key[1] // 1_000_000, same]
@@ -167,12 +171,19 @@ def _alert(line: str) -> dict | None:
     }
 
 
-async def _read_pod(api, namespace, pod, *, since=None, tail=None, budget=None):
-    """The pod's alerts as `(log key, log ts, alert)`, and the key of its last line read if the
-    byte budget stopped the read early."""
-    resp = await open_log(api, namespace, pod, "falco", timestamps=True, since_time=since,
-                          tail_lines=tail)  # fmt: skip
-    found, used, cut = [], 0, None
+async def _read_pod(api, namespace, pod, *, since=None, tail=None, budget=None, after=None,
+                    previous=False):  # fmt: skip
+    """The pod's alerts as `(log key, log ts, alert)`, and `(key, ts)` of the last time it read
+    whole if the byte budget stopped it early. Only lines after the `after` key use the budget,
+    so a cut always lands past the cursor."""
+    try:
+        resp = await open_log(api, namespace, pod, "falco", timestamps=True, since_time=since,
+                              tail_lines=tail, previous=previous)  # fmt: skip
+    except ApiException as exc:
+        if previous and exc.status in (400, 404):  # that container's log is gone already
+            return [], None
+        raise
+    found, used, cut, last = [], 0, None, None
     try:
         async with aclosing(iter_lines(resp.content.iter_any())) as lines:
             async for raw in lines:
@@ -180,12 +191,14 @@ async def _read_pod(api, namespace, pod, *, since=None, tail=None, budget=None):
                 key = ts_key(ts) if ts else None
                 if key is None:
                     continue
-                used += len(raw) + 1
+                if budget is not None and used >= budget and key != last[0]:
+                    cut = last  # every line up to this time is read
+                    break
+                if after is None or key > after:
+                    used += len(raw) + 1
                 if (alert := _alert(line)) is not None:
                     found.append((key, ts, alert))
-                if budget is not None and used >= budget:
-                    cut = (key, ts)
-                    break
+                last = (key, ts)
     finally:
         resp.close()
     return found, cut
@@ -201,7 +214,7 @@ async def state(api: ApiClient, self_run: bool) -> dict:
                 "self_run": self_run, "k8saudit": audit if self_run else None}  # fmt: skip
     namespace = daemonset["metadata"]["namespace"]
     pods = await _pods(api, daemonset)
-    tails = await asyncio.gather(*(_read_pod(api, namespace, p, tail=STATE_TAIL) for p in pods))
+    tails = await asyncio.gather(*(_read_pod(api, namespace, p, tail=STATE_TAIL) for p, _ in pods))
     alerts = [a for found, _ in tails for _, _, a in found]
 
     def last(rows: list[dict]) -> str | None:
@@ -290,16 +303,21 @@ async def alerts(api: ApiClient, after: str | None, limit: int) -> dict | None:
     namespace = daemonset["metadata"]["namespace"]
     pods = await _pods(api, daemonset)
     start = cursor[0] if cursor else (datetime.now(UTC) - FIRST_READ, 0)
-    budget = MAX_LOG_BYTES // max(len(pods), 1)
-    reads = await asyncio.gather(
-        *(_read_pod(api, namespace, p, since=_seconds(start), budget=budget) for p in pods)
-    )
-    cuts = [cut for _, cut in reads if cut]
-    cut = min(cuts) if cuts else None  # past a cut pod's last line, others wait for next time
+    # shortcut: a log file the kubelet rotated between two reads is lost, poll more often then
+    logs = [(p, False) for p, _ in pods] + [
+        (p, True) for p, ended in pods if ended and ended > start
+    ]
+    budget = MAX_LOG_BYTES // max(len(logs), 1)
+    reads = await asyncio.gather(*(
+        _read_pod(api, namespace, p, since=_seconds(start), budget=budget,
+                  after=cursor and cursor[0], previous=previous)
+        for p, previous in logs
+    ))  # fmt: skip
+    cut = min([c for _, c in reads if c] + [_settled()])  # later lines wait for the next read
     best: dict[str, tuple] = {}
     for found, _ in reads:
         for key, ts, alert in found:
-            if cut and key > cut[0]:
+            if key > cut[0]:
                 continue
             kept = best.get(alert["id"])
             if kept is None or (
@@ -312,7 +330,7 @@ async def alerts(api: ApiClient, after: str | None, limit: int) -> dict | None:
                     alert,
                 )  # the copy from the pod's own node
     page, next_cursor = _page(list(best.values()), cursor, limit)
-    if not page and cut and (cursor is None or cut[0] > cursor[0]):
+    if not page and (cursor is None or cut[0] > cursor[0]):
         next_cursor = f"{cut[1]}|"  # nothing but other lines up to the cut: move past them
     return {"alerts": page, "cursor": next_cursor or after}
 
@@ -354,5 +372,6 @@ async def events(api: ApiClient, after: str | None, limit: int) -> dict:
         token = _d(answer.get("metadata")).get("continue")
         if not token:
             break
-    page, next_cursor = _page(rows, cursor, limit)
+    settled = _settled()[0]
+    page, next_cursor = _page([r for r in rows if r[0] <= settled], cursor, limit)
     return {"events": page, "cursor": next_cursor or after}
