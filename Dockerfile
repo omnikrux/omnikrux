@@ -120,6 +120,33 @@ RUN set -eu; \
     tar -xzf tofu.tar.gz tofu; \
     install -Dm755 tofu /out/tofu
 
+FROM fetch AS security-tools
+ARG TARGETARCH
+# Trivy 0.76.2 (2026-11-05) and cosign 3.1.6 (2026-11-25), from the releases' checksum files:
+# https://github.com/aquasecurity/trivy/releases/tag/v0.76.2 (trivy_0.76.2_checksums.txt)
+# https://github.com/sigstore/cosign/releases/tag/v3.1.6 (cosign_checksums.txt)
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_AMD64_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG TRIVY_ARM64_SHA256=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG COSIGN_VERSION=3.1.6
+ARG COSIGN_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+ARG COSIGN_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+WORKDIR /tmp/security-tools
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) trivy_sha="$TRIVY_AMD64_SHA256"; trivy_os="Linux-64bit"; cosign_sha="$COSIGN_AMD64_SHA256" ;; \
+        arm64) trivy_sha="$TRIVY_ARM64_SHA256"; trivy_os="Linux-ARM64"; cosign_sha="$COSIGN_ARM64_SHA256" ;; \
+        *) echo "Unsupported Trivy architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o trivy.tar.gz \
+        "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_${trivy_os}.tar.gz"; \
+    curl -fsSL --retry 3 -o cosign \
+        "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-${TARGETARCH}"; \
+    printf '%s  %s\n' "$trivy_sha" trivy.tar.gz "$cosign_sha" cosign | sha256sum --strict -c -; \
+    tar -xzf trivy.tar.gz trivy; \
+    install -Dm755 trivy /out/trivy; \
+    install -Dm755 cosign /out/cosign
+
 # The Python dependencies, built once for all five images. uv and its cache never reach them.
 FROM ${PYTHON_IMAGE} AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /usr/local/bin/uv
@@ -273,6 +300,7 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --e
     --exclude=stream_sessions.py --exclude=kube/source.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/secops /app/static
+COPY --from=security-tools /out/trivy /out/cosign /usr/local/bin/
 LABEL org.opencontainers.image.title="omnikrux-secops" \
       org.opencontainers.image.description="OmniKrux Security app"
 # Bytecode at build time: the root filesystem is read-only at run time.

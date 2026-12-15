@@ -1,0 +1,4 @@
+{"Metadata":{"RepoDigests":["ghcr.io/acme/api@sha256:abc123"]},"Results":[
+{"Target":"acme/api (alpine 3.19)","Class":"os-pkgs","Type":"alpine",
+ "Packages":[{"Name":"openssl","Version":"3.1.0","Identifier":{"PURL":"pkg:apk/alpine/openssl@3.1.0"}}],
+ "Vulnerabilities":[{"VulnerabilityID":"CVE-2024-0001","PkgName":"openssl","InstalledVersion":"3.1.0","FixedVersion":"3.1.5","Severity":"CRITICAL","Title":"t"}]}]}

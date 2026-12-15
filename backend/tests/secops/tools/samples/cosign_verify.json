@@ -1,0 +1,1 @@
+[{"critical":{"identity":{"docker-reference":"ghcr.io/acme/api"}},"optional":{"Issuer":"https://token.actions.githubusercontent.com","Subject":"https://github.com/acme/api/.github/workflows/release.yml@refs/heads/main"}}]
