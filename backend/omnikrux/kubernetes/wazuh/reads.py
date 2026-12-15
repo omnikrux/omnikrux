@@ -36,7 +36,7 @@ DEFAULT_CLASS = (
     "storageclass.kubernetes.io/is-default-class",
     "storageclass.beta.kubernetes.io/is-default-class",
 )
-READ_SECONDS = 10
+READ_SECONDS = 6  # all of one opened Wazuh, under the hub relay's 8 s
 MAX_ANSWER = 5 * 1024 * 1024
 ALERT_FIELDS = [  # never full_log or data: they can hold user names and secrets
     "id",
@@ -150,12 +150,24 @@ def _place(free: dict[str, tuple[int, int]]) -> tuple[str | None, bool]:
 
 
 async def find_install(api: ApiClient) -> dict | None:
-    """The manager StatefulSet of a Wazuh OmniKrux installed on this cluster, or None."""
-    answer = await _get(
-        api, "/apis/apps/v1/statefulsets", query=[("labelSelector", m.INSTALLED_SELECTOR)]
+    """The manager StatefulSet of a Wazuh OmniKrux installed on this cluster, or None. Only a
+    namespace labelled ours counts: labelling one needs the whole cluster, unlike the labels
+    on a StatefulSet anyone with Operator in a namespace can set."""
+    selector = [("labelSelector", m.INSTALLED_SELECTOR)]
+    namespaces, answer = await asyncio.gather(
+        _get(api, "/api/v1/namespaces", query=selector),
+        _get(api, "/apis/apps/v1/statefulsets", query=selector),
     )
-    found = [s for s in _items(answer) if s["metadata"].get("name") == m.MANAGER]
-    return min(found, key=lambda s: s["metadata"]["namespace"]) if found else None
+    ours = {n["metadata"]["name"] for n in _items(namespaces)}
+    found = [
+        s
+        for s in _items(answer)
+        if s["metadata"].get("name") == m.MANAGER and s["metadata"].get("namespace") in ours
+    ]
+    if len(found) > 1:
+        where = ", ".join(sorted(s["metadata"]["namespace"] for s in found))
+        raise WazuhUnreachable(f"Two Wazuh installs are on this cluster ({where}). Remove one.")
+    return found[0] if found else None
 
 
 def _image_version(statefulset: dict) -> str | None:
@@ -441,14 +453,18 @@ async def opened(api: ApiClient, connections, cluster_id: str) -> AsyncIterator[
     }
     context = ssl.create_default_context(cadata=_decoded(certs, "root-ca.pem"))
     timeout = aiohttp.ClientTimeout(total=READ_SECONDS)
-    async with (
-        _tunnel(connections, cluster_id, ns, f"{m.MANAGER}-0", 55000) as manager_port,
-        _tunnel(connections, cluster_id, ns, f"{m.INDEXER}-0", 9200) as indexer_port,
-        aiohttp.ClientSession(
-            timeout=timeout, connector=aiohttp.TCPConnector(ssl=context)
-        ) as session,
-    ):
-        yield Wazuh(session, manager_port, indexer_port, passwords)
+    try:
+        async with (
+            asyncio.timeout(READ_SECONDS),
+            _tunnel(connections, cluster_id, ns, f"{m.MANAGER}-0", 55000) as manager_port,
+            _tunnel(connections, cluster_id, ns, f"{m.INDEXER}-0", 9200) as indexer_port,
+            aiohttp.ClientSession(
+                timeout=timeout, connector=aiohttp.TCPConnector(ssl=context)
+            ) as session,
+        ):
+            yield Wazuh(session, manager_port, indexer_port, passwords)
+    except TimeoutError:
+        raise WazuhUnreachable(f"Wazuh didn't answer in {READ_SECONDS} seconds.") from None
 
 
 async def agents(wazuh: Wazuh, offset: int, limit: int) -> dict:

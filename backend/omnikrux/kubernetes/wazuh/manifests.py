@@ -284,7 +284,11 @@ def _manager(namespace: str) -> dict:
             {
                 "name": "seed-etc",
                 "image": MANAGER_IMAGE,
-                "command": ["sh", "-c", f"[ -d /seed/shared ] || cp -a {defaults}/. /seed/"],
+                "command": [
+                    "sh",
+                    "-c",
+                    f"[ -f /seed/.seeded ] || {{ cp -an {defaults}/. /seed/ && touch /seed/.seeded; }}",
+                ],
                 "volumeMounts": [{"name": "data", "mountPath": "/seed", "subPath": "etc"}],
             }
         ],

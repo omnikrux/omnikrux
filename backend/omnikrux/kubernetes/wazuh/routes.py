@@ -10,7 +10,6 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnikrux.actions import authz
 from omnikrux.actions.pipeline import PlanOut, Target, make_plan
 from omnikrux.actions.wazuh import AgentsAction, ConfigAction, InstallAction
 from omnikrux.appkit import HubAnswered
@@ -173,13 +172,7 @@ async def plan(body: PlanIn, request: Request) -> PlanOut:
             "agents_on_nodes": body.agents_on_nodes,
             "enrollment_password": body.enrollment_password,
         }
-    else:  # the agents and a config block reach every node: Operator on the whole cluster
-        action = "wazuh_agents" if body.kind == "agents" else "wazuh_config"
-        registry = request.app.state.registry
-        try:
-            await authz.authorize(identity, registry, action, body.cluster_id, None, None, None)
-        except authz.NotAllowed as exc:
-            raise exc.http() from None
+    else:  # Operator on the whole cluster: authz.WHOLE_CLUSTER, checked by make_plan
         installed = await _cluster(request, body.cluster_id, reads.find_install)
         namespace = installed["metadata"]["namespace"] if installed else body.namespace
         if body.kind == "agents":

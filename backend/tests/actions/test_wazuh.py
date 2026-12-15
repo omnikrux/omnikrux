@@ -10,7 +10,7 @@ from omnikrux.kubernetes.wazuh import manifests as m
 from omnikrux.kubernetes.wazuh.routes import router as wazuh_router
 from omnikrux.security.identity import Grant
 from tests.actions.clusters import records
-from tests.actions.test_approvals import as_caller, operator, person, switch  # noqa: F401
+from tests.actions.test_approvals import as_caller, decide, operator, person, switch  # noqa: F401
 
 
 @pytest.fixture
@@ -225,3 +225,53 @@ async def test_compliance_waits_for_a_second_person_on_a_dev_cluster(wazuh, swit
     done = await apply(wazuh, pat, r.json(), reason="Security install")
     assert done.json()["outcome"] == "pending", done.text
     assert ("wazuh", m.MANAGER) not in wazuh.fakes["dev-a"].objects["statefulsets.apps"]
+
+
+async def test_a_namespace_operator_never_approves_a_config_change(wazuh, switch):  # noqa: F811
+    pat, kim = operator(wazuh, "pat", "dev-a"), operator(wazuh, "kim", "dev-a")
+    r = await plan(wazuh, pat, kind="install")
+    request_id = (await apply(wazuh, pat, r.json(), reason="Security install")).json()["request_id"]
+    assert (await decide(wazuh, kim, request_id, "approve")).status_code == 200
+    r = await plan(wazuh, pat, kind="config", source_id="github", block="<a/>")
+    assert r.status_code == 200, r.text
+    request_id = (await apply(wazuh, pat, r.json(), reason="Add GitHub")).json()["request_id"]
+    sam = person("sam", Grant("operator", "kubernetes", wazuh.ids["dev-a"], "wazuh"))
+    assert (await decide(wazuh, sam, request_id, "approve")).status_code == 403
+
+
+async def test_only_a_namespace_labelled_ours_holds_the_install(wazuh):
+    pat = operator(wazuh, "pat", "dev-a")
+    objects = wazuh.fakes["dev-a"].objects
+    fake = {"apiVersion": "apps/v1", "kind": "StatefulSet", "spec": {},
+            "metadata": {"name": m.MANAGER, "namespace": "aaa", "labels": dict(m.LABELS)}}  # fmt: skip
+    objects["namespaces"][("", "aaa")] = {"metadata": {"name": "aaa"}}
+    objects["statefulsets.apps"][("aaa", m.MANAGER)] = fake  # a namespace Operator's own
+    await installed(wazuh, pat)  # not taken for an install
+    assert objects["namespaces"][("", "wazuh")]["metadata"]["labels"] == m.LABELS
+    r = await plan(wazuh, pat, kind="config", source_id="github", block="<a/>")
+    assert r.status_code == 200 and r.json()["target"]["namespace"] == "wazuh"
+    objects["namespaces"][("", "aaa")]["metadata"]["labels"] = dict(m.LABELS)
+    r = await plan(wazuh, pat, kind="config", source_id="github", block="<a/>")
+    assert r.status_code == 502 and "Two Wazuh installs" in r.json()["detail"]["message"]
+
+
+async def test_two_installs_planned_at_once_apply_one(wazuh):
+    pat = operator(wazuh, "pat", "dev-a")
+    first = (await plan(wazuh, pat, kind="install")).json()
+    second = (await plan(wazuh, pat, kind="install", namespace="wazuh2")).json()
+    assert (await apply(wazuh, pat, first)).json()["outcome"] == "succeeded"
+    done = await apply(wazuh, pat, second)
+    assert done.status_code == 409 and "namespace wazuh" in done.text, done.text
+    assert ("wazuh2", m.MANAGER) not in wazuh.fakes["dev-a"].objects["statefulsets.apps"]
+
+
+async def test_agents_that_stopped_halfway_can_be_planned_again(wazuh):
+    pat = operator(wazuh, "pat", "dev-a")
+    await installed(wazuh, pat)
+    del wazuh.fakes["dev-a"].objects["daemonsets.apps"][("wazuh", m.AGENT)]
+    r = await plan(wazuh, pat, kind="agents", manager_address="10.0.0.5", enrollment_password="x")
+    assert r.status_code == 409 and "another enrollment password" in r.json()["detail"]["message"]
+    r = await plan(wazuh, pat, kind="agents", manager_address="10.0.0.5")
+    assert r.status_code == 200, r.text
+    assert (await apply(wazuh, pat, r.json())).json()["outcome"] == "succeeded"
+    assert ("wazuh", m.AGENT) in wazuh.fakes["dev-a"].objects["daemonsets.apps"]

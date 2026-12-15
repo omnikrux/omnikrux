@@ -4,6 +4,7 @@ every node, add a source's config block. Like `CreateAction` they are not in `AC
 the ordinary `POST /api/actions/{plan_id}/apply` with its audit record and, with compliance mode
 on, a second person on every cluster (`Planned.second_person`)."""
 
+import asyncio
 import base64
 
 from kubernetes_asyncio.client import ApiClient
@@ -91,6 +92,36 @@ def _ns(namespace: str) -> str:
     return f"/api/v1/namespaces/{namespace}"
 
 
+async def _installed(api: ApiClient) -> dict | None:
+    try:
+        return await reads.find_install(api)
+    except reads.WazuhUnreachable as exc:  # two installs: the person removes one first
+        raise ActionError(409, exc.message) from None
+
+
+async def _missing(api: ApiClient, every: list[dict], namespace: str) -> list[dict]:
+    """The objects not there yet: an install that stopped halfway keeps what it made, and
+    never takes over an object someone else made (a namespace stays as it is)."""
+    objects = []
+    for obj in every:
+        live = await _get(api, f"{_path(obj)}/{obj['metadata']['name']}")
+        if live is None:
+            objects.append(obj)
+        elif obj["kind"] != "Namespace" and not _ours(live):
+            where = f"{namespace}/{obj['metadata']['name']}"
+            raise ActionError(409, NOT_OURS.format(kind=obj["kind"], where=where))
+    return objects
+
+
+def _password(secret: dict | None) -> str | None:
+    data = (secret or {}).get("data") or {}
+    return (
+        base64.b64decode(data["enrollment-password"]).decode()
+        if data.get("enrollment-password")
+        else None
+    )
+
+
 class InstallAction:
     kinds = None
 
@@ -98,7 +129,7 @@ class InstallAction:
         self, api: ApiClient, spec: KindSpec, target: Target, params: dict, *, cluster: ClusterRef
     ) -> Planned:
         namespace, service_type = target.name, params["service_type"]
-        if installed := await reads.find_install(api):  # one Wazuh per cluster: reads find it
+        if installed := await _installed(api):  # one Wazuh per cluster: reads find it
             raise ActionError(409, ALREADY.format(namespace=installed["metadata"]["namespace"]))
         logins = certs.make_logins()
         if params.get("enrollment_password"):  # Security's stored one, for the agents it installs
@@ -115,17 +146,10 @@ class InstallAction:
             service_type,
             params["agents_on_nodes"],
             params["agent_group"],
-            certs.make_certs(namespace),
+            await asyncio.to_thread(certs.make_certs, namespace),  # RSA keys: off the loop
             logins,
         )
-        objects = []
-        for obj in every:
-            live = await _get(api, f"{_path(obj)}/{obj['metadata']['name']}")
-            if live is None:
-                objects.append(obj)
-            elif obj["kind"] != "Namespace" and not _ours(live):  # a namespace stays as it is
-                where = f"{namespace}/{obj['metadata']['name']}"
-                raise ActionError(409, NOT_OURS.format(kind=obj["kind"], where=where))
+        objects = await _missing(api, every, namespace)
         summary = [
             (
                 f"Install Wazuh {m.VERSION} in namespace {namespace}: one indexer"
@@ -140,6 +164,9 @@ class InstallAction:
             summary.append(
                 f"Keep {len(every) - len(objects)} objects an install that stopped made."
             )
+        live_ns = await _get(api, _ns(namespace))
+        if live_ns is not None and not _ours(live_ns):
+            summary.append(f"Label namespace {namespace} as OmniKrux's Wazuh.")
         warnings = {"LoadBalancer": [LOAD_BALANCER], "ClusterIP": [CLUSTER_IP]}
         return Planned(
             title=f"Install Wazuh in {namespace}",
@@ -154,7 +181,16 @@ class InstallAction:
     async def apply(
         self, ctx: ApplyContext, target: Target, spec: KindSpec, planned: Planned
     ) -> Applied:
+        # A second person may approve a day later: another install may have come meanwhile.
+        if (installed := await _installed(ctx.api)) and installed["metadata"][
+            "namespace"
+        ] != target.name:
+            raise ActionError(409, ALREADY.format(namespace=installed["metadata"]["namespace"]))
         made = await _create(ctx.api, planned.state["objects"])
+        # The label marks where the install is (reads.find_install); it needs the whole cluster.
+        await call_json(ctx.api, "PATCH", _ns(target.name), timeout=REQUEST_TIMEOUT,
+                        body={"metadata": {"labels": m.LABELS}},
+                        content_type="application/merge-patch+json")  # fmt: skip
         return Applied(f"Created {made} objects of Wazuh in {target.name}; it starts in minutes.")
 
 
@@ -170,17 +206,19 @@ class AgentsAction:
             raise ActionError(409, AGENTS_THERE.format(namespace=namespace))
         password = params.get("enrollment_password")
         if not password:  # an install of ours in this cluster: its own password
-            logins = await _get(api, f"{_ns(namespace)}/secrets/{m.LOGINS}")
-            data = (logins or {}).get("data") or {}
-            if "enrollment-password" not in data:
+            password = _password(await _get(api, f"{_ns(namespace)}/secrets/{m.LOGINS}"))
+            if password is None:
                 raise ActionError(422, NO_PASSWORD)
-            password = base64.b64decode(data["enrollment-password"]).decode()
-        objects = m.agent_objects(
+        # An agent install that stopped halfway keeps its Secret: only with that same password.
+        kept = await _get(api, f"{_ns(namespace)}/secrets/{m.AGENT}")
+        if kept and _ours(kept) and _password(kept) != password:
+            raise ActionError(409, OTHER_PASSWORD.format(namespace=namespace))
+        namespace_obj = {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+            "name": namespace, "labels": m.LABELS}}  # fmt: skip
+        every = [namespace_obj] + m.agent_objects(
             namespace, params["manager_address"], params["agent_group"], password
         )
-        if await _get(api, _ns(namespace)) is None:
-            objects.insert(0, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
-                "name": namespace, "labels": m.LABELS}})  # fmt: skip
+        objects = await _missing(api, every, namespace)
         return Planned(
             title="Add the Wazuh agent to every node",
             summary=[
