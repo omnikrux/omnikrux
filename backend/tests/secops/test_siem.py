@@ -463,7 +463,9 @@ async def test_a_source_plan_goes_to_kubernetes_without_markers_and_needs_its_se
     assert got.status_code == 200 and "s3cr3t" not in got.text
     ask = sec.hub.calls[-1]["body"]
     assert ask["kind"] == "config" and ask["cluster_id"] == "c1" and "omnikrux:" not in ask["block"]
-    assert "s3cr3t" in ask["secret_files"]["aws-credentials"]
+    assert (
+        "s3cr3t" in ask["secret_files"]["aws:123:cloudtrail".replace(":", "_") + ".aws-credentials"]
+    )
 
 
 async def test_a_new_address_needs_its_password_again(sec, app_for, wazuh):

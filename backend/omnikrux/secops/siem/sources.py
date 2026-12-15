@@ -9,6 +9,8 @@ lists them."""
 
 from __future__ import annotations
 
+import hashlib
+import re
 from datetime import datetime, timedelta
 from xml.sax.saxutils import escape
 
@@ -133,12 +135,20 @@ def catalog(accounts: list[dict], github: list[dict]) -> list[dict]:
     return out
 
 
+def _file_name(source_id: str, name: str) -> str:
+    """A Secret key: letters, digits, dot, dash, underscore, at most 60. Prefixed with the source,
+    so two sources never share a file; a long id is replaced by a short hash."""
+    head = re.sub(r"[^A-Za-z0-9._-]", "_", source_id).lstrip(".")
+    out = f"{head}.{name}"
+    return out if len(out) <= 60 else f"{hashlib.sha1(source_id.encode()).hexdigest()[:12]}.{name}"
+
+
 def secret_files(source: dict, secrets: dict[str, str]) -> dict[str, str]:
     """The files a source's secrets go into; the names asked for must all be given."""
     missing = [n for n in source["secret_names"] if not secrets.get(n)]
     if missing:
         raise ValueError(", ".join(missing))
-    return source["files"](secrets)
+    return {_file_name(source["id"], n): t for n, t in source["files"](secrets).items()}
 
 
 def with_state(defs: list[dict], counts: dict[str, dict], remembered: dict[str, str],
