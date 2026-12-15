@@ -39,9 +39,7 @@ class Acr(_Reg):
     async def tags(self, repository: str) -> list[ImageRef]:
         path = "/".join(enc(p) for p in repository.split("/"))
         try:  # ACR's own call gives digest and push time
-            rows = await self.pages(
-                f"acr/v1/{path}/_tags", "tags", params={"n": 100, "orderby": "timedesc"}
-            )
+            rows = await self.pages(f"acr/v1/{path}/_tags", "tags", params={"n": 100})
             refs = [
                 ImageRef(
                     self._host,

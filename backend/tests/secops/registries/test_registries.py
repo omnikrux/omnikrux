@@ -58,6 +58,35 @@ async def test_ghcr_org_without_rights_is_skipped_but_user_error_raises():
     assert e.value.code == "forbidden" and TOKEN not in str(e.value)
 
 
+async def test_ghcr_cold_tags_try_org_then_user_and_records_skipped_org():
+    w = Web()
+    w.on("GET", "/orgs/bob/packages/container/app/versions", httpx.Response(404, json={}))
+    w.on(
+        "GET",
+        "/users/bob/packages/container/app/versions",
+        ok(
+            [
+                {
+                    "name": "sha256:a",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "metadata": {"container": {"tags": ["1"]}},
+                }
+            ]
+        ),
+    )
+    assert [r.tag for r in await Ghcr(TOKEN, transport=w.transport).tags("bob/app")] == ["1"]
+    w.on("GET", "/users/bob/packages/container/app/versions", httpx.Response(404, json={}))
+    with pytest.raises(RegistryError) as e:
+        await Ghcr(TOKEN, transport=w.transport).tags("bob/app")
+    assert e.value.code == "not_found"
+    w.on("GET", "/user/orgs", ok([{"login": "acme"}]))
+    w.on("GET", "/user/packages", ok([]))
+    w.on("GET", "/orgs/acme/packages", httpx.Response(403, json={}))
+    g = Ghcr(TOKEN, transport=w.transport)
+    await g.repositories()
+    assert g.skipped == ["acme"]
+
+
 async def test_dockerhub_logs_in_and_pages():
     w = Web()
     w.on("POST", "/v2/users/login", ok({"token": "jwt1"}))

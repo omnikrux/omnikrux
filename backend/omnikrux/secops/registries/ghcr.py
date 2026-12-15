@@ -24,6 +24,7 @@ class Ghcr(_Reg):
         self._user = username or "oauth"  # GHCR accepts any user name with a token
         self._owner: dict[str, str] = {}  # repository -> API path of its owner
         self._token = token
+        self.skipped: list[str] = []  # orgs the token could not list: "not checked", never "empty"
         super().__init__(
             _api_url(base_url),
             {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
@@ -47,6 +48,7 @@ class Ghcr(_Reg):
                 # an org that blocks the token must not hide the rest; the user's own list must work
                 if org is None or e.code not in ("forbidden", "not_found"):
                     raise
+                self.skipped.append(org)
                 continue
             for p in rows:
                 repo = f"{p['owner']['login']}/{p['name']}".lower()

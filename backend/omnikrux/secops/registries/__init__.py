@@ -82,7 +82,7 @@ def make_registry(
     if kind == "ghcr":
         from .ghcr import Ghcr
 
-        return Ghcr(token, base_url, username)
+        return Ghcr(token, None, username)  # GHCR exists only on github.com
     if kind == "dockerhub":
         from .dockerhub import DockerHub
 

@@ -5,10 +5,8 @@ from __future__ import annotations
 import httpx
 
 from ..imagefacts import ImageRef
-from ..platforms._http import enc, parse_dt
+from ..platforms._http import MAX_PAGES, enc, parse_dt
 from . import RegistryError, _Reg, newest_first
-
-_MAX_PAGES = 200
 
 
 class DockerHub(_Reg):
@@ -42,7 +40,7 @@ class DockerHub(_Reg):
     async def _results(self, url: str, **params: str):
         await self._login()
         page = 1
-        for _ in range(_MAX_PAGES):
+        for _ in range(MAX_PAGES):
             r = await self.call(
                 "GET", url, params={"page_size": "100", "page": str(page), **params}
             )
@@ -70,8 +68,6 @@ class DockerHub(_Reg):
                 t.get("digest"),
                 parse_dt(t.get("tag_last_pushed") or t.get("last_updated")),
             )
-            async for t in self._results(
-                f"repositories/{enc(ns)}/{enc(name)}/tags", ordering="last_updated"
-            )
+            async for t in self._results(f"repositories/{enc(ns)}/{enc(name)}/tags")
         ]
         return newest_first(refs)
