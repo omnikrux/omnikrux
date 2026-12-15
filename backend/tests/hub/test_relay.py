@@ -211,6 +211,13 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
             assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
         assert await get("kubernetes/access/c1", "compliance") == (200, {"bindings": "c1"})
         assert await get("kubernetes/evidence", "compliance") == (200, {"clusters": []})
+        # Security's evidence: Compliance only (the app is not installed here, so it is allowed)
+        assert (await get("secops/evidence", "compliance"))[1]["detail"][
+            "code"
+        ] == "app_not_installed"
+        for app in ("email", "monitoring", "calendar", "kubernetes"):
+            status, body = await get("secops/evidence", app)
+            assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
         # running images: Security only
         assert await get("kubernetes/images/c1/1", "secops") == (200, {"images": "c1", "page": 1})
         for app in ("compliance", "email", "monitoring"):

@@ -381,6 +381,7 @@ RELAY_ALLOWED = {
     # Read only, for Compliance: the on-call rota and alerting summaries (G6a)
     "calendar": {"invites": ("email",), "evidence": ("compliance",)},
     "monitoring": {"evidence": ("compliance",)},
+    "secops": {"evidence": ("compliance",)},  # S8: Security's counts as evidence
     # Read only, for Compliance: cluster security summaries, RBAC bindings (G3, G4) and each
     # cluster's second-approver policy (G6b)
     "kubernetes": {

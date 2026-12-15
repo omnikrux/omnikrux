@@ -68,8 +68,11 @@ async def test_a_scan_is_kept_as_dated_evidence(comp, app_for):
         "cloud": None,
     }  # no audit period open, no cluster or cloud app
     assert kept["facts"].pop("alerting")["monitoring"] is None  # neither app installed
+    assert kept["facts"].pop("secops") is None  # Security is not installed
     assert kept["facts"] == FRESH | {"security": {"clusters": {}, "cloud": None}}
-    assert len(kept["results"]) == 29  # with C1 to C4 (G6b) and the alerting checks
+    assert (
+        len(kept["results"]) == 35
+    )  # with C1 to C4 (G6b), the alerting checks and the six SEC checks
     assert kept["finished_at"]
     assert (await client.get("/api/compliance/scans/nope")).status_code == 404
 

@@ -1,0 +1,137 @@
+"""What Compliance reads from Security (S8): counts per area, never a finding's text, a path, a
+name or a secret. Only the hub's relay reaches it, and only for Compliance."""
+
+from datetime import timedelta
+
+from fastapi import APIRouter, Request
+from sqlalchemy import func, select
+
+from omnikrux.secops.detections.rules import RULES
+from omnikrux.secops.models import (
+    ClusterSummary,
+    Connection,
+    Detection,
+    DetectionRule,
+    DetectionState,
+    ExposureSource,
+    Finding,
+    Fix,
+    IdentityPlace,
+    Image,
+    Repo,
+    SiemDestination,
+    SiemLink,
+    SiemState,
+    utc,
+)
+from omnikrux.secops.router import iso
+from omnikrux.secops.scanner import SEVERITY_ORDER
+
+internal = APIRouter(prefix="/internal")
+AREAS = ("cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters",
+         "exposure", "siem", "detections")  # fmt: skip
+REPO_AREAS = {"cicd", "dockerfile", "platform", "runs", "code"}  # read with a repository
+STALE = timedelta(days=7)
+
+
+async def last_scans(session) -> dict[str, object]:
+    """When each area was last read; an area that has no such time is left out."""
+    repos = await session.scalar(select(func.max(Repo.checked_at)))
+    siem = await session.get(SiemState, "read")
+    got = {
+        "images": await session.scalar(select(func.max(Image.scanned_at))),
+        "clusters": await session.scalar(select(func.max(ClusterSummary.read_at))),
+        "exposure": await session.scalar(select(func.max(ExposureSource.read_at))),
+        "identity": await session.scalar(select(func.max(IdentityPlace.read_at))),
+        "siem": siem and siem.updated_at,
+    } | dict.fromkeys(REPO_AREAS, repos)
+    return {k: v for k, v in got.items() if v}
+
+
+def late(f: Finding, now) -> bool:
+    return bool(f.due and f.due < now.date())
+
+
+def area_row(name: str, found: list[Finding], scanned, now) -> dict:
+    live = [f for f in found if f.status == "open"]
+    return {
+        "area": name,
+        "open": {s: sum(f.severity == s for f in live) for s in SEVERITY_ORDER},
+        "overdue": sum(late(f, now) for f in live),
+        "overdue_critical": sum(f.severity == "critical" and late(f, now) for f in live),
+        "oldest_open_days": max((now - utc(f.first_seen)).days for f in live) if live else None,
+        "last_scan_at": iso(scanned),
+    }
+
+
+async def siem_part(session) -> dict | None:
+    sends = list(await session.scalars(select(SiemDestination).where(SiemDestination.enabled)))
+    linked = await session.get(SiemLink, "wazuh") is not None
+    if not sends and not linked:
+        return None
+    sent = [d.last_sent_at for d in sends if d.last_sent_at]
+    return {"sending": bool(sends), "destinations": len(sends), "wazuh_linked": linked,
+            "last_sent_at": iso(max(sent)) if sent else None}  # fmt: skip
+
+
+async def detections_part(session, now) -> dict | None:
+    sources = list(await session.scalars(
+        select(DetectionState.key).where(DetectionState.key.like("src:%"))))  # fmt: skip
+    if not sources and not await session.scalar(select(func.count()).select_from(Detection)):
+        return None
+    off = set(await session.scalars(select(DetectionRule.id).where(~DetectionRule.enabled)))
+    week = await session.execute(
+        select(Detection.severity, func.count())
+        .where(Detection.time >= now - STALE, Detection.severity.in_(("critical", "high")))
+        .group_by(Detection.severity)
+    )
+    seen = dict(week.all())
+    left = await session.scalar(
+        select(func.count())
+        .select_from(Detection)
+        .where(
+            Detection.state == "new",
+            Detection.severity == "critical",
+            Detection.created_at < now - STALE,
+        )
+    )
+    return {"rules_on": len(RULES.keys() - off), "rules_total": len(RULES),
+            "last_7_days": {"critical": seen.get("critical", 0), "high": seen.get("high", 0)},
+            "critical_new_over_7_days": left,
+            "falco_clusters": sum(k.startswith("src:falco:") for k in sources)}  # fmt: skip
+
+
+@internal.get("/evidence")
+async def evidence(request: Request) -> dict:
+    """Open findings by area and severity, with the scan, SIEM and detection setup, for the
+    Compliance checks through the hub relay (the relay lets only Compliance ask)."""
+    state = request.app.state
+    now = state.clock()
+    async with state.sessionmaker() as session:
+        every = list(await session.scalars(select(Finding).where(Finding.area.in_(AREAS))))
+        by_area = {a: [f for f in every if f.area == a] for a in AREAS}
+        scanned = await last_scans(session)
+        accepted = [f for f in every if f.status == "accepted"]
+
+        async def count(table, *where) -> int:
+            return await session.scalar(select(func.count()).select_from(table).where(*where))
+
+        fresh = {c for (c,) in await session.execute(
+            select(Repo.connection_id).where(Repo.checked_at >= now.replace(tzinfo=None) - STALE))}  # fmt: skip
+        return {
+            "generated_at": iso(now),
+            "areas": [
+                area_row(a, by_area[a], scanned.get(a), now)
+                for a in AREAS
+                if by_area[a] or a in scanned
+            ],
+            "connections": await count(Connection),
+            "connections_stale": len(set(await session.scalars(select(Connection.id))) - fresh),
+            "scanned_repos": await count(Repo, Repo.state.in_(("checked", "partly"))),
+            "accepted": len(accepted),
+            "accepted_without_reason": sum(not (f.accept_reason or "").strip() for f in accepted),
+            "secrets_open": sum(f.status == "open" and "secret" in f.check_id for f in every),
+            "fix_prs_open": await count(Fix, Fix.status == "open"),
+            "siem": await siem_part(session),
+            "detections": await detections_part(session, now),
+        }

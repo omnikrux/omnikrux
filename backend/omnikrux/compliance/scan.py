@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry
-from omnikrux.compliance import access, alerting, changes, checks, security
+from omnikrux.compliance import access, alerting, changes, checks, secops, security
 from omnikrux.compliance.models import AccessState, Risk, Scan, Task, utc
 
 log = logging.getLogger(__name__)
@@ -133,11 +133,12 @@ async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
     facts = await state.read_facts(state)
     clusters = await read_clusters(state)
-    read, reach, alerts, changed = await asyncio.gather(
+    read, reach, alerts, changed, safe = await asyncio.gather(
         security.read(state, clusters),
         access.read(state, clusters, started),
         alerting.read(state, started),
         changes.read(state, started),
+        secops.read(state),
     )
     checked = read.pop("checked")
     async with state.sessionmaker() as session:
@@ -155,6 +156,7 @@ async def _run(state: Any, actor: str) -> Scan:
     results += access.results(seen, held["reviews"], started)
     results += alerting.results(alerts, clusters, started)
     results += changes.results(changed)
+    results += secops.results(safe)
     scan = Scan(
         id=new_id("scan"),
         started_at=started,
@@ -167,6 +169,7 @@ async def _run(state: Any, actor: str) -> Scan:
             "access_area": access.kept(seen),
             "alerting": alerting.kept(alerts),
             "changes": changes.kept(changed),
+            "secops": safe,
         },
         results=results,
     )
