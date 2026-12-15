@@ -89,6 +89,7 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
 vi.mock("../../apps/infra/entry", () => ({ default: () => "The Cloud app", settings: () => null }));
 const complianceBroken = { current: false };
 vi.mock("../../apps/compliance/entry", () => ({ default: () => { if (complianceBroken.current) throw new Error("chunk"); return "The Compliance app"; } }));
+vi.mock("../../apps/secops/entry", () => ({ default: () => "The Security app" }));
 vi.mock("@xterm/addon-fit", () => ({FitAddon:class { fit() {} }}));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 // The YAML editor as CodeMirror draws it: a contenteditable box.

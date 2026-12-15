@@ -41,7 +41,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
   const addressNow = useCallback(() => {
     const state = current.current;
     // Settings keeps its tab or section address, Email, Calendar, Cloud and Compliance the part after their own #/<app> (#/calendar/task/5): their own views or a link wrote them.
-    const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined); })()) || (["email", "calendar", "infra", "compliance"].includes(state.app) && location.hash.startsWith(`#/${state.app}`));
+    const own = (state.app === "settings" && (() => { const t = parseHash(location.hash); return !!t && "app" in t && t.app === "settings" && (t.settingsTab !== undefined || t.section !== undefined); })()) || (["email", "calendar", "infra", "compliance", "secops"].includes(state.app) && location.hash.startsWith(`#/${state.app}`));
     if (own) return location.hash;
     if (state.app === "monitoring") {
       const view = state.monitoring.tabs.find((t) => t.id === state.monitoring.active)?.view;
