@@ -6,8 +6,8 @@ import { Briefing, FindingsTable } from "./Briefing";
 import { Connections } from "./Connections";
 import { ConnectForm } from "./ConnectForm";
 import { FindingPage } from "./FindingPage";
-import { Layout, NotSetUp, type Page } from "./Layout";
-import { AREAS, type AreaId } from "./model";
+import { Layout, type Page } from "./Layout";
+import { SiemPage } from "./siem/SiemPage";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
 import { ExposureScreen, FixFirstBlock } from "./exposure/screens";
 import { IdentityScreen } from "./identity/screens";
@@ -22,7 +22,7 @@ import {
 } from "./api";
 import s from "./Secops.module.css";
 
-const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", ...Object.keys(AREAS)] as Page[];
+const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", "siem"] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
 const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
 const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
@@ -82,7 +82,7 @@ export default function SecopsApp() {
   else if (at.page === "pipelines") body = <PipelinesScreen at={at.pipeline} scanning={running} />;
   else if (at.page === "repos") body = <Repositories repos={repoRows} />;
   else if (at.page === "connections") body = <ConnectionsPage conns={connections} admin={admin} />;
-  else body = <NotSetUp area={at.page as AreaId} />;
+  else if (at.page === "siem") body = <SiemPage admin={admin} />;
 
   return (
     <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} admin={admin}
