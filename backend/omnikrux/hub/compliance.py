@@ -349,6 +349,37 @@ async def internal_access(request: Request) -> dict[str, Any]:
     }
 
 
+@internal.get("/secops/people")
+async def internal_people(request: Request) -> dict[str, Any]:
+    """For the Security app's identity checks: who is in OmniKrux and what they may do. Never a
+    hash, a TOTP secret or a token value; `last_used_at` is null where the hub doesn't record it."""
+    if caller(request) != "secops":
+        raise _fail(403, "not_your_app", "Only the Security app asks this.")
+    people = request.app.state.people
+    keys = ("id", "kind", "email", "name", "totp", "created_at", "last_seen_at")
+    users = await people.users(created=True)
+    # a grant to a group reaches each member, so one row per person
+    who = {u["id"]: u for u in users}
+    grants = [
+        {"user_id": u, "app": g["app"], "role": g["role"], "scope": g["scope"]}
+        for g in await people.grants()
+        for u in (
+            [g["subject"]] * (g["subject_kind"] == "user" and g["subject"] in who)
+            or [i for i, p in who.items() if g["subject"] in p["groups"]]
+        )
+    ]
+    return {
+        "users": [{k: u[k] for k in keys} for u in users],
+        "grants": grants,
+        "tokens": [
+            {k: t[k] for k in ("id", "name", "created_at", "last_used_at")}
+            | {"apps": sorted({g["app"] for g in t["grants"]})}
+            for t in await people.tokens()
+            if t["revoked_at"] is None
+        ],
+    }
+
+
 class HoldIn(BaseModel):
     start: date | None  # the earliest open audit period's first day; none: no period is open
 

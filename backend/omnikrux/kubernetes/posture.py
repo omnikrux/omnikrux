@@ -54,6 +54,8 @@ KINDS = [
     Kind("Job", "batch", ("v1",), "jobs"),
     Kind("CronJob", "batch", ("v1",), "cronjobs"),
     Kind("Pod", "", ("v1",), "pods"),
+    Kind("Service", "", ("v1",), "services", True),  # status.loadBalancer: the address
+    Kind("Ingress", "networking.k8s.io", ("v1",), "ingresses", True),
     Kind("Application", ARGO, ("v1alpha1",), "applications", True, "argocd"),
     Kind("ApplicationSet", ARGO, ("v1alpha1",), "applicationsets", True),
     Kind("AppProject", ARGO, ("v1alpha1",), "appprojects", True),

@@ -250,3 +250,12 @@ async def test_relay_lets_only_compliance_read_alerting_and_on_call_evidence(tmp
                     headers={HEADER: KEYS[app]},
                 )
                 assert body["detail"]["code"] == code, (owner, app)
+
+
+def test_cloud_relay_entries_for_security():
+    from omnikrux.hub.internal import RELAY_ALLOWED
+
+    infra = RELAY_ALLOWED["infra"]
+    assert infra["identity"] == ("secops",)
+    assert infra["security"] == ("compliance", "secops")
+    assert infra["access"] == ("compliance",) and infra["evidence"] == ("compliance",)
