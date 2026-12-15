@@ -1,0 +1,143 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodePage } from "../code/CodePage";
+import { codeRows, imageDetail, imageRows, noFixDetail, searchView, signing } from "./fixtures";
+import { ImagePage } from "./ImagePage";
+import { ImagesPage } from "./ImagesPage";
+import type { ImagesView } from "./model";
+import { RegistryForm } from "./RegistryForm";
+import { SigningSettings } from "./SigningSettings";
+import { WherePage } from "./WherePage";
+
+afterEach(cleanup);
+const view: ImagesView = { rows: imageRows, clustersRead: "prod-eu-1 and staging.", registriesRead: "GHCR and Harbor.", gaps: [{ name: "Registry ACR", reason: "Token needs AcrPull on acmecr" }], hasSources: true, databaseNote: null };
+const page = (v = view) => render(<ImagesPage view={v} onOpen={vi.fn()} onWhere={vi.fn()} onConnect={vi.fn()} />);
+const names = () => screen.getAllByRole("row").slice(1).map(r => r.textContent ?? "");
+
+describe("ImagesPage", () => {
+  it("lists the worst image first, shows a running scan as a dash and names what was not checked", () => {
+    page();
+    const rows = names();
+    expect(rows[0]).toContain("payments-api:1.8.3");
+    expect(rows.find(r => r.includes("batch-runner"))).toContain("Scanning now");
+    expect(screen.getByText("Registry ACR")).toBeTruthy();
+  });
+  it("filters by scope, critical and unsigned, and opens a row with the keyboard", () => {
+    const onOpen = vi.fn();
+    render(<ImagesPage view={view} onOpen={onOpen} onWhere={vi.fn()} onConnect={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Registry only" }));
+    expect(names().length).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unsigned" }));
+    expect(names()).toHaveLength(1);
+    fireEvent.keyDown(screen.getAllByRole("row")[1], { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith("b");
+  });
+  it("says how to set up when there is no source, with no numbers", () => {
+    page({ ...view, rows: [], hasSources: false });
+    expect(screen.getByText("Nothing to read images from yet")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+describe("ImagePage", () => {
+  const props = { canFix: true, busy: false, error: null, onBack: vi.fn(), onFind: vi.fn() };
+  it("opens the fix PR for the proven tag and lists vulnerabilities with 'none yet' for a missing fix", () => {
+    const onOpenFix = vi.fn();
+    render(<ImagePage d={imageDetail} {...props} onOpenFix={onOpenFix} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open fix PR" }));
+    expect(onOpenFix).toHaveBeenCalledWith("f1");
+    expect(screen.getByText("none yet")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download SBOM" }).getAttribute("href")).toBe("/api/secops/images/sbom?id=a");
+  });
+  it("gives written steps and no PR button when no better tag was proven, and says unsigned", () => {
+    render(<ImagePage d={noFixDetail} {...props} onOpenFix={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Open fix PR" })).toBeNull();
+    expect(screen.getByText("Pick nginx 1.27.3 on Debian 12.")).toBeTruthy();
+    expect(screen.getByText("This image is not signed")).toBeTruthy();
+  });
+  it("keeps the PR button for operators only", () => {
+    render(<ImagePage d={imageDetail} {...props} canFix={false} onOpenFix={vi.fn()} />);
+    expect((screen.getByRole("button", { name: "Open fix PR" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("CodePage", () => {
+  const props = { reposRead: 3, canFix: true, busy: false, onOpen: vi.fn(), onOpenFix: vi.fn() };
+  it("shows the worst first, filters by kind and repo, and only dependency fixes get a PR button", () => {
+    render(<CodePage rows={codeRows} {...props} />);
+    expect(names()[0]).toContain("AWS access key");
+    expect(screen.getAllByRole("button", { name: "Open fix PR" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Secrets" }));
+    expect(names()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "acme/web" } });
+    expect(names()[0]).toContain("lodash");
+  });
+  it("says no repo was read instead of showing zeros", () => {
+    render(<CodePage rows={[]} {...props} reposRead={0} />);
+    expect(screen.getByText("No repo read yet")).toBeTruthy();
+  });
+});
+
+describe("WherePage", () => {
+  const props = { loading: false, error: null, onImage: vi.fn() };
+  it("searches on submit and groups the matches, naming what was not checked", () => {
+    const onSearch = vi.fn();
+    render(<WherePage query="openssl" result={searchView} {...props} onSearch={onSearch} />);
+    expect(screen.getByText(/Running in clusters, 1/)).toBeTruthy();
+    expect(screen.getByText(/Not checked: Cluster edge-2, Registry ACR/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Package and version"), { target: { value: "log4j-core <2.17.1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(onSearch).toHaveBeenCalledWith("log4j-core <2.17.1");
+  });
+  it("opens the image of a running match, not a repo match", () => {
+    const onImage = vi.fn();
+    render(<WherePage query="openssl" result={searchView} {...props} onImage={onImage} onSearch={vi.fn()} />);
+    fireEvent.click(within(screen.getAllByRole("table")[0]).getAllByRole("row")[1]);
+    expect(onImage).toHaveBeenCalledWith("a");
+  });
+  it("asks for a package before any search", () => {
+    render(<WherePage query="" result={null} {...props} onSearch={vi.fn()} />);
+    expect(screen.getByText("Type a package")).toBeTruthy();
+  });
+});
+
+describe("RegistryForm", () => {
+  it("asks for the address and user only where the registry needs them, and sends the token once", () => {
+    const onSave = vi.fn();
+    render(<RegistryForm busy={false} error={null} onSave={onSave} onCancel={vi.fn()} />);
+    expect(screen.queryByLabelText("Registry address")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Registry"), { target: { value: "harbor" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "acme" } });
+    fireEvent.change(screen.getByLabelText("Registry address"), { target: { value: "https://harbor.acme.io" } });
+    fireEvent.change(screen.getByLabelText("User name"), { target: { value: "robot$ci" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "tok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSave).toHaveBeenCalledWith({ kind: "harbor", name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci", token: "tok", mode: "all" });
+  });
+});
+
+describe("SigningSettings", () => {
+  it("lists defaults without a remove button and removes an added identity", () => {
+    const onSave = vi.fn();
+    render(<SigningSettings value={signing} canEdit busy={false} error={null} onSave={onSave} />);
+    expect(screen.queryByRole("button", { name: /Remove identity \^https:\/\/github/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Remove identity/ }));
+    expect(onSave).toHaveBeenCalledWith({ identities: [], keys: signing.keys });
+  });
+  it("rejects a bad pattern or a pasted private key, and hides the forms from non-admins", () => {
+    const onSave = vi.fn();
+    const { rerender } = render(<SigningSettings value={signing} canEdit busy={false} error={null} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("Issuer"), { target: { value: "https://gitlab.com" } });
+    fireEvent.change(screen.getByLabelText("Identity pattern"), { target: { value: "(" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add identity" }));
+    expect(screen.getByRole("alert").textContent).toContain("not a valid pattern");
+    fireEvent.change(screen.getByLabelText("Key name"), { target: { value: "k" } });
+    fireEvent.change(screen.getByLabelText("Public key"), { target: { value: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add key" }));
+    expect(onSave).not.toHaveBeenCalled();
+    rerender(<SigningSettings value={signing} canEdit={false} busy={false} error={null} onSave={onSave} />);
+    expect(screen.queryByRole("button", { name: "Add key" })).toBeNull();
+  });
+});
