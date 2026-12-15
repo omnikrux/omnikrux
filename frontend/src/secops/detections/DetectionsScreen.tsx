@@ -13,6 +13,7 @@ import { useDetection, useDetections, useRules, useSetRule, useSetState, useSour
 type View = "detections" | "rules" | "sources";
 const VIEWS: [View, string][] = [["detections", "Detections"], ["rules", "Rules"], ["sources", "Sources"]];
 export const SOURCE_NAME: Record<DetSource, string> = { omnikrux: "OmniKrux audit log", cloud: "Cloud audit logs", events: "Kubernetes Events", falco: "Falco alerts", k8saudit: "Kubernetes API audit log" };
+const SRC = Object.keys(SOURCE_NAME);
 const STATE_NAME: Record<DetState, string> = { new: "New", looked: "Looked at", dismissed: "Dismissed" };
 const RANGES: [string, string, number][] = [["1h", "Last hour", 1], ["24h", "24 hours", 24], ["7d", "7 days", 168], ["30d", "30 days", 720]];
 const NO_FILTER: Filters = { source: "", rule: "", state: "open", since: "" };
@@ -28,11 +29,11 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
   const sub = { detections: "What the built-in rules found in your audit logs, cloud logs, Kubernetes Events and Falco alerts.", rules: "The rules OmniKrux applies to those sources. Turn each on or off.", sources: "Where detections come from, and what is left to connect." }[view];
   return (
     <>
-      <Head title="Detections" action={
-        <div className={d.acts}>
-          <div className={s.seg} role="group" aria-label="Detections view">{VIEWS.map(([v, l]) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
-          <button className="okx-btn okx-btn--sm" onClick={refresh}>Refresh</button>
-        </div>}>{sub}</Head>
+      <div className={d.acts} style={{ justifyContent: "space-between", marginBottom: 12 }}>
+        <div className={s.seg} role="group" aria-label="Detections view">{VIEWS.map(([v, l]) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
+        <button className="okx-btn okx-btn--sm" onClick={refresh}>Refresh</button>
+      </div>
+      <Head title="Detections">{sub}</Head>
       <StatusBar rows={src.data} />
       {view === "detections" && <List operator={operator} rows={src.data} onView={setView} />}
       {view === "rules" && <Rules admin={admin} />}
@@ -83,7 +84,7 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
       </div>
       <div className={i.tools} style={{ marginTop: 16 }}>
         <select className={d.sel} aria-label="Source" value={f.source} onChange={e => set({ source: e.target.value })}><option value="">All sources</option>{(Object.keys(SOURCE_NAME) as DetSource[]).map(k => <option key={k} value={k}>{SOURCE_NAME[k]}</option>)}</select>
-        <select className={d.sel} aria-label="Rule" value={f.rule} onChange={e => set({ rule: e.target.value })}><option value="">All rules</option>{(rules.data ?? []).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select>
+        <select className={d.sel} aria-label="Rule" value={f.rule} onChange={e => set({ rule: e.target.value })}><option value="">All rules</option>{[...(rules.data ?? [])].sort((a, b) => SRC.indexOf(a.source) - SRC.indexOf(b.source)).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select>
         <select className={d.sel} aria-label="State" value={f.state} onChange={e => set({ state: e.target.value })}><option value="open">Not dismissed</option><option value="new">New</option><option value="looked">Looked at</option><option value="dismissed">Dismissed</option><option value="all">All states</option></select>
         <span style={{ flex: 1 }} />
         <div className={s.seg} role="group" aria-label="Time range">{RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => pickRange(k)}>{l}</button>)}</div>
@@ -91,8 +92,8 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
       {none && <p className={d.note}><b>Not connected:</b> no source has been read yet. <a href="#/secops/detections" onClick={e => { e.preventDefault(); onView("sources"); }}>See Sources</a>.</p>}
       {off.map(r => <p key={r.key} className={d.note} data-bad=""><b>{SOURCE_NAME[r.source]}{r.source === "cloud" || r.source === "events" || r.source === "falco" ? `, ${r.place}` : ""} not read.</b> {r.error}</p>)}
       {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p>
-        : !all.length && !f.source && !f.rule && f.state === "open" && !sev ? <Empty title={`Nothing matched in the last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days"}`}>The rules read {rows?.length ?? 0} sources and found nothing to report. New detections show here as they arrive.<button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></Empty>
-        : !shown.length ? <Empty title="No detection matches these filters">Widen the time range or clear the filters.<button className="okx-btn okx-btn--sm" onClick={() => { setF(NO_FILTER); setSev(""); }}>Clear filters</button></Empty>
+        : !all.length && !f.source && !f.rule && f.state === "open" && !sev ? <Empty title={`Nothing matched in the last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days"}`}>The rules read {rows?.length ?? 0} sources and found nothing to report. New detections show here as they arrive.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></span></Empty>
+        : !shown.length ? <Empty title="No detection matches these filters">Widen the time range or clear the filters.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => { setF(NO_FILTER); setSev(""); }}>Clear filters</button></span></Empty>
         : (
           <div role="list">
             <div className={d.cols} aria-hidden="true"><span>Time</span><span>Detection</span><span>Source</span><span>Who</span><span>Where</span><span>State</span><span /></div>
@@ -166,7 +167,7 @@ function Rules({ admin }: { admin: boolean }) {
         const list = rules.filter(r => r.source === k);
         return list.length === 0 ? null : (
           <section key={k} aria-label={SOURCE_NAME[k]}>
-            <div className={d.rg}><b>{SOURCE_NAME[k]}</b><span>{list.length} rules</span></div>
+            <div className={d.rg}><b>{SOURCE_NAME[k]}</b><span>{list.length} {list.length === 1 ? "rule" : "rules"}</span></div>
             {list.map(r => (
               <div key={r.id} className={d.ri} data-off={r.on ? undefined : ""}>
                 <button className={d.sw} role="switch" aria-checked={r.on} aria-label={r.title} disabled={!admin || set.isPending} title={admin ? undefined : "Only an Admin changes this"} onClick={() => change(r, { on: !r.on })} />
@@ -217,7 +218,7 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
       {!has("events") && link("Kubernetes Events", "No cluster is linked in the Kubernetes app.", "Link a cluster")}
       <h3 className={d.h3}>Falco and the API audit log, by cluster</h3>
       <p className={s.tiny} style={{ maxWidth: "80ch", margin: "0 0 12px" }}>Falco is optional. It adds alerts from inside the nodes: shells in containers, writes below system folders, sensitive files and miners. On self-run clusters it can also receive the Kubernetes API audit log through its k8saudit webhook. {admin ? "" : "Only an Admin installs Falco."}</p>
-      {falcos.length === 0 ? <Empty title="No cluster linked">Link a cluster in the Kubernetes app to install Falco on it.</Empty> : falcos.map(r => {
+      {falcos.length === 0 ? <Empty title="No cluster for Falco yet">Security found no linked cluster to install Falco on. Link one in the Kubernetes app first. The number on the Clusters menu counts findings, not clusters.</Empty> : falcos.map(r => {
         const id = PLACE_KIND(r), a = audit(id), self = r.falco?.self_run === true;
         const none = r.state === "not_installed";
         return (
