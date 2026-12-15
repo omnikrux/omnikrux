@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from fastapi import FastAPI, HTTPException, Request
 
+from omnikrux.appkit import IDENTITY_HEADER
+
 
 @dataclass
 class FakeHub:
@@ -19,6 +21,10 @@ class FakeHub:
     people: dict | None = None  # the hub's people read; None: the hub has no answer
     identity: dict | None = None  # the Cloud app's identity read through the relay
     infra: dict | None = None  # Cloud's security answer; None means the app is not installed
+    wazuh: dict[str, dict] = field(default_factory=dict)  # Kubernetes wazuh route to its answer
+    machines: dict | None = None  # Cloud's machines read; None means the app is not installed
+    agents_plan: dict = field(default_factory=dict)  # Cloud's answer to an agent plan
+    calls: list[dict] = field(default_factory=list)  # relayed POSTs: path, body, identity header
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -67,6 +73,24 @@ class FakeHub:
             if hub.infra is None:
                 raise HTTPException(404, {"code": "app_not_installed"})
             return hub.infra
+
+        @api.get("/internal/relay/infra/machines")
+        async def machines() -> dict:
+            if hub.machines is None:
+                raise HTTPException(404, {"code": "app_not_installed"})
+            return hub.machines
+
+        @api.post("/internal/relay/infra/agents/plan")
+        async def agents_plan(request: Request) -> dict:
+            hub.calls.append({"path": "infra/agents/plan", "body": await request.json(),
+                              "person": request.headers.get(IDENTITY_HEADER)})  # fmt: skip
+            return hub.agents_plan
+
+        @api.post("/internal/relay/kubernetes/wazuh/{path}")
+        async def wazuh(path: str, request: Request) -> dict:
+            hub.calls.append({"path": f"wazuh/{path}", "body": await request.json(),
+                              "person": request.headers.get(IDENTITY_HEADER)})  # fmt: skip
+            return hub.wazuh.get(path, {"error": "not served"})
 
         @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
         async def images(cluster: str, page: int) -> dict:

@@ -10,6 +10,7 @@ from . import clusters as clusters  # registers the cluster checks
 from . import exposure as exposure  # registers the exposure checks
 from . import identity as identity  # registers the identity checks
 from . import imagecode as imagecode  # registers the image and code checks
+from . import siem as siem  # registers the SIEM checks
 from .base import (
     CHECKS,
     Check,
