@@ -19,7 +19,7 @@ from omnikrux.secops.imagefacts import CodeHit
 from omnikrux.secops.models import CodeRef, Gap, PackageRow, Repo, Sbom, new_id
 from omnikrux.secops.platforms import PlatformError
 from omnikrux.secops.rules.base import Edit, Hit, mask, repl
-from omnikrux.secops.tools import ToolError, cosign, trivy
+from omnikrux.secops.tools import ToolError, cosign, kyverno, trivy
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +33,10 @@ LOCKS = {
     "composer.lock", "pom.xml", "build.gradle",
 }  # fmt: skip
 SECRETY = (".env", ".pem", ".properties", ".ini", ".cfg", ".conf", ".tfvars", ".tf")
-K8S_DIRS = ("k8s", "kubernetes", "manifests", "deploy", "helm", "charts", "chart", "kustomize")
+K8S_DIRS = (
+    "k8s", "kubernetes", "manifests", "deploy", "helm", "charts", "chart", "kustomize",
+    "argocd", "argo", "apps", "clusters", "flux", "gitops", "infrastructure", "policies", "kyverno",
+)  # fmt: skip
 SKIP_DIRS = ("node_modules", "vendor", ".git", "dist", "build", "testdata", "fixtures")
 DB_OLD = (
     "The Trivy vulnerability database is older than two days and could not be refreshed, "
@@ -101,6 +104,7 @@ class Tools:
     scan_fs = staticmethod(trivy.scan_fs)
     scan_image = staticmethod(trivy.scan_image)
     verify = staticmethod(cosign.verify)
+    dry_run = staticmethod(kyverno.dry_run)
 
 
 async def database(state: Any) -> str | None:
