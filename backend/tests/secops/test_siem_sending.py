@@ -241,6 +241,7 @@ async def test_an_error_is_a_plain_sentence(sec, app_for, receiver):
     receiver.status = 403
     got = (await admin.post(f"/api/secops/siem/destinations/{made['id']}/test")).json()
     assert got == {"ok": False, "error": "The Splunk refused the login."}
+    assert sec.hub.finished[-1]["outcome"] == "failed"  # the audit record says it failed
     receiver.status = 500
     assert (
         "status 500"

@@ -45,6 +45,7 @@ class Check:
         "code",
         "clusters",
         "exposure",
+        "siem",
     ]
     system: Literal["github", "gitlab", "azure", "jenkins", "docker", "any"]
     title: str

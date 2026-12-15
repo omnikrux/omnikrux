@@ -742,12 +742,18 @@ class FakeKubeApi:
     ) -> list[tuple[tuple[str, str], dict]] | web.Response:
         """Objects of `kind_key` in `ns` (None: every namespace) matching a `labelSelector`
         (`k=v`, `k!=v`, `k in (a,b)`, `k notin (a,b)`, `k`, `!k`; see `_label_matches`) and a
-        `fieldSelector` on `metadata.name`,
-        `metadata.namespace`, `spec.nodeName`, (events) `involvedObject.uid` or (secrets) `type`; a 400 for any
+        `fieldSelector` (`=` or `!=`) on `metadata.name`, `metadata.namespace`, `spec.nodeName`,
+        (pods) `status.phase`, (events) `involvedObject.uid` or (secrets) `type`; a 400 for any
         other field."""
 
         def terms(name: str) -> list[list[str]]:
             return [t.partition("=")[::2] for t in request.query.get(name, "").split(",") if t]
+
+        def field_terms() -> list[tuple[str, bool, str]]:
+            out = []
+            for name, value in terms("fieldSelector"):
+                out.append((name[:-1], False, value) if name.endswith("!") else (name, True, value))
+            return out
 
         def field(key: tuple[str, str], obj: dict, name: str) -> str | None:
             if name == "metadata.name":
@@ -758,14 +764,17 @@ class FakeKubeApi:
                 return (obj.get("involvedObject") or {}).get("uid")
             if name == "type":  # Secrets
                 return obj.get("type")
+            if name == "status.phase":
+                return (obj.get("status") or {}).get("phase")
             return (obj.get("spec") or {}).get("nodeName")
 
         labels = _label_terms(request.query.get("labelSelector", ""))
-        fields = terms("fieldSelector")
+        fields = field_terms()
         supported = (
-            "metadata.name", "metadata.namespace", "spec.nodeName", "involvedObject.uid", "type"
+            "metadata.name", "metadata.namespace", "spec.nodeName", "involvedObject.uid", "type",
+            "status.phase",
         )  # fmt: skip
-        for name, _ in fields:
+        for name, _, _ in fields:
             if name not in supported:
                 return bad_request(f'field label not supported: "{name}"')
         return [
@@ -773,7 +782,7 @@ class FakeKubeApi:
             for key, obj in self._items(kind_key)
             if (ns is None or key[0] == ns)
             and all(_label_matches(t, obj.get("metadata", {}).get("labels") or {}) for t in labels)
-            and all(field(key, obj, k) == v for k, v in fields)
+            and all((field(key, obj, k) == v) == same for k, same, v in fields)
         ]
 
     def _delete_pods(self, request: web.Request, ns: str) -> web.Response:

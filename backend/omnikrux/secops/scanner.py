@@ -32,6 +32,7 @@ from omnikrux.secops.models import (
 )
 from omnikrux.secops.platforms import Platform, PlatformError
 from omnikrux.secops.platforms import Repo as PlatformRepo
+from omnikrux.secops.siem import scan as siem_scan
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
 LIVE = ("open", "accepted")
 FILE_AREAS = frozenset({"cicd", "dockerfile"})
 TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline", "images": "image",
-               "exposure": "exposure"}  # fmt: skip
+               "exposure": "exposure", "siem": "siem"}  # fmt: skip
 IMAGES = "images"  # the connection id of the scan of images (clusters and registries)
 
 PLATFORM_SAYS = {
@@ -186,6 +187,10 @@ async def _run(state: Any, scan_id: str) -> int:
                 critical += await exposure.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (exposure never stops the images scan)
                 log.warning("The exposure part of the scan failed (%s)", type(exc).__name__)
+            try:
+                critical += await siem_scan.run(state, scan_id)
+            except Exception as exc:  # noqa: BLE001 (the SIEM never stops the images scan)
+                log.warning("The SIEM part of the scan failed (%s)", type(exc).__name__)
             async with state.sessionmaker() as session:  # done only now: every finding is written
                 scan = await session.get(Scan, scan_id)
                 scan.finished_at = state.clock()

@@ -30,6 +30,7 @@ from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.registries import make_registry
 from omnikrux.secops.router import fail
 from omnikrux.secops.router import router as secops_router
+from omnikrux.secops.siem import api as siem_api
 from omnikrux.secops.siem import sending, sending_api
 from omnikrux.security.secrets import SecretBox
 
@@ -107,6 +108,7 @@ def create_app(
     app.include_router(api.router)
     app.include_router(clusterapi.router)
     app.include_router(exposureapi.router)
+    app.include_router(siem_api.router)
     app.include_router(sending_api.router)
     mount_ui(app, me.id, settings.static_dir)
     return app

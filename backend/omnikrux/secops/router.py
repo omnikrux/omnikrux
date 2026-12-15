@@ -71,7 +71,11 @@ ROLES = role_check(
     admin=frozenset({"/api/secops/connections", "/api/secops/connections/{connection_id}",
                      "/api/secops/checks/off", "/api/secops/checks/off/{off_id}",
                      "/api/secops/registries", "/api/secops/registries/{registry_id}",
-                     "/api/secops/settings/signing"}),
+                     "/api/secops/settings/signing",
+                     "/api/secops/siem/link", "/api/secops/siem/link/test",
+                     "/api/secops/siem/install/check", "/api/secops/siem/install/plan",
+                     "/api/secops/siem/agents/plan", "/api/secops/siem/agents/nodes/plan",
+                     "/api/secops/siem/sources/{source_id}/plan"}),
 )  # fmt: skip
 DEPENDS = [Depends(refuse_cross_origin), Depends(ROLES)]
 router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
@@ -423,6 +427,7 @@ async def findings(
         "code",
         "clusters",
         "exposure",
+        "siem",
     ]
     | None = None,
     severity: Literal["critical", "high", "medium", "low"] | None = None,

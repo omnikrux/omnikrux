@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
-from omnikrux.audit.store import actor_of
+from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.secops.models import SiemDestination, SiemQueued, new_id
 from omnikrux.secops.router import WRITE, audited, fail, refuse_cross_origin
 from omnikrux.secops.siem import sending
@@ -153,8 +153,12 @@ async def test(request: Request, dest_id: str) -> dict:
     async with state.sessionmaker() as session:
         row = await stored(session, dest_id)
 
-    async def work() -> dict:
-        return await sending.test_event(state, row)
-
-    return await audited(request, "secops_siem_destination_test", "siem destination", row.name,
-                         {"kind": row.kind}, work)  # fmt: skip
+    entry = AppAuditEntry(actor_of(request), "secops", "secops_siem_destination_test",
+                          "siem destination", row.name, {"kind": row.kind})  # fmt: skip
+    try:
+        record = await state.audit.begin_app(entry)
+    except AuditUnavailable as exc:
+        raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+    result = await sending.test_event(state, row)
+    await state.audit.finish(record, "succeeded" if result["ok"] else "failed", result["error"])
+    return result
