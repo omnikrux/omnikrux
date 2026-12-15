@@ -25,9 +25,9 @@ export function Layout({ page, onPage, scan, counts, canScan, onScan, children }
           {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b>{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b>{counts.repos}</b> : undefined))}
           <div className={s.grp}>Areas to set up</div>
           {(Object.keys(AREAS) as AreaId[]).map(a => item(a, AREAS[a][0], <b>Not set up</b>))}
-          <div className={s.scanline} aria-live="polite">
-            {running ? <><b>Scanning repo {Math.min(scan.done + 1, scan.total)} of {scan.total}</b><progress value={scan.done} max={scan.total} style={{ width: "100%" }} /></>
-              : <><b>{scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>{scan.next ? `Next ${scan.next}. ` : ""}{scan.repos} {scan.repos === 1 ? "repo" : "repos"} read.</>}
+          <div className={s.scanline}>
+            {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} style={{ width: "100%" }} /></>
+              : <><b>{scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>Scans every day. {scan.repos} {scan.repos === 1 ? "repo" : "repos"} read.</>}
           </div>
         </nav>
         <main className={`${s.island} ${s.main}`}>{children}</main>

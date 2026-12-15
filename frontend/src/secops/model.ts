@@ -9,7 +9,7 @@ export type Finding = {
 };
 
 export type RepoScore = {
-  id: string; name: string; platform: string; systems: string;
+  id: string; name: string; platform: string;
   score: number | null; // null: never fully read, so no score is shown
   partly: boolean; counts: Counts;
 };
@@ -23,7 +23,7 @@ export type FindingDetail = Finding & {
 };
 
 export type ScanView =
-  | { state: "idle"; last: string | null; next: string | null; repos: number }
+  | { state: "idle"; last: string | null; repos: number }
   | { state: "running"; done: number; total: number };
 
 export type ConnectionView = {

@@ -8,7 +8,7 @@ type Props = {
 };
 
 const sentence = (scan: ScanView) =>
-  scan.state === "running" ? "A scan is running." : scan.last ? `Last scan ${scan.last}${scan.next ? `, next ${scan.next}` : ""}.` : "Not scanned yet.";
+  scan.state === "running" ? "A scan is running." : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
 
 /** The home page: one line summary, the severity mix, one dense table, repo scores beside it. */
 export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas }: Props) {
@@ -77,7 +77,7 @@ export function FindingsTable({ findings, onOpen }: { findings: Finding[]; onOpe
                       <span className={s.file}>{where(f.path, f.line)}</span>
                     </td>
                     <td className={s.hm}>{f.repo}</td>
-                    <td>{f.status}</td>
+                    <td>{f.status[0].toUpperCase() + f.status.slice(1)}</td>
                     <td className={`${s.hm} ${s.age}`}>{f.openFor}</td>
                   </tr>
                 ))}

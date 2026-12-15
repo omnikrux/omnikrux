@@ -12,7 +12,7 @@ export function Repositories({ repos }: { repos: RepoScore[] }) {
           <div className={s.card} key={r.id}>
             <div className={s.head}>
               <span className={s.plat}>{r.platform[0]}</span>
-              <div><b>{r.name}</b><small>{r.platform}{r.systems ? `, ${r.systems}` : ""}</small></div>
+              <div><b>{r.name}</b><small>{r.platform}</small></div>
               <span style={{ marginLeft: "auto", fontSize: 20 }}><Score n={r.score} /></span>
             </div>
             <div className={s.chips}>

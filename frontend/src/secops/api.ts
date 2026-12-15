@@ -5,11 +5,11 @@ import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanVie
 // The shapes /api/secops answers with (backend/omnikrux/secops/router.py), and the mapping into what the screens take.
 export type Kind = "github" | "gitlab" | "azure";
 interface ScanApi { id: string; connection_id: string; state: "running" | "waiting" | "done" | "failed"; finished_at: string | null; resume_at: string | null; repos_total: number; repos_done: number; error: string | null }
-interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
+export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
 interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null }
 interface FindingApi { id: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; status: string; first_seen: string | null; fixable: boolean }
 interface FullApi extends FindingApi { why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
-export interface FixPlan { id: string; can_write: boolean }
+interface FixPlan { id: string; can_write: boolean }
 
 export const PLATFORM: Record<Kind, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" };
 const READS: Record<Kind, string> = { github: "GitHub Actions, Jenkinsfile, Dockerfile", gitlab: "GitLab CI, Jenkinsfile, Dockerfile", azure: "Azure Pipelines, Jenkinsfile, Dockerfile" };
@@ -17,9 +17,10 @@ const KEY = ["secops"];
 
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
 // Only Chosen connections need their repo list, to tick from.
-export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos })) });
-export const useRepos = () => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: 4000 });
-export const useFindings = (status: string) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: 4000 });
+export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos, refetchInterval: 4000 })) });
+// Only a running scan changes things by itself, so only then do these poll.
+export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: poll ? 4000 : false });
+export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: poll ? 4000 : false });
 export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`) });
 
 /** Every write refreshes everything Security shows. */
@@ -33,6 +34,7 @@ export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; m
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
 export const useAccept = () => useWrite(({ id, reason, until, owner }: { id: string; reason: string; until: string; owner: string }) =>
   (owner ? patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }) : Promise.resolve()).then(() => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until })));
+export const useReopen = () => useWrite((id: string) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/reopen`));
 /** Plan, then apply: the plan reads the real files, apply writes the audit record and opens the PR. */
 export const useOpenFix = () => useWrite(async (findingId: string) => {
   const plan = await postJson<FixPlan>(`/api/secops/findings/${encodeURIComponent(findingId)}/fixes`);
@@ -48,15 +50,15 @@ export function openFor(since: string | null, now: number): string {
 }
 export const toFinding = (f: FindingApi, now: number): Finding => ({
   id: f.id, severity: f.severity, title: f.title, repo: f.repo?.full_name ?? "(repo gone)", path: f.path, line: f.line,
-  status: f.status[0].toUpperCase() + f.status.slice(1), openFor: openFor(f.first_seen, now),
+  status: f.status, openFor: openFor(f.first_seen, now),
 });
 export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number): FindingDetail {
-  const fix = f.fix && (f.fix.status === "open" || f.fix.status === "opening") && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
+  const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
   return { ...toFinding(f, now), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
-  return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", systems: "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
+  return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
 }
 export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   id: c.id, platform: PLATFORM[c.kind], label: c.name, mode: c.mode, excludes: c.excluded,
@@ -67,6 +69,6 @@ export function toScan(conns: ConnApi[], repos: number): ScanView {
   const run = conns.map(c => c.scan).filter(s => s && (s.state === "running" || s.state === "waiting")) as ScanApi[];
   if (run.length) return { state: "running", done: run.reduce((a, s) => a + s.repos_done, 0), total: run.reduce((a, s) => a + s.repos_total, 0) };
   const last = conns.map(c => c.scan?.finished_at).filter(Boolean).sort().pop() ?? null;
-  return { state: "idle", last: last && new Date(last).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), next: null, repos };
+  return { state: "idle", last: last && new Date(last).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), repos };
 }
-export type { ConnApi };
+

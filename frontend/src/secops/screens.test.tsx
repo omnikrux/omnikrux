@@ -1,19 +1,20 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Briefing } from "./Briefing";
+import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
 import { FindingPage } from "./FindingPage";
 import { Layout, NotSetUp } from "./Layout";
 import type { Finding, FindingDetail, RepoScore } from "./model";
 
 afterEach(cleanup);
-const idle = { state: "idle" as const, last: "today at 06:02", next: "06:00 tomorrow", repos: 2 };
-const f = (id: string, severity: Finding["severity"], title: string): Finding => ({ id, severity, title, repo: "payments-api", path: "Dockerfile", line: 22, status: "Open", openFor: "3 days" });
+const idle = { state: "idle" as const, last: "today at 06:02", repos: 2 };
+const f = (id: string, severity: Finding["severity"], title: string): Finding => ({ id, severity, title, repo: "payments-api", path: "Dockerfile", line: 22, status: "open", openFor: "3 days" });
 const none = { critical: 0, high: 0, medium: 0, low: 0 };
 const repos: RepoScore[] = [
-  { id: "r1", name: "web", platform: "GitHub", systems: "", score: 90, partly: false, counts: none },
-  { id: "r2", name: "api", platform: "GitLab", systems: "", score: 40, partly: true, counts: { ...none, high: 1 } },
-  { id: "r3", name: "big", platform: "GitLab", systems: "", score: null, partly: true, counts: none },
+  { id: "r1", name: "web", platform: "GitHub", score: 90, partly: false, counts: none },
+  { id: "r2", name: "api", platform: "GitLab", score: 40, partly: true, counts: { ...none, high: 1 } },
+  { id: "r3", name: "big", platform: "GitLab", score: null, partly: true, counts: none },
 ];
 const props = { connected: true, scan: idle, findings: [], repos, onOpen: vi.fn(), onConnect: vi.fn(), onSeeAreas: vi.fn() };
 
@@ -48,7 +49,7 @@ const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
   ...f("a", "high", "Container runs as root"), platform: "GitHub", why: "Root in the container.", evidence: "CMD node",
   edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, ...over,
 });
-const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onAccept: vi.fn() };
+const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onReopen: vi.fn(), onAccept: vi.fn() };
 
 describe("FindingPage", () => {
   it("shows the fix and opens the PR on click", () => {
@@ -95,7 +96,7 @@ describe("Connections", () => {
   it("adds and removes an exclude", () => {
     const onExclude = vi.fn();
     render(<Connections {...cp} onExclude={onExclude} />);
-    fireEvent.change(screen.getByLabelText("Exclude a repo"), { target: { value: "scratch" } });
+    fireEvent.change(screen.getByLabelText("Exclude a repo, as owner/name"), { target: { value: "scratch" } });
     fireEvent.click(screen.getByText("+ Add exclude"));
     expect(onExclude).toHaveBeenCalledWith("c1", ["old", "scratch"]);
     fireEvent.click(screen.getByLabelText("Remove exclude old"));
@@ -118,5 +119,32 @@ describe("Layout", () => {
   it("explains a later area", () => {
     render(<NotSetUp area="images" />);
     expect(screen.getByText("Images is not set up")).toBeTruthy();
+  });
+});
+
+describe("FindingPage by state", () => {
+  it("offers no fix or accept on a finding that is not open, and ends an acceptance", () => {
+    const onReopen = vi.fn();
+    render(<FindingPage {...fp} onReopen={onReopen} f={detail({ status: "accepted" })} />);
+    expect(screen.queryByText("Open fix PR")).toBeNull();
+    expect(screen.queryByText("Accept risk")).toBeNull();
+    fireEvent.click(screen.getByText("End the acceptance"));
+    expect(onReopen).toHaveBeenCalled();
+  });
+});
+
+describe("ConnectForm", () => {
+  it("masks the token, needs an address for Azure and sends trimmed values", () => {
+    const onSave = vi.fn();
+    render(<ConnectForm busy={false} error={null} onSave={onSave} onCancel={vi.fn()} />);
+    const token = screen.getByLabelText("Access token") as HTMLInputElement;
+    expect(token.type).toBe("password");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: " acme " } });
+    fireEvent.change(token, { target: { value: " tok " } });
+    fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "azure" } });
+    expect((screen.getByText("Connect", { selector: "button" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Organization address"), { target: { value: "https://dev.azure.com/acme" } });
+    fireEvent.click(screen.getByText("Connect", { selector: "button" }));
+    expect(onSave).toHaveBeenCalledWith({ kind: "azure", name: "acme", base_url: "https://dev.azure.com/acme", token: "tok", mode: "all" });
   });
 });
