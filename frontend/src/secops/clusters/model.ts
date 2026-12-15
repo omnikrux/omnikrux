@@ -12,13 +12,14 @@ export type ClusterFinding = {
   id: string; topic: Topic; severity: Severity; title: string; source: Source;
   place: string; // the cluster name, or the repo
   where: string; // namespace/kind/name, or path:line
-  why: string; steps: string[]; edits: { path: string; old: string; new: string }[];
-  fixable: boolean; pr: { number: string; url: string } | null;
+  fixable: boolean;
 };
+/** What a row shows when opened; read from the full finding only then, the list does not carry it. */
+export type ClusterDetail = { why: string; steps: string[]; edits: { path: string; old: string; new: string }[]; pr: { number: string; url: string } | null };
 
 /** One cluster's CIS report: counts only when the report was read, never zeros when it was not. */
 export type CisCluster =
-  | { cluster: string; state: "read"; standard: string; read: string; pass: number; warn: number; fail: number }
+  | { cluster: string; state: "read"; standard: string; read: string; pass: number; warn: number | null; fail: number }
   | { cluster: string; state: "off" | "error"; note: string };
 
 export type KyvResource = { source: Source; where: string };
@@ -35,7 +36,7 @@ export type TurnOnBody = { repo: string; folder: string; mode: "enforce" | "audi
 
 export type ClustersView = {
   clusters: string[]; // names of connected clusters read
-  clustersRead: string; reposRead: string; // the sources line
+  sources: string; // the sources line, from the server
   hasRepos: boolean;
   findings: ClusterFinding[]; cis: CisCluster[];
   gitopsNote: string | null; // Argo CD or Flux not installed

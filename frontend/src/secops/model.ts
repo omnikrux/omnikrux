@@ -33,7 +33,6 @@ export type ConnectionView = {
 };
 
 export const AREAS = {
-  clusters: ["Clusters", "Read the security state of the clusters already in the Kubernetes app."],
   exposure: ["Exposure", "See which services and ingresses can be reached from outside."],
   identity: ["Identity", "Review who and what holds access to your repos and clouds."],
   siem: ["SIEM (Wazuh)", "Connect a Wazuh manager to bring host alerts into one place."],

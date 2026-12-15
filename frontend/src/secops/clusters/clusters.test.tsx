@@ -2,13 +2,13 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClustersPage } from "./ClustersPage";
-import { noCluster, suggestions, view } from "./fixtures";
+import { detail, noCluster, suggestions, view } from "./fixtures";
 import { TurnOnDialog } from "./TurnOnDialog";
 import type { ClustersView } from "./model";
 
 afterEach(cleanup);
 const page = (v: ClustersView = view, over = {}) => {
-  const p = { onOpenFix: vi.fn(), onConnectCluster: vi.fn(), onConnectRepo: vi.fn(), onTurnOn: vi.fn(), ...over };
+  const p = { detail, onExpand: vi.fn(), onOpenFix: vi.fn(), onConnectCluster: vi.fn(), onConnectRepo: vi.fn(), onTurnOn: vi.fn(), ...over };
   render(<ClustersPage view={v} canFix busy={false} error={null} {...p} />);
   return p;
 };
@@ -46,7 +46,7 @@ describe("ClustersPage", () => {
   it("shows a CIS report that is off as not checked with the setting, never as zeros", () => {
     page();
     fireEvent.click(tab("CIS benchmark"));
-    expect(screen.getByText(/compliance\.cron/)).toBeTruthy();
+    expect(screen.getByText(/operator\.clusterComplianceEnabled/)).toBeTruthy();
     expect(screen.getByText("71 pass, 8 warn, 12 fail")).toBeTruthy();
   });
   it("shows Not set up with both Connect buttons when nothing is connected", () => {

@@ -5,10 +5,11 @@ import s from "../Secops.module.css";
 import i from "../images/Images.module.css";
 import c from "./Clusters.module.css";
 import { KyvTab } from "./KyvTab";
-import { TOPICS, type CisCluster, type ClusterFinding, type ClustersView, type KyvSuggestion, type Topic } from "./model";
+import { TOPICS, type CisCluster, type ClusterDetail, type ClusterFinding, type ClustersView, type KyvSuggestion, type Topic } from "./model";
 
 type Props = {
   view: ClustersView; canFix: boolean; busy: boolean; error: string | null;
+  detail: (id: string) => ClusterDetail | null; onExpand: (id: string | null) => void; // null: still loading
   onOpenFix: (id: string) => void; onConnectCluster: () => void; onConnectRepo: () => void; onTurnOn: (item: KyvSuggestion) => void;
 };
 type Tab = Topic | "kyverno";
@@ -22,7 +23,7 @@ const NEED_CLUSTER: Partial<Record<Topic, string>> = {
 };
 
 /** Cluster findings by topic: live objects and repo manifests in one list, a Live or Repo chip on each row. */
-export function ClustersPage({ view, canFix, busy, error, onOpenFix, onConnectCluster, onConnectRepo, onTurnOn }: Props) {
+export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOpenFix, onConnectCluster, onConnectRepo, onTurnOn }: Props) {
   const [tab, setTab] = useState<Tab>("gitops");
   const [src, setSrc] = useState("all");
   const [place, setPlace] = useState("all");
@@ -42,11 +43,12 @@ export function ClustersPage({ view, canFix, busy, error, onOpenFix, onConnectCl
   const places = [...new Set(view.findings.filter(f => tab === f.topic).map(f => f.place))].sort();
   const rows = tab === "kyverno" ? [] : view.findings.filter(f => f.topic === tab && (src === "all" || f.source === src) && (place === "all" || f.place === place))
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
-  const pick = (t: Tab) => { setTab(t); setSrc("all"); setPlace("all"); setOpen(null); };
+  const toggle = (id: string) => { const n = open === id ? null : id; setOpen(n); onExpand(n); };
+  const pick = (t: Tab) => { setTab(t); setSrc("all"); setPlace("all"); setOpen(null); onExpand(null); };
   return (
     <>
       <Head title="Clusters" action={none ? connect : undefined}>Live clusters and the manifests in your Git repos, checked by topic.</Head>
-      <div className={c.src}><span><b>Live clusters:</b> {view.clustersRead}</span><span><b>Repo files:</b> {view.reposRead}</span></div>
+      <div className={c.src}><span>{view.sources}</span></div>
       {view.gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {view.gaps.map(g => `${g.name}: ${g.reason}`).join("; ")}</p>}
       <div className={c.tabs} role="group" aria-label="Topics">
         {TOPICS.map(([t, l]) => (
@@ -70,7 +72,7 @@ export function ClustersPage({ view, canFix, busy, error, onOpenFix, onConnectCl
           {rows.length > 0 ? (
             <div role="list">
               <div className={c.cols} aria-hidden="true"><span>Severity</span><span>Finding</span><span>Where</span><span>Source</span><span style={{ textAlign: "right" }}>Fix</span></div>
-              {rows.map(f => <Row key={f.id} f={f} open={open === f.id} canFix={canFix} busy={busy} onToggle={() => setOpen(open === f.id ? null : f.id)} onOpenFix={onOpenFix} />)}
+              {rows.map(f => <Row key={f.id} f={f} d={open === f.id ? detail(f.id) : null} open={open === f.id} canFix={canFix} busy={busy} onToggle={() => toggle(f.id)} onOpenFix={onOpenFix} />)}
             </div>
           ) : tab === "cis" && none ? null : (
             <Empty title="Nothing here">{view.findings.some(f => f.topic === tab) ? "No finding matches this filter." : "The scan found nothing for this topic in what it read."}</Empty>
@@ -83,7 +85,7 @@ export function ClustersPage({ view, canFix, busy, error, onOpenFix, onConnectCl
   );
 }
 
-function Row({ f, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFinding; open: boolean; canFix: boolean; busy: boolean; onToggle: () => void; onOpenFix: (id: string) => void }) {
+function Row({ f, d, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFinding; d: ClusterDetail | null; open: boolean; canFix: boolean; busy: boolean; onToggle: () => void; onOpenFix: (id: string) => void }) {
   return (
     <div className={c.item} role="listitem">
       <button className={c.row} aria-expanded={open} aria-controls={`d-${f.id}`} onClick={onToggle}>
@@ -93,13 +95,15 @@ function Row({ f, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFinding
       </button>
       {open && (
         <div className={c.det} id={`d-${f.id}`}>
-          <p>{f.why}</p>
-          {f.edits.length > 0 ? f.edits.map((e, n) => (
+          {!d ? <p role="status">Loading...</p> : <>
+          <p>{d.why}</p>
+          {d.edits.length > 0 ? d.edits.map((e, n) => (
             <div key={n}><p className={s.fpath}>{e.path}</p><div className={s.ba}><div><h4>Now</h4><pre className={s.code} data-k="old">{e.old}</pre></div><div><h4>After the fix</h4><pre className={s.code} data-k="new">{e.new}</pre></div></div></div>
-          )) : <ol>{f.steps.map(t => <li key={t}>{t}</li>)}</ol>}
-          {f.fixable && <div className={c.acts}>{f.pr
-            ? <a className="okx-btn okx-btn--sm" href={/^https:\/\//.test(f.pr.url) ? f.pr.url : undefined} target="_blank" rel="noreferrer">Pull request {f.pr.number} is open</a>
+          )) : <ol>{d.steps.map(t => <li key={t}>{t}</li>)}</ol>}
+          {f.fixable && <div className={c.acts}>{d.pr
+            ? <a className="okx-btn okx-btn--sm" href={/^https:\/\//.test(d.pr.url) ? d.pr.url : undefined} target="_blank" rel="noreferrer">Pull request {d.pr.number} is open</a>
             : <button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!canFix || busy} onClick={() => onOpenFix(f.id)}>{busy ? "Opening pull request..." : "Open PR"}</button>}</div>}
+          </>}
         </div>
       )}
     </div>
@@ -108,14 +112,15 @@ function Row({ f, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFinding
 
 function CisCard({ c: x }: { c: CisCluster }) {
   if (x.state !== "read") return <div className={c.cis}><div><b>{x.cluster}</b><br /><span style={{ color: "var(--sev-m)" }}>Not checked.</span> <span className={i.dim}>{x.note}</span></div></div>;
-  const t = x.pass + x.warn + x.fail, pct = (n: number) => `${(n / t) * 100}%`;
+  const warn = x.warn ?? 0, t = x.pass + warn + x.fail, pct = (n: number) => `${(n / t) * 100}%`;
+  const counts = `${x.pass} pass, ${x.warn === null ? "" : `${x.warn} warn, `}${x.fail} fail`;
   return (
     <div className={c.cis}>
       <div><b>{x.cluster}</b> <span className={i.dim}>{x.standard}, Trivy Operator report from {x.read}</span>
-        <div className={c.bar} role="img" aria-label={`${x.pass} pass, ${x.warn} warn, ${x.fail} fail`}>
-          <span style={{ width: pct(x.pass), background: "var(--okx-success)" }} /><span style={{ width: pct(x.warn), background: "var(--sev-m)" }} /><span style={{ width: pct(x.fail), background: "var(--okx-danger)" }} />
+        <div className={c.bar} role="img" aria-label={counts}>
+          <span style={{ width: pct(x.pass), background: "var(--okx-success)" }} /><span style={{ width: pct(warn), background: "var(--sev-m)" }} /><span style={{ width: pct(x.fail), background: "var(--okx-danger)" }} />
         </div></div>
-      <div><span className={c.pct}>{t ? Math.round((x.pass / t) * 100) : 0}%</span> <span className={c.loc}>{x.pass} pass, {x.warn} warn, {x.fail} fail</span></div>
+      <div><span className={c.pct}>{t ? Math.round((x.pass / t) * 100) : 0}%</span> <span className={c.loc}>{counts}</span></div>
     </div>
   );
 }
