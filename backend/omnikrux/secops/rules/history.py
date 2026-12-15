@@ -9,15 +9,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from ..facts import Job, Run
+from ..facts import Run
 from .base import Hit, hit, register
 
 FLAKY_LIMIT = 0.05  # share of commits that flaked
 LONG_JOB = 30 * 60  # seconds
 MIN_RUNS = 10  # fewer runs than this say too little to judge
 _INSTALL = re.compile(
-    r"(?i)install|restore|dependenc|\b(?:npm|yarn|pnpm|pip|bundle|gradle|maven|mvn|cargo)\b"
+    r"(?i)restore|dependenc|\b(?:npm|yarn|pnpm|pip3?|bundle|poetry|uv)\s+(?:ci|install|sync)\b"
+    r"|\binstall\s+(?:dependencies|packages|deps|requirements)"
 )
+MIN_SAVE_MINUTES = 10  # below this a cache is not worth a finding
 _CACHE = re.compile(r"(?i)\bcache\b|Cache@\d")
 _TIMEOUT = re.compile(r"(?i)timeout-minutes|timeoutInMinutes|\btimeout\s*:")
 
@@ -57,19 +59,15 @@ def _secs(a: datetime | None, b: datetime | None) -> float | None:
     return max(0.0, (b - a).total_seconds()) if a and b else None
 
 
-def _job_seconds(j: Job) -> float | None:
-    return _secs(j.started, j.finished)
-
-
 def _flaky(group: Sequence[Run]) -> list[str]:
     """Jobs of one commit that failed and later passed (reruns are separate runs or repeated jobs)."""
-    seen: dict[str, list[tuple[datetime, str]]] = defaultdict(list)
+    seen: dict[str, list[tuple[datetime, str, str]]] = defaultdict(list)
     for r in group:
         for j in r.jobs:
-            seen[j.name].append((j.started or r.created, j.status))
+            seen[j.name].append((j.started or r.created, r.id, j.status))
     out = []
     for name, tries in seen.items():
-        order = [s for _, s in sorted(tries, key=lambda t: t[0])]
+        order = [t[2] for t in sorted(tries, key=lambda t: t[:2])]
         if "failure" in order and "success" in order[order.index("failure") :]:
             out.append(name)
     return out
@@ -93,11 +91,16 @@ def stats(runs: Sequence[Run]) -> list[PipelineStats]:
             flaky_commits += bool(names)
             for n in names:
                 flaky_jobs[n] += 1
-        durations = [d for r in rs if (d := _secs(r.created, r.finished)) is not None]
+        durations = [
+            d
+            for r in rs
+            if r.status in ("success", "failure")
+            and (d := _secs(r.created, r.finished)) is not None
+        ]
         queues = [q for r in rs for j in r.jobs if (q := _secs(j.queued, j.started)) is not None]
         total = 0.0
         for r in rs:
-            job_secs = [d for j in r.jobs if (d := _job_seconds(j)) is not None]
+            job_secs = [d for j in r.jobs if (d := _secs(j.started, j.finished)) is not None]
             total += sum(job_secs) if job_secs else (_secs(r.created, r.finished) or 0.0)
         steps: dict[tuple[str, str], list[float]] = defaultdict(list)
         for r in rs:
@@ -105,7 +108,7 @@ def stats(runs: Sequence[Run]) -> list[PipelineStats]:
                 for st in j.steps:
                     steps[(j.name, st.name)].append(st.seconds)
         slow = sorted(
-            ((j, s, _pct(v, 0.5) or 0.0) for (j, s), v in steps.items()),
+            ((j, s, _pct(v, 0.5)) for (j, s), v in steps.items()),
             key=lambda t: (-t[2], t[0], t[1]),
         )[:5]
         out.append(
@@ -161,7 +164,7 @@ def check_history(
                 for st in j.steps
                 if _INSTALL.search(st.name)
             )
-            if secs:
+            if secs / 60 >= MIN_SAVE_MINUTES:
                 saved = secs / 60 / 2  # a cache hit roughly halves a dependency step
                 out.append(
                     hit(
@@ -176,7 +179,9 @@ def check_history(
                         place=place,
                     )
                 )
-        long_ = sum(any((_job_seconds(j) or 0) > LONG_JOB for j in r.jobs) for r in mine)
+        long_ = sum(
+            any((_secs(j.started, j.finished) or 0) > LONG_JOB for j in r.jobs) for r in mine
+        )
         if long_ >= 3 and long_ / len(mine) >= 0.1 and not _TIMEOUT.search(text):
             out.append(
                 hit(

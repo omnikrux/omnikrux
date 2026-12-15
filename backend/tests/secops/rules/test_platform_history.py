@@ -81,6 +81,7 @@ def test_bad_repo_settings():
         assert [h.check for h in found] == [cid], cid
         h = found[0]
         assert h.severity == CHECKS[cid].severity or cid == "plat.default-unprotected"
+        assert "***" not in h.evidence
         assert h.place and h.steps and not h.edits and h.path == "" and h.line is None
 
 
@@ -108,7 +109,7 @@ def test_codeowners():
     assert s in ids(GOOD, {WF: "x"})
     assert s in ids(GOOD, {WF: "x", "CODEOWNERS": "docs/ @a\n"})
     assert s in ids(GOOD, {WF: "x", "CODEOWNERS": "/.github/workflows/\n"})  # no owner named
-    for pat in ("* @a", ".github/ @a", "/.github/workflows/ci.yml @a", "*.yml @a"):
+    for pat in ("* @a", ".github/ @a", "/.github/workflows/ci.yml @a", "*.yml @a", "/.github @a"):
         assert s not in ids(GOOD, {WF: "x", "CODEOWNERS": pat + "\n"}), pat
     assert s not in ids(GOOD, {"Dockerfile": "FROM x"})  # no pipeline file read
     # CODEOWNERS exists but was not read: no guess
@@ -163,19 +164,19 @@ def test_stats_on_hand_made_runs():
         run(
             "1:1",
             "c1",
-            [job("test", "failure", 0, 2, 12, [("install", 60), ("pytest", 300)])],
+            [job("test", "failure", 0, 2, 12, [("npm ci", 60), ("pytest", 300)])],
             "failure",
         ),
         run(
             "1:2",
             "c1",
-            [job("test", "success", 20, 21, 31, [("install", 100), ("pytest", 200)])],
+            [job("test", "success", 20, 21, 31, [("npm ci", 100), ("pytest", 200)])],
             at=20,
         ),
         run(
             "2:1",
             "c2",
-            [job("test", "success", 40, 41, 51, [("install", 80), ("pytest", 250)])],
+            [job("test", "success", 40, 41, 51, [("npm ci", 80), ("pytest", 250)])],
             at=40,
         ),
         run("3:1", "c3", [job("test", "success", 60, 60, 61)], "cancelled", at=60),
@@ -189,7 +190,7 @@ def test_stats_on_hand_made_runs():
     assert a.minutes == 10 + 10 + 10 + 1
     assert a.p50_seconds == 12 * 60 and a.p95_seconds == 12 * 60
     assert a.slowest_steps[0] == ("test", "pytest", 250.0)
-    assert a.slowest_steps[1] == ("test", "install", 80.0)
+    assert a.slowest_steps[1] == ("test", "npm ci", 80.0)
     assert o.success_rate is None and o.minutes == 12 and o.queue_p50_seconds is None
 
 

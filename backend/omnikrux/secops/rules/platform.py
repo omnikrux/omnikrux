@@ -57,7 +57,7 @@ def _names(xs: Sequence[str], n: int = 8) -> str:
 
 
 def _owned(codeowners: str, path: str) -> bool:
-    # shortcut: gitignore style patterns read as fnmatch plus directory prefixes, not every
+    # shortcut: GitLab [Section] owners are not followed (a section's patterns count as unowned), gitignore style patterns read as fnmatch plus directory prefixes, not every
     # CODEOWNERS corner (negation does not exist there); upgrade if real files are misjudged.
     for line in codeowners.splitlines():
         parts = line.split("#", 1)[0].split()
@@ -66,26 +66,29 @@ def _owned(codeowners: str, path: str) -> bool:
         pat = parts[0]
         anchored = pat.startswith("/")
         pat = pat.strip("/") if pat != "/" else "*"
-        if pat in ("*", "**"):
+        if parts[0] in ("*", "**"):
             return True
-        is_dir = parts[0].endswith("/") or ("." not in pat.rsplit("/", 1)[-1] and "*" not in pat)
-        if is_dir and (path.startswith(pat + "/") or (not anchored and f"/{pat}/" in f"/{path}")):
+        if path == pat or path.startswith(pat + "/") or (not anchored and f"/{pat}/" in f"/{path}"):
             return True
-        if fnmatch.fnmatch(path, pat) or (
-            not anchored and fnmatch.fnmatch(path.rsplit("/", 1)[-1], pat)
+        if fnmatch.fnmatchcase(path, pat) or (
+            not anchored and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pat)
         ):
             return True
     return False
 
 
+def _aware(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
 def _old_keys(keys: Sequence[Key], now: datetime) -> list[str]:
-    return [k.title for k in keys if k.write and k.created and now - k.created > OLD_KEY]
+    return [k.title for k in keys if k.write and k.created and now - _aware(k.created) > OLD_KEY]
 
 
 def check_repo_settings(
     settings: RepoSettings, facts: RepoFacts, files: Mapping[str, str]
 ) -> list[Hit]:
-    from . import _rule, docker  # late: the package imports this module
+    from . import _CODEOWNERS, _rule, docker  # late: the package imports this module
 
     s, b = settings, settings.branch
     out: list[Hit] = []
@@ -141,7 +144,7 @@ def check_repo_settings(
 
     pipes = sorted(p for p in files if _rule(p) not in (None, docker.scan_file))
     owners = [t for p, t in files.items() if _is_owners(p)]
-    read_owners = bool(owners) or not any(_is_owners(p) for p in facts.paths)
+    read_owners = bool(owners) or not any(_CODEOWNERS.fullmatch(p) for p in facts.paths)
     if pipes and read_owners:
         loose = [p for p in pipes if not any(_owned(t, p) for t in owners)]
         if loose:
@@ -168,7 +171,7 @@ def check_repo_settings(
         add(
             "plat.token-write-default",
             "Every pipeline gets a token that can write, so one bad step can change the repo.",
-            "default pipeline token: read and write",
+            "the default pipeline token is read and write",
             "Set the default pipeline token to read only, and give write rights per job.",
             "Pipeline token",
         )
