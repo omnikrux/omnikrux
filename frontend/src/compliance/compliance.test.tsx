@@ -569,6 +569,8 @@ describe("Security summary", () => {
     expect(screen.getByText("1 critical waiting")).toBeTruthy();
     expect(screen.queryByText("Handled")).toBeNull();
     expect(screen.getAllByRole("link", { name: "Open in Security" })[0].getAttribute("href")).toBe("#/secops/code");
+    const hrefs = screen.getAllByRole("link", { name: "Open in Security" }).map(a => a.getAttribute("href"));
+    expect(hrefs.slice(-2)).toEqual(["#/secops/siem", "#/secops/detections"]);
     expect(screen.queryByRole("link", { name: "Vulnerabilities" })).toBeNull();
     expect(screen.getByRole("link", { name: "Summary" }).getAttribute("aria-current")).toBe("page");
   });

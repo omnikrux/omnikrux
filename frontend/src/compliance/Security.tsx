@@ -66,11 +66,11 @@ function Read({ id, page, head }: { id: string; page: SecurityPage; head: ReactN
 }
 
 const SUMMARY_LEDE = "What the Security app found, as counts. Compliance reads only the counts and never changes anything in Security. This helps you meet your own targets for fixing findings; it is not a certificate.";
-// Each area's label and the Security page that lists it (Security has no own screen yet for SIEM and detections, so they open its closest page).
+// Each area's label and the Security page that lists it .
 const AREA: Record<string, [string, string]> = {
   cicd: ["Pipelines", "pipelines"], dockerfile: ["Dockerfiles", "repos"], platform: ["Code platforms", "repos"], identity: ["Identity", "identity"], runs: ["Pipeline runs", "pipelines"],
   images: ["Images", "images"], code: ["Code", "code"], clusters: ["Clusters", "clusters"], exposure: ["Exposure", "exposure"],
-  siem: ["SIEM", "settings"], detections: ["Detections", "findings"],
+  siem: ["SIEM", "siem"], detections: ["Detections", "detections"],
 };
 const LEVELS = ["critical", "high", "medium", "low"] as const;
 
@@ -116,12 +116,12 @@ function Summary({ id }: { id: string }) {
               <li className={s.li}>
                 <span className={s.badge} data-g={siem && (siem.sending || siem.wazuh_linked) ? "done" : "warn"}>{!siem ? "Not set up" : siem.sending || siem.wazuh_linked ? "On" : "Off"}</span>
                 <span><b>SIEM</b><span className={s.count}>{!siem ? "No destination and no Wazuh link." : `${siem.destinations} destination${siem.destinations === 1 ? "" : "s"}${siem.wazuh_linked ? ", Wazuh linked" : ""}${siem.last_sent_at ? `, last sent ${when(siem.last_sent_at)}` : ""}`}</span></span>
-                <span className={s.r}><a href="#/secops/settings">Open in Security</a></span>
+                <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
               </li>
               <li className={s.li}>
                 <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "Handled"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
-                <span className={s.r}><a href="#/secops/findings">Open in Security</a></span>
+                <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
               </li>
             </ul>
           </section>
