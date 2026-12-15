@@ -75,7 +75,7 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
               <div className={c.cols} aria-hidden="true"><span>Severity</span><span>Finding</span><span>Where</span><span>Source</span><span style={{ textAlign: "right" }}>Fix</span></div>
               {rows.map(f => <Row key={f.id} f={f} d={open === f.id ? detail(f.id) : null} open={open === f.id} canFix={canFix} busy={busy} onToggle={() => toggle(f.id)} onOpenFix={onOpenFix} />)}
             </div>
-          ) : tab === "cis" && none ? null : (
+          ) : tab === "cis" ? null : (
             <Empty title="Nothing here">{view.findings.some(f => f.topic === tab) ? "No finding matches this filter." : "The scan found nothing for this topic in what it read."}</Empty>
           )}
           {none && NEED_CLUSTER[tab as Topic] && <Empty title="No cluster connected">{NEED_CLUSTER[tab as Topic]}<span className={s.chips} style={{ marginTop: 12 }}>{connect}</span></Empty>}
