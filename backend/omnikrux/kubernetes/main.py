@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
 from omnikrux.actions.approvals import ApprovalStore, sweep_forever
@@ -144,10 +144,10 @@ async def security(cluster_id: str, request: Request) -> dict:
         return {"error": words(exc, "open the cluster connection", cloud=cloud)}
 
 
-@internal.get("/images/{cluster_id}")
-async def running_images(cluster_id: str, request: Request, page: int = Query(0, ge=0)) -> dict:
+@internal.get("/images/{cluster_id}/{page}")
+async def running_images(cluster_id: str, request: Request, page: int = Path(ge=0)) -> dict:
     """The images running in the cluster, one page, read only, for the Security app through the
-    hub relay (the relay lets only Security ask)."""
+    hub relay (the relay lets only Security ask). The page is in the path: the relay drops queries."""
     state = request.app.state
     try:
         async with state.connections.api(cluster_id) as api:

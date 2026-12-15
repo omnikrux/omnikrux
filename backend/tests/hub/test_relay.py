@@ -173,9 +173,9 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         hits.append(f"access {cluster}")
         return {"bindings": cluster}
 
-    @api.get("/internal/images/{cluster}")
-    async def images(cluster: str):
-        return {"images": cluster}
+    @api.get("/internal/images/{cluster}/{page}")
+    async def images(cluster: str, page: int):
+        return {"images": cluster, "page": page}
 
     @api.get("/internal/evidence")
     async def evidence():
@@ -208,9 +208,9 @@ async def test_relay_lets_only_the_named_caller_through(tmp_path):
         assert await get("kubernetes/access/c1", "compliance") == (200, {"bindings": "c1"})
         assert await get("kubernetes/evidence", "compliance") == (200, {"clusters": []})
         # running images: Security only
-        assert await get("kubernetes/images/c1", "secops") == (200, {"images": "c1"})
+        assert await get("kubernetes/images/c1/1", "secops") == (200, {"images": "c1", "page": 1})
         for app in ("compliance", "email", "monitoring"):
-            status, body = await get("kubernetes/images/c1", app)
+            status, body = await get("kubernetes/images/c1/0", app)
             assert (status, body["detail"]["code"]) == (403, "relay_not_allowed"), app
         status, body = await get("kubernetes/security/c1", "secops")
         assert (status, body["detail"]["code"]) == (403, "relay_not_allowed")
