@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SEVERITIES, type Counts, type Finding, type RepoScore, type ScanView } from "./model";
 import { Empty, Head, Mix, Score, Sev, grade, where } from "./parts";
 import s from "./Secops.module.css";
@@ -5,17 +6,19 @@ import s from "./Secops.module.css";
 type Props = {
   connected: boolean; scan: ScanView; findings: Finding[]; repos: RepoScore[];
   onOpen: (id: string) => void; onConnect: () => void; onSeeAreas: () => void;
+  top?: ReactNode; // Fix first, above everything else
 };
 
 const sentence = (scan: ScanView) =>
   scan.state === "running" ? "A scan is running." : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
 
 /** The home page: one line summary, the severity mix, one dense table, repo scores beside it. */
-export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas }: Props) {
+export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas, top }: Props) {
   if (!connected)
     return (
       <>
         <Head title="Security briefing" />
+        {top}
         <Empty title="No platform connected">
           Connect GitHub, GitLab or Azure DevOps and OmniKrux reads your pipeline files and Dockerfiles, then lists what to fix and why.
           <br /><button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>
@@ -29,6 +32,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
       <Head title="Security briefing">
         {findings.length} open {findings.length === 1 ? "finding" : "findings"} in pipeline files and Dockerfiles. {sentence(scan)}
       </Head>
+      {top}
       {findings.length > 0 && <Mix counts={counts} />}
       <div className={s.cols}>
         {findings.length === 0 ? (
@@ -52,7 +56,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
           </div>
           <div className={`${s.box} ${s.dashed}`}>
             <h3>Not set up yet</h3>
-            <p className={s.tiny}>Clusters, Exposure, Identity and SIEM (Wazuh) add their own findings here once connected.</p>
+            <p className={s.tiny}>Clusters, Exposure and Identity add their own findings here once connected. SIEM (Wazuh) is added in a later step.</p>
             <button className="okx-btn okx-btn--sm" onClick={onSeeAreas}>See what is missing</button>
           </div>
         </div>

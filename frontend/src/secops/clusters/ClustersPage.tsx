@@ -94,19 +94,24 @@ function Row({ f, d, open, canFix, busy, onToggle, onOpenFix }: { f: ClusterFind
         <span className={c.pill} data-s={f.source}>{f.source === "live" ? "Live" : "Repo"}</span>
         <span className={c.fx}>{f.fixable ? <b>Open PR</b> : "Steps"}</span>
       </button>
-      {open && (
-        <div className={c.det} id={`d-${f.id}`}>
-          {!d ? <p role="status">Loading...</p> : <>
-          <p>{d.why}</p>
-          {d.edits.length > 0 ? d.edits.map((e, n) => (
-            <div key={n}><p className={s.fpath}>{e.path}</p><div className={s.ba}><div><h4>Now</h4><pre className={s.code} data-k="old">{e.old}</pre></div><div><h4>After the fix</h4><pre className={s.code} data-k="new">{e.new}</pre></div></div></div>
-          )) : <ol>{d.steps.map(t => <li key={t}>{t}</li>)}</ol>}
-          {f.fixable && <div className={c.acts}>{d.pr
-            ? <a className="okx-btn okx-btn--sm" href={/^https:\/\//.test(d.pr.url) ? d.pr.url : undefined} target="_blank" rel="noreferrer">Pull request {d.pr.number} is open</a>
-            : <button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!canFix || busy} onClick={() => onOpenFix(f.id)}>{busy ? "Opening pull request..." : "Open PR"}</button>}</div>}
-          </>}
-        </div>
-      )}
+      {open && <FixDetail id={f.id} d={d} fixable={f.fixable} canFix={canFix} busy={busy} onOpenFix={onOpenFix} />}
+    </div>
+  );
+}
+
+/** The opened part of a finding row: why, the change or the steps, and the PR button. Shared with Fix first and Identity. */
+export function FixDetail({ id, d, fixable, canFix, busy, onOpenFix }: { id: string; d: ClusterDetail | null; fixable: boolean; canFix: boolean; busy: boolean; onOpenFix: (id: string) => void }) {
+  return (
+    <div className={c.det} id={`d-${id}`}>
+      {!d ? <p role="status">Loading...</p> : <>
+      <p>{d.why}</p>
+      {d.edits.length > 0 ? d.edits.map((e, n) => (
+        <div key={n}><p className={s.fpath}>{e.path}</p><div className={s.ba}><div><h4>Now</h4><pre className={s.code} data-k="old">{e.old}</pre></div><div><h4>After the fix</h4><pre className={s.code} data-k="new">{e.new}</pre></div></div></div>
+      )) : <ol>{d.steps.map(t => <li key={t}>{t}</li>)}</ol>}
+      {fixable && <div className={c.acts}>{d.pr
+        ? <a className="okx-btn okx-btn--sm" href={/^https:\/\//.test(d.pr.url) ? d.pr.url : undefined} target="_blank" rel="noreferrer">Pull request {d.pr.number} is open</a>
+        : <button className="okx-btn okx-btn--sm okx-btn--primary" disabled={!canFix || busy} onClick={() => onOpenFix(id)}>{busy ? "Opening pull request..." : "Open PR"}</button>}</div>}
+      </>}
     </div>
   );
 }

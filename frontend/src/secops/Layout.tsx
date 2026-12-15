@@ -3,8 +3,8 @@ import { AREAS, type AreaId, type ScanView } from "./model";
 import { Empty, Head } from "./parts";
 import s from "./Secops.module.css";
 
-export type Page = "overview" | "findings" | "images" | "image" | "code" | "where" | "pipelines" | "repos" | "connections" | "settings" | "clusters" | AreaId;
-const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["images", "Images"], ["code", "Code"], ["clusters", "Clusters"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
+export type Page = "overview" | "findings" | "images" | "image" | "code" | "where" | "pipelines" | "repos" | "connections" | "settings" | "clusters" | "exposure" | "identity" | AreaId;
+const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["images", "Images"], ["code", "Code"], ["clusters", "Clusters"], ["exposure", "Exposure"], ["identity", "Identity"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
 
 type Props = {
   page: Page; onPage: (p: Page) => void; scan: ScanView; counts: { findings: number | null; repos: number | null; clusters: string | null };
