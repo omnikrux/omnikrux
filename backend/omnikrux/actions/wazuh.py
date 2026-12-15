@@ -43,6 +43,7 @@ _PLURALS = {
     "Service": "services",
     "StatefulSet": "statefulsets",
     "DaemonSet": "daemonsets",
+    "ServiceAccount": "serviceaccounts",
 }
 
 
