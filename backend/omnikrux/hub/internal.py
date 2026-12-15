@@ -387,6 +387,7 @@ RELAY_ALLOWED = {
         "security": ("compliance",),
         "access": ("compliance",),
         "evidence": ("compliance",),
+        "images": ("secops",),  # S3a: running images, for the Security app
     },
     # Read only, for Compliance: the Cloud grade's security findings, IAM principals, and each
     # environment's second-approver policy with the applied plans (G6b)
