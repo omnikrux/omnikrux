@@ -24,7 +24,17 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.infra import access, approvals, debug, drift, grade, identity, places, snapshots
+from omnikrux.infra import (
+    access,
+    agents,
+    approvals,
+    debug,
+    drift,
+    grade,
+    identity,
+    places,
+    snapshots,
+)
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.cost import spend
 from omnikrux.infra.engine.runs import Runs
@@ -103,6 +113,8 @@ def create_app(
         state.codify = Codify(state)
         await state.codify.recover()
         state.snapshots_lock = asyncio.Lock()
+        state.agents_lock, state.agent_tasks = asyncio.Lock(), set()
+        await agents.recover(state)
         state.price_locks = defaultdict(asyncio.Lock)  # one read of a price list at a time
         state.spend_tasks = {}  # account id -> its running read of billing data
         state.size_misses = {}  # resource id -> when its size could not be read
@@ -117,6 +129,7 @@ def create_app(
         puller = asyncio.create_task(places.loop(state)) if sync_loop else None
         spender = asyncio.create_task(spend.loop(state)) if sync_loop else None
         expiry = asyncio.create_task(approvals.loop(state)) if sync_loop else None
+        agent_expiry = asyncio.create_task(agents.loop(state)) if sync_loop else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
@@ -131,6 +144,8 @@ def create_app(
                 puller,
                 spender,
                 expiry,
+                agent_expiry,
+                *state.agent_tasks,
                 *state.spend_tasks.values(),
                 *state.place_tasks,
                 state.splitter.task,
@@ -154,6 +169,7 @@ def create_app(
     app.include_router(grade.internal)
     app.include_router(access.internal)
     app.include_router(identity.internal)
+    app.include_router(agents.internal)
     app.include_router(debug.router)
     mount_ui(app, me.id, settings.static_dir)
     return app

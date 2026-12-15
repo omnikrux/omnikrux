@@ -435,6 +435,12 @@ def _typed(r: dict, low: str, props: dict, index: dict, used: dict) -> tuple[dic
                     if address := _props(index, pip).get("ipAddress"):
                         public.append(address)
         ips = private + public
+        os_type = str(pick(props, "storageProfile.osDisk.osType") or "").lower()
+        image = pick(props, "storageProfile.imageReference") or {}
+        facts["os"] = os_type if os_type in ("linux", "windows") else None
+        facts["os_detail"] = (
+            " ".join(str(image[k]) for k in ("offer", "sku") if image.get(k)) or None
+        )
         cells = {
             "instance_type": pick(props, "hardwareProfile.vmSize"),
             "zone": zone,

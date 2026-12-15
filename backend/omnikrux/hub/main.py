@@ -58,6 +58,7 @@ from omnikrux.hub.people.store import People
 from omnikrux.hub.people.streams import Streams
 from omnikrux.hub.proxy import CONNECT_SECONDS
 from omnikrux.hub.proxy import router as proxy_router
+from omnikrux.hub.secops import internal as secops_internal
 from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
 from omnikrux.joinkey import InternalGate
 from omnikrux.kube.connections import ClusterConnections
@@ -284,6 +285,7 @@ def create_app(
     )  # on every answer, refusals included
     app.include_router(internal_router)
     app.include_router(compliance_internal)
+    app.include_router(secops_internal)
     app.include_router(compliance_router)
     app.include_router(people_router)
     app.include_router(directory_router)

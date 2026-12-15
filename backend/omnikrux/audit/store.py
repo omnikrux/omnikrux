@@ -50,6 +50,9 @@ Action = Literal[
     "cordon",
     "uncordon",
     "drain",
+    "wazuh_install",  # S6: the Wazuh Security asks the Kubernetes app for
+    "wazuh_agents",
+    "wazuh_config",
     "change_request",
     "change_review",
     "shell",
@@ -169,6 +172,7 @@ Action = Literal[
     "infra_git_commit",
     "infra_git_pull",
     "infra_state_move",
+    "infra_agent_install",
     "compliance_scan",
     "compliance_task_add",
     "compliance_attest",

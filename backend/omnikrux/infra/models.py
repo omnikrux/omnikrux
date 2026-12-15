@@ -550,3 +550,24 @@ class Grade(Base):
     checks: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: "rule rule"
     skipped: Mapped[dict] = mapped_column(JSON, default=dict)  # resource id: {rule: reason}
     gaps: Mapped[list] = mapped_column(JSON, default=list)  # [{service, reason, rules}]
+
+
+class AgentPlan(Base):
+    """A Wazuh agent install on VMs through the cloud's run command (`agents`), asked by Security.
+    The enrollment password is kept encrypted only until the run ends."""
+
+    __tablename__ = "infra_agent_plans"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    # ready, approval, running, done, failed, rejected or expired
+    status: Mapped[str] = mapped_column(String)
+    actor: Mapped[str] = mapped_column(String)  # who made it, then who applied it
+    manager_address: Mapped[str] = mapped_column(String)
+    agent_group: Mapped[str] = mapped_column(String)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # encrypted
+    # [{id, name, account_id, provider, native_id, region, os, method, command_masked, status,
+    #   message}] and [{id, name, why_not, command}]
+    machines: Mapped[list] = mapped_column(JSON, default=list)
+    skipped: Mapped[list] = mapped_column(JSON, default=list)
+    approval: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # as `Plan.approval`
+    audit_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the open run record
+    created_at: Mapped[datetime] = mapped_column(DateTime)

@@ -72,7 +72,9 @@ async def asks(request: Request, plan: Plan, environment: Environment) -> bool:
         return False
 
 
-def approval_out(plan: Plan, environment: Environment, identity: Identity | None) -> dict | None:
+def approval_out(
+    plan: Plan, environment: Environment | None, identity: Identity | None
+) -> dict | None:
     if plan.approval is None:
         return None
     mine = identity is not None and identity.person == plan.approval["requested_by_id"]
@@ -84,17 +86,19 @@ def approval_out(plan: Plan, environment: Environment, identity: Identity | None
     }
 
 
-def may_decide(identity: Identity | None, plan: Plan, environment: Environment) -> bool:
+def may_decide(identity: Identity | None, plan: Plan, environment: Environment | None) -> bool:
     return (
         identity is not None
         and identity.kind == "user"
         and identity.person != plan.approval["requested_by_id"]
         and identity.actor != plan.actor
-        and can(identity, "infra", "operator", environment=environment.id)
+        and can(identity, "infra", "operator", environment=environment and environment.id)
     )
 
 
-def decider(request: Request, plan: Plan, environment: Environment, now: datetime) -> Identity:
+def decider(
+    request: Request, plan: Plan, environment: Environment | None, now: datetime
+) -> Identity:
     """The caller, allowed to decide this request now; else 409 (decided, expired) or 403. The
     role on the environment was checked before the route (`roles.OPERATOR_WRITES`)."""
     still_open(plan, now)
@@ -155,12 +159,20 @@ def held(runs, environment_id: str):
         runs.release(environment_id)
 
 
-async def record(state, actor: str, action, name: str, details: dict, message: str | None = None):
+async def record(
+    state,
+    actor: str,
+    action,
+    name: str,
+    details: dict,
+    message: str | None = None,
+    kind: str = "environment",
+):
     """A closed record of a step that is itself the change (a request, a decision); 503 when the
     hub can't write it, and then nothing changes."""
     try:
         rid = await state.audit.begin_app(
-            AppAuditEntry(actor, "infra", action, "environment", name, details)
+            AppAuditEntry(actor, "infra", action, kind, name, details)
         )
     except AuditUnavailable as exc:
         raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
