@@ -2,6 +2,7 @@
 state and resource, and the findings a person can dismiss. A rule whose input the scan did not
 read is not checked, never passed; grading runs at the end of each scan and never fails it."""
 
+import ipaddress
 import logging
 import re
 import uuid
@@ -1102,6 +1103,29 @@ def finding_out(
     }  # fmt: skip
 
 
+# The rules whose finding is an entry point from the internet; Security lists them as such.
+EXPOSURE = {"open-admin-ports", "all-ports-open", "kubernetes-api-open", "aws-rds-public",
+            "gcp-sql-open", "gcp-sql-public-ip", "oci-adb-public", "azure-db-public-network",
+            "public-storage", "aws-lb-http", "pve-firewall-off"}  # fmt: skip
+
+
+def _exposure(r: Resource) -> dict:
+    """Where the entry point is, where known: its public address (else the first one), the open
+    ports a firewall rule read, and what kind of thing it is. Never a secret."""
+
+    def public(ip: str) -> bool:
+        try:
+            return ipaddress.ip_address(ip).is_global
+        except ValueError:
+            return False
+
+    ips = [ip for ip in r.ips or [] if isinstance(ip, str)]
+    ports = r.facts.get("open_ports")
+    return {"address": next((ip for ip in ips if public(ip)), ips[0] if ips else None),
+            "ports": ports if isinstance(ports, list) else None,
+            "resource_kind": r.kind or r.type}  # fmt: skip
+
+
 internal = APIRouter(prefix="/internal")
 
 
@@ -1128,10 +1152,13 @@ async def security(session: Session) -> dict:
     found: dict[str, list[dict]] = defaultdict(list)
     for f, r in rows[:FINDINGS_CAP]:
         rule = RULES.get(f.rule)
-        found[f.account_id].append({
+        item = {
             "rule": f.rule, "title": rule.title if rule else f.rule, "severity": f.severity,
             "resource": r.name, "type": r.type, "region": r.region, "found_at": iso(f.found_at),
-        })  # fmt: skip
+        }  # fmt: skip
+        if f.rule in EXPOSURE:
+            item["exposure"] = _exposure(r)
+        found[f.account_id].append(item)
 
     def score(g: Grade | None) -> int | None:
         points = tally()

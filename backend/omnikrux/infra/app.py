@@ -24,7 +24,7 @@ from omnikrux.cloud import aws
 from omnikrux.cloud.http import CloudHttp
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import INFRA_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.infra import access, approvals, debug, drift, grade, places, snapshots
+from omnikrux.infra import access, approvals, debug, drift, grade, identity, places, snapshots
 from omnikrux.infra.codify import Codify
 from omnikrux.infra.cost import spend
 from omnikrux.infra.engine.runs import Runs
@@ -153,6 +153,7 @@ def create_app(
     app.include_router(router)
     app.include_router(grade.internal)
     app.include_router(access.internal)
+    app.include_router(identity.internal)
     app.include_router(debug.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
