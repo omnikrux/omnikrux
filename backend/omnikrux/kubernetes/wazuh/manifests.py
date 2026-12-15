@@ -277,7 +277,17 @@ def _indexer(namespace: str) -> dict:
 
 def _manager(namespace: str) -> dict:
     ssl = "/wazuh-config-mount/api/configuration/ssl"
+    defaults = "/var/ossec/data_tmp/permanent/var/ossec/etc"
     pod = {
+        # The image fills an empty /var/ossec/etc only; SOURCES_DIR inside it is never empty.
+        "initContainers": [
+            {
+                "name": "seed-etc",
+                "image": MANAGER_IMAGE,
+                "command": ["sh", "-c", f"[ -d /seed/shared ] || cp -a {defaults}/. /seed/"],
+                "volumeMounts": [{"name": "data", "mountPath": "/seed", "subPath": "etc"}],
+            }
+        ],
         "containers": [
             {
                 "name": "manager",
