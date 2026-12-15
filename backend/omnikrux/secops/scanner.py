@@ -176,11 +176,25 @@ async def _run(state: Any, scan_id: str) -> int:
                 critical += await identity.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (identity never stops the images scan)
                 log.warning("The identity part of the scan failed (%s)", type(exc).__name__)
-            critical += await images.run(state, scan_id)
+            broke = False
+            try:
+                critical += await images.run(state, scan_id)
+            except Exception as exc:  # noqa: BLE001 (exposure still runs, the scan says it failed)
+                log.warning("The images part of the scan failed (%s)", type(exc).__name__)
+                broke = True
             try:
                 critical += await exposure.run(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (exposure never stops the images scan)
                 log.warning("The exposure part of the scan failed (%s)", type(exc).__name__)
+            async with state.sessionmaker() as session:  # done only now: every finding is written
+                scan = await session.get(Scan, scan_id)
+                scan.finished_at = state.clock()
+                if broke:
+                    scan.state = "failed"
+                    scan.error = "The images part of the scan stopped on an unexpected error. It runs again tomorrow."
+                else:
+                    scan.state = "done"
+                await session.commit()
             return critical
         if conn is None:  # its connection was removed meanwhile: never relaunch it
             await session.delete(scan)

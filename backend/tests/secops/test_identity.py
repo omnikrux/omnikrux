@@ -4,6 +4,7 @@ Viewers by the API."""
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.secops.rules import identity as idn
+from tests.secops.conftest import settled
 from tests.secops.test_clusters import scan_all
 
 NOW = datetime(2026, 12, 15, tzinfo=UTC)
@@ -112,6 +113,36 @@ async def test_fix_first_hides_names_for_viewers(sec, app_for):
     text = (await viewer.get("/api/secops/fix-first")).text
     for name in ("bob", "Ada", "Root", "ci-token", "acme.test", "ab12"):
         assert name not in text
+
+
+async def test_scan_is_done_only_after_every_part_ran(sec, app_for, monkeypatch):
+    from omnikrux.secops import exposure, scanner
+    from omnikrux.secops.models import Scan
+
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin = await app_for("admin")
+    seen = []
+    real = exposure.run
+
+    async def probe(state, scan_id):
+        async with state.sessionmaker() as session:
+            seen.append((await session.get(Scan, scan_id)).state)
+        return await real(state, scan_id)
+
+    monkeypatch.setattr(exposure, "run", probe)
+    await scan_all(admin)
+    assert seen and set(seen) == {"running"}  # not done while exposure still writes
+    assert (await admin.get("/api/secops/identity")).json()["findings"]
+
+    async def boom(state, scan_id):
+        raise RuntimeError("images broke")
+
+    monkeypatch.setattr(scanner.images, "run", boom)
+    answer = await admin.post("/api/secops/scans", json={})
+    done = [await settled(admin, s["id"]) for s in answer.json()["scans"]]
+    assert len(seen) == 2  # exposure still ran after images broke
+    assert "failed" in {s["state"] for s in done}
 
 
 async def test_unread_place_keeps_findings_and_says_why(sec, app_for):

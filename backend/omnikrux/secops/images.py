@@ -325,9 +325,7 @@ async def run(state: Any, scan_id: str) -> int:
         critical = await findings(state, session, scan_id, started, clusters_ok, failed_regs,
                                   listings, budget, dbdate)  # fmt: skip
         await replace_gaps(session, regs, gaps)
-        scan = await session.get(Scan, scan_id)
-        scan.state, scan.finished_at = "done", state.clock()
-        await session.commit()
+        await session.commit()  # the scan is marked done by the caller, after every part ran
     return critical
 
 
