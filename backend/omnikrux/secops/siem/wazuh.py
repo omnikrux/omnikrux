@@ -111,6 +111,8 @@ def _d(v: Any) -> dict:
 
 
 class DirectReader:
+    max_alerts = 1000
+
     def __init__(self, link: dict):
         self.manager = Http(link["manager_url"], link["manager_user"], link["manager_password"],
                             link.get("ca_pem"), "Wazuh server API")  # fmt: skip
@@ -201,6 +203,8 @@ class RelayReader:
     """An installed Wazuh, read by the Kubernetes app. Reads come with no person: this is the
     scanner's own work."""
 
+    max_alerts = 500  # the Kubernetes read answers at most 500 alerts a call
+
     def __init__(self, hub: Any, cluster_id: str):
         self.hub, self.cid = hub, cluster_id
 
@@ -227,7 +231,11 @@ class RelayReader:
         return out
 
     async def alerts(self, since, min_level, size, agent_id=None) -> list[dict]:
-        body = {"since": since.isoformat(), "min_level": min_level, "size": size}
+        body = {
+            "since": since.isoformat(),
+            "min_level": min_level,
+            "size": min(size, self.max_alerts),
+        }
         if agent_id:
             body["agent_id"] = agent_id
         return (await self._ask("alerts", body)).get("items") or []

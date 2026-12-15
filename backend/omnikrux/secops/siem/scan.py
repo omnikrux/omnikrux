@@ -124,6 +124,7 @@ async def _read_wazuh(state: Any, row: SiemLink, now: datetime) -> dict:
         now - timedelta(hours=24), 0, 4000
     )  # shortcut: 4,000 newest alerts of 24 hours (stays under the 5 MB cap), counts are low past that
     out["alerts_high"] = await reader.alerts(now - checks.FIRING, checks.HIGH_LEVEL, 1000)
+    out["alert_cap"] = min(1000, reader.max_alerts)
     out["counts"] = await reader.source_counts(now - timedelta(hours=24))
     if row.mode == "linked":
         out["version"] = await DirectReader(link_dict(row, state.box)).version()
@@ -185,7 +186,7 @@ async def read(state: Any, scan_id: str | None = None) -> int:
         hold = set()
         if not inv["accounts_read"]:
             hold.add("siem.source-silent")
-        if len(got["alerts_high"]) >= 1000:
+        if len(got["alerts_high"]) >= got["alert_cap"]:
             hold.add("siem.alert")  # the newest 1,000 may hide other rules: keep what is open
         if inv["machines_read"]:
             hits += checks.check_uncovered(
