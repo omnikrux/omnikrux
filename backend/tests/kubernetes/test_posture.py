@@ -79,6 +79,45 @@ async def test_gitops_values_are_masked_and_status_kept(fake_api):
     assert app["status"] == {"sync": {"status": "OutOfSync"}}
 
 
+async def test_argo_status_and_flux_substitutions_are_masked(fake_api):
+    flux = "kustomize.toolkit.fluxcd.io"
+    fake_api.resources.append(FakeResource(ARGO, "v1alpha1", "applications", "Application", True))
+    fake_api.resources.append(FakeResource(flux, "v1", "kustomizations", "Kustomization", True))
+    src = {"helm": {"values": LEAK, "parameters": [{"name": "p", "value": LEAK}]}}
+    fake_api.objects[f"applications.{ARGO}"][("argocd", "a")] = {
+        "metadata": {"name": "a", "namespace": "argocd"}, "spec": {},
+        "status": {"sync": {"comparedTo": {"source": src}}, "history": [{"source": src}]},
+    }  # fmt: skip
+    fake_api.objects[f"kustomizations.{flux}"][("flux", "k")] = {
+        "metadata": {"name": "k", "namespace": "flux"},
+        "spec": {"postBuild": {"substitute": {"TOKEN": LEAK}}},
+    }  # fmt: skip
+    got = await read(fake_api)
+    assert LEAK not in json.dumps(got)
+    assert got["installed"]["flux"] is True
+
+
+async def test_probe_headers_and_secret_annotations_are_masked(fake_api):
+    probe = {"httpGet": {"httpHeaders": [{"name": "Authorization", "value": LEAK}]}}
+    fake_api.objects["deployments.apps"][("shop", "p")] = {
+        "metadata": {"name": "p", "namespace": "shop"},
+        "spec": {"template": {"spec": {"containers": [{"name": "c", "livenessProbe": probe}]}}},
+    }  # fmt: skip
+    fake_api.objects["secrets"][("shop", "a")] = {
+        "type": "Opaque", "metadata": {"name": "a", "namespace": "shop",
+                                       "annotations": {"note": LEAK}},
+    }  # fmt: skip
+    assert LEAK not in json.dumps(await read(fake_api))
+
+
+async def test_one_kind_failing_does_not_break_the_rest(fake_api):
+    seed(fake_api)
+    fake_api.fail_lists["/apis/apps/v1/daemonsets"] = [500]
+    got = await read(fake_api)
+    assert got["skipped"] == [{"kind": "DaemonSet", "reason": "unreadable"}]
+    assert any(o["kind"] == "Deployment" for o in got["objects"])
+
+
 async def test_missing_crds_are_not_installed_and_not_an_error(fake_api):
     got = await read(fake_api)
     assert "error" not in got
@@ -110,7 +149,7 @@ async def test_a_forbidden_kind_is_named_and_the_rest_is_read(fake_api):
 
 
 async def test_pages_stay_under_the_budget(fake_api, monkeypatch):
-    monkeypatch.setattr(mod, "BUDGET", 3000)
+    monkeypatch.setattr(mod, "ROOM", 3000)
     for i in range(30):
         fake_api.objects["deployments.apps"][("shop", f"d{i:02}")] = workload()
     first = await read(fake_api, 0)

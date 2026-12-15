@@ -73,7 +73,13 @@ KINDS = [
     ),
 ]  # fmt: skip
 SECRET = Kind("Secret", "", ("v1",), "secrets")
-GITOPS_VALUES = {"Application", "ApplicationSet", "HelmRelease"}  # Helm values can hold secrets
+# Helm values, plugin parameters and substitutions can hold secrets, in spec and in the status
+# Argo CD copies the source into
+GITOPS_VALUES = {"Application", "ApplicationSet", "HelmRelease", "Kustomization"}
+WHOLE = {"values", "valuesObject", "substitute", "extVars", "tlas", "templatePatch"}
+LISTED = {"env", "httpHeaders"}  # containers' env and probes' headers: names stay, values go
+# shortcut: container command and args pass through, literal secrets there stay; mask when seen
+KEEP_ON_SECRET = ("kubernetes.io/service-account.name", "meta.helm.sh/", "cert-manager.io/")
 
 
 def _clean(value, mask_values: bool):
@@ -88,12 +94,17 @@ def _clean(value, mask_values: bool):
             continue
         if key == "annotations" and isinstance(v, dict):
             v = {k: a for k, a in v.items() if k != LAST_APPLIED}
-        if key == "env" and isinstance(v, list):
+        if key in LISTED and isinstance(v, list):
             v = [{**e, "value": MASK} if isinstance(e, dict) and "value" in e else e for e in v]
-        elif mask_values and key in ("values", "valuesObject"):
+        elif mask_values and key in WHOLE:
             v = MASK
         elif mask_values and key == "parameters" and isinstance(v, list):
-            v = [{**p, "value": MASK} if isinstance(p, dict) and "value" in p else p for p in v]
+            v = [
+                {**p, **{f: MASK for f in ("value", "string", "array", "map") if f in p}}
+                if isinstance(p, dict)
+                else p
+                for p in v
+            ]
         out[key] = _clean(v, mask_values) if not isinstance(v, str) else v
     return out
 
@@ -118,17 +129,21 @@ def _shape(k: Kind, version: str, item: dict) -> dict | None:
     if k.kind != "Namespace":
         out["spec"] = _clean(_d(item.get("spec")), k.kind in GITOPS_VALUES)
     if k.status:
-        out["status"] = _clean(_d(item.get("status")), False)
+        out["status"] = _clean(_d(item.get("status")), k.kind in GITOPS_VALUES)
     return out
 
 
 def _secret(row: dict, table: dict) -> dict | None:
     columns = [_d(c).get("name") for c in _list(table.get("columnDefinitions"))]
-    meta = _d(_d(row.get("object")).get("metadata"))
+    meta = _meta(_d(_d(row.get("object")).get("metadata")))
+    if "annotations" in meta:  # tools write content into Secret annotations: keep only these
+        meta["annotations"] = {
+            k: v for k, v in meta["annotations"].items() if k.startswith(KEEP_ON_SECRET)
+        }
     return {
         "apiVersion": "v1",
         "kind": "Secret",
-        "metadata": _meta(meta),
+        "metadata": meta,
         "type": _list(row.get("cells"))[columns.index("Type")],
     }
 
@@ -143,13 +158,19 @@ async def _all(api: ApiClient, path: str, shape, *, table: bool = False) -> tupl
             query.append(("includeObject", "Metadata"))
         if more:
             query.append(("continue", more))
-        body = _d(
-            await call_json(
-                api, "GET", path, timeout=end - loop.time(), query=query,
-                accept=TABLE if table else JSON,
-            )
-        )  # fmt: skip
-        if table and body.get("kind") != "Table":
+        try:
+            body = _d(
+                await call_json(
+                    api, "GET", path, timeout=end - loop.time(), query=query,
+                    accept=TABLE if table else JSON,
+                )
+            )  # fmt: skip
+        except KUBE_ERRORS:
+            if more:  # a later page failed (410 on an old token, a timeout): keep what was read
+                return items, True
+            raise
+        columns = [_d(c).get("name") for c in _list(body.get("columnDefinitions"))]
+        if table and (body.get("kind") != "Table" or "Type" not in columns):
             raise ValueError("not a table")
         for raw in _list(body.get("rows" if table else "items")):
             try:
@@ -163,10 +184,20 @@ async def _all(api: ApiClient, path: str, shape, *, table: bool = False) -> tupl
             return items, bool(more)
 
 
+async def _served(api: ApiClient, group: str, version: str) -> bool:
+    """Discovery is open to every signed-in user, so it tells a missing CRD from a forbidden one."""
+    try:
+        await call_json(api, "GET", f"/apis/{group}/{version}", timeout=SECONDS)
+    except ApiException as exc:
+        return exc.status != 404
+    except KUBE_ERRORS:
+        return True
+    return True
+
+
 async def _kind(api: ApiClient, k: Kind) -> tuple[Kind, list, str | None, bool, bool]:
     """(kind, objects, why it was not read or None, cut short, served). A kind no version of
     which is served gives no objects and no reason."""
-    last = None
     for version in k.versions:
         path = f"/apis/{k.group}/{version}/{k.plural}" if k.group else f"/api/{version}/{k.plural}"
         try:
@@ -179,13 +210,16 @@ async def _kind(api: ApiClient, k: Kind) -> tuple[Kind, list, str | None, bool, 
             if exc.status == 404:
                 continue
             if exc.status == 403:
+                if k.group and not await _served(api, k.group, version):
+                    continue  # the API server checks rights before it checks the kind exists
                 return k, [], "forbidden", False, True
-            last = exc
-        except ValueError:  # a 2xx that is not what a list looks like
             return k, [], "unreadable", False, True
-    if last is not None:
-        raise last
+        except (ValueError, *KUBE_ERRORS):  # not a list, or one kind failing: the rest still read
+            return k, [], "unreadable", False, True
     return k, [], None, False, False
+
+
+ROOM = BUDGET - 10_000  # the page around the objects: installed, skipped, commas
 
 
 def _pages(objects: list[dict]) -> list[list[dict]]:
@@ -193,10 +227,10 @@ def _pages(objects: list[dict]) -> list[list[dict]]:
     used = 0
     for obj in objects:
         size = _size(obj)
-        if size > BUDGET:  # one object alone over the budget: its detail goes, and it says so
-            obj = {**obj, "status": {}, "truncated": True}
+        if size > ROOM:  # one object alone over the budget: its detail goes, and it says so
+            obj = {**obj, "spec": {}, "status": {}, "truncated": True}
             size = _size(obj)
-        if pages[-1] and used + size > BUDGET:
+        if pages[-1] and used + size > ROOM:
             pages.append([])
             used = 0
         pages[-1].append(obj)
@@ -211,6 +245,8 @@ async def posture(api: ApiClient, page: int) -> dict:
         results = await asyncio.gather(*(_kind(api, k) for k in [*KINDS, SECRET]))
     except KUBE_ERRORS as exc:
         return {"error": words(exc, "read the cluster", cloud=isinstance(api, CloudApiClient))}
+    if {k.kind: why for k, _, why, _, _ in results}.get("Namespace") == "unreadable":
+        return {"error": "Couldn't read the cluster."}
     installed = {t: False for t in ("argocd", "flux", "kyverno", "external_secrets",
                                     "trivy_compliance")}  # fmt: skip
     objects, skipped, cut = [], [], False
