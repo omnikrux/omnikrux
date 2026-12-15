@@ -12,6 +12,7 @@ GET    /connections/{id}/repos         every repo its token listed, in scope or 
 POST   /scans {connection_id?, repo_id?}  scan one repo, one connection or all; the running one if going
 GET    /scans/{id}                     a scan's progress
 GET    /repos                          the repos in scope, with state and score (null: not checked)
+GET    /pipelines, /pipelines/detail, /not-checked   run history and parts not checked (pipelines.py)
 GET    /findings?status=&repo_id=&area=&severity=   worst first; status defaults to open
 GET    /findings/{id}                  one finding with its edits, steps and latest fix PR
 PATCH  /findings/{id} {owner}          set or clear the owner
@@ -334,7 +335,7 @@ def finding_out(f: Finding, repo: Repo | None, fix: Fix | None = None, full: boo
            "severity": f.severity, "title": f.title,
            "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
                                               "url": repo.url},
-           "target": {"kind": f.target_kind, **f.target}, "path": f.path, "line": f.line,
+           "target": {"kind": f.target_kind, **f.target}, "place": f.place, "path": f.path, "line": f.line,
            "status": f.status, "owner": f.owner,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
@@ -351,7 +352,7 @@ async def findings(
     request: Request,
     status: Literal["open", "accepted", "fixed", "gone", "all"] = "open",
     repo_id: str | None = None,
-    area: Literal["cicd", "dockerfile"] | None = None,
+    area: Literal["cicd", "dockerfile", "platform", "identity", "runs"] | None = None,
     severity: Literal["critical", "high", "medium", "low"] | None = None,
 ) -> dict:
     query = select(Finding)

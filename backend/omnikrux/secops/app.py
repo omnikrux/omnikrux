@@ -23,7 +23,7 @@ from omnikrux.appkit import (
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.secops import fixes, scanner
+from omnikrux.secops import fixes, pipelines, scanner
 from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.router import fail
@@ -92,6 +92,7 @@ def create_app(
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(secops_router)
     app.include_router(fixes.router)
+    app.include_router(pipelines.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

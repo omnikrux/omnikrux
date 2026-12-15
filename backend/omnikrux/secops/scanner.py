@@ -14,8 +14,19 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
-from omnikrux.secops import rules
-from omnikrux.secops.models import CheckOff, Connection, Finding, Fix, Repo, Scan, new_id, utc
+from omnikrux.secops import reads, rules
+from omnikrux.secops.models import (
+    CheckOff,
+    Connection,
+    Finding,
+    Fix,
+    Gap,
+    Repo,
+    RunRow,
+    Scan,
+    new_id,
+    utc,
+)
 from omnikrux.secops.platforms import Platform, PlatformError
 from omnikrux.secops.platforms import Repo as PlatformRepo
 
@@ -31,6 +42,8 @@ FIX_LOOK = timedelta(hours=1)  # how often open fix PRs and accept end dates are
 TICK_SECONDS = 60
 UNKNOWN_WAIT = 60.0  # seconds, a rate limit that gave no Retry-After
 LIVE = ("open", "accepted")
+FILE_AREAS = frozenset({"cicd", "dockerfile"})
+TARGET_KIND = {"platform": "setting", "identity": "org", "runs": "pipeline"}  # else "file"
 
 PLATFORM_SAYS = {
     "auth": "The platform refused the token. Give the connection a new token.",
@@ -148,7 +161,7 @@ async def _run(state: Any, scan_id: str) -> int:
             return 0
         scan.state, scan.resume_at, scan.error = "running", None, None
         await session.commit()
-        started = utc(scan.started_at)
+        started, only_repo = utc(scan.started_at), scan.repo_id
     platform = platform_for(state, conn)
     critical = 0
     try:
@@ -160,6 +173,8 @@ async def _run(state: Any, scan_id: str) -> int:
                 if row.checked_at is not None and utc(row.checked_at) >= started:
                     continue  # done before a rate limit paused this scan
             critical += await scan_repo(state, platform, conn, row, scan_id)
+        if only_repo is None:  # a scan of one repo (after a fix PR) leaves organizations alone
+            critical += await scan_orgs(state, platform, conn, scan_id)
         async with state.sessionmaker() as session:
             scan = await session.get(Scan, scan_id)
             scan.state, scan.finished_at = "done", state.clock()
@@ -285,9 +300,11 @@ async def scan_repo(
     if unread:
         notes.append(f"{unread} file{'' if unread == 1 else 's'} could not be read "
                      "(binary or over 1 MB), so not checked.")  # fmt: skip
+    new_critical = await read_more(state, platform, conn, row, repo, scan_id, facts, files,
+                                   complete=not notes)  # fmt: skip
     async with state.sessionmaker() as session:
-        new_critical = await keep(state, session, scan_id, row.id, hits, files, frozenset(paths),
-                                  complete=not notes)  # fmt: skip
+        new_critical += await keep(state, session, scan_id, row.id, hits, files, frozenset(paths),
+                                   complete=not notes, areas=FILE_AREAS)  # fmt: skip
         stored = await session.get(Repo, row.id)
         stored.state = "partly" if notes else "checked"
         stored.note = " ".join(notes) or None
@@ -295,6 +312,94 @@ async def scan_repo(
         await _done_one(session, scan_id)
         await session.commit()
     return new_critical
+
+
+async def read_more(state, platform, conn, row, repo, scan_id, facts, files, *, complete) -> int:
+    """Settings and run history of one repo: findings, run summaries and the parts not checked.
+    A rate limit goes up and pauses the scan; any other platform error leaves that part as it was."""
+    critical, gaps = 0, []
+    try:
+        s = await platform.settings(repo)
+        sure = True
+    except PlatformError as exc:
+        if exc.code == "rate_limited":
+            raise
+        s = None
+        sure = exc.code in ("forbidden", "not_found")  # else: not told, the old gaps stay
+        if sure:
+            gaps.append(("settings", reads.SETTINGS_NEED[conn.kind]))
+    if s is not None:
+        hits = rules.check_repo_settings(s, facts, files)
+        if conn.kind == "azure":  # no CODEOWNERS there: reviewers come from branch policies
+            hits = [h for h in hits if h.check != "plat.pipeline-no-codeowners"]
+        held = reads.unread(reads.REPO_FIELDS, s.missing)
+        if not complete:  # some pipeline files were not read
+            held |= {"plat.pipeline-no-codeowners"}
+        gaps += list(s.missing.items())
+        async with state.sessionmaker() as session:
+            critical += await keep(state, session, scan_id, row.id, hits, {}, frozenset(),
+                                   complete=True, areas=frozenset({"platform"}),
+                                   hold=lambda f: f.check_id in held)  # fmt: skip
+            await session.commit()
+    read, need = await reads.read_runs(state, platform, repo, row.id)
+    if need:
+        gaps.append(("runs", need))
+    if read:
+        async with state.sessionmaker() as session:
+            runs = await reads.stored_runs(session, row.id)
+            hits = rules.check_history(rules.stats(runs), runs, files)
+            critical += await keep(
+                state, session, scan_id, row.id, hits, files, frozenset(), complete=True,
+                areas=frozenset({"runs"}),
+                hold=lambda f: f.check_id != "runs.flaky" and f.path not in files,
+            )  # fmt: skip
+            await session.commit()
+    async with state.sessionmaker() as session:
+        await reads.replace_gaps(session, conn.id, gaps, repo_id=row.id, settings=sure,
+                                 runs=read or bool(need))  # fmt: skip
+        await session.commit()
+    return critical
+
+
+async def scan_orgs(state: Any, platform: Platform, conn: Connection, scan_id: str) -> int:
+    """Organization settings and members: identity findings, one place per organization."""
+    try:
+        orgs = await platform.orgs()
+    except PlatformError as exc:
+        if exc.code == "rate_limited":
+            raise
+        if exc.code in ("forbidden", "not_found"):
+            async with state.sessionmaker() as session:
+                await reads.replace_gaps(session, conn.id, [("orgs", reads.ORGS_NEED[conn.kind])],
+                                         org=reads.ALL_ORGS)  # fmt: skip
+                await session.commit()
+        return 0  # not read: the identity findings stay as they were
+    critical, seen = 0, []
+    for org in orgs:
+        key = reads.org_key(conn.id, org.name)
+        seen.append(key)
+        held = reads.unread(reads.ORG_FIELDS, org.missing)
+        async with state.sessionmaker() as session:
+            await reads.replace_gaps(session, conn.id, list(org.missing.items()), org=org.name)
+            critical += await keep(
+                state, session, scan_id, key, rules.check_org(org, state.clock()), {}, frozenset(),
+                complete=True, areas=frozenset({"identity"}),
+                hold=lambda f, held=held: f.check_id in held,
+            )  # fmt: skip
+            await session.commit()
+    async with state.sessionmaker() as session:
+        await session.execute(delete(Gap).where(
+            Gap.connection_id == conn.id, Gap.org.is_not(None),
+            Gap.org.not_in([o.name for o in orgs])))  # fmt: skip
+        await session.execute(
+            update(Finding)
+            .where(Finding.repo_id.like(f"{reads.ORG_PREFIX}{conn.id}:%"), Finding.repo_id.not_in(seen),
+                   Finding.status.in_(LIVE))
+            .values(status="gone", closed_at=state.clock(),
+                    note="The organization is no longer visible to the token.")
+        )  # fmt: skip
+        await session.commit()
+    return critical
 
 
 async def _done_one(session, scan_id: str) -> None:
@@ -308,22 +413,26 @@ def _file_gone(finding: Finding, paths) -> bool:
 
 
 async def keep(
-    state: Any, session, scan_id: str, repo_id: str, hits, files, paths, *, complete: bool
-) -> int:
-    """Merge this repo's hits into its findings; the number of new critical ones."""
+    state: Any, session, scan_id: str, repo_id: str, hits, files, paths, *, complete: bool,
+    areas: frozenset[str], hold=lambda f: False,
+) -> int:  # fmt: skip
+    """Merge hits into the findings of `areas` (file hits and platform reads close their own
+    findings only); the number of new critical ones. `hold(finding)` says the input of that
+    finding was not read this time, so it stays as it was."""
     now = state.clock()
     today = now.date()
     off = await checks_off(session, repo_id)
     existing = {
-        (f.check_id, f.path, f.evidence): f
+        _key(f.area, f.check_id, f.path, f.evidence): f
         for f in await session.scalars(select(Finding).where(Finding.repo_id == repo_id))
+        if f.area in areas
     }
     hit_keys = set()
     new_critical = 0
     added = 0
     for hit in hits:
         check = rules.CHECKS.get(hit.check)
-        key = (hit.check, hit.path, hit.evidence)
+        key = _key(check.area if check else "", hit.check, hit.path, hit.evidence)
         if hit.check in off or check is None or key in hit_keys:
             continue
         hit_keys.add(key)
@@ -331,6 +440,9 @@ async def keep(
         if finding is None:
             finding = Finding(id=new_id("fnd"), repo_id=repo_id, check_id=hit.check,
                               path=hit.path, evidence=hit.evidence, first_seen=now)  # fmt: skip
+            finding.target_kind = TARGET_KIND.get(check.area, "file")
+            finding.target = {} if check.area in FILE_AREAS else (
+                {"pipeline": hit.path} if check.area == "runs" else {"place": hit.place})  # fmt: skip
             session.add(finding)
             finding.status, finding.due = "open", due_for(hit.severity, today)
             added += 1
@@ -343,6 +455,7 @@ async def keep(
             finding.status, finding.note = "open", "The acceptance ended."
         finding.area, finding.system = check.area, check.system
         finding.severity, finding.title, finding.line = hit.severity, hit.title, hit.line
+        finding.place, finding.evidence = hit.place, hit.evidence
         finding.why, finding.steps, finding.last_seen = hit.why, hit.steps, now
         finding.edits = [{"path": e.path, "old": e.old, "new": e.new} for e in hit.edits]
     for key, finding in existing.items():
@@ -355,6 +468,8 @@ async def keep(
                 if finding.check_id in off
                 else "The check is no longer part of Security."
             )
+        elif hold(finding):
+            continue  # its input was not read this time: unknown, left as it was
         elif finding.path in files or complete or _file_gone(finding, paths):
             gone = _file_gone(finding, paths)
             finding.status = "gone" if gone else "fixed"
@@ -365,6 +480,13 @@ async def keep(
     scan = await session.get(Scan, scan_id)
     scan.new_findings += added
     return new_critical
+
+
+def _key(area: str, check_id: str, path: str, evidence: str) -> tuple[str, str, str]:
+    """A file finding is its line (it keeps its history when the line moves). Settings, identity
+    and run findings are one per check and place: their evidence (a share, a list of names)
+    changes from scan to scan and must not make a new finding."""
+    return (check_id, path, evidence if area in FILE_AREAS or not area else "")
 
 
 def _creates(finding: Finding) -> bool:
@@ -432,6 +554,11 @@ async def forget(session, connection_id: str) -> None:
     repo_ids = select(Repo.id).where(Repo.connection_id == connection_id)
     await session.execute(delete(Fix).where(Fix.repo_id.in_(repo_ids)))
     await session.execute(delete(Finding).where(Finding.repo_id.in_(repo_ids)))
+    await session.execute(
+        delete(Finding).where(Finding.repo_id.like(f"{reads.ORG_PREFIX}{connection_id}:%"))
+    )
+    await session.execute(delete(RunRow).where(RunRow.repo_id.in_(repo_ids)))
+    await session.execute(delete(Gap).where(Gap.connection_id == connection_id))
     await session.execute(delete(CheckOff).where(CheckOff.repo_id.in_(repo_ids)))
     await session.execute(delete(Repo).where(Repo.connection_id == connection_id))
     await session.execute(delete(Scan).where(Scan.connection_id == connection_id))
