@@ -53,12 +53,14 @@ async def test_migration_matches_orm_model(tmp_settings):
         HUB_CHAIN,
         INFRA_CHAIN,
         MONITORING_CHAIN,
+        SECOPS_CHAIN,
         Base,
     )
     from omnikrux.email import models as email_models  # noqa: F401
     from omnikrux.hub import models as hub_models  # noqa: F401
     from omnikrux.infra import models as infra_models  # noqa: F401
     from omnikrux.monitoring import models as monitoring_models  # noqa: F401
+    from omnikrux.secops import models as secops_models  # noqa: F401
 
     def tracked(name, type_, parent_names):  # each chain's own version table is not a model
         return not (type_ == "table" and name.startswith("alembic_version"))
@@ -66,7 +68,15 @@ async def test_migration_matches_orm_model(tmp_settings):
     engine = make_engine(tmp_settings.db_url)
     await init_db(
         engine,
-        (HUB_CHAIN, MONITORING_CHAIN, EMAIL_CHAIN, CALENDAR_CHAIN, INFRA_CHAIN, COMPLIANCE_CHAIN),
+        (
+            HUB_CHAIN,
+            MONITORING_CHAIN,
+            EMAIL_CHAIN,
+            CALENDAR_CHAIN,
+            INFRA_CHAIN,
+            COMPLIANCE_CHAIN,
+            SECOPS_CHAIN,
+        ),
     )
     async with engine.connect() as conn:
         diff = await conn.run_sync(

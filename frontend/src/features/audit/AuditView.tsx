@@ -43,7 +43,7 @@ const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** Apps with no cluster show their own name in Where. */
-const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", compliance: "Compliance", hub: "OmniKrux" };
+const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", compliance: "Compliance", secops: "Security", hub: "OmniKrux" };
 
 function localTime(at: string | null, format: Intl.DateTimeFormat): string {
   if (!at) return "—";

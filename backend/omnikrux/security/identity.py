@@ -27,6 +27,7 @@ APP_TITLES = {
     "calendar": "Calendar",
     "infra": "Cloud",
     "compliance": "Compliance",
+    "secops": "Security",
 }
 ROLES = ("admin", "operator", "viewer", "auditor", "member")
 # What each held role satisfies in the same app and scope: a higher role includes the lower ones.

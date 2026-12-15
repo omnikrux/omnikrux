@@ -190,6 +190,15 @@ Action = Literal[
     "compliance_review_start",
     "compliance_review_decide",
     "compliance_review_cancel",
+    "secops_connection_add",
+    "secops_connection_change",
+    "secops_connection_remove",
+    "secops_owner_set",
+    "secops_accept",
+    "secops_accept_end",
+    "secops_check_off",
+    "secops_check_on",
+    "secops_fix_open",
     "audit_chain_start",
     "audit_prune",
     "audit_export",
@@ -214,7 +223,9 @@ Action = Literal[
     "compliance_on",
     "compliance_off",
 ]
-App = Literal["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "hub"]
+App = Literal[
+    "kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "hub"
+]
 ANY_APP = "*"
 Outcome = Literal["started", "succeeded", "failed", "ended", "unknown"]
 STARTED: Outcome = "started"
@@ -287,7 +298,7 @@ class AppAuditEntry:
     """An entry for an app whose changes belong to no cluster."""
 
     actor: str
-    app: Literal["monitoring", "email", "calendar", "infra", "compliance", "hub"]
+    app: Literal["monitoring", "email", "calendar", "infra", "compliance", "secops", "hub"]
     action: Action
     kind: str
     name: str | None
