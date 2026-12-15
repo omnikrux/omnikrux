@@ -20,6 +20,7 @@ from omnikrux.secops.router import WRITE, audited, fail, refuse_cross_origin
 from omnikrux.secops.siem import sending
 from omnikrux.security.identity import role_check
 
+ADDRESS = frozenset({"url", "dce_url", "host", "port", "tenant_id"})
 ADMIN = frozenset({"/api/secops/siem/destinations", "/api/secops/siem/destinations/{dest_id}",
                    "/api/secops/siem/destinations/{dest_id}/test"})  # fmt: skip
 router = APIRouter(prefix="/api/secops/siem/destinations",
@@ -54,7 +55,7 @@ def refuse(exc: sending.Invalid):
     return fail(422, "destination_invalid", str(exc))
 
 
-async def stored(request: Request, session, dest_id: str) -> SiemDestination:
+async def stored(session, dest_id: str) -> SiemDestination:
     row = await session.get(SiemDestination, dest_id)
     if row is None:
         raise fail(404, "no_destination", "There is no such destination.")
@@ -93,17 +94,24 @@ async def add(request: Request, body: DestBody) -> dict:
 async def change(request: Request, dest_id: str, body: DestPatch) -> dict:
     state = request.app.state
     async with state.sessionmaker() as session:
-        row = await stored(request, session, dest_id)
+        row = await stored(session, dest_id)
+        old_secret, given = sending.unseal(state, row), body.secret or {}
+        moved = any(k in ADDRESS and v != row.config.get(k) for k, v in (body.config or {}).items())
+        if moved and not set(old_secret) <= set(given):
+            # else an Admin could point the stored token at their own host and read it from the test
+            raise fail(
+                422, "destination_invalid", "Changing the address needs the secret entered again."
+            )
         try:
             config, secret = sending.clean(row.kind, {**row.config, **(body.config or {})},
-                                           {**sending.unseal(state, row), **(body.secret or {})})  # fmt: skip
+                                           {**old_secret, **given})  # fmt: skip
         except sending.Invalid as exc:
             raise refuse(exc) from None
         kind, name = row.kind, row.name
 
     async def work() -> dict:
         async with state.sessionmaker() as session:
-            row = await stored(request, session, dest_id)
+            row = await stored(session, dest_id)
             row.config, row.secret = config, sending.seal(state, secret)
             if body.name is not None:
                 row.name = body.name.strip()
@@ -125,7 +133,7 @@ async def change(request: Request, dest_id: str, body: DestPatch) -> dict:
 async def remove(request: Request, dest_id: str) -> dict:
     state = request.app.state
     async with state.sessionmaker() as session:
-        row = await stored(request, session, dest_id)
+        row = await stored(session, dest_id)
         kind, name = row.kind, row.name
 
     async def work() -> dict:
@@ -139,11 +147,11 @@ async def remove(request: Request, dest_id: str) -> dict:
                          {"kind": kind}, work)  # fmt: skip
 
 
-@router.post("/{dest_id}/test", dependencies=WRITE)
+@router.post("/{dest_id}/test")
 async def test(request: Request, dest_id: str) -> dict:
     state = request.app.state
     async with state.sessionmaker() as session:
-        row = await stored(request, session, dest_id)
+        row = await stored(session, dest_id)
 
     async def work() -> dict:
         return await sending.test_event(state, row)

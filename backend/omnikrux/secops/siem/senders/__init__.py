@@ -24,6 +24,41 @@ class SendError(Exception):
     """Our own plain sentence."""
 
 
+class Rejected(SendError):
+    """The receiver will never take these events (a retry gives the same answer): they are
+    dropped and counted. `count` is how many were refused, None for the whole batch."""
+
+    def __init__(self, message: str, count: int | None = None):
+        super().__init__(message)
+        self.count = count
+
+
+class TooBig(SendError):
+    """The batch is over the receiver's size limit: send it in halves."""
+
+
+def bulk_check(answer: bytes, part: str) -> None:
+    """An Elastic or Wazuh bulk answer: refused items are dropped and counted; a full or busy
+    receiver (429, 5xx on an item) fails the batch so it is retried."""
+    try:
+        got = json.loads(answer)
+    except ValueError:
+        return
+    if not got.get("errors"):
+        return
+    codes = [
+        next(iter(i.values())).get("status", 0)
+        for i in got.get("items") or []
+        if isinstance(i, dict)
+    ]
+    if any(c == 429 or c >= 500 for c in codes):
+        raise SendError(f"The {part} is busy or full and did not take every event.")
+    raise Rejected(
+        f"The {part} refused some events (check the field types and the index settings).",
+        sum(c >= 400 for c in codes) or None,
+    )
+
+
 @dataclass
 class Dest:
     kind: str
@@ -68,6 +103,10 @@ async def post(url: str, *, headers: dict, ca_pem: str | None = None, part: str 
         raise SendError(f"The {part} could not be reached.") from None
     if r.status_code in (401, 403):
         raise SendError(f"The {part} refused the login.")
+    if r.status_code == 413:
+        raise TooBig(f"The {part} refused the batch as too large.")
+    if r.status_code in (400, 422):
+        raise Rejected(f"The {part} refused the events (status {r.status_code}).")
     if r.status_code >= 300:
         raise SendError(f"The {part} answered with an error (status {r.status_code}).")
     return r.content[:MAX_ANSWER]

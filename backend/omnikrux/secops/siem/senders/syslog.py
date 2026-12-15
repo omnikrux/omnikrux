@@ -32,7 +32,7 @@ def context(dest: Dest) -> ssl.SSLContext:
                 files.append(path)
                 with os.fdopen(fd, "w") as f:
                     f.write(text)
-            ctx.load_cert_chain(files[0], files[1])
+            ctx.load_cert_chain(files[0], files[1], password=lambda: b"")  # never ask on a terminal
         except (ssl.SSLError, OSError):
             raise SendError(
                 "The client certificate and key could not be read. Paste both as PEM text."

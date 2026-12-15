@@ -20,7 +20,17 @@ from sqlalchemy import delete, func, select
 
 from omnikrux.secops.models import Finding, SiemDestination, SiemLink, SiemQueued, SiemState, utc
 from omnikrux.secops.siem import scan
-from omnikrux.secops.siem.senders import Dest, SendError, elastic, sentinel, splunk, syslog, wazuh
+from omnikrux.secops.siem.senders import (
+    Dest,
+    Rejected,
+    SendError,
+    TooBig,
+    elastic,
+    sentinel,
+    splunk,
+    syslog,
+    wazuh,
+)
 from omnikrux.secops.siem.wazuh import link_dict
 
 log = logging.getLogger(__name__)
@@ -152,15 +162,14 @@ def finding_event(f: Finding, change: str, at: datetime) -> dict:
             "place": f.place, "status": f.status, "url": f"/api/secops/findings/{f.id}"}  # fmt: skip
 
 
-def change_of(before: list | None, f: Finding) -> str | None:
+def change_of(before: list | None, status: str, severity: str) -> str | None:
     if before is None:
-        return "new" if f.status in ("open", "accepted") else None
-    status, severity = before
-    if status != f.status:
+        return "new" if status in ("open", "accepted") else None
+    if before[0] != status:
         return {"fixed": "fixed", "accepted": "accepted"}.get(
-            f.status, "reopened" if f.status == "open" else None
+            status, "reopened" if status == "open" else None
         )
-    return "changed" if severity != f.severity else None
+    return "changed" if before[1] != severity else None
 
 
 async def finding_events(state: Any, session) -> list[dict]:
@@ -169,11 +178,13 @@ async def finding_events(state: Any, session) -> list[dict]:
     known = await scan.get_state(session, "sent")
     first = await session.get(SiemState, "sent") is None
     seen, events = {}, []
-    for f in await session.scalars(select(Finding)):
-        seen[f.id] = [f.status, f.severity]
-        change = None if first else change_of(known.get(f.id), f)
+    for fid, status, severity in await session.execute(
+        select(Finding.id, Finding.status, Finding.severity)
+    ):
+        seen[fid] = [status, severity]
+        change = None if first else change_of(known.get(fid), status, severity)
         if change:
-            events.append(finding_event(f, change, now))
+            events.append(finding_event(await session.get(Finding, fid), change, now))
     if first or seen != known:
         await scan.put_state(session, "sent", seen, now)
     return events
@@ -183,7 +194,9 @@ async def audit_events(state: Any, session) -> list[dict]:
     """New hub audit records, oldest first. With no cursor yet it only moves to the end."""
     cursor = (await scan.get_state(session, "audit_cursor")).get("after")
     events, after = [], cursor
-    for _ in range(AUDIT_PAGES):
+    for _ in range(
+        AUDIT_PAGES if cursor is not None else 10_000
+    ):  # the first read walks to the end
         got = await state.hub.call("GET", f"/internal/secops/audit?after={after or 0}&limit=1000")
         items = got.get("items") or []
         if cursor is not None:
@@ -216,12 +229,8 @@ async def trim(state: Any, session, dest: SiemDestination) -> None:
     ).rowcount or 0
     over = max(0, await queued(session, dest.id) - QUEUE_MAX)
     if over:
-        ids = list(
-            await session.scalars(
-                select(SiemQueued.id).where(q).order_by(SiemQueued.id).limit(over)
-            )
-        )
-        await session.execute(delete(SiemQueued).where(SiemQueued.id.in_(ids)))
+        oldest = select(SiemQueued.id).where(q).order_by(SiemQueued.id).limit(over)
+        await session.execute(delete(SiemQueued).where(SiemQueued.id.in_(oldest)))
     dest.dropped += old + over
 
 
@@ -246,6 +255,20 @@ def sentence(exc: Exception) -> str:
     )
 
 
+async def push(send, dest: Dest, events: list[dict]) -> None:
+    """Send; a batch over the receiver's size limit goes in halves.
+    shortcut: if the second half fails after the first went, the batch is retried whole and the
+    first half arrives twice; upgrade when a receiver is seen to need it."""
+    try:
+        await send(dest, events)
+    except TooBig:
+        if len(events) == 1:
+            raise Rejected("The receiver refused an event for being too big.") from None
+        mid = len(events) // 2
+        await push(send, dest, events[:mid])
+        await push(send, dest, events[mid:])
+
+
 async def deliver(state: Any, row: SiemDestination) -> None:
     """Send the queue of one destination, a batch at a time, until empty or a batch fails."""
     for _ in range(BATCHES_PER_CYCLE):
@@ -259,15 +282,23 @@ async def deliver(state: Any, row: SiemDestination) -> None:
                 return
             now = state.clock()
             try:
-                await SENDERS[dest.kind](
-                    await build(state, session, dest), [b.event for b in batch]
+                await push(
+                    SENDERS[dest.kind], await build(state, session, dest), [b.event for b in batch]
                 )
+            except Rejected as exc:  # a retry would get the same answer: drop and count
+                await session.execute(
+                    delete(SiemQueued).where(SiemQueued.id.in_([b.id for b in batch]))
+                )
+                dest.dropped += exc.count or len(batch)
+                dest.last_error, dest.fails, dest.retry_at = str(exc), 0, None
+                await session.commit()
+                continue
             except Exception as exc:  # noqa: BLE001 (a failed batch stays queued and is retried)
                 if not isinstance(exc, SendError):
                     log.warning("Sending to a SIEM destination failed (%s)", type(exc).__name__)
                 dest.fails += 1
                 dest.last_error = sentence(exc)
-                dest.retry_at = now + min(BACKOFF_FIRST * 2 ** (dest.fails - 1), BACKOFF_MAX)
+                dest.retry_at = now + min(BACKOFF_FIRST * 2 ** min(dest.fails - 1, 6), BACKOFF_MAX)
                 await session.commit()
                 return
             await session.execute(
@@ -289,13 +320,18 @@ async def cycle(state: Any) -> None:
             except Exception as exc:  # noqa: BLE001 (the hub may be down: the cursor stays, nothing is lost)
                 log.warning("The audit feed could not be read (%s)", type(exc).__name__)
         await enqueue(state, session, [d for d in dests if d.enabled], findings, audit)
+        gone = SiemQueued.destination_id.not_in([d.id for d in dests])  # deleted while this ran
+        await session.execute(delete(SiemQueued).where(gone))
         for d in dests:
             await trim(state, session, d)
         await session.commit()
     now = state.clock()
     for d in dests:
         if d.enabled and (d.retry_at is None or utc(d.retry_at) <= now):
-            await deliver(state, d)
+            try:
+                await deliver(state, d)
+            except Exception as exc:  # noqa: BLE001 (one destination never starves the others)
+                log.warning("Sending to a SIEM destination failed (%s)", type(exc).__name__)
 
 
 async def loop(state: Any) -> None:

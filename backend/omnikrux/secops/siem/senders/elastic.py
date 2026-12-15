@@ -1,9 +1,7 @@
 """Elastic bulk into a data stream (ECS names for the common fields): config {url, data_stream,
 ca_pem?}, secret {api_key}."""
 
-import json
-
-from omnikrux.secops.siem.senders import Dest, SendError, jsonl, post
+from omnikrux.secops.siem.senders import Dest, bulk_check, jsonl, post
 
 
 def ecs(e: dict) -> dict:
@@ -25,11 +23,4 @@ async def send(dest: Dest, events: list[dict]) -> None:
                         headers={"Authorization": f"ApiKey {dest.secret['api_key']}",
                                  "Content-Type": "application/x-ndjson"},
                         ca_pem=c.get("ca_pem"), part="Elastic", content=jsonl(rows))  # fmt: skip
-    try:
-        failed = json.loads(answer).get("errors")
-    except ValueError:
-        failed = False
-    if failed:
-        raise SendError(
-            "Elastic did not accept some events (check the data stream name and the key's rights)."
-        )
+    bulk_check(answer, "Elastic")

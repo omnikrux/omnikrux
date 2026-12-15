@@ -499,3 +499,46 @@ async def test_a_disabled_destination_gets_nothing(sec, app_for, receiver):
         await session.commit()
     await sending.cycle(sec.state)
     assert receiver.got == []
+
+
+async def test_many_failures_do_not_break_the_backoff(sec, app_for, receiver):
+    admin = await app_for("admin")
+    made = await add(admin, *splunk(receiver), send={"findings": True, "audit": False})
+    state = sec.state
+    await sending.cycle(state)
+    receiver.status = 500
+    async with state.sessionmaker() as session:
+        session.add(finding("a"))
+        (await session.get(SiemDestination, made["id"])).fails = 50
+        await session.commit()
+    await sending.cycle(state)
+    async with state.sessionmaker() as session:
+        row = await session.get(SiemDestination, made["id"])
+        wait = sending.utc(row.retry_at) - state.clock()
+        assert row.fails == 51 and sending.BACKOFF_MAX - wait < dt.timedelta(seconds=5)
+
+
+async def test_a_batch_the_receiver_refuses_is_dropped_and_counted(sec, app_for, receiver):
+    admin = await app_for("admin")
+    made = await add(admin, *splunk(receiver), send={"findings": True, "audit": False})
+    state = sec.state
+    await sending.cycle(state)
+    receiver.status = 422
+    async with state.sessionmaker() as session:
+        session.add_all([finding("a"), finding("b")])
+        await session.commit()
+    await sending.cycle(state)
+    assert await queue_of(state, made["id"]) == []
+    async with state.sessionmaker() as session:
+        row = await session.get(SiemDestination, made["id"])
+        assert row.dropped == 2 and row.fails == 0 and "refused" in row.last_error
+
+
+async def test_a_new_address_needs_the_secret_again(sec, app_for, receiver):
+    admin = await app_for("admin")
+    made = await add(admin, *splunk(receiver))
+    url = f"/api/secops/siem/destinations/{made['id']}"
+    moved = {"url": "http://127.0.0.1:1"}
+    assert (await admin.patch(url, json={"config": moved})).status_code == 422
+    ok = await admin.patch(url, json={"config": moved, "secret": {"token": "sp-secret-2"}})
+    assert ok.status_code == 200 and ok.json()["config"]["url"] == moved["url"]
