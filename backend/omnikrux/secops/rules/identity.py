@@ -46,6 +46,7 @@ TOPICS = {
                         "id.too-many-owners", "id.broad-app"),
     "root_used": ("idn.root-used", "idn.root-keys"),
 }  # fmt: skip
+NAMING = frozenset({"plat.outside-writer"})  # not identity, but it lists people: masked like it
 TOPIC_OF = {c: t for t, cs in TOPICS.items() for c in cs}
 
 # What a provider's "not checked" entry stops us judging: those findings stay as they were.
@@ -56,6 +57,7 @@ HELD = {
     "owners": {"idn.cloud-owners"},
     "guests": {"idn.guest-owner"},
     "root": {"idn.root-used", "idn.root-keys", "idn.root-no-mfa"},
+    "token_use": {"idn.token-unused"},
 }
 
 OMNIKRUX_STEPS = "Open the People page in OmniKrux (Settings, People) and "
@@ -79,6 +81,11 @@ def _names(xs: Sequence[str], n: int = 8) -> str:
     return ", ".join(xs[:n]) + (f" and {len(xs) - n} more" if len(xs) > n else "")
 
 
+def _ev(label: str, names: Sequence[str]) -> str:
+    """Evidence: the count first, so it survives the 300 character cut of the names."""
+    return f"{len(names)} {label}: {_names(names)}"
+
+
 def _add(out: list[Hit], cid: str, why: str, evidence: str, steps: str, place: str, path: str = ""):
     out.append(hit(cid, path, None, why, evidence, steps=steps, place=place))
 
@@ -94,7 +101,7 @@ def check_omnikrux(people: Mapping, now: datetime) -> list[Hit]:
         _add(out, "idn.break-glass-no-totp",
              "A break-glass account is the way in when everything else fails. A stolen password "
              "alone opens it.",
-             f"no authenticator: {_names(nototp)}",
+             _ev("without an authenticator", nototp),
              OMNIKRUX_STEPS + "turn on the authenticator for these accounts.", place)  # fmt: skip
     admins: dict[str, set[str]] = {}
     for g in people.get("grants") or []:
@@ -110,20 +117,20 @@ def check_omnikrux(people: Mapping, now: datetime) -> list[Hit]:
         if len(ids) > MAX_ADMINS:
             _add(out, "idn.too-many-admins",
                  "Each admin can change everything in the app, so each is one more account to lose.",
-                 f"{len(ids)} admins (more than {MAX_ADMINS}): {_names(sorted(label(users[i]) for i in ids))}",
+                 _ev(f"admins (more than {MAX_ADMINS})", sorted(label(users[i]) for i in ids)),
                  OMNIKRUX_STEPS + "lower the role of those who do not need Admin.",
                  f"OmniKrux people, {app}", app)  # fmt: skip
     if unused:
         _add(out, "idn.admin-unused",
              "An admin account nobody uses is easy to forget, and nobody notices if it is taken over.",
-             f"not seen for 90 days: {_names([f'{label(users[u])} ({', '.join(a)})' for u, a in unused.items()])}",
+             _ev("not seen for 90 days", [f'{label(users[u])} ({", ".join(a)})' for u, a in unused.items()]),
              OMNIKRUX_STEPS + "remove the Admin role or the account.", place)  # fmt: skip
     idle = [str(t.get("name") or t.get("id")) for t in people.get("tokens") or []
             if t.get("last_used_at") and _old(t["last_used_at"], now)]  # fmt: skip
     if idle:
         _add(out, "idn.token-unused",
              "A token nobody uses is a way in nobody watches.",
-             f"unused for 90 days: {_names(idle)}",
+             _ev("unused for 90 days", idle),
              OMNIKRUX_STEPS + "revoke these service tokens.", place)  # fmt: skip
     return out
 
@@ -145,7 +152,7 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
     steps = CLOUD_STEPS
     root = acc.get("root")
     if root:
-        if root.get("last_used") and not _old(root["last_used"], now):
+        if (seen := _when(root.get("last_used"))) and now - seen <= STALE:
             _add(out, "idn.root-used", "The root account can do anything and cannot be limited. "
                  "Using it for daily work means one stolen password is the end.",
                  f"root last used {root['last_used']}",
@@ -171,7 +178,7 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
             out,
             "idn.user-no-mfa",
             "One phished password is enough to sign in to the console.",
-            f"no MFA: {_names(nomfa)}",
+            _ev("without MFA", nomfa),
             steps + "ask these users to turn on MFA, or remove their console password.",
             place,
         )
@@ -189,7 +196,7 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
                 idle.append(tag)
     if old:
         _add(out, "idn.key-old", "A key that never changes is easy to forget, and nobody notices "
-             "if it leaks.", f"older than 90 days: {_names(old)}",
+             "if it leaks.", _ev("older than 90 days", old),
              steps + "make a new key, move what uses it, then delete the old one.", place)  # fmt: skip
     if idle:
         _add(
@@ -204,17 +211,17 @@ def check_cloud(acc: Mapping, now: datetime) -> list[Hit]:
             if p.get("admin") and p.get("last_used") and _old(p["last_used"], now)]  # fmt: skip
     if gone:
         _add(out, "idn.cloud-admin-unused", "An admin nobody uses is easy to forget, and nobody "
-             "notices if it is taken over.", f"not used for 90 days: {_names(gone)}",
+             "notices if it is taken over.", _ev("not used for 90 days", gone),
              steps + "remove the admin rights of these accounts.", place)  # fmt: skip
     owners = [str(p.get("name")) for p in principals if p.get("owner")]
     if len(owners) > MAX_ADMINS:
         _add(out, "idn.cloud-owners", "Each owner can change everything, so each is one more "
-             "account to lose.", f"{len(owners)} owners (more than {MAX_ADMINS}): {_names(owners)}",
+             "account to lose.", _ev(f"owners (more than {MAX_ADMINS})", owners),
              steps + "keep a few owners and give the others a lower role.", place)  # fmt: skip
     guests = [str(p.get("name")) for p in principals if p.get("owner") and p.get("guest")]
     if guests:
         _add(out, "idn.guest-owner", "A guest account is managed by someone else's directory, "
-             "and it can change everything here.", f"guest owners: {_names(guests)}",
+             "and it can change everything here.", _ev("guest owners", guests),
              steps + "remove the Owner role of these guests.", place)  # fmt: skip
     return out
 
@@ -227,13 +234,31 @@ def cloud_not_checked(acc: Mapping) -> list[dict]:
     return out
 
 
+def unread(acc: Mapping) -> set[str]:
+    """Checks whose input came back null: their findings stay as they were, never closed."""
+    held: set[str] = set()
+    root = acc.get("root")
+    if root is None:
+        held |= HELD["root"]
+    elif root.get("mfa") is None:
+        held.add("idn.root-no-mfa")
+    ps = acc.get("principals") or []
+    users = [p for p in ps if p.get("kind") == "user" and p.get("console")]
+    if users and all(p.get("mfa") is None for p in users):
+        held.add("idn.user-no-mfa")
+    admins = [p for p in ps if p.get("admin")]
+    if admins and all(p.get("last_used") is None for p in admins):
+        held.add("idn.cloud-admin-unused")
+    return held
+
+
 def held_by(not_checked: Sequence[Mapping]) -> set[str]:
     return set().union(*(HELD.get(str(n.get("check")), set()) for n in not_checked), set())
 
 
 # --- names for people who may not see them ---------------------------------------------------
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|arn:aws[\w-]*:[^\s,;]+")
 _MORE = re.compile(r" and (\d+) more$")
 
 
@@ -242,6 +267,8 @@ def count_items(evidence: str) -> int:
     _, sep, tail = evidence.partition(": ")
     if not sep:
         return 1
+    if lead := re.match(r"(\d+) ", evidence):  # our own evidence says how many first
+        return int(lead[1])
     more = _MORE.search(tail)
     base = tail[: more.start()] if more else tail
     return len(re.split(r",\s+(?![^()]*\))", base)) + (int(more[1]) if more else 0)
@@ -254,4 +281,4 @@ def scrub(text: str) -> str:
 def hide_names(evidence: str) -> str:
     """Evidence for a Viewer: the part before the first ": " and how many, never the names."""
     head, sep, _ = evidence.partition(": ")
-    return scrub(evidence) if not sep else f"{scrub(head)}: {count_items(evidence)} (names are shown to Security operators)"  # fmt: skip
+    return scrub(evidence) if not sep else f"{scrub(head)}: names are shown to Security operators"

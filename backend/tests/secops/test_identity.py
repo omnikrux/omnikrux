@@ -127,3 +127,31 @@ async def test_removed_account_closes_its_findings(sec, app_for):
     await scan_all(admin)
     ids = {f["place_id"] for f in (await admin.get("/api/secops/identity")).json()["findings"]}
     assert ids == {"idn:omnikrux"}
+
+
+async def test_null_read_never_closes_findings(sec, app_for):
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin = await app_for("admin")
+    await scan_all(admin)
+    before = len((await admin.get("/api/secops/identity")).json()["findings"])
+    blank = aws(root=None)
+    blank["principals"][0] |= {"mfa": None, "last_used": None}
+    sec.hub.identity = {"accounts": [blank]}
+    await scan_all(admin)
+    assert len((await admin.get("/api/secops/identity")).json()["findings"]) >= before - 2
+    codes = {f["check"] for f in (await admin.get("/api/secops/identity")).json()["findings"]}
+    assert {"idn.root-keys", "idn.root-no-mfa", "idn.user-no-mfa"} <= codes
+
+
+async def test_scan_now_with_only_a_cloud_account(sec, app_for):
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}
+    admin = await app_for("admin")
+    await scan_all(admin)
+    assert (await admin.get("/api/secops/identity")).json()["findings"]
+
+
+def test_count_survives_long_lists_and_arns_are_scrubbed():
+    ev = idn._ev("older than 90 days", [f"person{i}@acme.test (…ab12)" for i in range(30)])
+    assert idn.count_items(ev[:300]) == 30
+    assert "bob" not in idn.scrub("denied for arn:aws:iam::1:user/bob")

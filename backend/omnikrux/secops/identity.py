@@ -62,9 +62,7 @@ async def run(state: Any, scan_id: str) -> int:
         else:
             await _place(session, OMNIKRUX, "omnikrux", "OmniKrux", read=True, reason=None,
                          now=now, not_checked=rules.identity.omnikrux_not_checked(people))  # fmt: skip
-            held = set()
-            if not any(t.get("last_used_at") for t in people.get("tokens") or []):
-                held.add("idn.token-unused")  # the hub does not know last use: not judged
+            held = rules.identity.held_by(rules.identity.omnikrux_not_checked(people))
             critical += await _keep(state, session, scan_id, OMNIKRUX,
                                     rules.identity.check_omnikrux(people, now), held)  # fmt: skip
         await session.commit()
@@ -89,7 +87,7 @@ async def run(state: Any, scan_id: str) -> int:
                              not_checked=nc)  # fmt: skip
                 critical += await _keep(state, session, scan_id, pid,
                                         rules.identity.check_cloud(acc, now),
-                                        rules.identity.held_by(nc))  # fmt: skip
+                                        rules.identity.held_by(nc) | rules.identity.unread(acc))  # fmt: skip
             for row in await session.scalars(select(IdentityPlace).where(IdentityPlace.id.like(CLOUD + "%"))):  # fmt: skip
                 if row.id not in seen:  # the account is no longer connected
                     for f in await session.scalars(select(Finding).where(Finding.repo_id == row.id, Finding.status.in_(LIVE))):  # fmt: skip

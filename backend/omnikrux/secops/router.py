@@ -305,7 +305,12 @@ async def scan(body: ScanIn, request: Request) -> dict:
             ids = list(await session.scalars(select(Connection.id)))
             registries = await session.scalar(select(func.count()).select_from(RegistryConn))
     if body.connection_id is None:
-        if not ids and not registries and not await has_clusters(state):
+        if (
+            not ids
+            and not registries
+            and not await has_clusters(state)
+            and not await has_cloud(state)
+        ):
             raise fail(
                 409,
                 "no_connection",
@@ -367,6 +372,15 @@ def names_hidden(request: Request) -> bool:
     return not can(identity_of(request), "secops", "operator")
 
 
+async def has_cloud(state) -> bool:
+    """Whether the Cloud app reports an account. Not reachable counts as no."""
+    try:
+        got = await state.hub.call("GET", "/internal/relay/infra/identity")
+    except (HubUnreachable, HubAnswered):
+        return False
+    return isinstance(got, dict) and bool(got.get("accounts"))
+
+
 def finding_out(
     f: Finding, repo: Repo | None, fix: Fix | None = None, full: bool = False, hide: bool = False
 ) -> dict:
@@ -383,7 +397,7 @@ def finding_out(
     if full:
         out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": f.edits,
                 "fix": fix_out(fix)}  # fmt: skip
-    if hide and f.area == "identity":
+    if hide and (f.area == "identity" or f.check_id in rules.identity.NAMING):
         for key in ("title", "place", "path", "note", "why", "steps", "evidence", "owner"):
             if key in out:
                 out[key] = out[key] and rules.identity.scrub(out[key])
@@ -447,14 +461,17 @@ async def identity(request: Request) -> dict:
     here, not hidden by the screen."""
     hide = names_hidden(request)
     async with request.app.state.sessionmaker() as session:
+        see = rules.identity.scrub if hide else str  # a provider's reason may name a person
         places = [{"kind": p.kind, "id": p.id, "name": p.name, "read": p.read,
-                   "read_at": iso(p.read_at), "reason": p.reason, "not_checked": p.not_checked}
+                   "read_at": iso(p.read_at), "reason": p.reason and see(p.reason),
+                   "not_checked": [n | {"reason": see(n.get("reason", ""))} for n in p.not_checked]}
                   for p in await session.scalars(select(IdentityPlace).order_by(IdentityPlace.name))]  # fmt: skip
         conns = {c.id: c for c in await session.scalars(select(Connection))}
         gaps = list(await session.scalars(select(Gap).where(Gap.org.is_not(None))))
         for c in sorted(conns.values(), key=lambda c: c.name):
             mine = [{"check": g.field, "reason": g.need} for g in gaps if g.connection_id == c.id]
-            places.append({"kind": "azure_devops" if c.kind == "azure" else c.kind, "id": c.id, "name": c.name, "read": True,
+            places.append({"kind": "azure_devops" if c.kind == "azure" else c.kind, "id": c.id, "name": c.name,
+                           "read": not any(g.org == reads.ALL_ORGS and g.connection_id == c.id for g in gaps),
                            "read_at": None, "reason": None, "not_checked": mine})  # fmt: skip
         found = list(await session.scalars(select(Finding).where(
             Finding.area == "identity", Finding.status == "open")))  # fmt: skip
