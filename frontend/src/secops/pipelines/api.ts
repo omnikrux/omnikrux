@@ -43,3 +43,5 @@ export function duration(seconds: number | null): string {
 }
 // A pipeline with no finished runs has no rate: a dash, never 0%.
 export const percent = (r: number | null): string => (r === null ? "-" : `${Math.round(r * 100)}%`);
+export const useRunFindings = () =>
+  useQuery({ queryKey: ["secops", "findings", "runs"], queryFn: () => getJson<{ findings: (RunFinding & { repo: { full_name: string } | null })[] }>("/api/secops/findings?area=runs") });

@@ -1,4 +1,4 @@
-import { duration, percent, PLATFORM_NAME, type Gap, type PipelineList, type PipelineRow, type Platform } from "./api";
+import { duration, percent, PLATFORM_NAME, type Gap, type RunFinding, type PipelineList, type PipelineRow, type Platform } from "./api";
 import { NotChecked } from "./NotChecked";
 import s from "./Pipelines.module.css";
 
@@ -17,12 +17,14 @@ export interface PipelinesPageProps {
   days: 30 | 90;
   onDays: (d: 30 | 90) => void;
   gaps: Gap[];
+  findings?: (RunFinding & { repo: { full_name: string } | null })[];
+  onFinding?: (id: string) => void;
   scanning?: boolean;
   onOpen: (row: PipelineRow) => void;
 }
 
 // Data comes in as props; the screen holds no numbers of its own.
-export function PipelinesPage({ data, days, onDays, gaps, scanning, onOpen }: PipelinesPageProps) {
+export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFinding, scanning, onOpen }: PipelinesPageProps) {
   const total = Object.values(data.minutes_by_platform).reduce((a, b) => a + (b ?? 0), 0);
   if (!data.read && data.pipelines.length === 0 && data.not_read.length === 0) {
     return (
@@ -89,7 +91,19 @@ export function PipelinesPage({ data, days, onDays, gaps, scanning, onOpen }: Pi
           </table>
         </div>
       </section>
-      <div className={s.side}><NotChecked gaps={gaps} /></div>
+      <div className={s.side}>
+        <NotChecked gaps={gaps} />
+        <section className={s.island} aria-labelledby="pl-find">
+          <h2 id="pl-find">Findings from runs</h2>
+          {findings.length === 0 ? <p className={s.muted}>None open.</p> : (
+            <ul className={s.list}>{findings.map((f) => (
+              <li key={f.id}><span className={`${s.sev} ${s[f.severity]}`}>{f.severity}</span>
+                <button className={s.back} onClick={() => onFinding?.(f.id)}>{f.title}</button>
+                <span className={s.sub}>{f.repo?.full_name}</span></li>
+            ))}</ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

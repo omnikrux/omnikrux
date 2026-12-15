@@ -9,6 +9,7 @@ import { FindingPage } from "./FindingPage";
 import { Layout, NotSetUp, type Page } from "./Layout";
 import { AREAS, type AreaId } from "./model";
 import { Empty, Head } from "./parts";
+import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
   toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections,
@@ -16,10 +17,12 @@ import {
 } from "./api";
 import s from "./Secops.module.css";
 
-const PAGES = ["overview", "findings", "repos", "connections", ...Object.keys(AREAS)] as Page[];
-const parse = (hash: string): { page: Page; id?: string; finding?: string } => {
+const PAGES = ["overview", "findings", "pipelines", "repos", "connections", ...Object.keys(AREAS)] as Page[];
+const parse = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
   const m = /^#\/secops\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]) };
+  const one = /^#\/secops\/pipeline\/([^/?]+)\/([^/?]+)/.exec(hash);
+  if (one) return { page: "pipelines", pipeline: [decodeURIComponent(one[1]), decodeURIComponent(one[2])] };
   const page = PAGES.find(p => p === m?.[1]);
   return { page: page ?? "overview" };
 };
@@ -58,6 +61,7 @@ export default function SecopsApp() {
   else if (at.page === "overview")
     body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("images")} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
+  else if (at.page === "pipelines") body = <PipelinesScreen at={at.pipeline} scanning={running} />;
   else if (at.page === "repos") body = <Repositories repos={repoRows} />;
   else if (at.page === "connections") body = <ConnectionsPage conns={connections} admin={admin} />;
   else body = <NotSetUp area={at.page as AreaId} />;
