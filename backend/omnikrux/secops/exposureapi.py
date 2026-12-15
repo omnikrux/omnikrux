@@ -44,7 +44,12 @@ async def exposure_out(request: Request) -> dict:
         data = await exploits.status(session)
     for e in entries:
         e["finding_ids"] = sorted({*e["finding_ids"], *ours.get(e["id"], [])})
-    one = lambda s: {"id": s.place.split(":", 1)[1], "name": s.name, "read": s.read, "reason": s.reason}  # noqa: E731
+    one = lambda s: {
+        "id": s.place.split(":", 1)[1],
+        "name": s.name,
+        "read": s.read,
+        "reason": s.reason,
+    }
     return {
         "sources": {
             "repos": {"read": sum(r.state in OK_REPO for r in repos),
@@ -63,7 +68,9 @@ class PublicIn(BaseModel):
 
 
 async def _entry_or_404(session, entry_id: str) -> dict:
-    found = next((e for e in (await exposure.build(session))["entries"] if e["id"] == entry_id), None)
+    found = next(
+        (e for e in (await exposure.build(session))["entries"] if e["id"] == entry_id), None
+    )
     if found is None:
         raise fail(404, "not_found", "That entry point is not listed any more.")
     return found
@@ -140,13 +147,17 @@ async def fix_first(request: Request) -> dict:
             continue
         if f.target.get("kev"):
             covered.add(f.target.get("image"))
-            add(1, finding_out(f, None), ["internet_facing", "known_exploited"], f.target.get("epss"))
+            add(
+                1,
+                finding_out(f, None),
+                ["internet_facing", "known_exploited"],
+                f.target.get("epss"),
+            )
         elif e["public"] is None:
             add(2, finding_out(f, None), ["internet_facing", "epss"], f.target.get("epss"))
     items += [{**_cloud_item(e), "rank": 3, "why": e["_why"], "epss": None}
               for e in entries.values() if e["rank"] == 3]  # fmt: skip
     maybe = {v["image"] for e in entries.values() if e["reach"] != "internet" for v in e["_vulns"] if v["kev"]}  # fmt: skip
-    seen = {i["id"] for i in items}
     for f in found:
         key = f.repo_id.removeprefix("image:") if f.check_id == "img.vulnerable" else None
         if key in hot and key not in covered:
@@ -156,7 +167,7 @@ async def fix_first(request: Request) -> dict:
             add(5, finding_out(f, repos.get(f.repo_id)), ["identity"])
     seen = {i["id"] for i in items}
     for f in found:
-        if f.id not in seen and f.area != "exposure" or (f.area == "exposure" and f.id not in seen):
+        if f.id not in seen:
             add(6, finding_out(f, repos.get(f.repo_id)), [])
     items.sort(key=lambda i: (i["rank"], -(i["epss"] or 0), scanner.SEVERITY_ORDER.get(i["severity"], 9),
                               i["due"] or date.max.isoformat()))  # fmt: skip

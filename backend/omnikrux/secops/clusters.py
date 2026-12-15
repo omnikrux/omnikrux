@@ -216,7 +216,9 @@ async def forget_repos(session, repo_ids) -> None:
     """A removed connection's repos take their objects, dry runs and Turn on PRs with them."""
     ids = list(await session.scalars(repo_ids))
     await session.execute(delete(RepoObject).where(RepoObject.repo_id.in_(ids)))
-    await session.execute(delete(ExposureObj).where(ExposureObj.place.in_([f"repo:{i}" for i in ids])))
+    await session.execute(
+        delete(ExposureObj).where(ExposureObj.place.in_([f"repo:{i}" for i in ids]))
+    )
     await session.execute(delete(KyvernoPr).where(KyvernoPr.repo_id.in_(ids)))
     await session.execute(
         delete(KyvernoResult).where(KyvernoResult.place.in_([f"repo:{i}" for i in ids]))
@@ -441,7 +443,7 @@ async def _one(state: Any, scan_id: str, cid: str, name: str, env: str, gaps: li
         if read.ok:
             await exposure.keep_place(session, LIVE + cid, exposure.rows_of(
                 LIVE + cid, c.objects, await _repo_finder(session, list(c.objects))))  # fmt: skip
-        await exposure.keep_source(session, LIVE + cid, name, read.error is None,
+        await exposure.keep_source(session, LIVE + cid, name, read.ok,
                                    read.error or (None if read.ok else "Only part of its objects could be read."),
                                    state.clock())  # fmt: skip
         row = await session.get(ClusterSummary, cid) or ClusterSummary(

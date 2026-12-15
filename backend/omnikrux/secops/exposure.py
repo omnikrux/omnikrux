@@ -101,7 +101,8 @@ def rows_of(place: str, objs: list[Obj], managed=None) -> list[ExposureObj]:
         if o.kind == "Service":
             ports = [
                 {"port": p.get("port"), "node": p.get("nodePort")}
-                for p in _l(s.get("ports")) if isinstance(p, dict)  # fmt: skip
+                for p in _l(s.get("ports"))
+                if isinstance(p, dict)
             ]
             data = {"type": str(s.get("type") or "ClusterIP"), "ports": ports,
                     "selector": _d(s.get("selector")), "external": _l(s.get("externalIPs")),
@@ -254,7 +255,7 @@ def _entries(rows: list[ExposureObj]) -> list[Entry]:
         for r in items:
             d = r.data
             sources = ["repo" if place.startswith("repo:") else "live"]
-            common = dict(place=place, sources=sources, places=[place], ns=r.namespace,
+            common = dict(place=place, sources=sources, places=[place], ns=r.namespace,  # noqa: C408
                           name=r.name, obj_kind=r.kind, lb=tuple(d.get("lb") or ()),
                           repo_file={"repo_id": place[5:], "path": r.path, "line": r.line}
                           if place.startswith("repo:") else None)  # fmt: skip
@@ -290,7 +291,9 @@ def _merge(into: Entry, other: Entry) -> None:
     into.sources = sorted({*into.sources, *other.sources})
     into.places += [p for p in other.places if p not in into.places]
     seen = {(b["workload"], b["namespace"], b["image"]) for b in into.behind}
-    into.behind += [b for b in other.behind if (b["workload"], b["namespace"], b["image"]) not in seen]
+    into.behind += [
+        b for b in other.behind if (b["workload"], b["namespace"], b["image"]) not in seen
+    ]
     into.lb = tuple({*into.lb, *other.lb})
     if other.place.startswith("cluster:"):
         into.place = other.place  # the live place is the one a person looks at
@@ -358,7 +361,7 @@ async def build(session) -> dict:
     for im in await session.scalars(select(Image)):
         images.setdefault(im.key, []).append(im)
     vulns_of: dict[str, list[ImageVuln]] = {}
-    for key, rs in images.items():
+    for rs in images.values():
         for r in current_rows(rs):
             vulns_of[r.id] = list(await session.scalars(select(ImageVuln).where(ImageVuln.image_id == r.id)))  # fmt: skip
     wanted = set()
@@ -381,7 +384,9 @@ async def build(session) -> dict:
             for r in b.pop("_rows"):
                 for v in vulns_of.get(r.id, []):
                     kev, epss = known.get(v.vuln_id.upper(), (False, None))
-                    if (v.vuln_id, r.key) in seen or not (kev or epss is not None or v.severity in SEVERE):
+                    if (v.vuln_id, r.key) in seen or not (
+                        kev or epss is not None or v.severity in SEVERE
+                    ):
                         continue
                     seen.add((v.vuln_id, r.key))
                     vulns.append({"vuln_id": v.vuln_id, "severity": v.severity, "kev": kev,
@@ -437,7 +442,9 @@ def hits_of(entries: list[dict]) -> list[Hit]:
         label = f"{e['place']['name']} {e['address']}"
         for v in e["_vulns"]:
             known = v["kev"]
-            if not known and not ((v["epss"] or 0) >= exploits.EPSS_MIN and v["severity"] in SEVERE):
+            if not known and not (
+                (v["epss"] or 0) >= exploits.EPSS_MIN and v["severity"] in SEVERE
+            ):
                 continue
             cid = "exposure.known-exploited" if known else "exposure.likely-exploited"
             c = CHECKS[cid]
@@ -449,7 +456,7 @@ def hits_of(entries: list[dict]) -> list[Hit]:
                    "can be reached from the internet." if known else
                    f"EPSS puts the chance it is exploited soon at {round((v['epss'] or 0) * 100)}% and "
                    "the entry point can be reached from the internet.")  # fmt: skip
-            out.append(Hit(cid, c.severity, "", None, c.title, why,
+            out.append(Hit(cid, c.severity, f"{e['id']}:{v['vuln_id']}", None, c.title, why,
                            f"{v['vuln_id']} in {v['package'] or v['image']} ({v['image']})", (), fix,
                            f"{label}: {v['vuln_id']}",
                            {"entry_id": e["id"], "address": e["address"], "vuln_id": v["vuln_id"],
@@ -469,15 +476,13 @@ async def run(state: Any, scan_id: str) -> int:
     async with state.sessionmaker() as session:
         built = (await build(session))["entries"]
         status = await exploits.status(session)
-        ok = {s.place for s in await session.scalars(select(ExposureSource)) if s.read}
-        ok |= {r for (r,) in (await session.execute(select(ExposureObj.place).distinct())).all()
-               if r.startswith("repo:")}  # fmt: skip
+        unread = {s.place for s in await session.scalars(select(ExposureSource)) if not s.read}
         hits = hits_of(built)
         # no exploit data ever loaded: nothing can be said either way, so nothing closes
         never = status["loaded_at"] is None and status["kev_date"] is None
 
         def hold(f: Finding) -> bool:
-            return never or any(p not in ok for p in f.target.get("places", []))
+            return never or any(p in unread for p in f.target.get("places", []))
 
         critical = await scanner.keep(state, session, scan_id, PSEUDO_REPO, hits, {}, frozenset(),
                                       complete=True, areas=frozenset({"exposure"}), hold=hold)  # fmt: skip

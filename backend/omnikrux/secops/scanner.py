@@ -163,7 +163,10 @@ async def _run(state: Any, scan_id: str) -> int:
         if scan.connection_id == IMAGES:
             scan.state, scan.resume_at, scan.error = "running", None, None
             await session.commit()
-            await exploits.refresh(state)  # first: the findings below use it
+            try:
+                await exploits.refresh(state)  # first: the findings below use it
+            except Exception as exc:  # noqa: BLE001 (exploit data never stops the scan)
+                log.warning("The exploit data refresh failed (%s)", type(exc).__name__)
             try:
                 critical = await clusters.run_live(state, scan_id)
             except Exception as exc:  # noqa: BLE001 (the clusters part never stops the images scan)
@@ -531,9 +534,10 @@ def _key(
         "images",
         "code",
         "clusters",
-        "exposure",
     ):  # one per image, per file and package or rule, per object
         return (check_id, path, place)
+    if area == "exposure":  # path is the entry point and vulnerability: a rename keeps the history
+        return (check_id, path, "")
     return (check_id, path, evidence if area in FILE_AREAS or not area else "")
 
 

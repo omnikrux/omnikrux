@@ -114,7 +114,9 @@ async def test_epss_is_likely_exploited_and_public_on_purpose_drops_it(sec, app_
     assert fix["items"][0]["rank"] == 2 and fix["items"][0]["epss"] == 0.2
     assert fix["items"][0]["check"] == "exposure.likely-exploited"
     entry = (await client.get("/api/secops/exposure")).json()["entry_points"][0]["id"]
-    assert (await client.post(f"/api/secops/exposure/{entry}/public", json={"reason": " "})).status_code == 422
+    assert (
+        await client.post(f"/api/secops/exposure/{entry}/public", json={"reason": " "})
+    ).status_code == 422
     sec.hub.audit_down = True
     down = await client.post(f"/api/secops/exposure/{entry}/public", json={"reason": "docs site"})
     assert down.status_code == 503
@@ -127,7 +129,9 @@ async def test_epss_is_likely_exploited_and_public_on_purpose_drops_it(sec, app_
     assert all(i["rank"] != 2 for i in (await client.get("/api/secops/fix-first")).json()["items"])
     assert (await client.delete(f"/api/secops/exposure/{entry}/public")).status_code == 204
     assert (await client.delete(f"/api/secops/exposure/{entry}/public")).status_code == 404
-    assert (await client.post("/api/secops/exposure/ep_nope/public", json={"reason": "x"})).status_code == 404
+    assert (
+        await client.post("/api/secops/exposure/ep_nope/public", json={"reason": "x"})
+    ).status_code == 404
     assert [a["action"] for a in sec.hub.audit][-1] == "secops_exposure_public_undo"
 
 
@@ -139,8 +143,9 @@ async def test_public_on_purpose_does_not_hide_a_known_exploited_one(sec, app_fo
 
 
 async def test_node_port_may_be_reachable_and_cluster_ip_is_not_listed(sec, app_for, downloads):
-    client = await setup(sec, app_for, [workload(), service(type="NodePort"),
-                                        service("quiet", type="ClusterIP")])
+    client = await setup(
+        sec, app_for, [workload(), service(type="NodePort"), service("quiet", type="ClusterIP")]
+    )
     points = (await client.get("/api/secops/exposure")).json()["entry_points"]
     assert [p["reach"] for p in points] == ["may_be_reachable"]
     items = (await client.get("/api/secops/fix-first")).json()["items"]
@@ -181,3 +186,27 @@ async def test_no_exploit_data_still_lists_by_severity(sec, app_for, downloads):
     fix = (await client.get("/api/secops/fix-first")).json()
     assert fix["exploit_data"]["loaded_at"] is None and fix["exploit_data"]["error"]
     assert all(i["rank"] == 6 for i in fix["items"])
+
+
+async def test_cut_off_scores_and_plain_http_are_refused():
+    with pytest.raises(exploits.Failed):
+        exploits.parse_epss(EPSS[:-12])
+    with pytest.raises(exploits.Failed):
+        await exploits.download("http://example.test/x", 10)
+
+
+async def test_a_viewer_cannot_mark_public_and_a_removed_ingress_closes_the_finding(
+    sec, app_for, downloads
+):
+    client = await setup(sec, app_for, [workload(), service(), ingress()])
+    entry = (await client.get("/api/secops/exposure")).json()["entry_points"][0]["id"]
+    viewer = await app_for("viewer", "u-vi")
+    assert (
+        await viewer.post(f"/api/secops/exposure/{entry}/public", json={"reason": "x"})
+    ).status_code == 403
+    assert (await viewer.get("/api/secops/fix-first")).status_code == 200
+    serve_cluster(sec, [workload(), service()])
+    await scan_all(client)
+    await idle(sec)
+    listed = (await client.get("/api/secops/findings", params={"area": "exposure"})).json()
+    assert listed["findings"] == []

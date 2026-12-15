@@ -24,7 +24,9 @@ def upgrade() -> None:
 )"""
     )
     op.execute("CREATE TABLE secops_kev (cve VARCHAR NOT NULL, PRIMARY KEY (cve))")
-    op.execute("CREATE TABLE secops_epss (cve VARCHAR NOT NULL, score FLOAT NOT NULL, PRIMARY KEY (cve))")
+    op.execute(
+        "CREATE TABLE secops_epss (cve VARCHAR NOT NULL, score FLOAT NOT NULL, PRIMARY KEY (cve))"
+    )
     op.execute(
         """CREATE TABLE secops_exposure_objs (
     id VARCHAR NOT NULL,

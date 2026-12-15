@@ -152,3 +152,10 @@ class FakeTools:
         from omnikrux.secops.imagefacts import Signature
 
         return Signature("unsigned")
+
+
+async def no_download(url: str, cap: int) -> bytes:
+    """The exploit lists are not on the network in tests unless a test serves them."""
+    from omnikrux.secops import exploits
+
+    raise exploits.Failed("no network in tests")
