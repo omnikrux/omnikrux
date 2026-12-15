@@ -64,12 +64,13 @@ RESTARTED = "OmniKrux restarted while this ran. Check the VM; the install may ha
 NEEDS_OPERATOR = "Installing an agent needs Operator in Cloud."
 NOT_READY = "This install can't start now. Plan it again."
 EXPIRED = "This plan expired. Plan it again."
+STOPPED = "The install stopped before it ended. Check the VM; it may have finished."
 OPEN = ("ready", "approval", "running")
 
 MANAGER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?")
 GROUP = re.compile(r"[A-Za-z0-9_.-]{1,255}")
 SECRET = re.compile(r"[\x21-\x7e]{1,128}")
-UNSAFE = set("'\"`$\\")  # the values go into shell and PowerShell quotes
+UNSAFE = set("'\"`$\\{}")  # shell and PowerShell quotes; {{ssm:...}} would read a parameter
 
 
 class PlanBody(BaseModel):
@@ -177,7 +178,7 @@ def command(os_: str | None, manager: str, group: str, secret: str | None) -> st
             f'  $S env {env} dpkg -i "$T/wazuh-agent.deb"',
             "else",
             f'  curl -fsSL -o "$T/wazuh-agent.rpm" "{PACKAGES}/yum/wazuh-agent-{VERSION}.$R.rpm"',
-            f'  $S env {env} rpm -ihv "$T/wazuh-agent.rpm"',
+            f'  $S env {env} rpm -Uvh --replacepkgs "$T/wazuh-agent.rpm"',
             "fi",
             'rm -rf "$T"',
             "$S systemctl daemon-reload",
@@ -200,7 +201,7 @@ def _check(body: PlanBody) -> str | None:
     secret = body.enrollment_password or None
     if secret is not None and (not SECRET.fullmatch(secret) or UNSAFE & set(secret)):
         raise fail(422, "enrollment_password",
-                   "The enrollment password can't hold spaces, quotes, $, ` or \\. "
+                   "The enrollment password can't hold spaces, quotes, $, `, \\, { or }. "
                    "Use up to 128 other characters.")  # fmt: skip
     return secret
 
@@ -214,8 +215,8 @@ async def _ssm_offline(state, rows: list[Resource]) -> dict[str, str]:
     by = defaultdict(list)
     for r in rows:
         by[(r.account_id, r.region)].append(r)
-    why: dict[str, str] = {}
-    for (account_id, region), group in by.items():
+
+    async def one(account_id: str, region: str, group: list[Resource]) -> dict[str, str]:
         online: set[str] = set()
         try:
             ctx = await ctx_for(state, None, account_id, "aws")
@@ -231,9 +232,12 @@ async def _ssm_offline(state, rows: list[Resource]) -> dict[str, str]:
                     if i.get("PingStatus") == "Online"
                 }
         except CloudError as exc:
-            why |= {r.id: f"{exc.message} {SSM_RIGHTS}" for r in group}
-            continue
-        why |= {r.id: SSM_OFFLINE for r in group if _instance(r.native_id) not in online}
+            return {r.id: f"{exc.message} {SSM_RIGHTS}" for r in group}
+        return {r.id: SSM_OFFLINE for r in group if _instance(r.native_id) not in online}
+
+    why: dict[str, str] = {}  # the pairs at once, to answer within the relay's time
+    for part in await asyncio.gather(*(one(a, g, rows) for (a, g), rows in by.items())):
+        why |= part
     return why
 
 
@@ -279,7 +283,7 @@ async def plan(body: PlanBody, request: Request, session: Session) -> dict:
         actor=actor_of(request),
         manager_address=manager,
         agent_group=group,
-        secret=state.box.encrypt(secret.encode()) if secret else None,
+        secret=state.box.encrypt(secret.encode()) if secret and machines else None,
         machines=machines,
         skipped=skipped,
         created_at=state.clock(),
@@ -313,26 +317,6 @@ def _details(plan: AgentPlan) -> dict:
     }
 
 
-def _may_decide(identity: Identity | None, plan: AgentPlan) -> bool:
-    return (
-        identity is not None
-        and identity.kind == "user"
-        and identity.person != plan.approval["requested_by_id"]
-        and identity.actor != plan.actor
-        and can(identity, "infra", "operator")
-    )
-
-
-def _decider(request: Request, plan: AgentPlan) -> Identity:
-    approvals.still_open(plan, request.app.state.clock())
-    identity = identity_of(request)
-    if identity is None or identity.kind != "user":
-        raise fail(403, "forbidden", approvals.ONLY_PEOPLE)
-    if not _may_decide(identity, plan):
-        raise fail(403, "forbidden", approvals.NOT_YOUR_OWN)
-    return identity
-
-
 def _decide(plan: AgentPlan, decision: str, by: str, reason: str | None, glass=False) -> None:
     plan.approval = plan.approval | {
         "decision": decision, "decided_by": by, "reason": reason, "break_glass": glass,
@@ -342,18 +326,10 @@ def _decide(plan: AgentPlan, decision: str, by: str, reason: str | None, glass=F
 
 
 def status_out(plan: AgentPlan, identity: Identity | None) -> dict:
-    approval = None
-    if plan.approval is not None:
-        approval = {
-            **{k: v for k, v in plan.approval.items() if k not in approvals.HIDDEN},
-            "break_glass": plan.approval.get("break_glass", False),
-            "mine": identity is not None and identity.person == plan.approval["requested_by_id"],
-            "can_decide": plan.status == "approval" and _may_decide(identity, plan),
-        }
     return {
         "status": plan.status,
         "machines": [{k: m[k] for k in ("id", "status", "message")} for m in plan.machines],
-        "approval": approval,
+        "approval": approvals.approval_out(plan, None, identity),
     }
 
 
@@ -418,7 +394,7 @@ async def approve(
     state, reason = request.app.state, approvals.reason_of(body)
     async with state.agents_lock:
         plan = await _plan_or_404(session, agent_plan_id)
-        who = _decider(request, plan)
+        who = approvals.decider(request, plan, None, request.app.state.clock())
         glass = who.method == "break_glass"
         asked = approvals.requester(plan)
         now = asked and await state.person_now(asked)
@@ -455,7 +431,7 @@ async def reject(
     state = request.app.state
     async with state.agents_lock:
         plan = await _plan_or_404(session, agent_plan_id)
-        who = _decider(request, plan)
+        who = approvals.decider(request, plan, None, request.app.state.clock())
         await approvals.record(state, who.actor, "change_review", _target(plan),
                                approvals.review(plan, "rejected", reason, who), kind="vm")  # fmt: skip
         _decide(plan, "rejected", who.name, reason, who.method == "break_glass")
@@ -496,6 +472,11 @@ async def _aws(state, ctx, plan: AgentPlan, m: dict, script: str) -> None:
             return
         if status in ("Failed", "Cancelled", "TimedOut", "Cancelling"):
             raise Failed(_ended(status, got.get("ResponseCode")))
+    try:  # SSM would still deliver it for an hour
+        await _call(ctx, keys, "ssm", "cancel_command", region, "stop the Wazuh agent install",
+                    CommandId=command_id, InstanceIds=[iid])  # fmt: skip
+    except CloudError:
+        log.warning("The SSM command of plan %s on %s was not cancelled", plan.id, m["id"])
     raise Failed("The install did not finish in 15 minutes. Check the VM.")
 
 
@@ -517,8 +498,8 @@ async def _azure(state, ctx, plan: AgentPlan, m: dict, script: str) -> None:
         "source": {"script": script}, "asyncExecution": True, "timeoutInSeconds": TIMEOUT,
         "treatFailureAsDeploymentFailure": False,
     }}  # fmt: skip
-    await send("PUT", AZURE_API, "start the Wazuh agent install", json_body=body)
-    try:
+    try:  # the delete runs even when the PUT's answer is lost
+        await send("PUT", AZURE_API, "start the Wazuh agent install", json_body=body)
         for _ in range(POLLS):
             await state.sleep(POLL)
             got = await send("GET", f"$expand=instanceView&{AZURE_API}",
@@ -555,39 +536,57 @@ def start(state, plan_id: str) -> None:
 async def _run(state, plan_id: str) -> None:
     async with state.sessionmaker() as session:
         plan = await session.get(AgentPlan, plan_id)
-        secret = state.box.decrypt(plan.secret).decode() if plan.secret else None
         machines = [dict(m) for m in plan.machines]
-        gate, saving = asyncio.Semaphore(PARALLEL), asyncio.Lock()
-
-        async def save(m: dict, status: str, message: str | None) -> None:
-            m["status"], m["message"] = status, message
-            async with saving:
-                plan.machines = [dict(x) for x in machines]
-                await session.commit()
-
-        async def one(m: dict) -> None:
-            async with gate:
-                await save(m, "running", None)
-                script = command(m["os"], plan.manager_address, plan.agent_group, secret)
-                try:
-                    ctx = await ctx_for(state, None, m["account_id"], m["provider"])
-                    await RUN[m["provider"]](state, ctx, plan, m, script)
-                except (Failed, CloudError) as exc:
-                    return await save(m, "failed", str(exc))
-                except Exception:
-                    log.exception("The Wazuh agent install on %s failed", m["id"])
-                    return await save(m, "failed", "The install could not run. Try again.")
-                await save(m, "done", "Installed. The agent shows in Wazuh once it connects.")
-
-        await asyncio.gather(*(one(m) for m in machines))
-        failed = sum(m["status"] == "failed" for m in machines)
-        plan.status, plan.secret = ("failed" if failed else "done"), None
-        await session.commit()
-        message = f"{failed} of {len(machines)} VMs failed" if failed else None
         try:
-            await state.audit.finish(plan.audit_id, "failed" if failed else "succeeded", message)
+            await _each(state, session, plan, machines)
         except Exception:
-            log.exception("The install record of %s could not be finished", plan_id)
+            log.exception("The install plan %s stopped", plan_id)
+        finally:  # an error or a stop ends the plan too: never left running with its password
+            for m in machines:
+                if m["status"] not in ("done", "failed"):
+                    m["status"], m["message"] = "failed", STOPPED
+            failed = sum(m["status"] == "failed" for m in machines)
+            plan.machines, plan.secret = [dict(m) for m in machines], None
+            plan.status = "failed" if failed else "done"
+            try:
+                await session.commit()
+            except Exception:  # recover() ends it at the next start
+                log.exception("The install plan %s could not be saved", plan_id)
+            message = f"{failed} of {len(machines)} VMs failed" if failed else None
+            try:
+                await state.audit.finish(
+                    plan.audit_id, "failed" if failed else "succeeded", message
+                )
+            except Exception:
+                log.exception("The install record of %s could not be finished", plan_id)
+
+
+async def _each(state, session, plan: AgentPlan, machines: list[dict]) -> None:
+    secret = state.box.decrypt(plan.secret).decode() if plan.secret else None
+    gate, saving = asyncio.Semaphore(PARALLEL), asyncio.Lock()
+
+    async def save(m: dict, status: str, message: str | None) -> None:
+        m["status"], m["message"] = status, message
+        async with saving:
+            plan.machines = [dict(x) for x in machines]
+            await session.commit()
+
+    async def one(m: dict) -> None:
+        async with gate:
+            script = command(m["os"], plan.manager_address, plan.agent_group, secret)
+            try:
+                await save(m, "running", None)
+                ctx = await ctx_for(state, None, m["account_id"], m["provider"])
+                await RUN[m["provider"]](state, ctx, plan, m, script)
+            except (Failed, CloudError) as exc:
+                return await save(m, "failed", str(exc))
+            except Exception:
+                log.exception("The Wazuh agent install on %s failed", m["id"])
+                return await save(m, "failed", "The install could not run. Try again.")
+            await save(m, "done", "Installed. The agent shows in Wazuh once it connects.")
+
+    # every VM ends before the plan does, even when one save fails
+    await asyncio.gather(*(one(m) for m in machines), return_exceptions=True)
 
 
 async def recover(state) -> None:

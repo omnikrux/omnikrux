@@ -72,7 +72,9 @@ async def asks(request: Request, plan: Plan, environment: Environment) -> bool:
         return False
 
 
-def approval_out(plan: Plan, environment: Environment, identity: Identity | None) -> dict | None:
+def approval_out(
+    plan: Plan, environment: Environment | None, identity: Identity | None
+) -> dict | None:
     if plan.approval is None:
         return None
     mine = identity is not None and identity.person == plan.approval["requested_by_id"]
@@ -84,17 +86,19 @@ def approval_out(plan: Plan, environment: Environment, identity: Identity | None
     }
 
 
-def may_decide(identity: Identity | None, plan: Plan, environment: Environment) -> bool:
+def may_decide(identity: Identity | None, plan: Plan, environment: Environment | None) -> bool:
     return (
         identity is not None
         and identity.kind == "user"
         and identity.person != plan.approval["requested_by_id"]
         and identity.actor != plan.actor
-        and can(identity, "infra", "operator", environment=environment.id)
+        and can(identity, "infra", "operator", environment=environment and environment.id)
     )
 
 
-def decider(request: Request, plan: Plan, environment: Environment, now: datetime) -> Identity:
+def decider(
+    request: Request, plan: Plan, environment: Environment | None, now: datetime
+) -> Identity:
     """The caller, allowed to decide this request now; else 409 (decided, expired) or 403. The
     role on the environment was checked before the route (`roles.OPERATOR_WRITES`)."""
     still_open(plan, now)

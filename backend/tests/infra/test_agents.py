@@ -194,6 +194,7 @@ async def test_an_ssm_check_the_login_may_not_make_says_what_to_grant(cloud):
         {"enrollment_password": "it's"},
         {"enrollment_password": "has space"},
         {"enrollment_password": "a$b"},
+        {"enrollment_password": "{{ssm:/prod/db/password}}"},
         {"machine_ids": []},
         {"machine_ids": ["x"] * 1001},
     ],
@@ -253,6 +254,29 @@ async def test_a_failed_vm_fails_the_install_with_a_plain_reason(cloud):
     assert by["win1"]["status"] == "done"
     (record,) = records(cloud, "infra_agent_install")
     assert (record["outcome"], record["message"]) == ("failed", "1 of 2 VMs failed")
+
+
+async def test_an_install_that_breaks_still_ends_and_drops_the_password(cloud, monkeypatch):
+    async def broken(*_):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(agents, "_each", broken)
+    plan = await make(cloud, ["web"])
+    await cloud.client.post(f"/api/infra/agents/{plan['plan_id']}/apply", headers=who("ana"))
+    status = await ended(cloud, plan["plan_id"])
+    assert status["status"] == "failed"
+    assert status["machines"] == [{"id": "web", "status": "failed", "message": agents.STOPPED}]
+    async with cloud.app.state.sessionmaker() as session:
+        assert (await session.get(AgentPlan, plan["plan_id"])).secret is None
+    (record,) = records(cloud, "infra_agent_install")
+    assert record["outcome"] == "failed"
+
+
+async def test_a_plan_with_nothing_to_run_keeps_no_password(cloud):
+    plan = await make(cloud, ["stopped"])
+    assert plan["machines"] == []
+    async with cloud.app.state.sessionmaker() as session:
+        assert (await session.get(AgentPlan, plan["plan_id"])).secret is None
 
 
 async def test_no_audit_no_install(cloud):
