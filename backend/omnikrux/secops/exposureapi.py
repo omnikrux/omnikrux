@@ -15,7 +15,7 @@ from sqlalchemy import select
 from omnikrux.audit.store import actor_of
 from omnikrux.secops import exploits, exposure, scanner
 from omnikrux.secops.models import ExposurePublic, ExposureSource, Finding, Repo
-from omnikrux.secops.router import DEPENDS, WRITE, audited, fail, finding_out, iso
+from omnikrux.secops.router import DEPENDS, WRITE, audited, fail, finding_out, iso, names_hidden
 
 router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
 SHOWN = 7  # Fix first lists this many
@@ -136,6 +136,7 @@ async def fix_first(request: Request) -> dict:
         found = await _open_findings(session)
         repos = {r.id: r for r in await session.scalars(select(Repo))}
         data = await exploits.status(session)
+    hide = names_hidden(request)  # Viewers see how many, never the names
     covered, items = set(), []
 
     def add(rank, f, why, epss=None):
@@ -149,12 +150,17 @@ async def fix_first(request: Request) -> dict:
             covered.add(f.target.get("image"))
             add(
                 1,
-                finding_out(f, None),
+                finding_out(f, None, hide=hide),
                 ["internet_facing", "known_exploited"],
                 f.target.get("epss"),
             )
         elif e["public"] is None:
-            add(2, finding_out(f, None), ["internet_facing", "epss"], f.target.get("epss"))
+            add(
+                2,
+                finding_out(f, None, hide=hide),
+                ["internet_facing", "epss"],
+                f.target.get("epss"),
+            )
     items += [{**_cloud_item(e), "rank": 3, "why": e["_why"], "epss": None}
               for e in entries.values() if e["rank"] == 3]  # fmt: skip
     maybe = {v["image"] for e in entries.values() if e["reach"] != "internet" for v in e["_vulns"] if v["kev"]}  # fmt: skip
@@ -162,13 +168,13 @@ async def fix_first(request: Request) -> dict:
         key = f.repo_id.removeprefix("image:") if f.check_id == "img.vulnerable" else None
         if key in hot and key not in covered:
             why = ["may_be_reachable"] if key in maybe else []
-            add(4, finding_out(f, None), [*why, "known_exploited"], hot[key]["epss"])
+            add(4, finding_out(f, None, hide=hide), [*why, "known_exploited"], hot[key]["epss"])
         elif f.area == "identity" and f.severity == "critical":
-            add(5, finding_out(f, repos.get(f.repo_id)), ["identity"])
+            add(5, finding_out(f, repos.get(f.repo_id), hide=hide), ["identity"])
     seen = {i["id"] for i in items}
     for f in found:
         if f.id not in seen:
-            add(6, finding_out(f, repos.get(f.repo_id)), [])
+            add(6, finding_out(f, repos.get(f.repo_id), hide=hide), [])
     items.sort(key=lambda i: (i["rank"], -(i["epss"] or 0), scanner.SEVERITY_ORDER.get(i["severity"], 9),
                               i["due"] or date.max.isoformat()))  # fmt: skip
     return {"items": items[:SHOWN], "exploit_data": data}

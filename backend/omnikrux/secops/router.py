@@ -34,19 +34,21 @@ from sqlalchemy import func, select
 
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
-from omnikrux.secops import rules, scanner
+from omnikrux.secops import reads, rules, scanner
 from omnikrux.secops.models import (
     CheckOff,
     Connection,
     Finding,
     Fix,
+    Gap,
+    IdentityPlace,
     RegistryConn,
     Repo,
     Scan,
     new_id,
     utc,
 )
-from omnikrux.security.identity import role_check
+from omnikrux.security.identity import can, identity_of, role_check
 from omnikrux.web_security import is_cross_origin
 
 ACCEPT_DAYS = 365
@@ -303,7 +305,12 @@ async def scan(body: ScanIn, request: Request) -> dict:
             ids = list(await session.scalars(select(Connection.id)))
             registries = await session.scalar(select(func.count()).select_from(RegistryConn))
     if body.connection_id is None:
-        if not ids and not registries and not await has_clusters(state):
+        if (
+            not ids
+            and not registries
+            and not await has_clusters(state)
+            and not await has_cloud(state)
+        ):
             raise fail(
                 409,
                 "no_connection",
@@ -359,7 +366,24 @@ def fix_out(fix: Fix | None) -> dict | None:
             "opened_at": iso(fix.opened_at), "opened_by": fix.opened_by}  # fmt: skip
 
 
-def finding_out(f: Finding, repo: Repo | None, fix: Fix | None = None, full: bool = False) -> dict:
+def names_hidden(request: Request) -> bool:
+    """Identity findings name people to Security operators and up; below that the API leaves the
+    names and emails out, so the screen has nothing to hide."""
+    return not can(identity_of(request), "secops", "operator")
+
+
+async def has_cloud(state) -> bool:
+    """Whether the Cloud app reports an account. Not reachable counts as no."""
+    try:
+        got = await state.hub.call("GET", "/internal/relay/infra/identity")
+    except (HubUnreachable, HubAnswered):
+        return False
+    return isinstance(got, dict) and bool(got.get("accounts"))
+
+
+def finding_out(
+    f: Finding, repo: Repo | None, fix: Fix | None = None, full: bool = False, hide: bool = False
+) -> dict:
     out = {"id": f.id, "check": f.check_id, "area": f.area, "system": f.system,
            "severity": f.severity, "title": f.title,
            "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
@@ -373,6 +397,14 @@ def finding_out(f: Finding, repo: Repo | None, fix: Fix | None = None, full: boo
     if full:
         out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": f.edits,
                 "fix": fix_out(fix)}  # fmt: skip
+    if hide and (f.area == "identity" or f.check_id in rules.identity.NAMING):
+        for key in ("title", "place", "path", "note", "why", "steps", "evidence", "owner"):
+            if key in out:
+                out[key] = out[key] and rules.identity.scrub(out[key])
+        if "evidence" in out:
+            out["evidence"] = rules.identity.hide_names(f.evidence)
+        out["target"] = {k: (rules.identity.scrub(v) if isinstance(v, str) else v)
+                         for k, v in out["target"].items()}  # fmt: skip
     return out
 
 
@@ -409,7 +441,8 @@ async def findings(
         repos_by = {r.id: r for r in await session.scalars(select(Repo))}
     found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.due or date.max,
                               f.first_seen))  # fmt: skip
-    return {"findings": [finding_out(f, repos_by.get(f.repo_id)) for f in found[:LIST_LIMIT]],
+    hide = names_hidden(request)
+    return {"findings": [finding_out(f, repos_by.get(f.repo_id), hide=hide) for f in found[:LIST_LIMIT]],
             "truncated": len(found) > LIST_LIMIT}  # fmt: skip
 
 
@@ -425,14 +458,53 @@ async def latest_fix(session, finding_id: str) -> Fix | None:
     return (await session.scalars(query.limit(1))).first()
 
 
-async def full_finding(session, f: Finding) -> dict:
-    return finding_out(f, await session.get(Repo, f.repo_id), await latest_fix(session, f.id), True)
+async def full_finding(session, f: Finding, hide: bool = False) -> dict:
+    fix = await latest_fix(session, f.id)
+    return finding_out(f, await session.get(Repo, f.repo_id), fix, True, hide)
+
+
+@router.get("/identity")
+async def identity(request: Request) -> dict:
+    """Identity findings by topic. Viewers get counts and topics, with names and emails left out
+    here, not hidden by the screen."""
+    hide = names_hidden(request)
+    async with request.app.state.sessionmaker() as session:
+        see = rules.identity.scrub if hide else str  # a provider's reason may name a person
+        places = [{"kind": p.kind, "id": p.id, "name": p.name, "read": p.read,
+                   "read_at": iso(p.read_at), "reason": p.reason and see(p.reason),
+                   "not_checked": [n | {"reason": see(n.get("reason", ""))} for n in p.not_checked]}
+                  for p in await session.scalars(select(IdentityPlace).order_by(IdentityPlace.name))]  # fmt: skip
+        conns = {c.id: c for c in await session.scalars(select(Connection))}
+        gaps = list(await session.scalars(select(Gap).where(Gap.org.is_not(None))))
+        for c in sorted(conns.values(), key=lambda c: c.name):
+            mine = [{"check": g.field, "reason": g.need} for g in gaps if g.connection_id == c.id]
+            places.append({"kind": "azure_devops" if c.kind == "azure" else c.kind, "id": c.id, "name": c.name,
+                           "read": not any(g.org == reads.ALL_ORGS and g.connection_id == c.id for g in gaps),
+                           "read_at": None, "reason": None, "not_checked": mine})  # fmt: skip
+        found = list(await session.scalars(select(Finding).where(
+            Finding.area == "identity", Finding.status == "open")))  # fmt: skip
+        found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.first_seen))
+        topics = dict.fromkeys(rules.identity.TOPICS, 0)
+        out = []
+        for f in found:
+            topic = rules.identity.TOPIC_OF.get(f.check_id)
+            if topic is None:
+                continue
+            topics[topic] += rules.identity.count_items(f.evidence)
+            place_id = (
+                f.repo_id.split(":")[1] if f.repo_id.startswith(reads.ORG_PREFIX) else f.repo_id
+            )
+            out.append(
+                finding_out(f, None, None, True, hide) | {"topic": topic, "place_id": place_id}
+            )
+    return {"places": places, "topics": topics, "findings": out[:LIST_LIMIT], "names_hidden": hide}
 
 
 @router.get("/findings/{finding_id}")
 async def finding(finding_id: str, request: Request) -> dict:
     async with request.app.state.sessionmaker() as session:
-        return await full_finding(session, await finding_or_404(session, finding_id))
+        found = await finding_or_404(session, finding_id)
+        return await full_finding(session, found, names_hidden(request))
 
 
 class OwnerIn(BaseModel):

@@ -434,3 +434,17 @@ class ExposurePublic(Base):
     reason: Mapped[str] = mapped_column(Text)
     by: Mapped[str] = mapped_column(String)
     at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class IdentityPlace(Base):
+    """A place identity is read from (S5d): OmniKrux's people or one cloud account. Replaced on
+    every read; a place not read keeps its earlier findings and says why."""
+
+    __tablename__ = "secops_identity_places"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # also the repo_id of its findings
+    kind: Mapped[str] = mapped_column(String)  # omnikrux, aws, gcp, azure, ...
+    name: Mapped[str] = mapped_column(String)
+    read: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    not_checked: Mapped[list] = mapped_column(JSON, default=list)
