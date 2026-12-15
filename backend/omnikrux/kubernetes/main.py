@@ -41,6 +41,7 @@ from omnikrux.kube.source import KubeResourceSource
 from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes import KUBERNETES_VERSION
 from omnikrux.kubernetes.access import summary as access_summary
+from omnikrux.kubernetes.falco.routes import router as falco_router
 from omnikrux.kubernetes.images import images as images_page
 from omnikrux.kubernetes.posture import posture as posture_page
 from omnikrux.kubernetes.security import summary as security_summary
@@ -355,6 +356,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(wazuh_router)
+    app.include_router(falco_router)
     app.include_router(watch_router)
     app.include_router(resources_router)
     app.include_router(kinds_router)

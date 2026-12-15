@@ -390,6 +390,8 @@ RELAY_ALLOWED = {
         "images": ("secops",),  # S3a: running images, for the Security app
         "posture": ("secops",),  # S4a: cluster objects for the Clusters checks
         "wazuh": ("secops",),  # S6a: the Wazuh OmniKrux installs, its reads and plans
+        "falco": ("secops",),  # S7a: Falco state, alerts and install plans
+        "events": ("secops",),  # S7a: Kubernetes events for detections
     },
     # Read only, for Compliance: the Cloud grade's security findings, IAM principals, and each
     # environment's second-approver policy with the applied plans (G6b)
@@ -398,6 +400,7 @@ RELAY_ALLOWED = {
         "identity": ("secops",),
         "machines": ("secops",),  # S6b: VMs with their OS, for Wazuh agent coverage
         "agents": ("secops",),  # S6b: Wazuh agent install plans through run command
+        "audit-events": ("secops",),  # S7b: cloud audit events for detections
         "access": ("compliance",),
         "evidence": ("compliance",),
     },

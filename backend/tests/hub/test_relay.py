@@ -262,9 +262,21 @@ def test_cloud_relay_entries_for_security():
 
 
 async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
-    """Security reaches the Kubernetes Wazuh routes and Cloud's machines and agent plans;
-    no other app does."""
+    """Security reaches the Kubernetes Wazuh, Falco and events routes and Cloud's machines,
+    agent plans and audit events; no other app does."""
     kube, infra = FastAPI(), FastAPI()
+
+    @kube.get("/internal/falco/{cluster}/state")
+    async def falco(cluster: str):
+        return {"falco": cluster}
+
+    @kube.post("/internal/events/{cluster}")
+    async def events(cluster: str):
+        return {"events": cluster}
+
+    @infra.post("/internal/audit-events")
+    async def audit_events():
+        return {"events": []}
 
     @kube.get("/internal/wazuh/{cluster}/state")
     async def state(cluster: str):
@@ -305,6 +317,9 @@ async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
             ("POST", "kubernetes/wazuh/c1/plans/install", {}, {"plan": "c1"}),
             ("GET", "infra/machines", None, {"machines": []}),
             ("POST", "infra/agents/plan", {"a": 1}, {"plan": {"a": 1}}),
+            ("GET", "kubernetes/falco/c1/state", None, {"falco": "c1"}),
+            ("POST", "kubernetes/events/c1", {}, {"events": "c1"}),
+            ("POST", "infra/audit-events", {}, {"events": []}),
         )
         for method, path, body, answer in asks:
             url = f"{s.internal}/internal/relay/{path}"
