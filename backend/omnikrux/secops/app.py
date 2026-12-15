@@ -30,6 +30,7 @@ from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.registries import make_registry
 from omnikrux.secops.router import fail
 from omnikrux.secops.router import router as secops_router
+from omnikrux.secops.siem import sending, sending_api
 from omnikrux.security.secrets import SecretBox
 
 SECOPS_VERSION = "0.1.0"
@@ -83,11 +84,12 @@ def create_app(
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
         state.starting = asyncio.Lock()  # one scan start at a time (add_connection holds writing)
         runner = asyncio.create_task(scanner.jobs(state)) if daily else None
+        sender = asyncio.create_task(sending.loop(state)) if daily else None
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
-            for task in [runner, *state.scans.values()]:
+            for task in [runner, sender, *state.scans.values()]:
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -105,6 +107,7 @@ def create_app(
     app.include_router(api.router)
     app.include_router(clusterapi.router)
     app.include_router(exposureapi.router)
+    app.include_router(sending_api.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 
