@@ -259,3 +259,59 @@ def test_cloud_relay_entries_for_security():
     assert infra["identity"] == ("secops",)
     assert infra["security"] == ("compliance", "secops")
     assert infra["access"] == ("compliance",) and infra["evidence"] == ("compliance",)
+
+
+async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
+    """Security reaches the Kubernetes Wazuh routes and Cloud's machines and agent plans;
+    no other app does."""
+    kube, infra = FastAPI(), FastAPI()
+
+    @kube.get("/internal/wazuh/{cluster}/state")
+    async def state(cluster: str):
+        return {"cluster": cluster}
+
+    @kube.post("/internal/wazuh/{cluster}/plans/install")
+    async def install(cluster: str):
+        return {"plan": cluster}
+
+    @infra.get("/internal/machines")
+    async def machines():
+        return {"machines": []}
+
+    @infra.post("/internal/agents/plan")
+    async def agents(request: Request):
+        return {"plan": await request.json()}
+
+    k_sock, i_sock = bind(), bind()
+    async with (
+        split_hub(tmp_path, apps=()) as s,
+        serving(kube, [k_sock]),
+        serving(infra, [i_sock]),
+    ):
+        status, _ = await call(
+            "POST",
+            f"{s.internal}/internal/apps/heartbeat",
+            json=heartbeat(
+                "kubernetes",
+                f"http://127.0.0.1:{k_sock.getsockname()[1]}",
+                prefixes=["/api/watch"],
+            ),
+            headers={HEADER: KEYS["kubernetes"]},
+        )
+        assert status == 200
+        await register(s, "infra", f"http://127.0.0.1:{i_sock.getsockname()[1]}")
+        asks = (
+            ("GET", "kubernetes/wazuh/c1/state", None, {"cluster": "c1"}),
+            ("POST", "kubernetes/wazuh/c1/plans/install", {}, {"plan": "c1"}),
+            ("GET", "infra/machines", None, {"machines": []}),
+            ("POST", "infra/agents/plan", {"a": 1}, {"plan": {"a": 1}}),
+        )
+        for method, path, body, answer in asks:
+            url = f"{s.internal}/internal/relay/{path}"
+            assert await call(method, url, json=body, headers={HEADER: KEYS["secops"]}) == (
+                200,
+                answer,
+            ), path
+            for app in ("compliance", "email", "monitoring"):
+                status, got = await call(method, url, json=body, headers={HEADER: KEYS[app]})
+                assert (status, got["detail"]["code"]) == (403, "relay_not_allowed"), (path, app)

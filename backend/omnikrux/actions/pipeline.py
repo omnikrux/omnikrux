@@ -194,6 +194,8 @@ class Planned:
     before: dict | None = None
     after: dict | None = None
     typed: bool = False  # the handler asks for the name to be typed, whatever the rule says
+    # compliance mode holds this change for a second person on every cluster, not only production
+    second_person: bool = False
     apply_label: str
     # The handler's own precondition data (uid, resourceVersion, the body to PUT, ...): kept on
     # the server with the plan and handed back to `apply`, never sent to the browser.
@@ -502,20 +504,22 @@ async def _authorize(state, identity: Identity | None, action: str, target: Targ
 
 # Compliance mode (G0 setting 15): a production change by one signed-in person waits for a second.
 NEEDS_SECOND = "Production change: a second person with Operator here must approve it."
+NEEDS_SECOND_ANY = "Compliance mode: a second person with Operator here must approve it."
 ASK_LABEL = "Ask for approval"
 BREAK_GLASS = "break-glass, no second person"
 
 
 async def approval_mode(
-    state, identity: Identity | None, environment: str
+    state, identity: Identity | None, environment: str, *, always: bool = False
 ) -> Literal["wait", "break_glass"] | None:
     """How a change to a cluster in `environment` goes: None at once as always, "wait" for a
     second person, "break_glass" at once but said in the audit and a notice. The switch is read
     from the hub each time; a hub that can't answer raises 503. An app without a request store
-    (Monitoring) and a caller without an identity (the all-in-one process) never wait."""
+    (Monitoring) and a caller without an identity (the all-in-one process) never wait. `always`:
+    the change waits on any environment (a Wazuh install, S6)."""
     if (
         identity is None
-        or environment != Environment.PRODUCTION
+        or (environment != Environment.PRODUCTION and not always)
         or getattr(state, "approvals", None) is None
         or not await compliance.is_on(state)
     ):
@@ -640,8 +644,12 @@ async def make_plan(
     if cluster.environment == Environment.PRODUCTION and PRODUCTION not in warnings:
         warnings.insert(0, PRODUCTION)
     apply_label = planned.apply_label
-    if await approval_mode(state, identity, cluster.environment) == "wait":
-        warnings.insert(1 if PRODUCTION in warnings else 0, NEEDS_SECOND)
+    if (
+        await approval_mode(state, identity, cluster.environment, always=planned.second_person)
+        == "wait"
+    ):
+        production = PRODUCTION in warnings
+        warnings.insert(int(production), NEEDS_SECOND if production else NEEDS_SECOND_ANY)
         apply_label = ASK_LABEL
     stored = StoredPlan(
         action=action,
@@ -707,7 +715,9 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None
     await _authorize(state, identity, seen.action, seen.target)
-    mode = await approval_mode(state, identity, seen.cluster.environment)
+    mode = await approval_mode(
+        state, identity, seen.cluster.environment, always=seen.planned.second_person
+    )
     why: dict = {}
     if seen.cluster.environment == Environment.PRODUCTION:
         why = compliance.reason_details(await compliance.is_on(state), body.reason)
@@ -723,7 +733,8 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
     details = {**why, "approval": BREAK_GLASS} if mode == "break_glass" else why
     out = await run_plan(state, stored, actor=actor, details=details, not_started=put_back)
     if mode == "break_glass":
-        title = f"{identity.name} changed production with break-glass: {stored.planned.title}"
+        where = "production" if seen.cluster.environment == Environment.PRODUCTION else "a cluster"
+        title = f"{identity.name} changed {where} with break-glass: {stored.planned.title}"
         await send_notice(state, title, stored.target, "warning")
     return out
 
