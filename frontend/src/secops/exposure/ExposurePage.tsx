@@ -65,7 +65,7 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
         {["all", ...places].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
         {line.ok && <><span className={i.sep} /><button className={i.chip} aria-pressed={kev} onClick={() => setKev(!kev)}>Known exploited only</button></>}
       </div>
-      {rows.length === 0 ? <Empty title="Nothing here">{data.entry_points.length ? "No entry points for this filter." : "The scan found no entry point in what it read."}</Empty> : (
+      {rows.length === 0 ? <Empty title="Nothing here">{data.entry_points.length ? "No entry points for this filter." : (repos.read || clusters.some(x => x.read) || clouds.some(x => x.read) ? "The scan found no entry point in what it read." : "Nothing could be read yet, so this is not a clean result. The sources above say why.")}</Empty> : (
         <div role="list">
           <div className={e.ecols} aria-hidden="true"><span>Priority</span><span>Entry point</span><span>Source</span><span>Behind it</span><span>Worst weakness</span></div>
           {rows.map(p => <Row key={p.id} p={p} line={line.ok} open={open === p.id} canMark={canMark} busy={busy} onToggle={() => setOpen(open === p.id ? null : p.id)} onPublic={onPublic} />)}
