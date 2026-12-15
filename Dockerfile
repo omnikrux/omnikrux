@@ -125,16 +125,16 @@ ARG TARGETARCH
 # Trivy 0.76.2 (2026-11-05) and cosign 3.1.6 (2026-11-25), from the releases' checksum files:
 # https://github.com/aquasecurity/trivy/releases/tag/v0.76.2 (trivy_0.76.2_checksums.txt)
 # https://github.com/sigstore/cosign/releases/tag/v3.1.6 (cosign_checksums.txt)
-# Kyverno CLI 1.20.0 (2026-11-12): https://github.com/kyverno/kyverno/releases/tag/v1.20.0 (checksums.txt)
+# Kyverno CLI 1.19.2 (2026-10-20), the last that runs both ClusterPolicy and ValidatingPolicy: https://github.com/kyverno/kyverno/releases/tag/v1.19.2 (checksums.txt)
 ARG TRIVY_VERSION=0.76.2
 ARG TRIVY_AMD64_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
 ARG TRIVY_ARM64_SHA256=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
 ARG COSIGN_VERSION=3.1.6
 ARG COSIGN_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG COSIGN_ARM64_SHA256=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
-ARG KYVERNO_VERSION=1.20.0
-ARG KYVERNO_AMD64_SHA256=06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
-ARG KYVERNO_ARM64_SHA256=7d002205369f8ebb8a5570efb6a1bfc4fa02e67ca74d6d8cf2f27783e0e54759
+ARG KYVERNO_VERSION=1.19.2
+ARG KYVERNO_AMD64_SHA256=357eaf1df8bc24ddd5a73979fadeaae6a032e8710f11af264229756e4956bf4a
+ARG KYVERNO_ARM64_SHA256=250f2a02f143d5c6425e686b13c130d3a3ba7372dba6a7210d599d1b0dd12e92
 WORKDIR /tmp/security-tools
 RUN set -eu; \
     case "${TARGETARCH}" in \

@@ -15,135 +15,7 @@
  "results": [
   {
    "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-host-namespaces",
-   "rule": "validation",
-   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
-   "severity": "medium",
-   "result": "pass",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Deployment",
-     "namespace": "default",
-     "name": "web",
-     "apiVersion": "apps/v1"
-    }
-   ],
-   "message": "success",
-   "properties": {
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-host-path",
-   "rule": "validation",
-   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
-   "severity": "medium",
-   "result": "pass",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Deployment",
-     "namespace": "default",
-     "name": "web",
-     "apiVersion": "apps/v1"
-    }
-   ],
-   "message": "success",
-   "properties": {
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-default-namespace",
-   "rule": "validation",
-   "category": "Multi-Tenancy in VPOL",
-   "severity": "medium",
-   "result": "pass",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Pod",
-     "namespace": "prod",
-     "name": "ok",
-     "apiVersion": "v1"
-    }
-   ],
-   "message": "success",
-   "properties": {
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-host-namespaces",
-   "rule": "validation",
-   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
-   "severity": "medium",
-   "result": "pass",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Pod",
-     "namespace": "prod",
-     "name": "ok",
-     "apiVersion": "v1"
-    }
-   ],
-   "message": "success",
-   "properties": {
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
    "policy": "disallow-latest-tag",
-   "rule": "validation",
-   "category": "Best Practices in VPOL",
-   "severity": "medium",
-   "result": "pass",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Pod",
-     "namespace": "prod",
-     "name": "ok",
-     "apiVersion": "v1"
-    }
-   ],
-   "message": "success",
-   "properties": {
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-default-namespace",
-   "rule": "validation",
-   "category": "Multi-Tenancy in VPOL",
-   "severity": "medium",
-   "result": "fail",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Deployment",
-     "namespace": "default",
-     "name": "web",
-     "apiVersion": "apps/v1"
-    }
-   ],
-   "message": "Using 'default' namespace is not allowed.",
-   "properties": {
-    "cel.validationIndex": "0",
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-latest-tag",
-   "rule": "validation",
    "category": "Best Practices in VPOL",
    "severity": "medium",
    "result": "fail",
@@ -164,30 +36,7 @@
   },
   {
    "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-privileged-containers",
-   "rule": "validation",
-   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
-   "severity": "medium",
-   "result": "fail",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Deployment",
-     "namespace": "default",
-     "name": "web",
-     "apiVersion": "apps/v1"
-    }
-   ],
-   "message": "Privileged mode is disallowed. All containers must set the securityContext.privileged field to `false` or unset the field.",
-   "properties": {
-    "cel.validationIndex": "0",
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
    "policy": "require-image-digest",
-   "rule": "validation",
    "category": "Sample in Vpol",
    "severity": "medium",
    "result": "fail",
@@ -208,30 +57,7 @@
   },
   {
    "source": "KyvernoValidatingPolicy",
-   "policy": "require-run-as-nonroot",
-   "rule": "validation",
-   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
-   "severity": "medium",
-   "result": "fail",
-   "scored": true,
-   "resources": [
-    {
-     "kind": "Deployment",
-     "namespace": "default",
-     "name": "web",
-     "apiVersion": "apps/v1"
-    }
-   ],
-   "message": "Running as root is not allowed. Every container (spec.containers[*], spec.initContainers[*], and spec.ephemeralContainers[*]) must set securityContext.runAsNonRoot to `true`, or inherit `true` from spec.securityContext.runAsNonRoot. Neither spec.securityContext.runAsNonRoot nor container-level securityContext.runAsNonRoot may be set to `false`, unless the Pod sets spec.hostUsers to `false`.",
-   "properties": {
-    "cel.validationIndex": "0",
-    "process": "background scan"
-   }
-  },
-  {
-   "source": "KyvernoValidatingPolicy",
-   "policy": "disallow-host-path",
-   "rule": "validation",
+   "policy": "disallow-host-namespaces",
    "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
    "severity": "medium",
    "result": "pass",
@@ -252,7 +78,6 @@
   {
    "source": "KyvernoValidatingPolicy",
    "policy": "disallow-privileged-containers",
-   "rule": "validation",
    "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
    "severity": "medium",
    "result": "pass",
@@ -272,9 +97,110 @@
   },
   {
    "source": "KyvernoValidatingPolicy",
-   "policy": "require-image-digest",
-   "rule": "validation",
-   "category": "Sample in Vpol",
+   "policy": "disallow-privileged-containers",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Privileged mode is disallowed. All containers must set the securityContext.privileged field to `false` or unset the field.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-run-as-nonroot",
+   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Running as root is not allowed. Every container (spec.containers[*], spec.initContainers[*], and spec.ephemeralContainers[*]) must set securityContext.runAsNonRoot to `true`, or inherit `true` from spec.securityContext.runAsNonRoot. Neither spec.securityContext.runAsNonRoot nor container-level securityContext.runAsNonRoot may be set to `false`, unless the Pod sets spec.hostUsers to `false`.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-default-namespace",
+   "category": "Multi-Tenancy in VPOL",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-path",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-latest-tag",
+   "category": "Best Practices in VPOL",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Pod",
+     "namespace": "prod",
+     "name": "ok",
+     "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "require-run-as-nonroot",
+   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
    "severity": "medium",
    "result": "pass",
    "scored": true,
@@ -294,7 +220,6 @@
   {
    "source": "KyvernoValidatingPolicy",
    "policy": "require-requests-limits",
-   "rule": "validation",
    "category": "Best Practices",
    "severity": "medium",
    "result": "pass",
@@ -314,8 +239,48 @@
   },
   {
    "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-default-namespace",
+   "category": "Multi-Tenancy in VPOL",
+   "severity": "medium",
+   "result": "fail",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "Using 'default' namespace is not allowed.",
+   "properties": {
+    "cel.validationIndex": "0",
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-namespaces",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
    "policy": "require-requests-limits",
-   "rule": "validation",
    "category": "Best Practices",
    "severity": "medium",
    "result": "fail",
@@ -336,9 +301,8 @@
   },
   {
    "source": "KyvernoValidatingPolicy",
-   "policy": "require-run-as-nonroot",
-   "rule": "validation",
-   "category": "Pod Security Standards (Restricted) in ValidatingPolicy",
+   "policy": "require-image-digest",
+   "category": "Sample in Vpol",
    "severity": "medium",
    "result": "pass",
    "scored": true,
@@ -348,6 +312,26 @@
      "namespace": "prod",
      "name": "ok",
      "apiVersion": "v1"
+    }
+   ],
+   "message": "success",
+   "properties": {
+    "process": "background scan"
+   }
+  },
+  {
+   "source": "KyvernoValidatingPolicy",
+   "policy": "disallow-host-path",
+   "category": "Pod Security Standards (Baseline) in ValidatingPolicy",
+   "severity": "medium",
+   "result": "pass",
+   "scored": true,
+   "resources": [
+    {
+     "kind": "Deployment",
+     "namespace": "default",
+     "name": "web",
+     "apiVersion": "apps/v1"
     }
    ],
    "message": "success",

@@ -10,7 +10,9 @@ import yaml
 from omnikrux.secops.tools import ToolError, child_env, run, scrub
 
 KYVERNO = "kyverno"
-POLICIES = Path(__file__).resolve().parent.parent / "kyverno"
+_DIR = Path(__file__).resolve().parent.parent / "kyverno"
+POLICIES = _DIR / "validating"  # ValidatingPolicy, Kyverno 1.17 or later
+LEGACY_POLICIES = _DIR / "cluster"  # ClusterPolicy, Kyverno up to 1.19; same names as POLICIES
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,7 @@ class PolicyResult:
     resource_kind: str
     namespace: str
     name: str
+    source: str  # "KyvernoValidatingPolicy" or "kyverno" (ClusterPolicy and Policy)
     result: str  # pass, fail, warn, error (the policy could not be evaluated) or skip
     message: str
     file: str | None  # relative to the resources folder
@@ -92,6 +95,7 @@ def parse_report(data: dict, where: Origins) -> list[PolicyResult]:
                     key[0],
                     key[1],
                     key[2],
+                    r.get("source", ""),
                     r.get("result", ""),
                     scrub(r.get("message") or ""),
                     file,
@@ -125,7 +129,8 @@ async def dry_run(policies: Path, resources: Path) -> list[PolicyResult]:
             raise ToolError("failed", f"The Kyverno check failed: {err}")
         return []  # nothing matched any policy
     try:
-        data = json.loads(out)
+        # ClusterPolicy files make the CLI print deprecation warnings before the report.
+        data = json.loads(out[out.index("{") :])
     except ValueError:
         raise ToolError("bad_output", f"Kyverno gave no readable result: {err}") from None
     if not isinstance(data, dict):

@@ -244,27 +244,42 @@ def test_cancel_kills_the_child():
 # Kyverno
 
 
-def test_kyverno_policies_are_complete():
+NAMES = [
+    "disallow-default-namespace",
+    "disallow-host-namespaces",
+    "disallow-host-path",
+    "disallow-latest-tag",
+    "disallow-privileged-containers",
+    "require-image-digest",
+    "require-requests-limits",
+    "require-run-as-nonroot",
+]
+
+
+@pytest.mark.parametrize(
+    ("folder", "kind", "action"),
+    [
+        (kyverno.POLICIES, "ValidatingPolicy", lambda d: d["spec"]["validationActions"]),
+        (
+            kyverno.LEGACY_POLICIES,
+            "ClusterPolicy",
+            lambda d: [d["spec"]["validationFailureAction"]],
+        ),
+    ],
+)
+def test_kyverno_policies_are_complete(folder, kind, action):
     import yaml
 
-    files = sorted(kyverno.POLICIES.glob("*.yaml"))
-    assert [f.stem for f in files] == [
-        "disallow-default-namespace",
-        "disallow-host-namespaces",
-        "disallow-host-path",
-        "disallow-latest-tag",
-        "disallow-privileged-containers",
-        "require-image-digest",
-        "require-requests-limits",
-        "require-run-as-nonroot",
-    ]
+    files = sorted(folder.glob("*.yaml"))
+    assert [f.stem for f in files] == NAMES
     for f in files:
         doc = yaml.safe_load(f.read_text())
         notes = doc["metadata"]["annotations"]
-        assert doc["metadata"]["name"] == f.stem
+        assert doc["metadata"]["name"] == f.stem and doc["kind"] == kind
         assert notes["policies.kyverno.io/title"] and notes["policies.kyverno.io/description"]
-        assert doc["kind"] == "ValidatingPolicy" and "Audit" in doc["spec"]["validationActions"]
-    assert "Apache License" in (kyverno.POLICIES / "LICENSE").read_text()
+        assert "Audit" in action(doc)
+    assert "Apache License" in (kyverno.POLICIES.parent / "LICENSE").read_text()
+    assert (kyverno.POLICIES.parent / "NOTICE").exists()
 
 
 def test_kyverno_parse_maps_file_and_line(tmp_path):
@@ -283,6 +298,22 @@ def test_kyverno_parse_maps_file_and_line(tmp_path):
     assert not any(n == "ok" for _, n in bad)
     ok = [r for r in got if r.name == "ok"]
     assert ok and {r.line for r in ok} == {14}
+
+
+def test_kyverno_legacy_report_skips_warnings(monkeypatch, tmp_path):
+    (tmp_path / "a.yaml").write_text((S / "kyverno_resources.yaml").read_text())
+
+    async def fake(argv, env, timeout, secrets=()):
+        return 1, load("kyverno_legacy_report.txt"), ""
+
+    monkeypatch.setattr(kyverno, "run", fake)
+    got = asyncio.run(kyverno.dry_run(kyverno.LEGACY_POLICIES, tmp_path))
+    bad = {r.policy for r in got if r.result == "fail"}
+    assert bad == set(NAMES) - {"disallow-host-namespaces", "disallow-host-path"}
+    assert {r.source for r in got} == {"kyverno"}
+    assert {
+        r.source for r in kyverno.parse_report(json.loads(load("kyverno_report.json")), {})
+    } == {"KyvernoValidatingPolicy"}
 
 
 def test_kyverno_dry_run_reads_every_file_and_tolerates_exit_one(monkeypatch, tmp_path):
