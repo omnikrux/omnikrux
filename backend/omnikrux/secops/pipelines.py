@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from omnikrux.secops import reads, rules, scanner
 from omnikrux.secops.facts import Run
-from omnikrux.secops.models import Connection, Finding, Gap, Repo
+from omnikrux.secops.models import Connection, Finding, Gap, RegistryConn, Repo
 from omnikrux.secops.router import DEPENDS, fail, finding_out, iso
 
 router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
@@ -104,17 +104,27 @@ async def pipeline(request: Request, repo_id: str, pipeline: str) -> dict:
             "latest": latest, "findings": [finding_out(f, repo) for f in found]}  # fmt: skip
 
 
+def platform_of(gap: Gap, conns: dict, regs: dict) -> str:
+    """Gaps of images and registries have no code platform: they name their own source."""
+    if gap.connection_id in conns:
+        return conns[gap.connection_id].kind
+    if gap.connection_id in regs:
+        return regs[gap.connection_id].kind
+    return "cluster" if gap.connection_id.startswith("cluster:") else "trivy"
+
+
 @router.get("/not-checked")
 async def not_checked(request: Request) -> dict:
     async with request.app.state.sessionmaker() as session:
         repos = await in_scope_repos(session)
         conns = {c.id: c for c in await session.scalars(select(Connection))}
+        regs = {r.id: r for r in await session.scalars(select(RegistryConn))}
         out = []
         for g in await session.scalars(select(Gap).order_by(Gap.connection_id, Gap.field)):
             if g.repo_id is not None and g.repo_id not in repos:
                 continue
             repo = repos[g.repo_id][0] if g.repo_id else None
-            out.append({"connection_id": g.connection_id, "platform": conns[g.connection_id].kind,
+            out.append({"connection_id": g.connection_id, "platform": platform_of(g, conns, regs),
                         "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name},
                         "org": g.org, "field": g.field, "need": g.need})  # fmt: skip
     return {"not_checked": out}

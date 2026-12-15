@@ -13,6 +13,8 @@ class FakeHub:
     notices: list[dict] = field(default_factory=list)
     audit_down: bool = False
     events: list[str] = field(default_factory=list)  # audit and platform calls, in order
+    clusters: list[dict] = field(default_factory=list)
+    relay: dict[str, dict] = field(default_factory=dict)  # cluster id to its images answer
 
     def app(self) -> FastAPI:
         api = FastAPI()
@@ -41,5 +43,13 @@ class FakeHub:
         async def notify(request: Request) -> dict:
             hub.notices.append(await request.json())
             return {"sent": True}
+
+        @api.get("/internal/clusters")
+        async def clusters() -> list[dict]:
+            return hub.clusters
+
+        @api.get("/internal/relay/kubernetes/images/{cluster}/{page}")
+        async def images(cluster: str, page: int) -> dict:
+            return hub.relay.get(cluster, {"error": "unknown cluster"})
 
         return api

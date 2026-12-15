@@ -35,7 +35,8 @@ class Sec:
 
 @pytest.fixture
 def stand_in_checks(monkeypatch):
-    monkeypatch.setattr(rules, "CHECKS", fakes.CHECKS)
+    real = {k: v for k, v in rules.CHECKS.items() if k.startswith(("img.", "code."))}
+    monkeypatch.setattr(rules, "CHECKS", {**fakes.CHECKS, **real})
     monkeypatch.setattr(rules, "wanted", fakes.wanted)
     monkeypatch.setattr(rules, "scan", fakes.scan)
 
@@ -64,6 +65,7 @@ async def sec(tmp_path, stand_in_checks) -> AsyncIterator[Sec]:
             await asyncio.sleep(0.02)
         platform = fakes.FakePlatform(events=hub.events)
         app.state.make_platform = platform.make
+        app.state.tools = fakes.FakeTools(app.state)
         yield Sec(hub, app, f"http://127.0.0.1:{port}", platform)
 
 

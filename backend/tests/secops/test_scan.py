@@ -93,6 +93,8 @@ async def test_a_rate_limit_waits_and_resumes(sec, app_for):
     real = sec.state.clock
     sec.state.clock = lambda: real() + timedelta(minutes=1)
     await scanner.tick(sec.state)
+    while (await admin.get(f"/api/secops/scans/{scan['id']}")).json()["state"] == "waiting":
+        await asyncio.sleep(0.02)  # the resumed scan starts in the background
     done = await settled(admin, scan["id"])
     assert done["state"] == "done" and done["repos_done"] == 2
     assert sec.platform.trees == ["acme/a", "acme/b", "acme/b"]  # acme/a was not read twice

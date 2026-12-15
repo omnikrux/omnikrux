@@ -196,3 +196,111 @@ class Gap(Base):
     org: Mapped[str | None] = mapped_column(String, nullable=True)
     field: Mapped[str] = mapped_column(String)
     need: Mapped[str] = mapped_column(String)
+
+
+class RegistryConn(Base):
+    """A container registry account (S3). `token` is encrypted like a platform token and never
+    leaves this app."""
+
+    __tablename__ = "secops_registries"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # ghcr, dockerhub, harbor, acr
+    name: Mapped[str] = mapped_column(String)
+    base_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    username: Mapped[str | None] = mapped_column(String, nullable=True)
+    token: Mapped[bytes] = mapped_column(LargeBinary)
+    mode: Mapped[str] = mapped_column(String)  # all, chosen
+    chosen: Mapped[list] = mapped_column(JSON)  # repositories, for mode "chosen"
+    excluded: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class Image(Base):
+    """One image digest (or tag, when no digest is known) of a repository, seen running in a
+    cluster and/or listed in a registry. Findings are per `key`, not per row."""
+
+    __tablename__ = "secops_images"
+    __table_args__ = (UniqueConstraint("key", "ident"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    key: Mapped[str] = mapped_column(String, index=True)  # registry/repository
+    ident: Mapped[str] = mapped_column(String)  # the digest, else "tag:<tag>"
+    host: Mapped[str] = mapped_column(String)  # docker.io, ghcr.io, harbor.acme.dev
+    repository: Mapped[str] = mapped_column(String)
+    tag: Mapped[str | None] = mapped_column(String, nullable=True)
+    digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    workloads: Mapped[list] = mapped_column(JSON, default=list)  # where it runs
+    registry_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    pushed: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    scanned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    db_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # Trivy database used
+    signature: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    signed_checked: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    packages_cut: Mapped[bool] = mapped_column(Boolean, default=False)
+    seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ImageVuln(Base):
+    __tablename__ = "secops_image_vulns"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    image_id: Mapped[str] = mapped_column(String, index=True)
+    vuln_id: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    package: Mapped[str] = mapped_column(String)
+    installed: Mapped[str] = mapped_column(String)
+    fixed: Mapped[str | None] = mapped_column(String, nullable=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+
+
+class PackageRow(Base):
+    """A package found in an image (`source_kind` image) or a repo (`repo`), for the search."""
+
+    __tablename__ = "secops_packages"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_kind: Mapped[str] = mapped_column(String)
+    source_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String)
+    name_lower: Mapped[str] = mapped_column(String, index=True)
+    version: Mapped[str] = mapped_column(String)
+    purl: Mapped[str] = mapped_column(String, default="")
+    kind: Mapped[str] = mapped_column(String, default="")
+
+
+class Sbom(Base):
+    """The latest CycloneDX document of an image row or a repo; replaced on each scan."""
+
+    __tablename__ = "secops_sboms"
+    __table_args__ = (UniqueConstraint("source_kind", "source_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_kind: Mapped[str] = mapped_column(String)
+    source_id: Mapped[str] = mapped_column(String)
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CodeRef(Base):
+    """An image a repo's Dockerfile, manifest or Helm values names: where a newer tag is edited."""
+
+    __tablename__ = "secops_image_refs"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    repo_id: Mapped[str] = mapped_column(String, index=True)
+    path: Mapped[str] = mapped_column(String)
+    key: Mapped[str] = mapped_column(String, index=True)  # registry/repository
+    tag: Mapped[str] = mapped_column(String)
+    old: Mapped[str] = mapped_column(Text)  # the exact text window an edit replaces
+    start: Mapped[int] = mapped_column(Integer)  # where the tag text begins inside `old`
+    length: Mapped[int] = mapped_column(Integer)  # how long the tag text is
+
+
+class Trust(Base):
+    """What counts as "ours" besides the defaults: cosign public keys and keyless identities."""
+
+    __tablename__ = "secops_signing"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # key, identity
+    name: Mapped[str] = mapped_column(String)
+    issuer: Mapped[str] = mapped_column(String, default="")
+    identity: Mapped[str] = mapped_column(String, default="")  # regex
+    pem: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
