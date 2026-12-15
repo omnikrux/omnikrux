@@ -167,3 +167,21 @@ async def test_pages_stay_under_the_budget(fake_api, monkeypatch):
 
 def test_every_kind_is_listed_once():
     assert len({k.kind for k in KINDS}) == len(KINDS)
+
+
+async def test_validating_policies_are_read_when_kyverno_serves_them(fake_api):
+    group = "policies.kyverno.io"
+    assert (await read(fake_api))["installed"]["kyverno_validating_policy"] is False
+    fake_api.resources.append(
+        FakeResource(group, "v1", "validatingpolicies", "ValidatingPolicy", False)
+    )
+    fake_api.objects[f"validatingpolicies.{group}"][("", "no-privileged")] = {
+        "metadata": {"name": "no-privileged"},
+        "spec": {"validationActions": ["Audit"]},
+    }
+    got = await read(fake_api)
+    assert got["installed"]["kyverno_validating_policy"] is True
+    assert got["installed"]["kyverno"] is False
+    policy = next(o for o in got["objects"] if o["kind"] == "ValidatingPolicy")
+    assert (policy["apiVersion"], policy["spec"]) == (
+        "policies.kyverno.io/v1", {"validationActions": ["Audit"]})  # fmt: skip

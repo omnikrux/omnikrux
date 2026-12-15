@@ -64,6 +64,10 @@ KINDS = [
     Kind("HelmRepository", _flux("source"), ("v1", "v1beta2"), "helmrepositories", True),
     Kind("ClusterPolicy", KYVERNO, ("v1",), "clusterpolicies", False, "kyverno"),
     Kind("Policy", KYVERNO, ("v1",), "policies"),
+    Kind(
+        "ValidatingPolicy", "policies.kyverno.io", ("v1",), "validatingpolicies", False,
+        "kyverno_validating_policy",
+    ),
     Kind("ExternalSecret", ESO, ("v1", "v1beta1"), "externalsecrets", True, "external_secrets"),
     Kind("SecretStore", ESO, ("v1", "v1beta1"), "secretstores", True),
     Kind("ClusterSecretStore", ESO, ("v1", "v1beta1"), "clustersecretstores", True),
@@ -247,7 +251,7 @@ async def posture(api: ApiClient, page: int) -> dict:
         return {"error": words(exc, "read the cluster", cloud=isinstance(api, CloudApiClient))}
     if {k.kind: why for k, _, why, _, _ in results}.get("Namespace") == "unreadable":
         return {"error": "Couldn't read the cluster."}
-    installed = {t: False for t in ("argocd", "flux", "kyverno", "external_secrets",
+    installed = {t: False for t in ("argocd", "flux", "kyverno", "kyverno_validating_policy", "external_secrets",
                                     "trivy_compliance")}  # fmt: skip
     objects, skipped, cut = [], [], False
     for k, items, why, short, served in results:
