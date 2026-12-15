@@ -32,7 +32,3 @@ export type ConnectionView = {
   reads: string; error: string | null; // error: the platform's reason in plain words
 };
 
-export const AREAS = {
-  siem: ["SIEM (Wazuh)", "Connect a Wazuh manager to bring host alerts into one place."],
-} as const;
-export type AreaId = keyof typeof AREAS;
