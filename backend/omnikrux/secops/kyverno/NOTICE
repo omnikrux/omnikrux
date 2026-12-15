@@ -1,0 +1,7 @@
+These policies come from https://github.com/kyverno/policies (Apache License 2.0, see LICENSE),
+taken at commit 39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27. They are the ValidatingPolicy form: Kyverno 1.20
+no longer runs the older ClusterPolicy form.
+
+Changes: all are set to Audit; disallow-default-namespace reads object.metadata.namespace instead of
+namespaceObject (the CLI has no namespace object); require-image-checksum is named require-image-digest;
+require-requests-limits keeps its upstream name.

@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: default}
+spec:
+  selector: {matchLabels: {a: b}}
+  template:
+    metadata: {labels: {a: b}}
+    spec:
+      containers:
+      - name: c
+        image: nginx:latest
+        securityContext: {privileged: true}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ok, namespace: prod}
+spec:
+  containers:
+  - name: c
+    image: reg.io/x@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    resources: {requests: {cpu: 1m, memory: 1Mi}, limits: {memory: 1Mi}}
+    securityContext: {runAsNonRoot: true}
