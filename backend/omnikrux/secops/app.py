@@ -24,7 +24,17 @@ from omnikrux.appkit import (
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.secops import api, clusterapi, code, exploits, exposureapi, fixes, pipelines, scanner
+from omnikrux.secops import (
+    api,
+    clusterapi,
+    code,
+    evidence,
+    exploits,
+    exposureapi,
+    fixes,
+    pipelines,
+    scanner,
+)
 from omnikrux.secops.detections import api as detections_api
 from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
@@ -109,6 +119,7 @@ def create_app(
     app.include_router(api.router)
     app.include_router(clusterapi.router)
     app.include_router(exposureapi.router)
+    app.include_router(evidence.internal)
     app.include_router(siem_api.router)
     app.include_router(sending_api.router)
     app.include_router(detections_api.router)

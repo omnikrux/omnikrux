@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecretReport, type SecurityRead, type Trivy } from "./api";
+import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy } from "./api";
 import s from "./Compliance.module.css";
 import { day, Load, when } from "./Process";
 
@@ -21,14 +21,24 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
   return <div className={s.empty}><b>{title}</b><p>{children}</p></div>;
 }
 
-export function Security({ page }: { page: SecurityPage }) {
+// The summary page, once Security answers. "Security is on" is read from the latest scan: its facts hold the summary, an error, or nothing.
+export const SUMMARY = "security" as const;
+export const isSummary = (f: SecopsFact | null | undefined): f is SecopsSummary => !!f && "areas" in f;
+export function useSecops() {
+  const p = useProcess();
+  const e = useEvidence(p.data?.scan?.id);
+  const fact = e.data?.facts.secops;
+  return { summary: isSummary(fact) ? fact : null };
+}
+
+export function Security({ page }: { page: SecurityPage | typeof SUMMARY }) {
   const q = useProcess();
-  const head = <div className={s.head}><h2>{SECURITY_TITLE[page]}</h2></div>;
+  const head = <div className={s.head}><h2>{page === SUMMARY ? "Security" : SECURITY_TITLE[page]}</h2></div>;
   return (
     <Load q={q} what="The latest scan">{() => {
       const scan = q.data?.scan;
-      if (!scan) return <section className={s.island}>{head}<p className={s.lede}>{LEDE[page]}</p><Empty title="Nothing has been read yet">The scan on the <a href="#/compliance">Overview</a> reads every cluster and the Cloud grade.</Empty></section>;
-      return <Read id={scan.id} page={page} head={head} />;
+      if (!scan) return <section className={s.island}>{head}<p className={s.lede}>{page === SUMMARY ? SUMMARY_LEDE : LEDE[page]}</p><Empty title="Nothing has been read yet">The scan on the <a href="#/compliance">Overview</a> reads every cluster and the Cloud grade.</Empty></section>;
+      return page === SUMMARY ? <Summary id={scan.id} /> : <Read id={scan.id} page={page} head={head} />;
     }}</Load>
   );
 }
@@ -45,9 +55,76 @@ function Read({ id, page, head }: { id: string; page: SecurityPage; head: ReactN
             {head}
             <p className={s.lede}>{LEDE[page]}</p>
             <p className={s.hint}>Read by the scan of {when(scan.finished_at)}. <a href={`#/compliance/scans/${encodeURIComponent(id)}`}>See this scan's evidence</a></p>
+            {scan.facts.secops && "error" in scan.facts.secops && <p className={s.hint}>Security is not answering, showing what Kubernetes and Cloud report.</p>}
           </section>
           {!read ? <section className={s.island}><Empty title="This scan read no security summaries">Scan again on the Overview to read them.</Empty></section>
             : page === "cloud" ? <Cloud read={read.cloud} /> : <Clusters read={read} page={page} />}
+        </>
+      );
+    }}</Load>
+  );
+}
+
+const SUMMARY_LEDE = "What the Security app found, as counts. Compliance reads only the counts and never changes anything in Security. This helps you meet your own targets for fixing findings; it is not a certificate.";
+// Each area's label and the Security page that lists it .
+const AREA: Record<string, [string, string]> = {
+  cicd: ["Pipelines", "pipelines"], dockerfile: ["Dockerfiles", "repos"], platform: ["Code platforms", "repos"], identity: ["Identity", "identity"], runs: ["Pipeline runs", "pipelines"],
+  images: ["Images", "images"], code: ["Code", "code"], clusters: ["Clusters", "clusters"], exposure: ["Exposure", "exposure"],
+  siem: ["SIEM", "siem"], detections: ["Detections", "detections"],
+};
+const LEVELS = ["critical", "high", "medium", "low"] as const;
+
+function Row({ a }: { a: SecopsArea }) {
+  const [label, page] = AREA[a.area] ?? [a.area, "findings"];
+  const total = LEVELS.reduce((n, k) => n + a.open[k], 0);
+  return (
+    <li className={s.li}>
+      <span className={s.badge} data-g={a.open.critical ? "blocks" : total ? "warn" : "done"}>{a.open.critical ? `${a.open.critical} critical` : total ? `${total} open` : "Clear"}</span>
+      <span>
+        <b>{label}</b>
+        <span className={s.count}>{LEVELS.map(k => `${a.open[k]} ${k}`).join(", ")}{a.overdue > 0 && `, ${a.overdue} overdue`}</span>
+      </span>
+      <span className={s.r}>{a.last_scan_at ? `Scanned ${when(a.last_scan_at)}` : "Not scanned yet"} <a href={`#/secops/${page}`}>Open in Security</a></span>
+    </li>
+  );
+}
+
+function Summary({ id }: { id: string }) {
+  const q = useEvidence(id);
+  return (
+    <Load q={q} what="The scan">{() => {
+      const scan = q.data!;
+      const f = scan.facts.secops;
+      // Not on, or on and not answering: the four pages stay.
+      if (!isSummary(f)) return <Read id={id} page="vulnerabilities" head={<div className={s.head}><h2>{SECURITY_TITLE.vulnerabilities}</h2></div>} />;
+      const { siem, detections: d } = f;
+      return (
+        <>
+          <section className={s.island}>
+            <div className={s.head}><h2>Security</h2></div>
+            <p className={s.lede}>{SUMMARY_LEDE}</p>
+            <p className={s.hint}>Security reported this on {when(f.generated_at)}. Read by the scan of {when(scan.finished_at)}. <a href={`#/compliance/scans/${encodeURIComponent(id)}`}>See this scan's evidence</a></p>
+          </section>
+          <section className={s.island} aria-labelledby="sec-areas">
+            <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
+            {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} />)}</ul>
+              : <Empty title="Security has not scanned yet">Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</Empty>}
+          </section>
+          <section className={s.island} aria-labelledby="sec-feeds">
+            <div className={s.head}><h2 id="sec-feeds">SIEM and detections</h2></div>
+            <ul className={s.plain}>
+              <li className={s.li}>
+                <span className={s.badge} data-g={siem && (siem.sending || siem.wazuh_linked) ? "done" : "warn"}>{!siem ? "Not set up" : siem.sending || siem.wazuh_linked ? "On" : "Off"}</span>
+                <span><b>SIEM</b><span className={s.count}>{!siem ? "No destination and no Wazuh link." : `${siem.destinations} destination${siem.destinations === 1 ? "" : "s"}${siem.wazuh_linked ? ", Wazuh linked" : ""}${siem.last_sent_at ? `, last sent ${when(siem.last_sent_at)}` : ""}`}</span></span>
+                <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
+              </li>
+              <li className={s.li}>
+                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "Handled"}</span>
+                <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
+                <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
+              </li>
+            </ul>
+          </section>
         </>
       );
     }}</Load>

@@ -39,6 +39,7 @@ let status = 200;
 let view: object = fresh;
 let calls: { method: string; url: string; body?: unknown }[] = [];
 let security: object | null = null;
+let secops: object | null = null;
 let extra: Record<string, unknown> = {};
 function answer(method: string, url: string): unknown {
   const key = `${method} ${url.split("?")[0]}`;
@@ -47,7 +48,7 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/controls") return library;
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
   if (method === "POST" && url === "/api/compliance/on") return { ...view, on: true };
-  if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }], ...(security ? { security } : {}) }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
+  if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }], ...(security ? { security } : {}), ...(secops ? { secops } : {}) }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
   if (url === "/api/compliance/me") return { policies: [{ id: "access-control", title: "Access control", version: 2, body: "Least access.", accepted: false }], training: [], tasks: [] };
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
   if (url === "/api/compliance/records/risk") return [];
@@ -57,7 +58,7 @@ function answer(method: string, url: string): unknown {
   return {};
 }
 beforeEach(() => {
-  status = 200; view = fresh; calls = []; security = null; extra = {};
+  status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -548,4 +549,50 @@ it("a failing check found in another app links to that app", async () => {
   location.hash = "#/compliance";
   show();
   expect((await screen.findByRole("link", { name: "Open Calendar" })).getAttribute("href")).toBe("#/calendar");
+});
+
+describe("Security summary", () => {
+  const area = (name: string, critical: number, overdue = 0, last: string | null = at(-1)) => ({ area: name, open: { critical, high: 1, medium: 0, low: 2 }, overdue, last_scan_at: last });
+  const summary = (over: object = {}) => ({ generated_at: at(0), areas: [area("code", 2, 1), area("images", 0)], connections: 1, scanned_repos: 1, accepted: 0,
+    siem: { sending: true, destinations: 1, wazuh_linked: false, last_sent_at: at(0) }, detections: { rules_on: 4, rules_total: 5, last_7_days: { critical: 1, high: 3 }, critical_new_over_7_days: 1, falco_clusters: 1 }, ...over });
+  beforeEach(() => { view = scanned; security = { clusters: {}, cloud: null }; });
+
+  it("replaces the four tabs with one summary of counts and links into Security", async () => {
+    secops = summary();
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("Open findings by area")).toBeTruthy();
+    expect(screen.getByText("2 critical")).toBeTruthy();
+    expect(screen.getByText(/2 critical, 1 high, 0 medium, 2 low, 1 overdue/)).toBeTruthy();
+    expect(screen.getByText("3 open")).toBeTruthy();
+    expect(screen.getByText(/4 of 5 default rules on/)).toBeTruthy();
+    expect(screen.getByText("1 critical waiting")).toBeTruthy();
+    expect(screen.queryByText("Handled")).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Open in Security" })[0].getAttribute("href")).toBe("#/secops/code");
+    const hrefs = screen.getAllByRole("link", { name: "Open in Security" }).map(a => a.getAttribute("href"));
+    expect(hrefs.slice(-2)).toEqual(["#/secops/siem", "#/secops/detections"]);
+    expect(screen.queryByRole("link", { name: "Vulnerabilities" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Summary" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("says Security has not scanned yet, and shows SIEM and detections as not set up", async () => {
+    secops = summary({ areas: [], siem: null, detections: null });
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("Security has not scanned yet")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Connections" }).getAttribute("href")).toBe("#/secops/connections");
+    expect(screen.getAllByText("Not set up")).toHaveLength(2);
+  });
+
+  it("keeps the four pages when Security is off, and says so when it is on but not answering", async () => {
+    go("#/compliance/vulnerabilities");
+    const { unmount } = show();
+    expect(await screen.findByRole("link", { name: "Vulnerabilities" })).toBeTruthy();
+    expect(screen.queryByText(/Security is not answering/)).toBeNull();
+    unmount();
+    secops = { error: "Security is not responding." };
+    show();
+    expect(await screen.findByText("Security is not answering, showing what Kubernetes and Cloud report.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Vulnerabilities" })).toBeTruthy();
+  });
 });

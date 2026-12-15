@@ -47,6 +47,7 @@ class FakeHub:
     # The relays to Monitoring's and Calendar's evidence; None: not installed
     alerting: dict | tuple | None = None
     on_call: dict | tuple | None = None
+    secops: dict | tuple | None = None  # the relay to Security's evidence; None: not installed
 
     def now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -140,6 +141,10 @@ class FakeHub:
         @api.get("/internal/relay/monitoring/evidence")
         async def alerting_evidence(request: Request) -> dict:
             return hub._relay(request, hub.alerting)
+
+        @api.get("/internal/relay/secops/evidence")
+        async def secops_evidence(request: Request) -> dict:
+            return hub._relay(request, hub.secops)
 
         @api.get("/internal/relay/calendar/evidence")
         async def calendar_evidence(request: Request) -> dict:
