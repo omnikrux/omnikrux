@@ -33,7 +33,9 @@ async def test_resource_graph_maps_kinds_states_facts_and_pages():
         {"id": VM, "name": "web", "type": "Microsoft.Compute/virtualMachines", "location": "westeurope",
          "subscriptionId": "s1", "tags": {"env": "prod"}, "properties": {
              "extended": {"instanceView": {"powerState": {"code": "PowerState/deallocated"}}},
-             "provisioningState": "Succeeded", "timeCreated": "2026-01-01T00:00:00Z"}},
+             "provisioningState": "Succeeded", "timeCreated": "2026-01-01T00:00:00Z",
+             "storageProfile": {"osDisk": {"osType": "Linux"},
+                                "imageReference": {"offer": "ubuntu-24_04-lts", "sku": "server"}}}},
         {"id": VM + "-d1", "name": "d1", "type": "Microsoft.Compute/disks", "subscriptionId": "s1",
          "managedBy": VM.upper(), "properties": {"provisioningState": "Succeeded"}}], "$skipToken": "next"}  # fmt: skip
     second = {"data": [
@@ -50,7 +52,7 @@ async def test_resource_graph_maps_kinds_states_facts_and_pages():
     assert (
         by["web"].kind == "vm"
         and by["web"].state == "deallocated"
-        and by["web"].facts == {"disks": 1}
+        and by["web"].facts == {"disks": 1, "os": "linux", "os_detail": "ubuntu-24_04-lts server"}
     )
     assert by["web"].tags == {"env": "prod"} and by["web"].created_at.year == 2026
     assert by["d1"].kind == "disk" and by["d1"].state == "succeeded"

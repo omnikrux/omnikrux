@@ -155,12 +155,20 @@ def held(runs, environment_id: str):
         runs.release(environment_id)
 
 
-async def record(state, actor: str, action, name: str, details: dict, message: str | None = None):
+async def record(
+    state,
+    actor: str,
+    action,
+    name: str,
+    details: dict,
+    message: str | None = None,
+    kind: str = "environment",
+):
     """A closed record of a step that is itself the change (a request, a decision); 503 when the
     hub can't write it, and then nothing changes."""
     try:
         rid = await state.audit.begin_app(
-            AppAuditEntry(actor, "infra", action, "environment", name, details)
+            AppAuditEntry(actor, "infra", action, kind, name, details)
         )
     except AuditUnavailable as exc:
         raise fail(503, "audit_unavailable", no_audit_message(exc)) from None

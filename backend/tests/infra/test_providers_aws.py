@@ -31,7 +31,8 @@ async def test_direct_reads_map_kinds_states_facts():
     when = datetime(2026, 1, 1, tzinfo=UTC)
     instance = {"InstanceId": "i-1", "State": {"Name": "running"}, "LaunchTime": when,
                 "PrivateIpAddress": "10.0.0.4", "Tags": [{"Key": "Name", "Value": "web"}],
-                "BlockDeviceMappings": [{}, {}]}  # fmt: skip
+                "BlockDeviceMappings": [{}, {}], "Platform": "windows",
+                "PlatformDetails": "Windows"}  # fmt: skip
     ctx = make_ctx(CREDS, aws=reads({
         ("ec2", "describe_instances"): {"Reservations": [{"Instances": [instance]}]},
         ("acm", "list_certificates"): {"CertificateSummaryList": [
@@ -49,7 +50,9 @@ async def test_direct_reads_map_kinds_states_facts():
     got = await aws.collect(ctx)
     by = {r.native_id: r for r in got.resources}
     assert by[ARN].kind == "vm" and by[ARN].state == "running" and by[ARN].name == "web"
-    assert by[ARN].facts == {"disks": 2} and by[ARN].ips == ["10.0.0.4"]
+    assert by[ARN].facts == {"disks": 2, "os": "windows", "os_detail": "Windows"} and by[
+        ARN
+    ].ips == ["10.0.0.4"]
     assert by["arn:rds"].state == "available" and by["arn:eks"].kind == "kubernetes"
     assert by["arn:acm"].facts["expires"].startswith("2026-01-01")
     assert by["arn:aws:route53:::hostedzone/Z1"].kind == "dns"
