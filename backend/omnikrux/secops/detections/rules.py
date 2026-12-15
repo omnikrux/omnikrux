@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from omnikrux.secops.rules.base import mask, register
 
@@ -358,8 +359,6 @@ def falco(al: dict, cluster: dict, ctx: Ctx) -> Match | None:
 
 def hosts_of(registries: list[tuple[str, str | None]]) -> set[str]:
     """Registry hosts from (kind, base_url) rows."""
-    from urllib.parse import urlsplit
-
     out: set[str] = set()
     for kind, url in registries:
         if kind == "ghcr":

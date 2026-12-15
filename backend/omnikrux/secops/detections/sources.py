@@ -75,11 +75,19 @@ async def _save(state, session, found: list, on: set[str]) -> list[str]:
     return notices
 
 
+def old_first(first: bool, now, when) -> bool:
+    """A match older than 24 h found on a source's first read is history; it is counted, not stored."""
+    return first and now - when > RECENT
+
+
 async def poll_omnikrux(state, ctx, on, now) -> None:
     async with state.sessionmaker() as session:
-        cur = (await store.get(session, "cur:omnikrux")).get("after") or 0
-    found, after = [], cur
-    for _ in range(PAGES):
+        cur = (await store.get(session, "cur:omnikrux")).get("after")
+    first = cur is None
+    found, after, dropped = [], cur or 0, 0
+    # shortcut: the first read walks the feed to its end once and keeps only the last page, upgrade
+    # when the hub can answer "the newest N" directly.
+    for _ in range(10_000 if first else PAGES):
         got, why = await call(state, "GET", f"/internal/secops/audit?after={after}&limit=1000")
         if why:
             async with state.sessionmaker() as session:
@@ -94,17 +102,29 @@ async def poll_omnikrux(state, ctx, on, now) -> None:
                 await session.commit()
             return
         items = got.get("items") or []
+        if first:
+            found, dropped = [], 0
         for rec in items:
             when = R.parse_time(rec["at"])
-            if now - when <= RECENT and (m := R.omnikrux(rec, ctx)):
-                found.append((m, "omnikrux", str(rec["id"]), when))
+            if m := R.omnikrux(rec, ctx):
+                if old_first(first, now, when):
+                    dropped += 1
+                else:
+                    found.append((m, "omnikrux", str(rec["id"]), when))
         after = got.get("next_after") or after
         if len(items) < 1000:
             break
     async with state.sessionmaker() as session:
         notices = await _save(state, session, found, on)
         await store.put(session, "cur:omnikrux", {"after": after})
-        await set_row(session, "omnikrux", now, source="omnikrux", place="OmniKrux audit log")
+        await set_row(
+            session,
+            "omnikrux",
+            now,
+            source="omnikrux",
+            place="OmniKrux audit log",
+            skipped_old=dropped,
+        )
         await session.commit()
     await store.notify_all(state, notices)
 
@@ -112,36 +132,57 @@ async def poll_omnikrux(state, ctx, on, now) -> None:
 async def poll_cluster(state, cluster, ctx, on, now) -> None:
     cid, name = str(cluster["id"]), str(cluster.get("name") or cluster["id"])
     c = {"id": cid, "name": name}
+    # Every relay call comes first; the database is written once, afterwards, in one short block.
+    async with state.sessionmaker() as session:
+        ev_cur = (await store.get(session, f"cur:events:{cid}")).get("after")
+        fa_cur = (await store.get(session, f"cur:falco:{cid}")).get("after")
+    got, ev_why = await call(state, "POST", f"{KUBE}events/{cid}", {"after": ev_cur, "limit": 1000})
+    st, st_why = await call(state, "GET", f"{KUBE}falco/{cid}/state")
+    alerts, al_cur, al_why = [], fa_cur, None
+    if not st_why and st.get("installed"):
+        for _ in range(4):
+            page, al_why = await call(
+                state, "POST", f"{KUBE}falco/{cid}/alerts", {"after": al_cur, "limit": 500}
+            )
+            if al_why:
+                break
+            alerts += page.get("alerts") or []
+            al_cur = page.get("cursor") or al_cur
+            if len(page.get("alerts") or []) < 500:
+                break
     notices: list[str] = []
-    # Events
     async with state.sessionmaker() as session:
-        cur = (await store.get(session, f"cur:events:{cid}")).get("after")
-    got, why = await call(state, "POST", f"{KUBE}events/{cid}", {"after": cur, "limit": 1000})
-    async with state.sessionmaker() as session:
-        if why:
+        if ev_why:
             await set_row(
-                session, f"events:{cid}", now, source="events", place=name, error=say(why)
+                session, f"events:{cid}", now, source="events", place=name, error=say(ev_why)
             )
         else:
-            found = [(m, "events", f"{cid}:{ev['uid']}", R.parse_time(ev["time"])) for ev in got.get("events") or []
-                     if now - R.parse_time(ev["time"]) <= RECENT and (m := R.kube_event(ev, c, ctx))]  # fmt: skip
+            first, dropped, found = ev_cur is None, 0, []
+            for ev in got.get("events") or []:
+                when = R.parse_time(ev["time"])
+                if m := R.kube_event(ev, c, ctx):
+                    if old_first(first, now, when):
+                        dropped += 1
+                    else:
+                        found.append((m, "events", f"{cid}:{ev['uid']}", when))
             notices += await _save(state, session, found, on)
             await store.put(session, f"cur:events:{cid}", {"after": got.get("cursor")})
-            await set_row(session, f"events:{cid}", now, source="events", place=name)
-        await session.commit()
-    # Falco and the API audit log
-    st, why = await call(state, "GET", f"{KUBE}falco/{cid}/state")
-    async with state.sessionmaker() as session:
-        if why:
-            await set_row(session, f"falco:{cid}", now, source="falco", place=name, error=say(why))
-            await session.commit()
-            return
-        await _falco(state, session, c, st, ctx, on, now, notices)
+            await set_row(
+                session, f"events:{cid}", now, source="events", place=name, skipped_old=dropped
+            )
+        if st_why:
+            await set_row(
+                session, f"falco:{cid}", now, source="falco", place=name, error=say(st_why)
+            )
+        else:
+            notices += await _falco(
+                state, session, c, st, ctx, on, now, alerts, fa_cur, al_cur, al_why
+            )
         await session.commit()
     await store.notify_all(state, notices)
 
 
-async def _falco(state, session, c, st, ctx, on, now, notices) -> None:
+async def _falco(state, session, c, st, ctx, on, now, alerts, was, cur, why) -> list[str]:
     cid, name = c["id"], c["name"]
     k8s = st.get("k8saudit")
     if k8s is None:
@@ -166,22 +207,14 @@ async def _falco(state, session, c, st, ctx, on, now, notices) -> None:
             state="not_installed",
             falco=st,
         )
-        return
-    cur = (await store.get(session, f"cur:falco:{cid}")).get("after")
-    found = []
-    for _ in range(4):
-        got, why = await call(
-            state, "POST", f"{KUBE}falco/{cid}/alerts", {"after": cur, "limit": 500}
-        )
-        if why:
-            await set_row(
-                session, f"falco:{cid}", now, source="falco", place=name, error=say(why), falco=st
-            )
-            break
-        alerts = got.get("alerts") or []
-        for al in alerts:
-            when = R.parse_time(al["time"])
-            if now - when <= RECENT and (m := R.falco(al, c, ctx)):
+        return []
+    first, dropped, found = was is None, 0, []
+    for al in alerts:
+        when = R.parse_time(al["time"])
+        if m := R.falco(al, c, ctx):
+            if old_first(first, now, when):
+                dropped += 1
+            else:
                 found.append(
                     (
                         m,
@@ -190,15 +223,17 @@ async def _falco(state, session, c, st, ctx, on, now, notices) -> None:
                         when,
                     )
                 )
-        cur = got.get("cursor") or cur
-        if len(alerts) < 500:
-            flow = "alerts_flowing" if st.get("last_alert_at") or alerts else "no_alerts"
-            await set_row(
-                session, f"falco:{cid}", now, source="falco", place=name, state=flow, falco=st
-            )
-            break
-    notices += await _save(state, session, found, on)
+    if why:
+        await set_row(
+            session, f"falco:{cid}", now, source="falco", place=name, error=say(why), falco=st
+        )
+    else:
+        flow = "alerts_flowing" if st.get("last_alert_at") or alerts else "no_alerts"
+        await set_row(session, f"falco:{cid}", now, source="falco", place=name, state=flow, falco=st,
+                      skipped_old=dropped)  # fmt: skip
+    notices = await _save(state, session, found, on)
     await store.put(session, f"cur:falco:{cid}", {"after": cur})
+    return notices
 
 
 async def poll_cloud(state, ctx, on, now) -> None:
@@ -223,8 +258,14 @@ async def poll_cloud(state, ctx, on, now) -> None:
             await session.commit()
             return
         events = got.get("events") or []
-        found = [(m, "cloud", f"{ev['account_id']}:{ev['id']}", R.parse_time(ev["time"])) for ev in events
-                 if now - R.parse_time(ev["time"]) <= RECENT and (m := R.cloud(ev, ctx))]  # fmt: skip
+        found, dropped = [], {}
+        for ev in events:
+            when = R.parse_time(ev["time"])
+            if m := R.cloud(ev, ctx):
+                if old_first(str(ev["account_id"]) not in cur, now, when):
+                    dropped[str(ev["account_id"])] = dropped.get(str(ev["account_id"]), 0) + 1
+                else:
+                    found.append((m, "cloud", f"{ev['account_id']}:{ev['id']}", when))
         notices = await _save(state, session, found, on)
         await store.put(session, "cur:cloud", {"after": {**cur, **(got.get("cursors") or {})}})
         errors = {
@@ -238,9 +279,14 @@ async def poll_cloud(state, ctx, on, now) -> None:
             place = names.get(aid) or next(
                 (str(e["account_name"]) for e in events if str(e["account_id"]) == aid), aid
             )
-            await set_row(
-                session, f"cloud:{aid}", now, source="cloud", place=place, error=errors.get(aid)
-            )
+            await set_row(session, f"cloud:{aid}", now, source="cloud", place=place, error=errors.get(aid),
+                          skipped_old=dropped.get(aid, 0))  # fmt: skip
+        if isinstance(ident, dict) and isinstance(
+            ident.get("accounts"), list
+        ):  # Cloud still lists them
+            for k in await _src_keys(session):
+                if k.startswith("cloud:") and k[6:] not in names.keys() | accounts:
+                    await session.delete(await session.get(store.DetectionState, f"src:{k}"))
         await session.commit()
     await store.notify_all(state, notices)
 

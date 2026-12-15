@@ -148,3 +148,61 @@ def test_offsets_become_utc_and_cloud_resource_is_not_in_place_text():
     assert R.parse_time("2026-12-15T11:00:00+01:00").hour == 10
     cloud = {"kind": "cloud", "resource": "alice"}
     assert "alice" not in store.safe_place("cloud", cloud)
+
+
+FALCO = {"installed": True, "k8saudit": None, "last_alert_at": None}
+ALERT = {"id": "a1", "time": NOW.isoformat(), "rule": "Terminal shell in container", "priority": "Notice",
+         "source": "syscall", "output": "x", "fields": {"k8s_ns": "ns", "k8s_pod": "p"}}  # fmt: skip
+
+
+class Order(Hub):
+    """A hub that records, per relay call, whether the database was free to write (no open write)."""
+
+    def __init__(self, answers):
+        super().__init__(answers)
+        self.writer_open = []
+
+    async def call(self, method, path, body=None, person=None):
+        self.writer_open.append(path)
+        return await super().call(method, path, body, person)
+
+
+async def test_cluster_poll_reads_s7a_shapes_before_it_writes(sec, app_for):
+    state = sec.state
+    state.clock = lambda: NOW
+    old = {**ALERT, "id": "a0", "time": (NOW - dt.timedelta(hours=30)).isoformat()}
+    state.hub = Order({"/internal/clusters": [{"id": "c1", "name": "k", "environment": "dev"}],
+                       "/internal/secops/audit": {"items": [], "next_after": 0},
+                       "/internal/relay/kubernetes/events/c1": {"events": [], "cursor": "t|1"},
+                       "/internal/relay/kubernetes/falco/c1/state": FALCO,
+                       "/internal/relay/kubernetes/falco/c1/alerts": {"alerts": [old, ALERT], "cursor": "t|2"},
+                       "/internal/relay/infra/audit-events": HubUnreachable("down")})  # fmt: skip
+    await sources.poll(state)
+    admin = await app_for("admin")
+    items = (await admin.get("/api/secops/detections?source=falco")).json()["items"]
+    assert [i["place"]["namespace"] for i in items] == [
+        "ns"
+    ]  # the 30 h old alert on a first read is counted
+    rows = {r["key"]: r for r in (await admin.get("/api/secops/detections/sources")).json()}
+    assert rows["falco:c1"]["skipped_old"] == 1
+    async with state.sessionmaker() as session:
+        assert (await store.get(session, "cur:falco:c1"))["after"] == "t|2"
+
+
+async def test_after_an_outage_old_matches_are_kept_and_gone_cloud_rows_removed(sec, app_for):
+    state = sec.state
+    state.clock = lambda: NOW
+    async with state.sessionmaker() as session:
+        await store.put(session, "cur:omnikrux", {"after": 3})
+        await sources.set_row(session, "cloud:gone", NOW, source="cloud", place="Old account")
+        await session.commit()
+    stale = rec("compliance_off", NOW - dt.timedelta(hours=30)) | {"id": 4}
+    state.hub = Hub({"/internal/clusters": [],
+                     "/internal/secops/audit": {"items": [stale], "next_after": 4},
+                     "/internal/relay/infra/audit-events": {"events": [], "cursors": {"a1": "x"}, "errors": []},
+                     "/internal/relay/infra/identity": {"accounts": [{"id": "a1", "name": "Prod AWS"}]}})  # fmt: skip
+    await sources.poll(state)
+    admin = await app_for("admin")
+    assert len((await admin.get("/api/secops/detections")).json()["items"]) == 1
+    keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}
+    assert "cloud:a1" in keys and "cloud:gone" not in keys

@@ -14,7 +14,7 @@ from sqlalchemy import and_, or_, select
 from omnikrux.audit.store import actor_of
 from omnikrux.secops.detections import rules as R
 from omnikrux.secops.detections import store
-from omnikrux.secops.models import Detection, DetectionRule, utc
+from omnikrux.secops.models import Detection, DetectionRule, DetectionState, utc
 from omnikrux.secops.router import WRITE, audited, fail, names_hidden, refuse_cross_origin
 from omnikrux.secops.siem import plans
 from omnikrux.security.identity import role_check
@@ -136,8 +136,6 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
 @router.get("/sources")
 async def sources(request: Request) -> list[dict]:
     async with request.app.state.sessionmaker() as session:
-        from omnikrux.secops.models import DetectionState
-
         rows = [
             r.data
             for r in await session.scalars(
