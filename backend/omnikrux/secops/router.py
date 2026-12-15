@@ -1,0 +1,516 @@
+"""Every route under /api/secops, except the fix PRs (`fixes.py`).
+
+Viewers read everything. Operators start scans, set owners, accept findings and open fix PRs.
+Admins add, change and remove connections and turn checks off or on.
+
+GET    /connections                    the connections, no token, with their latest scan
+POST   /connections                    add one {kind, name, base_url?, token, mode, chosen, excluded};
+                                       its first scan starts at once
+PATCH  /connections/{id}               change any of those fields (a new token replaces the old)
+DELETE /connections/{id}               remove it with its repos, findings, fixes and scans
+GET    /connections/{id}/repos         every repo its token listed, in scope or not (to tick Chosen)
+POST   /scans {connection_id?}         scan one connection, or all; the running one if one is going
+GET    /scans/{id}                     a scan's progress
+GET    /repos                          the repos in scope, with state and score (null: not checked)
+GET    /findings?status=&repo_id=&area=&severity=   worst first; status defaults to open
+GET    /findings/{id}                  one finding with its edits, steps and latest fix PR
+PATCH  /findings/{id} {owner}          set or clear the owner
+POST   /findings/{id}/accept {reason, until}   accepted until that day (at most a year)
+POST   /findings/{id}/reopen           ends an acceptance
+GET    /checks                         every check, with where it is turned off
+POST   /checks/off {check, repo_id?}   turn a check off for one repo, or for all
+DELETE /checks/off/{id}                turn it back on (the next scan finds its hits again)
+
+Every change writes its audit record first; no audit, no change (503)."""
+
+from datetime import date, timedelta
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import func, select
+
+from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.secops import rules, scanner
+from omnikrux.secops.models import CheckOff, Connection, Finding, Fix, Repo, Scan, new_id, utc
+from omnikrux.security.identity import role_check
+from omnikrux.web_security import is_cross_origin
+
+ACCEPT_DAYS = 365
+LIST_LIMIT = 2000  # shortcut: findings lists stop here, paging when a company has more
+STATUSES = ("open", "accepted", "fixed", "gone")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def fail(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, {"code": code, "message": message})
+
+
+async def refuse_cross_origin(request: Request) -> None:
+    """Reads too: another site's page must not read the company's findings."""
+    if is_cross_origin(request):
+        raise fail(403, "cross_origin", "Cross-origin request refused")
+
+
+ROLES = role_check(
+    "secops",
+    admin=frozenset({"/api/secops/connections", "/api/secops/connections/{connection_id}",
+                     "/api/secops/checks/off", "/api/secops/checks/off/{off_id}"}),
+)  # fmt: skip
+DEPENDS = [Depends(refuse_cross_origin), Depends(ROLES)]
+router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
+
+
+async def one_writer(request: Request):
+    """Every change checks, then writes: one at a time, so two clicks never make two."""
+    async with request.app.state.writing:
+        yield
+
+
+WRITE = [Depends(one_writer)]
+
+
+async def audited(request: Request, action: Action, kind: str, name: str, details: dict, work):
+    """Write "started", do `work`, finish the record; 503 and nothing done when it can't be
+    written."""
+    state = request.app.state
+    entry = AppAuditEntry(actor_of(request), "secops", action, kind, name, details)
+    try:
+        record = await state.audit.begin_app(entry)
+    except AuditUnavailable as exc:
+        raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+    try:
+        result = await work()
+    except Exception:
+        await state.audit.finish(record, "failed", "The change could not be saved.")
+        raise
+    await state.audit.finish(record, "succeeded")
+    return result
+
+
+def iso(moment) -> str | None:
+    return (
+        None if moment is None else (utc(moment) if hasattr(moment, "hour") else moment).isoformat()
+    )
+
+
+# --- connections ---------------------------------------------------------------------------
+
+Name = Annotated[str, Field(min_length=1, max_length=300)]
+Names = Annotated[list[Name], Field(max_length=5000)]
+
+
+def checked_url(kind: str, base_url: str | None) -> str | None:
+    """HTTPS, or plain HTTP to this machine only: the token goes in every request's header."""
+    if not base_url:
+        if kind == "azure":
+            raise fail(422, "base_url_needed",
+                       "Azure DevOps needs the organization address, like https://dev.azure.com/acme.")  # fmt: skip
+        return None
+    try:
+        parts = urlsplit(base_url)
+        host = parts.hostname
+    except ValueError:
+        host = None
+    plain = parts.scheme == "http" and host in LOOPBACK if host else False
+    if (
+        not host
+        or (parts.scheme != "https" and not plain)
+        or parts.username
+        or parts.query
+        or parts.fragment
+    ):
+        raise fail(422, "base_url_invalid",
+                   "Give the address as https://host (plain http only for this machine).")  # fmt: skip
+    return base_url.rstrip("/")
+
+
+class ConnectionIn(BaseModel):
+    kind: Literal["github", "gitlab", "azure"]
+    name: Annotated[str, Field(min_length=1, max_length=100)]
+    base_url: Annotated[str, Field(max_length=300)] | None = None
+    token: Annotated[SecretStr, Field(min_length=1, max_length=4000)]
+    mode: Literal["all", "chosen"] = "all"
+    chosen: Names = []
+    excluded: Names = []
+
+
+class ConnectionChange(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    base_url: Annotated[str, Field(max_length=300)] | None = None
+    token: Annotated[SecretStr, Field(min_length=1, max_length=4000)] | None = None
+    mode: Literal["all", "chosen"] | None = None
+    chosen: Names | None = None
+    excluded: Names | None = None
+
+
+def scan_out(scan: Scan | None) -> dict | None:
+    if scan is None:
+        return None
+    return {"id": scan.id, "connection_id": scan.connection_id, "repo_id": scan.repo_id,
+            "state": scan.state, "started_at": iso(scan.started_at), "started_by": scan.started_by,
+            "finished_at": iso(scan.finished_at), "resume_at": iso(scan.resume_at),
+            "repos_total": scan.repos_total, "repos_done": scan.repos_done,
+            "new_findings": scan.new_findings, "error": scan.error}  # fmt: skip
+
+
+async def connection_out(session, conn: Connection) -> dict:
+    latest = (await session.scalars(
+        select(Scan).where(Scan.connection_id == conn.id).order_by(Scan.started_at.desc()).limit(1)
+    )).first()  # fmt: skip
+    return {"id": conn.id, "kind": conn.kind, "name": conn.name, "base_url": conn.base_url,
+            "mode": conn.mode, "chosen": conn.chosen, "excluded": conn.excluded,
+            "created_at": iso(conn.created_at), "created_by": conn.created_by,
+            "token_set": True, "scan": scan_out(latest)}  # fmt: skip
+
+
+async def connection_or_404(session, connection_id: str) -> Connection:
+    conn = await session.get(Connection, connection_id)
+    if conn is None:
+        raise fail(404, "not_found", "This connection no longer exists.")
+    return conn
+
+
+@router.get("/connections")
+async def connections(request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        rows = await session.scalars(select(Connection).order_by(Connection.created_at))
+        return {"connections": [await connection_out(session, c) for c in rows]}
+
+
+@router.post("/connections", status_code=201, dependencies=WRITE)
+async def add_connection(body: ConnectionIn, request: Request) -> dict:
+    state = request.app.state
+    conn = Connection(
+        id=new_id("conn"), kind=body.kind, name=body.name.strip(),
+        base_url=checked_url(body.kind, body.base_url),
+        token=state.box.encrypt(body.token.get_secret_value().strip().encode()),
+        mode=body.mode, chosen=body.chosen, excluded=body.excluded, created_by=actor_of(request),
+    )  # fmt: skip
+    details = {"kind": conn.kind, "base_url": conn.base_url, "mode": conn.mode}
+
+    async def work():
+        async with state.sessionmaker() as session:
+            session.add(conn)
+            await session.commit()
+
+    await audited(request, "secops_connection_add", "connection", conn.name, details, work)
+    await scanner.start(state, conn.id, actor_of(request))
+    async with state.sessionmaker() as session:
+        return await connection_out(session, await session.get(Connection, conn.id))
+
+
+@router.patch("/connections/{connection_id}", dependencies=WRITE)
+async def change_connection(connection_id: str, body: ConnectionChange, request: Request) -> dict:
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        conn = await connection_or_404(session, connection_id)
+        changed = body.model_dump(exclude_unset=True)
+        if "base_url" in changed:
+            conn.base_url = checked_url(conn.kind, body.base_url)
+        for field in ("name", "mode", "chosen", "excluded"):
+            if changed.get(field) is not None:
+                setattr(conn, field, changed[field].strip() if field == "name" else changed[field])
+        if body.token is not None:
+            conn.token = state.box.encrypt(body.token.get_secret_value().strip().encode())
+        details = {"fields": sorted(changed)}  # never the token itself
+
+        async def work():
+            await session.commit()
+
+        await audited(request, "secops_connection_change", "connection", conn.name, details, work)
+        return await connection_out(session, conn)
+
+
+@router.delete("/connections/{connection_id}", status_code=204, dependencies=WRITE)
+async def remove_connection(connection_id: str, request: Request) -> None:
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        conn = await connection_or_404(session, connection_id)
+        going = await scanner.running_scan(session, connection_id)
+        if going is not None and (task := state.scans.get(going.id)) is not None:
+            task.cancel()
+
+        async def work():
+            await scanner.forget(session, connection_id)
+            await session.delete(conn)
+            await session.commit()
+
+        await audited(request, "secops_connection_remove", "connection", conn.name,
+                      {"kind": conn.kind}, work)  # fmt: skip
+
+
+@router.get("/connections/{connection_id}/repos")
+async def connection_repos(connection_id: str, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        conn = await connection_or_404(session, connection_id)
+        rows = await session.scalars(
+            select(Repo).where(Repo.connection_id == conn.id).order_by(Repo.full_name)
+        )
+        return {"repos": [await repo_out(session, r, conn) for r in rows]}
+
+
+# --- scans and repos -----------------------------------------------------------------------
+
+
+class ScanIn(BaseModel):
+    connection_id: Annotated[str, Field(max_length=100)] | None = None
+
+
+@router.post("/scans", status_code=202)
+async def scan(body: ScanIn, request: Request) -> dict:
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        if body.connection_id is not None:
+            ids = [(await connection_or_404(session, body.connection_id)).id]
+        else:
+            ids = list(await session.scalars(select(Connection.id)))
+    if not ids:
+        raise fail(409, "no_connection", "Connect GitHub, GitLab or Azure DevOps first.")
+    started = [await scanner.start(state, i, actor_of(request)) for i in ids]
+    return {"scans": [scan_out(s) for s in started]}
+
+
+@router.get("/scans/{scan_id}")
+async def scan_state(scan_id: str, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        found = await session.get(Scan, scan_id)
+        if found is None:
+            raise fail(404, "not_found", "This scan no longer exists.")
+        return scan_out(found)
+
+
+async def repo_out(session, row: Repo, conn: Connection) -> dict:
+    checked = row.state in ("checked", "partly")
+    found = list(await session.scalars(select(Finding).where(Finding.repo_id == row.id)))
+    open_by = {s: sum(f.status == "open" and f.severity == s for f in found)
+               for s in scanner.SEVERITY_ORDER}  # fmt: skip
+    return {"id": row.id, "connection_id": row.connection_id, "full_name": row.full_name,
+            "url": row.url, "default_branch": row.default_branch, "public": row.public,
+            "archived": row.archived, "listed": row.listed,
+            "in_scope": scanner.in_scope(conn, row.full_name), "state": row.state,
+            "note": row.note, "files_read": row.files_read, "checked_at": iso(row.checked_at),
+            "score": scanner.score(found) if checked else None,
+            "open": open_by if checked else None}  # fmt: skip
+
+
+@router.get("/repos")
+async def repos(request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        conns = {c.id: c for c in await session.scalars(select(Connection))}
+        rows = await session.scalars(select(Repo).where(Repo.listed).order_by(Repo.full_name))
+        return {"repos": [await repo_out(session, r, conns[r.connection_id])
+                          for r in rows if scanner.in_scope(conns[r.connection_id], r.full_name)]}  # fmt: skip
+
+
+# --- findings ------------------------------------------------------------------------------
+
+
+def fix_out(fix: Fix | None) -> dict | None:
+    if fix is None:
+        return None
+    return {"id": fix.id, "finding_id": fix.finding_id, "status": fix.status,
+            "branch": fix.branch, "title": fix.title, "diff": fix.diff,
+            "can_write": fix.can_write, "number": fix.number, "url": fix.url,
+            "error": fix.error, "created_at": iso(fix.created_at), "created_by": fix.created_by,
+            "opened_at": iso(fix.opened_at), "opened_by": fix.opened_by}  # fmt: skip
+
+
+def finding_out(f: Finding, repo: Repo | None, fix: Fix | None = None, full: bool = False) -> dict:
+    out = {"id": f.id, "check": f.check_id, "area": f.area, "system": f.system,
+           "severity": f.severity, "title": f.title,
+           "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
+                                              "url": repo.url},
+           "path": f.path, "line": f.line, "status": f.status, "owner": f.owner,
+           "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
+           "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
+           "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,
+           "fixable": bool(f.edits)}  # fmt: skip
+    if full:
+        out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": f.edits,
+                "fix": fix_out(fix)}  # fmt: skip
+    return out
+
+
+@router.get("/findings")
+async def findings(
+    request: Request,
+    status: Literal["open", "accepted", "fixed", "gone", "all"] = "open",
+    repo_id: str | None = None,
+    area: Literal["cicd", "dockerfile"] | None = None,
+    severity: Literal["critical", "high", "medium", "low"] | None = None,
+) -> dict:
+    query = select(Finding)
+    if status != "all":
+        query = query.where(Finding.status == status)
+    if repo_id is not None:
+        query = query.where(Finding.repo_id == repo_id)
+    if area is not None:
+        query = query.where(Finding.area == area)
+    if severity is not None:
+        query = query.where(Finding.severity == severity)
+    async with request.app.state.sessionmaker() as session:
+        found = list(await session.scalars(query))
+        repos_by = {r.id: r for r in await session.scalars(select(Repo))}
+    found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.due or date.max,
+                              f.first_seen))  # fmt: skip
+    return {"findings": [finding_out(f, repos_by.get(f.repo_id)) for f in found[:LIST_LIMIT]],
+            "truncated": len(found) > LIST_LIMIT}  # fmt: skip
+
+
+async def finding_or_404(session, finding_id: str) -> Finding:
+    found = await session.get(Finding, finding_id)
+    if found is None:
+        raise fail(404, "not_found", "This finding no longer exists.")
+    return found
+
+
+async def latest_fix(session, finding_id: str) -> Fix | None:
+    query = select(Fix).where(Fix.finding_id == finding_id).order_by(Fix.created_at.desc())
+    return (await session.scalars(query.limit(1))).first()
+
+
+async def full_finding(session, f: Finding) -> dict:
+    return finding_out(f, await session.get(Repo, f.repo_id), await latest_fix(session, f.id), True)
+
+
+@router.get("/findings/{finding_id}")
+async def finding(finding_id: str, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        return await full_finding(session, await finding_or_404(session, finding_id))
+
+
+class OwnerIn(BaseModel):
+    owner: Annotated[str, Field(max_length=200)] | None
+
+
+@router.patch("/findings/{finding_id}", dependencies=WRITE)
+async def set_owner(finding_id: str, body: OwnerIn, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        f = await finding_or_404(session, finding_id)
+        f.owner = (body.owner or "").strip() or None
+
+        async def work():
+            await session.commit()
+
+        await audited(request, "secops_owner_set", "finding", f.title,
+                      {"finding": f.id, "owner": f.owner}, work)  # fmt: skip
+        return await full_finding(session, f)
+
+
+class AcceptIn(BaseModel):
+    reason: Annotated[str, Field(min_length=1, max_length=2000)]
+    until: date
+
+
+@router.post("/findings/{finding_id}/accept", dependencies=WRITE)
+async def accept(finding_id: str, body: AcceptIn, request: Request) -> dict:
+    state = request.app.state
+    today = state.clock().date()
+    if not today < body.until <= today + timedelta(days=ACCEPT_DAYS):
+        raise fail(422, "until_invalid", "Pick an end date after today and at most a year away.")
+    if not body.reason.strip():
+        raise fail(422, "reason_needed", "Say why this is accepted.")
+    async with state.sessionmaker() as session:
+        f = await finding_or_404(session, finding_id)
+        if f.status != "open":
+            raise fail(409, "not_open", "Only an open finding can be accepted.")
+        f.status, f.accept_reason, f.accept_until = "accepted", body.reason.strip(), body.until
+        f.accepted_by = actor_of(request)
+        details = {"finding": f.id, "check": f.check_id, "until": body.until.isoformat(),
+                   "reason": f.accept_reason}  # fmt: skip
+
+        async def work():
+            await session.commit()
+
+        await audited(request, "secops_accept", "finding", f.title, details, work)
+        return await full_finding(session, f)
+
+
+@router.post("/findings/{finding_id}/reopen", dependencies=WRITE)
+async def reopen(finding_id: str, request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        f = await finding_or_404(session, finding_id)
+        if f.status != "accepted":
+            raise fail(409, "not_accepted", "This finding is not accepted.")
+        f.status, f.accept_until, f.note = "open", None, "The acceptance was ended."
+
+        async def work():
+            await session.commit()
+
+        await audited(request, "secops_accept_end", "finding", f.title, {"finding": f.id}, work)
+        return await full_finding(session, f)
+
+
+# --- checks --------------------------------------------------------------------------------
+
+
+@router.get("/checks")
+async def checks(request: Request) -> dict:
+    async with request.app.state.sessionmaker() as session:
+        offs = list(await session.scalars(select(CheckOff)))
+    return {"checks": [{"id": c.id, "area": c.area, "system": c.system, "title": c.title,
+                        "severity": c.severity,
+                        "off": [{"id": o.id, "repo_id": o.repo_id, "by": o.created_by,
+                                 "at": iso(o.created_at)} for o in offs if o.check_id == c.id]}
+                       for c in rules.CHECKS.values()]}  # fmt: skip
+
+
+class OffIn(BaseModel):
+    check: Annotated[str, Field(min_length=1, max_length=200)]
+    repo_id: Annotated[str, Field(max_length=100)] | None = None
+
+
+@router.post("/checks/off", status_code=201, dependencies=WRITE)
+async def turn_off(body: OffIn, request: Request) -> dict:
+    if body.check not in rules.CHECKS:
+        raise fail(404, "not_found", "There is no such check.")
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        repo = None
+        if body.repo_id is not None and (repo := await session.get(Repo, body.repo_id)) is None:
+            raise fail(404, "not_found", "This repo is not known.")
+        same = select(func.count()).select_from(CheckOff).where(CheckOff.check_id == body.check)
+        same = same.where(
+            CheckOff.repo_id.is_(None) if repo is None else CheckOff.repo_id == repo.id
+        )
+        if await session.scalar(same):
+            raise fail(409, "already_off", "This check is already off there.")
+        off = CheckOff(id=new_id("off"), check_id=body.check, repo_id=body.repo_id,
+                       created_by=actor_of(request))  # fmt: skip
+        session.add(off)
+        live = select(Finding).where(
+            Finding.check_id == body.check, Finding.status.in_(scanner.LIVE)
+        )
+        if repo is not None:
+            live = live.where(Finding.repo_id == repo.id)
+        for f in await session.scalars(live):
+            f.status, f.closed_at, f.note = "gone", state.clock(), "The check was turned off."
+        name = body.check if repo is None else f"{body.check} in {repo.full_name}"
+
+        async def work():
+            await session.commit()
+
+        await audited(request, "secops_check_off", "check", name,
+                      {"check": body.check, "repo": repo and repo.full_name}, work)  # fmt: skip
+        return {"id": off.id, "check": off.check_id, "repo_id": off.repo_id}
+
+
+@router.delete("/checks/off/{off_id}", status_code=204, dependencies=WRITE)
+async def turn_on(off_id: str, request: Request) -> None:
+    async with request.app.state.sessionmaker() as session:
+        off = await session.get(CheckOff, off_id)
+        if off is None:
+            raise fail(404, "not_found", "This check is not off.")
+        repo = off.repo_id and await session.get(Repo, off.repo_id)
+
+        async def work():
+            await session.delete(off)
+            await session.commit()
+
+        await audited(request, "secops_check_on", "check", off.check_id,
+                      {"check": off.check_id, "repo": repo.full_name if repo else None}, work)  # fmt: skip
+
+
+__all__ = ["STATUSES", "fail", "router"]

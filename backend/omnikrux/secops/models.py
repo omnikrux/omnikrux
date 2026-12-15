@@ -1,0 +1,159 @@
+"""Security's own tables. Kept identical to `migrations/versions/`; a change is a new migration
+file."""
+
+import secrets
+from datetime import UTC, date, datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from omnikrux.db import Base
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def utc(moment: datetime | None) -> datetime | None:
+    """SQLite hands datetimes back without their zone; they were written in UTC."""
+    return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(6)}"
+
+
+class Connection(Base):
+    """A code platform account. `token` is encrypted with the app's SecretBox and never leaves
+    this app: the API takes it and never gives it back."""
+
+    __tablename__ = "secops_connections"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String)  # github, gitlab, azure
+    name: Mapped[str] = mapped_column(String)
+    base_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    token: Mapped[bytes] = mapped_column(LargeBinary)
+    mode: Mapped[str] = mapped_column(String)  # all, chosen
+    chosen: Mapped[list] = mapped_column(JSON)  # full names, for mode "chosen"
+    excluded: Mapped[list] = mapped_column(JSON)  # full names, for mode "all"
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class Repo(Base):
+    """Every repo the connection's token listed, in scope or not, so Chosen can be ticked."""
+
+    __tablename__ = "secops_repos"
+    __table_args__ = (UniqueConstraint("connection_id", "platform_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, index=True)
+    platform_id: Mapped[str] = mapped_column(String)
+    full_name: Mapped[str] = mapped_column(String)
+    default_branch: Mapped[str] = mapped_column(String)
+    head: Mapped[str] = mapped_column(String)
+    public: Mapped[bool] = mapped_column(Boolean)
+    archived: Mapped[bool] = mapped_column(Boolean)
+    url: Mapped[str] = mapped_column(String)
+    listed: Mapped[bool] = mapped_column(Boolean, default=True)  # in the token's last listing
+    # not_checked, checked, partly (some wanted files not read), error
+    state: Mapped[str] = mapped_column(String, default="not_checked")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    files_read: Mapped[int] = mapped_column(Integer, default=0)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Finding(Base):
+    """One hit of a check, kept across scans by (repo, check, path, evidence) so a line moving
+    keeps its history, owner and acceptance."""
+
+    __tablename__ = "secops_findings"
+    __table_args__ = (UniqueConstraint("repo_id", "check_id", "path", "evidence"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    repo_id: Mapped[str] = mapped_column(String, index=True)
+    check_id: Mapped[str] = mapped_column(String)
+    area: Mapped[str] = mapped_column(String)
+    system: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    path: Mapped[str] = mapped_column(String)
+    line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    why: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[str] = mapped_column(Text)
+    edits: Mapped[list] = mapped_column(JSON)  # [{"path", "old", "new"}]
+    steps: Mapped[str] = mapped_column(Text)
+    # open, accepted, fixed (the check passes now), gone (file, repo or check no longer there)
+    status: Mapped[str] = mapped_column(String)
+    first_seen: Mapped[datetime] = mapped_column(DateTime)
+    last_seen: Mapped[datetime] = mapped_column(DateTime)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    due: Mapped[date | None] = mapped_column(Date, nullable=True)
+    accept_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    accept_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    accepted_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CheckOff(Base):
+    """A check turned off for one repo, or for all (`repo_id` None)."""
+
+    __tablename__ = "secops_checks_off"
+    __table_args__ = (UniqueConstraint("check_id", "repo_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    check_id: Mapped[str] = mapped_column(String)
+    repo_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+
+
+class Scan(Base):
+    """One scan of a connection (or of one repo after its fix PR merged)."""
+
+    __tablename__ = "secops_scans"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, index=True)
+    repo_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    started_by: Mapped[str] = mapped_column(String)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    state: Mapped[str] = mapped_column(String)  # running, waiting (rate limited), done, failed
+    resume_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    repos_total: Mapped[int] = mapped_column(Integer, default=0)
+    repos_done: Mapped[int] = mapped_column(Integer, default=0)
+    new_findings: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Fix(Base):
+    """A fix PR: planned (the exact diff, nothing sent), then opened by an apply."""
+
+    __tablename__ = "secops_fixes"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    finding_id: Mapped[str] = mapped_column(String, index=True)
+    repo_id: Mapped[str] = mapped_column(String)
+    head: Mapped[str] = mapped_column(String)  # the commit the files were read at
+    branch: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    body: Mapped[str] = mapped_column(Text)
+    files: Mapped[dict] = mapped_column(JSON)  # path to its full new text
+    diff: Mapped[str] = mapped_column(Text)
+    can_write: Mapped[bool] = mapped_column(Boolean)
+    # planned, opening, open, merged, closed, failed
+    status: Mapped[str] = mapped_column(String)
+    number: Mapped[str | None] = mapped_column(String, nullable=True)
+    url: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    created_by: Mapped[str] = mapped_column(String)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    opened_by: Mapped[str | None] = mapped_column(String, nullable=True)
