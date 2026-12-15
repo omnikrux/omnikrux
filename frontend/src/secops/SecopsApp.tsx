@@ -64,7 +64,7 @@ export default function SecopsApp() {
 
   return (
     <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0}
-      counts={{ findings: open.data ? findings.length : null, repos: repos.data ? repoRows.length : null }} onScan={() => scan.mutate(undefined)}>
+      counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null }} onScan={() => scan.mutate(undefined)}>
       {scan.error && <p className={s.err} role="alert">{failure(scan.error)}</p>}
       {body}
     </Layout>
@@ -112,9 +112,9 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
   const change = useChangeConnection();
   return (
     <>
-      {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
       {conns.length > 0 && change.error && <p className={s.err} role="alert">{failure(change.error)}</p>}
       <ConnectionsList conns={conns} admin={admin} busy={change.isPending} onConnect={() => setAdding(true)} onChange={change.mutate} />
+      {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
     </>
   );
 }
