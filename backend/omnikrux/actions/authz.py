@@ -57,6 +57,10 @@ async def _refusal(
     return NotAllowed(forbidden(APP, role, await _where(registry, cluster_id, namespace)).detail)
 
 
+# Plan, apply, approval and the requester's re-check all go through `authorize`.
+WHOLE_CLUSTER = {"wazuh_agents", "wazuh_config"}
+
+
 async def authorize(
     identity: Identity | None,
     registry,
@@ -69,6 +73,8 @@ async def authorize(
 ) -> None:
     """Raise NotAllowed unless `identity` holds Operator (or `role`) where `action` lands (`namespace` None:
     a cluster-wide object, a node or a Namespace itself, needs the whole cluster)."""
+    if action in WHOLE_CLUSTER:  # these reach every node, wherever their objects live
+        namespace = None
     if identity is None or can(identity, APP, role, cluster=cluster_id, namespace=namespace):
         return
     refused = await _refusal(identity, registry, role, cluster_id, namespace)
