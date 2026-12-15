@@ -1,0 +1,45 @@
+"""A hub that serves the internal routes Security calls, on loopback, and records them."""
+
+from dataclasses import dataclass, field
+
+from fastapi import FastAPI, HTTPException, Request
+
+
+@dataclass
+class FakeHub:
+    heartbeats: list[dict] = field(default_factory=list)
+    audit: list[dict] = field(default_factory=list)
+    finished: list[dict] = field(default_factory=list)
+    notices: list[dict] = field(default_factory=list)
+    audit_down: bool = False
+    events: list[str] = field(default_factory=list)  # audit and platform calls, in order
+
+    def app(self) -> FastAPI:
+        api = FastAPI()
+        hub = self
+
+        @api.post("/internal/apps/heartbeat")
+        async def beat(request: Request) -> dict:
+            hub.heartbeats.append(await request.json())
+            return {"hub_version": "0.2.0", "state": "running"}
+
+        @api.post("/internal/audit")
+        async def begin(request: Request) -> dict:
+            if hub.audit_down:
+                raise HTTPException(503, {"reason": "the audit log is full"})
+            entry = await request.json()
+            hub.audit.append(entry)
+            hub.events.append(f"audit:{entry['action']}")
+            return {"id": len(hub.audit)}
+
+        @api.post("/internal/audit/{record_id}/finish")
+        async def finish(record_id: int, request: Request) -> dict:
+            hub.finished.append({"id": record_id, **await request.json()})
+            return {"finished": True}
+
+        @api.post("/internal/notify")
+        async def notify(request: Request) -> dict:
+            hub.notices.append(await request.json())
+            return {"sent": True}
+
+        return api

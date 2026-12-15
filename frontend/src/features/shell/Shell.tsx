@@ -82,7 +82,7 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
-const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance"]);
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
@@ -150,8 +150,8 @@ export function Shell() {
   const anyRole = useAnyGrant(current);
   // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
   const noAccess = current !== "audit" && current !== "settings" && !anyRole;
-  // Cloud and Compliance take no props from the shell.
-  const infra = current === "infra" || current === "compliance";
+  // Cloud, Compliance and Security take no props from the shell.
+  const infra = current === "infra" || current === "compliance" || current === "secops";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
   // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
   useEffect(() => {

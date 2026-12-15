@@ -135,6 +135,7 @@ async def test_each_apps_real_prefixes_are_accepted(directory):
     from omnikrux.infra.app import PREFIXES as infra
     from omnikrux.kubernetes.main import PREFIXES as kubernetes
     from omnikrux.monitoring.app import PREFIXES as monitoring
+    from omnikrux.secops.app import PREFIXES as secops
 
     for app_id, prefixes in (
         ("kubernetes", kubernetes),
@@ -143,6 +144,7 @@ async def test_each_apps_real_prefixes_are_accepted(directory):
         ("calendar", calendar),
         ("infra", infra),
         ("compliance", compliance),
+        ("secops", secops),
     ):
         await directory.heartbeat(beat(app_id, prefixes))
 

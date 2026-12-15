@@ -8,7 +8,7 @@
 # secret store) or existingJoinKeySecret, or every sync makes new keys.
 joinKey: ""
 # Or name your own Secret, with one key per app: join-key-kubernetes, join-key-monitoring,
-# join-key-email, join-key-calendar, join-key-infra and join-key-compliance (each at least 32 characters, all different).
+# join-key-email, join-key-calendar, join-key-infra, join-key-compliance and join-key-secops (each at least 32 characters, all different).
 existingJoinKeySecret: ""
 
 # Only the hub reaches the apps, and only the apps reach the hub's internal port. The hub's
@@ -69,6 +69,14 @@ infra:
 compliance:
   enabled: false
   image: {repository: omnikrux-compliance, tag: dev, pullPolicy: IfNotPresent}
+  persistence: {size: 1Gi, storageClass: ""}
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 256Mi}
+# Security: finds and helps fix risky settings in CI/CD pipelines and Dockerfiles.
+secops:
+  enabled: false
+  image: {repository: omnikrux-secops, tag: dev, pullPolicy: IfNotPresent}
   persistence: {size: 1Gi, storageClass: ""}
   resources:
     requests: {cpu: 20m, memory: 96Mi}

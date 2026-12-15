@@ -8,7 +8,7 @@ export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: 
 export type Person = { id: string; kind: "sso" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
 export type People = { users: Person[]; grants: GrantRow[] };
 
-export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance" };
+export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security" };
 /** One chip or one drawer choice for the same role everywhere: it is stored as one grant per app. */
 export const ALL_APPS = "*";
 

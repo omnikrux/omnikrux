@@ -174,6 +174,15 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["compliance_review_start", "Started an access review"],
   ["compliance_review_decide", "Decided an access review item"],
   ["compliance_review_cancel", "Cancelled an access review"],
+  ["secops_connection_add", "Connected a code platform"],
+  ["secops_connection_change", "Changed a code platform connection"],
+  ["secops_connection_remove", "Removed a code platform connection"],
+  ["secops_owner_set", "Set a finding's owner"],
+  ["secops_accept", "Accepted a security finding"],
+  ["secops_accept_end", "Ended an accepted security finding"],
+  ["secops_check_off", "Turned a security check off"],
+  ["secops_check_on", "Turned a security check back on"],
+  ["secops_fix_open", "Opened a fix PR"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);
@@ -182,7 +191,7 @@ const BY_ACTION = new Map(ACTION_LABELS);
 const GROUP_STARTS: Record<string, string> = {
   scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
   calendar_event_add: "Calendar", account_connect: "Console", sign_in: "Sign-in", infra_environment_add: "Cloud",
-  compliance_scan: "Compliance",
+  compliance_scan: "Compliance", secops_connection_add: "Security",
 };
 export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
   if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });
