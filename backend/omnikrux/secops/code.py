@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 MAX_CODE_FILES = 300
 REFRESH = timedelta(hours=24)  # the Trivy database is fetched when older than this
+RETRY = timedelta(hours=1)  # after a failed fetch
 STALE = timedelta(hours=48)  # older than this: Trivy results are not trusted
 LOCKS = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "package.json", "requirements.txt",
@@ -64,15 +65,22 @@ async def read_files(
     want = sorted(p for p in paths if wanted(p) and p not in files)
     out = {p: t for p, t in files.items() if wanted(p) or _is_docker(p)}
     notes = []
+    unread = 0
     for path in want[:MAX_CODE_FILES]:
         try:
             text = await platform.read(repo, path)
         except PlatformError as exc:
             if exc.code == "rate_limited":
                 raise
-            continue
-        if text is not None:
+            text = None
+        if text is None:  # too big or refused: its findings must stay as they were
+            unread += 1
+        else:
             out[path] = text
+    if unread:
+        notes.append(
+            f"{unread} dependency or config files could not be read, so they were not checked."
+        )
     if len(want) > MAX_CODE_FILES:
         notes.append(
             f"Checked the first {MAX_CODE_FILES} of {len(want)} dependency and config files."
@@ -102,12 +110,19 @@ async def database(state: Any) -> str | None:
         now = state.clock()
         age = state.tools.db_age(state.trivy_cache)
         if age is None or now - age >= REFRESH:
-            try:
-                await state.tools.refresh_db(state.trivy_cache)
-            except ToolError as exc:
+            tried = getattr(state, "trivy_tried", None)
+            if tried is not None and now - tried < RETRY:  # a failed fetch is not repeated per repo
                 if age is None or now - age >= STALE:
-                    return exc.message
-            age = state.tools.db_age(state.trivy_cache)
+                    return state.trivy_error
+            else:
+                try:
+                    await state.tools.refresh_db(state.trivy_cache)
+                    state.trivy_tried = None
+                except ToolError as exc:
+                    state.trivy_tried, state.trivy_error = now, exc.message
+                    if age is None or now - age >= STALE:
+                        return exc.message
+                age = state.tools.db_age(state.trivy_cache)
         if age is None:
             return "Trivy has no vulnerability database yet."
         if now - age >= STALE:
@@ -314,7 +329,7 @@ def sbom_packages(body: bytes) -> list[tuple[str, str, str, str]]:
 
 
 async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id: str, *,
-                    complete: bool = True) -> int:  # fmt: skip
+                    complete: bool = True) -> tuple[int, str | None]:  # fmt: skip
     """Check the dependencies, secrets and configuration of one repo; the number of new
     critical findings. Failure of Trivy is a gap and leaves the findings as they were."""
     from omnikrux.secops import scanner  # the scanner imports this module
@@ -350,7 +365,7 @@ async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id
             session.add(Gap(id=new_id("gap"), connection_id=row.connection_id, repo_id=row.id,
                             field="code", need=gap))  # fmt: skip
         await session.commit()
-    return new_critical
+    return new_critical, gap
 
 
 def _write(folder: Path, files: dict[str, str]) -> None:

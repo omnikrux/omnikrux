@@ -7,7 +7,8 @@ from datetime import timedelta
 
 from omnikrux.secops import imagenames
 from omnikrux.secops.code import refs_in, to_hits
-from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Vuln
+from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
+from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
 from tests.secops import fakes
 from tests.secops.conftest import connect, settled
@@ -225,3 +226,219 @@ async def test_registries_and_signing_are_admin_only(sec, app_for):
     ]
     delete = await admin.delete("/api/secops/registries/nope")
     assert delete.status_code == 404
+
+
+# ---------------------------------------------------------------- newer tag, fix PR, signatures
+
+DIGESTS = {"1.0.0": "sha256:a0", "1.0.1": "sha256:a1", "1.0.2": "sha256:a2"}
+OLD = (
+    Vuln("CVE-1", "critical", "openssl", "3.0.1", "3.0.2", "bad"),
+    Vuln("CVE-2", "high", "zlib", "1.2", "1.3", "bad"),
+)
+FILES = {
+    "Dockerfile": "FROM ghcr.io/acme/api:1.0.0\nRUN true\n",
+    "k8s/deploy.yaml": "spec:\n  containers:\n    - image: ghcr.io/acme/api:1.0.0\n",
+}
+
+
+def running_api(sec):
+    sec.hub.clusters = [{"id": "k1", "name": "prod"}]
+    sec.hub.relay["k1"] = {"installed": True, "page": 0, "more": False, "images": [{
+        "image": "ghcr.io/acme/api:1.0.0", "registry": "ghcr.io", "repository": "acme/api",
+        "tag": "1.0.0", "digest": DIGESTS["1.0.0"], "updated": None,
+        "workloads": [{"namespace": "d", "workload": "api", "container": "api"}],
+        "vulns": [{"id": v.id, "severity": v.severity, "package": v.package,
+                   "installed": v.installed, "fixed": v.fixed, "title": v.title} for v in OLD],
+        "packages": [],
+    }]}  # fmt: skip
+
+
+async def api_finding(sec, app_for, by_tag: dict[str, tuple[Vuln, ...]]):
+    """The api image runs at 1.0.0; the registry also has 1.0.1 and 1.0.2, scanned as given."""
+    sec.platform.files = {"acme/web": dict(FILES)}
+    running_api(sec)
+    refs = [ImageRef("ghcr.io", "acme/api", t, d) for t, d in reversed(DIGESTS.items())]
+    reg = FakeRegistry({"acme/api": refs})
+    sec.state.make_registry = lambda *a, **k: reg
+
+    async def scan(ref, cache, auth):
+        return ImageScan(ref, by_tag[ref.tag], (), b'{"components": []}', None)
+
+    sec.state.tools.scan_image = scan
+    admin = await app_for("admin")
+    await connect(admin)
+    await admin.post(
+        "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+    )
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    await run_images(admin)
+    found = (await admin.get("/api/secops/findings?area=images")).json()["findings"]
+    return admin, next(f for f in found if f["target"]["image"] == "ghcr.io/acme/api")
+
+
+async def test_a_newer_tag_that_fixes_gives_a_fix_pr_for_dockerfile_and_manifest(sec, app_for):
+    better = (Vuln("CVE-2", "high", "zlib", "1.2", "1.3", "bad"),)
+    admin, finding = await api_finding(
+        sec,
+        app_for,
+        {"1.0.0": OLD, "1.0.1": better, "1.0.2": OLD + (Vuln("CVE-3", "critical", "x", "1", "2"),)},
+    )
+    proof = finding["target"]["proof"]
+    assert proof["tag"] == "1.0.1" and proof["fixes"] == 1  # 1.0.2 adds a new critical
+    full = (await admin.get(f"/api/secops/findings/{finding['id']}")).json()
+    assert {e["path"] for e in full["edits"]} == {"Dockerfile", "k8s/deploy.yaml"}
+    operator = await app_for("operator")
+    fix = (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).json()
+    assert "-FROM ghcr.io/acme/api:1.0.0\n+FROM ghcr.io/acme/api:1.0.1\n" in fix["diff"]
+    assert (
+        "-    - image: ghcr.io/acme/api:1.0.0\n+    - image: ghcr.io/acme/api:1.0.1\n"
+        in fix["diff"]
+    )
+
+
+async def test_a_newer_tag_with_a_new_critical_gives_written_steps_only(sec, app_for):
+    worse = OLD + (Vuln("CVE-3", "critical", "x", "1", "2"),)
+    admin, finding = await api_finding(sec, app_for, {"1.0.0": OLD, "1.0.1": worse, "1.0.2": worse})
+    assert finding["target"]["proof"] is None
+    full = (await admin.get(f"/api/secops/findings/{finding['id']}")).json()
+    assert not full["edits"]
+    operator = await app_for("operator")
+    assert (await operator.post(f"/api/secops/findings/{finding['id']}/fixes")).status_code == 409
+
+
+async def test_signature_states_and_the_trust_that_was_asked(sec, app_for):
+    asked = []
+    states = {"sha256:a0": "ours_keyless", "sha256:a1": "ours_key", "sha256:a2": "other"}
+
+    async def verify(ref, keys, identities, auth):
+        asked.append((keys, identities))
+        return Signature(states.get(ref.digest, "not_checked"), signer="s", note="no answer")
+
+    sec.state.tools.verify = verify
+    admin, _ = await api_finding(sec, app_for, {"1.0.0": OLD, "1.0.1": OLD, "1.0.2": OLD})
+    pem = "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----"
+    assert (
+        await admin.put("/api/secops/settings/signing", json={"keys": [{"name": "k", "pem": pem}]})
+    ).status_code == 200
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    await run_images(admin)
+    keys, ids = asked[-1]
+    assert keys[0][0] == "k" and any("acme" in rx for _, rx in ids)  # the connected org is ours
+    detail = (await admin.get("/api/secops/images/detail?id=ghcr.io/acme/api")).json()
+    seen = {r["digest"]: r["signature"]["state"] for r in detail["rows"]}
+    assert seen["sha256:a0"] == "ours_keyless"
+    assert set(seen.values()) <= {"ours_keyless", "ours_key", "other", "not_checked"}
+
+
+async def test_a_docker_hub_login_failure_is_not_checked_in_plain_words(sec, app_for):
+    class Refused(FakeRegistry):
+        async def repositories(self):
+            raise RegistryError("auth", "login")
+
+    sec.state.make_registry = lambda *a, **k: Refused()
+    admin = await app_for("admin")
+    added = await admin.post(
+        "/api/secops/registries",
+        json={"kind": "dockerhub", "name": "Hub", "token": fakes.TOKEN, "username": "bob"},
+    )
+    assert added.status_code == 201
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    need = [g["need"] for g in (await admin.get("/api/secops/images")).json()["not_checked"]]
+    assert any("Docker Hub refused the login" in n for n in need)
+    assert fakes.TOKEN not in str(need)
+
+
+async def test_a_secret_is_masked_when_stored_and_in_every_answer(sec, app_for):
+    from sqlalchemy import select
+
+    from omnikrux.secops.models import Finding
+
+    sec.platform.files = {"acme/web": {".env": f"KEY={SECRET}"}}
+    sec.state.tools.hits = [
+        CodeHit("secret", ".env", 1, "aws-access-key-id", "critical", "AWS key", f"KEY={SECRET}")
+    ]
+    admin = await app_for("admin")
+    await connect(admin)
+    async with sec.state.sessionmaker() as session:
+        stored = [
+            f.evidence for f in await session.scalars(select(Finding).where(Finding.area == "code"))
+        ]
+    assert stored and all(SECRET not in e for e in stored)
+    listing = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    one = (await admin.get(f"/api/secops/findings/{listing[0]['id']}")).text
+    assert SECRET not in str(listing) and SECRET not in one
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+async def test_a_lockfile_that_cannot_be_read_keeps_its_findings(sec, app_for):
+    sec.platform.files = {"acme/web": {"package-lock.json": "{}"}}
+    sec.state.tools.hits = [
+        CodeHit(
+            "dependency",
+            "package-lock.json",
+            None,
+            "CVE-1",
+            "high",
+            "t",
+            "",
+            "lodash",
+            "4.17.0",
+            "4.17.21",
+        )
+    ]
+    admin = await app_for("admin")
+    conn = await connect(admin)
+    assert len((await admin.get("/api/secops/findings?area=code")).json()["findings"]) == 1
+    sec.platform.files["acme/web"]["package-lock.json"] = None  # too big to read
+    sec.state.tools.hits = []
+    answer = await admin.post("/api/secops/scans", json={"connection_id": conn["id"]})
+    await settled(admin, answer.json()["scans"][0]["id"])
+    assert len((await admin.get("/api/secops/findings?area=code")).json()["findings"]) == 1
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    assert repo["state"] == "partly" and "could not be read" in repo["note"]
+
+
+async def test_an_operator_that_is_gone_does_not_close_running_images(sec, app_for):
+    admin, finding = await api_finding(sec, app_for, {t: OLD for t in DIGESTS})
+    sec.hub.relay["k1"] = {"installed": False, "page": 0, "more": False, "images": []}
+    sec.state.make_registry = lambda *a, **k: FakeRegistry({})
+    await run_images(admin)
+    open_ = (await admin.get("/api/secops/findings?area=images")).json()["findings"]
+    assert finding["id"] in {f["id"] for f in open_}
+
+
+async def test_one_image_that_fails_does_not_block_the_others(sec, app_for):
+    scanned = []
+
+    async def scan(ref, cache, auth):
+        scanned.append(ref.tag)
+        if ref.tag == "1.0.2":
+            raise ToolError("failed", "Trivy scan failed: unsupported")
+        return image_scan(ref)
+
+    sec.state.make_registry = lambda *a, **k: FakeRegistry(
+        {"acme/api": [ImageRef("ghcr.io", "acme/api", t, d) for t, d in reversed(DIGESTS.items())]}
+    )
+    sec.state.tools.scan_image = scan
+    admin = await app_for("admin")
+    await admin.post(
+        "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
+    )
+    for _ in range(250):
+        await asyncio.sleep(0.02)
+        if not sec.state.scans:
+            break
+    assert "1.0.1" in scanned and "1.0.0" in scanned
+    need = [g["need"] for g in (await admin.get("/api/secops/images")).json()["not_checked"]]
+    assert any("1.0.2" in n for n in need)

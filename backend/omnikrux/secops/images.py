@@ -134,6 +134,7 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                 gaps.append((gap_id, "cluster", f"{name}: {msg}"))
                 break
             if not got.get("installed"):
+                ok = False  # not read: images that run must not close as gone
                 gaps.append(
                     (
                         gap_id,
@@ -164,6 +165,9 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                 mine["packages"] += e.get("packages") or []
                 mine["cut"] = mine["cut"] or bool(e.get("packages_cut"))
             more = bool(got.get("more"))
+            if got.get("truncated") or (more and page + 1 >= PAGES):
+                ok = False
+                gaps.append((gap_id, "cluster", f"{name}: only part of its images could be read."))
             page += 1
     return list(found.values()), gaps, ok
 
@@ -184,6 +188,7 @@ async def read_registry(state: Any, reg: RegistryConn, db_reason: str | None, bu
     out: list[tuple[ImageRef, ImageScan | None]] = []
     listing: dict[str, list[ImageRef]] = {}
     complete = True
+    waited = False
     token = state.box.decrypt(reg.token).decode()
     try:
         client = state.make_registry(reg.kind, token, reg.base_url, reg.username)
@@ -224,23 +229,24 @@ async def read_registry(state: Any, reg: RegistryConn, db_reason: str | None, bu
                     continue
                 if scan_blocked or budget["scans"] <= 0:
                     out.append((ref, None))
-                    if not scan_blocked:
-                        complete = False
+                    waited = waited or not scan_blocked
                     continue
                 budget["scans"] -= 1
                 try:
                     scanned = await state.tools.scan_image(ref, state.trivy_cache, client.auth())
                 except ToolError as exc:
-                    scan_blocked = (
-                        exc.message
-                    )  # the same tool failing again would only slow the scan
                     out.append((ref, None))
+                    if exc.code == "missing":  # no Trivy at all: the next image fails the same way
+                        scan_blocked = exc.message
+                    else:  # this image only; the others still get scanned
+                        gaps.append(
+                            (reg.id, "image_scan", f"{ref.repository}:{ref.tag}: {exc.message}")
+                        )
                     continue
                 out.append((ref, scanned))
         if scan_blocked:
             gaps.append((reg.id, "image_scan", scan_blocked))
-            complete = False
-        if budget["scans"] <= 0:
+        if waited:
             gaps.append((reg.id, "image_scan", "Some images wait for the next scan."))
     except RegistryError as exc:
         complete = False
@@ -269,7 +275,7 @@ def counts(vulns) -> dict:
 def dedupe(rows) -> list:
     seen, out = set(), []
     for v in rows:
-        k = (v.vuln_id, v.package, v.installed)
+        k = (getattr(v, "vuln_id", None) or v.id, v.package, v.installed)
         if k not in seen:
             seen.add(k)
             out.append(v)

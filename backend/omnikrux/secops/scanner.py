@@ -315,10 +315,13 @@ async def scan_repo(
         new_critical += await keep(state, session, scan_id, row.id, hits, files, frozenset(paths),
                                    complete=not notes, areas=FILE_AREAS)  # fmt: skip
         await session.commit()
-    new_critical += await code.scan_repo(
+    found, code_gap = await code.scan_repo(
         state, row, code_files, frozenset(paths), scan_id, complete=not code_notes
     )
+    new_critical += found
     notes += code_notes
+    if code_gap:
+        notes.append(f"Code was not checked: {code_gap}")
     async with state.sessionmaker() as session:
         stored = await session.get(Repo, row.id)
         stored.state = "partly" if notes else "checked"
