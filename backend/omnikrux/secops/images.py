@@ -178,7 +178,7 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
             f"Vulnerability report pending for {len(pending)} running images: Trivy Operator "
             "has not written it yet, so they are not counted as clean."
         )
-        gaps.append(("cluster:reports", "cluster", note))
+        gaps.append(("cluster:*pending", "cluster", note))
     return list(found.values()), gaps, ok
 
 
@@ -395,6 +395,8 @@ async def persist(state, session, now, running, listed, clusters_ok, failed_regs
                 updated = datetime.fromisoformat(str(r["updated"]))
             except ValueError:
                 updated = None
+        if not r["vuln_report"] and row.scanned_at is not None:
+            continue  # the report is being rewritten: keep what this digest was scanned as
         await store(row, vulns, pk, None, updated, None)
         if not r["vuln_report"]:  # packages are known, vulnerabilities are not: not scanned
             row.scanned_at = row.db_time = None
@@ -430,9 +432,11 @@ async def persist(state, session, now, running, listed, clusters_ok, failed_regs
 
 def current_rows(rows: list[Image]) -> list[Image]:
     """What an image is judged by: the digests that run, else the newest scanned one."""
-    running = [r for r in rows if r.workloads and r.scanned_at is not None]
-    if running:
-        return running
+    running = [r for r in rows if r.workloads]
+    if (
+        running
+    ):  # never fall back to an older digest: a running image waiting for its report is unjudged
+        return [r for r in running if r.scanned_at is not None]
     scanned = [r for r in rows if r.scanned_at is not None]
     return sorted(scanned, key=lambda r: utc(r.pushed or r.scanned_at), reverse=True)[:1]
 

@@ -113,3 +113,10 @@ async def test_pages_stay_under_the_budget_and_a_huge_image_drops_packages(fake_
     cut = [i for i in (await read(fake_api, 1))["images"] if i["digest"]]
     assert cut[0]["packages_cut"] is True and cut[0]["packages"] == []
     assert len(cut[0]["vulns"]) == 2
+
+
+async def test_a_vulnerability_report_and_an_sbom_report_of_one_digest_merge_to_scanned(fake_api):
+    seed(fake_api)
+    got = await read(fake_api)
+    [api] = [i for i in got["images"] if i["digest"]]
+    assert api["vuln_report"] is True and api["vulns"] and api["packages"]
