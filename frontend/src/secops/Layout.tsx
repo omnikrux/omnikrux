@@ -3,8 +3,8 @@ import { AREAS, type AreaId, type ScanView } from "./model";
 import { Empty, Head } from "./parts";
 import s from "./Secops.module.css";
 
-export type Page = "overview" | "findings" | "repos" | "connections" | AreaId;
-const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["repos", "Repositories"], ["connections", "Connections"]];
+export type Page = "overview" | "findings" | "pipelines" | "repos" | "connections" | AreaId;
+const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings"], ["pipelines", "Pipelines"], ["repos", "Repositories"], ["connections", "Connections"]];
 
 type Props = {
   page: Page; onPage: (p: Page) => void; scan: ScanView; counts: { findings: number | null; repos: number | null };
