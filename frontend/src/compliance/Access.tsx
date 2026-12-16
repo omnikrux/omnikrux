@@ -32,7 +32,7 @@ function Parts({ v }: { v: AccessView }) {
   return (
     <ul className={s.plain}>
       <li className={s.li}><span className={s.badge} data-g={!d ? "warn" : d.stale ? "warn" : "done"}>{!d ? "Not set up" : d.stale ? "Not current" : "Read"}</span>
-        <span><b>Sign-in directory</b><span className={s.count}>{!d ? "Set up the directory read in Settings, Sign-in: without it, leavers can't be seen." : `${d.provider ?? "Directory"}, read ${d.read_at ? when(d.read_at) : "never"}${d.error ? `. ${d.error}` : ""}`}</span></span><span /></li>
+        <span><b>Sign-in directory</b><span className={s.count}>{!d ? <><a href="#/settings">Set up the directory read in Settings, Sign-in</a>: without it, leavers can't be seen.</> : `${d.provider ?? "Directory"}, read ${d.read_at ? when(d.read_at) : "never"}${d.error ? `. ${d.error}` : ""}`}</span></span><span /></li>
       {v.areas.map(a => <AreaLine key={a.id} a={a} />)}
     </ul>
   );
@@ -182,7 +182,7 @@ function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: Reac
       if (page === "leavers") {
         const gone = v.people.filter(p => v.leavers.includes(p.key));
         return <>{top}<section className={s.island}>
-          {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in Settings, Sign-in.</Empty>
+          {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in <a href="#/settings">Settings, Sign-in</a>.</Empty>
             : gone.length ? <>{partial(v) && <p className={s.hint}>Part of the read is missing, cut short or old (see People and grants), so this list may be short.</p>}<ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul></>
             : partial(v) ? <Empty title="Not checked">Part of the read is missing, cut short or old (see People and grants), so someone who left may still have access there.</Empty>
             : <Empty title="Nobody who left still has access">Every person disabled in or gone from the directory holds no grant.</Empty>}
@@ -254,7 +254,7 @@ function Start({ areas, going }: { areas: { id: string; name: string; items: num
     <section className={s.island} aria-labelledby="acc-start"><h2 id="acc-start" className={s.h2}>Start a review</h2>
       <form className={s.form} onSubmit={(e: FormEvent) => { e.preventDefault(); start.mutate({ area, reviewer: reviewer.trim() }, { onSuccess: () => { setArea(""); setReviewer(""); } }); }}>
         <label>Area<select value={area} onChange={e => setArea(e.target.value)} required><option value="">Pick an area</option>
-          {areas.map(a => <option key={a.id} value={a.id} disabled={!a.whole || !a.items || going.includes(a.id)}>{a.name}, {a.items} grants{going.includes(a.id) ? ", review going" : !a.whole ? ", not read whole" : ""}</option>)}</select></label>
+          {areas.map(a => <option key={a.id} value={a.id} disabled={!a.whole || !a.items || going.includes(a.id)}>{a.name}, {a.items} {a.items === 1 ? "grant" : "grants"}{going.includes(a.id) ? ", review going" : !a.whole ? ", not read whole" : ""}</option>)}</select></label>
         <label>Reviewer's email<input type="email" value={reviewer} onChange={e => setReviewer(e.target.value)} required maxLength={200} placeholder="As they sign in" /></label>
         <button type="submit" className={`${s.btn} ${s.primary}`} disabled={start.isPending || !picked}>Start review</button>
         <Failed error={start.error} />

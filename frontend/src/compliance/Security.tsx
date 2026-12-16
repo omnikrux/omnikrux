@@ -105,6 +105,7 @@ function Summary({ id }: { id: string }) {
             <p className={s.lede}>{SUMMARY_LEDE}</p>
             <p className={s.hint}>Security reported this on {when(f.generated_at)}. Read by the scan of {when(scan.finished_at)}. <a href={`#/compliance/scans/${encodeURIComponent(id)}`}>See this scan's evidence</a></p>
           </section>
+          {scan.facts.security && <ClusterImages read={scan.facts.security} />}
           <section className={s.island} aria-labelledby="sec-areas">
             <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
             {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} />)}</ul>
@@ -119,7 +120,7 @@ function Summary({ id }: { id: string }) {
                 <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
               </li>
               <li className={s.li}>
-                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "Handled"}</span>
+                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "No critical waiting"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
                 <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
               </li>
@@ -128,6 +129,33 @@ function Summary({ id }: { id: string }) {
         </>
       );
     }}</Load>
+  );
+}
+
+/** The area counts below leave image vulnerabilities out, and can't say which clusters were not read. */
+function ClusterImages({ read }: { read: SecurityRead }) {
+  const list = Object.entries(read.clusters);
+  if (!list.length) return null;
+  const unread = list.filter(([, c]) => "error" in c);
+  return (
+    <section className={s.island} aria-labelledby="sec-clusters">
+      <div className={s.head}><h2 id="sec-clusters">Image vulnerabilities in clusters</h2></div>
+      {unread.length > 0 && <div className={s.alert} role="alert"><div><b>Not read: {unread.map(([, c]) => c.name).join(", ")}</b>Findings for {unread.length === 1 ? "this cluster" : "these clusters"} may be missing, so a count on this page is not a clean result.</div></div>}
+      <p className={s.lede}>What Trivy Operator reported to the scan. The counts by area below do not include these.</p>
+      <ul className={s.plain}>{list.map(([id, c]) => {
+        const v = "error" in c || "error" in c.trivy || !c.trivy.installed ? undefined : c.trivy.vulnerabilities;
+        const counts = v && !("error" in v) ? v : undefined;
+        const newest = !("error" in c) && !("error" in c.trivy) && c.trivy.installed ? c.trivy.newest : undefined;
+        const old = !!counts && (!newest || daysSince(newest) >= OLD_DAYS);
+        return (
+          <li key={id} className={s.li}>
+            <span className={s.badge} data-g={!counts || old ? "warn" : counts.critical ? "blocks" : counts.high ? "warn" : "done"}>{!counts ? "Not read" : old ? "Not current" : counts.critical ? `${counts.critical} critical` : counts.high ? `${counts.high} high` : "Clear"}</span>
+            <span><b>{c.name}</b><span className={s.count}>{counts ? `${counts.reports} images scanned: ${counts.critical} critical and ${counts.high} high` : "No image reports from this cluster."}</span></span>
+            <span className={s.r}><a href="#/compliance/vulnerabilities">See the images</a></span>
+          </li>
+        );
+      })}</ul>
+    </section>
   );
 }
 
@@ -144,7 +172,7 @@ function Clusters({ read, page }: { read: SecurityRead; page: Exclude<SecurityPa
   return <>{list.map(([id, c]) => (
     <section key={id} className={s.island} aria-labelledby={`sec-${id}`}>
       <div className={s.head}><h2 id={`sec-${id}`}>{c.name}</h2><Fresh at={"error" in c ? null : c.read_at} error={"error" in c ? c.error : null} /></div>
-      {"error" in c ? <p className={s.lede}>{c.error} Nothing from this cluster is current.</p>
+      {"error" in c ? <><p className={s.lede}>This cluster could not be read. Nothing from it is current.</p><details className={s.hint}><summary>Details</summary>{c.error}</details></>
         : page === "vulnerabilities" ? <Vulnerabilities trivy={c.trivy} />
         : page === "certificates" ? <Certificates c={c} /> : <Secrets part={c.secrets} />}
     </section>

@@ -118,6 +118,9 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
   const operator = useCan("compliance", "operator");
   const admin = useCan("compliance", "admin");
   const fix = i.fix;
+  const [asked, setAsked] = useState<"task" | "risk">();
+  const canTask = operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk;
+  const canRisk = admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
   return (
     <li>
       <details className={s.issue}>
@@ -133,20 +136,36 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {fix.kind !== "apply" && fix.link && <p><a href={fix.link.href}>{fix.link.label}</a></p>}
           {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
           {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
-          {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} />}
+          {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} found={i.found} />}
           {operator && i.task?.owner && <AskOwner task={i.task} />}
-          {operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk && <TaskForm issue={i} />}
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
-          {admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk && <RiskForm issue={i} />}
+          {(canTask || canRisk) && <div className={s.act}>
+            {canTask && <button type="button" className={s.btn} aria-expanded={asked === "task"} onClick={() => setAsked(asked === "task" ? undefined : "task")}>Make a task</button>}
+            {canRisk && <button type="button" className={s.btn} aria-expanded={asked === "risk"} onClick={() => setAsked(asked === "risk" ? undefined : "risk")}>Accept as a risk</button>}
+          </div>}
+          {canTask && asked === "task" && <TaskForm issue={i} />}
+          {canRisk && asked === "risk" && <RiskForm issue={i} />}
         </div>
       </details>
     </li>
   );
 }
 
-function Apply({ fix }: { fix: Extract<Result["fix"], { kind: "apply" }> }) {
+function Apply({ fix, found }: { fix: Extract<Result["fix"], { kind: "apply" }>; found: string }) {
   const m = useChange(applyFix);
-  return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} disabled={m.isPending} onClick={() => m.mutate(fix)}>{m.isPending ? "Applying…" : fix.label}</button><span className={s.hint}>Changes the setting as you, audited, then scans again.</span><Failed error={m.error} /></div>;
+  const [asked, setAsked] = useState(false);
+  if (!asked) return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} onClick={() => setAsked(true)}>{fix.label}…</button><span className={s.hint}>Shows the change first.</span></div>;
+  return (
+    <div className={s.form} role="group" aria-label={fix.label}>
+      <dl className={`${s.facts} ${s.wide}`}><div><dt>Now</dt><dd>{found}</dd></div><div><dt>Change</dt><dd>{fix.label}</dd></div></dl>
+      <div className={s.act}>
+        <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={m.isPending} onClick={() => m.mutate(fix)}>{m.isPending ? "Applying…" : "Apply"}</button>
+        <button type="button" className={s.btn} disabled={m.isPending} onClick={() => setAsked(false)}>Cancel</button>
+        <span className={s.hint}>Changes the setting as you, audited, then scans again.</span>
+      </div>
+      <Failed error={m.error} />
+    </div>
+  );
 }
 
 function AskOwner({ task }: { task: Task }) {
@@ -193,24 +212,35 @@ function RiskForm({ issue }: { issue: Issue }) {
   );
 }
 
-export function Risks() {
-  const q = useProcess();
+function RiskRow({ risk: r }: { risk: ProcessView["risks"][number] }) {
   const admin = useCan("compliance", "admin");
   const end = useChange(endRisk);
+  const [asked, setAsked] = useState(false);
+  return (
+    <li className={s.risk}>
+      <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
+      <span className={s.badge} data-g={r.active ? "risk" : undefined}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
+      {admin && r.active && (asked
+        ? <div className={s.act}>
+          <span className={s.hint}>End it? The check counts as an issue again.</span>
+          <button type="button" className={s.btn} autoFocus disabled={end.isPending} onClick={() => end.mutate(r.id)}>End it</button>
+          <button type="button" className={s.btn} onClick={() => setAsked(false)}>Keep it</button>
+        </div>
+        : <button type="button" className={s.btn} onClick={() => setAsked(true)}>End</button>)}
+      <Failed error={end.error} />
+    </li>
+  );
+}
+
+export function Risks() {
+  const q = useProcess();
   return (
     <section className={s.island} aria-labelledby="cmp-risks">
       <h2 id="cmp-risks" className={s.h2}>Accepted check issues</h2>
       <p className={s.lede}>Issues the company chose to accept, each with a reason, an owner and an end date. An ended or expired risk stays here as a record.</p>
-      <Failed error={end.error} />
       <Load q={q} what="The risk register">{() => { const risks = (q.data as ProcessView).risks; return risks.length === 0
         ? <p className={s.empty}>No risk has been accepted. Accept one from an issue on the <a href="#/compliance">Overview</a>.</p>
-        : <ul className={s.list}>{risks.map(r => (
-          <li key={r.id} className={s.risk}>
-            <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
-            <span className={s.badge} data-g={r.active ? "risk" : "done"}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
-            {admin && r.active && <button type="button" className={s.btn} disabled={end.isPending} onClick={() => end.mutate(r.id)}>End</button>}
-          </li>
-        ))}</ul>; }}</Load>
+        : <ul className={s.list}>{risks.map(r => <RiskRow key={r.id} risk={r} />)}</ul>; }}</Load>
     </section>
   );
 }

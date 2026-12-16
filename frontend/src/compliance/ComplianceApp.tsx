@@ -2,17 +2,15 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { failure } from "../api/http";
 import { useMe } from "../api/session";
 import { useCan } from "../api/useCan";
-import { useLibrary, type Control, type Library } from "./api";
+import { useLibrary, useProcess, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
-import { Audits, ControlDocuments, Evidence, Mine, Policies, Records, Soa } from "./Isms";
+import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
-// Annex A's four themes, by the first digit of the id.
-const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
 const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, SUMMARY, ...ACCESS] as const;
 type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: string } | { page: "control" | "scan"; id: string };
@@ -73,8 +71,8 @@ function Full() {
           <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
           <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
           <h3>Security</h3>
-          {summary ? <a href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>
-            : SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
+          {summary && <a href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>}
+          {SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
           {(auditor || operator) && <h3>Access</h3>}
           {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
         </nav>
@@ -105,7 +103,11 @@ function Full() {
 function Controls({ library }: { library: Library }) {
   const [fw, setFw] = useState<Framework>("all");
   const [text, setText] = useState("");
-  const q = text.trim().toLowerCase();
+  // "A.8.24", as the chips show it, finds 8.24.
+  const q = text.trim().toLowerCase().replace(/^a\.\s*/, "");
+  const [open, setOpen] = useState(false);
+  const process = useProcess();
+  const issues = (id: string) => process.data?.issues.filter(i => !i.risk && i.controls.includes(id)).length ?? 0;
   const { iso27001: iso, soc2 } = library.frameworks;
   // Which neutral controls cover each framework id.
   const covers = useMemo(() => {
@@ -118,8 +120,8 @@ function Controls({ library }: { library: Library }) {
   const groups: { title: string; rows: ReactElement[] }[] = [];
   const add = (title: string, row: ReactElement) => { const g = groups.at(-1); if (g?.title === title) g.rows.push(row); else groups.push({ title, rows: [row] }); };
   if (fw === "all") {
-    for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2)) add(library.areas[c.area] ?? c.area,
-      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.maps}>{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
+    for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2) && (!open || issues(c.id) > 0)) add(library.areas[c.area] ?? c.area,
+      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.maps}>{issues(c.id) > 0 && <span className={s.badge} data-g="warn">{issues(c.id)} open</span>}{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
   } else {
     const items = fw === "iso" ? Object.entries(iso.items).map(([id, title]) => ({ id, title, group: ISO_THEMES[id.split(".")[0]] ?? "" }))
       : Object.entries(soc2.items).map(([id, it]) => ({ id, title: it.title, group: soc2.categories[it.category] ?? it.category }));
@@ -141,6 +143,7 @@ function Controls({ library }: { library: Library }) {
         <div className={s.chips} role="group" aria-label="Framework">
           {FRAMEWORKS.map(f => <button key={f.id} type="button" className={s.chip} aria-pressed={fw === f.id} onClick={() => setFw(f.id)}>{f.label}</button>)}
         </div>
+        {fw === "all" && !!process.data?.scan && <button type="button" className={s.btn} aria-pressed={open} onClick={() => setOpen(!open)}>With open issues</button>}
         <label className={s.search}><span className={s.sr}>Find a control</span>
           <input type="search" value={text} onChange={e => setText(e.target.value)} placeholder="Find by id or words" /></label>
       </div>
@@ -150,7 +153,7 @@ function Controls({ library }: { library: Library }) {
           : `${soc2.title}, all five categories, and the OmniKrux controls that cover each criterion.`}
         <span className={s.count}>{shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`}</span>
       </p>
-      {groups.length === 0 ? <p className={s.empty}>Nothing matches “{text.trim()}”. Try an id such as 8.13 or CC6.1.</p> : groups.map(g => (
+      {groups.length === 0 ? <p className={s.empty}>{open && !q ? "No control has an open issue." : `Nothing matches “${text.trim()}”. Try an id such as 8.13 or CC6.1.`}</p> : groups.map(g => (
         <div key={g.title} className={s.group}>
           <h3>{g.title}<span>{g.rows.length}</span></h3>
           <ul className={s.list} data-fw={fw}>{g.rows}</ul>

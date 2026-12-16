@@ -160,7 +160,9 @@ describe("The process", () => {
     go("#/compliance");
     show();
     fireEvent.click(await screen.findByText("Audit records kept long enough"));
-    fireEvent.click(screen.getByRole("button", { name: "Keep audit records 400 days" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep audit records 400 days…" }));
+    expect(sent("PUT", "/api/audit/keep")).toHaveLength(0); // shown first, applied on the second click
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/scans")).toHaveLength(1));
     expect(sent("PUT", "/api/audit/keep")[0].body).toEqual({ days: 400 });
   });
@@ -170,7 +172,8 @@ describe("The process", () => {
     go("#/compliance");
     show();
     fireEvent.click(await screen.findByText("Audit records kept long enough"));
-    const form = screen.getAllByRole("form", { name: "Accept as a risk" })[0];
+    fireEvent.click(screen.getAllByRole("button", { name: "Accept as a risk" })[0]);
+    const form = screen.getByRole("form", { name: "Accept as a risk" });
     fireEvent.change(form.querySelector("textarea")!, { target: { value: "Legal keeps a copy." } });
     fireEvent.change(form.querySelector('input[name="risk-owner"]')!, { target: { value: "Cy" } });
     fireEvent.submit(form);
@@ -195,6 +198,8 @@ describe("The process", () => {
     show();
     expect(await screen.findByText("Moving next quarter.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "End" }));
+    expect(sent("POST", "/api/compliance/risks/r-1/end")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "End it" }));
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/risks/r-1/end")).toHaveLength(1));
   });
 
@@ -318,7 +323,7 @@ describe("Security", () => {
     expect(screen.getByText("Read 3 days ago, not current")).toBeTruthy();
     expect(screen.getByText("Did not answer")).toBeTruthy();
     expect(screen.getAllByText("Reports not current")).toHaveLength(1); // only the stale cluster
-    expect(screen.getByText(/Kubernetes is not responding\. Nothing from this cluster is current\./)).toBeTruthy();
+    expect(screen.getByText("This cluster could not be read. Nothing from it is current.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Vulnerabilities" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -571,7 +576,7 @@ describe("Security summary", () => {
     expect(screen.getAllByRole("link", { name: "Open in Security" })[0].getAttribute("href")).toBe("#/secops/code");
     const hrefs = screen.getAllByRole("link", { name: "Open in Security" }).map(a => a.getAttribute("href"));
     expect(hrefs.slice(-2)).toEqual(["#/secops/siem", "#/secops/detections"]);
-    expect(screen.queryByRole("link", { name: "Vulnerabilities" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Vulnerabilities" }).getAttribute("href")).toBe("#/compliance/vulnerabilities");
     expect(screen.getByRole("link", { name: "Summary" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -594,5 +599,78 @@ describe("Security summary", () => {
     show();
     expect(await screen.findByText("Security is not answering, showing what Kubernetes and Cloud report.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Vulnerabilities" })).toBeTruthy();
+  });
+});
+
+describe("Summary and clusters", () => {
+  it("shows image findings and names a cluster that was not read", async () => {
+    view = scanned;
+    security = { clusters: { c1: prod, c3: { name: "edge", error: "Kubernetes is not responding." } }, cloud: null };
+    secops = { generated_at: at(0), areas: [], connections: 1, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("Not read: edge")).toBeTruthy();
+    expect(screen.getByText("2 critical")).toBeTruthy();
+  });
+
+  it("never calls a cluster with old reports clear", async () => {
+    view = scanned;
+    security = { clusters: { c1: { ...prod, trivy: { ...prod.trivy, newest: at(-5), vulnerabilities: { reports: 0, critical: 0, high: 0, items: [], truncated: false } } } }, cloud: null };
+    secops = { generated_at: at(0), areas: [], connections: 1, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("Not current")).toBeTruthy();
+    expect(screen.queryByText("Clear")).toBeNull();
+  });
+});
+
+describe("Safety steps", () => {
+  const draft = { id: "custom-1", title: "Clean desk", controls: ["GOV-1"], accepted_by_people: true, custom: true, draft: "Lock your screen.", owner: null, review_due: null, version: 0, published_at: null, published_by: null, unpublished: true, accepted: 0, placeholder: null };
+  const policies = (...list: object[]) => ({ people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: list });
+
+  it("publishes only after saying who is asked, and never with a placeholder left", async () => {
+    extra = { "GET /api/compliance/policies": policies(draft, { ...draft, id: "access-control", title: "Access control", custom: false, placeholder: "[Company]" }) };
+    go("#/compliance/policies");
+    show();
+    fireEvent.click(await screen.findByText("Access control"));
+    expect(screen.getByText("Replace [Company] with your own words before publishing.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Clean desk"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Publish…" })[0]);
+    expect(screen.getByText(/3 people are asked to read and accept it/)).toBeTruthy();
+    expect(sent("POST", "/api/compliance/policies/custom-1/publish")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Publish it" }));
+    await vi.waitFor(() => expect(sent("POST", "/api/compliance/policies/custom-1/publish")).toHaveLength(1));
+  });
+
+  it("deletes a company policy that was never published, after a second click", async () => {
+    extra = { "GET /api/compliance/policies": policies(draft) };
+    status = 200;
+    go("#/compliance/policies");
+    show();
+    fireEvent.click(await screen.findByText("Clean desk"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    expect(sent("DELETE", "/api/compliance/policies/custom-1")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Delete it" }));
+    await vi.waitFor(() => expect(sent("DELETE", "/api/compliance/policies/custom-1")).toHaveLength(1));
+  });
+
+  it("sends the ticked controls, found by search", async () => {
+    go("#/compliance/policies");
+    show();
+    const form = (await screen.findByRole("form", { name: "Add a company policy", hidden: true })) as HTMLFormElement;
+    fireEvent.change(form.querySelector('input[type="search"]')!, { target: { value: "restore" } });
+    expect(form.querySelector('input[value="GOV-1"]')!.closest("li")!.hidden).toBe(true);
+    fireEvent.click(form.querySelector('input[value="OPS-3"]')!);
+    fireEvent.change(form.querySelector('input[name="title"]')!, { target: { value: "Clean desk" } });
+    fireEvent.change(form.querySelector("textarea")!, { target: { value: "Lock your screen." } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(sent("POST", "/api/compliance/policies")[0]?.body).toMatchObject({ controls: ["OPS-3"] }));
+  });
+
+  it("finds an Annex A control typed as its chip shows it", async () => {
+    show();
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "A.8.13" } });
+    expect(screen.getByText("Backups that restore")).toBeTruthy();
+    expect(screen.getByText("1 of 2 controls")).toBeTruthy();
   });
 });
