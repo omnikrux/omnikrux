@@ -612,6 +612,16 @@ describe("Summary and clusters", () => {
     expect(await screen.findByText("Not read: edge")).toBeTruthy();
     expect(screen.getByText("2 critical")).toBeTruthy();
   });
+
+  it("never calls a cluster with old reports clear", async () => {
+    view = scanned;
+    security = { clusters: { c1: { ...prod, trivy: { ...prod.trivy, newest: at(-5), vulnerabilities: { reports: 0, critical: 0, high: 0, items: [], truncated: false } } } }, cloud: null };
+    secops = { generated_at: at(0), areas: [], connections: 1, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("Not current")).toBeTruthy();
+    expect(screen.queryByText("Clear")).toBeNull();
+  });
 });
 
 describe("Safety steps", () => {

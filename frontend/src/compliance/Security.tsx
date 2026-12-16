@@ -145,9 +145,11 @@ function ClusterImages({ read }: { read: SecurityRead }) {
       <ul className={s.plain}>{list.map(([id, c]) => {
         const v = "error" in c || "error" in c.trivy || !c.trivy.installed ? undefined : c.trivy.vulnerabilities;
         const counts = v && !("error" in v) ? v : undefined;
+        const newest = !("error" in c) && !("error" in c.trivy) && c.trivy.installed ? c.trivy.newest : undefined;
+        const old = !!counts && (!newest || daysSince(newest) >= OLD_DAYS);
         return (
           <li key={id} className={s.li}>
-            <span className={s.badge} data-g={!counts ? "warn" : counts.critical ? "blocks" : counts.high ? "warn" : "done"}>{!counts ? "Not read" : counts.critical ? `${counts.critical} critical` : counts.high ? `${counts.high} high` : "Clear"}</span>
+            <span className={s.badge} data-g={!counts || old ? "warn" : counts.critical ? "blocks" : counts.high ? "warn" : "done"}>{!counts ? "Not read" : old ? "Not current" : counts.critical ? `${counts.critical} critical` : counts.high ? `${counts.high} high` : "Clear"}</span>
             <span><b>{c.name}</b><span className={s.count}>{counts ? `${counts.reports} images scanned: ${counts.critical} critical and ${counts.high} high` : "No image reports from this cluster."}</span></span>
             <span className={s.r}><a href="#/compliance/vulnerabilities">See the images</a></span>
           </li>

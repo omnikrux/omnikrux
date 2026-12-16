@@ -1,6 +1,6 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type FormEvent, useEffect, useRef, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
   acceptItem, addEvidence, deleteEvidence, deletePolicy, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useDeleteRecord, useEvidenceFiles,
@@ -28,7 +28,8 @@ function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; reco
   };
   return (
     <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit}>
-      {kind.fields.filter(f => !(f.name in fixed)).map(f => {
+      {/* The fields start again when the record changes, so a save never writes back old text. */}
+      <Fragment key={record?.updated_at}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
         const common = { name: f.name, required: f.required, defaultValue: record?.fields[f.name] ?? "" };
         return (
           <label key={f.name} className={f.type === "long" ? s.wide : undefined}>{f.label}
@@ -37,7 +38,7 @@ function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; reco
               : <input {...common} type={f.type === "date" ? "date" : "text"} maxLength={500} />}
           </label>
         );
-      })}
+      })}</Fragment>
       <button className={s.btn} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
       {record && save.isSuccess && <span className={s.hint} role="status">Saved.</span>}
       <Failed error={save.error} />
@@ -94,7 +95,8 @@ function RecordList({ kind }: { kind: RecordKind }) {
         })}</ul>
       )}</Load>
       {operator && q.data && (open
-        ? <RecordForm kind={kind} done={() => { setAdding(false); setAdded(true); }} />
+        // once typed in, it stays open even if someone else's first record arrives
+        ? <div onChange={() => setAdding(true)}><RecordForm kind={kind} done={() => { setAdding(false); setAdded(true); }} /></div>
         : <div className={s.act}><button type="button" className={s.btn} onClick={() => { setAdding(true); setAdded(false); }}>Add</button>{added && <span className={s.hint} role="status">Added.</span>}</div>)}
     </>
   );
@@ -157,15 +159,14 @@ const ANSWERS = ["All", "Open", "Applies", "Excluded"] as const;
 
 function SoaRow({ id, title, kind, record: a, state }: { id: string; title: string; kind: RecordKind; record?: Rec; state: string }) {
   const operator = useCan("compliance", "operator");
-  const [cleared, setCleared] = useState(0); // a new form after the answer is taken back
   return (
     <li>
       <details className={s.issue}>
         <summary><span className={s.badge} data-g={state === "Applies" ? "done" : state === "Excluded" ? "risk" : "warn"}>{state}</span><b>A.{id} {title}</b></summary>
         <div className={s.fix}>
           {!operator && (a ? <p>{a.fields.reason}</p> : <p className={s.hint}>Not answered yet.</p>)}
-          {operator && <RecordForm key={cleared} kind={kind} record={a} fixed={{ title: id }} />}
-          {a && <Delete kind="soa" record={a} label="Reopen" ask={`Clear the answer for A.${id}? The audit trail keeps what it said.`} yes="Clear it" done={() => setCleared(n => n + 1)} />}
+          {operator && <RecordForm kind={kind} record={a} fixed={{ title: id }} />}
+          {a && <Delete kind="soa" record={a} label="Reopen" ask={`Clear the answer for A.${id}? The audit trail keeps what it said.`} yes="Clear it" />}
         </div>
       </details>
     </li>
@@ -212,7 +213,7 @@ function ControlPicker({ library, label, value = [] }: { library: Library; label
     <fieldset ref={box} className={`${s.picker} ${s.wide}`}>
       <legend>{label}</legend>
       <div className={s.picked}>
-        {picked.size === 0 ? <span className={s.hint}>None ticked yet.</span> : [...picked].map(id => <button key={id} type="button" className={s.chip} aria-label={`Remove ${id}`} onClick={() => box.current?.querySelector<HTMLInputElement>(`input[value="${id}"]`)?.click()}>{id} ×</button>)}
+        {picked.size === 0 ? <span className={s.hint}>None ticked yet.</span> : [...picked].map(id => <button key={id} type="button" className={s.chip} aria-label={`Remove ${id}`} onClick={() => { box.current?.querySelector<HTMLInputElement>(`input[value="${id}"]`)?.click(); search.current?.focus(); }}>{id} ×</button>)}
       </div>
       {/* Typing here is a search, not a change to the form. */}
       <input ref={search} type="search" aria-label="Find a control" placeholder="Find by id or words" value={find} onChange={e => { e.stopPropagation(); setFind(e.target.value); }} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
