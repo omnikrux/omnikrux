@@ -17,12 +17,6 @@ from tests.infra.test_providers_fakes import FakeHttp, make_ctx
 SINCE = NOW - timedelta(minutes=20)
 
 
-@pytest.fixture(autouse=True)
-def fresh_pace():
-    yield
-    aws_debug._trail_slot.clear()  # the pace is kept per account id; leave none for other tests
-
-
 async def test_aws_reads_signins_and_iam_with_who_and_keeps_no_secret():
     asked = []
 
