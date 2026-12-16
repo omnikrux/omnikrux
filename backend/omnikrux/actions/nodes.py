@@ -56,8 +56,8 @@ UNCORDON = "Allow new pods on {node} again."
 ALREADY_CORDONED = "Nothing changes: {node} is already cordoned."
 ALREADY_SCHEDULABLE = "Nothing changes: {node} already allows new pods."
 DRAIN = "Cordon {node}, then evict {n} pods. {d} DaemonSet pods stay."
-UNMANAGED = "{n} pods aren't managed by a controller and won't be recreated: {names}."
-EMPTYDIR = "{n} pods keep data in emptyDir volumes, which is lost: {names}."
+UNMANAGED = "{n} pods aren't managed by a controller and won't be recreated:\n{names}."
+EMPTYDIR = "{n} pods keep data in emptyDir volumes, which is lost:\n{names}."
 PDB_TIMEOUT = (
     "Drain stopped after {duration}: {n} pods are still protected by a PodDisruptionBudget "
     "({names}). {node} stays cordoned."
@@ -109,6 +109,11 @@ def _name(pod: dict) -> str:
 
 def _names(pods: list[dict]) -> str:
     return ", ".join(_name(p) for p in pods)
+
+
+def _lines(pods: list[dict]) -> str:
+    """One pod per line: a long comma run is unreadable."""
+    return "\n".join(_name(p) for p in pods)
 
 
 def _duration(seconds: int) -> str:
@@ -325,10 +330,10 @@ class DrainAction:
         drain = classify_pods(listed.get("items") or [])
         blocked, warnings = [], []
         if drain.unmanaged:
-            effect = UNMANAGED.format(n=len(drain.unmanaged), names=_names(drain.unmanaged))
+            effect = UNMANAGED.format(n=len(drain.unmanaged), names=_lines(drain.unmanaged))
             (warnings if force else blocked).append(effect)
         if drain.emptydir:
-            effect = EMPTYDIR.format(n=len(drain.emptydir), names=_names(drain.emptydir))
+            effect = EMPTYDIR.format(n=len(drain.emptydir), names=_lines(drain.emptydir))
             (warnings if delete_emptydir_data else blocked).append(effect)
         warnings += await _pdb_warnings(api, drain.evict, timeout_s)
         return Planned(

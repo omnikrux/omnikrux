@@ -246,10 +246,11 @@ export function ShellPane({
               {"Shell ended."}
               {/* A shell that couldn't run: the server's words already carry its code. */}
               {exec.exitCode !== null && exec.exitCode !== 0 && !exec.cannotRun ? ` Exit code ${exec.exitCode}.` : ""}
-              {exec.message ? ` ${exec.message}` : ""}
+              {exec.cannotRun ? " This container couldn’t start a shell." : exec.message ? ` ${exec.message}` : ""}
               {exec.cannotRun && onStartDebug ? " A debug container brings its own shell." : ""}
             </span>
           )}
+          {exec.cannotRun && exec.message && <details><summary>Details</summary>{exec.message}</details>}
           {onClose && <span className={s.keys}>Enter closes this tab · Alt ↑ back to the table</span>}
           {exec.cannotRun && onStartDebug && (
             <button type="button" className={s.btn} onClick={onStartDebug}>Start a debug container</button>

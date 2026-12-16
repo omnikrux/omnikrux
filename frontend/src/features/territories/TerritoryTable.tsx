@@ -272,12 +272,16 @@ export const TerritoryTable = memo(function TerritoryTable({
     onSelection((prev) => (sameRef(prev.selected, ref) ? prev : { ...prev, selected: ref }));
   }, [onSelection]);
 
+  const unsavedRef = useRef<() => boolean>(() => false);
   const toggle = useCallback((row: ResourceRow) => {
+    // A click on a row would drop an unsaved YAML edit, like the keys that leave the details.
+    if (unsavedRef.current()) return;
     const ref = { clusterId: row.cluster_id, uid: row.uid };
     onSelection((prev) => ({ selected: ref, open: !(prev.open && sameRef(prev.selected, ref)) }));
   }, [onSelection]);
 
   const close = useCallback(() => {
+    if (unsavedRef.current()) return;
     onSelection((prev) => (prev.open ? { ...prev, open: false } : prev));
     focusPending.current = true;
   }, [onSelection]);
@@ -301,6 +305,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     return true;
   };
 
+  unsavedRef.current = keepUnsavedEdit;
   const act = (row: ResourceRow, action: RowAction, from: "key" | "menu" | "palette") => {
     const ref = { clusterId: row.cluster_id, uid: row.uid };
     // Another row (by a key, a row menu or the palette) would take the selection from the edit.
@@ -712,6 +717,17 @@ export const TerritoryTable = memo(function TerritoryTable({
     focusPending.current = false;
     el.focus({ preventScroll: true });
   });
+
+  // Details opened on a row low in the table would show below the fold: bring the row up.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!open || selectedKey === null || !box) return;
+    const at = indexByKey.get(selectedKey);
+    const row = Array.from(box.querySelectorAll<HTMLElement>("[data-row-key]")).find((n) => n.dataset.rowKey === selectedKey);
+    if (at !== undefined && row && row.getBoundingClientRect().top - box.getBoundingClientRect().top > box.clientHeight * 0.4) {
+      virtualizer.scrollToIndex(at, { align: "start" });
+    }
+  }, [open, selectedKey]);
 
   // One row takes Tab focus: the selected one while it's shown, else the first row.
   const tabKey = selectedKey !== null && indexByKey.has(selectedKey) ? selectedKey : indexByKey.keys().next().value;

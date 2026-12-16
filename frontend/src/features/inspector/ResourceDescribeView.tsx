@@ -34,6 +34,10 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
           : c.status === "False" ? (problem ? "ok" : "bad")
           : "warn";
         const label = conditionLabel(c.type);
+        // A clear pressure reads "No memory pressure", so a green tick is never read as the problem.
+        const shown = !problem || tone !== "ok" ? label
+          : c.type === "NetworkUnavailable" ? "Network available"
+          : `No ${c.type === "PIDPressure" ? label : label.toLowerCase()}`;
         const state = tone === "ok" ? "clear" : tone === "bad" ? "active" : "unknown";
         const why = [c.reason, c.message].filter(Boolean).join(": ");
         const rawStatus = `${c.type}: ${c.status}`;
@@ -48,7 +52,7 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
             title={title}
           >
             <span className={d.mark} aria-hidden="true">{MARK[tone]}</span>
-            <span data-status={c.status}>{label}</span>
+            <span data-status={c.status}>{shown}</span>
           </li>
         );
       })}
@@ -144,6 +148,8 @@ export function ResourceDescribeView({
               <dd title={f.value ?? undefined}>
                 {f.link && onLink ? (
                   <LinkButton link={f.link} onLink={onLink}>{f.value ?? f.link.name}</LinkButton>
+                ) : f.value && ISO.test(f.value) ? (
+                  <When iso={f.value} now={now} />
                 ) : (
                   f.value ?? UNKNOWN
                 )}

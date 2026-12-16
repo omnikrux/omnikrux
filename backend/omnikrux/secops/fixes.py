@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
-from omnikrux.secops import rules, scanner
+from omnikrux.secops import code, rules, scanner
 from omnikrux.secops.models import Connection, Finding, Fix, Repo, new_id
 from omnikrux.secops.platforms import PlatformError
 from omnikrux.secops.router import DEPENDS, WRITE, fail, finding_or_404, fix_out
@@ -67,6 +67,12 @@ async def plan(finding_id: str, request: Request) -> dict:
         finding = await finding_or_404(session, finding_id)
         if finding.status != "open" or not finding.edits:
             raise fail(409, "not_fixable", "Only an open finding with a known fix gets a fix PR.")
+        if finding.check_id == "code.dependency":
+            # Edits are saved at scan time: one worked out by an older rule could lower a version.
+            t = finding.target
+            listed = [v["fixed"] or "" for v in t.get("vulns") or []]
+            if code.fix_version(t.get("installed", ""), listed) != t.get("fixed"):
+                raise fail(409, "scan_again", "This fix is out of date. Scan again, then try.")
         going = select(Fix.id).where(Fix.finding_id == finding.id, Fix.status.in_(OPEN))
         if (await session.scalars(going)).first():
             raise fail(409, "fix_open", "A fix PR is already open for this finding.")

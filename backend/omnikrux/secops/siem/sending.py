@@ -313,14 +313,14 @@ async def cycle(state: Any) -> None:
     """One pass: find the changes, queue them, trim, send what is due."""
     async with state.sessionmaker() as session:
         dests = list(await session.scalars(select(SiemDestination)))
-        findings = await finding_events(state, session)  # always: so the baseline is never stale
-        findings += await detections.detection_events(session, state.clock())
-        audit = []
+        audit = []  # read first: the hub is never waited on with a write open
         if any(d.enabled and d.send_audit for d in dests):
             try:
                 audit = await audit_events(state, session)
             except Exception as exc:  # noqa: BLE001 (the hub may be down: the cursor stays, nothing is lost)
                 log.warning("The audit feed could not be read (%s)", type(exc).__name__)
+        findings = await finding_events(state, session)  # always: so the baseline is never stale
+        findings += await detections.detection_events(session, state.clock())
         await enqueue(state, session, [d for d in dests if d.enabled], findings, audit)
         gone = SiemQueued.destination_id.not_in([d.id for d in dests])  # deleted while this ran
         await session.execute(delete(SiemQueued).where(gone))

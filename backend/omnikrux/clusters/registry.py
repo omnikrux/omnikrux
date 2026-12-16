@@ -186,13 +186,13 @@ class ClusterRegistry:
                     if source == SOURCE_UPLOAD and row.server != ctx.server:
                         raise ClusterConflict(
                             f"A cluster called {ctx.context_name} was already uploaded for"
-                            f" {row.server}. Delete it first to replace it."
+                            f" {row.server}. Remove it first to replace it."
                         )
                     row.kubeconfig_encrypted = blob
                     row.server = ctx.server
                     row.original_server = ctx.original_server
                     row.provider = ctx.provider.value
-                    row.environment = ctx.environment.value
+                    # environment stays: the name's guess, or what an admin set since
                 await session.flush()
                 out.append(_info(row))
             await session.commit()
@@ -277,7 +277,9 @@ class ClusterRegistry:
             row.server = server
             row.provider = KUBE_PROVIDER[ref.provider].value
             row.region = ref.region
-            row.environment = environment.value
+            # A tag may raise it to production; it never lowers what an admin set.
+            if row.environment is None or environment == Environment.PRODUCTION:
+                row.environment = environment.value
             row.kubeconfig_encrypted = blob
             row.cloud_account_id = ref.account_id
             row.cloud_resource_id = ref.resource_id
@@ -305,6 +307,12 @@ class ClusterRegistry:
                 region=cast(str, row.region),
                 details=json.loads(row.cloud_details or "{}"),
             )
+
+    async def set_environment(self, cluster_id: str, environment: Environment) -> ClusterInfo:
+        async with self._sessionmaker.begin() as session:
+            row = await self._row(session, cluster_id)
+            row.environment = environment.value
+            return _info(row)
 
     async def delete(self, cluster_id: str) -> None:
         async with self._sessionmaker.begin() as session:

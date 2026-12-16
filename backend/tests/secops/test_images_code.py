@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.secops import imagenames
-from omnikrux.secops.code import refs_in, to_hits
+from omnikrux.secops.code import bump_edit, fix_version, refs_in, to_hits
 from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
+from omnikrux.secops.models import Finding
 from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
 from tests.secops import fakes
@@ -65,13 +66,41 @@ def test_secrets_are_masked_and_dependencies_group():
             "4.17.21",
         ),
         CodeHit(
-            "dependency", "package.json", None, "CVE-2", "medium", "t", "", "lodash", "4.17.0", None
+            "dependency",
+            "package.json",
+            None,
+            "CVE-2",
+            "medium",
+            "t",
+            "",
+            "lodash",
+            "4.17.0",
+            "4.17.12",
         ),
     ]
     hits = to_hits(raw, {"package.json": '{"dependencies": {"lodash": "4.17.0"}}'})
     assert [h.check for h in hits] == ["code.secret", "code.dependency"]
     assert SECRET not in repr(hits)
     assert hits[1].severity == "high" and hits[1].target["fixed"] == "4.17.21"
+
+
+def test_a_fix_version_is_newer_and_fixes_everything_or_there_is_none():
+    django = ["3.2.13, 2.2.28", "3.0.14, 3.1.8, 2.2.20", "3.2.4, 3.1.12, 2.2.24"]
+    assert fix_version("3.2.0", django) == "3.2.13"  # never 3.1.9 for an installed 3.2.0
+    assert fix_version("4.17.0", ["4.17.21", "4.17.12"]) == "4.17.21"
+    assert fix_version("v1.2.0", ["2.0.1, 1.2.9"]) == "1.2.9"  # stays on the major
+    assert fix_version("1.2.0", ["1.2.9", "2.0.0"]) == "2.0.0"
+    assert fix_version("3.2.0", ["3.2.13, 4.0.4", "4.0.2"]) == "4.0.4"
+    assert fix_version("3.2.0", ["3.2.13, 4.1.2-1", "4.0.5"]) is None  # 4.0.5 may not fix it
+    for installed, fixes in [
+        ("3.2.0", ["3.1.9"]),  # older than installed
+        ("1.0.0", ["1.0.1", ""]),  # one has no fix
+        ("1.0.0", ["2.0.0rc1"]),
+        ("0.0.0-20220314234659-1baeb1ce4c0b", ["0.1.0"]),
+    ]:
+        assert fix_version(installed, fixes) is None, (installed, fixes)
+    raised = {"package.json": '{\n  "dependencies": {\n    "lodash": "^5.0.0"\n  }\n}'}
+    assert bump_edit("package-lock.json", raised, "lodash", "4.17.0", "4.17.21") is None
 
 
 async def test_code_scan_makes_findings_packages_and_sbom(sec, app_for):
@@ -263,6 +292,7 @@ async def api_finding(sec, app_for, by_tag: dict[str, tuple[Vuln, ...]]):
     sec.state.make_registry = lambda *a, **k: reg
 
     async def scan(ref, cache, auth):
+        sec.state.tools.writable.append(await fakes.writable_soon(sec.state))
         return ImageScan(ref, by_tag[ref.tag], (), b'{"components": []}', None)
 
     sec.state.tools.scan_image = scan
@@ -298,6 +328,12 @@ async def test_a_newer_tag_that_fixes_gives_a_fix_pr_for_dockerfile_and_manifest
         "-    - image: ghcr.io/acme/api:1.0.0\n+    - image: ghcr.io/acme/api:1.0.1\n"
         in fix["diff"]
     )
+
+
+async def test_a_scan_holds_no_database_lock_while_it_waits_on_the_network(sec, app_for):
+    better = (Vuln("CVE-2", "high", "zlib", "1.2", "1.3", "bad"),)
+    await api_finding(sec, app_for, {"1.0.0": OLD, "1.0.1": better, "1.0.2": better})
+    assert len(sec.state.tools.writable) > 2 and all(sec.state.tools.writable)
 
 
 async def test_a_newer_tag_with_a_new_critical_gives_written_steps_only(sec, app_for):
@@ -547,3 +583,31 @@ async def test_scan_now_scans_images_when_only_a_cluster_is_joined(sec, app_for)
     scans = answer.json()["scans"]
     assert [s["connection_id"] for s in scans] == ["images"]
     assert (await settled(operator, scans[0]["id"]))["state"] == "done"
+
+
+async def test_a_saved_dependency_fix_that_would_lower_the_version_gets_no_pr(sec, app_for):
+    sec.platform.files = {"acme/web": {"requirements.txt": "django==3.2.0\n"}}
+    sec.state.tools.hits = [
+        CodeHit(
+            "dependency",
+            "requirements.txt",
+            None,
+            "CVE-1",
+            "high",
+            "t",
+            "",
+            "django",
+            "3.2.0",
+            "3.2.13",
+        )
+    ]
+    admin = await app_for("admin")
+    await connect(admin)
+    found = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    async with sec.state.sessionmaker() as session:
+        row = await session.get(Finding, found[0]["id"])
+        row.target = {**row.target, "fixed": "3.1.9"}  # as an older version saved it
+        await session.commit()
+    operator = await app_for("operator")
+    got = await operator.post(f"/api/secops/findings/{found[0]['id']}/fixes")
+    assert got.status_code == 409 and "Scan again" in got.text

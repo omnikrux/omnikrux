@@ -330,7 +330,8 @@ describe("ShellPane", () => {
     act(() => ws.drop(1000));
     const note = screen.getByRole("status");
     // It never ran: the server's words carry the code, so the line doesn't repeat it.
-    expect(within(note).getByText(`Shell ended. ${msg} A debug container brings its own shell.`)).toBeTruthy();
+    expect(within(note).getByText("Shell ended. This container couldn’t start a shell. A debug container brings its own shell.")).toBeTruthy();
+    expect(within(note).getByText(msg)).toBeTruthy(); // the runtime's words, behind Details
     expect(note.textContent).not.toContain("Exit code");
     // Ruling R39: the Enter hint stays (the debug button is reachable with Tab), and Enter closes.
     expect(within(note).getByText("Enter closes this tab · Alt ↑ back to the table")).toBeTruthy();

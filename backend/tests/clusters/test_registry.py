@@ -113,7 +113,7 @@ async def test_upload_of_a_known_context_on_another_server_conflicts(registry):
     assert isinstance(caught.value, ValueError)
     assert str(caught.value) == (
         "A cluster called lab was already uploaded for https://lab-a:6443."
-        " Delete it first to replace it."
+        " Remove it first to replace it."
     )
     # The whole upload is rejected: nothing from it is stored, the original is untouched.
     assert [(c.id, c.server) for c in await registry.list()] == [

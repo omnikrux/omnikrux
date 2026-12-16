@@ -42,7 +42,7 @@ export function ColumnHeader({ col, filter, sort, source, onFilter, onSort, onPr
     return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("focusin", outside); };
   }, [open]);
   return (
-    <span ref={header} role="columnheader" aria-label={col.label}
+    <span ref={header} data-col={col.key} role="columnheader" aria-label={col.label}
       aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"} className={s.header}>
       {sortable ? (
         <button className={s.sort} data-column-label title={`Sort by ${col.label}`}

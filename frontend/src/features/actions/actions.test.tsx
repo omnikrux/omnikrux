@@ -1701,6 +1701,16 @@ describe("an unsaved edit and the row (Ruling R41, extended)", () => {
     return { calls, area, documentKeys, ask };
   }
 
+  it("a click on a row keeps the details and the edit, and says why", async () => {
+    const { area } = await editingOnTheRow();
+    fireEvent.click(rowNamed("worker"));
+    fireEvent.click(web());
+    expect(detailsFor("web")).toBe(true);
+    expect(screen.getByLabelText("Edit Deployment YAML")).toBe(area);
+    expect(area.value).toBe(EDITED);
+    expect(screen.getByText(UNSAVED)).toBeTruthy();
+  });
+
   it("enter on the row keeps the details and the edit, and says why", async () => {
     const { area } = await editingOnTheRow();
     expect(fireEvent.keyDown(web(), { key: "Enter" })).toBe(false);

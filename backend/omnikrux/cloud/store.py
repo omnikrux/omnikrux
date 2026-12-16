@@ -337,7 +337,9 @@ class CloudAccountStore:
                     added.node_pools = row.node_pools
                     added.node_count = row.node_count
                     added.region = row.region
-                    added.environment = row.environment
+                    # Same rule as `upsert_cloud`: never lower what an admin set.
+                    if row.environment == Environment.PRODUCTION:
+                        added.environment = row.environment
                     added.cloud_missing_since = None
                     if session.is_modified(added):
                         result.changed_cluster_ids.append(added.id)

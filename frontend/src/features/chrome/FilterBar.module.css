@@ -178,3 +178,11 @@
 .addOption { display:block; width:100%; border:0; padding:6px 10px; color:var(--ink); background:none; text-align:left; font:inherit; cursor:pointer; }
 .addOption:hover,.addOption:focus { background:var(--surf-2); }
 .filters { flex-wrap:wrap; }
+
+/* Phone: one scrolling row, so the table keeps the height. Lists open from the bottom edge,
+   fixed so the row's scrolling can't clip them. */
+@media (max-width: 640px) {
+  .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 12px; }
+  .menu { position: fixed; top: auto; left: 8px; right: 8px; bottom: 8px; max-width: none; }
+  .search { flex: none; margin-left: 0; width: 200px; }
+}

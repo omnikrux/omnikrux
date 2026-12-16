@@ -211,14 +211,39 @@ def refs_in(path: str, text: str) -> list[dict]:
 # ---------------------------------------------------------------- dependency fixes
 
 
-def _version_choice(installed: str, fixed: str) -> str:
-    """Trivy lists several fixed versions ("1.2.9, 2.0.1"): the one on the installed major, else the first."""
-    options = [v.strip() for v in fixed.split(",") if v.strip()]
-    major = installed.lstrip("v").split(".")[0]
-    for v in options:
-        if v.lstrip("v").split(".")[0] == major:
-            return v
-    return options[0] if options else fixed
+def _numbers(version: str) -> tuple[int, ...] | None:
+    """A plain release number as something to compare; None for anything else (pre-releases,
+    pseudo-versions): those can't be shown to be newer."""
+    v = version.strip().removeprefix("v").split("+")[0]
+    if not re.fullmatch(r"\d{1,12}(\.\d{1,12}){0,5}", v):
+        return None
+    parts = [int(p) for p in v.split(".")]
+    return tuple(parts + [0] * (6 - len(parts)))
+
+
+def _has_fix(version: tuple, fixes: list[tuple]) -> bool:
+    """Whether a version carries a fix listed per branch ("3.2.13, 4.0.4")."""
+    major = [f for f in fixes if f[0] == version[0]]
+    if not major:
+        return version > max(fixes)
+    branches = [f for f in major if f[1] <= version[1]]
+    return bool(branches) and max(branches) <= version
+
+
+def fix_version(installed: str, fixes: list[str]) -> str | None:
+    """The lowest listed version above the installed one that fixes every vulnerability, on the
+    installed major when one does. `fixes` has Trivy's "Fixed version" of each vulnerability.
+    None when that can't be shown, so nothing is ever downgraded or half fixed."""
+    have = _numbers(installed)
+    lists = [{_numbers(v): v.strip() for v in f.split(",")} for f in fixes]
+    lists = [{} if None in found else found for found in lists]  # one unreadable option: unknown
+    if have is None or not lists or not all(lists):
+        return None
+    newer = {n: text for found in lists for n, text in found.items() if n > have}
+    for n in sorted(newer, key=lambda n: (n[0] != have[0], n)):
+        if all(_has_fix(n, list(found)) for found in lists):
+            return newer[n]
+    return None
 
 
 def _norm(name: str) -> str:
@@ -229,8 +254,7 @@ def bump_edit(
     lock: str, files: dict[str, str], package: str, installed: str, fixed: str
 ) -> Edit | None:
     """Raise the version in the manifest line (never in a lockfile: the user's install step
-    refreshes that). None when the manifest has no such line."""
-    fixed = _version_choice(installed, fixed)
+    refreshes that). None when the manifest has no such line, or already asks for more."""
     folder = str(PurePosixPath(lock).parent)
     sibling = lambda n: n if folder in ("", ".") else f"{folder}/{n}"
     name = PurePosixPath(lock).name
@@ -255,6 +279,12 @@ def bump_edit(
     for i, line in enumerate(text.split("\n")):
         m = rx.match(line.rstrip("\r"))
         if m:
+            asked, want = (
+                _numbers(m[2] if path.endswith(("requirements.txt", "go.mod")) else m[3]),
+                _numbers(fixed),
+            )
+            if asked and want and asked > want:
+                return None
             return repl(path, text, i, new(m))
     return None
 
@@ -264,8 +294,9 @@ def bump_edit(
 SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
-def _plural(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
+def _fixed_list(hs: list[CodeHit]) -> str:
+    shown = ", ".join(f"{h.check}: {h.fixed or 'none yet'}" for h in hs[:10])
+    return shown + (f" and {len(hs) - 10} more" if len(hs) > 10 else "")
 
 
 def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
@@ -294,18 +325,20 @@ def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
         ))  # fmt: skip
     for (path, package, installed), hs in sorted(deps.items()):
         worst = min(hs, key=lambda h: SEV[h.severity]).severity
-        fixes = [h for h in hs if h.fixed]
-        fixed = fixes[0].fixed if fixes else None
+        fixed = fix_version(installed, [h.fixed or "" for h in hs])
         edit = bump_edit(path, files, package, installed, fixed) if fixed else None
         vulns = [{"id": h.check, "severity": h.severity, "fixed": h.fixed, "title": h.title}
                  for h in sorted(hs, key=lambda h: (SEV[h.severity], h.check))]  # fmt: skip
         out.append(Hit(
             "code.dependency", worst, path, None,
-            f"{package} {installed}: {_plural(len(hs), 'known vulnerability')}",
+            f"{package} {installed}: {len(hs)} known vulnerabilit{'y' if len(hs) == 1 else 'ies'}",
             "This version of the package has known vulnerabilities.",
             package, (edit,) if edit else (),
-            f"Update {package} to {_version_choice(installed, fixed)} and refresh the lockfile." if fixed
-            else f"No fixed version of {package} exists yet. Watch for one or replace the package.",
+            f"Update {package} to {fixed} and refresh the lockfile." if fixed
+            else f"No fixed version of {package} exists yet. Watch for one or replace the package."
+            if not any(h.fixed for h in hs)
+            else f"No one version is certain to fix all of these, so no fix PR is offered. "
+                 f"Check the fixed version of each: {_fixed_list(hs)}.",
             package,
             {"package": package, "installed": installed, "fixed": fixed, "lockfile": path,
              "vulns": vulns},

@@ -51,6 +51,13 @@ class Marker(TypedDict):
     marker: str
 
 
+# The kubelet answers 200 with this sentence once a previous container's log file is deleted.
+PREVIOUS_GONE_BODY = "unable to retrieve container logs for "
+PREVIOUS_GONE = (
+    "The previous run's log is gone: the node no longer keeps it. Read the current run instead."
+)
+
+
 class LogStreamError(Exception):
     """The stream can't start or go on; `message` says why in plain words."""
 
@@ -308,6 +315,8 @@ class LogStream:
                     async with aclosing(iter_lines(resp.content.iter_any())) as raws:
                         async for raw in raws:
                             ts, text = split_timestamp(raw)
+                            if self._previous and not sent and text.startswith(PREVIOUS_GONE_BODY):
+                                raise LogStreamError(PREVIOUS_GONE)
                             if skip(ts):
                                 continue
                             position.sent(ts)
