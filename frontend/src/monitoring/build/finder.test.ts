@@ -143,4 +143,15 @@ describe("curated suggestions in search", () => {
     const [top] = findPanels(buildFinderIndex(CAT), "requests");
     expect(top.legend).toBe(top.title === "Request rate" ? "{{route}}" : top.title);
   });
+
+  it("by namespace and per node work when the source listed no series (M20 R3)", () => {
+    const bare = buildFinderIndex(catalog([
+      gauge("container_memory_cache", [], 0), gauge("container_memory_working_set_bytes", [], 0),
+      counter("container_cpu_usage_seconds_total", [], 0),
+    ]));
+    const [memory] = findPanels(bare, "memory by namespace");
+    expect(memory.expr).toBe('sum by (namespace) (container_memory_working_set_bytes{container!=""})');
+    const [cpu] = findPanels(bare, "cpu per node");
+    expect(cpu.expr).toBe('sum by (instance) (rate(container_cpu_usage_seconds_total{container!=""}[$__rate_interval]))');
+  });
 });

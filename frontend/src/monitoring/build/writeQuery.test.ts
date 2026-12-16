@@ -117,3 +117,11 @@ describe("writeQuery", () => {
     expect(() => writeLogQuery({}, [stream("a b"), stream("1x")])).toThrow();
   });
 });
+
+describe("legendFor without a grouping", () => {
+  it("leaves many series to their labels, never to one shared name (M20 R4)", () => {
+    expect(legendFor("container_memory_working_set_bytes", "Memory")).toBe("");
+    expect(legendFor('rate(http_requests_total{code="500"}[$__rate_interval])', "Requests")).toBe("");
+    expect(legendFor("sum(up)", "Targets up")).toBe("Targets up");
+  });
+});

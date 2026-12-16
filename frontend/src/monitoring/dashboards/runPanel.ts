@@ -211,6 +211,8 @@ export function mergePanelResults(panel: PanelSpec, run: PanelRun, results: Batc
   let points = 0;
   let tookMs = 0;
   const problem = (text: string) => { if (!problems.includes(text)) problems.push(text); };
+  // A lone query's unlabelled series is called by its panel, never by its query text.
+  const unnamed = panel.queries.length === 1 ? panel.title.trim() : "";
 
   run.parts.forEach((part, i) => {
     const result = results[i];
@@ -230,7 +232,7 @@ export function mergePanelResults(panel: PanelSpec, run: PanelRun, results: Batc
     // Without a legend, a query's series are named by the labels that tell them apart.
     const told = (q?.legend ?? "").trim() === "" ? seriesNames(res.series.map((s) => s.labels)) : null;
     for (const [at, s] of res.series.entries()) {
-      const name = told?.[at] || legendName(q?.legend ?? "", s.labels, q?.expr ?? part.queryRef);
+      const name = told?.[at] || legendName(q?.legend ?? "", s.labels, unnamed || q?.expr || part.queryRef);
       points += s.points.length;
       series.push({
         key: seriesKey(JSON.stringify([part.queryRef, part.projectId, sortedLabels(s.labels)])),
