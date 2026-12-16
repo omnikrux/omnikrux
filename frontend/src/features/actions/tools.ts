@@ -46,7 +46,7 @@ export function canDelete(kindKey: string, verbs: readonly string[]): boolean {
 export function toolsFor(kindKey: string, verbs: readonly string[], row?: ResourceRow): ToolId[] {
   if (READ_ONLY.has(kindKey)) return [];
   const tools: ToolId[] = [];
-  if (verbs.includes("update") && kindKey !== "secrets") tools.push("edit");
+  if (verbs.includes("update") && kindKey !== "secrets" && kindKey !== "events") tools.push("edit");
   if (SCALABLE.has(kindKey)) tools.push("scale");
   if (RESTARTABLE.has(kindKey)) tools.push("restart");
   if (kindKey === "deployments.apps") tools.push("rollback");

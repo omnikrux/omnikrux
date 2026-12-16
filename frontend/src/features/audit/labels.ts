@@ -27,6 +27,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["secret_reveal", "Revealed a secret key"],
   ["cluster_add", "Added a cluster"],
   ["cluster_remove", "Removed a cluster"],
+  ["cluster_environment", "Set a cluster's environment"],
   ["cloud_account_add", "Connected a cloud account"],
   ["cloud_account_remove", "Removed a cloud account"],
   ["cloud_account_edit", "Edited a cloud account"],

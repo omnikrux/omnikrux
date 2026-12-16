@@ -390,7 +390,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     );
   } else if (list.length === 0) {
     body = (
-      <><NavigationNotice text={scopeNoticeText} /><div className={s.note}>No clusters yet. Mount your kubeconfig at /kube/config and restart the console.</div></>
+      <><NavigationNotice text={scopeNoticeText} /><div className={s.note}>No clusters yet. <a href="#/settings/kubernetes">Add a kubeconfig in Settings</a>, or mount one at /kube/config and restart.</div></>
     );
   } else {
     body = (
@@ -410,11 +410,11 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           onAllKinds={onAllKinds}
           onOpenKind={onOpenView && ((key, split) => onOpenView(kindView(HOME, key, view.clusters), split))}
         />
-        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} action={
+        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
           <button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
             aria-label={noNew ? `New. ${noNew}` : undefined}
             onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button>
-        } />
+        )} />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}
         <div ref={landing.root} tabIndex={-1} className={s.main} data-kind-row-keys>

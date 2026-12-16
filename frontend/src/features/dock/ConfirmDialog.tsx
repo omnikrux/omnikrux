@@ -2,6 +2,7 @@ import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { pressed } from "../chrome/shortcuts";
 import { ReasonField } from "../actions/ReasonField";
+import env from "../actions/ActionDialog.module.css";
 import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import pc from "../territories/provider.module.css";
 import type { Ask } from "./useDock";
@@ -150,6 +151,8 @@ export function ConfirmDialog({ ask, onConfirm, onCancel, onReason }: {
       <div className={s.where}>
         <ProviderBadge provider={ask.cluster.provider} />
         <span className={s.path}>{ask.where}</span>
+        {ask.cluster.environment === "production" && <span className={`${env.env} ${env.prod}`}>Production</span>}
+        {ask.cluster.environment === "development" && <span className={`${env.env} ${env.dev}`}>Development</span>}
       </div>
       <h2 id={`${id}-t`} className={s.title}>{ask.title}</h2>
       <p id={`${id}-b`} className={s.body}>{ask.body}</p>

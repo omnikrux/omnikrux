@@ -137,7 +137,7 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
     <section aria-labelledby={`${listId}-clusters`}>
       <h2 id={`${listId}-clusters`}>Clusters</h2>
       {clusters.data === undefined ? clusters.isError ? <div role="alert" className={s.note}>Can't load clusters: {clusters.error.message} <button type="button" onClick={() => void clusters.refetch()}>Try again</button></div> : <p role="status" className={s.note}>Loading clusters…</p>
-        : clusters.data.length === 0 ? <p className={s.note}>No clusters yet. Mount your kubeconfig at /kube/config and restart the console.</p>
+        : clusters.data.length === 0 ? <p className={s.note}>No clusters yet. <a href="#/settings/kubernetes">Add a kubeconfig in Settings</a>, or mount one at /kube/config and restart. If you expected to see clusters, ask an administrator for access.</p>
         : <div className={s.cards}>{territories.map(territory => <ClusterCard key={territory.cluster.id} territory={territory} onOpen={() => open({ group: "Clusters", cluster: territory.cluster })}/>)}</div>}
     </section>
     <section aria-labelledby={discoveryId}>

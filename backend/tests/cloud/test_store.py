@@ -163,7 +163,7 @@ async def test_added_cluster_metadata_follows_discovery(cloud_db):
         (pool,),
         3,
     )
-    assert current.environment == Environment.DEVELOPMENT
+    assert current.environment == Environment.PRODUCTION  # a "dev" tag never lowers it
     partial = replace(updated, kubernetes_version="1.32", resource_id="another-resource")
     result = await store.save_discovery(owner.id, [partial], LATER, mark_missing=False)
     assert len(result.new_ids) == 1

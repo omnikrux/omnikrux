@@ -139,6 +139,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
               {plan && <ProviderBadge provider={knownProvider(plan.cluster.provider)} />}
               <strong>{path}</strong>
               {plan?.cluster.environment === "production" && <span className={s.production}>Production</span>}
+              {plan?.cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
             </div>
             {result ? <p className={result.ok || result.waiting ? s.lead : cd.error}>{result.message}</p>
               : "error" in item ? <p className={cd.error}>{item.error}</p>

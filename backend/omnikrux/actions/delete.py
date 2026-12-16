@@ -8,6 +8,8 @@ policy deletes it, a node's pods, everything in a namespace. The apply is a DELE
 every few seconds, but only an object deleted and re-created under the same name has another
 uid, and that one answers with the conflict copy instead of being deleted."""
 
+import re
+
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
 
@@ -54,7 +56,28 @@ CRDS = "customresourcedefinitions.apiextensions.k8s.io"
 # before (a newer cluster sets both).
 JOB_UID_LABELS = ("batch.kubernetes.io/controller-uid", "controller-uid")
 
+ARGO_APPS = "applications.argoproj.io"
+# "resources-finalizer.argocd.argoproj.io", optionally followed by "/foreground" or "/background".
+ARGO_CASCADE = "resources-finalizer.argocd.argoproj.io"
+ARGO_DELETES = (
+    "Its resources finalizer is set: Argo CD deletes the {n} it deployed too, "
+    "in the cluster it deploys to."
+)
+ARGO_ORPHANS = "The {n} it deployed stay in their cluster, no longer managed by Argo CD."
+
 Effect = tuple[str | None, str | None]  # a summary line, and a warning when it can't be counted
+
+
+def argo_application(live: dict) -> tuple[Effect, bool]:
+    """What deleting an Argo CD Application does to what it deployed, and whether it takes
+    those resources with it (which asks for the name to be typed)."""
+    finalizers = (live.get("metadata") or {}).get("finalizers") or []
+    cascades = any(str(f).split("/")[0] == ARGO_CASCADE for f in finalizers)
+    count = len((live.get("status") or {}).get("resources") or [])
+    what = f"{count} resources" if count > 1 else "1 resource" if count else "resources"
+    if cascades:
+        return (None, ARGO_DELETES.format(n=what)), True
+    return (ARGO_ORPHANS.format(n=what), None), False
 
 
 def where(target: Target) -> str:
@@ -104,7 +127,14 @@ async def _workload_pods(api: ApiClient, spec: KindSpec, target: Target, live: d
             exc, f"count the pods of {spec.kind} {target.name}"
         )
     count = len(found.get("items") or [])
-    return (WORKLOAD_PODS.format(n=count) if count else None), None
+    return (_singular(WORKLOAD_PODS.format(n=count)) if count else None), None
+
+
+def _singular(text: str) -> str:
+    """The counted sentences read "1 pods" for one; say it properly."""
+    text = text.replace("Its 1 Jobs and their ", "Its 1 Job and its ")
+    # Only a lone "1": "11 pods" keeps its plural.
+    return re.sub(r"\b1 pods (are|is) ", "1 pod is ", text)
 
 
 PAGE = 500  # objects per page when a list must be walked
@@ -179,8 +209,8 @@ async def _cronjob_jobs(api: ApiClient, target: Target, live: dict) -> Effect:
                 return CRONJOB_UNCOUNTED, kube_error_message(exc, words)
             count, capped = count + n, capped or more
             if capped and count >= COUNT_CAP:
-                return CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped)), None
-    return CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped)), None
+                return _singular(CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped))), None
+    return _singular(CRONJOB_JOBS.format(j=len(owned), n=_n(count, capped))), None
 
 
 async def _crd_objects(api: ApiClient, live: dict, cluster: ClusterRef) -> Effect:
@@ -225,7 +255,7 @@ async def _node_pods(api: ApiClient, target: Target) -> Effect:
         count, capped = await _count(api, "/api/v1/pods", query)
     except KUBE_ERRORS as exc:
         return NODE_UNCOUNTED, kube_error_message(exc, f"count the pods on {target.name}")
-    return (NODE_PODS.format(n=_n(count, capped)) if count else None), None
+    return (_singular(NODE_PODS.format(n=_n(count, capped))) if count else None), None
 
 
 async def _cascade(
@@ -274,7 +304,10 @@ class DeleteAction:
                 409, f"{spec.kind} {where(target)} was replaced. Select it again to delete it."
             )
         summary = [f"Delete {spec.kind} {where(target)} on {cluster.name}."]
-        line, warning = await _cascade(api, spec, target, live, cluster)
+        if spec.key == ARGO_APPS:
+            (line, warning), typed = argo_application(live)
+        else:
+            (line, warning), typed = await _cascade(api, spec, target, live, cluster), False
         summary += [line] if line else []
         warnings = [warning] if warning else []
         return Planned(
@@ -285,6 +318,7 @@ class DeleteAction:
             after=None,
             apply_label="Delete",
             state={"uid": uid},
+            typed=typed,
         )
 
     async def apply(

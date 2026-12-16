@@ -713,7 +713,7 @@ it("home explains missing clusters and retries a failed cluster list", async () 
   expect(screen.getByText("Loading clusters…")).toBeTruthy();
   expect(await screen.findByText("Can't load clusters: database is locked")).toBeTruthy();
   failed = false; fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByText("No clusters yet. Mount your kubeconfig at /kube/config and restart the console.")).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "Add a kubeconfig in Settings" })).toBeTruthy();
 });
 
 it.each(["Pending", "ContainerCreating", "Not ready", "Unknown"])("a %s pod needs attention rather than being called healthy", async status => {

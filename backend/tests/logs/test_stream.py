@@ -8,6 +8,7 @@ import pytest
 from omnikrux.kube.connections import ClusterConnections
 from omnikrux.logs import stream as stream_module
 from omnikrux.logs.stream import (
+    PREVIOUS_GONE,
     LogStream,
     LogStreamError,
     ResumePoint,
@@ -103,6 +104,15 @@ async def test_logs_previous_returns_prior_run(fake_api, connections):
     ]  # fmt: skip
     [query] = log_requests(fake_api)
     assert query["previous"].lower() == "true" and query["timestamps"].lower() == "true"
+
+
+async def test_deleted_previous_log_is_not_shown_as_log_text(fake_api, connections):
+    fake_api.pods[("demo", "crasher")] = pod(restarts=3)
+    gone = "unable to retrieve container logs for containerd://abc123"
+    fake_api.logs[("demo", "crasher", "app", True)] = [gone]
+    with pytest.raises(LogStreamError) as e:
+        await collect(make(connections, previous=True))
+    assert e.value.message == PREVIOUS_GONE
 
 
 async def test_missing_previous_run_is_said_plainly(fake_api, connections):

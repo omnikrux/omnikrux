@@ -24,11 +24,12 @@ export interface PortForwards {
 }
 
 /** The running forwards, read every 5 s, with start and stop. A start or stop also refreshes the audit log. */
-export function usePortForwards(poll = true): PortForwards {
+export function usePortForwards(poll = true, enabled = true): PortForwards {
   const queryClient = useQueryClient();
   const lifecycle = clusterLifecycle(queryClient);
   const query = useQuery({
     queryKey: PORT_FORWARDS_KEY,
+    enabled,
     queryFn: async ({ signal }) => {
       const started = lifecycle.startChange();
       const forwards = await getJson<ForwardOut[]>("/api/port-forwards", signal);
