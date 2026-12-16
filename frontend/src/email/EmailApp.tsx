@@ -55,6 +55,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const opened = useRef(new Map<string, Conversation>());  // mails opened since the page loaded, for Forward
   const [want, setWant] = useState<string | null>(() => hashView(window.location.hash).open);  // a mail the address names, not shown yet
   const [compose, setCompose] = useState<ComposeInit | null>(null);
+  const composeRef = useRef(compose);
+  composeRef.current = compose;
+  const [editing, setEditing] = useState(false);  // a scheduled mail is being taken off: one at a time, no new box meanwhile
   const [dragging, setDragging] = useState<Conversation | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
   const [drawer, setDrawer] = useState(false);
@@ -294,7 +297,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     if (!want || (view.kind !== "scheduled" && !list.data)) return;
     const found = rows.find((r) => keyOf(r) === want);
     if (found) select(found);
-    else setWant(null);
+    else if (view.kind === "scheduled" || !list.data?.pages[0]?.syncing) setWant(null);  // a syncing folder may not hold it yet
   }, [want, list.data]);  // eslint-disable-line react-hooks/exhaustive-deps
   const readDone = (c: Conversation, ok: boolean) => {
     const settle = reading.current.get(keyOf(c));
@@ -344,7 +347,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         unhide();
       };
       if (target) setArrived((a) => [...a.filter((x) => keyOf(x.c) !== key && Date.now() - x.at < ARRIVE_MS), { c: { ...c, moving: true }, folder: target, at: Date.now() }]);
-      setHidden((h) => [...h, key]); setSelected(null); focusRow();
+      opened.current.delete(key); setHidden((h) => [...h, key]); setSelected(null); focusRow();
       pending.current = { key, run, timer: 0, c, action, folder };
       setToast({ text: done, undo: () => {
         const p = pending.current; if (!p) return;
@@ -355,7 +358,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     }
     // Delete for good (and a Trash with no folder): gone at once, back with a notice if the server says no
     setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
-    setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
+    opened.current.delete(key); setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
     try {
       await queue(() => api.act(c.account_id, c.message_ids, action, folder));
       gone();
@@ -371,7 +374,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     const done = await Promise.allSettled((c.wake_jobs ?? []).map((j) => api.unsnooze(j)));
     const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (bad) { say(words(bad.reason), true); void refreshAll(); return; }
-    patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
+    opened.current.delete(keyOf(c)); patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
@@ -399,7 +402,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const head = "\n" + (q >= 0 ? body.slice(0, q) : body);
       const cut = head.lastIndexOf("\n-- \n");
       if (cut >= 0 && (!sig || head.slice(cut + 5).trim() === sig)) body = head.slice(1, cut).trimEnd() + (q >= 0 ? "\n\n" + body.slice(q) : "");
-      else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length);
+      else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
       const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
       setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, kept: m.attachments.map((a) => a.filename) });
@@ -444,11 +447,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
 
   const editJob = async (j: ScheduledJob) => {
     setJobsBusy((w) => [...w, j.id]);
+    setEditing(true);
     await openDraft({ account_id: j.account_id, thread_id: j.draft_id, message_ids: [j.draft_id] }, async () => {
+      if (composeRef.current) throw new EmailError(409, "busy", "Close the writing box first, then press Edit again");
       const { result } = await api.unschedule(j.id);
       if (result !== "unscheduled") throw new EmailError(409, "gone", "Already sent or being sent");
       return `Taken off the schedule (it was due ${dueText(j)}). Use Send later to schedule it again. Closing keeps it in Drafts.`;
     });
+    setEditing(false);
     setJobsBusy((w) => w.filter((x) => x !== j.id));
     void refreshAll();
   };
@@ -496,7 +502,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                 <li key={j.id} className={s.job}>
                   <div><button type="button" className={s.link} aria-label={`Read: ${j.subject || "(no subject)"}`} onClick={() => setPeek(j)}><strong>{j.subject || "(no subject)"}</strong></button>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
-                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Edit: ${j.subject || "(no subject)"}`} onClick={() => void editJob(j)}>Edit</button>
+                  <button type="button" className={s.ghost} disabled={editing || jobsBusy.includes(j.id)} aria-label={`Edit: ${j.subject || "(no subject)"}`} onClick={() => void editJob(j)}>Edit</button>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => setDiscarding(j)}>Discard</button>
                 </li>
               ))}
@@ -548,7 +554,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
-      {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail}>Write</button>}
+      {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {peek && <ScheduledMail job={peek} due={dueText(peek)} onClose={() => setPeek(null)} />}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
@@ -570,7 +576,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         let out: { jobs: number[] };
         try { out = await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
         catch (e) { throw new Error(words(e)); }
-        setSnoozing(null); setSelected(null); void refreshAll();
+        opened.current.delete(keyOf(snoozing)); setSnoozing(null); setSelected(null); void refreshAll();
         if (out.jobs.length === 0) { say("Nothing to snooze", true); return; }
         setToast({ text: `Snoozed until ${whenText(at)}`, undo: () => {
           setToast(null);

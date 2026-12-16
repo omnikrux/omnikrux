@@ -397,6 +397,14 @@ describe("EmailApp", () => {
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { bcc: string; keep: string }).bcc === "hidden@x.test" && (c.body as { keep: string }).keep === "plan.pdf")).toBe(true));
   });
 
+  it("a reopened draft with its signature after the quote loses the signature line too", async () => {
+    installFakeEmailApi({ signature: "Best,\nOps", messages: [message("d1", { to: ["a@x.test"], text: "Hi\n\nOn Mon, Ana wrote:\n> q\n-- \nBest,\nOps\n" })] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+    fireEvent.click(await screen.findByText("Subject 1"));
+    expect(((await screen.findByLabelText("Message")) as HTMLTextAreaElement).value).toBe("Hi\n\nOn Mon, Ana wrote:\n> q");
+  });
+
   it("a reopened draft shows its text without the signature, so the next save adds it once", async () => {
     const fake = installFakeEmailApi({ signature: "Best,\nOps", messages: [message("d1", { to: ["a@x.test"], text: "Hello\n\nBest,\nOps\n" })] });
     show();
