@@ -215,7 +215,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
             </ul>
           )}
         </div>
-        {!init.draft_id && (init.mode !== "new" || signed) && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"}${signed ? " and your signature are" : " is"} added when you send.`}</p>}
+        {(init.mode === "new" ? signed : !init.draft_id) && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"}${signed ? " and your signature are" : " is"} added when you send.`}</p>}
         {!init.draft_id && !!init.forwarded?.length && <p className={s.dim}>Attached from the original: {init.forwarded.join(", ")}</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
         {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n, i) => (

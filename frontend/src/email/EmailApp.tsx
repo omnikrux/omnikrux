@@ -390,7 +390,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     });
   };
   // shortcut: a reopened draft carries Bcc and its attachments but not its thread headers; carry them over when drafts matter more.
-  const openDraft = async (c: Pick<Conversation, "account_id" | "thread_id" | "message_ids">, take?: () => Promise<string | undefined>) => {
+  const openDraft = async (c: Pick<Conversation, "account_id" | "thread_id" | "message_ids" | "subject">, take?: () => Promise<string | undefined>) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
       const m = messages.at(-1)!;
@@ -405,7 +405,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
       const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
-      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, kept: m.attachments.map((a) => a.filename) });
+      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename) });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {
@@ -448,7 +448,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const editJob = async (j: ScheduledJob) => {
     setJobsBusy((w) => [...w, j.id]);
     setEditing(true);
-    await openDraft({ account_id: j.account_id, thread_id: j.draft_id, message_ids: [j.draft_id] }, async () => {
+    await openDraft({ account_id: j.account_id, thread_id: j.draft_id, message_ids: [j.draft_id], subject: j.subject ?? "" }, async () => {
       if (composeRef.current) throw new EmailError(409, "busy", "Close the writing box first, then press Edit again");
       const { result } = await api.unschedule(j.id);
       if (result !== "unscheduled") throw new EmailError(409, "gone", "Already sent or being sent");

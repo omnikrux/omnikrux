@@ -469,6 +469,7 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit: Quarterly numbers" }));
     expect(((await screen.findByLabelText("To")) as HTMLInputElement).value).toBe("a@x.test");
+    expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Quarterly numbers");
     expect(screen.getByRole("note").textContent).toContain("Taken off the schedule (it was due Thu 10 Dec 09:00)");
     expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/scheduled/7?keep_draft=true")).toBe(true);
   });
