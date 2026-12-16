@@ -58,7 +58,7 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
             const stale = age !== null && c.updated_at !== null && isStale(c.updated_at, now);
             return (
               <label key={c.key} className={styles.cl} data-off={!usable || hidden.has(c.key)} style={{ "--c": colours?.[c.key] ?? c.colour ?? undefined } as CSSProperties}>
-                <input type="checkbox" checked={usable && !hidden.has(c.key)} disabled={!usable} onChange={() => onToggle(c.key)} aria-label={`Show ${c.name}`} />
+                <input type="checkbox" checked={!hidden.has(c.key)} disabled={!usable} onChange={() => onToggle(c.key)} aria-label={`Show ${c.name}`} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {c.name}
                   {stale && age !== null && <span className={`${styles.hint} ${styles.warnText}`} style={{ display: "block" }}>{agoText(age)}</span>}

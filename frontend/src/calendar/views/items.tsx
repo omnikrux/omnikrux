@@ -86,6 +86,8 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   return out;
 }
 
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
+
 const colourOf = (d: ViewData, e: EventOut): CSSProperties => ({ "--c": d.colours[e.calendar] ?? undefined } as CSSProperties);
 
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -94,9 +96,12 @@ const range = (d: ViewData, e: EventOut) => (e.all_day ? "All day" : `${hhmm(new
 
 /** `detail` adds the end time, an "All day" label and the calendar's name (the agenda has the room).
  *  `keys` lets Alt and the arrow keys move the event: "grid" to the next :00 or :30 and by a day, "days" by a day and a week. */
-export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
+export function EventChip({ d, e, timed, detail, keys, drag, day }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; day?: string; keys?: "grid" | "days"; drag?: boolean }) {
   const meta = detail ? `${range(d, e)}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
   const movable = !!d.onShift && d.writable[e.calendar] === true && !e.guests?.length;
+  // An all-day event over several days is one chip per cell, so each says which day of it this is.
+  const length = day && e.all_day ? daysBetween(e.start, e.end) : 1;
+  const nth = length > 1 ? `day ${daysBetween(e.start, day!) + 1} of ${length}` : null;
   const onKeyDown = (k: KeyboardEvent<HTMLButtonElement>) => {
     if (!movable || !keys || !k.altKey || !d.onShift) return;
     const dir = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[k.key];
@@ -118,6 +123,7 @@ export function EventChip({ d, e, timed, detail, keys, drag }: { d: ViewData; e:
       title={`${e.title}, ${range(d, e)}${e.location ? `, ${e.location}` : ""}${e.status ? `, ${e.status}` : ""}.${hint}`} onClick={() => d.onEvent(e)} onKeyDown={onKeyDown}>
       {timed && !detail && <time>{hhmm(new Date(e.start), d.zone)}</time>}
       {e.title}
+      {nth && <span className={styles.nth}> ({nth})</span>}
       {e.status && detail && <span className={styles.chipMeta}>{e.status === "declined" ? "Declined" : "Cancelled"}</span>}
       {meta && <span className={styles.chipMeta}>{meta}</span>}
     </button>

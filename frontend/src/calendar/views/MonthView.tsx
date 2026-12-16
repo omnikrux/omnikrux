@@ -25,7 +25,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
         const nodes = [
           ...it.pto.map(p => <PtoChip key={p.id} p={p} named={it.ptoNamed.has(p.id)} />),
           ...it.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />),
-          ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} keys="days" drag />),
+          ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} day={day} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
           ...it.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />),
           ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag />),

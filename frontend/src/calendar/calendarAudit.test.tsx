@@ -112,7 +112,31 @@ describe("event panel", () => {
   });
 });
 
+describe("delete confirm", () => {
+  it("says why it cannot delete when the server stops answering while it is open (R3)", async () => {
+    serve([]);
+    const panel = (state: string) => wrap(<EventPanel calendars={[cal({ state }) as never]} event={ev() as unknown as EventOut} day="2026-12-03" zone={zone} channels={undefined} onOpenChannels={() => {}} onClose={() => {}} onChanged={() => {}} />);
+    const view = render(panel("ok"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    view.rerender(panel("unreachable"));
+    expect(screen.getByRole("alert").textContent).toContain("Could not delete: the calendar server is not reachable");
+    expect((screen.getByRole("button", { name: "Yes, delete event" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
 describe("views", () => {
+  it("moves an event dragged away before any pointer move reached it (R8)", async () => {
+    serve([ev()], { put: () => new Promise<Response>(() => {}) });
+    show();
+    const lane = (await screen.findByRole("button", { name: /Standup/ })).parentElement!;
+    // jsdom has no PointerEvent: a MouseEvent carries the fields the grid reads.
+    const fire = (type: string, clientY: number) => fireEvent(lane, new MouseEvent(type, { bubbles: true, button: 0, clientX: 0, clientY }));
+    vi.spyOn(lane.parentElement!, "getBoundingClientRect").mockReturnValue({ width: 100 } as DOMRect);
+    fire("pointerdown", 100);
+    fire("pointerup", 152);
+    expect(await screen.findByTitle(/12:00 to 13:00/)).toBeTruthy();
+  });
+
   it("gives keyboard moves back their focus on the chip, where it landed", async () => {
     serve([ev()], { put: () => new Promise<Response>(() => {}) }); // unanswered, so the chip stays where it was put
     show();

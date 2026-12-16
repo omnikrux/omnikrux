@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { failure, HttpError } from "../../api/http";
 import { answerEvent, createEvent, editEvent, getEvent, removeEvent, setReminder } from "../api/client";
 import { useReminder } from "../api/hooks";
-import type { Answer, CalendarOut, ChannelsOut, EventIn, EventOut, ReminderIn, Repeat, Scope } from "../api/types";
+import type { Answer, CalendarOut, ChannelsOut, EventIn, EventOut, EventsOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
 import { addMinutes, readValue, writeValue } from "../picker/when";
@@ -34,9 +34,10 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
   const [made, setMade] = useState<EventOut | null>(null);
   const event = opened ?? made;
+  const client = useQueryClient();
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
-  const writes = event === null ? writable.length > 0 : current?.writable === true;
+  const writes = event === null ? writable.length > 0 : current?.writable === true && current.state === "ok";
   // Only the organizer changes an event; a guest reads it and answers.
   const invited = !!event?.invited;
   const editable = writes && !invited;
@@ -121,6 +122,8 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     try {
       const saved = await work();
       if (saved && !event) setMade(saved);
+      // The grid shows the saved event at once; the reload that follows confirms it. A series is left to the reload.
+      if (saved && event && !saved.series_id) client.setQueriesData<EventsOut>({ queryKey: ["calendar", "events"] }, old => old && { ...old, events: old.events.map(x => (x.key === saved.key ? saved : x)) });
       // The event is saved first, so a refused reminder never loses the event.
       if (withReminder && saved && picked !== undefined) {
         try { await setReminder("event", saved.key, picked); } catch (err) { onChanged(); throw new Error(`The event was saved, but its reminder was not: ${failure(err)}`); }
@@ -192,17 +195,19 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         : ask === "delete" ? `${invited ? "Delete only this event, or all events in the series?" : "Delete only this event, this and the events after it, or all events in the series?"}${farewell}`
         : hasGuests ? (ruleChanged ? "The repeat changed. It applies to all events in the series." : "Change only this event, or all events in the series?")
         : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
+      {event && !writes && <p className={styles.err} role="alert">{ask === "save" ? "Could not save" : "Could not delete"}: {current?.state === "unreachable" ? "the calendar server is not reachable. Try again once it answers." : "this calendar cannot be changed right now."}</p>}
+      {busy && <span role="status">{ask === "answer" ? "Sending..." : ask === "save" ? "Saving..." : "Deleting..."}</span>}
       <div className={styles.row}>
         {ask === "answer" ? (
           <>
             <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "this")}>This event</button>
             <button type="button" className={styles.btn} disabled={busy} onClick={() => void answer(choice, "all")}>All events</button>
           </>
-        ) : ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => void remove("this")}>Yes, delete event</button> : (
+        ) : ask === "confirm" ? <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy || !writes} onClick={() => void remove("this")}>Yes, delete event</button> : (
           <>
-            {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
-            {!(ask === "save" ? hasGuests : invited) && <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>}
-            <button type="button" className={styles.btn} disabled={busy} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
+            {!(ask === "save" && ruleChanged) && <button type="button" className={styles.btn} disabled={busy || !writes} onClick={() => void (ask === "save" ? save("this") : remove("this"))}>{ask === "delete" ? "Delete this event" : "This event"}</button>}
+            {!(ask === "save" ? hasGuests : invited) && <button type="button" className={styles.btn} disabled={busy || !writes} onClick={() => void (ask === "save" ? save("following") : remove("following"))}>{ask === "delete" ? "Delete this and following" : "This and following"}</button>}
+            <button type="button" className={styles.btn} disabled={busy || !writes} onClick={() => void (ask === "save" ? save("all") : remove("all"))}>{ask === "delete" ? "Delete all events" : "All events"}</button>
           </>
         )}
         <button type="button" className={styles.btn} autoFocus onClick={() => setAsk(null)}>Cancel</button>
@@ -235,7 +240,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
               {writable.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}
             </select>
           </div>
-        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes ? "" : ". This calendar is read only."}</p>}
+        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes ? "" : current?.state === "unreachable" ? ". Its server is not reachable, so it can't be changed now." : ". This calendar is read only."}</p>}
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
         <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={onStart} /></div>
         <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>

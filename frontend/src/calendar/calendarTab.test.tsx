@@ -130,6 +130,10 @@ describe("Calendar defaults, filters and moving", () => {
     show();
     expect((await screen.findByLabelText("Hide declined") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("zzz");
+    // The kept search is said on the grid, not only in the side panel (R2).
+    expect(await screen.findByText(/Nothing matches "zzz"/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
   });
 
   it("turns events and tasks off by type", async () => {

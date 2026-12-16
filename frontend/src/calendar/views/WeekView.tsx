@@ -25,7 +25,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const suppress = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   // The day starts at 08:00 on screen; the hours before it are a scroll up.
-  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR; }, []);
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR - 10; }, []);
   const bands = rotaSegments(d, days);
   const slot = (day: string, e: { target: EventTarget; currentTarget: HTMLElement; clientY: number }) => {
     if (e.target !== e.currentTarget || !d.onSlot) return;
@@ -63,8 +63,10 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
     place(g);
   };
   const scrolled = () => { if (gesture.current?.moved) place(gesture.current); };
-  const up = () => {
+  const up = (e: PointerEvent<HTMLElement>) => {
     const g = gesture.current;
+    // A quick drag can leave the event before any move reaches it: the release point still counts.
+    if (g && !g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 5) { g.cx = e.clientX; g.cy = e.clientY; g.moved = true; place(g); }
     gesture.current = null;
     setDrag(null);
     if (!g?.moved) return;
@@ -117,6 +119,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                     <div key={b.event?.key ?? b.w?.id} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
                       onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined} onLostPointerCapture={b.event ? cancel : undefined}
+                      onPointerLeave={b.event ? e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); } : undefined}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
                       {b.event ? <EventChip d={d} e={b.event} timed keys="grid" /> : <WindowChip d={d} w={b.w} at={b.part.top} />}
                       {movable && startsHere && <div className={`${styles.handle} ${styles.handleTop}`} title="Drag the top edge to change the start" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, "start"); }} />}

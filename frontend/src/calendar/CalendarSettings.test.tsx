@@ -45,7 +45,7 @@ describe("Calendar settings: time zone", () => {
     }));
     const onOpen = vi.fn();
     render(<QueryClientProvider client={new QueryClient()}><CalendarSettings onOpenGeneral={onOpen} /></QueryClientProvider>);
-    const box = await screen.findByLabelText("Search time zones");
+    const box = await screen.findByLabelText("Time zone");
     const save = screen.getByRole("button", { name: "Save time zone" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     await userEvent.clear(box);

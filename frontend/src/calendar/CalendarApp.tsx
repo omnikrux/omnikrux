@@ -19,7 +19,7 @@ import { parseCalendarHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
 import { addDays, agoText, dayOf, fromZoned, monthGrid, nextSlot, shiftedTimes, weekStart, type Resize } from "./time";
 import AgendaView from "./views/AgendaView";
-import type { ViewData } from "./views/items";
+import { dayItems, type ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
 import WeekView from "./views/WeekView";
 
@@ -207,7 +207,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, location: e.location, repeat: null, zone })
       .then(() => { setNotice({ text: `Put "${e.title}" back as a new event. Its guests, reminder and note are not restored.` }); return refreshEvents(); })
       .catch(err => setNotice({ text: `"${e.title}" could not be put back. ${failure(err)}`, tone: "bad" }));
-    setNotice({ text: `Deleted "${e.title}". ${e.invited ? "" : "Any guests were sent a cancellation. "}Undo brings back only its title, time, description and location.`, undo: () => void back() });
+    setNotice({ text: `Deleted "${e.title}". ${!e.invited && e.guests?.some(g => !g.organizer) && calendars.find(c => c.key === e.calendar)?.invites ? "The guests were sent a cancellation. " : ""}Undo brings back only its title, time, description and location.`, undo: () => void back() });
   };
   const calendars = events.data?.calendars ?? [];
   const q = options.query.trim().toLowerCase();
@@ -280,8 +280,10 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
+  const search = options.query.trim();
+  const nothing = !!search && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
-  const newSlot = () => nextSlot(now, zone);
+  const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextSlot(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
   const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading });
   latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot, loading };
@@ -366,6 +368,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             <div className={styles.toolbar}>
               <button type="button" className={`${styles.btn} ${styles.sideToggle}`} aria-expanded={sideOpen} onClick={() => setSideOpen(o => !o)}>Calendars</button>
               <button type="button" className={styles.btn} onClick={() => setAnchor(today)}>Today</button>
+              <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newNarrow}`} disabled={events.isPending} onClick={() => setPanel({ event: null, slot: newSlot() })}>Add event</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
               <h2 className={styles.range}>{heading(view, days, month)}</h2>
@@ -374,12 +377,19 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
                 {VIEWS.map(([v, label]) => <button key={v} type="button" aria-pressed={view === v} title={`${label} (${v[0]})`} onClick={() => setView(v)}>{label}</button>)}
               </div>
             </div>
+            {search && !events.isPending && (
+              <div className={styles.filtered} role="status">
+                <span>{nothing ? `Nothing matches "${search}" in the ${days.length === 1 ? "day" : `${days.length} days`} shown.` : `Showing only what matches "${search}".`} Search covers the dates shown.</span>
+                {view === "agenda" && nothing && !widen && <button type="button" className={styles.linkBtn} onClick={() => setWiden(true)}>Search the next 2 months</button>}
+                <button type="button" className={styles.linkBtn} onClick={() => setOptions({ ...options, query: "" })}>Clear search</button>
+              </div>
+            )}
             {events.isPending ? (
               <div className={styles.scroll} aria-busy="true" aria-label="Loading events">
                 <div className={styles.stack}>{[60, 90, 40, 75].map((w, i) => <div key={i} className={styles.skeleton} style={{ width: `${w}%` }} />)}</div>
               </div>
             ) : view === "month" ? <MonthView d={data} grid={days} month={month} />
-              : view === "agenda" ? <div className={styles.scroll}><AgendaView d={data} days={days} wide={widen} onWiden={() => setWiden(true)} /></div>
+              : view === "agenda" ? <div className={styles.scroll}><AgendaView d={data} days={days} /></div>
               : <WeekView d={data} days={days} />}
             {view === "day" && <DayNotes day={anchor} tasks={data.tasks} onTask={data.onTask} />}
           </div>
