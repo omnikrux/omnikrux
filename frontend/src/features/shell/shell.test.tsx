@@ -380,6 +380,13 @@ it("closes the active tab and activates its neighbour",()=>{
  expect(within(tabs).getAllByRole("tab")).toHaveLength(1);
  expect(within(tabs).getByRole("tab").getAttribute("aria-selected")).toBe("true");
 });
+it("takes Alt+digit from an input only when it types no character",()=>{
+ renderShell();const input=document.createElement("input");document.body.append(input);input.focus();
+ fireEvent.keyDown(input,{key:"{",code:"Digit8",altKey:true});
+ expect(screen.getByRole("tablist",{name:"Kubernetes tabs"})).toBeTruthy();
+ fireEvent.keyDown(input,{key:"8",code:"Digit8",altKey:true});
+ expect(screen.getByRole("tablist",{name:"Audit log tabs"})).toBeTruthy();input.remove();
+});
 it("ignores AltGr app shortcuts",()=>{
  renderShell();fireEvent.keyDown(document.body,{key:"[",code:"Digit8",altKey:true,ctrlKey:true});
  expect(screen.getByRole("tablist",{name:"Kubernetes tabs"})).toBeTruthy();

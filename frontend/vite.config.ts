@@ -35,6 +35,23 @@ function recorder(mode: string): Plugin {
   };
 }
 
+interface Built { type: string; imports?: string[]; viteMetadata?: { importedCss?: Set<string> } }
+
+/** The stylesheets a chunk needs: its own and those of every chunk it imports statically. */
+export function cssOf(bundle: Record<string, Built>, file: string): string[] {
+  const css = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (name: string) => {
+    const chunk = bundle[name];
+    if (seen.has(name) || !chunk || chunk.type !== "chunk") return;
+    seen.add(name);
+    for (const href of chunk.viteMetadata?.importedCss ?? []) css.add(href);
+    chunk.imports?.forEach(walk);
+  };
+  walk(file);
+  return [...css];
+}
+
 /** Hub: expose React and the shared modules as entry chunks and list them in an import map. */
 function hubShare(shared: Shared): Plugin {
   const modules = new Map(shared.modules.map(path => [specifierOf(path), normalizePath(resolve(path.slice(1)))]));
@@ -54,6 +71,16 @@ function hubShare(shared: Shared): Plugin {
     buildStart() {
       for (const name of Object.keys(shared.packages)) this.emitFile({ type: "chunk", id: virtual(name), name: "shared-" + name.replace(/\W+/g, "-"), preserveSignature: "strict" });
       for (const [specifier, path] of modules) this.emitFile({ type: "chunk", id: path, name: "shared-" + specifier.slice(5).replace(/\W+/g, "-"), preserveSignature: "strict" });
+    },
+    // An app bundle imports a shared chunk through the import map, so no HTML or preload links that
+    // chunk's stylesheets: the chunk links them itself, unless the page already has them.
+    generateBundle(_, bundle) {
+      const facades = new Set([...Object.keys(shared.packages).map(virtual), ...modules.values()]);
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk" || !chunk.facadeModuleId || !facades.has(chunk.facadeModuleId)) continue;
+        const css = cssOf(bundle, chunk.fileName).map(file => "/" + file);
+        if (css.length) chunk.code += `\nfor (const href of ${JSON.stringify(css)}) if (!document.querySelector('link[rel="stylesheet"][href="' + href + '"]')) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));\n`;
+      }
     },
     transformIndexHtml: {
       order: "post",
@@ -87,15 +114,8 @@ function appShare(shared: Shared, id: string): Plugin {
     generateBundle(_, bundle) {
       const entry = Object.values(bundle).find(item => item.type === "chunk" && item.isEntry);
       if (!entry || entry.type !== "chunk") throw new Error(`${id}: no entry chunk`);
-      const css = new Set<string>();
-      const walk = (file: string) => {
-        const chunk = bundle[file];
-        if (!chunk || chunk.type !== "chunk") return;
-        for (const href of (chunk.viteMetadata?.importedCss ?? [])) css.add(href);
-        chunk.imports.forEach(walk);
-      };
-      walk(entry.fileName);
-      if (css.size) entry.code += `\nfor (const href of ${JSON.stringify([...css])}) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: new URL(href, import.meta.url).href }));\n`;
+      const css = cssOf(bundle, entry.fileName);
+      if (css.length) entry.code += `\nfor (const href of ${JSON.stringify(css)}) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: new URL(href, import.meta.url).href }));\n`;
     },
   };
 }

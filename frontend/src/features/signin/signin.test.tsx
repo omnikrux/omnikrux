@@ -65,10 +65,24 @@ describe("gate", () => {
     await userEvent.click(screen.getByRole("button", { name: /Sign in with/ }));
     expect(assign).toHaveBeenCalledWith("/api/hub/signin/sso?next=%23%2Fpods");
   });
-  it("says so when SSO is not configured", async () => {
-    mount(me({ user: null, grants: [], sso: { configured: false, provider: null, label: null } }));
-    expect(await screen.findByText(/Single sign-on is not set up/)).toBeTruthy();
+  it("shows the password form directly when SSO is not configured, and goes to the page asked for", async () => {
+    window.location.hash = "#/calendar";
+    mount(me({ user: null, grants: [], sso: { configured: false, provider: null, label: null } }), (url) =>
+      url === "/api/hub/signin/break-glass" ? json(200, { ok: true }) : undefined);
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
     expect(screen.queryByRole("button", { name: /Sign in with/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/calendar"));
+  });
+  it("keeps the page asked for on the way through the password form", async () => {
+    window.location.hash = "#/audit";
+    mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass" ? json(200, { ok: true }) : undefined);
+    await userEvent.click(await screen.findByRole("link", { name: "Sign in with a password" }));
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/audit"));
   });
   it("shows the provider error from the address and cleans it", async () => {
     window.location.hash = "#/signin?error=Your%20account%20is%20disabled";

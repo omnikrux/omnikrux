@@ -100,7 +100,8 @@ export function Shell() {
   const nav = usePaneNav(history, active, false);
   const monitoringTab = ws.monitoring.tabs.find((t) => t.id === ws.monitoring.active)!;
   const monitoringNav = useMonitoringNav(history, monitoringTab);
-  const clusters = useClusters(ws.app === "kubernetes").data ?? [];
+  const [palette, setPalette] = useState<PaletteMode | null>(null);
+  const clusters = useClusters(ws.app === "kubernetes" || palette !== null).data ?? [];
   const kindsQuery = useKinds(ws.app === "kubernetes");
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
@@ -127,7 +128,6 @@ export function Shell() {
   }, []);
   const [scope, setScope] = useState<{ id: string; value: ScopeCluster[] } | null>(null);
   const [target, setTarget] = useState<{ id: string; value: PaletteTarget } | null>(null);
-  const [palette, setPalette] = useState<PaletteMode | null>(null);
   const [help, setHelp] = useState(false);
   const [forwardsAsk, setForwardsAsk] = useState(0);
   const forwards = usePortForwards(ws.app === "kubernetes").query.data?.length ?? 0;
@@ -294,16 +294,25 @@ export function Shell() {
   };
 
   // In Monitoring, Ctrl K is its Find and ":" (kinds) does nothing.
+  // Email, Calendar, Cloud, Compliance and Security have no kinds: their palette only goes places.
+  const placesOnly = email || calendar || infra;
+  const places = [
+    ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
+    ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
+      run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),
+  ];
   usePaletteKeys((mode) => {
-    if (noAccess) return;
+    if (noAccess || (placesOnly && mode === "kinds")) return;
     if (!monitoring) setPalette(mode);
     else if (mode === "all") findInMonitoring();
   });
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     // Monitoring's tab keys work from its search box too (it is focused on a new Home tab).
     const tabKey = monitoring && (["newTab", "closeTab", "nextTab", "previousTab"] as const).some((id) => pressed(id, e));
-    if (!pageKey(e, tabKey)) return;
     const app = appForKey(e);
+    // The app keys work from an input too (Monitoring's search box holds focus on a new Home tab), but
+    // not when the key types a character, as Mac Option+digit does. Editors keep every key.
+    if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && e.target instanceof HTMLInputElement))) return;
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     if (noAccess) return;
@@ -401,9 +410,10 @@ export function Shell() {
         </div>
       </div>
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <CommandPalette mode={palette} kinds={kinds} kindsError={kindsError} slowClusters={slowClusters}
+      {palette && <CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
+        places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
-        onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={newTab}
+        onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
         onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}

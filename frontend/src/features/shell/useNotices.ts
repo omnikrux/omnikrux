@@ -1,3 +1,4 @@
+import { appName } from "./apps";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clearReadNotices, dismissNotice, getNotices, readAllNotices, readNotice, words, type Notice } from "../settings/api/hubAccounts";
 
@@ -25,7 +26,7 @@ function showInBrowser(list: Notice[], first: boolean): void {
   const news = fresh.filter(n => n.id > (stored ?? 0)).sort((a, b) => a.id - b.id);
   if (news.length === 0) return;
   storage.set(news[news.length - 1].id);
-  for (const n of news.slice(0, MAX_BROWSER)) new Notification(n.title, { body: n.app, tag: `omnikrux-notice-${n.id}` });
+  for (const n of news.slice(0, MAX_BROWSER)) new Notification(n.title, { body: appName(n.app), tag: `omnikrux-notice-${n.id}` });
   if (news.length > MAX_BROWSER) new Notification(`${news.length - MAX_BROWSER} more in OmniKrux`, { tag: "omnikrux-notice-more" });
 }
 
