@@ -17,15 +17,11 @@
   .rail { flex-direction:row; justify-content:space-around; gap:0; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
   .mark { display:none; }
   .bottom { margin-top:0; }
-  .item { width:44px; height:44px; }
-  .tip { left:50%; top:auto; bottom:56px; transform:translateX(-50%); }
+  /* Nine apps share the width, so none is ever off screen (33px each at 320, above the 24px minimum). */
+  .item { flex:1 1 0; min-width:0; max-width:48px; width:auto; height:44px; }
 }
 
-/* Eight 44px items need 368px. Below that the bar scrolls and Settings, the last one, stays put. */
-@media (max-width: 367px) {
-  .rail { overflow-x:auto; scrollbar-width:none; scroll-padding-right:56px; }
-  .item:last-child { position:sticky; right:0; z-index:1; }
-  .item:focus-visible { z-index:2; } /* a half-scrolled item keeps its whole ring */
-  .item:last-child:not([aria-current=page]) { background:var(--bg); box-shadow:8px 0 var(--bg); }
-  .tip { display:none !important; } /* a scrolling bar would clip it */
+/* A name tip has nowhere to go on a narrow bar, and on touch it sticks after the tap. */
+@media (max-width: 720px), (hover: none) {
+  .tip { display:none !important; }
 }

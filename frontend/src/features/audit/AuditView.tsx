@@ -24,8 +24,8 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MAX_DIFF_LINES = 1500;
 
 const COLUMNS = [
-  { key: "when", label: "When", base: 138, min: 64 },
-  { key: "who", label: "Who", base: 56, min: 48 },
+  { key: "when", label: "When", base: 160, min: 64 },
+  { key: "who", label: "Who", base: 150, min: 48 },
   { key: "action", label: "Action", base: 190, min: 64 },
   { key: "where", label: "Where", base: 170, min: 64, flex: 1.1 },
   { key: "what", label: "What", base: 170, min: 64, flex: 1.2 },
@@ -33,7 +33,7 @@ const COLUMNS = [
   { key: "message", label: "Message", base: 240, min: 64, flex: 2 },
 ];
 /** Narrow windows start with tighter columns so Outcome and Message are in view without a sideways scroll. */
-const COMPACT_BASE: Record<string, number> = { when: 92, who: 48, action: 120, where: 84, what: 84, outcome: 84, message: 110 };
+const COMPACT_BASE: Record<string, number> = { who: 116, action: 120, where: 84, what: 84, outcome: 84, message: 110 };
 const NARROW = "(max-width: 1000px)";
 
 type Item = { type: "row"; record: AuditRecord } | { type: "detail"; record: AuditRecord };
@@ -58,7 +58,7 @@ function AuditColumnHeader({ column, previewWidth, commitWidth, getGuideRect }: 
   const header = useRef<HTMLSpanElement>(null);
   const readWidth = useCallback(() => header.current?.getBoundingClientRect().width ?? column.base, [column.base]);
   return (
-    <span ref={header} role="columnheader" aria-label={column.label} className={`${s.column}${column.key === "who" ? ` ${s.who}` : ""}`}>
+    <span ref={header} role="columnheader" aria-label={column.label} className={s.column}>
       <span className={s.heading} data-column-label title={column.label}>{column.label}</span>
       <ColumnResizeHandle
         label={column.label}
@@ -108,7 +108,7 @@ const AuditRow = memo(function AuditRow({
       <span role="gridcell" className={s.when} title={formatAgo(record.started_at, now)}>
         {localTime(record.started_at, TIME)}
       </span>
-      <span role="gridcell" className={`${s.cell} ${s.who}`}>{record.actor}</span>
+      <span role="gridcell" className={s.cell} title={record.actor}>{record.actor}</span>
       <span role="gridcell" className={`${s.cell} ${s.action}`}>{recordActionLabel(record)}</span>
       <span role="gridcell" className={`${s.cell} ${s.where}`}>
         {app ? (
@@ -265,14 +265,14 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
   }, []);
   const tableStyle = useMemo(() => {
     let trackMin = 0;
-    const tracks = COLUMNS.filter(({ key }) => !(narrow && key === "who")).map(({ key, base, min, flex }) => {
+    const tracks = COLUMNS.map(({ key, base, min, flex }) => {
       const saved = widths.get(key);
       const start = narrow ? Math.min(base, COMPACT_BASE[key] ?? base) : base;
       const width = saved === undefined ? start : Math.max(min, saved);
       trackMin += width;
       return saved === undefined && flex !== undefined ? `minmax(${width}px, ${flex}fr)` : `${width}px`;
     });
-    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px`, "--audit-gap": narrow ? "8px" : "12px", "--audit-count": narrow ? 5 : 6 } as CSSProperties;
+    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px`, "--audit-gap": narrow ? "8px" : "12px", "--audit-count": 6 } as CSSProperties;
   }, [widths, narrow]);
   const now = useNow(60_000);
   const [expanded, setExpanded] = useState<number | null>(null);

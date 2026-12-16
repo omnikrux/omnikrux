@@ -1,0 +1,7 @@
+.account { display: inline-flex; min-width: 0; font-size: 13px; }
+.name span { display: block; max-width: min(24ch, 24vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel { position: fixed; z-index: 30; box-sizing: border-box; display: grid; gap: 8px; justify-items: start; max-height: 70vh; overflow: auto; padding: 14px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); background: var(--surf-2); box-shadow: var(--okx-shadow-lg); text-align: left; line-height: 1.45; }
+.panel p { margin: 0; }
+.panel a { color: var(--focus); }
+.sm { color: var(--ink-3); font-size: 12px; }
+.code { font-family: var(--okx-font-code); font-size: 12px; padding: 8px 10px; border-radius: var(--okx-radius-md); background: var(--surf); user-select: all; overflow-wrap: anywhere; }

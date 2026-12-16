@@ -36,7 +36,7 @@ function Field({ label, hint, first, ...rest }: { label: string; hint?: string; 
 }
 
 /** Runs a request, shows its error words, and asks for me again when it worked (unless run answers false). */
-function useSubmit(run: () => Promise<unknown>, done?: () => void) {
+function useSubmit(run: () => Promise<unknown>, done?: () => void, to = "#/") {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,7 +47,7 @@ function useSubmit(run: () => Promise<unknown>, done?: () => void) {
     try {
       if ((await run()) === false) return;
       if (done) done();
-      else { window.location.hash = "#/"; await client.invalidateQueries({ queryKey: ME_KEY }); }
+      else { window.location.hash = to; await client.invalidateQueries({ queryKey: ME_KEY }); }
     } catch (err) {
       setError(err instanceof TypeError ? "Can't reach the console's server. Check that it's running, then try again." : (err as Error).message);
     } finally { setBusy(false); }
@@ -55,7 +55,8 @@ function useSubmit(run: () => Promise<unknown>, done?: () => void) {
   return { error, busy, submit };
 }
 
-export function SignIn({ sso }: { sso: Me["sso"] }) {
+/** Single sign-on; `to` is the page asked for, to go back to after signing in. */
+export function SignIn({ sso, to }: { sso: Me["sso"]; to: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     // The provider sends failures back as #/signin?error=...; show it once and tidy the address.
@@ -64,25 +65,20 @@ export function SignIn({ sso }: { sso: Me["sso"] }) {
     if (e) { setError(e); window.history.replaceState(null, "", "#/signin"); }
   }, []);
   const name = sso.label ?? sso.provider ?? "single sign-on";
-  const h = window.location.hash;
-  const next = encodeURIComponent(!h || h.startsWith("#/signin") ? "#/" : h);
   return (
-    <Frame title="Sign in" intro={sso.configured ? "Use your company account." : undefined}>
+    <Frame title="Sign in" intro="Use your company account.">
       <Alert text={error} />
-      {sso.configured ? (
-        <button type="button" className="okx-btn okx-btn--primary okx-btn--lg" autoFocus
-          onClick={() => window.location.assign(`/api/hub/signin/sso?next=${next}`)}>Sign in with {name}</button>
-      ) : (
-        <p>Single sign-on is not set up yet. Sign in with the break-glass administrator instead.</p>
-      )}
-      <div className={s.quiet}>{sso.configured ? "Local administrator? " : ""}<a href="#/signin/break-glass">Break-glass sign-in</a></div>
+      <button type="button" className="okx-btn okx-btn--primary okx-btn--lg" autoFocus
+        onClick={() => window.location.assign(`/api/hub/signin/sso?next=${encodeURIComponent(to)}`)}>Sign in with {name}</button>
+      <div className={s.quiet}>Local administrator? <a href="#/signin/break-glass">Sign in with a password</a></div>
     </Frame>
   );
 }
 
 const CODE = { inputMode: "numeric", autoComplete: "one-time-code", pattern: "[0-9]{6}", maxLength: 6 } as const;
 
-export function BreakGlass({ sso }: { sso: Me["sso"] }) {
+/** The local administrator's password form; without single sign-on it is the only way in. */
+export function BreakGlass({ sso, to }: { sso: Me["sso"]; to: string }) {
   const [f, setF] = useState({ username: "", password: "", code: "" });
   const [enrol, setEnrol] = useState<Key | null>(null);
   const { error, busy, submit } = useSubmit(async () => {
@@ -91,7 +87,7 @@ export function BreakGlass({ sso }: { sso: Me["sso"] }) {
     setEnrol(r.enrol);
     setF({ ...f, code: "" });
     return false;
-  });
+  }, undefined, to);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   if (enrol) {
     return (
@@ -106,7 +102,9 @@ export function BreakGlass({ sso }: { sso: Me["sso"] }) {
     );
   }
   return (
-    <Frame title="Break-glass sign-in" intro="For first setup and when single sign-on is down. A break-glass sign-in notifies every administrator and is audited.">
+    <Frame title={sso.configured ? "Local administrator sign-in" : "Sign in"} intro={sso.configured
+      ? "For when single sign-on is down. This sign-in notifies every administrator and is audited."
+      : "Sign in with the administrator account made at setup."}>
       <form className={s.form} onSubmit={submit}>
         <Alert text={error} />
         <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
@@ -151,11 +149,13 @@ export function Setup() {
     );
   }
   return (
-    <Frame title="Create the break-glass administrator" intro="This local account is for first setup and for outages of single sign-on. An authenticator app is optional: add this key to one and enter its code, or add one later in Settings.">
+    <Frame title="Create the administrator account" intro="You sign in with this until single sign-on is set up in Settings, and whenever it is down. An authenticator app is optional: add this key to one and enter its code, or add one later in Settings. The key is new each time you reach this step, so delete any earlier OmniKrux entry from the app.">
       <KeyBlock k={key} />
       <form className={s.form} onSubmit={make.submit}>
         <Alert text={make.error} />
-        <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
+        <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} maxLength={64}
+          pattern="\s*[A-Za-z0-9][A-Za-z0-9._\-]*\s*" title="Letters, digits, dots, dashes or underscores. No @ or spaces."
+          hint="A short name, not an email address: letters, digits, dots, dashes, underscores." />
         <Field label="Password" type="password" autoComplete="new-password" minLength={14} hint="At least 14 characters, and not your username." value={f.password} onChange={set("password")} />
         <Field label="6-digit code from the app" required={false} hint="Optional. Compliance mode makes it required." {...CODE} value={f.totp_code} onChange={set("totp_code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={make.busy}>Create account</button>
@@ -167,12 +167,17 @@ export function Setup() {
 /** The one screen the gate shows when you are not in yet: it picks by setup, who you are and the address. */
 export default function Entry({ me }: { me: Me }) {
   const [hash, setHash] = useState(window.location.hash);
+  const asked = useRef("#/");
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
+  // The last page asked for while signed out: the password form's own address must not replace it.
+  if (hash && !hash.startsWith("#/signin")) asked.current = hash;
   if (me.setup === "needed") return <Setup />;
   if (me.user) return <NoAccess me={me} />;
-  return hash.startsWith("#/signin/break-glass") ? <BreakGlass sso={me.sso} /> : <SignIn sso={me.sso} />;
+  return me.sso.configured && !hash.startsWith("#/signin/break-glass")
+    ? <SignIn sso={me.sso} to={asked.current} />
+    : <BreakGlass sso={me.sso} to={asked.current} />;
 }

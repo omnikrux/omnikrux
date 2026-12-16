@@ -25,3 +25,5 @@ export const APPS: readonly AppDef[] = [
   { id:"settings",label:"Settings",title:"Settings",key:"9",place:"bottom",tabs:false,Icon:Settings },
 ];
 export function appForKey(e: KeyboardEvent): AppId | undefined { return e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey ? APPS.find(a => e.code === `Digit${a.key}`)?.id : undefined; }
+/** An app's name as the rail writes it; the hub's own records are OmniKrux's. */
+export const appName = (id: string) => (id === "hub" ? "OmniKrux" : APPS.find((a) => a.id === id)?.title ?? id);
