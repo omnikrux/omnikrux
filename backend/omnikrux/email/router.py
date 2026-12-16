@@ -1179,10 +1179,12 @@ async def send_now(job_id: int, request: Request) -> dict:
 
 
 @router.delete("/scheduled/{job_id}")
-async def discard(job_id: int, request: Request) -> dict:
-    """`{"result": "discarded" | "gone" | "running"}`; a mail being sent is not discarded."""
+async def discard(job_id: int, request: Request, keep_draft: bool = False) -> dict:
+    """`{"result": "discarded" | "unscheduled" | "gone" | "running"}`; a mail being sent is not
+    touched. `keep_draft` only takes it off the schedule, so it can be edited."""
     await job_in_reach(request, job_id)
-    return {"result": await request.app.state.jobs.discard(job_id)}
+    jobs = request.app.state.jobs
+    return {"result": await (jobs.unschedule if keep_draft else jobs.discard)(job_id)}
 
 
 class AnswerIn(BaseModel):

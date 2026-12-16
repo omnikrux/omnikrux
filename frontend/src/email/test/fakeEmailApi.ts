@@ -64,7 +64,7 @@ export function installFakeEmailApi(over: Partial<FakeState> = {}): FakeState {
     if (path === "/templates") return json({ templates: state.templates });
     if (path === "/scheduled" && method === "GET") return json({ jobs: state.jobs });
     if (path.endsWith("/send-now")) return json({ result: state.sendResult ?? "sent" });
-    if (path.startsWith("/scheduled/")) return json({ result: state.discardResult ?? "discarded" });
+    if (path.startsWith("/scheduled/")) return json({ result: state.discardResult ?? (url.searchParams.has("keep_draft") ? "unscheduled" : "discarded") });
     if (path === "/scheduled") return json({ id: 1 });
     if (path === "/threads-read") return json({ done: 1 });
     if (path.startsWith("/threads/")) return json({ subject: "Subject 1", messages: state.messages });

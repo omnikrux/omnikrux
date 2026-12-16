@@ -1,8 +1,10 @@
 """Meeting invitations in mail: what the card shows, and the reply that answers one."""
 
+import logging
 import re
 from datetime import UTC, date, datetime
 from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid
 from typing import Literal, TypedDict
 
 from icalendar import Calendar, Event, vCalAddress, vText
@@ -10,6 +12,8 @@ from icalendar import Calendar, Event, vCalAddress, vText
 from omnikrux.appkit import HubAnswered, HubClient, HubUnreachable
 from omnikrux.mailsend import send_mail
 from omnikrux.security.identity import Identity
+
+log = logging.getLogger(__name__)
 
 Answer = Literal["accept", "tentative", "decline"]
 PARTSTAT = {"accept": "ACCEPTED", "tentative": "TENTATIVE", "decline": "DECLINED"}
@@ -128,6 +132,8 @@ def reply_message(request_ics: bytes, own_addr: str, answer: Answer, invite: Inv
     title = " ".join(CONTROL.sub(" ", invite["title"]).split())  # a line break would fail the send
     message["Subject"] = f"{WORDS[answer]}: {title}"
     invited = invite.get("attendee_addr") or own_addr
+    message["Date"] = format_datetime(datetime.now(UTC))
+    message["Message-ID"] = make_msgid(domain=own_addr.rsplit("@", 1)[-1])
     message.set_content(f"{invited} {DONE[answer]} the invitation.")
     message.add_alternative(
         ical_reply(request_ics, own_addr, answer, invited).decode(),
@@ -138,9 +144,15 @@ def reply_message(request_ics: bytes, own_addr: str, answer: Answer, invite: Inv
 
 
 async def send_reply(state, account_id: str, message: EmailMessage) -> None:
-    await send_mail(
-        await state.accounts.creds(account_id, "mail.send"), message, endpoints=state.endpoints.mail
-    )
+    creds = await state.accounts.creds(account_id, "mail.send")
+    await send_mail(creds, message, endpoints=state.endpoints.mail)
+    if creds["kind"] != "password":
+        return  # Microsoft and Google keep their own copy in Sent
+    try:  # the answer is out: filing the copy must never fail it
+        await state.sync.use(account_id, lambda p: p.save_sent(message))
+        state.sync.refresh(account_id)
+    except Exception:  # noqa: BLE001
+        log.warning("The invitation answer went out but could not be filed in Sent")
 
 
 # --- Calendar, through the hub's relay (Email never calls it directly) ---------------------

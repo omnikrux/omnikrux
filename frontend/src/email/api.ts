@@ -119,5 +119,6 @@ export const api = {
   schedule: (account_id: string, draft_id: string, due: Date, tz: string) => call<{ id: number }>("POST", "/scheduled", { account_id, draft_id, due_at: due.toISOString(), tz }),
   scheduled: () => call<{ jobs: ScheduledJob[] }>("GET", "/scheduled"),
   sendNow: (id: number) => call<{ result: "sent" | "gone" | "running" }>("POST", `/scheduled/${id}/send-now`),
+  unschedule: (id: number) => call<{ result: "unscheduled" | "gone" | "running" }>("DELETE", `/scheduled/${id}?keep_draft=true`),
   discard: (id: number) => call<{ result: "discarded" | "gone" | "running" }>("DELETE", `/scheduled/${id}`),
 };

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api, words, type Draft, type MailAccount, type Template } from "./api";
 import { Confirm } from "./Confirm";
 import { Dialog } from "./Dialog";
@@ -12,6 +13,8 @@ export interface ComposeInit {
   draft_id?: string; replyName?: string; thread_id?: string; bcc?: string; files?: File[];
   note?: string;  // said above the text, for what a reopened draft cannot carry
   kept?: string[];  // names of the attachments the reopened draft already holds
+  forwarded?: string[];  // names of the attachments a forward takes from the original
+  error?: string;  // why a send came back
 }
 /** A mail on its way out, shown at once in its conversation and in Sent. */
 export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
@@ -22,6 +25,12 @@ const AUTOSAVE_MS = 3000;
 // shortcut: the client sends its attachments again with every save, so with files attached the autosave
 // waits 30 s; upgrade when the backend can keep parts it already has
 const AUTOSAVE_FILES_MS = 30000;
+
+// the server's own address rule (compose.ADDRESS), checked before the box closes
+export function badAddress(value: string): string | undefined {
+  return value.replace(/"(\\.|[^"\\])*"/g, "").split(/[,;]/).map((p) => (/<([^>]*)>/.exec(p)?.[1] ?? p).trim())
+    .find((a) => a && !/^[^@\s<>,;]+@[^@\s<>,;]+$/.test(a));
+}
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
@@ -40,7 +49,10 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const [noSubject, setNoSubject] = useState<"send" | "later" | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [inserted, setInserted] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(init.error ?? null);
+  const [wrong, setWrong] = useState<{ field: "to" | "cc" | "bcc"; text: string } | null>(null);
+  const signature = useQuery({ queryKey: ["email", "signature", account], queryFn: () => api.signature(account), retry: false });
+  const signed = Boolean(signature.data?.text.trim());
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
   const [later, setLater] = useState(false);
@@ -100,7 +112,14 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
     if (draft.current) onDone("Saved to Drafts"); else onClose();
   };
   // an empty subject is asked about once, then it goes
-  const noSubjectOr = (kind: "send" | "later", go: () => void) => { if (busy) return; if (!latest.current.subject.trim()) setNoSubject(kind); else go(); };
+  const noSubjectOr = (kind: "send" | "later", go: () => void) => {
+    if (busy) return;
+    // a wrong address is said beside its field while the box is still open
+    for (const [field, value] of [["to", to], ["cc", cc], ["bcc", bcc]] as const) {
+      const bad = badAddress(value);
+      if (bad) { setWrong({ field, text: `${bad} is not a mail address.` }); document.querySelector<HTMLInputElement>(`[role="dialog"] input[name="${field}"]`)?.focus(); return; }
+    }
+    if (!latest.current.subject.trim()) setNoSubject(kind); else go(); };
   const trySend = () => noSubjectOr("send", send);
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
@@ -160,7 +179,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
       e.preventDefault(); e.stopPropagation(); setDismissed(token);  // the text stays as typed
     }
   };
-  const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? `Reply all to ${init.replyName ?? to}` : `Reply to ${init.replyName ?? to}`;
+  // counted from what the box opened with, so the title does not change while addresses are typed
+  const people = [init.to, init.cc].join(",").split(",").filter((a) => a.trim()).length;
+  const title = init.mode === "new" ? "New mail" : init.mode === "forward" ? "Forward" : init.mode === "reply_all" ? (people > 1 ? `Reply all to ${people} people` : `Reply all to ${init.replyName ?? to}`) : `Reply to ${init.replyName ?? to}`;
   return (
     <Dialog label={title} onSubmit={trySend} onClose={() => { if (picker) { setPicker(false); tplBtn.current?.focus(); } else void close(); }} wide>
       <h2 className={s.dialogTitle}>{title}{saveFailed ? <span className={s.dim} role="status"> Draft not saved</span> : saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
@@ -170,13 +191,16 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
             {accounts.filter((a) => !a.missing.includes("mail.send")).map((a) => <option key={a.id} value={a.id}>{a.address}</option>)}
           </select>
         </label>
-        <label className={s.field}>To<input name="to" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); touch(); }} data-first={init.mode === "new" ? "" : undefined} /></label>
-        <label className={s.field}>Cc<input name="cc" aria-label="Cc" value={cc} onChange={(e) => { setCc(e.target.value); touch(); }} /></label>
-        <label className={s.field}>Bcc<input name="bcc" aria-label="Bcc" value={bcc} onChange={(e) => { setBcc(e.target.value); touch(); }} /></label>
+        <label className={s.field}>To<input name="to" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "to" || undefined} aria-describedby={wrong?.field === "to" ? "compose-address" : undefined} data-first={init.mode === "new" || init.mode === "forward" ? "" : undefined} /></label>
+        {wrong?.field === "to" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
+        <label className={s.field}>Cc<input name="cc" aria-label="Cc" value={cc} onChange={(e) => { setCc(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "cc" || undefined} aria-describedby={wrong?.field === "cc" ? "compose-address" : undefined} /></label>
+        {wrong?.field === "cc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
+        <label className={s.field}>Bcc<input name="bcc" aria-label="Bcc" value={bcc} onChange={(e) => { setBcc(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "bcc" || undefined} aria-describedby={wrong?.field === "bcc" ? "compose-address" : undefined} /></label>
+        {wrong?.field === "bcc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
         <label className={s.field}>Subject<input name="subject" aria-label="Subject" value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
         <div className={s.writeBox}>
-          <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" ? undefined : ""} value={body}
+          <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" || init.mode === "forward" ? undefined : ""} value={body}
             aria-autocomplete="list" aria-controls={menu ? "compose-slash" : undefined}
             aria-activedescendant={menu ? `compose-slash-${chosen.id}` : undefined}
             onChange={(e) => { setBody(e.target.value); setPick(0); place(e); touch(); }} onSelect={place} onKeyDown={keys} onBlur={() => setCaret(null)} />
@@ -191,7 +215,8 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
             </ul>
           )}
         </div>
-        {!init.draft_id && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"} and your signature are added when you send.`}</p>}
+        {!init.draft_id && (init.mode !== "new" || signed) && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"}${signed ? " and your signature are" : " is"} added when you send.`}</p>}
+        {!init.draft_id && !!init.forwarded?.length && <p className={s.dim}>Attached from the original: {init.forwarded.join(", ")}</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
         {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n, i) => (
           <li key={i}>{n} <button type="button" className={s.link} onClick={() => { setKept(kept.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>

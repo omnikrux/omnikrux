@@ -303,11 +303,11 @@ describe("EmailApp", () => {
     fake.hold = new Promise((r) => { answer = r; });
     fake.failNext = { status: 503, code: "provider_unreachable", message: "The mail server did not answer." };
     fireEvent.click(pane.getByRole("button", { name: "Flag" }));
-    expect(pane.getByRole("button", { name: "Flag" }).getAttribute("aria-pressed")).toBe("true");
+    expect(pane.getByRole("button", { name: "Unflag" })).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Conversations" })).getByText("Flagged")).toBeTruthy();
     answer();
     expect(await screen.findByText("The mail server did not answer.")).toBeTruthy();
-    await waitFor(() => expect(pane.getByRole("button", { name: "Flag" }).getAttribute("aria-pressed")).toBe("false"));
+    await waitFor(() => expect(pane.getByRole("button", { name: "Flag" })).toBeTruthy());
     expect(within(screen.getByRole("list", { name: "Conversations" })).queryByText("Flagged")).toBeNull();
   });
 
@@ -455,6 +455,40 @@ describe("EmailApp", () => {
     expect(await within(box).findByText("Numbers inside")).toBeTruthy();
   });
 
+  it("Edit takes a scheduled mail off the schedule and opens it for writing", async () => {
+    const fake = installFakeEmailApi({ jobs: [{ id: 7, account_id: "acc_1", draft_id: "d9", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "pending", subject: "Quarterly numbers" }], messages: [message("d9", { to: ["a@x.test"], text: "Numbers inside" })] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit: Quarterly numbers" }));
+    expect(((await screen.findByLabelText("To")) as HTMLInputElement).value).toBe("a@x.test");
+    expect(screen.getByRole("note").textContent).toContain("Taken off the schedule (it was due Thu 10 Dec 09:00)");
+    expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/scheduled/7?keep_draft=true")).toBe(true);
+  });
+
+  it("Edit on a mail that is already going out says so and opens nothing", async () => {
+    installFakeEmailApi({ discardResult: "running" as never, jobs: [{ id: 7, account_id: "acc_1", draft_id: "d9", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "pending", subject: "Quarterly numbers" }], messages: [message("d9")] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit: Quarterly numbers" }));
+    expect(await screen.findByText("Already sent or being sent")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the open mail is kept in the address, and closing it takes it out", async () => {
+    window.location.hash = "#/email";
+    try {
+      installFakeEmailApi();
+      show();
+      await openFirst();
+      await waitFor(() => expect(window.location.hash).toContain("open="));
+      const address = window.location.hash;
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      await waitFor(() => expect(window.location.hash).not.toContain("open="));
+      window.location.hash = address;
+      await waitFor(() => expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy());
+    } finally { window.location.hash = ""; }
+  });
+
   it("the open folder is kept in the address and read back from it", async () => {
     window.location.hash = "#/email/folder/Archive";
     try {
@@ -476,7 +510,7 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByText("Subject 1"));
     await screen.findByLabelText("Bcc");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Not sent: .*back in the box/)).toBeTruthy();
+    expect((await screen.findAllByText(/Not sent: .*back in the box/)).length).toBe(2);  // the toast and the box itself
     expect(((await screen.findByLabelText("Bcc")) as HTMLInputElement).value).toBe("hidden@x.test");
   });
 
