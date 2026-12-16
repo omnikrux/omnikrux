@@ -122,6 +122,8 @@ async def test_rsvp_imap_sends_reply(start_email, fake_hub):
         p for p in message.walk() if p.get_content_type() == "text/calendar"
     )
     assert part.get_content_type() == "text/calendar" and part.get_param("method") == "REPLY"
+    ((raw, _),) = imap.boxes["Sent"].msgs.values()  # SMTP keeps no copy: Email files one
+    assert b"Declined: Quarterly DR test" in raw
 
 
 async def test_rsvp_missing_calendar_need(graph_app, fake_hub):

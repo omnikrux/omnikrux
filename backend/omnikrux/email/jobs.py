@@ -211,7 +211,7 @@ class Jobs:
             await self._set(job_id, "pending")
             return
         try:
-            await self._bring_back(job)
+            await self._bring_back(job, due=False)
         except BaseException:
             await self._set(job_id, "pending")
             raise
@@ -230,7 +230,8 @@ class Jobs:
             raise ProviderError("not_found", "This account has no Inbox folder.")
         return Folder(inbox.folder_id, inbox.name, inbox.role, inbox.parent)
 
-    async def _bring_back(self, job: JobRow) -> None:
+    async def _bring_back(self, job: JobRow, *, due: bool = True) -> None:
+        """`due`: the snooze ran out, so the mail shows as new again. Unsnoozing by hand does not."""
         target = await self._inbox(job.account_id)
 
         async def back(provider) -> list[str]:
@@ -245,18 +246,21 @@ class Jobs:
                         .where(JobRow.id == job.id)
                         .values(message_id=moved[0], note=MOVED)
                     )
-            await provider.set_flags(moved, unread=True)
+            if due:
+                await provider.set_flags(moved, unread=True)
             return moved
 
         moved = await self.state.sync.use(job.account_id, back)
         # the pass that lists it in the Inbox runs in the background, so other jobs never wait
-        task = asyncio.create_task(self._mark_back(job.account_id, moved))
+        task = asyncio.create_task(self._mark_back(job.account_id, moved, due))
         self._later.add(task)
         task.add_done_callback(self._later.discard)
 
-    async def _mark_back(self, account_id: str, moved: list[str]) -> None:
+    async def _mark_back(self, account_id: str, moved: list[str], due: bool) -> None:
         try:
             await self.state.sync.sync_account(account_id)
+            if not due:
+                return
             async with self.sessions() as session, session.begin():
                 await session.execute(
                     update(HeaderRow)
@@ -317,6 +321,18 @@ class Jobs:
                 raise
         await self._drop(job_id)
         return "discarded"
+
+    async def unschedule(self, job_id: int) -> str:
+        """Takes a mail off the schedule and keeps its draft: `unscheduled`, `gone` or `running`."""
+        async with self.sessions() as session:
+            job = await session.get(JobRow, job_id)
+        if job is None or job.kind != "send_later":
+            return "gone"
+        # claimed first, so a tick that is about to send it and this never both win
+        if await self._claim(job_id, ("pending", "missed", "failed")) is None:
+            return "running"
+        await self._drop(job_id)
+        return "unscheduled"
 
     def _late(self, job: JobRow) -> timedelta:
         return self.state.now() - utc(job.due_at)

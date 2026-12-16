@@ -50,7 +50,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Conversation | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const opened = useRef(new Map<string, Conversation>());  // mails opened since the page loaded, for Forward
+  const [want, setWant] = useState<string | null>(() => hashView(window.location.hash).open);  // a mail the address names, not shown yet
   const [compose, setCompose] = useState<ComposeInit | null>(null);
+  const composeRef = useRef(compose);
+  composeRef.current = compose;
+  const [editing, setEditing] = useState(false);  // a scheduled mail is being taken off: one at a time, no new box meanwhile
   const [dragging, setDragging] = useState<Conversation | null>(null);
   const [snoozing, setSnoozing] = useState<Conversation | null>(null);
   const [drawer, setDrawer] = useState(false);
@@ -96,6 +103,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       if (!/^#\/email(\/|$)/.test(window.location.hash)) return;
       const r = hashView(window.location.hash, accountsRef.current.length ? accountsRef.current : undefined);
       if (!sameView(viewRef.current, r.view)) change(r.view);
+      // Back and Forward close and reopen the reader
+      const known = r.open ? opened.current.get(r.open) ?? null : null;
+      if (selectedRef.current && !r.open) focusRow(keyOf(selectedRef.current));
+      setSelected(known);
+      setWant(known ? null : r.open);
       if (r.missing) say("That folder was not found. Showing All inboxes.");
     };
     window.addEventListener("hashchange", onHash);
@@ -155,15 +167,23 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     setChecked(true);
     const r = hashView(window.location.hash, accountsQ.data.accounts);
     setView(r.view);
+    setWant(r.open);  // a reload or a link opens its mail once the list has it
     if (r.missing) say("That folder was not found. Showing All inboxes.");
   }, [accountsQ.data, checked]);  // eslint-disable-line react-hooks/exhaustive-deps
-  // the address follows the view, without a history entry of its own
+  // the address follows the view and the open mail: a folder and a first opened mail each get a
+  // history entry, so Back closes the reader and then returns to the folder before
+  const openKey = selected ? keyOf(selected) : null;
   useEffect(() => {
-    if (!checked || !window.location.hash.startsWith("#/email")) return;
+    if (!checked || want || !window.location.hash.startsWith("#/email")) return;
     const there = hashView(window.location.hash, accounts);
-    if (!there.missing && sameView(there.view, view)) return;  // a missing folder's address is rewritten to the view shown
-    window.history.replaceState(window.history.state, "", viewHash(view, accounts));
-  }, [view, checked, accounts]);
+    const same = !there.missing && sameView(there.view, view);
+    if (same && there.open === openKey) return;
+    const hash = viewHash(view, accounts, openKey), state = window.history.state;
+    // a missing folder's address is rewritten to the view shown; one mail to the next keeps the entry
+    if (there.missing || (same && there.open && (openKey || !state?.mail))) window.history.replaceState(state, "", hash);
+    else if (same && !openKey) window.history.back();  // the reader closed: leave its entry
+    else window.history.pushState({ ...state, mail: !!openKey }, "", hash);
+  }, [view, checked, accounts, openKey, want]);
   const searching = search.trim() !== "" && view.kind !== "scheduled";
   isSearching.current = searching;
   // a search ignores the tabs on the server (they filter its answer below), so they stay out of its key
@@ -241,7 +261,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const refreshAll = () => Promise.all([refreshAccounts(), refreshLists(), client.invalidateQueries({ queryKey: ["email", "thread"], refetchType: "active" }), client.invalidateQueries({ queryKey: ["email", "scheduled"], exact: true, refetchType: "active" })]);
   const say = (text: string, bad = false) => setToast({ text, bad });
   // a search stays when the folder changes: it runs in the new one, with its own searching state
-  const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setTab("all"); };
+  const change = (v: View) => { setDrawer(false); setView(v); setSelected(null); setWant(null); setTab("all"); };
   goSearch.current = () => {
     if (view.kind !== "scheduled") { box.current?.focus(); return; }
     change({ kind: "inbox" }); window.setTimeout(() => box.current?.focus(), 50);  // Scheduled has no search box
@@ -268,8 +288,17 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     if (selected && keyOf(selected) === keyOf(c)) { if (c.unread) void act(c, "read", ""); return; }  // the open one: no new fetch marks it
     // the row of the one left behind stays read until the server's own answer to its mark-read comes (readDone)
     if (c.unread && !reading.current.has(keyOf(c))) reading.current.set(keyOf(c), mark(c, "unread", false));
+    opened.current.set(keyOf(c), c);
+    setWant(null);
     setSelected(c);
   };
+  // shortcut: an address reopens a mail on the first page of its view; older ones need the server to name a conversation by id
+  useEffect(() => {
+    if (!want || (view.kind !== "scheduled" && !list.data)) return;
+    const found = rows.find((r) => keyOf(r) === want);
+    if (found) select(found);
+    else if (view.kind === "scheduled" || !list.data?.pages[0]?.syncing) setWant(null);  // a syncing folder may not hold it yet
+  }, [want, list.data]);  // eslint-disable-line react-hooks/exhaustive-deps
   const readDone = (c: Conversation, ok: boolean) => {
     const settle = reading.current.get(keyOf(c));
     if (settle) { reading.current.delete(keyOf(c)); void settle(ok); }
@@ -318,7 +347,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         unhide();
       };
       if (target) setArrived((a) => [...a.filter((x) => keyOf(x.c) !== key && Date.now() - x.at < ARRIVE_MS), { c: { ...c, moving: true }, folder: target, at: Date.now() }]);
-      setHidden((h) => [...h, key]); setSelected(null); focusRow();
+      opened.current.delete(key); setHidden((h) => [...h, key]); setSelected(null); focusRow();
       pending.current = { key, run, timer: 0, c, action, folder };
       setToast({ text: done, undo: () => {
         const p = pending.current; if (!p) return;
@@ -329,7 +358,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     }
     // Delete for good (and a Trash with no folder): gone at once, back with a notice if the server says no
     setArrived((a) => a.filter((x) => keyOf(x.c) !== key));
-    setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
+    opened.current.delete(key); setHidden((h) => [...h, key]); setSelected(null); focusRow(); say(done);
     try {
       await queue(() => api.act(c.account_id, c.message_ids, action, folder));
       gone();
@@ -345,7 +374,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     const done = await Promise.allSettled((c.wake_jobs ?? []).map((j) => api.unsnooze(j)));
     const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (bad) { say(words(bad.reason), true); void refreshAll(); return; }
-    patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
+    opened.current.delete(keyOf(c)); patchLists((x) => (keyOf(x) === keyOf(c) ? null : x)); setSelected(null); say("Back in your inbox"); void refreshAll();
   };
   const open = (mode: ReplyMode, message: MailMessage, subject: string, c: Conversation) => {
     const own = accounts.find((a) => a.id === c.account_id)?.address.toLowerCase();
@@ -357,10 +386,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       account_id: c.account_id, mode, reply_to: message.message_id, replyName: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, thread_id: mode === "forward" ? undefined : c.thread_id,
       to: mode === "forward" ? "" : mine ? message.to.join(", ") : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
+      forwarded: mode === "forward" ? message.attachments.map((f) => f.filename) : undefined,
     });
   };
   // shortcut: a reopened draft carries Bcc and its attachments but not its thread headers; carry them over when drafts matter more.
-  const openDraft = async (c: Conversation) => {
+  const openDraft = async (c: Pick<Conversation, "account_id" | "thread_id" | "message_ids" | "subject">, take?: () => Promise<string | undefined>) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
       const m = messages.at(-1)!;
@@ -372,9 +402,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       const head = "\n" + (q >= 0 ? body.slice(0, q) : body);
       const cut = head.lastIndexOf("\n-- \n");
       if (cut >= 0 && (!sig || head.slice(cut + 5).trim() === sig)) body = head.slice(1, cut).trimEnd() + (q >= 0 ? "\n\n" + body.slice(q) : "");
-      else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length);
+      else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
-      setCompose({ account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject, body, kept: m.attachments.map((a) => a.filename) });
+      const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
+      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename) });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {
@@ -411,6 +442,20 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     try { const out = await run(); say(text[out?.result ?? ""] ?? "Done"); }
     catch (e) { say(words(e), true); }
     setJobsBusy((w) => w.filter((x) => x !== id));
+    void refreshAll();
+  };
+
+  const editJob = async (j: ScheduledJob) => {
+    setJobsBusy((w) => [...w, j.id]);
+    setEditing(true);
+    await openDraft({ account_id: j.account_id, thread_id: j.draft_id, message_ids: [j.draft_id], subject: j.subject ?? "" }, async () => {
+      if (composeRef.current) throw new EmailError(409, "busy", "Close the writing box first, then press Edit again");
+      const { result } = await api.unschedule(j.id);
+      if (result !== "unscheduled") throw new EmailError(409, "gone", "Already sent or being sent");
+      return `Taken off the schedule (it was due ${dueText(j)}). Use Send later to schedule it again. Closing keeps it in Drafts.`;
+    });
+    setEditing(false);
+    setJobsBusy((w) => w.filter((x) => x !== j.id));
     void refreshAll();
   };
 
@@ -457,6 +502,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                 <li key={j.id} className={s.job}>
                   <div><button type="button" className={s.link} aria-label={`Read: ${j.subject || "(no subject)"}`} onClick={() => setPeek(j)}><strong>{j.subject || "(no subject)"}</strong></button>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
+                  <button type="button" className={s.ghost} disabled={editing || jobsBusy.includes(j.id)} aria-label={`Edit: ${j.subject || "(no subject)"}`} onClick={() => void editJob(j)}>Edit</button>
                   <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => setDiscarding(j)}>Discard</button>
                 </li>
               ))}
@@ -508,7 +554,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
         ) : <p className={s.empty}>Select a conversation to read it here.</p>}
       </section>
-      {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} onClick={newMail}>Write</button>}
+      {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
       {peek && <ScheduledMail job={peek} due={dueText(peek)} onClose={() => setPeek(null)} />}
       {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
@@ -522,7 +568,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           work.then(async (t) => { say(t); await refreshAll(); if (isSearching.current) void client.invalidateQueries({ queryKey: ["email", "list"], refetchType: "active" }); }, (e: Error & { reopen?: ComposeInit }) => {
             say(e.message, true); void refreshAll();
             // shortcut: a box opened since then keeps its place and this text stays only in Drafts if it was saved, rare enough for now
-            if (e.reopen) setCompose((cur) => cur ?? e.reopen!);
+            if (e.reopen) setCompose((cur) => cur ?? { ...e.reopen!, error: e.message });
           })
             .finally(() => setOutgoing((o) => o.filter((m) => m.id !== id)));
         }} />}
@@ -530,7 +576,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         let out: { jobs: number[] };
         try { out = await api.snooze(snoozing.account_id, snoozing.message_ids, at, localZone()); }
         catch (e) { throw new Error(words(e)); }
-        setSnoozing(null); setSelected(null); void refreshAll();
+        opened.current.delete(keyOf(snoozing)); setSnoozing(null); setSelected(null); void refreshAll();
         if (out.jobs.length === 0) { say("Nothing to snooze", true); return; }
         setToast({ text: `Snoozed until ${whenText(at)}`, undo: () => {
           setToast(null);

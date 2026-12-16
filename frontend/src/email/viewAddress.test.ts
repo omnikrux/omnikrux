@@ -13,11 +13,15 @@ describe("viewAddress", () => {
   it("a folder is written with its id, encoded, and read back by id or by name", () => {
     const h = viewHash({ kind: "folder", account: acc.id, folder: "f-1" }, [acc]);
     expect(h).toBe("#/email/folder/f-1");
-    expect(hashView(h, [acc])).toEqual({ view: { kind: "folder", account: acc.id, folder: "f-1" }, missing: false });
+    expect(hashView(h, [acc])).toEqual({ view: { kind: "folder", account: acc.id, folder: "f-1" }, missing: false, open: null });
     expect(hashView(`#/email/folder/${encodeURIComponent("projects/alpha")}`, [acc]).view).toEqual({ kind: "folder", account: acc.id, folder: "f-1" });
   });
+  it("the open mail is part of the address", () => {
+    const h = viewHash({ kind: "inbox" }, [acc], "acc_1|t 1&x");
+    expect(hashView(h, [acc])).toEqual({ view: { kind: "inbox" }, missing: false, open: "acc_1|t 1&x" });
+  });
   it("an unknown folder falls back to All inboxes and says so", () => {
-    expect(hashView("#/email/folder/nope", [acc])).toEqual({ view: { kind: "inbox" }, missing: true });
+    expect(hashView("#/email/folder/nope", [acc])).toEqual({ view: { kind: "inbox" }, missing: true, open: null });
     expect(hashView("#/email/folder/%E0%A4%A", [acc]).missing).toBe(true);
   });
 });

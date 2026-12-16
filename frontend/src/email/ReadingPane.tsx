@@ -77,7 +77,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
           <option value="">Move</option>
           {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
         </select>
-        <button type="button" className={s.ghost} aria-pressed={conversation.flagged} disabled={unsynced} title={wait} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>Flag</button>
+        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>{conversation.flagged ? "Unflag" : "Flag"}</button>
         <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={onSnooze}>Snooze</button>
         <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
       </div></div>
@@ -93,7 +93,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
           <header className={s.messageHead}>
             <strong>{m.from_name || m.from_addr}</strong> <span className={s.dim}>{m.from_addr}</span>
             {m.sent_at && <span className={s.dim}> {whenText(new Date(m.sent_at))}</span>}
-            <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}</div>
+            <div className={s.dim}>To {m.to.join(", ") || "no one"}{m.cc.length ? `. Cc ${m.cc.join(", ")}` : ""}{m.bcc.length ? `. Bcc ${m.bcc.join(", ")}` : ""}</div>
           </header>
           {m.invite && <InviteCard key={`${m.message_id}:${m.invite.answer ?? ""}:${m.invite.cancelled}`} invite={m.invite} readOnly={readOnly ? why : undefined} onAnswer={(a) => api.answer(conversation.account_id, m.message_id, a).catch((e) => { onError(e.message); throw e; })} onRemove={() => api.removeFromCalendar(m.invite!.uid, m.invite!.organizer_addr)} />}
           {m.error ? <p className={s.error} role="alert">{m.error}</p> : <MessageBody message={m} imagesShown={images.has(m.message_id)} onShowImages={showImages} />}

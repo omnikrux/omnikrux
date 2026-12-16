@@ -78,9 +78,11 @@ def text_of(part: EmailMessage | None) -> str:
     if part is None:
         return ""
     try:
-        return part.get_content()
+        text = part.get_content()
     except Exception:  # noqa: BLE001 (an unknown charset: show what decodes)
-        return part.get_payload(decode=True).decode("utf-8", "replace")
+        text = part.get_payload(decode=True).decode("utf-8", "replace")
+    # mail arrives with CRLF; the composer and quoting match on "\n" (the signature line above all)
+    return text.replace("\r\n", "\n")
 
 
 def read_message(

@@ -350,3 +350,23 @@ async def test_discard_and_send_now_say_what_happened(app, clock):
     assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "discarded"}
     assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "gone"}
     assert (await app.post(f"/api/email/scheduled/{job}/send-now")).json() == {"result": "gone"}
+
+
+async def test_taking_a_mail_off_the_schedule_keeps_its_draft(app, clock):
+    did, job = await schedule(app)
+    answer = await app.delete(f"/api/email/scheduled/{job}?keep_draft=true")
+    assert answer.json() == {"result": "unscheduled"}
+    clock.t = NINE
+    await app.email.state.jobs.run_due()
+    assert not app.graph.sent and did in app.graph.messages and not await listed(app)
+
+
+async def test_unsnoozing_by_hand_does_not_mark_the_mail_as_new(app, clock):
+    app.graph.add(isRead=True)
+    await snoozed(app, clock)
+    await app.email.state.sync.sync_account("acc_1")
+    rows = (await app.get("/api/email/conversations", params={"view": "snoozed"})).json()
+    (job,) = rows["conversations"][0]["wake_jobs"]
+    assert (await app.delete(f"/api/email/snooze/{job}")).status_code == 204
+    inbox = [m for m in app.graph.messages.values() if m["_folder"] == "f-inbox"]
+    assert len(inbox) == 2 and all(m["isRead"] for m in inbox)
