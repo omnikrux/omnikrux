@@ -165,6 +165,7 @@
 .inspRow > [role="gridcell"] {
   position: sticky;
   left: var(--table-gutter);
+  width: var(--inspector-inline-size);
 }
 
 /* When the inspected row is the cluster's last, the inspector closes the card. */

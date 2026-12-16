@@ -109,6 +109,21 @@ describe("port-forward dialog", () => {
     expect(screen.queryByText(/on this computer/)).toBeNull();
   });
 
+  it("says a forward has stopped even when it ended before any read listed it", async () => {
+    serve((c) => {
+      if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [container({ name: "web", ports: ["8080/TCP"] })] }) };
+      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: FORWARD };
+      if (c.url === "/api/port-forwards") return { body: [] };
+      if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
+    });
+    wrap(<ActionsProvider><ForwardsMenu /><Inspector row={row} provider="gke" kindKey="pods" verbs={[]} /></ActionsProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /^Port-forward/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Port-forward/ });
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /8080/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start forwarding" }));
+    expect(await screen.findByText("That port-forward has stopped.")).toBeTruthy();
+  });
+
   it("offers a shared TCP port once and identifies all containers that declare it", async () => {
     serve((c) => c.url === DESCRIBE_URL ? { body: describeBody({ containers: [
       container({ name: "web", ports: ["8080/UDP", "8080/TCP", "5353/UDP"] }),

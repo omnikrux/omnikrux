@@ -1,6 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { failure, HttpError } from "../../api/http";
-import type { ActionName, ResourceRow } from "../../api/types";
+import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
 import { useOperatorDenied } from "../actions/access";
@@ -8,7 +9,7 @@ import { useStartAction, useRevisions, type ActionOutcome } from "../actions/use
 import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
 import { ForwardDialog } from "../portforward/ForwardDialog";
-import { usePortForwards } from "../portforward/usePortForwards";
+import { PORT_FORWARDS_KEY, usePortForwards } from "../portforward/usePortForwards";
 import { textColumn } from "../territories/model";
 import k from "../chrome/key.module.css";
 import s from "./Inspector.module.css";
@@ -92,6 +93,7 @@ export function useTools({
   /** The forward the line above announces: once it has stopped, the line must not say it still runs. */
   const [forwardId, setForwardId] = useState<string | null>(null);
   const forwardSeen = useRef(false);
+  const queryClient = useQueryClient();
   const forwards = usePortForwards(forwardId !== null, forwardId !== null).query.data;
   useEffect(() => {
     if (forwardId === null) return;
@@ -317,7 +319,9 @@ export function useTools({
         onStarted={(forward) => {
           if (forwardGeneration.current !== generation.current) return;
           setOpen(null);
-          forwardSeen.current = false;
+          // In the list at once, so one that ends before the first poll still counts as stopped.
+          queryClient.setQueryData<ForwardOut[]>(PORT_FORWARDS_KEY, (old) => [...(old ?? []).filter((f) => f.id !== forward.id), forward]);
+          forwardSeen.current = true;
           setForwardId(forward.id);
           setOutcome({
             message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://localhost:${forward.local_port} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
