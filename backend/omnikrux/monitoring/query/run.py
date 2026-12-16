@@ -402,6 +402,10 @@ def _label_time(text: str | None) -> float | None:
     return value
 
 
+SELECTOR_NEEDED = "Say which metric (match)."
+NAMES_PROMETHEUS = "Label names can be listed from a Prometheus-style source only."
+
+
 async def read_label_values(
     services: MonitoringServices,
     *,
@@ -411,8 +415,10 @@ async def read_label_values(
     selector: str | None,
     start: str | None,
     end: str | None,
+    names: bool = False,
 ) -> tuple[list[str], bool]:
-    """One label's values on a source, always through the project's filter: sorted, at most
+    """With `names`, the label names of the series the selector picks (PromQL only); else
+    one label's values on a source, always through the project's filter: sorted, at most
     `MAX_LABEL_VALUES`, and whether there were more. A `selector` narrows the series counted and
     gets the filter like any query's selector. Checks run in this order: the parameters, the
     source, the link, the connector and its filter rule, the secrets, then the filter itself as
@@ -421,7 +427,11 @@ async def read_label_values(
         raise QueryError(400, "bad_request", SOURCE_NEEDED)
     if not project_id:
         raise QueryError(400, "bad_request", PROJECT_NEEDED)
-    if label is None or _LABEL.fullmatch(label) is None:
+    if names:
+        label = None
+        if not selector:
+            raise QueryError(400, "bad_request", SELECTOR_NEEDED)
+    elif label is None or _LABEL.fullmatch(label) is None:
         raise QueryError(400, "bad_request", LABEL_NAME)
     selector = selector or None
     if selector is not None and len(selector) > MAX_QUERY_CHARS:
@@ -432,6 +442,8 @@ async def read_label_values(
     matchers = await _link_matchers(services, project_id, source.id)
     connector = _connector(services, source)
     _injector(connector)  # the connector adds the filter with this language's own rules
+    if names and connector.language != "promql":
+        raise QueryError(400, "bad_request", NAMES_PROMETHEUS)
     if source.secrets_unreadable:
         raise QueryError(502, "unreachable", SECRETS_UNREADABLE)
     try:

@@ -194,7 +194,7 @@ class PrometheusConnector:
     async def label_values(
         self,
         t: SourceTransport,
-        label: str,
+        label: str | None,
         *,
         matchers: Sequence[Matcher],
         limit: int = 1000,
@@ -209,7 +209,10 @@ class PrometheusConnector:
         for key, value in (("start", start), ("end", end)):
             if value is not None:
                 params.append((key, number_text(value)))
-        path = f"/api/v1/label/{quote(label, safe='')}/values"
+        # No label: the names of the labels those series carry.
+        path = "/api/v1/labels"
+        if label is not None:
+            path = f"/api/v1/label/{quote(label, safe='')}/values"
         return (await self._list(t, path, params))[:limit]
 
     async def alerting(

@@ -25,6 +25,7 @@ import { useEmptyReason } from "../dashboards/emptyReason";
 import { PANEL_COPY } from "../dashboards/grid/PanelState";
 import { usePrefersReducedMotion } from "../dashboards/motion";
 import { pageLetter } from "../dashboards/page/keys";
+import { labelNames } from "../dashboards/api";
 import { TimeRangePicker } from "../dashboards/page/TimeRangePicker";
 import type { DashboardOwner } from "../dashboards/runPanel";
 import type { PanelSpec, TimeSpec } from "../dashboards/schema";
@@ -407,15 +408,24 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     followText(text);
   };
   const pickedMetric = builder.metric === null ? null : (metrics.find((m) => m.name === builder.metric) ?? null);
-  const chipLabels = builder.stream ? streams.map((st) => st.name) : (pickedMetric?.labels.filter((l) => l !== "le" && l !== "quantile") ?? []);
   const chipsShown = builder.stream || pickedMetric !== null;
   // Label values are read for a range that stays put while the text changes.
   const labelRange = useMemo(
     () => resolveTime(time, Math.floor(Date.now() / 1000)) ?? (resolveTime(DEFAULT_EXPLORE_TIME, Math.floor(Date.now() / 1000)) as { start: number; end: number }),
     [time.from, time.to, builder.metric, project, source?.source_id],
   );
+  // A big source's catalog lists no labels per metric: the picked metric's are asked for on their own.
+  const unlisted = project && source && pickedMetric && pickedMetric.labels.length === 0 && !builder.stream
+    ? { projectId: project, sourceId: source.source_id, match: pickedMetric.name, start: labelRange.start, end: labelRange.end }
+    : null;
+  const asked = useQuery({
+    queryKey: ["monitoring", "labelValues", "names", unlisted], enabled: unlisted !== null, retry: false,
+    queryFn: ({ signal }) => labelNames(unlisted!, signal),
+  });
+  const metricLabels = unlisted ? (asked.data?.values.filter((l) => l !== "__name__") ?? []) : (pickedMetric?.labels ?? []);
+  const chipLabels = builder.stream ? streams.map((st) => st.name) : metricLabels.filter((l) => l !== "le" && l !== "quantile");
   const read = project && source && pickedMetric && !builder.stream
-    ? { projectId: project, sourceId: source.source_id, metric: pickedMetric, start: labelRange.start, end: labelRange.end }
+    ? { projectId: project, sourceId: source.source_id, metric: { ...pickedMetric, labels: metricLabels }, start: labelRange.start, end: labelRange.end }
     : null;
   const known = builder.stream ? Object.fromEntries(streams.map((st) => [st.name, st.values])) : null;
   // Logs: values that go with the chosen ones are read from the source, like the metrics' (R7).
@@ -765,7 +775,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <div className={s.card}>
             <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
-              <LabelChips key={`${pickSeq}-${chipsSeq}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
+              <LabelChips key={`${pickSeq}-${chipsSeq}-${chipLabels.length > 0}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
@@ -786,7 +796,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
             {linesShown && linesSource && (
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
-                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown}
+                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
                 window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
             )}
