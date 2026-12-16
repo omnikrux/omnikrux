@@ -64,7 +64,7 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", done }
 }
 
 // What a row says about a record before it is opened.
-const AT_A_GLANCE = ["likelihood", "impact", "severity", "owner"];
+const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner"];
 
 function RecordList({ kind }: { kind: RecordKind }) {
   const q = useRecords(kind.id);
@@ -321,14 +321,14 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
           ) : <p className={s.text}>{p.draft}</p>}
           {asked === "publish" && !dirty && p.unpublished && (
             <div className={s.form} role="group" aria-label={`Publish ${p.title}`}>
-              <p className={`${s.lede} ${s.wide}`}>Publish version {p.version + 1}? {p.accepted_by_people && (people === null ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`)} A published version can’t be withdrawn.</p>
+              <p className={`${s.lede} ${s.wide}`}>Publish version {p.version + 1}? {p.accepted_by_people && (!people ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`)} A published version can’t be withdrawn.</p>
               <div className={s.act}>
                 <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={publish.isPending} onClick={() => publish.mutate(p.id, { onSuccess: () => setAsked(undefined) })}>Publish it</button>
                 <button type="button" className={s.btn} disabled={publish.isPending} onClick={() => setAsked(undefined)}>Cancel</button>
               </div>
             </div>
           )}
-          {admin && p.custom && !p.version && (
+          {admin && p.custom && !p.version && asked !== "publish" && (
             <div className={s.act}>
               {asked !== "delete" ? <button type="button" className={s.btn} onClick={() => setAsked("delete")}>Delete draft</button> : <>
                 <span className={s.hint}>Delete “{p.title}”? It was never published. The audit trail keeps that it was deleted.</span>
