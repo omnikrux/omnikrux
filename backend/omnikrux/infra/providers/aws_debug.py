@@ -208,12 +208,12 @@ class _Vpc:
             caveats.append(f"OmniKrux couldn't find the network ACL of subnet {subnet}.")
         routes = _routes(self.tables.get(subnet))
         to_igw = any(r.cidr == "0.0.0.0/0" and r.target.startswith("igw-") for r in routes)
-        if public is None:  # unknown stays unknown, never "not public"
-            internet, why = UNSURE, f"The cloud didn't say whether {name} is publicly accessible."
-        elif not public:
+        if public is not None and not public:
             internet, why = DENY, private_why
         elif not to_igw:
             internet, why = DENY, f"The subnet of {name} has no route to an internet gateway."
+        elif public is None:  # unknown stays unknown, never "not public"
+            internet, why = UNSURE, f"The cloud didn't say whether {name} is publicly accessible."
         else:
             internet, why = ALLOW, ""
         return End(name, kind, None, native_id, self.id, addrs, {f"sg:{g}" for g in sgs},

@@ -196,7 +196,7 @@ REACH_BUCKET = {
     True: "Anyone on the internet can reach it.",
     False: "Not public. Only identities under Who can act on it can reach it.",
     None: "OmniKrux can't tell whether it is public: nothing read from the cloud says either "
-    "way. Open the bucket again to retry, or block public access on it to be sure.",
+    "way. Block public access on it to be sure.",
 }
 
 

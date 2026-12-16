@@ -266,7 +266,7 @@ async def test_canvas_of_an_environment_draws_its_networks_and_the_rest(infra, d
 @pytest.mark.parametrize("provider,public,said", [
     ("aws", True, "Anyone on the internet can reach it."),
     ("aws", False, "Not public. Only identities under Who can act on it can reach it."),
-    ("azure", True, "OmniKrux can't tell whether it is public: nothing read from the cloud says either way. Open the bucket again to retry, or block public access on it to be sure."),
+    ("azure", True, "OmniKrux can't tell whether it is public: nothing read from the cloud says either way. Block public access on it to be sure."),
 ])  # fmt: skip
 async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, provider, public, said):
     async with infra.app.state.sessionmaker() as session:

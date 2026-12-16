@@ -186,7 +186,13 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
     """Forgets where the export is and what was read from it. Nothing in the cloud changes."""
     if running := request.app.state.spend_tasks.pop(account_id, None):
         running.cancel()
-    await session.execute(delete(Spend).where(Spend.account_id == account_id))
-    await session.execute(delete(SpendSource).where(SpendSource.account_id == account_id))
+    # only an AWS source has a bucket: another cloud's spend is not removed here
+    gone = await session.execute(
+        delete(SpendSource).where(
+            SpendSource.account_id == account_id, SpendSource.bucket.isnot(None)
+        )
+    )
+    if gone.rowcount:
+        await session.execute(delete(Spend).where(Spend.account_id == account_id))
     await session.commit()
     return {"removed": True}

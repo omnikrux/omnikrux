@@ -265,7 +265,7 @@ async def sync(state, account: dict) -> None:
         except CloudError as exc:
             source.error = failure(exc, account["provider"])
             # for AWS the person typed the name, so say what to check
-            if exc.status == 404 and account["provider"] == "aws":
+            if exc.code == "NoSuchBucket":
                 source.error["message"] = "That bucket was not found."
                 source.error["fix"] = "Check the bucket name and region."
         except TimeoutError:

@@ -6,7 +6,7 @@ import styles from "./Infra.module.css";
 
 export type End = Pick<Resource, "id" | "name" | "kind" | "type" | "engine"> | "internet" | null;
 /** The port a database of this engine listens on unless told otherwise. */
-export const dbPort = (engine: string) => (/mysql|maria/i.test(engine) ? "3306" : /sql ?server|sqlserver/i.test(engine) ? "1433" : /oracle/i.test(engine) ? "1521" : "5432");
+export const dbPort = (engine: string) => (/mysql|maria/i.test(engine) ? "3306" : /sql ?server|sqlserver/i.test(engine) ? "1433" : /oracle|autonomous/i.test(engine) ? "1521" : "5432");
 const A_KINDS = ["vm", "lb"], B_KINDS = ["vm", "database", "lb"];
 const VERDICT = { reachable: "Reachable", blocked: "Blocked", unsure: "Not sure" } as const;
 const HOP = { allow: "Allowed", deny: "Denied", unsure: "Not sure" } as const;

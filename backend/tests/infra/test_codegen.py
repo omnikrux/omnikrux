@@ -527,6 +527,13 @@ def test_a_value_the_cloud_would_refuse_is_a_problem_on_its_field(type_, core, f
     assert field not in [p["field"] for p in codegen.validate(adopted)]
 
 
+def test_what_a_cloud_accepts_is_not_a_problem():
+    net = {"cidr": "10.0.0.0/16", "subnets": [{"name": "a", "cidr": "192.168.0.0/24"}]}
+    assert not codegen.validate(make("gcp", "n", "network", net))
+    cluster = make("gcp", "k", "kubernetes", {"version": "latest"})
+    assert "core.version" not in [p["field"] for p in codegen.validate(cluster)]
+
+
 def digitalocean_environment():
     def one(key, type_, core, *links, **more):
         return make("oci", key, type_, core, *links, **more) | {

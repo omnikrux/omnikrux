@@ -389,8 +389,11 @@ def _formats(provider: str, type_: str, region: str, core: dict, problems: list)
             problems.append((field, message))
 
     aws = provider == "aws"
-    if type_ in ("database", "kubernetes"):
+    if type_ == "database":
         check(core.get("version"), _VERSION, "core.version", "Use a version number such as 16.")
+    # GKE and DigitalOcean also take "latest"
+    if type_ == "kubernetes" and core.get("version") != "latest":
+        check(core.get("version"), _VERSION, "core.version", "Use a version number such as 1.33.")
     if aws and type_ == "vm":
         check(core.get("image"), _AMI, "core.image", "Use an AMI id of this region (ami-...).")
         check(core.get("size"), _INSTANCE, "core.size", "Use an instance type such as t3.micro.")
@@ -410,7 +413,9 @@ def _ranges(provider: str, region: str, core: dict, problems: list) -> None:
     seen: list = []
     for i, s in enumerate(core.get("subnets") or []):
         part = ipaddress.ip_network(s["cidr"])
-        if whole and (part.version != whole.version or not part.subnet_of(whole)):
+        # Google never gets the network's range: each subnet stands on its own
+        outside = whole and (part.version != whole.version or not part.subnet_of(whole))
+        if outside and provider != "gcp":
             said = f"This is outside the network's range {whole}."
             problems.append((f"core.subnets.{i}.cidr", said))
         if any(part.version == other.version and part.overlaps(other) for other in seen):
@@ -536,6 +541,7 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
             _core(kind, value, f"core.{name}", provider, problems)
     if not problems:
         _cloud(provider, type_, core, problems)
+    # shortcut: a value edited on an adopted resource is not checked, when one bites
     if not problems and not adopted:
         _formats(provider, type_, definition["region"], core, problems)
     _arguments({k: v for k, v in extras.items() if not str(k).startswith("_")}, "extras", problems)
