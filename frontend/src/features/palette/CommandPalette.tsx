@@ -7,7 +7,7 @@ import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
-import { KIND_GROUPS, MAX_RESULTS, buildCommands, rankCommands, type Command, type CommandGroup } from "./commands";
+import { KIND_GROUPS, MAX_RESULTS, buildCommands, rankCommands, type Command, type CommandGroup, type Place } from "./commands";
 import k from "../chrome/key.module.css";
 import s from "./CommandPalette.module.css";
 
@@ -24,7 +24,8 @@ export function usePaletteKeys(open: (mode: PaletteMode) => void): void {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       const mode = pressed("palette", e) ? "all" : pressed("kinds", e) ? "kinds" : null;
-      if (mode === null || !pageKey(e)) return;
+      // Ctrl K is no field's own key, so a search box doesn't swallow it; ":" is typed text there.
+      if (mode === null || !pageKey(e, mode === "all" && e.target instanceof HTMLInputElement)) return;
       e.preventDefault();
       openRef.current(mode);
     };
@@ -98,6 +99,8 @@ export function CommandPalette({
   onAudit, onSettings, onNewTab, onCloseTab,
   onForwards,
   onNewYaml,
+  places,
+  placesOnly = false,
   onClose,
   onFocusLost,
 }: {
@@ -115,6 +118,9 @@ export function CommandPalette({
   onSettings?: () => void; onNewTab?: () => void; onCloseTab?: () => void;
   onForwards?: () => void;
   onNewYaml?: () => void;
+  places?: readonly Place[];
+  /** Outside Kubernetes: apps, clusters and views only, no kinds. */
+  placesOnly?: boolean;
   onClose: () => void;
   /**
    * On close, when the element that had focus has gone (a kind jump replaced the rows) or nothing
@@ -142,8 +148,8 @@ export function CommandPalette({
         workloadLogs: true,
       }),
     };
-    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml });
-  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml]);
+    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places });
+  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places]);
 
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;
@@ -211,6 +217,7 @@ export function CommandPalette({
   };
 
   const title = mode === "kinds" ? "Jump to a kind" : "Commands";
+  const emptyWords = placesOnly ? `Nothing matches “${split.q.trim()}”. Try the name of an app or a cluster.` : null;
   const total = pool.length;
   const capped = split.q.trim() === "" && total > MAX_RESULTS;
   let index = 0;
@@ -240,8 +247,8 @@ export function CommandPalette({
             aria-controls={`${base}-list`}
             aria-autocomplete="list"
             aria-activedescendant={at >= 0 ? optionId(at) : undefined}
-            aria-label={mode === "kinds" ? "Kind" : "Command, kind or view"}
-            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : "A kind, a view, or what to do with the selected row"}
+            aria-label={mode === "kinds" ? "Kind" : placesOnly ? "Command or place" : "Command, kind or view"}
+            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : placesOnly ? "An app, a cluster or a view" : "A kind, an app, a cluster, or what to do with the selected row"}
             spellCheck={false}
             autoComplete="off"
             value={query}
@@ -295,13 +302,14 @@ export function CommandPalette({
               </div>
             );
           })}
-          {ordered.length === 0 && <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} slow={slowClusters} />}
+          {ordered.length === 0 && (emptyWords ? <p className={s.empty} role="status">{emptyWords}</p>
+            : <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} slow={slowClusters} />)}
         </div>
         <div className={s.foot}>
           <span><span className={k.k}>↑</span><span className={k.k}>↓</span> choose</span>
           <span><span className={k.k}>Enter</span> {kindsOnly ? "jump" : "run"}</span>
           {suggestion && <span><span className={k.k}>Tab</span> complete</span>}
-          {mode === "all" && !kindsOnly && <span><span className={k.k}>{capsOf("kinds")[0]}</span> kinds only</span>}
+          {mode === "all" && !kindsOnly && !placesOnly && <span><span className={k.k}>{capsOf("kinds")[0]}</span> kinds only</span>}
           {capped && <span className={s.more}>{`Showing ${MAX_RESULTS} of ${total}. Type to narrow.`}</span>}
         </div>
       </div>

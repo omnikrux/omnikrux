@@ -4,7 +4,7 @@ import { capsOf } from "../chrome/shortcuts";
 import { DEFAULT_PINNED } from "../settings/pinnedKinds";
 import { kindTitle, rowTitle } from "../territories/model";
 
-export type CommandGroup = "Kinds" | "Actions" | "Create" | "Views" | "Flux" | "Custom resources";
+export type CommandGroup = "Kinds" | "Actions" | "Create" | "Views" | "Go to" | "Flux" | "Custom resources";
 
 export interface Command {
   id: string;
@@ -30,6 +30,9 @@ export interface SelectedRow {
   actions: readonly RowAction[];
 }
 
+/** Somewhere else in OmniKrux: an app or a cluster. */
+export interface Place { id: string; label: string; keywords: string[]; run: () => void }
+
 export interface CommandContext {
   /** Every kind some cluster serves. */
   kinds: readonly KindInfo[];
@@ -46,10 +49,11 @@ export interface CommandContext {
   onForwards?: () => void;
   /** Opens an empty New from YAML; absent outside Kubernetes. */
   onNewYaml?: () => void;
+  places?: readonly Place[];
 }
 
 /** Groups in the order an empty palette lists them. */
-export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Kinds", "Flux", "Custom resources"];
+export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Go to", "Kinds", "Flux", "Custom resources"];
 /** The groups kind mode (`:`) shows. */
 export const KIND_GROUPS: ReadonlySet<CommandGroup> = new Set<CommandGroup>(["Kinds", "Flux", "Custom resources"]);
 
@@ -119,6 +123,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   if (ctx.onForwards) {
     out.push({ id: "view:forwards", label: "Port-forwards", group: "Views", keywords: ["forwards", "ports"], run: ctx.onForwards });
   }
+  for (const p of ctx.places ?? []) out.push({ ...p, id: `view:go:${p.id}`, group: "Go to" });
   const kinds = [...ctx.kinds].sort((a, b) => kindOrder(a, b, ctx.pinned ?? DEFAULT_PINNED));
   for (const k of kinds) {
     out.push({

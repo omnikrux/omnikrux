@@ -39,6 +39,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   const [find, setFind] = useState("");
   const [editing, setEditing] = useState<Editing | null>(null);
   const [more, setMore] = useState<string | null>(null);
+  const [back, setBack] = useState<string | null>(null); // whose "…" takes focus back after Escape
   const [problem, setProblem] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
 
@@ -95,11 +96,12 @@ export function PeopleSection({ admin }: { admin: boolean }) {
               {admin && !row.local && <button type="button" className={a.addGrant} aria-label={`Add grant for ${row.name}`} onClick={() => setEditing({ subject: row, chip: null })}>Add grant</button>}
             </span></td>
             <td className={a.last}>{admin && (row.kind === "user" || row.grants.length > 0) && (more === `${row.kind}-${row.id}`
-              ? <span onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMore(null); }}>
+              ? <span onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMore(null); }}
+                onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setBack(more); setMore(null); } }}>
                 {row.kind === "user" && <button type="button" onClick={() => void endSessions(row)} autoFocus>End sessions</button>}
                 {row.grants.length > 0 && <button type="button" onClick={() => void removeAll(row)} autoFocus={row.kind !== "user"}>Remove all grants</button>}
               </span>
-              :<button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} onClick={() => setMore(`${row.kind}-${row.id}`)}>…</button>)}</td>
+              :<button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} autoFocus={back === `${row.kind}-${row.id}`} onClick={() => { setBack(null); setMore(`${row.kind}-${row.id}`); }}>…</button>)}</td>
           </tr>)}
         </Fragment>)}
       </tbody>
@@ -111,6 +113,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
 
 function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data: People; scopes: ReturnType<typeof useScopes>; onClose(): void }) {
   const reload = useReload();
+  const noSso = useSso().data?.configured === false;
   const [choice, setChoice] = useState<Choice>(() => chip ? choiceOf(chip) : emptyChoice());
   const [kind, setKind] = useState<SubjectKind>("group");
   const [typed, setTyped] = useState("");
@@ -158,7 +161,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
             <option value="">Choose someone</option>
             {sso.map(u => <option key={u.id} value={u.id}>{u.email ? `${u.name} (${u.email})` : u.name}</option>)}
           </select>
-          <small>People appear here after their first sign-in.</small>
+          <small>{noSso ? "Nobody else can sign in yet. Close this and set up single sign-on on this page first." : "People appear here after their first sign-in."}</small>
         </label>}
       </>}
       <GrantPicker value={choice} onChange={setChoice} scopes={scopes} />

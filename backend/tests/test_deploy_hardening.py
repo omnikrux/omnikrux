@@ -130,14 +130,14 @@ def check_keys_and_policies(docs: list[dict]) -> None:
     ]
 
 
-def helm_template(*sets: str) -> subprocess.CompletedProcess:
+def helm_template(*sets: str, chart: Path = CHART) -> subprocess.CompletedProcess:
     tools = REPO / ".tools"
     helm = next((p for p in (tools / "helm", tools / "helm.exe") if p.is_file()), None)
     if helm is None:
         pytest.skip("needs Helm in .tools/ (scripts/dev-monitoring-tools.sh)")
     args = [arg for value in sets for arg in ("--set", value)]
     return subprocess.run(
-        [str(helm), "template", "x", str(CHART), *args],
+        [str(helm), "template", "x", str(chart), *args],
         capture_output=True,
         text=True,
         timeout=120,
@@ -215,3 +215,18 @@ def test_compose_hardens_every_service():
         assert networks[app] <= networks["hub"], app
         others = set(APPS) - {app}
         assert all(not networks[app] & networks[other] for other in others), app
+
+
+@pytest.mark.helm
+@pytest.mark.parametrize("gone", APPS)
+def test_an_existing_join_key_secret_must_hold_every_app(tmp_path, gone):
+    # `helm template` has no cluster to look up, so a copy of the chart reads the Secret from values.
+    chart = shutil.copytree(CHART, tmp_path / "chart")
+    secret = chart / "templates" / "secret.yaml"
+    lookup = 'lookup "v1" "Secret" .Release.Namespace $name'
+    text = secret.read_text(encoding="utf-8")
+    assert lookup in text
+    secret.write_text(text.replace(lookup, ".Values.found"), encoding="utf-8")
+    found = [f"found.data.join-key-{app}=x" for app in APPS if app != gone]
+    result = helm_template("existingJoinKeySecret=mine", *found, chart=chart)
+    assert result.returncode != 0 and f"has no join-key-{gone}:" in result.stderr

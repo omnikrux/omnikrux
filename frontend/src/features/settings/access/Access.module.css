@@ -73,3 +73,11 @@
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 24px; margin: 0 0 10px; padding: 14px 18px; font-size: 13px; }
 .checks dt { color: var(--okx-text-muted); }
 .checks dd { margin: 2px 0 0; font-weight: 500; overflow-wrap: anywhere; }
+
+/* On a phone each person stacks, so roles and actions are on screen without a sideways scroll. */
+@media (max-width: 600px) {
+  .table { min-width:0; }
+  .table, .table tbody, .table tr, .table td { display:block; }
+  .table thead { display:none; }
+  .table .last { text-align:left; }
+}
