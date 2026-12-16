@@ -292,7 +292,7 @@ async def api_finding(sec, app_for, by_tag: dict[str, tuple[Vuln, ...]]):
     sec.state.make_registry = lambda *a, **k: reg
 
     async def scan(ref, cache, auth):
-        sec.state.tools.writable.append(fakes.can_write(sec.state))
+        sec.state.tools.writable.append(await fakes.writable_soon(sec.state))
         return ImageScan(ref, by_tag[ref.tag], (), b'{"components": []}', None)
 
     sec.state.tools.scan_image = scan

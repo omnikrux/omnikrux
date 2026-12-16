@@ -131,15 +131,6 @@ async def writable_soon(state) -> bool:
         if can_write(state):
             return True
         await asyncio.sleep(0.05)
-    import io
-    b=io.StringIO()
-    for t in asyncio.all_tasks():
-        b.write(f'\n== {t.get_coro()!r}\n'); t.print_stack(file=b)
-        c=t.get_coro()
-        while getattr(c,'cr_await',None) is not None:
-            c=c.cr_await; f=getattr(c,'cr_frame',None)
-            if f: b.write(f'  -> {f.f_code.co_filename}:{f.f_lineno}\n')
-    print('LOCKDUMP', len(state.scans), b.getvalue())
     return False
 
 
