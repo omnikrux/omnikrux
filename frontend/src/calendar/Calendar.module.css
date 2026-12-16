@@ -233,6 +233,9 @@
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--okx-info-bg); font-size: 13px; line-height: 1.45; }
 
 .sideToggle { display: none; }
+.newNarrow { display: none; }
+.filtered { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); font-size: 13px; overflow-wrap: anywhere; }
+.nth { color: var(--okx-text-muted); font-size: .9em; }
 .mainScroll .week { min-height: 520px; }
 .scroll[data-shift="true"] { padding-right: 500px; }
 
@@ -254,6 +257,9 @@
   .side { display: none; position: absolute; z-index: 15; top: 0; bottom: 0; left: 0; width: min(300px, 100%); background: var(--okx-surface-1); box-shadow: var(--okx-shadow-lg); }
   .side[data-open="true"] { display: flex; }
   .sideToggle { display: inline-flex; align-items: center; }
+  .newNarrow { display: inline-flex; }
+  /* Thumb sized: the flex column would otherwise squash them. */
+  .side .sideToggle, .side .search, .toolbar .newNarrow, .toolbar .sideToggle { flex: none; height: 44px; }
   .toolbar { flex-wrap: wrap; padding: 12px; }
   .range { flex-basis: 100%; margin: 0; order: 9; font-size: 16px; }
   .alerts { padding: 12px 12px 0; }

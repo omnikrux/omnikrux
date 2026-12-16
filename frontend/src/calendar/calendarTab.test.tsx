@@ -130,6 +130,10 @@ describe("Calendar defaults, filters and moving", () => {
     show();
     expect((await screen.findByLabelText("Hide declined") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("zzz");
+    // The kept search is said on the grid, not only in the side panel (R2).
+    expect(await screen.findByText(/Nothing matches "zzz"/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
   });
 
   it("turns events and tasks off by type", async () => {
@@ -322,6 +326,20 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
       act(() => { vi.advanceTimersByTime(8_100); });
       expect(screen.queryByText(/Put "Standup" back/)).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("says the guests were told only when this calendar mails them (R17)", async () => {
+    const guests = [{ address: "g@example.com" }];
+    for (const invites of [true, false]) {
+      serve({ ...world(), events: { calendars: [cal({ invites })], events: [ev({ guests })] } });
+      show();
+      await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+      await userEvent.click(within(await screen.findByRole("dialog", { name: "Event" })).getByRole("button", { name: "Delete" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Yes, delete event" }));
+      const notice = await screen.findByText(/Deleted "Standup"/);
+      expect(notice.textContent!.includes("cancellation")).toBe(invites);
+      cleanup();
+    }
   });
 
   it("saves and deletes with the scope this and following", async () => {

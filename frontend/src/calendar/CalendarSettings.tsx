@@ -54,7 +54,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
       <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Time zone</h3>
       <p>Reminders and checklists use {saved}. It only changes here, never because a browser opened Calendar.</p>
       <div className={styles.field} style={{ maxWidth: 360 }}>
-        <label htmlFor="cal-zone">Search time zones</label>
+        <label htmlFor="cal-zone">Time zone</label>
         <input id="cal-zone" list="cal-zones" value={chosen} autoComplete="off" onChange={e => { setTyped(e.target.value); setZoneNote(""); }} onFocus={e => e.target.select()} />
         <datalist id="cal-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
       </div>

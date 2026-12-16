@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserZone } from "./api/hooks";
@@ -176,6 +176,35 @@ describe("Notes and settings", () => {
     release();
     await waitFor(() => expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(false));
     expect((box as HTMLTextAreaElement).value).toBe("first more");
+  });
+
+  it("shows a note it already holds and never saves an untouched box", async () => {
+    const fetched = vi.fn(async () => answer({ text: "kept words", updated_at: "x" }));
+    vi.stubGlobal("fetch", fetched);
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "kept words", updated_at: "x" });
+    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-03" label="Notes" hint="h" /></QueryClientProvider>);
+    const box = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    expect(box.value).toBe("kept words");
+    await userEvent.click(box);
+    await userEvent.tab();
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("does not save an old draft over a note that changed elsewhere", async () => {
+    const fetched = vi.fn(async () => answer({ text: "", updated_at: null }));
+    vi.stubGlobal("fetch", fetched);
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "old", updated_at: "x" });
+    render(<QueryClientProvider client={client}><NoteBox kind="day" noteKey="2026-12-03" label="Notes" hint="h" /></QueryClientProvider>);
+    const box = screen.getByLabelText("Notes") as HTMLTextAreaElement;
+    await userEvent.type(box, "x{Backspace}");
+    await userEvent.tab();
+    act(() => { client.setQueryData(["calendar", "note", "day", "2026-12-03"], { text: "newer", updated_at: "y" }); });
+    await waitFor(() => expect(box.value).toBe("newer"));
+    await userEvent.click(box);
+    await userEvent.tab();
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("tells its host when the note holds unsaved text (CA-59)", async () => {
