@@ -3,7 +3,7 @@ rate limits wait and resume; accept; checks turned off; the critical notice."""
 
 import asyncio
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import timedelta
 
 from omnikrux.secops import scanner
 from omnikrux.secops.platforms import PlatformError
@@ -29,7 +29,7 @@ async def test_scan_finds_scores_and_closes(sec, app_for):
         ("docker.latest", "high", "Dockerfile", 1),
     ]
     assert found[0]["target"] == {"kind": "file"}
-    today = date.today()
+    today = sec.state.clock().date()
     assert found[0]["due"] == (today + timedelta(days=7)).isoformat()
     assert found[1]["due"] == (today + timedelta(days=30)).isoformat()
     repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
@@ -123,11 +123,11 @@ async def test_accept_for_at_most_a_year(sec, app_for):
     operator = await app_for("operator")
     finding = (await findings(operator))[0]
     url = f"/api/secops/findings/{finding['id']}/accept"
-    too_far = (date.today() + timedelta(days=366)).isoformat()
+    too_far = (sec.state.clock().date() + timedelta(days=366)).isoformat()
     assert (await operator.post(url, json={"reason": "ok", "until": too_far})).status_code == 422
-    past = date.today().isoformat()
+    past = sec.state.clock().date().isoformat()
     assert (await operator.post(url, json={"reason": "ok", "until": past})).status_code == 422
-    until = (date.today() + timedelta(days=30)).isoformat()
+    until = (sec.state.clock().date() + timedelta(days=30)).isoformat()
     sec.hub.audit_down = True
     refused = await operator.post(
         url, json={"reason": "Base image pinned upstream", "until": until}
