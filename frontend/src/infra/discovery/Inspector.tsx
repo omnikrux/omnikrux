@@ -86,6 +86,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
     if (!live.dataUpdatedAt || !type) return;
     void client.invalidateQueries({ queryKey: ["infra", "type", type] });
     void client.invalidateQueries({ queryKey: ["infra", "resource", id] });
+    void client.invalidateQueries({ queryKey: ["infra", "access", id] }); // a bucket's answer waits for the read
   }, [live.dataUpdatedAt, type, id, client]);
   const columns = useColumns(r?.type).data?.columns ?? [];
   // The live read answered, or (when the cloud could not be asked) what was read before.
@@ -144,7 +145,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
         {r && tab === "details" && (
           <>
             <dl className={base.dl}>
-              {r.expires && <div><dt>Expires</dt><dd><span className={base.badge} data-tone={daysLeft(r.expires, now).tone}>{daysLeft(r.expires, now).text}</span> {new Date(r.expires).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</dd></div>}
+              {r.expires && <div><dt>Expires</dt><dd><span className={base.badge} data-tone={daysLeft(r.expires, now).tone}>{daysLeft(r.expires, now).text}</span> {new Date(r.expires).toLocaleDateString()}</dd></div>}
               {columns.map(c => ({ ...c, label: c.label === "Type" && r.type === "ec2:volume" ? "Volume type" : c.label })).filter(c => !ABOVE.includes(c.key) && !below.has(c.label) && cellText(cells[c.key]) !== "").map(c => <div key={c.key}><dt>{c.label}</dt><dd>{cellText(valueOf(r.type, c.key, cells[c.key]))}</dd></div>)}
               <div><dt>Cloud</dt><dd>{providerOf(r.provider).label}</dd></div>
               <div><dt>Scope</dt><dd>{r.scope}</dd></div>

@@ -182,7 +182,7 @@ export default function Environments({ o }: { o: Overview }) {
             {operator && <a className={shared.btn} href="#/infra/build/templates">Templates</a>}
             {operator && o.accounts.length > 0 && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} onClick={() => setCreating(true)}>New environment</button>}
           </div>
-          {o.accounts.length === 0 && <p className={shared.alert}><span>A new environment needs a cloud login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p>}
+          {o.accounts.length === 0 && <p className={shared.alert}><span>A new environment needs a cloud login. <a href="#/settings/cloud-accounts">Add a cloud account in Settings</a></span></p>}
           {services.length === 0 && o.accounts.length > 0 && <p className={shared.hint}>No environments yet. Make a new one, or tag resources with a service and an environment so they can be adopted.</p>}
           {services.map(service => (
             <section key={service} className={`${shared.island} ${shared.tile}`} aria-label={service}>

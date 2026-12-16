@@ -30,6 +30,7 @@ export interface Finding {
   environment_id: string | null; environment_name: string | null; environment_service?: string | null;
   found_at: string; dismissed_by: string | null; dismissed_at: string | null; reason: string | null;
   fixable?: boolean;
+  expires?: string | null;
 }
 export interface Findings { items: Finding[]; total: number }
 export interface Filters { environment?: string; resource?: string; category?: string; severity?: string; status?: Status }

@@ -19,7 +19,7 @@ export default function AccountPlaces() {
       <p>For each cloud account: which login makes changes, and whether OmniKrux also keeps its code in your Git.</p>
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
-      {accounts?.length === 0 && <p className={shared.hint}>No cloud accounts. <a href="#/settings/kubernetes">Add one in Settings</a></p>}
+      {accounts?.length === 0 && <p className={shared.hint}>No cloud accounts. <a href="#/settings/cloud-accounts">Add one in Settings</a></p>}
       {accounts?.map(a => <AccountCard key={a.id} account={a} />)}
     </section>
   );

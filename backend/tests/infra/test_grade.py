@@ -221,7 +221,7 @@ async def test_reads_the_scan_missed_are_not_checked(infra):
     assert body["not_checked"] == len((rds | {"public-storage"}) - ran)  # ran somewhere is checked
     why = {(w["service"], w["reason"]) for w in body["not_checked_why"]}
     assert ("rds", "eu-west-1, us-east-1: The cloud refused rds:DescribeDBInstances.") in why
-    assert any("Inspector" in reason for _, reason in why)
+    assert any("Open the bucket" in reason for _, reason in why)
     assert not any("ap-east-1" in reason for _, reason in why)
     assert body["score"] == 100  # the unknown bucket is not counted as passed or failed
     assert await _findings(infra) == []

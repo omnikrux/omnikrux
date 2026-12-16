@@ -127,7 +127,7 @@ function Files({ env, code, reload }: { env: Environment; code: Code; reload(): 
       <section className={`${shared.island} ${styles.editor}`} aria-label="Code">
         <div className={styles.head}>
           <b>{file?.name ?? "No files"}</b>
-          <span className={shared.hint}>{[code.updated_at && `Code saved ${ago(code.updated_at, now)}`, unsaved && `${plural(dirty.size, "file")} edited here, not saved yet`].filter(Boolean).join(", ") || "Not edited yet"}</span>
+          <span className={shared.hint}>{[code.updated_at && `Code saved ${ago(code.updated_at, now)}`, unsaved && `${plural(dirty.size, "file")} edited here, not saved yet`].filter(Boolean).join(", ") || (code.editable ? "Not edited yet" : "Read only")}</span>
           <span className={shared.push} />
           {file && <CopyButton text={file.text} label="Copy this file" className={`${shared.btn} ${shared.btnSm}`} />}
           {unsaved && <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={discard}>Discard edits</button>}

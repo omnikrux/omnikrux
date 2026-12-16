@@ -173,12 +173,14 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
     };
     if (m[e.key]) { e.preventDefault(); m[e.key](); }
   };
-  const down = (e: PointerEvent) => { drag.current = { x: e.clientX, y: e.clientY, moved: 0 }; (e.currentTarget as Element).setPointerCapture?.(e.pointerId); };
+  const down = (e: PointerEvent) => { drag.current = { x: e.clientX, y: e.clientY, moved: 0 }; };
   const move = (e: PointerEvent) => {
     const s = drag.current;
     if (!s) return;
     const dx = e.clientX - s.x, dy = e.clientY - s.y;
     s.x = e.clientX; s.y = e.clientY; s.moved += Math.abs(dx) + Math.abs(dy);
+    // Captured only once it is a drag: capturing on press would take the click from the block.
+    if (s.moved >= 5) (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     setV(o => ({ ...o, x: o.x + dx, y: o.y + dy }));
   };
   const open = (b: Block) => { if (b.resource_id) onOpen(b.resource_id); };
@@ -223,7 +225,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
       </div>
       {d && d.blocks.length > 0 && (
         <div ref={view} className={styles.cvView} tabIndex={0} role="group" aria-label="Canvas. Arrow keys move it, plus and minus zoom" onKeyDown={onKey}
-          onPointerDown={down} onPointerMove={move} onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}>
+          onPointerDown={down} onPointerMove={move} onPointerLeave={() => { drag.current = null; }} onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}>
           <svg className={styles.cvSvg} role="presentation">
             <g transform={`translate(${v.x} ${v.y}) scale(${v.k})`}>
               {lay.containers.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container state={st(b)} onKey={blockKey(b)} onClick={click(b)} />)}

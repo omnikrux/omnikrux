@@ -31,7 +31,8 @@ PICKS = {"image": "Canonical:ubuntu-24_04-lts:server:latest", "extras": "x", "do
 
 def fill(definitions, rows):
     """The values a user would type for what is still missing."""
-    return {f"{r['key']}:{r['path']}": PICKS.get(r["path"].rsplit(".", 1)[-1], "x")
+    picks = PICKS | ({"image": "ami-12345678"} if definitions[0]["provider"] == "aws" else {})
+    return {f"{r['key']}:{r['path']}": picks.get(r["path"].rsplit(".", 1)[-1], "x")
             for r in rows if r["missing"]}  # fmt: skip
 
 

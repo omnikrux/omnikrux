@@ -80,7 +80,7 @@ function AllSettings() {
   </section>
   <ExpectedChanges />
   <AccountPlaces />
-  {seesAccounts && <p><a href="#/settings/kubernetes">Cloud accounts: connect, edit or check them</a></p>}
+  {seesAccounts && <p><a href="#/settings/cloud-accounts">Cloud accounts: connect, edit or check them</a></p>}
   </>;
 }
 

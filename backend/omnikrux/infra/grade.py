@@ -315,7 +315,8 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "prevention on Google Cloud, No public access on OCI, a private ACL on Spaces, no public or custom "
          "domain on R2), then share through signed links.",
          lambda s: None if not isinstance(s.r.facts.get("public"), bool) else s.r.facts["public"],
-         unread="Bucket access is read when its detail is opened in the Inspector."),
+         unread="Open the bucket to read its access; the grade counts it from the next scan. "
+                "If it still says this, the cloud did not say either way."),
     Rule("unattached-disk", "Disk attached to nothing", "cost", "medium", EVERY,
          ("ec2:volume", "microsoft.compute/disks", gcp.DISK, "Volume", "BootVolume", "hcloud:volume", "do:volume"), "ec2",
          "A disk nobody uses still costs its full size every month.",
@@ -351,9 +352,9 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "Nobody can tell who to ask before changing or deleting it.",
          "Add an owner (or team) tag.",
          lambda s: s.look("no_owner"), _tidy),
-    Rule("no-service-tag", "No service tag", "tidiness", "low", EVERY, (), "",
+    Rule("no-service-tag", "No usable service tag", "tidiness", "low", EVERY, (), "",
          "It can't be grouped with the service it belongs to, so it is hard to keep as code.",
-         "Add a service (or app) tag.",
+         "Add a service (or app) tag with its name. Unknown, none, tbd and n/a do not count.",
          lambda s: s.r.service is None, _tidy),
     Rule("no-env-tag", "No environment tag", "tidiness", "low", EVERY, (), "",
          "Nobody can tell whether it is production, so it is easy to change the wrong thing.",
@@ -1090,6 +1091,7 @@ def finding_out(
     return {
         "id": f.id, "rule": f.rule,
         "title": rule.title if rule else f.rule, "why": rule.why if rule else "",
+        "expires": r.facts.get("expires") if f.rule == "cert-expiring" else None,
         "fix": rule.fix if rule else "",
         "category": f.category, "severity": f.severity, "status": f.status,
         "resource_id": f.resource_id, "resource_name": r.name, "resource_type": r.type,

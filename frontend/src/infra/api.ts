@@ -43,6 +43,8 @@ export interface Resource {
   id: string; native_id: string; name: string; kind: string | null; type: string; provider: Provider; account_id: string; account: string; scope: string;
   region: string | null; state: string | null; service: string | null; environment: string | null; tags: Record<string, string>; ips: string[]; current: boolean;
   expires?: string | null;
+  /** A database's engine and version. */
+  engine?: string | null;
   /** Why it is in the list that was asked for. */
   reason?: string;
 }
