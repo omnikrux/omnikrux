@@ -25,6 +25,7 @@ from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.compliance import security_event
+from omnikrux.hub.models import UserRecord
 from omnikrux.hub.people.credentials import (
     hash_password,
     new_totp_key,
@@ -37,10 +38,13 @@ from omnikrux.hub.people.credentials import (
 from omnikrux.hub.people.gate import SESSION_COOKIE, SIGNIN_COOKIE, cookie_of
 from omnikrux.hub.people.oidc import FLOW_SECONDS, OidcError, person_of
 from omnikrux.hub.people.store import (
+    LOCAL_ISSUER,
     MAX_TIMEOUTS,
     MAX_TOKEN_DAYS,
     STRICT_TOKEN_DAYS,
     People,
+    actor_of_user,
+    aware,
     identity_of_user,
 )
 from omnikrux.security.identity import (
@@ -71,6 +75,7 @@ PROVIDERS = {
 FAILURES_KEPT = 15 * 60
 MAX_FAILURES = 5  # per address (and user name, for break-glass) in 15 minutes
 MAX_ADDRESS_FAILURES = 20  # break-glass per address over every user name it tries
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 def _people(request: Request) -> People:
@@ -146,7 +151,7 @@ async def _lockout(
         return
     if failures.first_refusal(key):
         address = _address(request)
-        who = f"{username} (break-glass)" if username else address
+        who = _password_actor(username) if username else address
         await _event(
             request,
             who,
@@ -170,6 +175,11 @@ async def _check_failures(
     """429 past the try limit."""
     await _lockout(request, key, limit, method, username)
     request.app.state.failures.check(key, limit)
+
+
+def _password_actor(username: str) -> str:
+    """Who a password sign-in claims to be: an invited person's email or the break-glass name."""
+    return f"{username} (password)" if "@" in username else f"{username} (break-glass)"
 
 
 def _set_session(response: Response, request: Request, secret: str) -> None:
@@ -243,7 +253,7 @@ async def me(request: Request) -> dict[str, Any]:
     """Always 200: the sign-in screens read the setup state and the provider from here."""
     people = _people(request)
     identity = identity_of(request)
-    admin = await people.break_glass() if identity and identity.method == "break_glass" else None
+    user = await people.user(identity.id) if identity and identity.kind == "user" else None
     return {
         "setup": "done" if await people.claimed() else "needed",
         "user": None
@@ -255,7 +265,8 @@ async def me(request: Request) -> dict[str, Any]:
             "email": identity.email,
             "method": identity.method,
             "actor": identity.actor,
-            "totp": bool(admin and admin.totp_enc),
+            "totp": bool(user and user.totp_enc),
+            "password": user is not None and user.issuer == LOCAL_ISSUER,
         },
         "grants": [] if identity is None else [g.out() for g in identity.grants],
         "sso": _sso_out(await people.sso()),
@@ -320,9 +331,9 @@ def _enrolment_step(key: str, code: str) -> int:
     return step
 
 
-def _new_key() -> dict[str, str]:
+def _new_key(account: str = "break-glass") -> dict[str, str]:
     key = new_totp_key()
-    return {"totp_key": key, "otpauth": otpauth(key, "break-glass")}
+    return {"totp_key": key, "otpauth": otpauth(key, account)}
 
 
 @router.post("/api/hub/setup")
@@ -353,46 +364,141 @@ async def setup(body: SetupIn, request: Request, response: Response) -> dict[str
     return {"ok": True}
 
 
-# The break-glass authenticator, enrolled later from Settings
+# Their own password, authenticator and sessions (break-glass and invited people)
 
 
 class TotpIn(BaseModel):
     totp_key: str = Field(max_length=64)
     code: str = Field(max_length=10)
+    password: str = Field(default="", max_length=200)  # needed to replace an authenticator
 
 
-def _break_glass_caller(request: Request) -> Identity:
-    who = require(request, HUB_APP, "viewer")
-    if who.method != "break_glass":
-        raise _fail(403, "forbidden", "Only the break-glass administrator has an authenticator.")
-    return who
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=200)
+    password: str = Field(max_length=200)
+
+
+def _session_caller(request: Request) -> tuple[Identity, str]:
+    """A person in their own browser session (never a token), and that session's key."""
+    who = identity_of(request)
+    if who is None or who.kind != "user" or not who.credential or who.credential[0] != "session":
+        raise _fail(403, "forbidden", "Only a person signed in here can change this.")
+    return who, who.credential[1]
+
+
+async def _password_caller(request: Request) -> tuple[Identity, str, UserRecord]:
+    who, key = _session_caller(request)
+    user = await _people(request).user(who.id)
+    if user is None or user.issuer != LOCAL_ISSUER:
+        raise _fail(
+            403,
+            "sso_account",
+            "You sign in with single sign-on: change your password and authenticator there.",
+        )
+    return who, key, user
+
+
+def _login_name(user: UserRecord) -> str:
+    """What may not appear in their password: the username, or the part of the email before @."""
+    return user.subject.split("@", 1)[0]
+
+
+async def _check_password(request: Request, user: UserRecord, password: str) -> None:
+    """Their current password again, with the sign-in try limit, or 401."""
+    state = request.app.state
+    key = f"pw|{user.id}"
+    await _check_failures(request, key, MAX_FAILURES, "password")
+    async with state.failures.one_at_a_time:
+        await _check_failures(request, key, MAX_FAILURES, "password")
+        ok = await asyncio.to_thread(password_matches, password, user.password_hash)
+        if not ok:
+            state.failures.add(key)
+    if not ok:
+        await _event(
+            request,
+            actor_of_user(user),
+            "password_change",
+            user.subject,
+            "failed",
+            "Wrong current password.",
+        )
+        await _lockout(request, key, MAX_FAILURES, "password")
+        raise _fail(401, "bad_password", "Your current password is wrong.")
 
 
 @router.post("/api/hub/me/totp/new")
 async def new_totp(request: Request) -> dict[str, str]:
-    _break_glass_caller(request)
-    return _new_key()
+    _, _, user = await _password_caller(request)
+    return _new_key(user.subject if user.kind == "local" else "break-glass")
 
 
 @router.put("/api/hub/me/totp")
 async def enrol_totp(body: TotpIn, request: Request) -> dict[str, bool]:
-    who = _break_glass_caller(request)
+    """A first authenticator for the break-glass administrator, or a new one for anyone with a
+    password, which takes the password again."""
+    who, key, user = await _password_caller(request)
     people = _people(request)
-    user = await people.break_glass()
-    if user is None or user.totp_enc is not None:
-        raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
+    if user.totp_enc is None:
+        step = _enrolment_step(body.totp_key, body.code)
+        async with _recorded(request, who.actor, "totp_enrol", user.subject):
+            if not await people.set_totp(user.id, body.totp_key, step):
+                raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
+        return {"ok": True}
+    await _check_password(request, user, body.password)
     step = _enrolment_step(body.totp_key, body.code)
-    async with _recorded(request, who.actor, "totp_enrol", user.subject):
-        if not await people.set_totp(user.id, body.totp_key, step):
-            raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
+    async with audited_change(request, "totp_replace", "Person", who.name, {"user": user.id}):
+        await people.replace_totp(user.id, body.totp_key, step, key)
+    request.app.state.streams.check_soon()
     return {"ok": True}
+
+
+@router.put("/api/hub/me/password")
+async def change_password(body: PasswordIn, request: Request) -> dict[str, bool]:
+    """A new password after the current one; every other session of theirs ends."""
+    who, key, user = await _password_caller(request)
+    await _check_password(request, user, body.current)
+    if problem := password_problem(body.password, _login_name(user)):
+        raise _fail(422, "weak_password", problem)
+    if body.password == body.current:
+        raise _fail(422, "same_password", "Pick a password you haven't used here.")
+    password = await asyncio.to_thread(hash_password, body.password)
+    async with audited_change(request, "password_change", "Person", who.name, {"user": user.id}):
+        await _people(request).set_password(user.id, password, key)
+    request.app.state.streams.check_soon()
+    return {"ok": True}
+
+
+@router.get("/api/hub/me/sessions")
+async def my_sessions(request: Request) -> list[dict[str, Any]]:
+    """Where they are signed in; never the session keys themselves."""
+    who, key = _session_caller(request)
+    return [
+        {
+            "method": s.method,
+            "created_at": aware(s.created_at).isoformat(),
+            "last_seen_at": aware(s.last_seen_at).isoformat(),
+            "current": s.id == key,
+        }
+        for s in await _people(request).sessions_of(who.id)
+    ]
+
+
+@router.delete("/api/hub/me/sessions", status_code=204)
+async def end_my_other_sessions(request: Request) -> Response:
+    who, key = _session_caller(request)
+    async with audited_change(
+        request, "sessions_end", "Person", who.name, {"user": who.id, "others": True}
+    ):
+        await _people(request).end_other_sessions(who.id, key)
+    request.app.state.streams.check_soon()
+    return Response(status_code=204)
 
 
 # Signing in and out
 
 
 class BreakGlassIn(BaseModel):
-    username: str = Field(max_length=64)
+    username: str = Field(max_length=254)  # an invited person's email, or the break-glass name
     password: str = Field(max_length=200)
     code: str = Field(default="", max_length=10)  # none while no authenticator is enrolled
     totp_key: str | None = Field(default=None, max_length=64)  # enrolling one at sign-in
@@ -409,8 +515,10 @@ async def sign_in_break_glass(
     address = _address(request)
     username = body.username.strip().lower()
     key = f"{address}|{username}"
-    user = await people.break_glass()
-    known = user is not None and user.subject == username
+    user = await people.password_user(username)
+    known = user is not None
+    glass = user is None or user.kind == "break_glass"
+    method = "break_glass" if glass else "password"
     # Checked before the line forms, so one guesser cannot keep the real admin waiting, and
     # again inside the lock, so a parallel burst cannot pass it all at once.
     await _check_failures(request, address, MAX_ADDRESS_FAILURES, "break_glass")
@@ -422,14 +530,16 @@ async def sign_in_break_glass(
             password_matches, body.password, user.password_hash if known and user else None
         )
         enrolled = people.totp_key(user) if ok and user else None
-        # Compliance mode on: an account without an authenticator enrols one before it signs in.
-        enrolling = ok and user is not None and enrolled is None and await people.strict()
+        # Compliance mode on: break-glass without an authenticator enrols one before it signs in.
+        enrolling = ok and glass and user is not None and enrolled is None and await people.strict()
         step = None
         if not ok or user is None:
             failed = True
         elif enrolled is not None:
             step = totp_step(enrolled, body.code)
             failed = step is None or not await people.use_step(user.id, step)
+        elif not glass:
+            failed = True  # an invited person without an authenticator: reset, no access
         elif enrolling and body.totp_key is not None:
             step = totp_step(body.totp_key, body.code) if _valid_key(body.totp_key) else None
             failed = step is None
@@ -440,12 +550,12 @@ async def sign_in_break_glass(
     if failed:
         await _event(
             request,
-            f"{username} (break-glass)",
+            _password_actor(username),
             "sign_in",
             username,
             "failed",
             "Wrong username, password or code.",
-            {"method": "break_glass", "address": address},
+            {"method": method, "address": address},
         )
         await _lockout(request, address, MAX_ADDRESS_FAILURES, "break_glass")
         await _lockout(request, key, MAX_FAILURES, "break_glass", username)
@@ -456,17 +566,18 @@ async def sign_in_break_glass(
         async with _recorded(request, f"{username} (break-glass)", "totp_enrol", username):
             if not await people.set_totp(user.id, body.totp_key, step):
                 raise _fail(409, "totp_enrolled", "An authenticator is already enrolled.")
-    identity = identity_of_user(user, "break_glass", (), None)
+    identity = identity_of_user(user, method, (), None)
     await _event(
         request,
         identity.actor,
         "sign_in",
         username,
         "succeeded",
-        details={"method": "break_glass", "address": address},
+        details={"method": method, "address": address},
     )
-    await security_event(state, f"Break-glass sign-in by {username} from {address}")
-    _set_session(response, request, await people.start_session(user.id, "break_glass"))
+    if glass:
+        await security_event(state, f"Break-glass sign-in by {username} from {address}")
+    _set_session(response, request, await people.start_session(user.id, method))
     return {"ok": True}
 
 
@@ -721,6 +832,15 @@ class SubjectGrantIn(GrantIn):
     subject: str = Field(min_length=1, max_length=300)
 
 
+async def _known_cluster(request: Request, grant: Grant) -> None:
+    if grant.cluster and grant.cluster not in {
+        c.id for c in await request.app.state.registry.list()
+    }:
+        raise _fail(
+            400, "unknown_cluster", "That cluster is not known to OmniKrux. Pick one from the list."
+        )
+
+
 @router.get("/api/hub/people")
 async def list_people(request: Request) -> dict[str, Any]:
     people = _people(request)
@@ -747,12 +867,7 @@ async def list_grants(request: Request) -> list[dict[str, Any]]:
 @router.post("/api/hub/grants", status_code=201)
 async def add_grant(body: SubjectGrantIn, request: Request) -> dict[str, Any]:
     grant = body.checked()
-    if grant.cluster and grant.cluster not in {
-        c.id for c in await request.app.state.registry.list()
-    }:
-        raise _fail(
-            400, "unknown_cluster", "That cluster is not known to OmniKrux. Pick one from the list."
-        )
+    await _known_cluster(request, grant)
     async with audited_change(
         request,
         "grant_add",
@@ -862,3 +977,173 @@ async def revoke_token(token_id: str, request: Request) -> Response:
             raise _fail(404, "not_found", "No such token, or it was already revoked.")
     request.app.state.streams.check_soon()
     return Response(status_code=204)
+
+
+# Invites: with single sign-on off, an administrator invites a person with a one-time link
+
+
+class InviteIn(BaseModel):
+    email: str = Field(max_length=254)
+    name: str = Field(min_length=1, max_length=120)
+    grants: list[GrantIn] = Field(min_length=1, max_length=40)
+
+
+class InviteTokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class InviteAcceptIn(InviteTokenIn):
+    password: str = Field(max_length=200)
+    totp_key: str = Field(max_length=64)
+    code: str = Field(max_length=10)
+
+
+async def _invite_link(request: Request, secret: str) -> str:
+    return (await public_address(request.app.state, request)) + "/#/invite/" + secret
+
+
+@router.get("/api/hub/invites")
+async def list_invites(request: Request) -> list[dict[str, Any]]:
+    return await _people(request).invites()
+
+
+@router.post("/api/hub/invites", status_code=201)
+async def create_invite(body: InviteIn, request: Request) -> dict[str, Any]:
+    """A link that works once, for 48 hours: the person sets a password and an authenticator."""
+    people = _people(request)
+    email = body.email.strip().lower()
+    name = body.name.strip()
+    if not EMAIL.fullmatch(email):
+        raise _fail(422, "bad_email", "Give an email address, like name@example.com.")
+    if not name:
+        raise _fail(422, "bad_name", "Give their name.")
+    if await people.sso():
+        raise _fail(
+            409,
+            "sso_on",
+            "Single sign-on is on: give their company account or group a grant instead.",
+        )
+    if await people.local_user(email):
+        raise _fail(
+            409,
+            "already_a_person",
+            "They already have an account. Use Reset sign-in on their row for a new link.",
+        )
+    grants = [g.checked() for g in body.grants]
+    for grant in grants:
+        await _known_cluster(request, grant)
+    who = identity_of(request)
+    async with audited_change(
+        request,
+        "invite_create",
+        "Person",
+        email,
+        {"name": name, "grants": [g.out() for g in grants]},
+    ):
+        secret, invite = await people.create_invite(email, name, grants, who.actor)
+    return {"invite": invite, "link": await _invite_link(request, secret)}
+
+
+@router.delete("/api/hub/invites/{invite_id}", status_code=204)
+async def revoke_invite(invite_id: str, request: Request) -> Response:
+    people = _people(request)
+    found = next((i for i in await people.invites() if i["id"] == invite_id), None)
+    if found is None:
+        raise _fail(404, "not_found", "That invite was already used, cancelled or expired.")
+    async with audited_change(
+        request, "invite_revoke", "Person", found["email"], {"invite": invite_id}
+    ):
+        await people.revoke_invite(invite_id)
+    return Response(status_code=204)
+
+
+@router.post("/api/hub/people/{user_id}/reset", status_code=201)
+async def reset_sign_in(user_id: str, request: Request) -> dict[str, Any]:
+    """An invited person lost their password or authenticator: their sign-in stops now, and a
+    new one-time link lets them set both again. Their grants stay."""
+    people = _people(request)
+    user = await people.user(user_id)
+    if user is None or user.kind != "local":
+        raise _fail(404, "not_found", "Only people invited with a link can get a new one.")
+    who = identity_of(request)
+    if who is not None and who.id == user.id:
+        raise _fail(409, "own_account", "Ask another administrator to reset your sign-in.")
+    async with audited_change(request, "sign_in_reset", "Person", user.email, {"user": user.id}):
+        await people.lock_local(user.id)
+        secret, invite = await people.create_invite(
+            user.subject, user.name or user.subject, [], who.actor if who else "", user.id
+        )
+    request.app.state.streams.check_soon()
+    return {"invite": invite, "link": await _invite_link(request, secret)}
+
+
+async def _open_invite(request: Request, token: str):
+    """The invite behind a link, with the try limit per address, or 410."""
+    address = _address(request)
+    key = f"invite|{address}"
+    await _check_failures(request, key, MAX_FAILURES, "invite")
+    invite = await _people(request).invite(token)
+    if invite is None:
+        request.app.state.failures.add(key)
+        await _lockout(request, key, MAX_FAILURES, "invite")
+        raise _fail(
+            410,
+            "invite_gone",
+            "This invite link has expired or was already used. Ask for a new one.",
+        )
+    if invite.user_id is None and await _people(request).sso():
+        raise _fail(
+            409,
+            "sso_on",
+            "Single sign-on is on now. Sign in with your company account instead.",
+        )
+    return invite
+
+
+@router.post("/api/hub/signin/invite/check")
+async def check_invite(body: InviteTokenIn, request: Request) -> dict[str, Any]:
+    """Who the link is for, and a new authenticator key to set up."""
+    invite = await _open_invite(request, body.token)
+    return {
+        "email": invite.email,
+        "name": invite.name,
+        "reset": invite.user_id is not None,
+        **_new_key(invite.email),
+    }
+
+
+@router.post("/api/hub/signin/invite")
+async def accept_invite(
+    body: InviteAcceptIn, request: Request, response: Response
+) -> dict[str, bool]:
+    """Sets their password and authenticator, uses the link up, and signs them in."""
+    state = request.app.state
+    people = _people(request)
+    invite = await _open_invite(request, body.token)
+    if problem := password_problem(body.password, invite.email.split("@", 1)[0]):
+        raise _fail(422, "weak_password", problem)
+    step = _enrolment_step(body.totp_key, body.code)
+    async with state.failures.one_at_a_time:  # one scrypt at a time, as at sign-in
+        password = await asyncio.to_thread(hash_password, body.password)
+    actor = _password_actor(invite.email)
+    async with _recorded(request, actor, "invite_accept", invite.email):
+        user = await people.accept_invite(body.token, password, body.totp_key, step)
+        if user is None:
+            raise _fail(
+                410,
+                "invite_gone",
+                "This invite link has expired or was already used. Ask for a new one.",
+            )
+    old = identity_of(request)  # a direct call over a signed-in browser: that session ends too
+    if old is not None and old.credential and old.credential[0] == "session":
+        await people.end_session(old.credential[1])
+    await _event(
+        request,
+        actor,
+        "sign_in",
+        invite.email,
+        "succeeded",
+        details={"method": "password", "address": _address(request)},
+    )
+    _set_session(response, request, await people.start_session(user.id, "password"))
+    return {"ok": True}

@@ -245,6 +245,12 @@ Action = Literal[
     "key_export",
     "sessions_end",
     "totp_enrol",
+    "totp_replace",
+    "password_change",
+    "invite_create",
+    "invite_revoke",
+    "invite_accept",
+    "sign_in_reset",
     "compliance_on",
     "compliance_off",
 ]

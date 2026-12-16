@@ -69,7 +69,7 @@ describe("gate", () => {
     window.location.hash = "#/calendar";
     mount(me({ user: null, grants: [], sso: { configured: false, provider: null, label: null } }), (url) =>
       url === "/api/hub/signin/break-glass" ? json(200, { ok: true }) : undefined);
-    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(await screen.findByLabelText("Email or username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "pw");
     expect(screen.queryByRole("button", { name: /Sign in with/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -79,7 +79,7 @@ describe("gate", () => {
     window.location.hash = "#/audit";
     mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass" ? json(200, { ok: true }) : undefined);
     await userEvent.click(await screen.findByRole("link", { name: "Sign in with a password" }));
-    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(await screen.findByLabelText("Email or username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "pw");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(window.location.hash).toBe("#/audit"));
@@ -93,7 +93,7 @@ describe("gate", () => {
   it("break-glass posts and shows the server message", async () => {
     window.location.hash = "#/signin/break-glass";
     const { f } = mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass" ? json(401, { detail: { code: "bad_sign_in", message: "Those details did not match." } }) : undefined);
-    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(await screen.findByLabelText("Email or username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "pw");
     await userEvent.type(screen.getByLabelText("6-digit code"), "123456");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -107,7 +107,7 @@ describe("gate", () => {
     const { f } = mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/break-glass"
       ? (n++ === 0 ? json(200, { enrol: { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" } }) : json(401, { detail: { code: "bad_sign_in", message: "Wrong code." } }))
       : undefined);
-    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(await screen.findByLabelText("Email or username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "pw");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByText("ABCD EFGH IJKL MNOP")).toBeTruthy();
@@ -145,6 +145,36 @@ describe("gate", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Use a longer password.");
     const call = f.mock.calls.find(([u]) => u === "/api/hub/setup")!;
     expect(JSON.parse(String(call[1]?.body))).toMatchObject({ code: "AAAA-BBBB-CCCC", username: "bg", totp_key: "ABCDEFGHIJKLMNOP", totp_code: "123456" });
+  });
+});
+
+describe("invite link", () => {
+  const key = { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" };
+  it("sets a password and an authenticator, then signs in", async () => {
+    window.location.hash = "#/invite/secret-abcdefghijklmnopqrstu";
+    const { f } = mount(me({ user: null, grants: [], sso: { configured: false } as Me["sso"] }), (url) =>
+      url === "/api/hub/signin/invite/check" ? json(200, { email: "ana@example.test", name: "Ana", reset: false, ...key })
+      : url === "/api/hub/signin/invite" ? json(200, {}) : undefined);
+    expect(await screen.findByText("Welcome, Ana")).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Password"), "a long enough password");
+    await userEvent.type(screen.getByLabelText("Password again"), "a long enough password");
+    await userEvent.type(screen.getByLabelText("6-digit code from the app"), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Join and sign in" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    const sent = f.mock.calls.filter(([u]) => u === "/api/hub/signin/invite").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(sent).toEqual([{ token: "secret-abcdefghijklmnopqrstu", password: "a long enough password", totp_key: key.totp_key, code: "123456" }]);
+  });
+  it("says so when the link was used or has expired", async () => {
+    window.location.hash = "#/invite/used-abcdefghijklmnopqrstuv";
+    mount(me({ user: null, grants: [] }), (url) => url === "/api/hub/signin/invite/check" ? json(410, { detail: { code: "invite_gone", message: "This invite link was used or has expired." } }) : undefined);
+    expect(await screen.findByText("This invite link doesn't work")).toBeTruthy();
+    expect(screen.getByText("This invite link was used or has expired.")).toBeTruthy();
+  });
+  it("asks a signed-in browser to sign out first", async () => {
+    window.location.hash = "#/invite/other-abcdefghijklmnopqrstu";
+    const { f } = mount(me({}));
+    expect(await screen.findByText("Sign out to use this invite")).toBeTruthy();
+    expect(f.mock.calls.some(([u]) => u === "/api/hub/signin/invite/check")).toBe(false);
   });
 });
 

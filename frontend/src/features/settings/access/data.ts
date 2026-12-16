@@ -3,7 +3,7 @@ import { getJson } from "../../../api/http";
 import { ME_KEY } from "../../../api/session";
 import { useClusters } from "../../../api/useClusters";
 import { useHubApps } from "../../shell/hubApps";
-import type { Names, People } from "./model";
+import type { Invite, Names, People } from "./model";
 
 export type Environment = { id: string; service: string; name: string };
 export type Sso = {
@@ -28,6 +28,7 @@ export type Compliance = {
 export const useCompliance = () => useQuery({ queryKey: ["access", "compliance"], queryFn: () => getJson<Compliance>("/api/hub/compliance"), retry: false });
 export const usePeople = () => useQuery({ queryKey: ["access", "people"], queryFn: () => getJson<People>("/api/hub/people"), retry: false });
 export const useDirectory = () => useQuery({ queryKey: ["access", "directory"], queryFn: () => getJson<Directory>("/api/hub/sso/directory"), retry: false });
+export const useInvites = () => useQuery({ queryKey: ["access", "invites"], queryFn: () => getJson<Invite[]>("/api/hub/invites"), retry: false });
 export const useSso = () => useQuery({ queryKey: ["access", "sso"], queryFn: () => getJson<Sso>("/api/hub/sso"), retry: false });
 
 /** The real clusters and Cloud environments a grant can name, and their names for the chips. */

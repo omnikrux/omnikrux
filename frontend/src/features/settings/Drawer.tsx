@@ -5,13 +5,13 @@ import { focusables } from "../dock/ConfirmDialog";
 import s from "./HubSettings.module.css";
 
 /** A panel that slides in from the right over a dimmed page: a real dialog. Tab stays inside, Escape closes from anywhere, a click outside closes only until something is typed or a link is opened, focus goes to the first field and comes back on close. */
-export function Drawer({ title, hint, wide, onClose, onBack, children }: { title: string; hint?: string; wide?: boolean; onClose: () => void; onBack?: () => void; children: ReactNode }) {
+export function Drawer({ title, hint, wide, keep, onClose, onBack, children }: { title: string; hint?: string; wide?: boolean; keep?: boolean; onClose: () => void; onBack?: () => void; children: ReactNode }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   // Once something is typed or a provider page was opened from here, a click on the dimmed page (often the click that brings the browser tab back) keeps the drawer: Close and Escape still close it.
-  const held = useRef(false);
+  const held = useRef(!!keep); // keep: what it shows is lost on close (a one-time link)
   useEffect(() => {
     const el = root.current!;
     const back = document.activeElement;
