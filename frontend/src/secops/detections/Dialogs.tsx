@@ -94,8 +94,8 @@ export function AuditSetup({ row, onClose, onInstall, onCheck }: { row: SourceRo
     navigator.clipboard.writeText(text).then(() => setCopied(name), () => setCopied("failed:" + name));
   };
   const steps: [string, string, string, string | null][] = k?.enabled ? [
-    ["Save the audit policy", "Save as /etc/kubernetes/audit-policy.yaml on the control plane node.", "policy", k.policy_yaml],
-    ["Save the webhook config", "Save as /etc/kubernetes/audit-webhook.yaml. The address is the Falco service.", "webhook", k.webhook_config_yaml],
+    ["Save the audit policy", "Save as /etc/kubernetes/audit/policy.yaml on the control plane node.", "policy", k.policy_yaml],
+    ["Save the webhook config", "Save as /etc/kubernetes/audit/webhook.yaml. The address is the Falco service.", "webhook", k.webhook_config_yaml],
     ["Add the flags to the API server", "Edit /etc/kubernetes/manifests/kube-apiserver.yaml. Add the flags under command and mount both files as read only volumes. The API server restarts by itself.", "flags", k.apiserver_flags.join("\n")],
   ] : [];
   return (

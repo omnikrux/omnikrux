@@ -2,11 +2,12 @@ import { SEVERITIES, type RepoScore } from "./model";
 import { Empty, Head, Score } from "./parts";
 import s from "./Secops.module.css";
 
-export function Repositories({ repos }: { repos: RepoScore[] }) {
+export function Repositories({ repos, failed }: { repos: RepoScore[]; failed?: string | null }) {
   return (
     <>
       <Head title="Repositories">Score is 0 to 100. Each open finding lowers it by its severity.</Head>
-      {repos.length === 0 && <Empty title="No repositories read yet">Repos show up here after the first scan.</Empty>}
+      {failed && <p className={s.err} role="alert">The last scan failed. {failed} Press Scan now to try again.</p>}
+      {repos.length === 0 && !failed && <Empty title="No repositories read yet">Repos show up here after the first scan.</Empty>}
       <div className={s.cards3}>
         {repos.map(r => (
           <div className={s.card} key={r.id}>

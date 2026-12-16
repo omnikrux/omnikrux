@@ -15,7 +15,7 @@ export interface Detection {
 export interface DetFull extends Detection { why: string; check: string; fields: Record<string, unknown> }
 export interface Rule {
   id: string; title: string; source: DetSource; severity: Severity; on: boolean; why: string; check: string;
-  settings: { night?: { from: string; to: string }; production_only?: boolean }; tz: string | null;
+  settings: { night?: { from: string; to: string }; production_only?: boolean; leave_out_trivy?: boolean }; tz: string | null;
 }
 export interface K8sAudit { enabled: boolean; receiving: boolean; last_event_at: string | null; policy_yaml: string | null; webhook_config_yaml: string | null; apiserver_flags: string[] }
 export interface FalcoState { installed: boolean; version: string | null; nodes_total: number; nodes_running: number; last_alert_at: string | null; self_run: boolean }

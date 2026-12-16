@@ -23,7 +23,7 @@ export type FindingDetail = Finding & {
 };
 
 export type ScanView =
-  | { state: "idle"; last: string | null; repos: number }
+  | { state: "idle"; last: string | null; repos: number; failed?: string | null }
   | { state: "running"; done: number; total: number };
 
 export type ConnectionView = {

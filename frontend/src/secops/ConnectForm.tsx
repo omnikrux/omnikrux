@@ -21,7 +21,7 @@ export function ConnectForm({ busy, error, onSave, onCancel }: { busy: boolean; 
     <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); if (ok) onSave({ kind, name: name.trim(), base_url: url.trim() || undefined, token: token.trim(), mode: "all" }); }}>
       <b>Connect a platform</b>
       <label className={s.lbl}>Platform
-        <select className="okx-select" value={kind} onChange={e => setKind(e.target.value as Kind)}>
+        <select className="okx-select" autoFocus value={kind} onChange={e => setKind(e.target.value as Kind)}>
           {(Object.keys(PLATFORM) as Kind[]).map(k => <option key={k} value={k}>{PLATFORM[k]}</option>)}
         </select>
       </label>

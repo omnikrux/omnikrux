@@ -59,7 +59,7 @@ export function HostsView({ data, status, admin, onInstall, onNodes }: { data: H
   const install = (ids: string[]) => { setTicks([]); onInstall(ids); };
   const tick = (k: string) => setTicks(t => (t.includes(k) ? t.filter(x => x !== k) : [...t, k]));
   const groups = new Map<string, Host[]>();
-  for (const h of shown) { const g = h.kind === "node" && h.cluster_id ? `cluster:${h.cluster_id}` : ""; groups.set(g, [...(groups.get(g) ?? []), h]); }
+  for (const h of shown) { const g = h.kind === "agent" ? "unmatched" : h.kind === "node" && h.cluster_id ? `cluster:${h.cluster_id}` : ""; groups.set(g, [...(groups.get(g) ?? []), h]); }
   if (!data.items.length) return <Empty title="No machines found">Add a cloud account or a cluster, then read again.</Empty>;
   const tiles: [Filter, string, number][] = [["all", "Machines", cov.machines], ["covered", "Covered", cov.covered], ["no_agent", "No agent", cov.no_agent], ["disconnected", "Disconnected", cov.disconnected]];
   const row = (h: Host) => <Row key={h.key} h={h} open={open === h.key} onOpen={() => setOpen(open === h.key ? null : h.key)} ticked={ticks.includes(h.key)} onTick={() => tick(h.key)} admin={admin} onInstall={() => install([h.key])} />;
@@ -81,8 +81,11 @@ export function HostsView({ data, status, admin, onInstall, onNodes }: { data: H
         <>
           <div className={i.hhead}><span /><span>Machine</span><span>Wazuh agent</span><span>Alerts in 24 h: 12+, 7 to 11, 0 to 6</span><span>Other Security findings</span></div>
           <ul className={i.list}>
-            {[...groups].map(([g, hs]) => g === "" ? hs.map(row) : (
-              <li key={g}><div className={i.cluster}><b>{hs[0].place}</b><span className={s.tiny}>{hs.length} nodes</span><span className={s.grow} />
+            {[...groups].sort(([a], [b]) => Number(a === "unmatched") - Number(b === "unmatched") || Number(a !== "") - Number(b !== "")).map(([g, hs]) => g === "" ? hs.map(row) : g === "unmatched" ? (
+              <li key={g}><div className={i.cluster}><b>Not matched to a machine</b><span className={s.tiny}>{hs.length} {hs.length === 1 ? "agent" : "agents"}, not in the counts above</span></div>
+                <ul className={i.list}>{hs.map(row)}</ul></li>
+            ) : (
+              <li key={g}><div className={i.cluster}><b>{hs[0].place}</b><span className={s.tiny}>{hs.length} {hs.length === 1 ? "node" : "nodes"}</span><span className={s.grow} />
                 <button className="okx-btn okx-btn--sm" disabled={!admin} title={admin ? "Runs one agent on every node as a DaemonSet" : "Only an Admin installs agents"} onClick={() => onNodes(hs[0].cluster_id!)}>Add agent to every node</button></div>
                 <ul className={i.list}>{hs.map(row)}</ul></li>
             ))}

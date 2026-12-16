@@ -9,9 +9,9 @@ const cl: ClustersApi = {
   no_cluster: null, sources: { clusters: 2, repos: 1, line: "Read 2 clusters and 1 repo with Kubernetes files." },
 };
 const fs: FindingsApi = { findings: [
-  { id: "1", check: "clusters.access.admin", severity: "high", title: "t", repo: null, place: "ns/Kind/n", path: "", line: null, fixable: false, target: { kind: "cluster_object", cluster: "c1" } },
+  { id: "1", check: "clusters.access.admin", severity: "high", title: "t", repo: null, place: "ns/Kind/n", path: "", line: null, fixable: false, target: { kind: "AppProject", source: "live", cluster: "c1" } },
   { id: "2", check: "clusters.gitops.prune", severity: "low", title: "u", repo: { full_name: "acme/g" }, place: "", path: "a.yaml", line: 3, fixable: true, target: { kind: "file" } },
-  { id: "3", check: "clusters.other.x", severity: "low", title: "v", repo: null, place: "", path: "", line: null, fixable: false, target: { kind: "cluster_object" } },
+  { id: "3", check: "clusters.other.x", severity: "low", title: "v", repo: null, place: "", path: "", line: null, fixable: false, target: { kind: "Deployment", source: "live" } },
 ] };
 const kv: KyvApi = {
   defaults: { repo_id: "r1", folder: "kyverno", kind: "ValidatingPolicy", note: "", repos: [{ id: "r1", full_name: "acme/g" }] },

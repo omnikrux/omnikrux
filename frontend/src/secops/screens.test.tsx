@@ -92,15 +92,23 @@ describe("FindingPage", () => {
 
 describe("Connections", () => {
   const conn = { id: "c1", platform: "GitHub", label: "acme", mode: "all" as const, excludes: ["old"], repos: [{ name: "a", chosen: true }], reads: "GitHub Actions, Dockerfile", error: null };
-  const cp = { connections: [conn], canEdit: true, onConnect: vi.fn(), onMode: vi.fn(), onExclude: vi.fn(), onChoose: vi.fn() };
+  const cp = { connections: [conn], canEdit: true, onConnect: vi.fn(), onMode: vi.fn(), onExclude: vi.fn(), onChoose: vi.fn(), onEdit: vi.fn(), onRemove: vi.fn() };
   it("adds and removes an exclude", () => {
     const onExclude = vi.fn();
     render(<Connections {...cp} onExclude={onExclude} />);
-    fireEvent.change(screen.getByLabelText("Exclude a repo, as owner/name"), { target: { value: "scratch" } });
+    fireEvent.change(screen.getByLabelText("Exclude a repo, as owner/name"), { target: { value: "acme/scratch" } });
     fireEvent.click(screen.getByText("+ Add exclude"));
-    expect(onExclude).toHaveBeenCalledWith("c1", ["old", "scratch"]);
+    expect(onExclude).toHaveBeenCalledWith("c1", ["old", "acme/scratch"]);
     fireEvent.click(screen.getByLabelText("Remove exclude old"));
     expect(onExclude).toHaveBeenCalledWith("c1", []);
+  });
+  it("asks before removing a connection", () => {
+    const onRemove = vi.fn();
+    render(<Connections {...cp} onRemove={onRemove} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Remove connection/ }));
+    expect(onRemove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+    expect(onRemove).toHaveBeenCalledWith("c1", expect.any(Function));
   });
   it("shows the platform's reason and locks editing for non-admins", () => {
     render(<Connections {...cp} canEdit={false} connections={[{ ...conn, error: "The token was refused." }]} />);

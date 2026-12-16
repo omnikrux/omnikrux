@@ -177,6 +177,9 @@ function Rules({ admin }: { admin: boolean }) {
                       <label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.production_only !== false} onChange={e => change(r, { settings: { ...r.settings, production_only: e.target.checked } })} />Production only</label>
                     </div>
                   )}
+                  {r.settings.leave_out_trivy !== undefined && (
+                    <div className={d.ro}><label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.leave_out_trivy} onChange={e => change(r, { settings: { ...r.settings, leave_out_trivy: e.target.checked } })} />Leave out the Trivy operator's own calls</label></div>
+                  )}
                 </div>
                 <div><Sev v={r.severity} /></div>
               </div>

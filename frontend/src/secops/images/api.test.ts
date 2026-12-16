@@ -15,5 +15,8 @@ describe("image mapping", () => {
     expect(c).toMatchObject({ kind: "secret", repo: "acme/api", fixable: false });
     const s = toSearch({ query: "x", truncated: false, matches: [{ package: "openssl", version: "3.0.7", purl: "p", in: { kind: "image", id: "ghcr.io/acme/web", tag: "1.0", running: true } }] }, []);
     expect(s.hits[0]).toMatchObject({ kind: "cluster", imageId: "ghcr.io/acme/web" });
+    const w = [1, 2, 3, 4].map(n => ({ cluster: "prod", namespace: "shop", workload: `web${n}` }));
+    const many = toSearch({ query: "x", truncated: false, matches: [{ package: "openssl", version: "3.0.7", purl: "p", in: { kind: "image", id: "i", running: true, workloads: [...w, { more: 2 }] } }] }, []);
+    expect(many.hits[0].where).toBe("prod/shop/web1, prod/shop/web2, prod/shop/web3 and 3 more");
   });
 });

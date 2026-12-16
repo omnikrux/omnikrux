@@ -3,6 +3,7 @@ import { useState } from "react";
 import { failure } from "../../api/http";
 import { useOpenFix, useRepos } from "../api";
 import { Empty } from "../parts";
+import { Dialog } from "../siem/Dialog";
 import s from "../Secops.module.css";
 import { CodePage } from "../code/CodePage";
 import { ImagePage } from "./ImagePage";
@@ -11,7 +12,7 @@ import { RegistryForm, REGISTRY } from "./RegistryForm";
 import { SigningSettings } from "./SigningSettings";
 import { WherePage } from "./WherePage";
 import {
-  codeGaps, gapNames, toCode, toImageDetail, toImages, toSearch, useAddRegistry, useCode, useImage, useImages, useRegistries, useRemoveRegistry, useSaveSigning, useSearch, useSigning,
+  codeGaps, gapNames, toCode, toImageDetail, toImages, toSearch, useAddRegistry, useChangeRegistry, useCode, useImage, useImages, useRegistries, useRemoveRegistry, useSaveSigning, useSearch, useSigning,
 } from "./api";
 
 const Loading = () => <p role="status" className={s.tiny}>Loading...</p>;
@@ -65,7 +66,7 @@ export function SettingsScreen({ admin }: { admin: boolean }) {
   const siem = <SiemSettings onGo={() => { location.hash = "#/secops/siem"; }} />;
   if (q.isPending) return <><Loading />{siem}</>;
   if (q.error || !q.data) return <><Down e={q.error} />{siem}</>;
-  return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={save.mutate} />{siem}</>;
+  return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={(n, done) => save.mutate(n, { onSuccess: done })} />{siem}</>;
 }
 
 /** The registries on the Connections page. The token is never read back: only its kind and name show. */
@@ -73,7 +74,12 @@ export function Registries({ admin }: { admin: boolean }) {
   const [adding, setAdding] = useState(false);
   const q = useRegistries();
   const add = useAddRegistry();
+  const change = useChangeRegistry();
   const remove = useRemoveRegistry();
+  const images = useImages();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const edited = q.data?.find(r => r.id === editing), gone = q.data?.find(r => r.id === removing);
   const regs = q.data ?? [];
   return (
     <>
@@ -87,12 +93,29 @@ export function Registries({ admin }: { admin: boolean }) {
             <div className={s.card} key={r.id}>
               <b>{r.name}</b>
               <small className={s.tiny} style={{ margin: 0 }}>{REGISTRY[r.kind]}{r.base_url ? `, ${r.base_url}` : ""}, {r.mode === "all" ? "all images" : "chosen images"}</small>
-              {admin && <div><button className="okx-btn okx-btn--sm" disabled={remove.isPending} aria-label={`Remove registry ${r.name}`} onClick={() => remove.mutate(r.id)}>Remove</button></div>}
+              {(images.data?.not_checked ?? []).filter(g => g.connection_id === r.id).map(g => (
+                <small key={`${g.field}${g.need}`} className={s.err} style={{ margin: 0 }}>Not checked: {g.need}</small>
+              ))}
+              {admin && <div className={s.chips}>
+                <button className="okx-btn okx-btn--sm" aria-label={`Edit registry ${r.name}`} onClick={() => { change.reset(); setAdding(false); setEditing(r.id); }}>Edit</button>
+                <button className="okx-btn okx-btn--sm" aria-label={`Remove registry ${r.name}`} onClick={() => { remove.reset(); setRemoving(r.id); }}>Remove</button>
+              </div>}
             </div>
           ))}
         </div>
       )}
-      {remove.error && <p className={s.err} role="alert">{failure(remove.error)}</p>}
+      {edited && admin && <RegistryForm key={edited.id} initial={edited} busy={change.isPending} error={change.error ? failure(change.error) : null}
+        onCancel={() => setEditing(null)} onSave={b => change.mutate({ id: edited.id, ...b }, { onSuccess: () => setEditing(null) })} />}
+      {gone && admin && (
+        <Dialog title={`Remove ${gone.name}?`} onClose={() => setRemoving(null)}>
+          <p>Its images and their scan results leave OmniKrux, and the stored token is deleted. Nothing changes in the registry.</p>
+          {remove.error && <p className={s.err} role="alert">{failure(remove.error)}</p>}
+          <div className={s.chips}>
+            <button className="okx-btn okx-btn--danger" disabled={remove.isPending} onClick={() => remove.mutate(gone.id, { onSuccess: () => setRemoving(null) })}>Remove registry</button>
+            <button className="okx-btn" onClick={() => setRemoving(null)}>Cancel</button>
+          </div>
+        </Dialog>
+      )}
       {adding && admin && <RegistryForm busy={add.isPending} error={add.error ? failure(add.error) : null}
         onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
     </>

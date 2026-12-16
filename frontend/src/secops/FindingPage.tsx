@@ -24,7 +24,7 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
   return (
     <>
       <nav className={s.crumb} aria-label="Breadcrumb">
-        <button onClick={onBack}>&lsaquo; Briefing</button><span>/</span><span>{f.repo}</span>
+        <button onClick={onBack}>&lsaquo; Overview</button><span>/</span><span>{f.repo}</span>
       </nav>
       <div className={s.pg}>
         <div>

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../../api/http";
-import { KEY, useWrite } from "../api";
+import { KEY, placeName, useWrite } from "../api";
 import type { Severity } from "../model";
 import type { ClusterDetail, ClusterFinding, ClustersView, CisCluster, KyvSuggestion, KyvView, PolicyKind, Source, Topic, TurnOnBody } from "./model";
 
@@ -17,7 +17,7 @@ interface PolicyApi {
 export interface KyvApi { policies: PolicyApi[]; defaults: { repo_id: string | null; folder: string; kind: PolicyKind; note: string; repos: { id: string; full_name: string }[] } }
 export interface FindingsApi {
   truncated?: boolean;
-  findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; cluster?: string } }[];
+  findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; source?: string; cluster?: string } }[];
 }
 interface FullApi { why: string; steps: string; edits: ClusterDetail["edits"]; fix: { status: string; number: string | number | null; url: string | null } | null }
 interface GapApi { platform: string; field: string; need: string }
@@ -41,12 +41,12 @@ export function toFindings(d: FindingsApi, d2: ClustersApi): ClusterFinding[] {
   return d.findings.flatMap(f => {
     if (!shown(f)) return [];
     const topic = f.check.split(".")[1]; // a topic this screen has no tab for is never shown as another
-    const live = f.target.kind === "cluster_object";
+    const live = f.target.source === "live";
     const source: Source = live ? "live" : "repo";
     return [{
       id: f.id, topic: topic as Topic, severity: f.severity, title: f.title, source, fixable: f.fixable,
       place: live ? names.get(f.target.cluster ?? "") ?? f.target.cluster ?? "cluster" : f.repo?.full_name ?? "(repo gone)",
-      where: live ? f.place : `${f.path}${f.line ? `:${f.line}` : ""}`,
+      where: live ? placeName(f.place, names) : `${f.path}${f.line ? `:${f.line}` : ""}`,
     }];
   });
 }

@@ -38,6 +38,9 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   const name = (id: string) => data.places.find(p => p.id === id)?.name ?? id;
   const gaps = data.places.flatMap(p => (p.read ? p.not_checked.map(n => `${p.name}: ${n.check.replaceAll("_", " ")} (${n.reason})`) : [`${p.name}: ${p.reason ?? p.not_checked[0]?.reason ?? "could not be read"}`]));
   const unread = data.places.filter(p => !p.read);
+  // A zero nobody could check is not a zero: say so instead.
+  const unknown = (t: Topic) => { const u = data.unchecked?.[t] ?? []; return place === "all" ? u.length > 0 : u.includes(place); };
+  const count = (t: Topic) => (place === "all" ? data.topics[t] : mine.filter(f => f.topic === t).length) || (unknown(t) ? "Not checked" : 0);
   const toggle = (id: string) => { const n = open === id ? null : id; setOpen(n); onExpand(n); };
   return (
     <>
@@ -46,7 +49,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
       {gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {gaps.join("; ")}</p>}
       {data.names_hidden && <p className={c.note}>Names are shown to Security operators. You see counts and the steps.</p>}
       <div className={c.tabs} role="group" aria-label="Topics" style={{ marginTop: 12 }}>
-        {TOPICS.map(([t, l]) => <button key={t} aria-pressed={tab === t} onClick={() => { setTab(t); setOpen(null); onExpand(null); }}>{l}<b>{place === "all" ? data.topics[t] : mine.filter(f => f.topic === t).length}</b></button>)}
+        {TOPICS.map(([t, l]) => <button key={t} aria-pressed={tab === t} onClick={() => { setTab(t); setOpen(null); onExpand(null); }}>{l}<b>{count(t)}</b></button>)}
       </div>
       <div className={i.tools}>
         {["all", ...data.places.map(p => p.id)].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : name(p)}</button>)}
@@ -67,7 +70,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
             </div>
           ))}
         </div>
-      ) : <Empty title="Nothing here">{unread.length ? "Nothing found in what was read. Places that were not read are listed above, so this is not a clean result for them." : "No findings for this topic and place."}</Empty>}
+      ) : <Empty title={unknown(tab) ? "Not checked" : "Nothing here"}>{unread.length || unknown(tab) ? "Nothing found in what was read. What could not be read is listed above, so this is not a clean result for it." : "No findings for this topic and place."}</Empty>}
     </>
   );
 }

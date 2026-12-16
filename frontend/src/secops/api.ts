@@ -7,7 +7,7 @@ export type Kind = "github" | "gitlab" | "azure";
 interface ScanApi { id: string; connection_id: string; state: "running" | "waiting" | "done" | "failed"; finished_at: string | null; resume_at: string | null; repos_total: number; repos_done: number; error: string | null }
 export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
 interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null }
-interface FindingApi { id: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; status: string; first_seen: string | null; fixable: boolean }
+interface FindingApi { id: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null }; status: string; first_seen: string | null; fixable: boolean }
 interface FullApi extends FindingApi { why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
 interface FixPlan { id: string; can_write: boolean }
 
@@ -30,7 +30,7 @@ export function useWrite<A>(run: (a: A) => Promise<unknown>) {
 }
 export const useScan = () => useWrite(() => postJson("/api/secops/scans", {}));
 export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; base_url?: string; token: string; mode: "all" | "chosen" }) => postJson("/api/secops/connections", b));
-export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
+export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
 export const useAccept = () => useWrite(({ id, reason, until, owner }: { id: string; reason: string; until: string; owner: string }) =>
   (owner ? patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }) : Promise.resolve()).then(() => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until })));
@@ -48,13 +48,18 @@ export function openFor(since: string | null, now: number): string {
   const d = Math.floor((now - Date.parse(since)) / DAY);
   return d < 1 ? "Today" : d === 1 ? "1 day" : `${d} days`;
 }
-export const toFinding = (f: FindingApi, now: number): Finding => ({
-  id: f.id, severity: f.severity, title: f.title, repo: f.repo?.full_name ?? "(repo gone)", path: f.path, line: f.line,
+/** A live place starts with the cluster's id: show its name. */
+export const placeName = (place: string, names: Map<string, string>) => place.replace(/^[^/]+/, x => names.get(x) ?? x);
+/** What a finding is about: the repo, the image, or the place in a cluster or cloud. */
+export const subject = (f: Pick<FindingApi, "repo" | "path"> & { place?: string; target?: { image?: string } }, names = new Map<string, string>()) =>
+  f.repo?.full_name ?? (f.target?.image || placeName(f.place ?? "", names) || (f.path ? "(repo gone)" : ""));
+export const toFinding = (f: FindingApi, now: number, names?: Map<string, string>): Finding => ({
+  id: f.id, severity: f.severity, title: f.title, repo: subject(f, names), path: f.path, line: f.line,
   status: f.status, openFor: openFor(f.first_seen, now),
 });
-export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number): FindingDetail {
+export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number, names?: Map<string, string>): FindingDetail {
   const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
-  return { ...toFinding(f, now), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix };
+  return { ...toFinding(f, now, names), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
@@ -69,6 +74,8 @@ export function toScan(conns: ConnApi[], repos: number): ScanView {
   const run = conns.map(c => c.scan).filter(s => s && (s.state === "running" || s.state === "waiting")) as ScanApi[];
   if (run.length) return { state: "running", done: run.reduce((a, s) => a + s.repos_done, 0), total: run.reduce((a, s) => a + s.repos_total, 0) };
   const last = conns.map(c => c.scan?.finished_at).filter(Boolean).sort().pop() ?? null;
-  return { state: "idle", last: last && new Date(last).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), repos };
+  const bad = conns.find(c => c.scan?.state === "failed");
+  return { state: "idle", last: last && new Date(last).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), repos,
+    failed: bad ? `${bad.name}: ${bad.scan!.error ?? "The last scan failed."}` : null };
 }
 
