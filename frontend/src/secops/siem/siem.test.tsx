@@ -41,6 +41,10 @@ describe("SIEM page", () => {
     fireEvent.click(go);
     expect(await screen.findByText("Install Wazuh in dev")).toBeTruthy();
     expect(screen.getByText("Wazuh is installing")).toBeTruthy();
+    // Cancel before apply takes the half made link away.
+    answers["DELETE /api/secops/siem/link"] = {};
+    fireEvent.click(screen.getByText("Cancel"));
+    await waitFor(() => expect(calls.some(c => c.key === "DELETE /api/secops/siem/link")).toBe(true));
   });
 
   it("shows coverage, filters machines and opens a row to its alerts", async () => {

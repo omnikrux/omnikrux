@@ -322,6 +322,9 @@ async def run(state: Any, scan_id: str) -> int:
     dbdate = state.tools.db_age(state.trivy_cache)
     async with state.sessionmaker() as session:
         await persist(state, session, started, running, listed, clusters_ok, failed_regs, dbdate)
+        # Signatures and tag proofs wait minutes on the network: never with a write open, or
+        # every other write in Security fails with "database is locked". So commit as we go.
+        await session.commit()
         critical = await findings(state, session, scan_id, started, clusters_ok, failed_regs,
                                   listings, budget, dbdate)  # fmt: skip
         await replace_gaps(session, regs, gaps)
@@ -499,9 +502,12 @@ async def check_signatures(state, session, rows: list[Image], budget, regs_by_id
                 auth = None
         ref = ImageRef(row.host, row.repository, row.tag, row.digest)
         sig = await state.tools.verify(ref, keys, ids, auth)
-        row.signature = {"state": sig.state, "signer": sig.signer, "issuer": sig.issuer,
-                         "provenance": sig.provenance, "note": sig.note}  # fmt: skip
-        row.signed_checked = now if sig.state != "not_checked" else None
+        # by id: a registry removed while cosign ran just matches nothing
+        await session.execute(update(Image).where(Image.id == row.id).values(
+            signature={"state": sig.state, "signer": sig.signer, "issuer": sig.issuer,
+                       "provenance": sig.provenance, "note": sig.note},
+            signed_checked=now if sig.state != "not_checked" else None))  # fmt: skip
+        await session.commit()
 
 
 def summary(c: dict, fixable: int) -> str:
@@ -535,6 +541,7 @@ async def findings(
                                         budget, dbdate, regs_by_id, repo_id))  # fmt: skip
         critical += await scanner.keep(state, session, scan_id, repo_id, hits, {}, frozenset(),
                                        complete=True, areas=frozenset({"images"}))  # fmt: skip
+        await session.commit()  # before the next image asks cosign or Trivy
     if clusters_ok and not failed_regs:  # every source answered: an image that is gone closes
         keys = [f"image:{k}" for k in by_key]
         await session.execute(

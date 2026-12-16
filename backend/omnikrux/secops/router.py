@@ -491,6 +491,15 @@ async def identity(request: Request) -> dict:
             Finding.area == "identity", Finding.status == "open")))  # fmt: skip
         found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.first_seen))
         topics = dict.fromkeys(rules.identity.TOPICS, 0)
+        # which places could not judge a topic: a count of 0 there means "not checked", not none
+        unchecked = {t: [] for t in topics}
+        for p in places:
+            need = {str(n.get("check")) for n in p["not_checked"]}
+            held = (rules.identity.held_by(p["not_checked"]) if p["id"] not in conns
+                    else reads.unread(reads.ORG_FIELDS, need))  # fmt: skip
+            for t, checks in rules.identity.TOPICS.items():
+                if not p["read"] or held & set(checks):
+                    unchecked[t].append(p["id"])
         out = []
         for f in found:
             topic = rules.identity.TOPIC_OF.get(f.check_id)
@@ -503,7 +512,8 @@ async def identity(request: Request) -> dict:
             out.append(
                 finding_out(f, None, None, True, hide) | {"topic": topic, "place_id": place_id}
             )
-    return {"places": places, "topics": topics, "findings": out[:LIST_LIMIT], "names_hidden": hide}
+    return {"places": places, "topics": topics, "unchecked": unchecked,
+            "findings": out[:LIST_LIMIT], "names_hidden": hide}  # fmt: skip
 
 
 @router.get("/findings/{finding_id}")

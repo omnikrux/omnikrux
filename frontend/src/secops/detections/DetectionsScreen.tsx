@@ -177,6 +177,9 @@ function Rules({ admin }: { admin: boolean }) {
                       <label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.production_only !== false} onChange={e => change(r, { settings: { ...r.settings, production_only: e.target.checked } })} />Production only</label>
                     </div>
                   )}
+                  {r.settings.leave_out_trivy !== undefined && (
+                    <div className={d.ro}><label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.leave_out_trivy} onChange={e => change(r, { settings: { ...r.settings, leave_out_trivy: e.target.checked } })} />Leave out the Trivy operator's own calls</label></div>
+                  )}
                 </div>
                 <div><Sev v={r.severity} /></div>
               </div>
@@ -228,7 +231,7 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
             </div>
             <div className={d.sx} data-sub="">
               <span className={d.sub}>API audit log</span>
-              {a?.state === "not_read" || (!a && !self) ? <><span className={d.sub} style={{ gridColumn: "span 3" }}>{a?.note ?? "Not available. The cloud runs this control plane, so its audit log arrives through the Cloud audit logs source."}</span></>
+              {a?.state === "not_read" || (!a && !self) ? <><span className={d.sub} style={{ gridColumn: "span 3" }}>{a?.note ?? (r.error ? "Not read, this cluster could not be reached." : "Not available. The cloud runs this control plane, so its audit log arrives through the Cloud audit logs source.")}</span></>
                 : <><span>{a ? <Pill row={a} /> : null}<span className={d.sub}>{none ? "Needs Falco on this cluster first" : ""}</span></span><span className={d.sub}>{a?.k8saudit?.last_event_at ? `Last event ${when(a.k8saudit.last_event_at)}` : ""}</span>
                   <span>{a && !none && <button className="okx-btn okx-btn--sm" onClick={() => setDlg({ kind: "audit", key: a.key })}>{a.state === "not_set_up" ? "Set up" : "Steps"}</button>}</span></>}
             </div>

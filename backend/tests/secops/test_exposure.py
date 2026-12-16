@@ -166,6 +166,7 @@ async def test_cloud_exposure_is_rank_three_and_a_missing_cloud_is_quiet(sec, ap
     assert ex["sources"]["clouds"][0]["read"] is True
     cloud = next(p for p in ex["entry_points"] if p["place"]["kind"] == "cloud")
     assert cloud["address"] == "203.0.113.7" and cloud["rank"] == 3
+    assert cloud["severity"] == "high" and "bastion" in cloud["advice"]["steps"]
     items = (await client.get("/api/secops/fix-first")).json()["items"]
     assert any(i["rank"] == 3 and i["why"] == ["admin_port"] for i in items)
 

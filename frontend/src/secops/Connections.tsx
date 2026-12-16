@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Dialog } from "./siem/Dialog";
 import type { ConnectionView } from "./model";
 import { Empty, Head } from "./parts";
 import s from "./Secops.module.css";
@@ -9,12 +10,23 @@ type Props = {
   onMode: (id: string, mode: "all" | "chosen") => void;
   onExclude: (id: string, excludes: string[]) => void;
   onChoose: (id: string, repo: string, chosen: boolean) => void;
+  onEdit: (id: string, change: { name: string; token?: string }, done: () => void) => void;
+  onRemove: (id: string, done: () => void) => void;
+  writeError?: string | null; // why the last change did not go through, shown in the open dialog
+  onDialogClose?: () => void;
 };
 
-function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose }: { c: ConnectionView; canEdit: boolean; busy?: boolean } & Pick<Props, "onMode" | "onExclude" | "onChoose">) {
+type CardProps = { c: ConnectionView; canEdit: boolean; busy?: boolean } & Pick<Props, "onMode" | "onExclude" | "onChoose" | "onEdit" | "onRemove" | "writeError" | "onDialogClose">;
+
+function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, onEdit, onRemove, writeError, onDialogClose }: CardProps) {
+  const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
+  const [name, setName] = useState(c.label);
+  const [token, setToken] = useState("");
+  const close = () => { setDialog(null); setToken(""); onDialogClose?.(); };
   const canEdit = editor && !busy;
   const [draft, setDraft] = useState("");
-  const add = () => { const v = draft.trim(); if (v && !c.excludes.includes(v)) onExclude(c.id, [...c.excludes, v]); setDraft(""); };
+  const bad = !!draft.trim() && !/^[^\s/]+\/\S+$/.test(draft.trim()); // owner/name, or group/sub/name
+  const add = () => { const v = draft.trim(); if (!v || bad) return; if (!c.excludes.includes(v)) onExclude(c.id, [...c.excludes, v]); setDraft(""); };
   return (
     <div className={s.card}>
       <div className={s.head}>
@@ -37,7 +49,8 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose }:
           {canEdit && (
             <form className={s.excl} style={{ marginTop: 8 }} onSubmit={e => { e.preventDefault(); add(); }}>
               <input className="okx-input" placeholder="owner/name, like acme/api" aria-label="Exclude a repo, as owner/name" value={draft} onChange={e => setDraft(e.target.value)} />
-              <button type="submit" className="okx-btn okx-btn--sm" disabled={!draft.trim()}>+ Add exclude</button>
+              <button type="submit" className="okx-btn okx-btn--sm" disabled={!draft.trim() || bad}>+ Add exclude</button>
+              {bad && <span className={s.tiny} role="status" style={{ margin: 0 }}>Write it as owner/name.</span>}
             </form>
           )}
         </div>
@@ -49,18 +62,37 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose }:
         </div>
       )}
       <small className={s.tiny} style={{ margin: 0 }}>Reads: {c.reads}</small>
+      {editor && <div className={s.chips}>
+        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Edit connection ${c.label}`} onClick={() => { setName(c.label); setDialog("edit"); }}>Edit</button>
+        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Remove connection ${c.label}`} onClick={() => setDialog("remove")}>Remove</button>
+      </div>}
+      {dialog === "edit" && <Dialog title={`Edit ${c.label}`} onClose={close}>
+        <form onSubmit={e => { e.preventDefault(); if (name.trim()) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
+          <label className={s.lbl}>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
+          <label className={s.lbl}>New access token<input className="okx-input" type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} placeholder="Leave empty to keep the current one" /></label>
+          {writeError && <p className={s.err} role="alert">{writeError}</p>}
+          <div className={s.chips}><button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || busy}>Save</button>
+            <button type="button" className="okx-btn" onClick={close}>Cancel</button></div>
+        </form>
+      </Dialog>}
+      {dialog === "remove" && <Dialog title={`Remove ${c.label}?`} onClose={close}>
+        <p>Its repos, findings, fix records and scan history leave OmniKrux, and the stored token is deleted. Nothing changes on {c.platform}.</p>
+        {writeError && <p className={s.err} role="alert">{writeError}</p>}
+        <div className={s.chips}><button className="okx-btn okx-btn--danger" disabled={busy} onClick={() => onRemove(c.id, close)}>Remove connection</button>
+          <button className="okx-btn" onClick={close}>Cancel</button></div>
+      </Dialog>}
     </div>
   );
 }
 
-export function Connections({ connections, canEdit, busy, onConnect, onMode, onExclude, onChoose }: Props) {
+export function Connections({ connections, canEdit, busy, onConnect, ...card }: Props) {
   return (
     <>
       <Head title="Connections" action={canEdit && <button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>}>
         Choose what OmniKrux reads. It only reads pipeline files and Dockerfiles, never other code.
       </Head>
       {connections.length === 0 && <Empty title="No platform connected">{canEdit ? "Connect GitHub, GitLab or Azure DevOps to start." : "An admin connects the platforms."}</Empty>}
-      <div className={s.cards3}>{connections.map(c => <Card key={c.id} c={c} canEdit={canEdit} busy={busy} onMode={onMode} onExclude={onExclude} onChoose={onChoose} />)}</div>
+      <div className={s.cards3}>{connections.map(c => <Card key={c.id} c={c} canEdit={canEdit} busy={busy} {...card} />)}</div>
       <h3 className={s.h3}>When to scan</h3>
       <p className={s.tiny}>A platform is scanned as soon as it is connected, then every day. Press Scan now for one at any time.</p>
     </>

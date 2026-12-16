@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { deleteEmpty, getJson, postJson, putJson } from "../../api/http";
+import { deleteEmpty, getJson, patchJson, postJson, putJson } from "../../api/http";
 import { KEY, useWrite } from "../api";
 import type { Counts, Severity } from "../model";
 import type { CodeKind, CodeRow, FixView, Gap, ImageDetail, ImageRow, ImagesView, SearchView, SigDetail, SigningView, SigState, Vuln } from "./model";
-import type { RegistryBody, RegistryKind } from "./RegistryForm";
+import type { RegistryBody, RegistryEdit, RegistryKind } from "./RegistryForm";
 
 // The shapes /api/secops answers with (backend/omnikrux/secops/api.py), and the mapping into what the screens take.
 interface SigApi { state: string; signer: string; issuer: string; provenance: string | null; note: string }
@@ -21,7 +21,7 @@ interface DetailApi extends ImageApi {
   rows: { id: string; tag: string | null; digest: string | null; current: boolean; workloads: { cluster?: string; namespace?: string; workload?: string; more?: number }[]; signature: SigApi; vulns: VulnApi[] }[];
 }
 interface CodeApi { findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; fixable: boolean; target: { rule?: string; package?: string } }[]; not_checked: { repo: { full_name: string }; need: string }[] }
-interface SearchApi { query: string; matches: { package: string; version: string; purl: string; in: { kind: "image" | "repo"; id: string; tag?: string | null; digest?: string | null; running?: boolean; full_name?: string } }[]; truncated: boolean }
+interface SearchApi { query: string; matches: { package: string; version: string; purl: string; in: { kind: "image" | "repo"; id: string; tag?: string | null; digest?: string | null; running?: boolean; full_name?: string; workloads?: { cluster?: string; namespace?: string; workload?: string; more?: number }[] } }[]; truncated: boolean }
 export interface RegistryApi { id: string; kind: RegistryKind; name: string; base_url: string | null; username: string | null; mode: "all" | "chosen" }
 interface SigningApi { keys: { name: string; pem: string }[]; identities: { name: string; issuer: string; identity: string }[]; defaults: { issuer: string; identity: string }[] }
 
@@ -34,6 +34,7 @@ export const useSigning = (enabled: boolean) => useQuery({ queryKey: [...KEY, "s
 
 export const useAddRegistry = () => useWrite((b: RegistryBody) => postJson("/api/secops/registries", b));
 export const useRemoveRegistry = () => useWrite((id: string) => deleteEmpty(`/api/secops/registries/${encodeURIComponent(id)}`));
+export const useChangeRegistry = () => useWrite(({ id, ...b }: RegistryEdit & { id: string }) => patchJson(`/api/secops/registries/${encodeURIComponent(id)}`, b));
 export const useSaveSigning = () => useWrite((b: Pick<SigningView, "identities" | "keys">) => putJson("/api/secops/settings/signing", b));
 
 const SIG: SigState[] = ["ours_keyless", "ours_key", "other", "unsigned", "not_checked"];
@@ -89,7 +90,13 @@ export function toSearch(d: SearchApi, notChecked: string[]): SearchView {
     read: "the scanned images and repos", notChecked: d.truncated ? [...notChecked, "matches past the first 1000"] : notChecked,
     hits: d.matches.map(m => m.in.kind === "repo"
       ? { kind: "repo" as const, where: m.in.full_name ?? m.in.id, detail: m.purl, package: m.package, version: m.version, imageId: null }
-      : { kind: m.in.running ? "cluster" as const : "registry" as const, where: m.in.running ? "Runs in a cluster" : "Registry only", detail: `${m.in.id}${m.in.tag ? `:${m.in.tag}` : ""}`, package: m.package, version: m.version, imageId: m.in.id }),
+      : { kind: m.in.running ? "cluster" as const : "registry" as const, where: m.in.running ? runsAt(m.in.workloads ?? []) : "Registry only", detail: `${m.in.id}${m.in.tag ? `:${m.in.tag}` : ""}`, package: m.package, version: m.version, imageId: m.in.id }),
   };
+}
+/** Three workloads by name, then how many more: a row has to say where, not only that it runs. */
+function runsAt(w: NonNullable<SearchApi["matches"][number]["in"]["workloads"]>) {
+  const named = w.filter(x => x.cluster).map(x => [x.cluster, x.namespace, x.workload].filter(Boolean).join("/"));
+  const more = named.slice(3).length + w.reduce((n, x) => n + (x.more ?? 0), 0);
+  return named.length ? `${named.slice(0, 3).join(", ")}${more ? ` and ${more} more` : ""}` : "Runs in a cluster";
 }
 export const gapNames = (g: GapApi[]) => [...new Set(gaps(g).map(x => x.name))];

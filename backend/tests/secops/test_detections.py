@@ -44,6 +44,17 @@ def test_omnikrux_rules_and_failed_actions():
     assert R.omnikrux({**rec("compliance_off"), "outcome": "failed"}, ctx) is None
 
 
+def test_the_trivy_operators_own_calls_are_left_out_unless_asked_for():
+    c = {"id": "c1", "name": "k"}
+    al = {"id": "a1", "time": NOW.isoformat(), "rule": "K8s something", "priority": "Error", "source": "k8saudit",
+          "output": "x", "fields": {"ka_user": "system:serviceaccount:trivy-system:trivy-operator"}}  # fmt: skip
+    assert R.falco(al, c, R.Ctx()) is None
+    on = R.Ctx(settings={"det.falco-other": {"leave_out_trivy": False}})
+    assert R.falco(al, c, on).rule_id == "det.falco-other"
+    other = al | {"fields": {"ka_user": "system:serviceaccount:default:someone"}}
+    assert R.falco(other, c, R.Ctx()).rule_id == "det.falco-other"
+
+
 def test_falco_priority_and_masking():
     c = {"id": "c1", "name": "k"}
     al = {"id": "a1", "time": NOW.isoformat(), "rule": "Terminal shell in container", "priority": "Critical", "source": "syscall",

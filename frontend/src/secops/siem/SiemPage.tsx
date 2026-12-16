@@ -45,8 +45,10 @@ export function SiemPage({ admin }: { admin: boolean }) {
   const mode = st.data?.mode, on = mode === "linked" || mode === "installed";
   const hosts = useHosts(on && view === "hosts"), sources = useSources(on && view === "sources"), read = useReadNow();
   const agents = useAgentPlan(), nodes = useNodesPlan(), reset = useUnlink();
-  const [agentPlan, setAgentPlan] = useState<AgentPlan | null>(null), [kube, setKube] = useState<{ plan: Plan; done: string } | null>(null), [add, setAdd] = useState<Source | null>(null);
-  const err = agents.error ?? nodes.error ?? read.error;
+  const [agentPlan, setAgentPlan] = useState<AgentPlan | null>(null), [kube, setKube] = useState<{ plan: Plan; done: string; abandon?: boolean } | null>(null), [add, setAdd] = useState<Source | null>(null);
+  // A failed "Read now" is old news once any later read has succeeded.
+  const readError = Date.parse(st.data?.wazuh?.last_read ?? "") > read.submittedAt ? null : read.error;
+  const err = agents.error ?? nodes.error ?? readError;
   if (st.isPending) return <><Head title="SIEM" /><p className={s.tiny}>Loading</p></>;
   if (st.error || !st.data) return <><Head title="SIEM" /><p className={s.err} role="alert">{failure(st.error)}</p></>;
   const status = st.data, bad = status.wazuh?.status === "error";
@@ -60,8 +62,8 @@ export function SiemPage({ admin }: { admin: boolean }) {
         {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh you run, or install one in a cluster.
           <div className={i.acts}><button className="okx-btn okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin links a SIEM"} onClick={() => setSetup("link")}>Link my Wazuh</button><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div></Empty>}
         {mode === "none" && setup === "link" && <LinkForm onDone={() => setSetup("")} onCancel={() => setSetup("")} />}
-        {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read." })} />}
-        {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onClose={() => setKube(null)} />}
+        {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read.", abandon: true })} />}
+        {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onAbandon={kube.abandon ? () => reset.mutate(undefined) : undefined} onClose={() => setKube(null)} />}
       </>
     );
   }

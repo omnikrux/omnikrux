@@ -81,6 +81,17 @@ def test_names_are_counted_not_shown():
     assert "carol@x.test" not in idn.hide_names("see carol@x.test")
 
 
+async def test_a_topic_that_could_not_be_checked_says_so(sec, app_for):
+    unread = aws() | {"root": None, "not_checked": [{"check": "root", "reason": "no report"}]}
+    sec.hub.clusters = [{"id": "c1", "name": "kind"}]
+    sec.hub.people, sec.hub.identity = people(), {"accounts": [unread]}
+    admin = await app_for("admin")
+    await scan_all(admin)
+    got = (await admin.get("/api/secops/identity")).json()
+    assert got["unchecked"]["root_used"] == ["idn:cloud:1234"]
+    assert got["unchecked"]["too_many_owners"] == []
+
+
 async def test_scan_topics_and_viewer_masking(sec, app_for):
     sec.hub.clusters = [{"id": "c1", "name": "kind"}]  # Scan now needs something connected
     sec.hub.people, sec.hub.identity = people(), {"accounts": [aws()]}

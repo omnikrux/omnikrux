@@ -336,6 +336,22 @@ def _worst(vulns: list[dict]) -> dict | None:
     return min(vulns, key=lambda v: (not v["kev"], -(v["epss"] or 0), SEV.get(v["severity"], 9)))
 
 
+ADVICE = {
+    "admin_port": {
+        "why": "An admin port such as SSH or RDP is open to the whole internet, where bots try passwords within minutes.",
+        "steps": "Limit the firewall rule to your own addresses, or use a bastion or VPN. Change it in the cloud console or your infrastructure code, then scan again.",
+    },
+    "public_database": {
+        "why": "A database that answers the internet can be attacked directly, with no application in between.",
+        "steps": "Turn public access off and reach it from inside the network. Change it in the cloud console or your infrastructure code, then scan again.",
+    },
+    "open_api": {
+        "why": "The Kubernetes API is reachable from the whole internet, so a stolen token works from anywhere.",
+        "steps": "Limit the authorized networks of the API endpoint. Change it in the cloud console or your infrastructure code, then scan again.",
+    },
+}
+
+
 def rank_of(e: dict, public: bool) -> tuple[int | None, list[str]]:
     """(rank 1 to 3 or None, why) of one entry point; rank 4 and later are findings, not entries."""
     w, why = e["worst"], []
@@ -406,6 +422,11 @@ async def build(session) -> dict:
             "_vulns": vulns, "_places": e.places, "_cloud": e.cloud,
         }  # fmt: skip
         entry["rank"], entry["_why"] = rank_of(entry, pub is not None)
+        reason = CLOUD[e.cloud["rule"]][1] if e.cloud else None
+        found = [entry["worst"]["severity"]] if entry["worst"] else []
+        found += [e.cloud["severity"]] if reason else []
+        entry["severity"] = min(found, key=lambda v: SEV.get(v, 9), default=None)
+        entry["advice"] = ADVICE.get(reason)
         out.append(entry)
     out.sort(key=lambda x: (x["rank"] is None, x["rank"] or 0, -((x["worst"] or {}).get("epss") or 0), x["address"]))  # fmt: skip
     return {"entries": out}

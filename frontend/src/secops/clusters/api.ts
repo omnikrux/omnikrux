@@ -17,7 +17,7 @@ interface PolicyApi {
 export interface KyvApi { policies: PolicyApi[]; defaults: { repo_id: string | null; folder: string; kind: PolicyKind; note: string; repos: { id: string; full_name: string }[] } }
 export interface FindingsApi {
   truncated?: boolean;
-  findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; cluster?: string } }[];
+  findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; place: string; path: string; line: number | null; fixable: boolean; target: { kind: string; source?: string; cluster?: string } }[];
 }
 interface FullApi { why: string; steps: string; edits: ClusterDetail["edits"]; fix: { status: string; number: string | number | null; url: string | null } | null }
 interface GapApi { platform: string; field: string; need: string }
@@ -41,12 +41,13 @@ export function toFindings(d: FindingsApi, d2: ClustersApi): ClusterFinding[] {
   return d.findings.flatMap(f => {
     if (!shown(f)) return [];
     const topic = f.check.split(".")[1]; // a topic this screen has no tab for is never shown as another
-    const live = f.target.kind === "cluster_object";
+    const live = f.target.source === "live";
     const source: Source = live ? "live" : "repo";
     return [{
       id: f.id, topic: topic as Topic, severity: f.severity, title: f.title, source, fixable: f.fixable,
       place: live ? names.get(f.target.cluster ?? "") ?? f.target.cluster ?? "cluster" : f.repo?.full_name ?? "(repo gone)",
-      where: live ? f.place : `${f.path}${f.line ? `:${f.line}` : ""}`,
+      where: live ? f.place.replace(`${f.target.cluster}/`, "") : // the cluster is named beside it
+         `${f.path}${f.line ? `:${f.line}` : ""}`,
     }];
   });
 }
@@ -64,7 +65,7 @@ const cis = (c: ClusterApi): CisCluster => {
 };
 export function toKyverno(k: KyvApi, c: ClustersApi, note: string | null): KyvView {
   const items: KyvSuggestion[] = k.policies.map(p => ({
-    id: p.name, name: p.title, why: p.why, state: p.state === "pr_open" ? "pr" : p.state === "pr_merged" ? "merged" : p.state,
+    id: p.name, name: p.title, why: p.why.replaceAll("`", ""), state: p.state === "pr_open" ? "pr" : p.state === "pr_merged" ? "merged" : p.state,
     stateWhere: p.state === "on" || p.state === "audit" ? p.where.map(w => (w.path ? `${w.label}: ${w.path}` : w.label)).join(", ") || null : null,
     pr: pr(p.pr), note: p.places.length ? null : note,
     failing: p.places.length ? p.places.flatMap(pl => pl.failing.map(r => ({ source: pl.kind === "cluster" ? "live" as const : "repo" as const, where: pl.kind === "repo" ? `${r.file}${r.line ? `:${r.line}` : ""}` : [r.namespace, r.kind, r.name].filter(Boolean).join("/") }))) : null,

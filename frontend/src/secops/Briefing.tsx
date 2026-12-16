@@ -10,7 +10,7 @@ type Props = {
 };
 
 const sentence = (scan: ScanView) =>
-  scan.state === "running" ? "A scan is running." : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
+  scan.state === "running" ? "A scan is running." : scan.failed ? `The last scan failed. ${scan.failed} Press Scan now to try again.` : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
 
 /** The home page: one line summary, the severity mix, one dense table, repo scores beside it. */
 export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas, top }: Props) {
@@ -30,14 +30,14 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
   return (
     <>
       <Head title="Security briefing">
-        {findings.length} open {findings.length === 1 ? "finding" : "findings"} in pipeline files and Dockerfiles. {sentence(scan)}
+        {findings.length} open {findings.length === 1 ? "finding" : "findings"}. {sentence(scan)}
       </Head>
       {top}
       {findings.length > 0 && <Mix counts={counts} />}
       <div className={s.cols}>
         {findings.length === 0 ? (
-          <Empty title={scan.state === "running" ? "Reading your repos" : scan.state === "idle" && !scan.last ? "Waiting for the first scan" : "Nothing open"}>
-            {scan.state === "running" ? "Findings show up here as each repo is read." : scan.state === "idle" && !scan.last ? "Press Scan now to read the connected repos." : "The last scan found nothing to fix in the repos it could read."}
+          <Empty title={scan.state === "idle" && scan.failed ? "The last scan failed" : scan.state === "running" ? "Reading your repos" : scan.state === "idle" && !scan.last ? "Waiting for the first scan" : "Nothing open"}>
+            {scan.state === "idle" && scan.failed ? `${scan.failed} Press Scan now to try again.` : scan.state === "running" ? "Findings show up here as each repo is read." : scan.state === "idle" && !scan.last ? "Press Scan now to read the connected repos." : "The last scan found nothing to fix in the repos it could read."}
           </Empty>
         ) : (
           <FindingsTable findings={findings} onOpen={onOpen} />
@@ -71,7 +71,7 @@ export function FindingsTable({ findings, onOpen }: { findings: Finding[]; onOpe
   return (
     <div className={s.tablewrap}>
             <table className={s.tbl}>
-              <thead><tr><th>Severity</th><th>Finding</th><th className={s.hm}>Repo</th><th>Status</th><th className={s.hm}>Open for</th></tr></thead>
+              <thead><tr><th>Severity</th><th>Finding</th><th className={s.hm}>Where</th><th>Status</th><th className={s.hm}>Open for</th></tr></thead>
               <tbody>
                 {worst.map(f => (
                   <tr key={f.id} onClick={() => onOpen(f.id)}>

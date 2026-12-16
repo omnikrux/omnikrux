@@ -19,6 +19,7 @@ export interface EntryPoint {
   repo_file: { repo_id: string; path: string; line: number | null } | null;
   behind: { workload: string; namespace: string; image: string; image_id: string | null }[];
   worst: { vuln_id: string; severity: Severity; kev: boolean; epss: number | null } | null;
+  severity?: Severity | null; advice?: { why: string; steps: string } | null;
   rank: number | null; public: { reason: string; by: string; at: string } | null; finding_ids: string[];
 }
 export interface ExposureApi {

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { ClusterDetail } from "../clusters/model";
 import { FixDetail } from "../clusters/ClustersPage";
+import { placeName } from "../api";
 import { Sev } from "../parts";
 import s from "../Secops.module.css";
 import c from "../clusters/Clusters.module.css";
@@ -10,7 +11,7 @@ import { Chip, pct } from "./parts";
 
 type Props = {
   data: FixFirstApi; read: string; canFix: boolean; busy: boolean; error: string | null;
-  detail: (id: string) => ClusterDetail | null; onExpand: (id: string | null) => void; onOpenFix: (id: string) => void;
+  detail: (id: string) => ClusterDetail | null; onExpand: (id: string | null) => void; onOpenFix: (id: string) => void; names?: Map<string, string>;
 };
 
 /** The chips that say why a finding is first. EPSS and Known exploited only show while exploit data is loaded. */
@@ -28,17 +29,20 @@ export function whyChips(f: FixItem, loaded: boolean) {
   ];
 }
 
-const row = (f: FixItem, loaded: boolean, fx: ReactNode) => (
+const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, string>) => {
+  const place = f.place && placeName(f.place, names ?? new Map());
+  return (
   <>
     <Sev v={f.severity} />
-    <span><span className={e.t}>{f.title}</span><span className={`${e.sub} ${e.mono}`}>{f.place ?? f.repo?.full_name ?? ""}{f.path ? `${f.place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
+    <span><span className={e.t}>{f.title}</span><span className={`${e.sub} ${e.mono}`}>{place ?? f.repo?.full_name ?? ""}{f.path ? `${place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
     <span className={e.chips}>{whyChips(f, loaded)}</span>
     <span className={c.fx}>{fx}</span>
   </>
-);
+  );
+};
 
 /** Overview's top block: the few findings that matter most, each opens to the fix. */
-export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, onOpenFix }: Props) {
+export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, onOpenFix, names }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const line = exploitLine(data.exploit_data);
   const toggle = (id: string) => { const n = open === id ? null : id; setOpen(n); onExpand(n); };
@@ -51,7 +55,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
           <div className={e.fcols} aria-hidden="true"><span>Severity</span><span>What and where</span><span>Why first</span><span style={{ textAlign: "right" }}>Fix</span></div>
           {data.items.map(f => (
             <div className={e.item} role="listitem" key={f.id}>
-              {f.check?.startsWith("cloud.") ? <a className={e.frow} href="#/infra">{row(f, line.ok, "In Cloud")}</a> : <button className={e.frow} aria-expanded={open === f.id} aria-controls={open === f.id ? `d-${f.id}` : undefined} onClick={() => toggle(f.id)}>{row(f, line.ok, f.fixable ? <b>Open PR</b> : "Steps")}</button>}
+              {f.check?.startsWith("cloud.") ? <a className={e.frow} href="#/infra">{row(f, line.ok, "In Cloud", names)}</a> : <button className={e.frow} aria-expanded={open === f.id} aria-controls={open === f.id ? `d-${f.id}` : undefined} onClick={() => toggle(f.id)}>{row(f, line.ok, f.fixable ? <b>Open PR</b> : "Steps", names)}</button>}
               {open === f.id && <FixDetail id={f.id} d={detail(f.id)} fixable={f.fixable} canFix={canFix} busy={busy} onOpenFix={onOpenFix} />}
             </div>
           ))}

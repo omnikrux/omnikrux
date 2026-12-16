@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { failure } from "../../api/http";
 import { useOpenFix } from "../api";
-import { toDetail, useDetail } from "../clusters/api";
+import { toDetail, useClusters, useDetail } from "../clusters/api";
 import { Empty } from "../parts";
 import s from "../Secops.module.css";
 import { ExposurePage } from "./ExposurePage";
@@ -25,10 +25,11 @@ export function FixFirstBlock({ operator }: { operator: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const detail = useDetail(openId);
   const fix = useOpenFix();
+  const names = new Map(useClusters().data?.clusters?.map(c => [c.id, c.name]));
   const src = ex.data?.sources;
   if (!q.data?.items) return q.error ? <p className={s.err} role="alert">Fix first is not available: {failure(q.error)}</p> : null;
   if (!src || (!q.data.items.length && !src.repos.read && !src.clusters.length && !src.clouds.length)) return null; // nothing read: no "nothing found"
   const read = `Read: ${src.repos.read} repos, ${src.clusters.filter(x => x.read).length} clusters, ${src.clouds.filter(x => x.read).length} cloud accounts.`;
-  return <FixFirst data={q.data} read={read} canFix={operator} busy={fix.isPending} error={fix.error ? failure(fix.error) : null}
+  return <FixFirst data={q.data} read={read} canFix={operator} names={names} busy={fix.isPending} error={fix.error ? failure(fix.error) : null}
     detail={id => (id === openId && detail.data ? toDetail(detail.data) : null)} onExpand={id => { fix.reset(); setOpenId(id); }} onOpenFix={fix.mutate} />;
 }

@@ -17,7 +17,7 @@ const KIND: Record<EntryPoint["kind"], string> = {
   database: "Database", storage: "Storage", kubernetes_api: "Kubernetes API", other: "Entry point",
 };
 const label = (p: EntryPoint) => (p.port && !p.address.endsWith(`:${p.port}`) ? `${p.address}:${p.port}` : p.address);
-const sevOf = (p: EntryPoint): Severity | null => p.worst?.severity ?? null;
+const sevOf = (p: EntryPoint): Severity | null => p.severity ?? p.worst?.severity ?? null;
 
 /** Ranked entry points first (rank 1 is worst), then EPSS, then severity; unranked last. */
 export function sortEntries(l: EntryPoint[]) {
@@ -98,6 +98,7 @@ function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoi
             <span aria-hidden="true">&rsaquo;</span><span><i>Entry</i>{KIND[p.kind]} {label(p)}</span>
             {p.behind.map(x => <span key={`${x.namespace}/${x.workload}/${x.image}`} style={{ display: "contents" }}><span aria-hidden="true">&rsaquo;</span><span><i>Workload</i>{x.namespace}/{x.workload}</span><span aria-hidden="true">&rsaquo;</span><span><i>Image</i>{x.image}</span></span>)}
           </div>
+          {p.advice && <><p style={{ margin: 0 }}>{p.advice.why}</p><p className={e.sub}>What to do: {p.advice.steps}</p></>}
           {p.repo_file && <span className={`${e.sub} ${e.mono}`}>Found in {p.repo_file.path}{p.repo_file.line ? `:${p.repo_file.line}` : ""}</span>}
           {p.finding_ids.length > 0 && <span className={e.sub}>{p.finding_ids.map((id, n) => <a key={id} href={`#/secops/finding/${encodeURIComponent(id)}`} style={{ marginRight: 12 }}>Open the finding{p.finding_ids.length > 1 ? ` ${n + 1} of ${p.finding_ids.length}` : ""}</a>)}</span>}
           <div className={e.pub}>
