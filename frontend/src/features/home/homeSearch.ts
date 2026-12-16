@@ -31,7 +31,8 @@ export function searchHome(query: string, ctx: { clusters: Cluster[]; kinds: Kin
   const q = query.trim();
   if (!q) return [];
   const clusters: HomeResult[] = ranked(q, ctx.clusters, c => [c.name]).map(cluster => ({ group: "Clusters", cluster }));
-  const kinds: HomeResult[] = ranked(q, ctx.kinds, k => [kindTitle(k), k.plural_label, k.plural, k.kind, k.label, k.key, ...k.short_names], kindSearchAliases)
+  // The key carries the API group (…aquasecurity.github.io): loose letter matching over it buries pods.
+  const kinds: HomeResult[] = ranked(q, ctx.kinds, k => [kindTitle(k), k.plural_label, k.plural, k.kind, k.label, ...k.short_names, ...((matchTier(q, [k.key]) ?? 2) < 2 ? [k.key] : [])], kindSearchAliases)
     .map(kind => ({ group: "Kinds", kind }));
   const lq = q.toLowerCase();
   const tiers: HomeResult[][] = [[], [], []];

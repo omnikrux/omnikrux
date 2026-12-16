@@ -198,8 +198,13 @@
   cursor: pointer;
 }
 
-.tgl:hover {
+.tgl:hover:not(:disabled) {
   border-color: var(--ink-3);
+}
+
+.tgl:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .tgl[aria-pressed="true"] {

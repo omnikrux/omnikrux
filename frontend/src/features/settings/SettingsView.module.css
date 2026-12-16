@@ -2,7 +2,7 @@
 .page, .page * { box-sizing: border-box; }
 .page { width: min(100%, 980px); margin: 0 auto; padding: 22px 36px 64px; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
-.section { scroll-margin-top: 24px; margin-bottom: 36px; min-width: 0; }
+.section { position: relative; scroll-margin-top: 24px; margin-bottom: 36px; min-width: 0; }
 .section h2 { margin: 0; font-size: 18px; font-weight: 650; }
 .section > h2 { margin-bottom: 14px; }
 /* Section head: title, an optional "?" and, pushed right, one action. */

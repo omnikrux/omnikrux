@@ -8,6 +8,7 @@ import { useStartAction, useRevisions, type ActionOutcome } from "../actions/use
 import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
 import { ForwardDialog } from "../portforward/ForwardDialog";
+import { usePortForwards } from "../portforward/usePortForwards";
 import { textColumn } from "../territories/model";
 import k from "../chrome/key.module.css";
 import s from "./Inspector.module.css";
@@ -88,6 +89,19 @@ export function useTools({
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
   const [unsavedNote, setUnsavedNote] = useState(false);
 
+  /** The forward the line above announces: once it has stopped, the line must not say it still runs. */
+  const [forwardId, setForwardId] = useState<string | null>(null);
+  const forwardSeen = useRef(false);
+  const forwards = usePortForwards(forwardId !== null, forwardId !== null).query.data;
+  useEffect(() => {
+    if (forwardId === null) return;
+    if (forwards?.some((f) => f.id === forwardId)) forwardSeen.current = true;
+    else if (forwardSeen.current) {
+      setForwardId(null);
+      setOutcome({ message: "That port-forward has stopped.", tone: "ok" });
+    }
+  }, [forwardId, forwards]);
+
   // A plan that returns after a pane loses focus must not open a dialog over the active pane.
   const identity = `${row.cluster_id}\n${kindKey}\n${row.uid}`;
   const generation = useRef(0);
@@ -103,6 +117,7 @@ export function useTools({
     setBusy(null);
     setError(null);
     setOutcome(null);
+    setForwardId(null);
     setUnsavedNote(false);
     editMoved.current = false;
   }
@@ -149,6 +164,7 @@ export function useTools({
     }
     setError(null);
     setOutcome(null);
+    setForwardId(null);
     if (tool === "edit" || tool === "scale" || tool === "rollback") opener.current = document.activeElement;
     switch (tool) {
       case "edit":
@@ -301,6 +317,8 @@ export function useTools({
         onStarted={(forward) => {
           if (forwardGeneration.current !== generation.current) return;
           setOpen(null);
+          forwardSeen.current = false;
+          setForwardId(forward.id);
           setOutcome({
             message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://localhost:${forward.local_port} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
             tone: "ok",

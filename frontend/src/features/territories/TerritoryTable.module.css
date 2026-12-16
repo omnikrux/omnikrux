@@ -135,6 +135,15 @@
   position: relative;
 }
 
+@container (max-width: 640px) {
+  .cols > [data-col="name"], .cols > [data-col="release"] {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg);
+  }
+}
+
 .item {
   position: absolute;
   top: 0;
@@ -149,7 +158,13 @@
   box-sizing: border-box;
   border: 1px solid var(--rule);
   border-bottom: 0;
-  overflow: hidden;
+  overflow: clip;
+}
+
+/* The describe stays in view while the columns scroll sideways under it. */
+.inspRow > [role="gridcell"] {
+  position: sticky;
+  left: var(--table-gutter);
 }
 
 /* When the inspected row is the cluster's last, the inspector closes the card. */

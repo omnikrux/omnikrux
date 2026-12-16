@@ -6,6 +6,7 @@ re-created object of the same name answers with the conflict copy."""
 import base64
 from dataclasses import replace
 
+from omnikrux.actions.delete import _singular, argo_application
 from omnikrux.actions.pipeline import (
     MAX_DELETE_SELECTION,
     MAX_OPEN_DELETE_PLANS,
@@ -398,3 +399,25 @@ async def test_count_stops_at_cap_without_remaining_count():
     assert capped and delete.COUNT_CAP <= count < delete.COUNT_CAP + delete.PAGE
     assert len(pages) <= 1 + delete.COUNT_CAP // delete.PAGE + 1
     assert delete._n(count, capped).endswith(" or more")
+
+
+def test_argo_application_delete_says_cascade_or_orphan():
+    status = {"resources": [{"name": "a"}, {"name": "b"}]}
+    live = {"metadata": {"finalizers": []}, "status": status}
+    (line, warning), typed = argo_application(live)
+    assert (
+        line == "The 2 resources it deployed stay in their cluster, no longer managed by Argo CD."
+    )
+    assert warning is None and typed is False
+    live["metadata"]["finalizers"] = ["resources-finalizer.argocd.argoproj.io/background"]
+    (line, warning), typed = argo_application(live)
+    assert line is None and "deletes the 2 resources it deployed too" in warning
+    assert typed is True
+
+
+def test_one_pod_is_said_in_the_singular():
+    assert _singular("Its 1 pods are deleted too.") == "Its 1 pod is deleted too."
+    assert _singular("Its 1 Jobs and their 1 pods are deleted too.") == (
+        "Its 1 Job and its 1 pod is deleted too."
+    )
+    assert _singular("Its 11 pods are deleted too.") == "Its 11 pods are deleted too."

@@ -21,8 +21,8 @@ from tests.fakekube import FakeResource
 
 JSON_PATCH = "application/json-patch+json"
 NODE_PATH = "/api/v1/nodes/worker"
-UNMANAGED = "1 pods aren't managed by a controller and won't be recreated: demo/bare."
-EMPTYDIR = "1 pods keep data in emptyDir volumes, which is lost: demo/cache-1."
+UNMANAGED = "1 pods aren't managed by a controller and won't be recreated:\ndemo/bare."
+EMPTYDIR = "1 pods keep data in emptyDir volumes, which is lost:\ndemo/cache-1."
 CANCELLED = "Drain cancelled. worker stays cordoned; uncordon it to schedule pods there again."
 
 

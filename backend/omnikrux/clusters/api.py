@@ -70,6 +70,10 @@ class KubeconfigIn(BaseModel):
     kubeconfig: str
 
 
+class EnvironmentIn(BaseModel):
+    environment: Environment
+
+
 def cluster_out(
     info: ClusterInfo,
     *,
@@ -145,6 +149,44 @@ async def retry_cluster(cluster_id: str, request: Request) -> None:
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown cluster") from exc
     await request.app.state.apps.retry(cluster_id)
+
+
+@router.patch("/{cluster_id}")
+async def set_environment(cluster_id: str, body: EnvironmentIn, request: Request) -> ClusterOut:
+    """Production clusters ask for a typed name (and, in compliance mode, more): admins only."""
+    state = request.app.state
+    audit = state.audit
+    try:
+        info = await state.registry.get(cluster_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown cluster") from None
+    if info.environment == body.environment:
+        return cluster_out(info)
+    try:
+        record = await audit.begin(
+            AuditEntry(
+                actor_of(request),
+                "cluster_environment",
+                cluster_id,
+                None,
+                "clusters",
+                info.name,
+                details={"from": info.environment.value, "to": body.environment.value},
+            )
+        )
+    except AuditUnavailable as exc:
+        raise HTTPException(status_code=503, detail=no_audit_message(exc)) from None
+    try:
+        info = await state.registry.set_environment(cluster_id, body.environment)
+    except KeyError:
+        await audit.finish(record, "failed", "Unknown cluster")
+        raise HTTPException(status_code=404, detail="Unknown cluster") from None
+    except Exception:
+        await audit.finish(record, "failed", "The environment could not be stored.")
+        raise
+    await audit.finish(record, "succeeded")
+    await state.apps.clusters_changed()
+    return cluster_out(info)
 
 
 @router.delete("/{cluster_id}", status_code=204)

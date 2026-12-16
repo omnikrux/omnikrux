@@ -70,3 +70,10 @@ it("answers within a budget on a large fleet and returns at most eight pods", ()
   expect(found.length).toBe(8);
   expect(performance.now() - t0).toBeLessThan(500);
 });
+
+it("does not match a custom kind by loose letters over its API group", () => {
+  const crd = { ...PODS, key: "vulnerabilityreports.aquasecurity.github.io", group: "aquasecurity.github.io", kind: "VulnerabilityReport", label: "VulnerabilityReport", plural: "vulnerabilityreports", plural_label: "vulnerabilityreports", short_names: ["vuln"] };
+  const ctx = { clusters: [], kinds: [crd], pods: [], pinned: [] };
+  expect(searchHome("crasher", ctx)).toEqual([]);
+  expect(searchHome("aquasec", ctx)).toEqual([{ group: "Kinds", kind: crd }]);
+});
