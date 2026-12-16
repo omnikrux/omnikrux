@@ -303,7 +303,7 @@ function write(index: FinderIndex, s: Scored, quantile: number): Candidate {
       return { key: `errors:${m.name}`, title: s.title, subtitle: `${subtitle} · ${t}=~"5.."`, expr, ...from };
     }
     // cAdvisor also reports each pod's and namespace's own total: summing those would count twice.
-    const inner = s.split !== null && m.name.startsWith("container_") && (m.labels.length === 0 || m.labels.includes("container"))
+    const inner = s.split !== null && m.name.startsWith("container_") && !m.name.startsWith("container_network_") && (m.labels.length === 0 || m.labels.includes("container"))
       ? [{ label: "container", op: "!=" as const, value: "" }] : [];
     const expr = writeMetricQuery(m, s.split, {}, quantile, inner);
     return { key: `${s.kind}:${m.name}`, title: s.title, subtitle, expr, ...from };

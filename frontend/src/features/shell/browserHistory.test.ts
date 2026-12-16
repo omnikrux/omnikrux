@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkspace } from "./storage";
 import { useMonitoringNav, usePaneNav, useTabNav, useWorkspaceNav } from "./browserHistory";
+import { setMonitoringLeaveCheck } from "../../monitoring/shell/tabState";
 import { kindView } from "./workspace";
 afterEach(cleanup);
 
@@ -239,4 +240,14 @@ it("a second rule link changes the rule on an open Alerts page, and a page addre
  expect(view()).toEqual({page:"alerts",tab:"rules",rule:"two"});
  go("#/monitoring/sources");
  expect(view()).toEqual({page:"sources"});
+});
+
+it("a link does not leave a half-written form: it is asked about first (M20)", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ const before=result.current.ws.monitoring.tabs;
+ setMonitoringLeaveCheck(()=>true);
+ act(()=>{ history.replaceState(null,"","#/monitoring/sources");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ setMonitoringLeaveCheck(null);
+ expect(result.current.ws.monitoring.tabs).toEqual(before);
 });

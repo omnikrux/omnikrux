@@ -39,7 +39,7 @@ import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, expl
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
 import { BROAD_QUERY, broadSelector } from "./broadQuery";
 import { BrowseList } from "./BrowseList";
-import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder } from "./builderState";
+import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
 import { linkedLogSelector, logMarks } from "./logLinks";
@@ -161,7 +161,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     manual: broad,
   });
   // Once this very text has run there is nothing left to warn about.
-  const waiting = broad && !(state.shown === "done" && state.expr === expr);
+  const waiting = broad && !(state.shown === "done" && state.expr === expr && state.timeText === timeLabel(time));
   const runNow = useCallback(() => { setTick((n) => n + 1); run(true); }, [run]);
 
   // --- the view: written a pause after a change; a replace keeps the keyboard where it is ---------
@@ -417,8 +417,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     [time.from, time.to, builder.metric, project, source?.source_id],
   );
   // A big source's catalog lists no labels per metric: the picked metric's are asked for on their own.
-  const unlisted = project && source && pickedMetric && pickedMetric.labels.length === 0 && !builder.stream
-    ? { projectId: project, sourceId: source.source_id, match: pickedMetric.name, start: labelRange.start, end: labelRange.end }
+  // A histogram or summary has no series under its family name: metricMatch adds the suffix.
+  const match = pickedMetric && pickedMetric.labels.length === 0 ? metricMatch(pickedMetric) : null;
+  const unlisted = project && source && match !== null && !builder.stream
+    ? { projectId: project, sourceId: source.source_id, match, start: labelRange.start, end: labelRange.end }
     : null;
   const asked = useQuery({
     queryKey: ["monitoring", "labelValues", "names", unlisted], enabled: unlisted !== null, retry: false,
@@ -567,7 +569,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     if (!metric) return DEFAULT_PANEL_TITLE;
     const title = humanTitle(metric);
     // A rate is not the count the metric's name says.
-    const perSecond = /\b(rate|irate)\(/.test(expr) && !expr.includes("histogram_quantile(") && !title.endsWith("per second");
+    const perSecond = /\b(rate|irate)\(/.test(expr) && !expr.includes("histogram_quantile(") && !/\)\s*\//.test(expr) && !title.endsWith("per second");
     return perSecond ? `${title} per second` : title;
   })();
   openAdd.current = () => { if (canAdd && !addOpen) setAddOpen(true); };

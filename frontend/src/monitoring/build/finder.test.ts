@@ -149,6 +149,12 @@ describe("curated suggestions in search", () => {
     expect(findPanels(node, "disk full")[0]?.expr).toContain("node_filesystem_avail_bytes");
   });
 
+  it("network metrics keep their series: they carry no container label (M20)", () => {
+    const bare = buildFinderIndex(catalog([counter("container_network_receive_bytes_total", [], 0)]));
+    expect(findPanels(bare, "network by namespace")[0]?.expr).toBe(
+      "sum by (namespace) (rate(container_network_receive_bytes_total[$__rate_interval]))");
+  });
+
   it("by namespace and per node work when the source listed no series (M20 R3)", () => {
     const bare = buildFinderIndex(catalog([
       gauge("container_memory_cache", [], 0), gauge("container_memory_working_set_bytes", [], 0),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, hashFor, parseHash } from "../../route";
-import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
+import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringTabAction, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
@@ -61,6 +61,8 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (!target) return;
     // The reducer runs here too: replace() right after must see the new app, not the last render's.
     const send = (action: PreparedWorkspaceAction) => { current.current = workspaceReducer(current.current, action); dispatch(action); };
+    // A half-written form asks before the link leaves it; the app makes the move itself on a yes.
+    const move = (action: MonitoringTabAction) => { if (!monitoringLeaveHeld(action)) send({ type: "monitoring", action }); };
     if ("legacyKind" in target) {
       send({ type: "switchApp", app: "kubernetes" });
       const tab = state.kubernetes.tabs.find((t) => t.id === state.kubernetes.active)!;
@@ -83,7 +85,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       const { tabs, active: id } = current.current.monitoring;
       // Alerts pages count as one place, where a push does nothing: the rule replaces the one shown.
       const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
-      send({ type: "monitoring", action: { type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode } });
+      move({ type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode });
     }
     if (target.app === "monitoring" && target.dashboard) {
       const { id, ...link } = target.dashboard;
@@ -99,10 +101,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     }
     if (target.app === "monitoring" && target.tab) {
       const page = target.tab;
-      if (state.monitoring.tabs.some((t) => t.id === page)) send({ type: "monitoring", action: { type: "activateTab", id: page } });
+      if (state.monitoring.tabs.some((t) => t.id === page)) move({ type: "activateTab", id: page });
       // A typed page address ("#/monitoring/sources") names a page, not a tab.
       else if (page === "sources" || page === "alerts" || page === "explore") {
-        send({ type: "monitoring", action: { type: "navigate", id: current.current.monitoring.active, view: { page }, mode: "push" } });
+        move({ type: "navigate", id: current.current.monitoring.active, view: { page }, mode: "push" });
       }
     }
   }, [dispatch]);
