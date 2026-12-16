@@ -42,6 +42,7 @@
 }
 
 .filters {
+  min-width: 0;
   flex-basis: 100%;
   display: flex;
   align-items: center;
@@ -50,6 +51,7 @@
 }
 
 .field {
+  min-width: 0;
   max-width: 100%;
   display: inline-flex;
   align-items: center;
@@ -71,6 +73,11 @@
   background: var(--surf);
   color: var(--ink);
   font: inherit;
+}
+
+.field select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .search {
@@ -441,6 +448,5 @@
 }
 
 @media (max-width: 1000px) {
-  .who { display: none; }
   .scroll { padding: 0 8px; }
 }

@@ -249,9 +249,12 @@ describe("command palette", () => {
     await renderConsole();
     const filter = screen.getByPlaceholderText(/Filter by name/);
     filter.focus();
-    fireEvent.keyDown(filter, { key: ":" });
-    ctrlK(filter);
+    fireEvent.keyDown(filter, { key: ":" }); // typed text there
     expect(palette()).toBeNull();
+    ctrlK(filter); // no field's own key: a focused search box must not swallow it
+    expect(palette()).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await waitFor(() => expect(palette()).toBeNull());
 
     // The YAML editor (CodeMirror's contenteditable) and a terminal (xterm's textarea).
     const editor = document.createElement("div");
@@ -271,5 +274,32 @@ describe("command palette", () => {
     }
     editor.remove();
     term.remove();
+  });
+
+  it("goes to another app or a cluster by name", async () => {
+    await renderConsole();
+    ctrlK();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "monitoring" } });
+    expect(screen.getByRole("option", { name: /Go to Monitoring/ })).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Pods on" } });
+    expect(screen.getAllByRole("option", { name: /Pods on / }).length).toBeGreaterThan(0);
+  });
+
+  it("opens a cluster's pods from another app", async () => {
+    await renderConsole();
+    fireEvent.keyDown(document.body, { key: "8", code: "Digit8", altKey: true });
+    ctrlK();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Pods on" } });
+    fireEvent.click(screen.getAllByRole("option", { name: /Pods on / })[0]);
+    const tabs = await screen.findByRole("tablist", { name: "Kubernetes tabs" });
+    expect(within(tabs).getByRole("tab", { selected: true }).textContent).toContain("Pods");
+  });
+
+  it("Alt+2 works from a focused search box", async () => {
+    await renderConsole();
+    const filter = screen.getByPlaceholderText(/Filter by name/);
+    filter.focus();
+    fireEvent.keyDown(filter, { key: "2", code: "Digit2", altKey: true });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Monitoring" }).getAttribute("aria-current")).toBe("page"));
   });
 });
