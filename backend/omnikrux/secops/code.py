@@ -278,7 +278,10 @@ def bump_edit(
     for i, line in enumerate(text.split("\n")):
         m = rx.match(line.rstrip("\r"))
         if m:
-            asked, want = _numbers(m[2] if path.endswith(("requirements.txt", "go.mod")) else m[3]), _numbers(fixed)
+            asked, want = (
+                _numbers(m[2] if path.endswith(("requirements.txt", "go.mod")) else m[3]),
+                _numbers(fixed),
+            )
             if asked and want and asked > want:
                 return None
             return repl(path, text, i, new(m))

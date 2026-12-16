@@ -56,6 +56,14 @@ class Ctx:
 
 SECRET_KEY = re.compile(r"pass|secret|token|key|credential", re.IGNORECASE)
 DEFAULTS = {"night": NIGHT, "production_only": True}
+# The Trivy operator writes reports all day; its own API calls would bury every real alert.
+OTHER_DEFAULTS = {"leave_out_trivy": True}
+
+
+def defaults(rule: "Rule") -> dict:
+    if rule.night:
+        return DEFAULTS
+    return OTHER_DEFAULTS if rule.id == "det.falco-other" else {}
 
 
 def _r(id, title, source, severity, why, check, night=False):
@@ -344,6 +352,14 @@ def falco(al: dict, cluster: dict, ctx: Ctx) -> Match | None:
             if severity is None:
                 return None
             rule = "det.falco-other"
+            user = str(f.get("ka_user") or "")
+            # shortcut: the operator's default service account name; a renamed one still shows
+            if (
+                {**OTHER_DEFAULTS, **ctx.settings.get(rule, {})}["leave_out_trivy"]
+                and user.startswith("system:serviceaccount:")
+                and user.endswith(":trivy-operator")
+            ):
+                return None
     actor = f.get("ka_user") or f.get("user")
     ns, pod = f.get("k8s_ns"), f.get("k8s_pod")
     place = {

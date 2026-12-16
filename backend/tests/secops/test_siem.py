@@ -258,7 +258,13 @@ async def test_hosts_coverage_and_findings(sec, app_for, wazuh):
         and top["wazuh"]["version"] == "4.14.11"
         and top["wazuh"]["status"] == "ok"
     )
-    assert top["coverage"] == {"machines": 3, "covered": 1, "no_agent": 1, "disconnected": 1}
+    assert top["coverage"] == {
+        "machines": 3,
+        "covered": 1,
+        "no_agent": 1,
+        "disconnected": 1,
+        "unmatched": 1,
+    }
     got = (await admin.get("/api/secops/siem/hosts")).json()
     by = {h["name"]: h for h in got["items"]}
     assert by["web-1"]["coverage"] == "covered" and by["web-1"]["alerts_24h"]["high"] == 2

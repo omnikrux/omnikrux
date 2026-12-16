@@ -65,7 +65,16 @@ def test_secrets_are_masked_and_dependencies_group():
             "4.17.21",
         ),
         CodeHit(
-            "dependency", "package.json", None, "CVE-2", "medium", "t", "", "lodash", "4.17.0", "4.17.12"
+            "dependency",
+            "package.json",
+            None,
+            "CVE-2",
+            "medium",
+            "t",
+            "",
+            "lodash",
+            "4.17.0",
+            "4.17.12",
         ),
     ]
     hits = to_hits(raw, {"package.json": '{"dependencies": {"lodash": "4.17.0"}}'})
