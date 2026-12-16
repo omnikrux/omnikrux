@@ -1,7 +1,7 @@
 """A platform behind S1c's shape, with repos held in memory, and a few stand-in checks."""
 
-import sqlite3
 import re
+import sqlite3
 from dataclasses import dataclass, field
 
 from omnikrux.secops import rules

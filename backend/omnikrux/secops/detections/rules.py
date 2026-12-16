@@ -60,7 +60,7 @@ DEFAULTS = {"night": NIGHT, "production_only": True}
 OTHER_DEFAULTS = {"leave_out_trivy": True}
 
 
-def defaults(rule: "Rule") -> dict:
+def defaults(rule: Rule) -> dict:
     if rule.night:
         return DEFAULTS
     return OTHER_DEFAULTS if rule.id == "det.falco-other" else {}
