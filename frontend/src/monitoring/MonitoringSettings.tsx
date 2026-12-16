@@ -6,7 +6,7 @@ import { SettingsNote } from "./SettingsNote";
  */
 export function MonitoringSettings() {
   return <SettingsNote title="Install settings">
-    <p>Install settings are chosen in the review that opens when you install or change tools. Open Monitoring, then Sources, and choose Monitoring tools on a source.</p>
+    <p>Install settings are chosen in the review that opens when you install or change tools. Open a project in <a href="#/monitoring">Monitoring</a> and choose Open Monitoring tools on its page.</p>
     <p>Notification channels are shared with the other apps and also shown in General.</p>
   </SettingsNote>;
 }

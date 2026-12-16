@@ -80,8 +80,10 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       send({ type: "activateTab", id: target.tab });
     }
     if (target.app === "monitoring" && target.rule) {
-      const id = current.current.monitoring.active;
-      send({ type: "monitoring", action: { type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode: "push" } });
+      const { tabs, active: id } = current.current.monitoring;
+      // Alerts pages count as one place, where a push does nothing: the rule replaces the one shown.
+      const mode = tabs.find((t) => t.id === id)?.view.page === "alerts" ? "replace" : "push";
+      send({ type: "monitoring", action: { type: "navigate", id, view: { page: "alerts", tab: "rules", rule: target.rule }, mode } });
     }
     if (target.app === "monitoring" && target.dashboard) {
       const { id, ...link } = target.dashboard;
@@ -95,8 +97,13 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
         send({ type: "monitoring", action: { type: "navigate", id: open.id, view, mode: "replace" } });
       } else dispatch({ type: "monitoring", action: { type: "newTab", view: { page: "dashboard", id, ...link } } }); // its id is made in the dispatcher: the app-active effect writes the address
     }
-    if (target.app === "monitoring" && target.tab && state.monitoring.tabs.some((t) => t.id === target.tab)) {
-      send({ type: "monitoring", action: { type: "activateTab", id: target.tab } });
+    if (target.app === "monitoring" && target.tab) {
+      const page = target.tab;
+      if (state.monitoring.tabs.some((t) => t.id === page)) send({ type: "monitoring", action: { type: "activateTab", id: page } });
+      // A typed page address ("#/monitoring/sources") names a page, not a tab.
+      else if (page === "sources" || page === "alerts" || page === "explore") {
+        send({ type: "monitoring", action: { type: "navigate", id: current.current.monitoring.active, view: { page }, mode: "push" } });
+      }
     }
   }, [dispatch]);
 

@@ -167,7 +167,7 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
     <section className={s.home} aria-labelledby="monitoring-home-title">
       <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
       <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
-      <FiringSection projects={projects.data} onOpen={open} />
+      <FiringSection projects={projects.data} down={healthSummary(sources.data ?? [], health).down} onOpen={open} />
       {healthQuery.isError && !healthQuery.data && <p className={s.note} role="status">Source health couldn't be read, so it shows as not checked.</p>}
 
       {tree.data.groups.length > 0 && (
