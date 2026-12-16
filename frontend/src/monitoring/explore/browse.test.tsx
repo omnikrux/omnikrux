@@ -717,3 +717,23 @@ describe("A list that couldn't be read says nothing about its contents", () => {
     expect(screen.queryByText("This source lists no log streams yet.")).toBeNull();
   });
 });
+
+describe("Log stream order", () => {
+  beforeEach(() => fakeBox());
+
+  it("lists namespace and pod ahead of a label full of ids (M20 R7)", async () => {
+    installFakeMonitoringApi({
+      projects: [{ ...seedProject("p1", "prod-east"), links: [linkTo("l1", "loki")] }],
+      catalogs: { p1: catalogOf("p1", source("l1", { source_type: "loki", built_at: BUILT, streams: [
+        stream("k8s_container_name", ["1b4e28ba-2fa1-11d2-883f-0016d3cca427"]),
+        stream("cluster", ["c"]), stream("k8s_namespace_name", ["demo"]),
+      ] })) },
+      queryAnswers: new Proxy({} as never, { get: () => answer }),
+    }, async () => json([]));
+    await openExplore();
+    const box = await list();
+    await within(box).findByRole("option", { name: /demo/ });
+    const names = within(box).getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(names.map((n) => n.replace(/\s*=.*$/, ""))).toEqual(["k8s_namespace_name", "cluster", "k8s_container_name"]);
+  });
+});

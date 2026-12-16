@@ -61,6 +61,16 @@ export function windowWords(seconds: number): string {
 
 const lower = (t: string) => t.toLocaleLowerCase();
 
+const PEOPLE = ["namespace", "app", "pod", "container", "deployment", "service", "job", "node"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+/** Where a stream label goes: the ones people look for first, ids (by their values) last. */
+function streamRank(st: OwnerStreamLabel): number {
+  // A label full of ids goes last whatever it is called.
+  if (st.values.filter((v) => UUID.test(v)).length * 2 > st.values.length) return PEOPLE.length + 1;
+  const at = PEOPLE.indexOf(st.name.replace(/^k8s_/, "").replace(/_name$/, ""));
+  return at >= 0 ? at : PEOPLE.length;
+}
+
 function rowsOf(mode: "metrics" | "streams", metrics: BrowseMetric[], streams: OwnerStreamLabel[], text: string): Row[] {
   const needle = lower(text.trim());
   if (mode === "metrics") {
@@ -69,7 +79,7 @@ function rowsOf(mode: "metrics" | "streams", metrics: BrowseMetric[], streams: O
       .map((metric) => ({ kind: "metric", key: `m:${metric.name}`, metric }));
   }
   const rows: Row[] = [];
-  for (const st of streams) {
+  for (const st of [...streams].sort((a, b) => streamRank(a) - streamRank(b))) {
     const values = st.values.filter((v) => v !== "" && (needle === "" || lower(st.name).includes(needle) || lower(v).includes(needle)));
     if (values.length === 0) continue;
     rows.push({ kind: "head", key: `h:${st.name}`, label: st.name });
