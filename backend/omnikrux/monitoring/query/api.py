@@ -323,6 +323,33 @@ async def label_values_route(
     return LabelValuesOut(values=values, truncated=truncated)
 
 
+@router.get("/label-names")
+async def label_names_route(
+    request: Request,
+    source_id: str | None = None,
+    project_id: str | None = None,
+    match: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> LabelValuesOut:
+    """The labels one metric's series carry, through the project's filter: what Explore offers
+    when the catalog couldn't list them."""
+    try:
+        values, truncated = await read_label_values(
+            request.app.state.monitoring,
+            source_id=source_id,
+            project_id=project_id,
+            label=None,
+            selector=match,
+            start=start,
+            end=end,
+            names=True,
+        )
+    except QueryError as exc:
+        raise http_error(exc) from None
+    return LabelValuesOut(values=values, truncated=truncated)
+
+
 @router.post("/query/why-empty", openapi_extra=_WHY_EMPTY_SCHEMA)
 async def why_empty_route(request: Request) -> WhyEmptyOut:
     """Why a query came back empty, judged under the project's filter. Refusals are a query's

@@ -624,6 +624,7 @@ describe("Update from source", () => {
     expect(screen.getByText(REFUSED)).toBeTruthy();
     // The draft goes: so does the refusal.
     await user.click(screen.getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
     // Editing later starts an edit session, but nothing was refused this time.
     await user.click(screen.getByRole("button", { name: "Edit" }));

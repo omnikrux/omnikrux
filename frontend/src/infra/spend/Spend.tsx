@@ -6,7 +6,7 @@ import { useNow } from "../../hooks/useNow";
 import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
-import { money, refreshSpend, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
+import { money, refreshSpend, removeSource, saveSource, useInvalidateSpend, useSpend, type Named, type SpendAccount } from "./api";
 import styles from "./Spend.module.css";
 
 function Table({ title, rows, currency }: { title: string; rows: Named[]; currency: string }) {
@@ -40,7 +40,24 @@ function Source({ a }: { a: SpendAccount }) {
   );
 }
 
+/** Stops reading an export that is wrong or unwanted. */
+function RemoveSource({ a }: { a: SpendAccount }) {
+  const invalidate = useInvalidateSpend();
+  const [asking, setAsking] = useState(false);
+  const remove = useMutation({ mutationFn: () => removeSource(a.id), onSuccess: invalidate });
+  if (!asking) return <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={() => setAsking(true)}>Remove export</button>;
+  return (
+    <div className={styles.setup} role="group" aria-label="Remove the export">
+      <p className={styles.note}>OmniKrux stops reading this export and forgets the spend it read. The export stays in your bucket.</p>
+      <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} autoFocus disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>
+      <button type="button" className={shared.btn} disabled={remove.isPending} onClick={() => setAsking(false)}>Keep it</button>
+      {remove.isError && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{failure(remove.error)}</p>}
+    </div>
+  );
+}
+
 function Account({ a, now }: { a: SpendAccount; now: Date }) {
+  const operator = useCan("infra", "operator");
   const tone = a.state === "failed" ? "bad" : a.state === "setup" ? "warn" : undefined;
   const cur = a.currency ?? "USD";
   return (
@@ -61,6 +78,7 @@ function Account({ a, now }: { a: SpendAccount; now: Date }) {
       {(a.state === "unavailable") && <p className={styles.note}>{a.message}</p>}
       {a.state === "setup" && <><p className={styles.how}>{a.message} {a.fix}</p><Source a={a} /></>}
       {a.state === "failed" && a.aws && <Source a={a} />}
+      {a.aws?.bucket && operator && <RemoveSource a={a} />}
     </li>
   );
 }

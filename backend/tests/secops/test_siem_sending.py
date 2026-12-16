@@ -20,6 +20,7 @@ from omnikrux.secops.models import Finding, SiemDestination, SiemLink, SiemQueue
 from omnikrux.secops.siem import sending
 from omnikrux.secops.siem.senders import sentinel
 from tests.hub.split import bind, serving
+from tests.secops import fakes
 
 NOW = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.UTC)
 
@@ -415,8 +416,15 @@ async def test_audit_records_arrive_once_and_start_from_now(sec, app_for, receiv
         "detail": {},
     }
     sec.state.hub = hub = NoHub([{"id": 1, **rec}, {"id": 2, **rec}])
+    writable, call = [], hub.call
+
+    async def watched(method, path, body=None):
+        writable.append(fakes.can_write(sec.state))
+        return await call(method, path, body)
+
+    hub.call = watched
     await sending.cycle(sec.state)  # no cursor yet: the history is not sent
-    assert receiver.got == []
+    assert receiver.got == [] and writable and all(writable)  # the hub is asked with no write open
     hub.items.append({"id": 3, **rec, "action": "restart"})
     await sending.cycle(sec.state)
     sent = [json.loads(x)["event"] for x in receiver.got[-1]["body"].splitlines()]

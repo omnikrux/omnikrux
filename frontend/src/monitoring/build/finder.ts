@@ -27,7 +27,35 @@ export const SYNONYMS: readonly (readonly string[])[] = [
   ["network", "net", "bandwidth", "receive", "transmit", "rx", "tx"],
   ["log", "logs", "line", "lines"],
   ["up", "down", "target", "targets", "health", "healthy", "available"],
+  ["full", "free", "avail"],
+  ["traffic", "network"],
 ];
+
+// "by namespace", "per node": the labels a grouping word can be, best first.
+const SPLIT_ALIASES: Record<string, string[]> = { namespace: ["namespace"], pod: ["pod"], node: ["node", "instance"], container: ["container"] };
+// Metric families whose labels are known without the source listing its series (a big cluster's
+// catalog has none), so a grouping word still works there.
+const FAMILY_LABELS: [string, string[]][] = [
+  ["container_", ["namespace", "pod", "container", "instance"]],
+  ["kube_", ["namespace", "pod", "container"]],
+  ["node_", ["instance"]],
+];
+/** The metrics people mean by "memory by namespace" or "cpu per node": ahead of their look-alikes. */
+const PREFERRED_SPLIT = new Set([
+  "container_cpu_usage_seconds_total", "container_memory_working_set_bytes", "kube_pod_container_status_restarts_total",
+  "node_cpu_seconds_total", "node_memory_MemAvailable_bytes",
+]);
+
+function splitLabel(word: string, m: BrowseMetric): string | null {
+  const key = Object.hasOwn(SPLIT_ALIASES, word) ? word : word.replace(/s$/, "");
+  const wanted = Object.hasOwn(SPLIT_ALIASES, key) ? SPLIT_ALIASES[key] : [word];
+  const have = m.labels.length > 0 ? m.labels : (FAMILY_LABELS.find(([p]) => m.name.startsWith(p))?.[1] ?? []);
+  for (const w of wanted) {
+    const found = have.find((l) => l.toLowerCase() === w);
+    if (found) return found;
+  }
+  return null;
+}
 
 const ERROR_GROUP = SYNONYMS[0];
 const LATENCY_GROUP = SYNONYMS[1];
@@ -160,6 +188,8 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
       hit(i, j);
     }
   }
+  // The split itself counts: "errors by route" finds the metric that has a route, whatever its name.
+  if (splitWord !== null) for (const i of index.labels.get(splitWord) ?? []) add(i, 4);
   // A word no name holds still counts where it names the kind of panel: "logs" for a stream's
   // lines, "errors" for 5xx rates and error lines, "latency" for a timing histogram.
   const inGroup = (group: readonly string[]) => (w: string) => [...expand(w)].some((x) => group.includes(x));
@@ -177,8 +207,6 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
     const h = hits.get(i);
     return content.every((w, j) => h?.has(j) || intent(w));
   };
-  const withSplit = new Set<number>(splitWord === null ? [] : (index.labels.get(splitWord) ?? []));
-  for (const i of withSplit) add(i, 4);
 
   // Curated suggestions come first when every typed word is in their title or metric name. A split
   // or a percentile asks for something the curated ones don't say, so they stay out of those.
@@ -202,8 +230,9 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
   for (const [i, p] of points) {
     if (p <= 0) continue; // no content points: intent bonuses alone never qualify
     const e = index.entries[i];
-    const base = p - (splitWord !== null && !withSplit.has(i) ? 3 : 0);
-    const split = withSplit.has(i) ? (e.labels.find((l) => l.toLowerCase() === splitWord) ?? null) : null;
+    const split = splitWord !== null && e.metric ? splitLabel(splitWord, e.metric) : null;
+    const preferred = split !== null && PREFERRED_SPLIT.has(e.metric!.name) ? (e.metric!.name.startsWith("node_") ? 5 : 4) : 0;
+    const base = p + preferred - (splitWord !== null && split === null ? 3 : 0);
     const by = split === null ? "" : ` by ${split}`;
     const m = e.metric;
     const timing = m !== null && /duration|latency|seconds/.test(m.name);
@@ -227,6 +256,7 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
   }
   scored.sort(
     (a, b) =>
+      Number(b.split !== null) - Number(a.split !== null) ||
       b.score - a.score ||
       KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
       b.series - a.series ||
@@ -272,7 +302,10 @@ function write(index: FinderIndex, s: Scored, quantile: number): Candidate {
       const expr = writeMetricQuery(m, s.split, {}, 0.95, [{ label: t, op: "=~", value: "5.." }]);
       return { key: `errors:${m.name}`, title: s.title, subtitle: `${subtitle} · ${t}=~"5.."`, expr, ...from };
     }
-    const expr = writeMetricQuery(m, s.split, {}, quantile);
+    // cAdvisor also reports each pod's and namespace's own total: summing those would count twice.
+    const inner = s.split !== null && m.name.startsWith("container_") && !m.name.startsWith("container_network_") && (m.labels.length === 0 || m.labels.includes("container"))
+      ? [{ label: "container", op: "!=" as const, value: "" }] : [];
+    const expr = writeMetricQuery(m, s.split, {}, quantile, inner);
     return { key: `${s.kind}:${m.name}`, title: s.title, subtitle, expr, ...from };
   }
   const base = { sourceType: "loki" as const, sourceId: e.sourceId, legend: "" };

@@ -179,3 +179,20 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
         running.cancel()  # it reads the old place
     spend.refresh(state, [account])
     return {"saved": True}
+
+
+@router.delete("/spend/accounts/{account_id}/aws")
+async def spend_aws_remove(account_id: str, request: Request, session: Session) -> dict:
+    """Forgets where the export is and what was read from it. Nothing in the cloud changes."""
+    if running := request.app.state.spend_tasks.pop(account_id, None):
+        running.cancel()
+    # only an AWS source has a bucket: another cloud's spend is not removed here
+    gone = await session.execute(
+        delete(SpendSource).where(
+            SpendSource.account_id == account_id, SpendSource.bucket.isnot(None)
+        )
+    )
+    if gone.rowcount:
+        await session.execute(delete(Spend).where(Spend.account_id == account_id))
+    await session.commit()
+    return {"removed": True}

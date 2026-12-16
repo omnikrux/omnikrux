@@ -202,3 +202,18 @@ async def test_label_values_refuse_cross_origin(monitoring_app, two_projects_on_
         headers={"Origin": "http://evil.example"},
     )
     assert r.status_code == 403
+
+
+async def test_label_names_of_one_metric_use_the_filter(
+    monitoring_app, fake_prometheus, two_projects_on_one_source
+):
+    http, _ = monitoring_app
+    p = two_projects_on_one_source
+    params = {"source_id": p.source_id, "project_id": p.a, "match": "up"}
+    r = await http.get("/api/monitoring/label-names", params=params)
+    assert r.status_code == 200, r.text
+    sent = fake_prometheus.requests[-1]
+    assert sent.path == "/api/v1/labels"
+    assert sent.params["match[]"] == ['up{cluster="a"}']
+    r = await http.get("/api/monitoring/label-names", params=params | {"match": ""})
+    assert refusal(r)[:2] == (400, "bad_request")

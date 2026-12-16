@@ -257,7 +257,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (other) activateTab(other);
     else startEditing(null);
   };
+  // The draft exists nowhere else, so it is asked about like a discard in edit mode.
+  const [askDraft, setAskDraft] = useState(false);
   const discardDraft = () => {
+    setAskDraft(false);
     offer.discard();
     title.current?.focus({ preventScroll: true });
   };
@@ -962,7 +965,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
         afterTitle={offer.draft && !editing
-          ? <DraftBanner draft={offer.draft} version={dashboard.version} onRestore={restoreDraft} onDiscard={discardDraft}
+          ? <DraftBanner draft={offer.draft} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}
               restoreRef={restoreButton} asked={askedDraft} />
           : undefined}
         editControls={editing
@@ -1017,6 +1020,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       {askVariables && editing && (
         <VariablesDialog draft={editing.draft} ownerKind={dashboard.owner_kind} owner={ctx.owner} restoreFocusTo={variablesButton}
           onCancel={() => setAskVariables(false)} onApply={applyVariables} />
+      )}
+      {askDraft && offer.draft && (
+        <DiscardDialog title={dashboard.title} restoreFocusTo={title}
+          onCancel={() => setAskDraft(false)} onDiscard={discardDraft} />
       )}
       {askDiscard && editing && (
         <DiscardDialog title={editing.base.title || dashboard.title} restoreFocusTo={askDiscard}

@@ -170,6 +170,7 @@ describe("Dashboard drafts", () => {
     editSessions.clear();
     const again = await opened();
     await user.click(within(screen.getByRole("region", { name: "Unsaved draft" })).getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("region", { name: "Unsaved draft" })).toBeNull();
     expect(localStorage.getItem(KEY)).toBeNull();
     expect(document.activeElement).toBe(again.title);
@@ -304,6 +305,7 @@ describe("Drafts across tabs, windows and saves", () => {
 
     await opened();
     await user.click(within(screen.getByRole("region", { name: "Unsaved draft" })).getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
     await user.keyboard("e");
     expect(await screen.findByText("Editing")).toBeTruthy();
     expect(tile("Requests")).toBeTruthy();
@@ -329,6 +331,7 @@ describe("Drafts across tabs, windows and saves", () => {
     }
     // Discard draft clears the banner and its note; Edit then starts afresh.
     await user.click(within(banner).getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(screen.queryByText("Restore the draft or discard it before editing.")).toBeNull();
     await user.keyboard("e");
     expect(await screen.findByText("Editing")).toBeTruthy();

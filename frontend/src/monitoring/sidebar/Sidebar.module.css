@@ -39,7 +39,6 @@
 
 @keyframes drawer-in {
   from {
-    opacity: 0;
     transform: translateX(-14px);
   }
 }

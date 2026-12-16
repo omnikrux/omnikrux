@@ -61,6 +61,19 @@ def test_delete_cluster_audited_and_refused_without_audit(app_with_kubeconfig, m
     assert record["kind"] == "clusters" and record["cluster_name"] == cluster["name"]
 
 
+def test_environment_can_be_set_and_is_audited(app_with_kubeconfig):
+    client, _ = app_with_kubeconfig
+    [cluster] = client.get("/api/clusters").json()
+    path = f"/api/clusters/{cluster['id']}"
+    changed = client.patch(path, json={"environment": "production"})
+    assert changed.status_code == 200 and changed.json()["environment"] == "production"
+    assert client.get("/api/clusters").json()[0]["environment"] == "production"
+    assert client.patch(path, json={"environment": "staging"}).status_code == 422
+    assert client.patch("/api/clusters/nope", json={"environment": "unknown"}).status_code == 404
+    [record] = client.get("/api/audit?action=cluster_environment").json()["records"]
+    assert record["outcome"] == "succeeded" and record["name"] == cluster["name"]
+
+
 def test_list_clusters_hides_cloud_endpoint(app_with_kubeconfig):
     from omnikrux.cloud.store import CloudAccountStore
     from omnikrux.security.secrets import SecretBox
@@ -338,7 +351,7 @@ def test_upload_conflict_is_409_and_keeps_the_original(app_with_kubeconfig):
     assert r.status_code == 409
     assert r.json()["detail"] == (
         "A cluster called lab was already uploaded for https://lab-a:6443."
-        " Delete it first to replace it."
+        " Remove it first to replace it."
     )
     clusters = {c["name"]: c for c in client.get("/api/clusters").json()}
     assert sorted(clusters) == ["kind-omnikrux-dev", "lab"]

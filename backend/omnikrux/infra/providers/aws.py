@@ -810,7 +810,7 @@ async def _credentials(s: _Step) -> None:
     s.scan.coverage.append({
         "service": "iam-credentials", "region": "global", "status": status, "count": len(users),
         "action": ", ".join(dict.fromkeys(denied)) or None,
-        "message": None if status == "read" else (bad[0].message if bad else "The report was not ready."),
+        "message": None if status == "read" else (bad[0].message if bad else "AWS was still writing the IAM credential report. Scan again in a few minutes."),
     })  # fmt: skip
 
 

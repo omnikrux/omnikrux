@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkspace } from "./storage";
 import { useMonitoringNav, usePaneNav, useTabNav, useWorkspaceNav } from "./browserHistory";
+import { setMonitoringLeaveCheck } from "../../monitoring/shell/tabState";
 import { kindView } from "./workspace";
 afterEach(cleanup);
 
@@ -227,4 +228,26 @@ it("a link to one object opens its kind on that cluster, filtered to it and open
   const view = result.current.kubernetes.tabs.find(t => t.id === result.current.kubernetes.active)!.view;
   expect(view).toMatchObject({ page: "kind", kind: "rolebindings.rbac.authorization.k8s.io", clusters: ["c1"],
     filters: { namespace: "dev", text: "devs" }, selected: { clusterId: "c1", uid: "b1" }, open: true });
+});
+
+it("a second rule link changes the rule on an open Alerts page, and a page address opens the page (M20 R8, R30)", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ const go=(hash:string)=>act(()=>{ history.replaceState(null,"",hash);window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ const view=()=>result.current.ws.monitoring.tabs.find(t=>t.id===result.current.ws.monitoring.active)!.view;
+ go("#/monitoring/alerts/one");
+ go("#/monitoring/alerts/two");
+ expect(view()).toEqual({page:"alerts",tab:"rules",rule:"two"});
+ go("#/monitoring/sources");
+ expect(view()).toEqual({page:"sources"});
+});
+
+it("a link does not leave a half-written form: it is asked about first (M20)", () => {
+ history.replaceState(null,"","#/monitoring");
+ const {result}=renderHook(()=>{const {ws,dispatch}=useWorkspace(null);return {ws,nav:useTabNav(ws,dispatch)};});
+ const before=result.current.ws.monitoring.tabs;
+ setMonitoringLeaveCheck(()=>true);
+ act(()=>{ history.replaceState(null,"","#/monitoring/sources");window.dispatchEvent(new PopStateEvent("popstate",{state:null})); });
+ setMonitoringLeaveCheck(null);
+ expect(result.current.ws.monitoring.tabs).toEqual(before);
 });

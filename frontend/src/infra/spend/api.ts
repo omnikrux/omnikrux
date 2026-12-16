@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getJson, postJson, putJson } from "../../api/http";
+import { deleteEmpty, getJson, postJson, putJson } from "../../api/http";
 
 export interface Named { name: string; last30: number; month: number }
 export interface SpendAccount {
@@ -22,6 +22,7 @@ export const useSpend = () =>
   useQuery({ queryKey: SPEND_KEY, queryFn: () => getJson<SpendPage>(BASE), refetchInterval: q => (q.state.data?.running ? 3_000 : 60_000) });
 export const refreshSpend = () => postJson<{ started: string[] }>(`${BASE}/refresh`, {});
 export const saveSource = (id: string, body: { bucket: string; prefix: string; region: string }) => putJson(`${BASE}/accounts/${encodeURIComponent(id)}/aws`, body);
+export const removeSource = (id: string) => deleteEmpty(`${BASE}/accounts/${encodeURIComponent(id)}/aws`);
 export const useInvalidateSpend = () => { const c = useQueryClient(); return () => c.invalidateQueries({ queryKey: SPEND_KEY }); };
 
 export const money = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2 }).format(n);

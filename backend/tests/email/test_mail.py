@@ -230,3 +230,10 @@ async def test_a_thread_lists_bcc_and_shows_images_of_every_listed_message(graph
     assert [m["blocked_images"] for m in both.json()["messages"]] == [0, 0]
     one = await graph_app.get("/api/email/threads/acc_1/c1", params={"images": a})
     assert sorted(m["blocked_images"] for m in one.json()["messages"]) == [0, 1]
+
+
+def test_text_of_a_crlf_mail_keeps_the_signature_line():
+    # a reopened draft finds its signature by "\n-- \n": with CRLF it was added a second time
+    raw = b"From: a@example.com\r\nContent-Type: text/plain\r\n\r\nHi\r\n\r\n-- \r\nSig\r\n"
+    shown = mail.read_message(raw, account_id="acc_1", message_id="m", allow_images=False)
+    assert shown["text"] == "Hi\n\n-- \nSig\n"

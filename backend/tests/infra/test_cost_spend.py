@@ -244,3 +244,22 @@ async def test_aws_early_march_still_reads_february(billed):
     )
     await asyncio.gather(*billed.app.state.spend_tasks.values())
     assert read == ["cur/exp/data/BILLING_PERIOD=2027-02/x.csv.gz"]
+
+
+async def test_a_wrong_bucket_is_said_in_words_and_can_be_removed(billed):
+    def missing(*a, **k):
+        raise CloudError("NoSuchBucket", status=404, code="NoSuchBucket")
+
+    billed.app.state.aws_call = missing
+    put = {"bucket": "typo-bills", "region": "eu-west-1"}
+    await billed.client.put("/api/infra/spend/accounts/aws1/aws", json=put)
+    await asyncio.gather(*billed.app.state.spend_tasks.values())
+    got = (await billed.client.get("/api/infra/spend")).json()
+    aws = {a["id"]: a for a in got["accounts"]}["aws1"]
+    assert aws["message"] == "That bucket was not found."
+    assert aws["fix"] == "Check the bucket name and region."
+
+    assert (await billed.client.delete("/api/infra/spend/accounts/aws1/aws")).status_code == 200
+    got = (await billed.client.get("/api/infra/spend")).json()
+    aws = {a["id"]: a for a in got["accounts"]}["aws1"]
+    assert aws["state"] == "setup" and aws["aws"]["bucket"] is None

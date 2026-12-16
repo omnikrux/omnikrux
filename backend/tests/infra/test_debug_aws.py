@@ -306,3 +306,15 @@ async def test_one_missing_group_of_two_leaves_the_security_step_not_sure():
     got = net.check(lb, web, "tcp", 443)
     assert got.verdict == "unsure", got
     assert any(h.verdict == "unsure" and "sg-elsewhere" in h.text for h in got.hops), got.hops
+
+
+async def test_a_database_without_the_public_flag_is_unknown_not_private():
+    db = {
+        "DBInstanceIdentifier": "d",
+        "DBSubnetGroup": {"VpcId": "vpc-1", "Subnets": [{"SubnetIdentifier": "sn-b"}]},
+        "Endpoint": {"Address": "d.local", "Port": 5432},
+        "VpcSecurityGroups": [],
+    }
+    answers = {**world(), ("rds", "describe_db_instances"): {"DBInstances": [db]}}
+    got = (await ends(answers, f"arn:aws:rds:eu-west-1:{ACCT}:db:d", "rds:db"))[0]
+    assert got.internet == net.UNSURE and "didn't say" in got.internet_why

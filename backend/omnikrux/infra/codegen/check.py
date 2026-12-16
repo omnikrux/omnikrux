@@ -116,6 +116,10 @@ _FROM_A_LINK = {"subnet_id", "subnet_ids", "vcn_id", "network", "vpc_config"}
 
 
 _PART = re.compile(r"[a-z0-9-]{1,40}")
+_VERSION = re.compile(r"v?\d[\w.+-]*")
+_AMI = re.compile(r"(ami-[0-9a-f]{3,17}|resolve:ssm:\S+)")
+_INSTANCE = re.compile(r"[a-z][a-z0-9-]*\.[a-z0-9-]+")
+_DB_CLASS = re.compile(r"db\.[a-z0-9.-]+")
 
 
 def secret_name(name: str) -> bool:
@@ -377,6 +381,53 @@ def _digitalocean(type_: str, core: dict, problems: list) -> None:
         problems.append(("core.encryption", "Spaces always encrypts what it holds."))
 
 
+def _formats(provider: str, type_: str, region: str, core: dict, problems: list) -> None:
+    """Values a cloud would only refuse at apply time. Not for adopted ones: the cloud has those."""
+
+    def check(value, pattern, field: str, message: str) -> None:
+        if isinstance(value, str) and value and not pattern.fullmatch(value):
+            problems.append((field, message))
+
+    aws = provider == "aws"
+    if type_ == "database":
+        check(core.get("version"), _VERSION, "core.version", "Use a version number such as 16.")
+    # GKE and DigitalOcean also take "latest"
+    if type_ == "kubernetes" and core.get("version") != "latest":
+        check(core.get("version"), _VERSION, "core.version", "Use a version number such as 1.33.")
+    if aws and type_ == "vm":
+        check(core.get("image"), _AMI, "core.image", "Use an AMI id of this region (ami-...).")
+        check(core.get("size"), _INSTANCE, "core.size", "Use an instance type such as t3.micro.")
+    if aws and type_ == "database":
+        check(core.get("size"), _DB_CLASS, "core.size", "Use a class such as db.t3.micro.")
+    if type_ == "kubernetes" and aws:
+        for i, pool in enumerate(core.get("node_pools") or []):
+            said = "Use an instance type such as t3.medium."
+            check(pool.get("size"), _INSTANCE, f"core.node_pools.{i}.size", said)
+    if type_ == "network":
+        _ranges(provider, region, core, problems)
+
+
+def _ranges(provider: str, region: str, core: dict, problems: list) -> None:
+    """Subnets sit inside the network, apart from each other, in a zone of its region."""
+    whole = ipaddress.ip_network(core["cidr"]) if _cidr(core.get("cidr")) else None
+    seen: list = []
+    for i, s in enumerate(core.get("subnets") or []):
+        part = ipaddress.ip_network(s["cidr"])
+        # Google never gets the network's range: each subnet stands on its own
+        outside = whole and (part.version != whole.version or not part.subnet_of(whole))
+        if outside and provider != "gcp":
+            said = f"This is outside the network's range {whole}."
+            problems.append((f"core.subnets.{i}.cidr", said))
+        if any(part.version == other.version and part.overlaps(other) for other in seen):
+            said = "This overlaps another subnet's range."
+            problems.append((f"core.subnets.{i}.cidr", said))
+        seen.append(part)
+        zone = s.get("zone")
+        if provider == "aws" and zone and not (zone.startswith(region) and zone != region):
+            said = f"Use a zone of {region}, such as {region}a, or leave it empty."
+            problems.append((f"core.subnets.{i}.zone", said))
+
+
 # the names the Build form gives each field; a list's items are counted from 1
 _LABELS = {
     "key": "Name", "account_id": "Account", "region": "Region", "links": "Links",
@@ -490,6 +541,9 @@ def validate(definition: dict, defs: dict | None = None) -> list[dict]:
             _core(kind, value, f"core.{name}", provider, problems)
     if not problems:
         _cloud(provider, type_, core, problems)
+    # shortcut: a value edited on an adopted resource is not checked, when one bites
+    if not problems and not adopted:
+        _formats(provider, type_, definition["region"], core, problems)
     _arguments({k: v for k, v in extras.items() if not str(k).startswith("_")}, "extras", problems)
     for name in ("_scope", "_import_id"):
         if name in extras and not _text(extras[name]):

@@ -54,4 +54,16 @@ describe("spend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/infra/spend/refresh")).toBe(true));
   });
+
+  it("removes a wrong export only after a second press", async () => {
+    const p = page();
+    p.accounts[2].aws = { bucket: "typo-bills", prefix: "", region: "eu-west-1" };
+    const real = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (url === "/api/infra/spend" ? ({ ok: true, status: 200, json: async () => p }) as Response : real(url, init))));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove export" }));
+    expect(calls.some(c => c.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls.find(c => c.method === "DELETE")?.url).toBe("/api/infra/spend/accounts/aw/aws"));
+  });
 });

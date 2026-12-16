@@ -80,7 +80,7 @@ async def rules_out(request: Request) -> list[dict]:
     async with request.app.state.sessionmaker() as session:
         on, settings = await store.rule_config(session)
     return [{"id": r.id, "title": r.title, "source": r.source, "severity": r.severity, "on": r.id in on,
-             "settings": {**R.DEFAULTS, **settings.get(r.id, {})} if r.night else {},
+             "settings": {**R.defaults(r), **settings.get(r.id, {})},
              "tz": "UTC" if r.night else None, "why": r.why, "check": r.check} for r in R.RULES.values()]  # fmt: skip
 
 
@@ -92,9 +92,13 @@ class RuleBody(BaseModel):
 def checked_settings(rule: R.Rule, given: dict) -> dict:
     if not given:
         return {}
-    if not rule.night or set(given) - {"night", "production_only"}:
+    if set(given) - set(R.defaults(rule)):
         raise fail(422, "bad_settings", "This rule has no such setting.")
     out = {}
+    if "leave_out_trivy" in given:
+        if not isinstance(given["leave_out_trivy"], bool):
+            raise fail(422, "bad_settings", "Leave out Trivy is on or off.")
+        out["leave_out_trivy"] = given["leave_out_trivy"]
     if "production_only" in given:
         if not isinstance(given["production_only"], bool):
             raise fail(422, "bad_settings", "Production only is on or off.")
@@ -126,7 +130,7 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
         return {
             "id": rule_id,
             "on": body.on,
-            "settings": {**R.DEFAULTS, **settings} if rule.night else {},
+            "settings": {**R.defaults(rule), **settings},
         }
 
     return await audited(request, "secops_detection_rule_change", "detection rule", rule.title,

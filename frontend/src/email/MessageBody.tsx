@@ -20,7 +20,14 @@ const Frame = memo(function Frame({ message, images }: { message: MailMessage; i
     const frame = ref.current;
     if (!frame) return;
     // the body's own height, not the frame's: the frame may be stretched to the bottom of the reader
-    const measure = () => { const body = frame.contentDocument?.body; if (body) setHeight(body.offsetHeight); };
+    const measure = () => {
+      const doc = frame.contentDocument;
+      if (!doc?.body) return;
+      const root = doc.documentElement;
+      // a wide mail gets a sideways scrollbar, which would cover its last line
+      const bar = root.scrollWidth > root.clientWidth ? (frame.contentWindow?.innerHeight ?? 0) - root.clientHeight : 0;
+      setHeight(doc.body.offsetHeight + bar);
+    };
     const seen = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     seen?.observe(frame);  // a narrower reader makes the text taller
     frame.addEventListener("load", measure);

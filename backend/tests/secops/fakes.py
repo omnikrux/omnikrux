@@ -1,6 +1,8 @@
 """A platform behind S1c's shape, with repos held in memory, and a few stand-in checks."""
 
+import asyncio
 import re
+import sqlite3
 from dataclasses import dataclass, field
 
 from omnikrux.secops import rules
@@ -111,11 +113,33 @@ def scan(files, facts) -> list[rules.Hit]:
     return hits
 
 
+def can_write(state) -> bool:
+    """Whether another writer could start right now: nobody holds Security's database lock."""
+    db = sqlite3.connect(state.sessionmaker.kw["bind"].url.database, timeout=0)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        db.close()
+
+
+async def writable_soon(state) -> bool:
+    """can_write, riding out another task's short write. The caller's own write would never end."""
+    for _ in range(40):
+        if can_write(state):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
 class FakeTools:
     """Trivy and cosign stand-ins: a fresh database, no code hits, and no network."""
 
     def __init__(self, state):
         self.state = state
+        self.writable: list[bool] = []  # can_write, per slow call
         self.hits: list = []
         self.sbom = b'{"components": []}'
         self.refreshed = 0
@@ -151,6 +175,7 @@ class FakeTools:
     async def verify(self, ref, keys, identities, auth):
         from omnikrux.secops.imagefacts import Signature
 
+        self.writable.append(await writable_soon(self.state))
         return Signature("unsigned")
 
 

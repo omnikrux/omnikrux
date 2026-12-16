@@ -42,6 +42,7 @@ const STACK_AT = 760; // same breakpoint as Dock.module.css
 const PANE_MIN = 170; // header, wrapped controls, and room for log lines
 const NARROW_SPLIT_PANE_MIN = 218;
 const STRIP_MIN = 44; // grip and one tab row
+const NARROW_SHARE = 0.4; // on a phone the table and its describe keep most of the screen
 
 /** What a shell is attached to, when that isn't the pod's own container. */
 function shellNote(x: Session): string | undefined {
@@ -340,11 +341,11 @@ export const Dock = memo(function Dock({
 
   const visible = visibleSessions(state);
   const split = visible.length === 2;
-  const max = Math.max(MIN_HEIGHT, Math.floor(viewport.height * MAX_SHARE));
+  const max = Math.max(MIN_HEIGHT, Math.floor(viewport.height * (viewport.width <= STACK_AT ? NARROW_SHARE : MAX_SHARE)));
   const paneRows = split && viewport.width <= STACK_AT ? 2 : 1;
   const paneMin = split && paneRows === 1 && viewport.width <= 1000 ? NARROW_SPLIT_PANE_MIN : PANE_MIN;
   const minimum = Math.min(max, STRIP_MIN + paneMin * paneRows);
-  const height = Math.max(minimum, clampHeight(state.height, viewport.height));
+  const height = Math.max(minimum, Math.min(max, clampHeight(state.height, viewport.height)));
   // Ctrl F belongs to the focused log pane, or the sole visible logs beside a shell.
   const activeLogs = visible.find((x) => x.kind === "logs" && x.id === state.focused)?.id
     ?? visible.find((x) => x.kind === "logs")?.id ?? null;

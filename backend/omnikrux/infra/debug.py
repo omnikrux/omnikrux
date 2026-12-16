@@ -195,7 +195,8 @@ async def health(resource_id: str, request: Request, session: Session) -> dict:
 REACH_BUCKET = {
     True: "Anyone on the internet can reach it.",
     False: "Not public. Only identities under Who can act on it can reach it.",
-    None: "OmniKrux isn't sure whether it is public.",
+    None: "OmniKrux can't tell whether it is public: nothing read from the cloud says either "
+    "way. Block public access on it to be sure.",
 }
 
 

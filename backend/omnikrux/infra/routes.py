@@ -138,6 +138,7 @@ class View:
             "environment": r.environment, "tags": r.tags, "ips": r.ips,
             "current": r.account_id in self.current,
             "expires": r.facts.get("expires") if r.kind == "certificate" else None,
+            "engine": r.cells.get("engine") if r.kind == "database" else None,
         }  # fmt: skip
 
 

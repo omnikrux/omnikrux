@@ -260,7 +260,7 @@ async def search(request: Request, q: Annotated[str, Query(min_length=1, max_len
             if i is None:
                 continue
             where = {"kind": "image", "id": i.key, "tag": i.tag, "digest": i.digest,
-                     "running": bool(i.workloads)}  # fmt: skip
+                     "running": bool(i.workloads), "workloads": i.workloads}  # fmt: skip
         else:
             p = repos.get(r.source_id)
             if p is None:

@@ -152,7 +152,7 @@ describe("Console page states", () => {
   it("explains how to add clusters when there are none", async () => {
     vi.stubGlobal("fetch", routes(() => []));
     renderConsole();
-    expect(await screen.findByText("No clusters yet. Mount your kubeconfig at /kube/config and restart the console.")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Add a kubeconfig in Settings" })).toBeTruthy();
   });
 });
 

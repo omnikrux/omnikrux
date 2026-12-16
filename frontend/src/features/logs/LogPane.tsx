@@ -45,11 +45,15 @@ function Toggle({
   on,
   onChange,
   tone,
+  disabled,
+  title,
 }: {
   label: string;
   on: boolean;
   onChange: (on: boolean) => void;
   tone?: "warn";
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
@@ -57,6 +61,8 @@ function Toggle({
       aria-pressed={on}
       className={`${s.tgl}${tone === "warn" ? ` ${s.warn}` : ""}`}
       onClick={() => onChange(!on)}
+      disabled={disabled}
+      title={title}
     >
       {label}
     </button>
@@ -122,17 +128,19 @@ function Rail({ matches, firstSeq, total, currentSeq }: {
   );
 }
 
-function StatusLine({ status, message, previous, retry }: {
+function StatusLine({ status, message, previous, retry, current }: {
   status: LogStreamStatus;
   message: string | null;
   previous: boolean;
   retry: (() => void) | null;
+  current: () => void;
 }) {
   if (status === "error") {
     return (
       <div className={`${s.foot} ${s.footBad}`} role="alert">
         <span>{message ?? "The log stream failed."}</span>
         {retry && <button type="button" className={s.retry} onClick={retry}>Try again</button>}
+        {previous && <button type="button" className={s.retry} onClick={current}>Show the current run</button>}
       </div>
     );
   }
@@ -476,8 +484,9 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           )}
         </div>
         <Toggle label="Previous" on={previous} onChange={setPrevious} tone="warn" />
-        <Toggle label="Follow" on={follow} onChange={(on) => (on ? jumpToLive() : setFollow(false))} />
-        <Toggle label="Timestamps" on={timestamps} onChange={setTimestamps} />
+        <Toggle label="Follow" on={follow && !previous} onChange={(on) => (on ? jumpToLive() : setFollow(false))}
+          disabled={previous} title={previous ? "A previous run has ended: there is nothing to follow." : undefined} />
+        <Toggle label="Timestamps (UTC)" on={timestamps} onChange={setTimestamps} />
         <Toggle label="Wrap" on={wrap} onChange={setWrap} />
       </div>
 
@@ -514,7 +523,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
         )}
       </div>
 
-      <StatusLine status={status} message={message} previous={previous} retry={retry} />
+      <StatusLine status={status} message={message} previous={previous} retry={retry} current={() => setPrevious(false)} />
     </section>
   );
 }

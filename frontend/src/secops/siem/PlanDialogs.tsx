@@ -13,15 +13,17 @@ const Reason = ({ v, set }: { v: string; set: (v: string) => void }) => (
 );
 
 /** A Kubernetes plan: what will change, then apply, wait for approval if compliance asks, and follow the job. */
-export function KubePlanDialog({ plan, done, onClose }: { plan: Plan; done: string; onClose: () => void }) {
+export function KubePlanDialog({ plan, done, onClose, onAbandon }: { plan: Plan; done: string; onClose: () => void; onAbandon?: () => void }) {
   const apply = useApplyPlan();
   const [typed, setTyped] = useState(""), [reason, setReason] = useState(""), [askReason, setAskReason] = useState(!!plan.needs_reason);
   const res = apply.data, job = useJob(res?.outcome === "started" ? res.job_id : null).data;
   const blocked = plan.blocked.length > 0, locked = blocked || (plan.confirm_text !== null && typed !== plan.confirm_text) || (askReason && !reason.trim());
   const go = () => apply.mutate({ id: plan.plan_id, body: { ...(plan.confirm_text ? { confirm_text: typed } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}) } }, { onError: e => needsReason(e) && setAskReason(true) });
   const phase = !res ? "plan" : res.outcome === "pending" ? "wait" : res.outcome === "started" && job?.state !== "succeeded" ? (job?.state === "failed" || job?.state === "cancelled" ? "failed" : "run") : "done";
+  // Closing before apply leaves nothing behind.
+  const cancel = () => { if (apply.isPending) return; onAbandon?.(); onClose(); };
   return (
-    <Dialog title={plan.title} onClose={onClose} wide>
+    <Dialog title={plan.title} onClose={phase === "plan" ? cancel : onClose} wide>
       {phase === "plan" && <>
         {plan.summary.length > 0 && <ul className={i.lines}>{plan.summary.map(l => <li key={l}>{l}</li>)}</ul>}
         {plan.warnings.map(w => <p key={w} className={i.note}>{w}</p>)}
@@ -30,7 +32,7 @@ export function KubePlanDialog({ plan, done, onClose }: { plan: Plan; done: stri
         {askReason && <Reason v={reason} set={setReason} />}
         <Audit />
         {apply.error && !needsReason(apply.error) && <p className={s.err} role="alert">{failure(apply.error)}</p>}
-        <div className={i.foot}><button className="okx-btn" onClick={onClose}>Cancel</button><button className="okx-btn okx-btn--primary" disabled={locked || apply.isPending} onClick={go}>{plan.apply_label}</button></div>
+        <div className={i.foot}><button className="okx-btn" disabled={apply.isPending} onClick={cancel}>Cancel</button><button className="okx-btn okx-btn--primary" disabled={locked || apply.isPending} onClick={go}>{plan.apply_label}</button></div>
       </>}
       {phase === "wait" && <><p className={i.note}>Waiting for approval. Nothing changes until a second person approves.</p><div className={i.foot}><button className="okx-btn" onClick={onClose}>Close</button></div></>}
       {phase === "run" && <><p aria-live="polite">{job?.message || "Working"}</p><progress aria-label="Progress" value={job?.done ?? 0} max={job?.total || 1} style={{ width: "100%" }} /><div className={i.foot}><button className="okx-btn" onClick={onClose}>Close, it keeps running</button></div></>}

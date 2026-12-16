@@ -91,6 +91,7 @@ function Card({ f, onOpen, onDone }: { f: Finding; onOpen(id: string): void; onD
         <span>{f.resource_type}, {providerOf(f.provider).label}{f.region ? `, ${f.region}` : ""}{f.environment_name ? `, state ${f.environment_name}` : ""}</span>
       </p>
       <p className={styles.why}>{f.why}</p>
+      {f.expires && <p className={styles.note}>Expiry date: {new Date(f.expires).toLocaleDateString()}</p>}
       <p className={styles.fix}><b>Fix</b> {f.fix}</p>
       {f.status === "dismissed" && <p className={styles.note}>Dismissed{f.dismissed_by && ` by ${f.dismissed_by}`}{f.dismissed_at && ` on ${new Date(f.dismissed_at).toLocaleDateString()}`}: {f.reason}</p>}
       {f.status === "resolved" && <p className={styles.note}>Resolved: a later scan no longer found this.</p>}

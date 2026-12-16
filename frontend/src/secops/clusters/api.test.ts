@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toFinding } from "../api";
 import { toClusters, toDetail, toFindings, toKyverno, turnOnBody, type ClustersApi, type FindingsApi, type KyvApi } from "./api";
 
 const cl: ClustersApi = {
@@ -9,9 +10,9 @@ const cl: ClustersApi = {
   no_cluster: null, sources: { clusters: 2, repos: 1, line: "Read 2 clusters and 1 repo with Kubernetes files." },
 };
 const fs: FindingsApi = { findings: [
-  { id: "1", check: "clusters.access.admin", severity: "high", title: "t", repo: null, place: "ns/Kind/n", path: "", line: null, fixable: false, target: { kind: "cluster_object", cluster: "c1" } },
+  { id: "1", check: "clusters.access.admin", severity: "high", title: "t", repo: null, place: "ns/Kind/n", path: "", line: null, fixable: false, target: { kind: "AppProject", source: "live", cluster: "c1" } },
   { id: "2", check: "clusters.gitops.prune", severity: "low", title: "u", repo: { full_name: "acme/g" }, place: "", path: "a.yaml", line: 3, fixable: true, target: { kind: "file" } },
-  { id: "3", check: "clusters.other.x", severity: "low", title: "v", repo: null, place: "", path: "", line: null, fixable: false, target: { kind: "cluster_object" } },
+  { id: "3", check: "clusters.other.x", severity: "low", title: "v", repo: null, place: "", path: "", line: null, fixable: false, target: { kind: "Deployment", source: "live" } },
 ] };
 const kv: KyvApi = {
   defaults: { repo_id: "r1", folder: "kyverno", kind: "ValidatingPolicy", note: "", repos: [{ id: "r1", full_name: "acme/g" }] },
@@ -45,5 +46,14 @@ describe("clusters mapping", () => {
   });
   it("splits steps and drops a pull request that is not open", () => {
     expect(toDetail({ why: "w", steps: "1. a\n2. b", edits: [], fix: { status: "merged", number: "3", url: "https://x" } })).toMatchObject({ steps: ["a", "b"], pr: null });
+  });
+});
+
+describe("what a finding is about", () => {
+  const f = { id: "f", severity: "high" as const, title: "t", repo: null, path: "", line: null, status: "open", first_seen: null, fixable: false };
+  it("names the image, or the cluster instead of its id", () => {
+    const names = new Map([["c1", "prod-eu"]]);
+    expect(toFinding({ ...f, place: "c1/ns/Kind/n", target: { source: "live" } }, 0, names).repo).toBe("prod-eu/ns/Kind/n");
+    expect(toFinding({ ...f, place: "x", target: { image: "ghcr.io/acme/api" } }, 0, names).repo).toBe("ghcr.io/acme/api");
   });
 });

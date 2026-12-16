@@ -207,7 +207,7 @@ class Connector(Protocol):
     async def label_values(
         self,
         t: SourceTransport,
-        label: str,
+        label: str | None,
         *,
         matchers: Sequence[Matcher],
         limit: int = 1000,
@@ -218,7 +218,8 @@ class Connector(Protocol):
         """The label's values, at most `limit` in the tool's order. With a `selector`, only
         series it selects count, with `matchers` added to it by the language's injector
         (`FilterError` when they can't be); without one, `matchers` alone narrow the series.
-        `start` and `end` (seconds) bound the time searched."""
+        `start` and `end` (seconds) bound the time searched. A `label` of None (PromQL only)
+        asks for the label names instead."""
         ...
 
     async def alerting(

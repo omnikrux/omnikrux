@@ -210,6 +210,7 @@ function SourceFacts({ source: x, health: h, reading }: { source: SourceOut; hea
         <i className={s.pip} aria-hidden="true" />{reading ? "Checking…" : stateWords(h, x.type)}{age ? ` · ${age}` : ""}
       </span>
       <span className={s.used} title={used}>{used}</span>
+      {state === "down" && h.message && <span className={s.why}>{h.message}</span>}
     </div>
   );
 }

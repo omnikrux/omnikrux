@@ -18,7 +18,7 @@ import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
-  toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections,
+  toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
   useFinding, useFindings, useOpenFix, useReopen, useRepos, useScan, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
@@ -60,8 +60,8 @@ export default function SecopsApp() {
   useEffect(() => { if (was.current && !running) void qc.invalidateQueries({ queryKey: ["secops"] }); was.current = running; }, [running, qc]);
   const repoRows = (repos.data ?? []).map(r => toRepo(r, connections));
   const now = Date.now();
-  const findings = (open.data?.findings ?? []).map(f => toFinding(f, now));
   const cl = useClusters(), clf = useClusterFindings();
+  const findings = (open.data?.findings ?? []).map(f => toFinding(f, now, clusterNames(cl.data)));
   const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
   const loading = conns.isPending;
 
@@ -81,7 +81,7 @@ export default function SecopsApp() {
   else if (at.page === "where") body = <WhereScreen query={at.id ?? ""} />;
   else if (at.page === "settings") body = <SettingsScreen admin={admin} />;
   else if (at.page === "pipelines") body = <PipelinesScreen at={at.pipeline} scanning={running} />;
-  else if (at.page === "repos") body = <Repositories repos={repoRows} />;
+  else if (at.page === "repos") body = <Repositories repos={repoRows} failed={scanView.state === "idle" ? scanView.failed : null} />;
   else if (at.page === "connections") body = <ConnectionsPage conns={connections} admin={admin} />;
   else if (at.page === "siem") body = <SiemPage admin={admin} />;
   else if (at.page === "detections") body = <DetectionsScreen operator={operator} admin={admin} />;
@@ -97,15 +97,17 @@ export default function SecopsApp() {
   );
 }
 
+const clusterNames = (d?: { clusters: { id: string; name: string }[] }) => new Map(d?.clusters?.map(c => [c.id, c.name]));
 const STATUSES = ["open", "accepted", "fixed", "gone"] as const;
 function AllFindings({ poll }: { poll: boolean }) {
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("open");
   const q = useFindings(status, poll);
-  const rows = (q.data?.findings ?? []).map(f => toFinding(f, Date.now()));
+  const names = clusterNames(useClusters().data);
+  const rows = (q.data?.findings ?? []).map(f => toFinding(f, Date.now(), names));
   return (
     <>
       <Head title="Findings" action={<div className={s.seg} role="group" aria-label="Status">{STATUSES.map(x => <button key={x} aria-pressed={status === x} onClick={() => setStatus(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>}>
-        Everything found in pipeline files and Dockerfiles, worst first.
+        Everything Security found, worst first.
       </Head>
       {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p> : rows.length ? <FindingsTable findings={rows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} /> : <Empty title={`No ${status} findings`}>Nothing to show here.</Empty>}
       {q.data?.truncated && <p className={s.tiny}>Only the first 2000 are shown.</p>}
@@ -115,6 +117,7 @@ function AllFindings({ poll }: { poll: boolean }) {
 
 function Finding({ id, operator, repoRows }: { id: string; operator: boolean; repoRows: ReturnType<typeof toRepo>[] }) {
   const q = useFinding(id);
+  const names = clusterNames(useClusters().data);
   const fix = useOpenFix();
   const accept = useAccept();
   const reopen = useReopen();
@@ -125,7 +128,7 @@ function Finding({ id, operator, repoRows }: { id: string; operator: boolean; re
   const platform = r?.platform ?? "";
   const err = fix.error ?? accept.error ?? reopen.error;
   return (
-    <FindingPage f={toDetail(f, platform, r?.score ?? null, Date.now())} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
+    <FindingPage f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
       busy={fix.isPending || accept.isPending || reopen.isPending} error={err ? failure(err) : null}
       onBack={() => go("overview")} onOpenFix={() => fix.mutate(id)} onReopen={() => reopen.mutate(id)}
       onAccept={a => accept.mutate({ id, ...a }, { onSuccess: () => go("overview") })} />
@@ -136,22 +139,28 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
   const [adding, setAdding] = useState(false);
   const add = useAddConnection();
   const change = useChangeConnection();
+  const remove = useRemoveConnection();
+  const writeError = change.error ?? remove.error;
   return (
     <>
       {conns.length > 0 && change.error && <p className={s.err} role="alert">{failure(change.error)}</p>}
-      <ConnectionsList conns={conns} admin={admin} busy={change.isPending} onConnect={() => setAdding(true)} onChange={change.mutate} />
+      <ConnectionsList conns={conns} admin={admin} busy={change.isPending || remove.isPending} writeError={writeError ? failure(writeError) : null}
+        onDialogClose={() => { change.reset(); remove.reset(); }} onRemove={(id, done) => remove.mutate(id, { onSuccess: done })}
+        onConnect={() => setAdding(true)} onChange={(b, done) => change.mutate(b, { onSuccess: done })} />
       {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
       <Registries admin={admin} />
     </>
   );
 }
 
-function ConnectionsList({ conns, admin, busy, onConnect, onChange }: { conns: ConnApi[]; admin: boolean; busy: boolean; onConnect: () => void; onChange: (c: { id: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] }) => void }) {
+type Change = { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] };
+function ConnectionsList({ conns, admin, busy, writeError, onConnect, onChange, onRemove, onDialogClose }: { conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
   // Repos to tick come from the connection's own list; one query per connection in Chosen mode.
   const lists = useConnectionRepos(conns);
   const views = conns.map((c, i) => toConnection(c, lists[i]?.data ?? []));
   return (
     <Connections connections={views} canEdit={admin} busy={busy} onConnect={onConnect}
+      writeError={writeError} onRemove={onRemove} onDialogClose={onDialogClose} onEdit={(id, b, done) => onChange({ id, ...b }, done)}
       onMode={(id, mode) => onChange({ id, mode })} onExclude={(id, excluded) => onChange({ id, excluded })}
       onChoose={(id, repo, on) => { const c = conns.find(x => x.id === id)!; onChange({ id, chosen: on ? [...c.chosen, repo] : c.chosen.filter(x => x !== repo) }); }} />
   );

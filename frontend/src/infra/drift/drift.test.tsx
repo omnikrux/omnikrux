@@ -171,6 +171,14 @@ describe("drift decisions", () => {
     expect(await screen.findByText(/Accepted all 2 changes into code/)).toBeTruthy();
   });
 
+  it("says there is nothing to compare, not that all is well, when no environment can be compared", async () => {
+    rows = [];
+    routes["GET /api/infra/environments"] = () => [200, { environments: [{ id: "e1", service: "shop", name: "prod", status: "draft", from_cloud: false, last_apply_at: null, account_ids: [], snapshots: [], definitions: [], secrets: [] }], suggested: [] }];
+    open();
+    expect(await screen.findByText(/Nothing to compare yet/)).toBeTruthy();
+    expect(screen.queryByText(/matches its code/)).toBeNull();
+  });
+
   it("does not claim a match it cannot know, and checks now", async () => {
     rows = [];
     routes["POST /api/infra/drift/check"] = () => [202, { hours: 6, checked_at: iso(), next_at: null, checking: true }];

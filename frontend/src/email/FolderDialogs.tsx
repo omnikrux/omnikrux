@@ -59,7 +59,7 @@ export function FolderDialog({ job, onClose, done }: { job: FolderJob; onClose()
         <p id="folder-name-error" className={s.error} role="alert" style={{ minHeight: "1.45em" }}>{problem ?? error}</p>
         <div className={s.actions}>
           <button type="button" className={s.ghost} onClick={onClose}>Cancel</button>
-          <button type="submit" className={s.primary} disabled={busy || !trimmed || !!problem || unchanged}>{job.kind === "new" ? "Create folder" : "Rename folder"}</button>
+          <button type="submit" className={s.primary} disabled={busy || !trimmed || !!problem || unchanged}>{job.kind === "new" ? (busy ? "Creating…" : "Create folder") : busy ? "Renaming…" : "Rename folder"}</button>
         </div>
       </form>
     </Dialog>

@@ -143,4 +143,26 @@ describe("curated suggestions in search", () => {
     const [top] = findPanels(buildFinderIndex(CAT), "requests");
     expect(top.legend).toBe(top.title === "Request rate" ? "{{route}}" : top.title);
   });
+
+  it("disk full finds the node filesystem metric (M20 R18)", () => {
+    const node = buildFinderIndex(catalog([gauge("node_filesystem_avail_bytes", ["instance", "mountpoint"], 8)]));
+    expect(findPanels(node, "disk full")[0]?.expr).toContain("node_filesystem_avail_bytes");
+  });
+
+  it("network metrics keep their series: they carry no container label (M20)", () => {
+    const bare = buildFinderIndex(catalog([counter("container_network_receive_bytes_total", [], 0)]));
+    expect(findPanels(bare, "network by namespace")[0]?.expr).toBe(
+      "sum by (namespace) (rate(container_network_receive_bytes_total[$__rate_interval]))");
+  });
+
+  it("by namespace and per node work when the source listed no series (M20 R3)", () => {
+    const bare = buildFinderIndex(catalog([
+      gauge("container_memory_cache", [], 0), gauge("container_memory_working_set_bytes", [], 0),
+      counter("container_cpu_usage_seconds_total", [], 0),
+    ]));
+    const [memory] = findPanels(bare, "memory by namespace");
+    expect(memory.expr).toBe('sum by (namespace) (container_memory_working_set_bytes{container!=""})');
+    const [cpu] = findPanels(bare, "cpu per node");
+    expect(cpu.expr).toBe('sum by (instance) (rate(container_cpu_usage_seconds_total{container!=""}[$__rate_interval]))');
+  });
 });

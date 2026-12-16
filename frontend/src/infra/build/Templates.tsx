@@ -8,6 +8,7 @@ import { plural } from "../discovery/parts";
 import { useAccountRegions, type Cost } from "./api";
 import { about, CostNote } from "./Cost";
 import { Panel } from "./Environments";
+import { exampleOf } from "./model";
 import { costOfUse, previewUse, removeTemplate, useTemplate, useTemplates, type Template, type TemplateRow, type UseBody, type UsePreview } from "./templatesApi";
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
@@ -17,10 +18,9 @@ const PREFIX = "[a-z](-?[a-z0-9])*";
 const NAMES: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", oci: "Oracle Cloud", hetzner: "Hetzner", digitalocean: "DigitalOcean", proxmox: "Proxmox", vsphere: "VMware" };
 const SAVE_HINT = "Open an environment and choose Save as template to keep its design here.";
 
-function Row({ row, value, onChange, disabled }: { row: TemplateRow; value: string | number | boolean | undefined; onChange(v: string | boolean): void; disabled: boolean }) {
+function Row({ row, label, hint, value, onChange, disabled }: { row: TemplateRow; label: string; hint?: string; value: string | number | boolean | undefined; onChange(v: string | boolean): void; disabled: boolean }) {
   const id = `okx-tp-${row.key}-${row.path}`;
   const shown = value ?? row.value ?? "";
-  const label = `${row.key} ${row.label.toLowerCase()}`;
   return (
     <div className={styles.fl} data-changed={value !== undefined || undefined}>
       {typeof row.value === "boolean"
@@ -35,7 +35,7 @@ function Row({ row, value, onChange, disabled }: { row: TemplateRow; value: stri
         <input id={id} className={shared.field} type={typeof row.value === "number" ? "number" : "text"} min={typeof row.value === "number" ? 0 : undefined}
           placeholder={row.missing ? `Fill in ${row.label.toLowerCase()}` : undefined} value={String(shown)} disabled={disabled} onChange={e => onChange(e.target.value)} />
       )}
-      {row.missing && <small>Needed before a plan can be made.</small>}
+      {(hint || row.missing) && <small>{[hint, row.missing && "Needed before a plan can be made."].filter(Boolean).join(" ")}</small>}
     </div>
   );
 }
@@ -90,7 +90,7 @@ export function UsePanel({ template, accounts, onClose }: { template: Template; 
   const priced = cost && about(cost);
   return (
     <Panel title={`Use ${template.name}${template.starter ? ` on ${NAMES[template.cloud] ?? template.cloud}` : ""}`} onClose={onClose}>
-      {mine.length === 0 ? <p className={shared.alert}><span>This starter needs {/^[AEIO]/.test(NAMES[template.cloud] ?? template.cloud) ? "an" : "a"} {NAMES[template.cloud] ?? template.cloud} login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p> : (
+      {mine.length === 0 ? <p className={shared.alert}><span>This starter needs {/^[AEIO]/.test(NAMES[template.cloud] ?? template.cloud) ? "an" : "a"} {NAMES[template.cloud] ?? template.cloud} login. <a href="#/settings/cloud-accounts">Add a cloud account in Settings</a></span></p> : (
         <form className={shared.pathForm} onSubmit={submit}>
           <p className={shared.hint}>{template.description} It makes a new environment with its own secrets and a plan to review. Nothing is created until you apply the plan.</p>
           <label className={styles.fl}><span>Service</span><input className={shared.field} required pattern={KEY} maxLength={63} placeholder="shop" value={service} onChange={e => setService(e.target.value.trim())} /></label>
@@ -109,7 +109,10 @@ export function UsePanel({ template, accounts, onClose }: { template: Template; 
           {preview && preview.rows.length > 0 && (
             <fieldset className={styles.replicaFields} disabled={busy}>
               <legend>Parameters</legend>
-              {preview.rows.map(r => <Row key={`${r.key}:${r.path}`} row={r} disabled={busy} value={values[`${r.key}:${r.path}`]} onChange={v => setValues(x => ({ ...x, [`${r.key}:${r.path}`]: v }))} />)}
+              {preview.rows.map(r => <Row key={`${r.key}:${r.path}`} row={r} disabled={busy}
+                // the block's name only where two rows would read the same
+                label={preview.rows.filter(x => x.label === r.label).length > 1 ? `${r.label} (${r.key})` : r.label}
+                hint={r.path === "core.image" ? exampleOf("vm.image", mine.find(a => a.id === accountId)?.provider ?? template.cloud)?.hint : undefined} value={values[`${r.key}:${r.path}`]} onChange={v => setValues(x => ({ ...x, [`${r.key}:${r.path}`]: v }))} />)}
             </fieldset>
           )}
           {preview && preview.not_carried.length > 0 && (
@@ -191,7 +194,7 @@ export default function Templates({ o }: { o: Overview }) {
                 )}
               </div>
             ))}
-            {o.accounts.length === 0 && <p className={shared.alert}><span>A starter needs a cloud login. <a href="#/settings/kubernetes">Add a cloud account in Settings</a></span></p>}
+            {o.accounts.length === 0 && <p className={shared.alert}><span>A starter needs a cloud login. <a href="#/settings/cloud-accounts">Add a cloud account in Settings</a></span></p>}
           </section>
         </>
       )}

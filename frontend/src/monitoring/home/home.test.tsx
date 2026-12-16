@@ -119,7 +119,7 @@ describe("Monitoring Home", () => {
   });
 
   it("All quiet line is shown", async () => {
-    seedHealthy();
+    seedHealthy({ health: { s1: health("up", 5), s2: health("up", 5) } });
     renderMonitoringApp();
     expect(await screen.findByText("All quiet · no alert rules yet")).toBeTruthy();
   });
@@ -185,8 +185,15 @@ describe("Monitoring Home", () => {
     expect(await screen.findByRole("tab", { name: /Silences/, selected: true })).toBeTruthy();
   });
 
+  it("an unreachable source shows a warning instead of All quiet (M20 R1)", async () => {
+    seedHealthy({ health: { s1: health("up", 5), s2: health("down", 0, "connection refused") }, overview: overviewOf({}) });
+    renderMonitoringApp();
+    expect(await screen.findByRole("button", { name: /1 source can't be reached/ })).toBeTruthy();
+    expect(screen.queryByText(/All quiet/)).toBeNull();
+  });
+
   it("All quiet counts rules", async () => {
-    const api = seedHealthy({ overview: overviewOf({}, { rules: 3 }) });
+    const api = seedHealthy({ health: { s1: health("up", 5), s2: health("up", 5) }, overview: overviewOf({}, { rules: 3 }) });
     const view = renderMonitoringApp();
     expect(await screen.findByText("All quiet · 3 rules, none firing")).toBeTruthy();
     view.unmount();

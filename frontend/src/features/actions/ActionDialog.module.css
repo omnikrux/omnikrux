@@ -259,3 +259,6 @@
   cursor: pointer;
   color: var(--muted);
 }
+
+/* Drain lists its pods one per line. */
+.note { white-space: pre-line; }

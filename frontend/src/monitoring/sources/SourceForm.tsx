@@ -425,7 +425,7 @@ export function SourceForm(props: SourceFormProps) {
       <div ref={actions} className={s.actions}>
         {/* aria-disabled, not disabled: a pressed button keeps the keyboard while it waits. */}
         <button type="button" className={s.secondary} onClick={() => void test()} aria-disabled={busy || testing || undefined}>
-          {testing ? "Testing…" : initial ? "Test" : "Test connection"}
+          {testing ? "Testing…" : "Test connection"}
         </button>
         <span className={s.spacer} />
         <button type="button" className={s.secondary} onClick={() => { if (!busyRef.current) { release(); onCancel(); } }} aria-disabled={busy || undefined}>Cancel</button>

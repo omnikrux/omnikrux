@@ -57,7 +57,7 @@ function CodeCard({ env }: { env: Environment }) {
         </dl>
         {repo.error && <p className={shared.alert} data-tone="bad" role="alert">{repo.error.message}</p>}
       </Fragment>)}
-      <p className={shared.hint}>The code as last applied. Secrets are variables, so they are not in it.</p>
+      <p className={shared.hint}>{env.last_apply_at ? "The code as last applied." : "The code OmniKrux keeps for this state. It was never applied."} Secrets are variables, so they are not in it.</p>
       <div><Download url={archiveUrl.environment(env.id)} fileName={`${folderPart(env.service)}-${folderPart(env.name)}.zip`} label="Download the code" /></div>
     </section>
   );

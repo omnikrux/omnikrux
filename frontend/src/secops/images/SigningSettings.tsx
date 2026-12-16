@@ -4,7 +4,7 @@ import s from "../Secops.module.css";
 import i from "./Images.module.css";
 import type { SigningView } from "./model";
 
-type Props = { value: SigningView; canEdit: boolean; busy: boolean; error: string | null; onSave: (next: Pick<SigningView, "identities" | "keys">) => void };
+type Props = { value: SigningView; canEdit: boolean; busy: boolean; error: string | null; onSave: (next: Pick<SigningView, "identities" | "keys">, done?: () => void) => void };
 
 /** Who counts as "ours" when an image is signed. The defaults come from the connected orgs and cannot be removed. */
 export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) {
@@ -13,14 +13,14 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
   const [name, setName] = useState("");
   const [pem, setPem] = useState("");
   const [bad, setBad] = useState<string | null>(null);
-  const save = (n: Partial<Pick<SigningView, "identities" | "keys">>) => onSave({ identities: value.identities, keys: value.keys, ...n });
+  const save = (n: Partial<Pick<SigningView, "identities" | "keys">>, done?: () => void) => onSave({ identities: value.identities, keys: value.keys, ...n }, done);
   const addIdentity = () => {
     try { new RegExp(identity); } catch { setBad("That identity is not a valid pattern."); return; }
-    setBad(null); save({ identities: [...value.identities, { name: identity.trim().slice(0, 100), issuer: issuer.trim(), identity: identity.trim() }] }); setIssuer(""); setIdentity("");
+    setBad(null); save({ identities: [...value.identities, { name: identity.trim().slice(0, 100), issuer: issuer.trim(), identity: identity.trim() }] }, () => { setIssuer(""); setIdentity(""); });
   };
   const addKey = () => {
     if (!/-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----/.test(pem)) { setBad("Paste a public key, from BEGIN PUBLIC KEY to END PUBLIC KEY."); return; }
-    setBad(null); save({ keys: [...value.keys, { name: name.trim(), pem: pem.trim() }] }); setName(""); setPem("");
+    setBad(null); save({ keys: [...value.keys, { name: name.trim(), pem: pem.trim() }] }, () => { setName(""); setPem(""); });
   };
   const off = !canEdit || busy;
   return (

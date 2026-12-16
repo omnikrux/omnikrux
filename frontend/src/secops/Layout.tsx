@@ -25,7 +25,7 @@ export function Layout({ page, onPage, scan, counts, canScan, onScan, admin, chi
           {admin && item("settings", "Settings")}
           <div className={s.scanline}>
             {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} style={{ width: "100%" }} /></>
-              : <><b>{scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>Scans every day. {scan.repos} {scan.repos === 1 ? "repo" : "repos"} read.</>}
+              : <><b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>Scans every day. {scan.repos} {scan.repos === 1 ? "repo" : "repos"} read.</>}
           </div>
         </nav>
         <main className={`${s.island} ${s.main}`}>{children}</main>
