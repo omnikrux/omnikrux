@@ -263,6 +263,7 @@ async def api_finding(sec, app_for, by_tag: dict[str, tuple[Vuln, ...]]):
     sec.state.make_registry = lambda *a, **k: reg
 
     async def scan(ref, cache, auth):
+        sec.state.tools.writable.append(fakes.can_write(sec.state))
         return ImageScan(ref, by_tag[ref.tag], (), b'{"components": []}', None)
 
     sec.state.tools.scan_image = scan
@@ -298,6 +299,12 @@ async def test_a_newer_tag_that_fixes_gives_a_fix_pr_for_dockerfile_and_manifest
         "-    - image: ghcr.io/acme/api:1.0.0\n+    - image: ghcr.io/acme/api:1.0.1\n"
         in fix["diff"]
     )
+
+
+async def test_a_scan_holds_no_database_lock_while_it_waits_on_the_network(sec, app_for):
+    better = (Vuln("CVE-2", "high", "zlib", "1.2", "1.3", "bad"),)
+    await api_finding(sec, app_for, {"1.0.0": OLD, "1.0.1": better, "1.0.2": better})
+    assert len(sec.state.tools.writable) > 2 and all(sec.state.tools.writable)
 
 
 async def test_a_newer_tag_with_a_new_critical_gives_written_steps_only(sec, app_for):
