@@ -338,7 +338,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
         <StatusBadge status={env.status} unchecked={check?.status === "failed"} />
         {driftCount > 0 && !planId && !code && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-pressed={driftOpen} onClick={() => { setView("main"); setDriftOpen(o => view !== "main" || !o); }}>Drift {driftCount}</button>}
         <label className={styles.protect}>
-          <input type="checkbox" checked={env.protected} disabled={acting || !can} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
+          <input type="checkbox" title="A plan that destroys something asks for the name of the state first." checked={env.protected} disabled={acting || !can} onChange={e => act(async () => onEnv({ ...env, ...(await patchEnvironment(env.id, { protected: e.target.checked })) }))} />
           Protected
         </label>
         <span className={shared.push} />
@@ -370,7 +370,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
-      {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/kubernetes">Add the login in Settings</a></span></p>}
+      {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/cloud-accounts">Add the login in Settings</a></span></p>}
       {!planId && !lost && [...reasons].filter(([, blocks]) => blocks.size > 1).map(([message, blocks]) => (
         <div key={message} className={shared.alert} data-tone="warn">
           <span>{blocks.size} blocks need attention: {message}</span>

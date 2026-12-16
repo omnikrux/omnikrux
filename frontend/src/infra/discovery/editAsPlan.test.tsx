@@ -27,6 +27,13 @@ function api({ step = "done", refuse = "", accepted = false, taken = false } = {
   }));
   return sent;
 }
+/** Opens the confirm and says yes, unless the code is written and there is nothing to ask. */
+function ask() {
+  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  const yes = screen.queryByRole("button", { name: "Write the code" });
+  if (yes) fireEvent.click(yes);
+}
+
 function show(resource: object = record) {
   render(<QueryClientProvider client={new QueryClient()}><EditAsPlan resource={resource as never} /></QueryClientProvider>);
 }
@@ -36,7 +43,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); locati
 it("puts the resource in its own accepted state, writes it and opens the plan editor", async () => {
   const sent = api();
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
   expect(sent).toEqual([
     { path: "split/move", body: { resource_ids: ["r9"], to: "new", new_name: "a-www-shop-example" } },
@@ -49,11 +56,11 @@ it("puts the resource in its own accepted state, writes it and opens the plan ed
 it("says what the server refused, and opens code already written without asking for it", async () => {
   const sent = api({ refuse: "split/move" });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   expect((await screen.findByRole("alert")).textContent).toContain("That state is an environment now. Change it in Build.");
   cleanup();
   show({ ...record, status: "in_code", ownership: { status: "codable", environment_id: "e2" } });
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   expect(location.hash).toBe("#/infra/build/e2");
   expect(sent).toHaveLength(1);
 });
@@ -74,7 +81,7 @@ it("proposes first when the split is out of date, and accepts a state it has to 
     return answer({ status: now, states: [{ id: "one", count: 1, accepted: false }] });
   }));
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   await waitFor(() => expect(location.hash).toBe("#/infra/build/e3"), { timeout: 6000 });
   expect(sent).toEqual(["split", "split/accept", "codify/adopt"]);
 }, 10_000);
@@ -88,7 +95,7 @@ it("is not offered for what the cloud made", () => {
 it("writes the accepted state it is in, with that state's other members, and opens the plan editor", async () => {
   const sent = api({ accepted: true });
   show({ ...record, state_id: "dns" });
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
   expect(sent).toEqual([{ path: "codify/adopt", body: { resource_id: "r9", state_id: "dns" } }]);
 });
@@ -96,7 +103,17 @@ it("writes the accepted state it is in, with that state's other members, and ope
 it("takes the next name when a state already has the resource's", async () => {
   const sent = api({ taken: true });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  ask();
   await waitFor(() => expect(location.hash).toBe("#/infra/build/e1"));
   expect(sent.filter(x => x.path === "split/move").map(x => (x.body as { new_name: string }).new_name)).toEqual(["a-www-shop-example", "a-www-shop-example-2"]);
+});
+
+it("sends nothing until the person agrees, and Cancel sends nothing at all", () => {
+  const sent = api();
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
+  expect(screen.getByRole("group", { name: /Write the code for/ }).textContent).toContain("Nothing in the cloud changes");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("group", { name: /Write the code for/ })).toBeNull();
+  expect(sent).toHaveLength(0);
 });

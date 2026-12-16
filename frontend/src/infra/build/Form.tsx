@@ -40,20 +40,23 @@ function Input({ f, value, onChange, certificates, invalid, example }: { f: Fiel
   );
 }
 
+// "Subnets" names the list, "Subnet" one row of it
+const one = (label: string) => label.replace(/s$/, "");
+
 function Rows({ f, value, onChange, certificates, path, provider }: { f: Field; value: unknown; onChange(v: Rec[]): void; certificates: string[]; path: string; provider: string }) {
   const rows = Array.isArray(value) ? value as Rec[] : [];
   return (
     <>
       {rows.map((row, i) => (
         <fieldset key={i} className={styles.row}>
-          <legend>{f.label} {i + 1}</legend>
+          <legend>{one(f.label)} {i + 1}</legend>
           {f.fields!.map(c => (
             <label key={c.name} className={styles.fl}>
               <span>{c.label}</span>
               <Input f={c} value={row[c.name]} certificates={certificates} example={exampleOf(`${path}.${c.name}`, provider)} onChange={v => onChange(rows.map((r, j) => (j === i ? { ...r, [c.name]: v } : r)))} />
             </label>
           ))}
-          <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${f.label} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
+          <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${one(f.label)} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
         </fieldset>
       ))}
       <button type="button" className={`${shared.btn} ${shared.btnSm}`} onClick={() => onChange([...rows, blank(f.fields!)])}>Add to {f.label.toLowerCase()}</button>

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PathOut } from "./api";
 import Canvas from "./Canvas";
+import { dbPort } from "./PathCheck";
 import InfraApp from "./InfraApp";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -159,6 +160,19 @@ describe("canvas", () => {
     expect(screen.getByLabelText(/subnet-a, subnet/)).toBeTruthy();
   });
 
+  it("takes the pointer only once a press turns into a drag, so a click still reaches the block", async () => {
+    const taken = vi.fn();
+    Element.prototype.setPointerCapture = taken;
+    show(null);
+    const view = await screen.findByRole("group", { name: /^Canvas\./ });
+    fireEvent.pointerDown(view, { pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(view, { pointerId: 1, clientX: 11, clientY: 10 });
+    expect(taken).not.toHaveBeenCalled();
+    fireEvent.pointerMove(view, { pointerId: 1, clientX: 40, clientY: 10 });
+    expect(taken).toHaveBeenCalled();
+    delete (Element.prototype as { setPointerCapture?: unknown }).setPointerCapture;
+  });
+
   it("names no rule on a path that is reachable", async () => {
     show({ ...blocked, verdict: "reachable" });
     await screen.findByText("Peering to another account is not drawn.");
@@ -176,4 +190,8 @@ describe("canvas", () => {
     expect(container.querySelector("svg")?.textContent).toContain("No rule in db-sg allows TCP 5432");
     expect(container.querySelector('[data-state="path"]')?.getAttribute("aria-label")).toMatch(/web-1/);
   });
+});
+
+it("prefills the port each database engine listens on", () => {
+  expect(["MySQL 8.4", "MariaDB 11", "SQL Server 2022", "Oracle 19c", "PostgreSQL 16", ""].map(dbPort)).toEqual(["3306", "3306", "1433", "1521", "5432", "5432"]);
 });

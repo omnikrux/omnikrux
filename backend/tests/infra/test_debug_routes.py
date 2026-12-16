@@ -218,7 +218,7 @@ async def test_access_reach_and_act(infra, debug):
     assert act["total"] == 1 and act["grants"][0]["unsure"] == "aws:SourceIp"
     assert act["grants"][0]["resource_id"] == rid("/sg/web") and act["notes"]
     bucket = (await infra.client.get(f"/api/infra/resources/{rid('/bucket/logs')}/access")).json()
-    assert bucket["reach"]["note"] == "OmniKrux isn't sure whether it is public."
+    assert bucket["reach"]["note"].startswith("OmniKrux can't tell whether it is public")
     assert bucket["reach"]["fetched_at"] == NOW.isoformat() and bucket["act"]["total"] == 1
 
 
@@ -266,7 +266,7 @@ async def test_canvas_of_an_environment_draws_its_networks_and_the_rest(infra, d
 @pytest.mark.parametrize("provider,public,said", [
     ("aws", True, "Anyone on the internet can reach it."),
     ("aws", False, "Not public. Only identities under Who can act on it can reach it."),
-    ("azure", True, "OmniKrux isn't sure whether it is public."),
+    ("azure", True, "OmniKrux can't tell whether it is public: nothing read from the cloud says either way. Block public access on it to be sure."),
 ])  # fmt: skip
 async def test_a_buckets_reach_comes_from_the_public_fact(infra, debug, provider, public, said):
     async with infra.app.state.sessionmaker() as session:

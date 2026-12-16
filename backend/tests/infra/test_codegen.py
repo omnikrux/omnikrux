@@ -484,12 +484,12 @@ def test_a_network_without_the_subnets_needed_is_a_problem(subnets, expected):
     ]
     network = make("aws", "net", "network", {"cidr": "10.0.0.0/16", "subnets": listed})
     link = [{"kind": "network", "to": "net"}]
-    web = make("aws", "web", "vm", {"size": "small", "image": "ubuntu-24.04"}, links=link)
+    web = make("aws", "web", "vm", {"size": "t3.micro", "image": "ami-12345678"}, links=link)
     db = make(
         "aws",
         "db",
         "database",
-        {"engine": "postgres", "version": "16", "size": "small", "storage_gb": 20},
+        {"engine": "postgres", "version": "16", "size": "db.t3.micro", "storage_gb": 20},
         links=link,
     )
     defs = {d["key"]: d for d in (network, web, db)}
@@ -500,6 +500,38 @@ def test_a_network_without_the_subnets_needed_is_a_problem(subnets, expected):
     if len(subnets) == 2:  # a Local Zone is a zone of its own, not another "a"
         listed[1]["zone"] = "eu-west-1-bos-1a"
         assert codegen.validate(db, defs) == []
+
+
+@pytest.mark.parametrize(
+    "type_,core,field",
+    [
+        ("vm", {"size": "huge", "image": "ami-12345678"}, "core.size"),
+        ("vm", {"size": "t3.micro", "image": "not-an-ami"}, "core.image"),
+        ("database", {"engine": "postgres", "version": "abc", "size": "db.t3.micro",
+                      "storage_gb": 20}, "core.version"),
+        ("network", {"cidr": "10.0.0.0/16", "subnets": [{"name": "a", "cidr": "10.9.0.0/24"}]},
+         "core.subnets.0.cidr"),
+        ("network", {"cidr": "10.0.0.0/16", "subnets": [{"name": "a", "cidr": "10.0.0.0/24"},
+                                                        {"name": "b", "cidr": "10.0.0.0/25"}]},
+         "core.subnets.1.cidr"),
+        ("network", {"cidr": "10.0.0.0/16",
+                     "subnets": [{"name": "a", "cidr": "10.0.0.0/24", "zone": "zzz"}]},
+         "core.subnets.0.zone"),
+    ],
+)  # fmt: skip
+def test_a_value_the_cloud_would_refuse_is_a_problem_on_its_field(type_, core, field):
+    made = make("aws", "x", type_, core)
+    said = [p["field"] for p in codegen.validate(made) if p["field"] != "links"]
+    assert said == [field]
+    adopted = made | {"adopted_from": "r1"}  # the cloud already has what it has
+    assert field not in [p["field"] for p in codegen.validate(adopted)]
+
+
+def test_what_a_cloud_accepts_is_not_a_problem():
+    net = {"cidr": "10.0.0.0/16", "subnets": [{"name": "a", "cidr": "192.168.0.0/24"}]}
+    assert not codegen.validate(make("gcp", "n", "network", net))
+    cluster = make("gcp", "k", "kubernetes", {"version": "latest"})
+    assert "core.version" not in [p["field"] for p in codegen.validate(cluster)]
 
 
 def digitalocean_environment():

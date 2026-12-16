@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from urllib.parse import unquote
 
 from omnikrux.cloud.http import CloudError
-from omnikrux.infra.net import ALLOW, DENY, End, Layer, Route, Rule
+from omnikrux.infra.net import ALLOW, DENY, UNSURE, End, Layer, Route, Rule
 from omnikrux.infra.providers.aws import _call, _keys
 from omnikrux.infra.providers.base import (
     AUDIT_MAX_PAGES,
@@ -190,7 +190,7 @@ class _Vpc:
                      ingress, egress)  # fmt: skip
 
     def end(self, name: str, kind: str, native_id: str, subnet: str, addrs: list[str],
-            sgs: list[str], public: bool, private_why: str, unsure: list[str] | None = None) -> End:  # fmt: skip
+            sgs: list[str], public: bool | None, private_why: str, unsure: list[str] | None = None) -> End:  # fmt: skip
         caveats = list(unsure or [])
         sg = self.sg_layer(sgs)
         # a group that was not found must not leave the answer "reachable" (or "blocked")
@@ -208,10 +208,12 @@ class _Vpc:
             caveats.append(f"OmniKrux couldn't find the network ACL of subnet {subnet}.")
         routes = _routes(self.tables.get(subnet))
         to_igw = any(r.cidr == "0.0.0.0/0" and r.target.startswith("igw-") for r in routes)
-        if not public:
+        if public is not None and not public:
             internet, why = DENY, private_why
         elif not to_igw:
             internet, why = DENY, f"The subnet of {name} has no route to an internet gateway."
+        elif public is None:  # unknown stays unknown, never "not public"
+            internet, why = UNSURE, f"The cloud didn't say whether {name} is publicly accessible."
         else:
             internet, why = ALLOW, ""
         return End(name, kind, None, native_id, self.id, addrs, {f"sg:{g}" for g in sgs},
@@ -296,7 +298,7 @@ async def endpoint(ctx: Ctx, found: Stored) -> list[End]:
         sgs = [g["VpcSecurityGroupId"] for g in d.get("VpcSecurityGroups") or []]
         why = f"{found.name} isn't publicly accessible."
         ends = [vpc.end(found.name, "database", arn, s["SubnetIdentifier"],
-                        [vpc.cidr(s["SubnetIdentifier"])], sgs, bool(d.get("PubliclyAccessible")), why)
+                        [vpc.cidr(s["SubnetIdentifier"])], sgs, d.get("PubliclyAccessible"), why)
                 for s in group.get("Subnets") or []]  # fmt: skip
     elif t == "elasticloadbalancing:loadbalancer":
         b = (await _r(ctx, keys, "elbv2", "describe_load_balancers", region,

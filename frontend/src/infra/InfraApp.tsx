@@ -311,7 +311,7 @@ export default function InfraApp() {
           <span className={styles.sr}>Search everything in your clouds</span>
           <input ref={input} type="text" role="combobox" aria-expanded={searching && rows.length > 0} aria-controls="infra-results" aria-autocomplete="list"
             aria-activedescendant={searching && rows[cur] ? `infra-r-${rows[cur].id}` : undefined} autoComplete="off" spellCheck={false}
-            placeholder={o ? `Search ${o.totals.resources.toLocaleString()} resources by name, IP, tag, type or account` : "Search"}
+            placeholder={o ? `Search ${o.totals.resources.toLocaleString()} resources` : "Search"}
             value={text} onChange={e => { setText(e.target.value); dropLook(); }} onKeyDown={onKey} />
           <kbd aria-hidden="true">/</kbd>
         </label>

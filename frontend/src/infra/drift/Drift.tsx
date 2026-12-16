@@ -271,6 +271,10 @@ export default function Drift({ hash }: { hash: string }) {
   const failed = environments.filter(e => e.drift?.status === "failed" && (!chosen || e.id === chosen));
   // The editor sees drift from the last scan before a check has made a decision of it.
   const unchecked = environments.filter(e => (e.status === "drift" || e.drift?.status === "drifted") && (!chosen || e.id === chosen));
+  // Only code written from the cloud, or applied, can be compared with the cloud.
+  const comparable = environments.filter(e => (e.from_cloud || e.last_apply_at) && (!chosen || e.id === chosen));
+  const compared = comparable.filter(e => e.drift && e.drift.status !== "failed").length;
+  const notYet = comparable.length - compared - failed.length;
   const names = (list: typeof environments) => list.map(e => `${e.service} / ${e.name}`).join(", ");
 
   return (
@@ -307,11 +311,13 @@ export default function Drift({ hash }: { hash: string }) {
             <div className={`${shared.island} ${styles.empty}`}>
               {chosen && (all.data?.total ?? 0) > 0
                 ? <p>Nothing to decide in this environment. <a href="#/infra/drift">Show all environments</a></p>
-                : <p>{!data.checked_at ? "No drift to show. No check has run yet."
+                : <p>{loaded && comparable.length === 0 && unchecked.length === 0 ? <>Nothing to compare yet: no environment has code written from the cloud or has been applied. <a href="#/infra/code">Write the code</a> or <a href="#/infra/build">build one</a>.</>
+                  : !data.checked_at ? "No drift to show. No check has run yet."
                   : !loaded ? "Nothing to decide."
                   : unchecked.length > 0 ? `Nothing to decide here, but Build still shows ${names(unchecked)} as drifted. A put-back plan changes nothing until you apply it.`
                   : failed.length > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`
-                  : `No drift. Every environment matches its code as of the last check (${ago(data.checked_at, now)}).`}</p>}
+                  : compared === 0 ? "Nothing has been compared yet."
+                  : `No drift. ${compared === 1 ? "1 environment matches its" : `${compared} environments match their`} code as of the last check (${ago(data.checked_at, now)}).${notYet > 0 ? ` ${plural(notYet, "environment")} not checked yet.` : ""}`}</p>}
               {operator && <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>}
               {checking && <p role="status">Checking every environment now.</p>}
             </div>

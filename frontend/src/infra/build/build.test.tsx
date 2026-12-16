@@ -786,7 +786,7 @@ describe("the review fixes of the build screens", () => {
     grantsFixture.current = [...admin(), { app: "omnikrux", role: "admin", scope: null }];
     routes["GET /api/infra/overview"] = () => [200, { ...overview, accounts: [] }];
     open("#/infra/build");
-    expect((await screen.findByRole("link", { name: "Add a cloud account in Settings" })).getAttribute("href")).toBe("#/settings/kubernetes");
+    expect((await screen.findByRole("link", { name: "Add a cloud account in Settings" })).getAttribute("href")).toBe("#/settings/cloud-accounts");
     expect(screen.queryByRole("button", { name: "New environment" })).toBeNull();
     expect(screen.getByRole("link", { name: /prod/ })).toBeTruthy();
   });
@@ -963,7 +963,7 @@ describe("templates", () => {
     fireEvent.change(within(dialog).getByLabelText("Environment name"), { target: { value: "staging" } });
     fireEvent.change(await within(dialog).findByLabelText("Region"), { target: { value: "eu-west-1" } });
     const make = within(dialog).getByRole("button", { name: "Make the plan" }) as HTMLButtonElement;
-    fireEvent.change(await within(dialog).findByLabelText("web image"), { target: { value: "ami-1" } });
+    fireEvent.change(await within(dialog).findByLabelText("Image"), { target: { value: "ami-1" } });
     expect(await within(dialog).findByText(/About \$31\.50\/mo/)).toBeTruthy();
     await waitFor(() => expect(make.disabled).toBe(false));
     fireEvent.click(make);

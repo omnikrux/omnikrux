@@ -390,7 +390,8 @@ def reach(end: End) -> list[dict]:
         rules = sorted(layer.ingress, key=lambda r: r.priority) if layer.first else layer.ingress
         for rule in rules:
             tone = UNSURE if any(p.startswith("?") for p in rule.peers) else rule.action
-            out.append({"text": f"{describe(rule, False)} ({layer.name})", "tone": tone,
+            where = "" if rule.name == layer.name else f" ({layer.name})"
+            out.append({"text": f"{describe(rule, False)}{where}", "tone": tone,
                         "native_id": layer.native_id})  # fmt: skip
     if len(end.ingress) > 1:
         out.append({"text": "Traffic must pass every one of these: " + ", then ".join(

@@ -4,7 +4,9 @@ import { useSearch, usePath, type PathOut, type Resource } from "./api";
 import { Meta, OpenLink, useReturnFocus } from "./DebugTabs";
 import styles from "./Infra.module.css";
 
-export type End = Pick<Resource, "id" | "name" | "kind"> | "internet" | null;
+export type End = Pick<Resource, "id" | "name" | "kind" | "type" | "engine"> | "internet" | null;
+/** The port a database of this engine listens on unless told otherwise. */
+export const dbPort = (engine: string) => (/mysql|maria/i.test(engine) ? "3306" : /sql ?server|sqlserver/i.test(engine) ? "1433" : /oracle|autonomous/i.test(engine) ? "1521" : "5432");
 const A_KINDS = ["vm", "lb"], B_KINDS = ["vm", "database", "lb"];
 const VERDICT = { reachable: "Reachable", blocked: "Blocked", unsure: "Not sure" } as const;
 const HOP = { allow: "Allowed", deny: "Denied", unsure: "Not sure" } as const;
@@ -59,7 +61,7 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
   const [b, setB] = useState<End>(start.b);
   const [typed, setPort] = useState<string | null>(null);
   const database = !!b && b !== "internet" && b.kind === "database";
-  const port = typed ?? (database ? "5432" : "443");
+  const port = typed ?? (database ? dbPort(`${b.engine ?? ""} ${b.type}`) : "443");
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const run = usePath();
   useEffect(() => { root.current?.focus(); }, []);
@@ -74,7 +76,7 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
     <aside ref={root} className={`${styles.panel} ${styles.pathPanel}`} role="dialog" aria-label="Check a path" tabIndex={-1} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className={styles.panelHead}><h2>Can A reach B?</h2><button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={onClose}>Close</button></div>
       <div className={styles.panelBody}>
-        <form className={styles.pathForm} onSubmit={e => { e.preventDefault(); if (a && b && okPort) run.mutate({ a: id(a), b: id(b), port: n, protocol }, { onSuccess: onResult }); }}>
+        <form className={styles.pathForm} onSubmit={e => { e.preventDefault(); if (a && b && okPort && !run.isPending) run.mutate({ a: id(a), b: id(b), port: n, protocol }, { onSuccess: onResult }); }}>
           <Picker label="From (A)" value={a} kinds={A_KINDS} internet onPick={setA} />
           <Picker label="To (B)" value={b} kinds={B_KINDS} onPick={setB} />
           <div className={styles.row}>
@@ -82,11 +84,11 @@ export default function PathCheck({ start, now, onClose, onOpen, onResult }: {
             <label><span className={styles.hint}>Protocol</span>
               <select className={styles.field} value={protocol} onChange={e => setProtocol(e.target.value as "tcp" | "udp")}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
             </label>
-            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!a || !b || !okPort || run.isPending}>Check path</button>
+            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} aria-disabled={!a || !b || !okPort || run.isPending}>Check path</button>
           </div>
           {!okPort && <p className={styles.hint} role="alert">The port is a number from 1 to 65535.</p>}
           {(!a || !b) && <p className={styles.hint}>Choose {!a ? "From (A)" : "To (B)"} to check.</p>}
-          {database && <p className={styles.hint}>PostgreSQL uses 5432, MySQL 3306.</p>}
+          {database && <p className={styles.hint}>PostgreSQL uses 5432, MySQL 3306, SQL Server 1433.</p>}
         </form>
         {run.isPending && <p className={styles.hint} role="status"><span className={styles.spin} aria-hidden="true" /> Reading the rules…</p>}
         {run.isError && <p className={styles.alert} data-tone="bad" role="alert"><span>{failure(run.error)}</span></p>}
