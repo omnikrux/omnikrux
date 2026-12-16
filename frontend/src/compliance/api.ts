@@ -90,7 +90,7 @@ export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${i
 export interface Field { name: string; label: string; type: "text" | "long" | "date" | "choice" | "person"; required: boolean; choices: string[] }
 export interface RecordKind { id: string; title: string; hint: string; controls: string[]; fields: Field[] }
 export interface Rec { id: string; kind: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
-export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
+export interface Policy { id: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; placeholder?: string | null; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
 export interface EvidenceFile { id: string; name: string; size: number; sha256: string; controls: string[]; note: string | null; evidence_date: string; added_at: string; added_by: string }
 export interface Coverage { controls: Record<string, Record<string, number>> }
 export interface MyTasks {
@@ -116,6 +116,12 @@ export function useIsmsChange<T>(send: (body: T) => Promise<unknown>) {
 export const saveRecord = ({ kind, id, fields }: { kind: string; id?: string; fields: Record<string, string> }) =>
   id ? putJson<Rec>(`/api/compliance/records/${kind}/${id}`, { fields }) : postJson<Rec>(`/api/compliance/records/${kind}`, { fields });
 export const deleteRecord = ({ kind, id }: { kind: string; id: string }) => deleteEmpty(`/api/compliance/records/${kind}/${id}`);
+/** A deleted audit period's coverage is not asked for again. */
+export function useDeleteRecord() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: deleteRecord, onSettled: (_d, _e, { id }) => client.invalidateQueries({ queryKey: ISMS, predicate: q => !(q.queryKey[2] === "coverage" && q.queryKey[3] === id) }) });
+}
+export const deletePolicy = (id: string) => deleteEmpty(`/api/compliance/policies/${encodeURIComponent(id)}`);
 /** Without an id, a new company policy. A title and controls go with a company policy only. */
 export const savePolicy = ({ id, ...body }: { id?: string; draft: string; owner: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
   id ? putJson<Policy>(`/api/compliance/policies/${id}`, body) : postJson<Policy>("/api/compliance/policies", body);

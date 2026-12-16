@@ -3,7 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCan } from "../api/useCan";
 import {
-  acceptItem, addEvidence, deleteEvidence, deleteRecord, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useEvidenceFiles,
+  acceptItem, addEvidence, deleteEvidence, deletePolicy, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useDeleteRecord, useEvidenceFiles,
   useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
 } from "./api";
 import s from "./Compliance.module.css";
@@ -11,7 +11,11 @@ import { MyReviews } from "./Access";
 import { ControlLinks, day, Failed, field, inDays, Load, when } from "./Process";
 
 const fields = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)]));
-const shown = (type: string, value: string) => type === "date" ? day(value) : value;
+// Values are stored lowercase; only what is shown is capitalised.
+const cap = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
+const shown = (type: string, value: string) => type === "date" ? day(value) : type === "choice" ? cap(value) : value;
+/** Annex A's four themes, by the first digit of the id. */
+export const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "People", "7": "Physical", "8": "Technology" };
 
 // Records
 
@@ -29,27 +33,28 @@ function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; reco
         return (
           <label key={f.name} className={f.type === "long" ? s.wide : undefined}>{f.label}
             {f.type === "long" ? <textarea {...common} rows={2} maxLength={10000} />
-              : f.type === "choice" ? <select {...common}><option value="">Choose</option>{f.choices.map(c => <option key={c}>{c}</option>)}</select>
+              : f.type === "choice" ? <select {...common}><option value="">Choose</option>{f.choices.map(c => <option key={c} value={c}>{cap(c)}</option>)}</select>
               : <input {...common} type={f.type === "date" ? "date" : "text"} maxLength={500} />}
           </label>
         );
       })}
       <button className={s.btn} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
+      {record && save.isSuccess && <span className={s.hint} role="status">Saved.</span>}
       <Failed error={save.error} />
     </form>
   );
 }
 
-function Delete({ kind, record }: { kind: string; record: Rec }) {
+function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", done }: { kind: string; record: Rec; label?: string; ask?: string; yes?: string; done?: () => void }) {
   const admin = useCan("compliance", "admin");
-  const del = useIsmsChange(deleteRecord);
+  const del = useDeleteRecord();
   const [asked, setAsked] = useState(false);
   if (!admin) return null;
   return (
     <div className={s.act}>
-      {!asked ? <button type="button" className={s.btn} onClick={() => setAsked(true)}>Delete</button> : <>
-        <span className={s.hint}>Delete “{record.fields.title}”? The audit trail keeps what it said.</span>
-        <button type="button" className={s.btn} autoFocus disabled={del.isPending} onClick={() => del.mutate({ kind, id: record.id })}>Delete it</button>
+      {!asked ? <button type="button" className={s.btn} onClick={() => setAsked(true)}>{label}</button> : <>
+        <span className={s.hint}>{ask ?? `Delete “${record.fields.title}”? The audit trail keeps what it said.`}</span>
+        <button type="button" className={s.btn} autoFocus disabled={del.isPending} onClick={() => del.mutate({ kind, id: record.id }, { onSuccess: done })}>{yes}</button>
         <button type="button" className={s.btn} onClick={() => setAsked(false)}>Keep it</button>
       </>}
       <Failed error={del.error} />
@@ -57,28 +62,40 @@ function Delete({ kind, record }: { kind: string; record: Rec }) {
   );
 }
 
+// What a row says about a record before it is opened.
+const AT_A_GLANCE = ["likelihood", "impact", "severity", "owner"];
+
 function RecordList({ kind }: { kind: RecordKind }) {
   const q = useRecords(kind.id);
   // changing an audit period can lift the retention hold, so it takes Admin
   const operator = useCan("compliance", kind.id === "audit-period" ? "admin" : "operator");
+  const [adding, setAdding] = useState<boolean>();
+  const [added, setAdded] = useState(false);
+  const open = adding ?? q.data?.length === 0;
   return (
     <>
       <p className={s.lede}>{kind.hint}</p>
       <Load q={q} what={kind.title}>{() => q.data!.length === 0 ? <p className={s.empty}>Nothing here yet.{operator && " Add the first one below."}</p> : (
-        <ul className={s.list}>{q.data!.map(r => (
-          <li key={r.id}>
-            <details className={s.issue}>
-              <summary><span className={s.badge}>{r.fields.status ?? r.fields.result ?? "Record"}</span><b>{r.fields.title}</b><span className={s.r}>Changed {when(r.updated_at)}</span></summary>
-              <div className={s.fix}>
-                <dl className={s.facts}>{kind.fields.filter(f => f.name !== "title" && r.fields[f.name]).map(f => <div key={f.name}><dt>{f.label}</dt><dd>{shown(f.type, r.fields[f.name])}</dd></div>)}</dl>
-                {operator && <RecordForm key={r.updated_at} kind={kind} record={r} />}
-                <Delete kind={kind.id} record={r} />
-              </div>
-            </details>
-          </li>
-        ))}</ul>
+        <ul className={s.list}>{q.data!.map(r => {
+          const status = r.fields.status ?? r.fields.result;
+          const glance = kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
+          return (
+            <li key={r.id}>
+              <details className={s.issue}>
+                <summary><span className={s.badge}>{status ? cap(status) : "Record"}</span><span><b>{r.fields.title}</b>{glance && <span className={s.count}>{glance}</span>}</span><span className={s.r}>Changed {when(r.updated_at)}</span></summary>
+                <div className={s.fix}>
+                  {operator ? <RecordForm kind={kind} record={r} />
+                    : <dl className={s.facts}>{kind.fields.filter(f => f.name !== "title" && r.fields[f.name]).map(f => <div key={f.name}><dt>{f.label}</dt><dd>{shown(f.type, r.fields[f.name])}</dd></div>)}</dl>}
+                  <Delete kind={kind.id} record={r} />
+                </div>
+              </details>
+            </li>
+          );
+        })}</ul>
       )}</Load>
-      {operator && <RecordForm kind={kind} />}
+      {operator && q.data && (open
+        ? <RecordForm kind={kind} done={() => { setAdding(false); setAdded(true); }} />
+        : <div className={s.act}><button type="button" className={s.btn} onClick={() => { setAdding(true); setAdded(false); }}>Add</button>{added && <span className={s.hint} role="status">Added.</span>}</div>)}
     </>
   );
 }
@@ -107,33 +124,51 @@ export function Records({ title, only }: { title: string; only: (id: string) => 
 export function Soa({ library }: { library: Library }) {
   const kinds = useRecordKinds();
   const q = useRecords("soa");
-  const operator = useCan("compliance", "operator");
+  const [only, setOnly] = useState<(typeof ANSWERS)[number]>("All");
   const items = Object.entries(library.frameworks.iso27001.items);
   const answers = new Map(q.data?.map(r => [r.fields.title, r]));
+  const answer = (id: string) => { const a = answers.get(id); return !a ? "Open" : a.fields.applicable === "yes" ? "Applies" : "Excluded"; };
+  const listed = items.filter(([id]) => only === "All" || answer(id) === only);
+  const themes = [...new Set(listed.map(([id]) => id.split(".")[0]))];
   return (
     <section className={s.island} aria-labelledby="cmp-soa">
-      <h2 id="cmp-soa" className={s.h2}>Statement of Applicability</h2>
+      <div className={s.head}>
+        <h2 id="cmp-soa">Statement of Applicability</h2>
+        <div className={s.chips} role="group" aria-label="Answer">{ANSWERS.map(a => <button key={a} type="button" className={s.chip} aria-pressed={only === a} onClick={() => setOnly(a)}>{a}</button>)}</div>
+      </div>
       <p className={s.lede}>For each Annex A control: does it apply to the company, and why. An auditor asks for this first.{q.data && <span className={s.count}>{answers.size} of {items.length} answered</span>}</p>
       <Load q={q} what="The statement">{() => <Load q={kinds} what="The statement">{() => {
         const kind = kinds.data!.find(k => k.id === "soa")!;
-        return (
-          <ul className={s.list}>{items.map(([id, title]) => {
-            const a = answers.get(id);
-            return (
-              <li key={id}>
-                <details className={s.issue}>
-                  <summary><span className={s.badge} data-g={a ? a.fields.applicable === "yes" ? "done" : "risk" : "warn"}>{a ? a.fields.applicable === "yes" ? "Applies" : "Excluded" : "Open"}</span><b>A.{id} {title}</b></summary>
-                  <div className={s.fix}>
-                    {a && <p>{a.fields.reason}</p>}
-                    {operator ? <RecordForm key={a?.updated_at ?? id} kind={kind} record={a} fixed={{ title: id }} /> : !a && <p className={s.hint}>Not answered yet.</p>}
-                  </div>
-                </details>
-              </li>
-            );
-          })}</ul>
-        );
+        return <>
+          {listed.length === 0 && <p className={s.empty}>No control is in this list.</p>}
+          {themes.map(t => (
+            <div key={t} className={s.group}>
+              <h3>{ISO_THEMES[t] ?? t}</h3>
+              <ul className={s.list}>{listed.filter(([id]) => id.split(".")[0] === t).map(([id, title]) => <SoaRow key={id} id={id} title={title} kind={kind} record={answers.get(id)} state={answer(id)} />)}</ul>
+            </div>
+          ))}
+        </>;
       }}</Load>}</Load>
     </section>
+  );
+}
+
+const ANSWERS = ["All", "Open", "Applies", "Excluded"] as const;
+
+function SoaRow({ id, title, kind, record: a, state }: { id: string; title: string; kind: RecordKind; record?: Rec; state: string }) {
+  const operator = useCan("compliance", "operator");
+  const [cleared, setCleared] = useState(0); // a new form after the answer is taken back
+  return (
+    <li>
+      <details className={s.issue}>
+        <summary><span className={s.badge} data-g={state === "Applies" ? "done" : state === "Excluded" ? "risk" : "warn"}>{state}</span><b>A.{id} {title}</b></summary>
+        <div className={s.fix}>
+          {!operator && (a ? <p>{a.fields.reason}</p> : <p className={s.hint}>Not answered yet.</p>)}
+          {operator && <RecordForm key={cleared} kind={kind} record={a} fixed={{ title: id }} />}
+          {a && <Delete kind="soa" record={a} label="Reopen" ask={`Clear the answer for A.${id}? The audit trail keeps what it said.`} yes="Clear it" done={() => setCleared(n => n + 1)} />}
+        </div>
+      </details>
+    </li>
   );
 }
 
@@ -157,8 +192,37 @@ function Reminders() {
     ? `It also goes to ${q.data.channel}, not to each person’s own mailbox.` : "No delivery channel is set up, so nobody gets mail."}</p>;
 }
 
-function ControlSelect({ library, value }: { library: Library; value?: string[] }) {
-  return <label className={s.wide}>Controls it covers<select name="controls" multiple required size={6} defaultValue={value ?? []}>{library.controls.map(c => <option key={c.id} value={c.id}>{c.id} {c.title}</option>)}</select></label>;
+/** Tick the controls, found by id or words. The ticked ones are form fields named "controls". */
+function ControlPicker({ library, label, value = [] }: { library: Library; label: string; value?: string[] }) {
+  const [picked, setPicked] = useState(() => new Set(value));
+  const [find, setFind] = useState("");
+  const box = useRef<HTMLFieldSetElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const initial = useRef(value);
+  useEffect(() => { search.current?.setCustomValidity(picked.size ? "" : "Tick at least one control."); }, [picked]);
+  useEffect(() => {
+    const form = box.current?.closest("form");
+    const clear = () => { setPicked(new Set(initial.current)); setFind(""); };
+    form?.addEventListener("reset", clear);
+    return () => form?.removeEventListener("reset", clear);
+  }, []);
+  const q = find.trim().toLowerCase();
+  const tick = (id: string, on: boolean) => setPicked(was => { const next = new Set(was); if (on) next.add(id); else next.delete(id); return next; });
+  return (
+    <fieldset ref={box} className={`${s.picker} ${s.wide}`}>
+      <legend>{label}</legend>
+      <div className={s.picked}>
+        {picked.size === 0 ? <span className={s.hint}>None ticked yet.</span> : [...picked].map(id => <button key={id} type="button" className={s.chip} aria-label={`Remove ${id}`} onClick={() => box.current?.querySelector<HTMLInputElement>(`input[value="${id}"]`)?.click()}>{id} ×</button>)}
+      </div>
+      {/* Typing here is a search, not a change to the form. */}
+      <input ref={search} type="search" aria-label="Find a control" placeholder="Find by id or words" value={find} onChange={e => { e.stopPropagation(); setFind(e.target.value); }} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
+      <ul>{library.controls.map(c => (
+        <li key={c.id} hidden={!!q && !`${c.id} ${c.title}`.toLowerCase().includes(q)}>
+          <label><input type="checkbox" name="controls" value={c.id} checked={picked.has(c.id)} onChange={e => tick(c.id, e.target.checked)} /><span className={s.id}>{c.id}</span><span>{c.title}</span></label>
+        </li>
+      ))}</ul>
+    </fieldset>
+  );
 }
 
 const picked = (e: FormEvent<HTMLFormElement>) => new FormData(e.currentTarget).getAll("controls").map(String);
@@ -167,27 +231,31 @@ function NewPolicy() {
   const admin = useCan("compliance", "admin");
   const library = useLibrary();
   const save = useIsmsChange(savePolicy);
+  const row = useRef<HTMLDetailsElement>(null);
   if (!admin || !library.data) return null;
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
-    save.mutate({ title: field(e, "title"), draft: field(e, "draft"), controls: picked(e), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => form.reset() });
+    save.mutate({ title: field(e, "title"), draft: field(e, "draft"), controls: picked(e), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => { form.reset(); if (row.current) row.current.open = false; } });
   };
   return (
-    <details className={s.issue}>
-      <summary><span className={s.badge}>New</span><b>Add a company policy</b></summary>
-      <div className={s.fix}>
-        <form className={s.form} aria-label="Add a company policy" onSubmit={submit}>
-          <label className={s.wide}>Title<input name="title" required maxLength={200} /></label>
-          <label className={s.wide}>Text<textarea name="draft" required rows={10} maxLength={100000} /></label>
-          <ControlSelect library={library.data} />
-          <label>Owner<input name="owner" maxLength={200} /></label>
-          <label>Review by<input name="review_due" type="date" /></label>
-          <button className={s.btn} disabled={save.isPending}>Add the policy</button>
-          <Failed error={save.error} />
-        </form>
-      </div>
-    </details>
+    <>
+      <details ref={row} className={s.issue}>
+        <summary><span className={s.badge}>New</span><b>Add a company policy</b></summary>
+        <div className={s.fix}>
+          <form className={s.form} aria-label="Add a company policy" onSubmit={submit}>
+            <label className={s.wide}>Title<input name="title" required maxLength={200} /></label>
+            <label className={s.wide}>Text<textarea name="draft" required rows={10} maxLength={100000} /></label>
+            <ControlPicker library={library.data} label="Controls it covers" />
+            <label>Owner<input name="owner" maxLength={200} /></label>
+            <label>Review by<input name="review_due" type="date" /></label>
+            <button className={s.btn} disabled={save.isPending}>Add the policy</button>
+            <Failed error={save.error} />
+          </form>
+        </div>
+      </details>
+      {save.isSuccess && <p className={s.hint} role="status">Policy added. It is in the list above as a draft.</p>}
+    </>
   );
 }
 
@@ -211,6 +279,8 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   const library = useLibrary();
   const save = useIsmsChange(savePolicy);
   const publish = useIsmsChange(publishPolicy);
+  const del = useIsmsChange(deletePolicy);
+  const [asked, setAsked] = useState<"publish" | "delete">();
   const own = p.custom && admin ? library.data : undefined;
   const row = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (open) row.current?.scrollIntoView?.(); }, [open]);
@@ -218,6 +288,7 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     publish.reset();
+    setAsked(undefined);
     const named = own ? { title: field(e, "title"), controls: picked(e) } : {};
     save.mutate({ id: p.id, ...named, draft: field(e, "draft"), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => setDirty(false) });
   };
@@ -235,16 +306,37 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
           {operator ? (
             <form className={s.form} aria-label={p.title} onSubmit={submit} onChange={() => setDirty(true)}>
               {own && <label className={s.wide}>Title<input name="title" required maxLength={200} defaultValue={p.title} /></label>}
-              {own && <ControlSelect library={own} value={p.controls} />}
+              {own && <ControlPicker library={own} label="Controls it covers" value={p.controls} />}
               <label className={s.wide}>Text<textarea name="draft" required rows={14} maxLength={100000} defaultValue={p.draft} /></label>
               <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
               <button className={s.btn} disabled={save.isPending}>Save</button>
-              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || publish.isPending} onClick={() => { save.reset(); publish.mutate(p.id); }}>Publish</button>}
+              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); setAsked("publish"); }}>Publish…</button>}
               {admin && dirty && <span className={s.hint}>Save before publishing.</span>}
+              {admin && !dirty && p.placeholder && <span className={s.hint}>Replace {p.placeholder} with your own words before publishing.</span>}
+              {save.isSuccess && !dirty && <span className={s.hint} role="status">Saved.</span>}
               <Failed error={save.error ?? publish.error} />
             </form>
           ) : <p className={s.text}>{p.draft}</p>}
+          {asked === "publish" && !dirty && p.unpublished && (
+            <div className={s.form} role="group" aria-label={`Publish ${p.title}`}>
+              <p className={`${s.lede} ${s.wide}`}>Publish version {p.version + 1}? {p.accepted_by_people && (people === null ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`)} A published version can’t be withdrawn.</p>
+              <div className={s.act}>
+                <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={publish.isPending} onClick={() => publish.mutate(p.id, { onSuccess: () => setAsked(undefined) })}>Publish it</button>
+                <button type="button" className={s.btn} disabled={publish.isPending} onClick={() => setAsked(undefined)}>Cancel</button>
+              </div>
+            </div>
+          )}
+          {admin && p.custom && !p.version && (
+            <div className={s.act}>
+              {asked !== "delete" ? <button type="button" className={s.btn} onClick={() => setAsked("delete")}>Delete draft</button> : <>
+                <span className={s.hint}>Delete “{p.title}”? It was never published. The audit trail keeps that it was deleted.</span>
+                <button type="button" className={s.btn} autoFocus disabled={del.isPending} onClick={() => del.mutate(p.id)}>Delete it</button>
+                <button type="button" className={s.btn} onClick={() => setAsked(undefined)}>Keep it</button>
+              </>}
+              <Failed error={del.error} />
+            </div>
+          )}
         </div>
       </details>
     </li>
@@ -300,11 +392,12 @@ export function Evidence({ library }: { library: Library }) {
     <section className={s.island} aria-labelledby="cmp-files">
       <h2 id="cmp-files" className={s.h2}>Evidence</h2>
       <p className={s.lede}>Files that show a control was at work: a signed review, a screenshot, a report. Stored encrypted; 25 MB each at most. A file can be deleted only once neither the audit trail retention nor an audit period that isn’t closed covers its date.</p>
+      {operator && <p className={s.hint}>Check a file before uploading it: once it is in, it stays for as long as its date is covered, so leave out passwords and keys.</p>}
       {operator && (
         <form className={s.form} aria-label="Upload evidence" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); data.set("controls", data.getAll("controls").join(" ")); add.mutate(data, { onSuccess: () => form.reset() }); }}>
           <label>File<input name="file" type="file" required /></label>
           <label>Date of the evidence<input name="evidence_date" type="date" required defaultValue={inDays(0)} /></label>
-          <label className={s.wide}>Controls it is evidence for<select name="controls" multiple required size={6}>{library.controls.map(c => <option key={c.id} value={c.id}>{c.id} {c.title}</option>)}</select></label>
+          <ControlPicker library={library} label="Controls it is evidence for" />
           <label className={s.wide}>Note<input name="note" maxLength={2000} /></label>
           <button className={s.btn} disabled={add.isPending}>{add.isPending ? "Uploading…" : "Upload"}</button>
           <Failed error={add.error} />
@@ -337,14 +430,14 @@ export function Audits({ library }: { library: Library }) {
             <h2 id="cmp-coverage">What this period holds</h2>
             <label className={s.pick}><span className={s.sr}>Audit period</span><select value={period.id} onChange={e => setPicked(e.target.value)}>{q.data!.map(r => <option key={r.id} value={r.id}>{r.fields.title}</option>)}</select></label>
           </div>
-          <Coverage id={period.id} library={library} />
+          <Coverage id={period.id} framework={period.fields.framework} library={library} />
         </section>
       )}
     </>
   );
 }
 
-function Coverage({ id, library }: { id: string; library: Library }) {
+function Coverage({ id, framework, library }: { id: string; framework: string; library: Library }) {
   const q = useCoverage(id);
   const auditor = useCan("compliance", "auditor");
   const zip = (layout: string) => `/api/compliance/export?period=${encodeURIComponent(id)}&layout=${layout}`;
@@ -357,8 +450,8 @@ function Coverage({ id, library }: { id: string; library: Library }) {
         <p className={s.lede}>{gaps.length === 0 ? "Every control has something for this period." : `${gaps.length} of ${rows.length} controls have nothing for this period.`} Something on file is not the same as enough: the auditor decides that.</p>
         {auditor ? (
           <div className={s.act}>
-            <a className={`${s.btn} ${s.primary}`} href={zip("iso")} download>Export for ISO 27001</a>
-            <a className={s.btn} href={zip("soc2")} download>Export for SOC 2</a>
+            {framework !== "SOC 2" && <a className={`${s.btn} ${s.primary}`} href={zip("iso")} download>Export for ISO 27001</a>}
+            {framework !== "ISO 27001" && <a className={framework === "SOC 2" ? `${s.btn} ${s.primary}` : s.btn} href={zip("soc2")} download>Export for SOC 2</a>}
             <span className={s.hint}>A zip with the files, records, policies, scans and audit records of the period.</span>
           </div>
         ) : <p className={s.hint}>An auditor or admin of Compliance can export this period.</p>}

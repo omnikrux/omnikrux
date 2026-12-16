@@ -276,6 +276,11 @@ def counted(facts: dict | str) -> tuple[set[str], dict] | None:
     return signed_in, about | {"list": "signed_in", "stale": False}
 
 
+def _placeholder(doc: documents.Policy, draft: str) -> str | None:
+    """The first of the template's [Company] style blanks still in the text."""
+    return next((p for p in re.findall(r"\[[A-Z][^\]]*\]", doc.body) if p in draft), None)
+
+
 def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | None) -> dict:
     return {
         "id": doc.id,
@@ -289,6 +294,7 @@ def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | No
         "version": v.version if v else 0,
         "published_at": _stamp(v.published_at) if v else None,
         "published_by": v.published_by if v else None,
+        "placeholder": _placeholder(doc, row.draft if row else doc.body),
         "unpublished": v is None or (row is not None and row.draft != v.body),
     }
 
@@ -379,6 +385,29 @@ async def save_policy(policy_id: str, body: PolicyIn, request: Request) -> dict:
         return await _write_policy(request, session, row, doc, body)
 
 
+@router.delete("/policies/{policy_id}", dependencies=WRITE, status_code=204)
+async def delete_policy(policy_id: str, request: Request) -> None:
+    """A company policy that was never published. A published one is evidence and stays."""
+    require(request, "compliance", "admin")
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        doc = await _policy(session, policy_id)
+        if policy_id in POLICIES:
+            raise fail(422, "library_policy", "A library policy can't be deleted.")
+        if (await published(session)).get(policy_id):
+            raise fail(409, "published", "A published policy stays: people may have accepted it.")
+        row = await session.get(Policy, policy_id)
+
+        async def work() -> None:
+            await session.delete(row)
+            await session.commit()
+
+        await scan.audited(
+            state, actor_of(request), "compliance_record_delete", "Policy", doc.title,
+            {"id": policy_id}, work,
+        )  # fmt: skip
+
+
 @router.post("/policies/{policy_id}/publish", dependencies=WRITE)
 async def publish(policy_id: str, request: Request) -> dict:
     require(request, "compliance", "admin")
@@ -390,9 +419,8 @@ async def publish(policy_id: str, request: Request) -> dict:
         v = (await published(session)).get(policy_id)
         if row is None:
             raise fail(409, "not_saved", "Adapt the template and save it first.")
-        left = [p for p in re.findall(r"\[[A-Z][^\]]*\]", doc.body) if p in row.draft]
-        if left:
-            raise fail(409, "placeholders", f"Replace {left[0]} with your own words first.")
+        if left := _placeholder(doc, row.draft):
+            raise fail(409, "placeholders", f"Replace {left} with your own words first.")
         if v and v.body == row.draft:
             raise fail(409, "unchanged", "Nothing changed since the published version.")
         new = PolicyVersion(

@@ -215,3 +215,27 @@ async def test_acceptance_counts_the_directory_once_it_is_read(comp, app_for):
     assert (await counted())[1:] == (None, None)
     kept = _kept(FRESH | {"directory": read})
     assert kept["directory"]["people"] == 3 and kept["directory"]["read_at"] == read_at
+
+
+async def test_only_a_never_published_company_policy_can_be_deleted(comp, app_for):
+    admin, operator = await app_for("admin"), await app_for("operator")
+    path = "/api/compliance/policies"
+    body = {"title": "Clean desk", "draft": "Lock your screen.", "controls": ["GOV-1"]}
+    draft = (await admin.post(path, json=body)).json()["id"]
+    assert (await operator.delete(f"{path}/{draft}")).status_code == 403
+    assert (await admin.delete(f"{path}/access-control")).status_code == 422
+    assert (await admin.delete(f"{path}/{draft}")).status_code == 204
+    assert draft not in {p["id"] for p in (await admin.get(path)).json()["policies"]}
+    assert (await admin.delete(f"{path}/{draft}")).status_code == 404
+    kept = (await admin.post(path, json=body)).json()["id"]
+    assert (await admin.post(f"{path}/{kept}/publish")).status_code == 200
+    assert (await admin.delete(f"{path}/{kept}")).status_code == 409
+
+
+async def test_a_policy_names_the_placeholder_still_in_it(app_for):
+    admin = await app_for("admin")
+    listed = (await admin.get("/api/compliance/policies")).json()["policies"]
+    assert {p["id"]: p["placeholder"] for p in listed}["access-control"] == "[Company]"
+    body = {"title": "Clean desk", "draft": "Lock [Company] screens.", "controls": ["GOV-1"]}
+    made = (await admin.post("/api/compliance/policies", json=body)).json()
+    assert made["placeholder"] is None  # a company's own words have no blanks of ours

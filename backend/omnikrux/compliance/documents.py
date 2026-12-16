@@ -248,7 +248,7 @@ RECORDS = (
         _f("plan:long", "Plan"), _f("due:date", "Due"), _f("status*:choice=open,closed", "Status"),
     ),
     _kind(
-        "access-review", "Access reviews", "ACC-4 ACC-5", "Who had access, and what was kept or removed.",
+        "access-review", "Access review records", "ACC-4 ACC-5", "Who had access, and what was kept or removed.",
         _f("title*", "System"), _f("date*:date", "Reviewed on"), _f("reviewer*:person", "Reviewer"),
         _f("kept:long", "Kept"), _f("removed:long", "Removed"),
     ),
