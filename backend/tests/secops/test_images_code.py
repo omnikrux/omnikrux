@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from omnikrux.secops import imagenames
-from omnikrux.secops.code import refs_in, to_hits
+from omnikrux.secops.code import bump_edit, fix_version, refs_in, to_hits
 from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
 from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
@@ -65,13 +65,31 @@ def test_secrets_are_masked_and_dependencies_group():
             "4.17.21",
         ),
         CodeHit(
-            "dependency", "package.json", None, "CVE-2", "medium", "t", "", "lodash", "4.17.0", None
+            "dependency", "package.json", None, "CVE-2", "medium", "t", "", "lodash", "4.17.0", "4.17.12"
         ),
     ]
     hits = to_hits(raw, {"package.json": '{"dependencies": {"lodash": "4.17.0"}}'})
     assert [h.check for h in hits] == ["code.secret", "code.dependency"]
     assert SECRET not in repr(hits)
     assert hits[1].severity == "high" and hits[1].target["fixed"] == "4.17.21"
+
+
+def test_a_fix_version_is_newer_and_fixes_everything_or_there_is_none():
+    django = ["3.2.13, 2.2.28", "3.0.14, 3.1.8, 2.2.20", "3.2.4, 3.1.12, 2.2.24"]
+    assert fix_version("3.2.0", django) == "3.2.13"  # never 3.1.9 for an installed 3.2.0
+    assert fix_version("4.17.0", ["4.17.21", "4.17.12"]) == "4.17.21"
+    assert fix_version("v1.2.0", ["2.0.1, 1.2.9"]) == "1.2.9"  # stays on the major
+    assert fix_version("1.2.0", ["1.2.9", "2.0.0"]) == "2.0.0"
+    assert fix_version("3.2.0", ["3.2.13, 4.0.4", "4.0.2"]) == "4.0.4"
+    for installed, fixes in [
+        ("3.2.0", ["3.1.9"]),  # older than installed
+        ("1.0.0", ["1.0.1", ""]),  # one has no fix
+        ("1.0.0", ["2.0.0rc1"]),
+        ("0.0.0-20220314234659-1baeb1ce4c0b", ["0.1.0"]),
+    ]:
+        assert fix_version(installed, fixes) is None, (installed, fixes)
+    raised = {"package.json": '{\n  "dependencies": {\n    "lodash": "^5.0.0"\n  }\n}'}
+    assert bump_edit("package-lock.json", raised, "lodash", "4.17.0", "4.17.21") is None
 
 
 async def test_code_scan_makes_findings_packages_and_sbom(sec, app_for):
