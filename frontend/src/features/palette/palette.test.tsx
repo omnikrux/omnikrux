@@ -285,6 +285,16 @@ describe("command palette", () => {
     expect(screen.getAllByRole("option", { name: /Pods on / }).length).toBeGreaterThan(0);
   });
 
+  it("opens a cluster's pods from another app", async () => {
+    await renderConsole();
+    fireEvent.keyDown(document.body, { key: "8", code: "Digit8", altKey: true });
+    ctrlK();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Pods on" } });
+    fireEvent.click(screen.getAllByRole("option", { name: /Pods on / })[0]);
+    const tabs = await screen.findByRole("tablist", { name: "Kubernetes tabs" });
+    expect(within(tabs).getByRole("tab", { selected: true }).textContent).toContain("Pods");
+  });
+
   it("Alt+2 works from a focused search box", async () => {
     await renderConsole();
     const filter = screen.getByPlaceholderText(/Filter by name/);

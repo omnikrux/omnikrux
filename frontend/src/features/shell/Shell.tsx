@@ -310,8 +310,9 @@ export function Shell() {
     // Monitoring's tab keys work from its search box too (it is focused on a new Home tab).
     const tabKey = monitoring && (["newTab", "closeTab", "nextTab", "previousTab"] as const).some((id) => pressed(id, e));
     const app = appForKey(e);
-    // The app keys work from a field too: Monitoring's search box holds focus on a new Home tab.
-    if (!pageKey(e, tabKey || app !== undefined)) return;
+    // The app keys work from an input too (Monitoring's search box holds focus on a new Home tab), but
+    // not when the key types a character, as Mac Option+digit does. Editors keep every key.
+    if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && e.target instanceof HTMLInputElement))) return;
     if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     if (noAccess) return;
