@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getJson, postJson } from "../../api/http";
-import { KEY, placeName, useWrite } from "../api";
+import { KEY, useWrite } from "../api";
 import type { Severity } from "../model";
 import type { ClusterDetail, ClusterFinding, ClustersView, CisCluster, KyvSuggestion, KyvView, PolicyKind, Source, Topic, TurnOnBody } from "./model";
 
@@ -46,7 +46,8 @@ export function toFindings(d: FindingsApi, d2: ClustersApi): ClusterFinding[] {
     return [{
       id: f.id, topic: topic as Topic, severity: f.severity, title: f.title, source, fixable: f.fixable,
       place: live ? names.get(f.target.cluster ?? "") ?? f.target.cluster ?? "cluster" : f.repo?.full_name ?? "(repo gone)",
-      where: live ? placeName(f.place, names) : `${f.path}${f.line ? `:${f.line}` : ""}`,
+      where: live ? f.place.replace(`${f.target.cluster}/`, "") : // the cluster is named beside it
+         `${f.path}${f.line ? `:${f.line}` : ""}`,
     }];
   });
 }

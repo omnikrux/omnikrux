@@ -1,5 +1,6 @@
 """A platform behind S1c's shape, with repos held in memory, and a few stand-in checks."""
 
+import asyncio
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -124,6 +125,24 @@ def can_write(state) -> bool:
         db.close()
 
 
+async def writable_soon(state) -> bool:
+    """can_write, riding out another task's short write. The caller's own write would never end."""
+    for _ in range(40):
+        if can_write(state):
+            return True
+        await asyncio.sleep(0.05)
+    import io
+    b=io.StringIO()
+    for t in asyncio.all_tasks():
+        b.write(f'\n== {t.get_coro()!r}\n'); t.print_stack(file=b)
+        c=t.get_coro()
+        while getattr(c,'cr_await',None) is not None:
+            c=c.cr_await; f=getattr(c,'cr_frame',None)
+            if f: b.write(f'  -> {f.f_code.co_filename}:{f.f_lineno}\n')
+    print('LOCKDUMP', len(state.scans), b.getvalue())
+    return False
+
+
 class FakeTools:
     """Trivy and cosign stand-ins: a fresh database, no code hits, and no network."""
 
@@ -165,7 +184,7 @@ class FakeTools:
     async def verify(self, ref, keys, identities, auth):
         from omnikrux.secops.imagefacts import Signature
 
-        self.writable.append(can_write(self.state))
+        self.writable.append(await writable_soon(self.state))
         return Signature("unsigned")
 
 

@@ -28,7 +28,7 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
       <>
         <Head title="Images">Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
         <Empty title="Nothing to read images from yet">
-          Connect a container registry here, or install Trivy Operator on a cluster in the Kubernetes app. Until then there are no image numbers.
+          Connect a container registry here, or install Trivy Operator on a cluster in the Kubernetes app. Image numbers show after the next scan.
           <br /><button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a registry</button>
         </Empty>
       </>

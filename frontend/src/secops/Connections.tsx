@@ -69,7 +69,7 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
       {dialog === "edit" && <Dialog title={`Edit ${c.label}`} onClose={close}>
         <form onSubmit={e => { e.preventDefault(); if (name.trim()) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
           <label className={s.lbl}>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
-          <label className={s.lbl}>New access token<input className="okx-input" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="Leave empty to keep the current one" /></label>
+          <label className={s.lbl}>New access token<input className="okx-input" type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} placeholder="Leave empty to keep the current one" /></label>
           {writeError && <p className={s.err} role="alert">{writeError}</p>}
           <div className={s.chips}><button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || busy}>Save</button>
             <button type="button" className="okx-btn" onClick={close}>Cancel</button></div>

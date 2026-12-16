@@ -424,7 +424,7 @@ async def build(session) -> dict:
         entry["rank"], entry["_why"] = rank_of(entry, pub is not None)
         reason = CLOUD[e.cloud["rule"]][1] if e.cloud else None
         found = [entry["worst"]["severity"]] if entry["worst"] else []
-        found += ["high"] if reason else []  # as the cloud finding and Overview grade it
+        found += [e.cloud["severity"]] if reason else []
         entry["severity"] = min(found, key=lambda v: SEV.get(v, 9), default=None)
         entry["advice"] = ADVICE.get(reason)
         out.append(entry)

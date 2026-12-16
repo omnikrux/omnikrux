@@ -47,7 +47,7 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
               ))}
             </section>
           ) : (
-            <section><h3>Steps to fix it</h3><div className={s.steps}>{f.steps}</div></section>
+            <section><h3>Steps to fix it</h3><div className={s.steps}>{f.steps.replaceAll("`", "")}</div></section>
           )}
         </div>
         <aside className={s.rail2} aria-label="Actions">
@@ -64,7 +64,7 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
                 {f.accepted && <>
                   <div className={s.kv}><span>Reason</span><span>{f.accepted.reason || "None recorded"}</span></div>
                   <div className={s.kv}><span>Accepted by</span><span>{f.accepted.by || "Not recorded"}</span></div>
-                  <div className={s.kv}><span>Until</span><span>{f.accepted.until || "No end date"}</span></div>
+                  <div className={s.kv}><span>Until</span><span>{f.accepted.until.slice(0, 10) || "No end date"}</span></div>
                 </>}
                 {f.status === "accepted" && <button className="okx-btn" disabled={!canAccept || busy} onClick={onReopen}>End the acceptance</button>}
               </>

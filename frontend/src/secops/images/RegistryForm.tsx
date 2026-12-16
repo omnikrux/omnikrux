@@ -45,7 +45,7 @@ export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
       <label className={s.lbl}>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} placeholder="acme" /></label>
       {needUrl && <label className={s.lbl}>Registry address<input className="okx-input" value={url} onChange={e => setUrl(e.target.value)} placeholder={kind === "acr" ? "https://acme.azurecr.io" : "https://harbor.example.com"} /></label>}
       {needUser && <label className={s.lbl}>User name<input className="okx-input" autoComplete="off" value={user} onChange={e => setUser(e.target.value)} /></label>}
-      <label className={s.lbl}>{was ? "New access token" : "Access token"}<input className="okx-input" type="password" autoComplete="off" placeholder={was ? "Leave empty to keep the current one" : ""} value={token} onChange={e => setToken(e.target.value)} /></label>
+      <label className={s.lbl}>{was ? "New access token" : "Access token"}<input className="okx-input" type="password" autoComplete="new-password" placeholder={was ? "Leave empty to keep the current one" : ""} value={token} onChange={e => setToken(e.target.value)} /></label>
       <p className={s.tiny}>{HINT[kind]} The token is stored encrypted and never shown again. It is only used to read images.</p>
       {error && <p className={s.err} role="alert">{error}</p>}
       <div className={s.chips}>

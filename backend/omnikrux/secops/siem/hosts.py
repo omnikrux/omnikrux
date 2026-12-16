@@ -95,5 +95,4 @@ def coverage(rows: list[dict]) -> dict:
     mine = [r for r in rows if r["kind"] != "agent"]
     return {"machines": len(mine), "covered": sum(r["coverage"] == "covered" for r in mine),
             "no_agent": sum(r["coverage"] == "no_agent" for r in mine),
-            "disconnected": sum(r["coverage"] == "disconnected" for r in mine),
-            "unmatched": len(rows) - len(mine)}  # fmt: skip
+            "disconnected": sum(r["coverage"] == "disconnected" for r in mine)}  # fmt: skip

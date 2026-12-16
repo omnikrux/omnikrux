@@ -263,7 +263,6 @@ async def test_hosts_coverage_and_findings(sec, app_for, wazuh):
         "covered": 1,
         "no_agent": 1,
         "disconnected": 1,
-        "unmatched": 1,
     }
     got = (await admin.get("/api/secops/siem/hosts")).json()
     by = {h["name"]: h for h in got["items"]}

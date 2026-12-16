@@ -59,7 +59,7 @@ export const toFinding = (f: FindingApi, now: number, names?: Map<string, string
 });
 export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number, names?: Map<string, string>): FindingDetail {
   const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
-  return { ...toFinding(f, now, names), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix,
+  return { ...toFinding(f, now, names), platform, why: f.why, evidence: names ? placeName(f.evidence, names) : f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix,
     accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {

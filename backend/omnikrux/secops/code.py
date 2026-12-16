@@ -235,7 +235,8 @@ def fix_version(installed: str, fixes: list[str]) -> str | None:
     installed major when one does. `fixes` has Trivy's "Fixed version" of each vulnerability.
     None when that can't be shown, so nothing is ever downgraded or half fixed."""
     have = _numbers(installed)
-    lists = [{_numbers(v): v.strip() for v in f.split(",") if _numbers(v)} for f in fixes]
+    lists = [{_numbers(v): v.strip() for v in f.split(",")} for f in fixes]
+    lists = [{} if None in found else found for found in lists]  # one unreadable option: unknown
     if have is None or not lists or not all(lists):
         return None
     newer = {n: text for found in lists for n, text in found.items() if n > have}

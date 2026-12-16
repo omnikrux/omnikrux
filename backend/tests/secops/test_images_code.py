@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from omnikrux.secops import imagenames
 from omnikrux.secops.code import bump_edit, fix_version, refs_in, to_hits
 from omnikrux.secops.imagefacts import CodeHit, ImageRef, ImageScan, Package, Signature, Vuln
+from omnikrux.secops.models import Finding
 from omnikrux.secops.registries import RegistryError
 from omnikrux.secops.tools import ToolError
 from tests.secops import fakes
@@ -90,6 +91,7 @@ def test_a_fix_version_is_newer_and_fixes_everything_or_there_is_none():
     assert fix_version("v1.2.0", ["2.0.1, 1.2.9"]) == "1.2.9"  # stays on the major
     assert fix_version("1.2.0", ["1.2.9", "2.0.0"]) == "2.0.0"
     assert fix_version("3.2.0", ["3.2.13, 4.0.4", "4.0.2"]) == "4.0.4"
+    assert fix_version("3.2.0", ["3.2.13, 4.1.2-1", "4.0.5"]) is None  # 4.0.5 may not fix it
     for installed, fixes in [
         ("3.2.0", ["3.1.9"]),  # older than installed
         ("1.0.0", ["1.0.1", ""]),  # one has no fix
@@ -581,3 +583,31 @@ async def test_scan_now_scans_images_when_only_a_cluster_is_joined(sec, app_for)
     scans = answer.json()["scans"]
     assert [s["connection_id"] for s in scans] == ["images"]
     assert (await settled(operator, scans[0]["id"]))["state"] == "done"
+
+
+async def test_a_saved_dependency_fix_that_would_lower_the_version_gets_no_pr(sec, app_for):
+    sec.platform.files = {"acme/web": {"requirements.txt": "django==3.2.0\n"}}
+    sec.state.tools.hits = [
+        CodeHit(
+            "dependency",
+            "requirements.txt",
+            None,
+            "CVE-1",
+            "high",
+            "t",
+            "",
+            "django",
+            "3.2.0",
+            "3.2.13",
+        )
+    ]
+    admin = await app_for("admin")
+    await connect(admin)
+    found = (await admin.get("/api/secops/findings?area=code")).json()["findings"]
+    async with sec.state.sessionmaker() as session:
+        row = await session.get(Finding, found[0]["id"])
+        row.target = {**row.target, "fixed": "3.1.9"}  # as an older version saved it
+        await session.commit()
+    operator = await app_for("operator")
+    got = await operator.post(f"/api/secops/findings/{found[0]['id']}/fixes")
+    assert got.status_code == 409 and "Scan again" in got.text
