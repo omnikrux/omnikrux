@@ -281,7 +281,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const search = options.query.trim();
-  const nothing = !!search && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
+  const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
   const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextSlot(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;

@@ -37,7 +37,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const client = useQueryClient();
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
-  const writes = event === null ? writable.length > 0 : current?.writable === true && current.state === "ok";
+  const writes = event === null ? writable.length > 0 : current?.writable === true;
   // Only the organizer changes an event; a guest reads it and answers.
   const invited = !!event?.invited;
   const editable = writes && !invited;
@@ -195,7 +195,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         : ask === "delete" ? `${invited ? "Delete only this event, or all events in the series?" : "Delete only this event, this and the events after it, or all events in the series?"}${farewell}`
         : hasGuests ? (ruleChanged ? "The repeat changed. It applies to all events in the series." : "Change only this event, or all events in the series?")
         : ruleChanged ? "The repeat changed. Apply it from this event on, or to all events in the series?" : "Change only this event, this and the events after it, or all events in the series?"}</span>
-      {event && !writes && <p className={styles.err} role="alert">{ask === "save" ? "Could not save" : "Could not delete"}: {current?.state === "unreachable" ? "the calendar server is not reachable. Try again once it answers." : "this calendar cannot be changed right now."}</p>}
+      {event && !writes && ask !== "answer" && <p className={styles.err} role="alert">{ask === "save" ? "Could not save" : "Could not delete"}: {current?.state === "unreachable" ? "the calendar server is not reachable. Try again once it answers." : "this calendar cannot be changed right now."}</p>}
       {busy && <span role="status">{ask === "answer" ? "Sending..." : ask === "save" ? "Saving..." : "Deleting..."}</span>}
       <div className={styles.row}>
         {ask === "answer" ? (
@@ -228,7 +228,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
         {invited && (
           <AnswerBar organizer={organizer?.name || organizer?.address || "someone else"} mine={answered?.my_answer ?? event!.my_answer} sent={!!answered} busy={busy}
-            blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
+            blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : current?.state === "unreachable" ? "The calendar server is not reachable, so you cannot answer now" : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
             onAnswer={value => { if (series) { setChoice(value); setAsk("answer"); } else void answer(value, "this"); }} />
         )}
         {ask === "answer" && question}

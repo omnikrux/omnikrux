@@ -86,7 +86,7 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   return out;
 }
 
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 86_400_000);
 
 const colourOf = (d: ViewData, e: EventOut): CSSProperties => ({ "--c": d.colours[e.calendar] ?? undefined } as CSSProperties);
 

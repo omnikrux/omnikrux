@@ -115,7 +115,7 @@ describe("event panel", () => {
 describe("delete confirm", () => {
   it("says why it cannot delete when the server stops answering while it is open (R3)", async () => {
     serve([]);
-    const panel = (state: string) => wrap(<EventPanel calendars={[cal({ state }) as never]} event={ev() as unknown as EventOut} day="2026-12-03" zone={zone} channels={undefined} onOpenChannels={() => {}} onClose={() => {}} onChanged={() => {}} />);
+    const panel = (state: string) => wrap(<EventPanel calendars={[cal({ state, writable: state === "ok" }) as never]} event={ev() as unknown as EventOut} day="2026-12-03" zone={zone} channels={undefined} onOpenChannels={() => {}} onClose={() => {}} onChanged={() => {}} />);
     const view = render(panel("ok"));
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     view.rerender(panel("unreachable"));
@@ -125,6 +125,16 @@ describe("delete confirm", () => {
 });
 
 describe("views", () => {
+  it("shows the saved event before the reload answers (R6)", async () => {
+    const e = ev();
+    serve([e], { put: async () => ({ ok: true, status: 200, json: async () => ({ ...e, title: "Renamed" }), text: async () => "" }) as Response });
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+    hold = new Promise(() => {});
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Event" })).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("button", { name: /Renamed/ })).toBeTruthy();
+  });
+
   it("moves an event dragged away before any pointer move reached it (R8)", async () => {
     serve([ev()], { put: () => new Promise<Response>(() => {}) });
     show();

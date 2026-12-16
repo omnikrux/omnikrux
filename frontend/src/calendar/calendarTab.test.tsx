@@ -328,6 +328,20 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("says the guests were told only when this calendar mails them (R17)", async () => {
+    const guests = [{ address: "g@example.com" }];
+    for (const invites of [true, false]) {
+      serve({ ...world(), events: { calendars: [cal({ invites })], events: [ev({ guests })] } });
+      show();
+      await userEvent.click(await screen.findByRole("button", { name: /Standup/ }));
+      await userEvent.click(within(await screen.findByRole("dialog", { name: "Event" })).getByRole("button", { name: "Delete" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Yes, delete event" }));
+      const notice = await screen.findByText(/Deleted "Standup"/);
+      expect(notice.textContent!.includes("cancellation")).toBe(invites);
+      cleanup();
+    }
+  });
+
   it("saves and deletes with the scope this and following", async () => {
     await deleteOne({ series_id: "s1" });
     await userEvent.click(await screen.findByRole("button", { name: "Delete this and following" }));

@@ -1,10 +1,9 @@
 import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
 import { longDay } from "../time";
-import { dayItems, EventChip, onCallLine, PtoChip, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
+import { daysBetween, dayItems, EventChip, onCallLine, PtoChip, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const between = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 export default function MonthView({ d, grid, month }: { d: ViewData; grid: string[]; month: string }) {
   // The chip being dragged, and the day it was picked up on: a drop on another day moves the event by the difference.
@@ -48,7 +47,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
               held.current = null;
               setOver(null);
               const event = h && d.events.find(x => x.key === h.key);
-              const days = h ? between(h.from, day) : 0;
+              const days = h ? daysBetween(h.from, day) : 0;
               if (event && days) d.onShift?.(event, days, 0, false);
             }}>
             <button type="button" className={styles.monthNum} onClick={() => d.onPickDay?.(day)} aria-label={`Open ${longDay(day)}`}>{Number(day.slice(8))}</button>

@@ -33,7 +33,8 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
   // Leaving the box saves it, so going to the next day never drops what was typed.
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty?.(false), [onDirty]);
-  const leave = () => { if (dirty && state !== "saving") void save(); };
+  // Text typed back to what is stored is dropped, so a newer note from elsewhere is not saved over.
+  const leave = () => { if (!dirty) setDraft(null); else if (state !== "saving") void save(); };
   return (
     <div className={styles.field}>
       <label htmlFor={`note-${kind}`} className={styles.label}>{label}</label>
