@@ -332,7 +332,7 @@ const RuleFormBody = forwardRef<RuleFormHandle, BodyProps>(function RuleFormBody
     const missing: Partial<Record<Field, string>> = {};
     if (draft.details.name.trim() === "") missing.name = "Give the rule a name.";
     if (draft.expr.trim() === "") missing.query = "Write the query to check.";
-    const first = missing.name ? "name" : missing.query ? "query" : null;
+    const first = missing.query ? "query" : missing.name ? "name" : null;
     if (first) {
       setErrors(missing);
       setFocusField(first);
