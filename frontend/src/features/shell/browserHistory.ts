@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, hashFor, parseHash } from "../../route";
-import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringTabAction, type MonitoringView } from "../../monitoring/shell/tabState";
+import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
 
@@ -62,7 +62,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     // The reducer runs here too: replace() right after must see the new app, not the last render's.
     const send = (action: PreparedWorkspaceAction) => { current.current = workspaceReducer(current.current, action); dispatch(action); };
     // A half-written form asks before the link leaves it; the app makes the move itself on a yes.
-    const move = (action: Extract<MonitoringTabAction, { type: "navigate" | "activateTab" }>) => { if (!monitoringLeaveHeld(action)) send({ type: "monitoring", action }); };
+    const move = (action: Extract<PreparedWorkspaceAction, { type: "monitoring" }>["action"]) => { if (!monitoringLeaveHeld(action)) send({ type: "monitoring", action }); };
     if ("legacyKind" in target) {
       send({ type: "switchApp", app: "kubernetes" });
       const tab = state.kubernetes.tabs.find((t) => t.id === state.kubernetes.active)!;
