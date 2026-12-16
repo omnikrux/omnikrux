@@ -144,6 +144,11 @@ describe("curated suggestions in search", () => {
     expect(top.legend).toBe(top.title === "Request rate" ? "{{route}}" : top.title);
   });
 
+  it("disk full finds the node filesystem metric (M20 R18)", () => {
+    const node = buildFinderIndex(catalog([gauge("node_filesystem_avail_bytes", ["instance", "mountpoint"], 8)]));
+    expect(findPanels(node, "disk full")[0]?.expr).toContain("node_filesystem_avail_bytes");
+  });
+
   it("by namespace and per node work when the source listed no series (M20 R3)", () => {
     const bare = buildFinderIndex(catalog([
       gauge("container_memory_cache", [], 0), gauge("container_memory_working_set_bytes", [], 0),

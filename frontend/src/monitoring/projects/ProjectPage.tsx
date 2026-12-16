@@ -194,7 +194,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             <i className={s.pip} aria-hidden="true" />{stateWords(health, link.source_type)}{age ? ` · ${age}` : ""}
           </span>
         </div>
-        {!admin ? <p className={s.muted}>{link.filter ? `Filter: ${link.filter}` : "No filter"}</p> : <div className={s.filterLine}>
+        {!admin ? <p className={s.muted}>{link.filter ? `Filter: ${link.filter}` : "No filter"}</p> : <div className={s.filterLine} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save(); }}>
           <FilterField value={value} origin={draft === null ? link.filter_origin : "user"} reason={null} forName={link.source_name}
             check={isQueryable(link.source_type) ? { sourceId: link.source_id, sourceName: link.source_name } : undefined} onNothing={setNothing}
             onChange={(v) => { setDraft(v); setSaved(false); forgetCheck(); }} />

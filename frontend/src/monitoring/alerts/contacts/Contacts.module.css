@@ -331,3 +331,16 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Narrow: the row buttons go under the text instead of squeezing it. */
+@media (max-width: 559px) {
+  .item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .buttons {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
+}

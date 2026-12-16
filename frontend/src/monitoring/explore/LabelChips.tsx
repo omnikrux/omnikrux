@@ -259,13 +259,14 @@ export function LabelChips({ builder, labels, loki, known, read, logs = null, on
               const shown = chosen !== undefined && !first.includes(chosen) ? [...first, chosen] : first;
               return (
                 <span key={label} className={s.set} data-label={label} data-set={label}>
+                  <span className={s.label} aria-hidden="true">{label}</span>
                   {shown.map((v) => (
-                    <button key={v} type="button" className={s.chip} title={`${label}=${v}`} aria-pressed={live && chosen === v}
+                    <button key={v} type="button" className={s.chip} title={`${label}=${v}`} aria-label={`${label}=${v}`} aria-pressed={live && chosen === v}
                       onClick={(e) => {
                         // A value shown only because it was chosen has no chip once it is off.
                         if (live && chosen === v && !first.includes(v)) keepFocusIn(label, wide);
                         onOnly(label, v, e.detail === 0);
-                      }}>{`${label}=${v}`}</button>
+                      }}>{v}</button>
                   ))}
                   {!wide && !all && values.length > SHOWN_VALUES && (
                     <button type="button" className={`${s.chip} ${s.more}`} data-more="" aria-expanded="false"

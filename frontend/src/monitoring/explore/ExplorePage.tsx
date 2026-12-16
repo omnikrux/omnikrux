@@ -160,6 +160,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     project: projectOut, source, expr, range, kind, panelId, timeText: timeLabel(time), enabled: kind !== "logs" && !holding,
     manual: broad,
   });
+  // Once this very text has run there is nothing left to warn about.
+  const waiting = broad && !(state.shown === "done" && state.expr === expr);
   const runNow = useCallback(() => { setTick((n) => n + 1); run(true); }, [run]);
 
   // --- the view: written a pause after a change; a replace keeps the keyboard where it is ---------
@@ -562,7 +564,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const defaultPanelTitle = (() => {
     if (panelKind === "logs") return `Logs from ${logSelector(expr) ?? expr.trim()}`.slice(0, 120);
     const metric = builderWrote && pickedMetric ? pickedMetric.name : firstMetric(expr);
-    return metric ? humanTitle(metric) : DEFAULT_PANEL_TITLE;
+    if (!metric) return DEFAULT_PANEL_TITLE;
+    const title = humanTitle(metric);
+    // A rate is not the count the metric's name says.
+    const perSecond = /\b(rate|irate)\(/.test(expr) && !expr.includes("histogram_quantile(") && !title.endsWith("per second");
+    return perSecond ? `${title} per second` : title;
   })();
   openAdd.current = () => { if (canAdd && !addOpen) setAddOpen(true); };
   // A new text (or project) is another question: what was said about the last add no longer fits.
@@ -780,9 +786,9 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
             {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
-            <div className={broad ? s.held : undefined} data-explore-broad="">
-              <p className={s.heldText} role="status">{broad ? BROAD_QUERY : ""}</p>
-              {broad && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
+            <div className={waiting ? s.held : undefined} data-explore-broad="">
+              <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
+              {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
             <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
