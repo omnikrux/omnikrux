@@ -541,6 +541,7 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
       const out = state.whyEmpty;
       return "error" in out ? queryError(out.status, out.error.code, out.error.message) : json(out);
     }
+    if (is("GET", "label-names")) return json({ values: state.labelValues[`${query.get("project_id")}|__names__`] ?? [], truncated: false });
     if (is("GET", "label-values")) {
       if (!query.get("source_id")) return queryError(400, "bad_request", "Choose a source to query.");
       if (!query.get("project_id")) return queryError(400, "bad_request", PROJECT_NEEDED);

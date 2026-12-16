@@ -25,6 +25,7 @@ import { useEmptyReason } from "../dashboards/emptyReason";
 import { PANEL_COPY } from "../dashboards/grid/PanelState";
 import { usePrefersReducedMotion } from "../dashboards/motion";
 import { pageLetter } from "../dashboards/page/keys";
+import { labelNames } from "../dashboards/api";
 import { TimeRangePicker } from "../dashboards/page/TimeRangePicker";
 import type { DashboardOwner } from "../dashboards/runPanel";
 import type { PanelSpec, TimeSpec } from "../dashboards/schema";
@@ -38,7 +39,7 @@ import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, expl
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
 import { BROAD_QUERY, broadSelector } from "./broadQuery";
 import { BrowseList } from "./BrowseList";
-import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder } from "./builderState";
+import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
 import { linkedLogSelector, logMarks } from "./logLinks";
@@ -159,6 +160,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     project: projectOut, source, expr, range, kind, panelId, timeText: timeLabel(time), enabled: kind !== "logs" && !holding,
     manual: broad,
   });
+  // Once this very text has run there is nothing left to warn about.
+  const waiting = broad && !(state.shown === "done" && state.expr === expr && state.timeText === timeLabel(time));
   const runNow = useCallback(() => { setTick((n) => n + 1); run(true); }, [run]);
 
   // --- the view: written a pause after a change; a replace keeps the keyboard where it is ---------
@@ -407,15 +410,26 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     followText(text);
   };
   const pickedMetric = builder.metric === null ? null : (metrics.find((m) => m.name === builder.metric) ?? null);
-  const chipLabels = builder.stream ? streams.map((st) => st.name) : (pickedMetric?.labels.filter((l) => l !== "le" && l !== "quantile") ?? []);
   const chipsShown = builder.stream || pickedMetric !== null;
   // Label values are read for a range that stays put while the text changes.
   const labelRange = useMemo(
     () => resolveTime(time, Math.floor(Date.now() / 1000)) ?? (resolveTime(DEFAULT_EXPLORE_TIME, Math.floor(Date.now() / 1000)) as { start: number; end: number }),
     [time.from, time.to, builder.metric, project, source?.source_id],
   );
+  // A big source's catalog lists no labels per metric: the picked metric's are asked for on their own.
+  // A histogram or summary has no series under its family name: metricMatch adds the suffix.
+  const match = pickedMetric && pickedMetric.labels.length === 0 ? metricMatch(pickedMetric) : null;
+  const unlisted = project && source && match !== null && !builder.stream
+    ? { projectId: project, sourceId: source.source_id, match, start: labelRange.start, end: labelRange.end }
+    : null;
+  const asked = useQuery({
+    queryKey: ["monitoring", "labelValues", "names", unlisted], enabled: unlisted !== null, retry: false,
+    queryFn: ({ signal }) => labelNames(unlisted!, signal),
+  });
+  const metricLabels = unlisted ? (asked.data?.values.filter((l) => l !== "__name__") ?? []) : (pickedMetric?.labels ?? []);
+  const chipLabels = builder.stream ? streams.map((st) => st.name) : metricLabels.filter((l) => l !== "le" && l !== "quantile");
   const read = project && source && pickedMetric && !builder.stream
-    ? { projectId: project, sourceId: source.source_id, metric: pickedMetric, start: labelRange.start, end: labelRange.end }
+    ? { projectId: project, sourceId: source.source_id, metric: { ...pickedMetric, labels: metricLabels }, start: labelRange.start, end: labelRange.end }
     : null;
   const known = builder.stream ? Object.fromEntries(streams.map((st) => [st.name, st.values])) : null;
   // Logs: values that go with the chosen ones are read from the source, like the metrics' (R7).
@@ -552,7 +566,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const defaultPanelTitle = (() => {
     if (panelKind === "logs") return `Logs from ${logSelector(expr) ?? expr.trim()}`.slice(0, 120);
     const metric = builderWrote && pickedMetric ? pickedMetric.name : firstMetric(expr);
-    return metric ? humanTitle(metric) : DEFAULT_PANEL_TITLE;
+    if (!metric) return DEFAULT_PANEL_TITLE;
+    const title = humanTitle(metric);
+    // A rate is not the count the metric's name says.
+    const perSecond = /\b(rate|irate)\(/.test(expr) && !expr.includes("histogram_quantile(") && !/\)\s*\//.test(expr) && !title.endsWith("per second");
+    return perSecond ? `${title} per second` : title;
   })();
   openAdd.current = () => { if (canAdd && !addOpen) setAddOpen(true); };
   // A new text (or project) is another question: what was said about the last add no longer fits.
@@ -765,14 +783,14 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <div className={s.card}>
             <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
-              <LabelChips key={`${pickSeq}-${chipsSeq}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
+              <LabelChips key={`${pickSeq}-${chipsSeq}-${chipLabels.length > 0}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
             {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
-            <div className={broad ? s.held : undefined} data-explore-broad="">
-              <p className={s.heldText} role="status">{broad ? BROAD_QUERY : ""}</p>
-              {broad && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
+            <div className={waiting ? s.held : undefined} data-explore-broad="">
+              <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
+              {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
             <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
@@ -786,7 +804,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
             {linesShown && linesSource && (
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
-                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown}
+                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
                 window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
             )}

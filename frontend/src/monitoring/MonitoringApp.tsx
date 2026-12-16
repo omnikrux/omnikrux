@@ -531,8 +531,12 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   // A row, a page or Find's answer chosen in the drawer: it closes and the keyboard goes to the page.
   const openFromSidebar = useCallback((v: MonitoringView, newTab: boolean) => {
     closeDrawer("page");
-    open(v, newTab);
-  }, [open, closeDrawer]);
+    // An Explore already open (with its query) is gone back to; the + and Ctrl+click make a new one.
+    const kept = !newTab && v.page === "explore" && view.page !== "explore"
+      ? tabs.tabs.find((t) => t.view.page === "explore" && (v.project === undefined || t.view.project === v.project)) : undefined;
+    if (kept) activateTab(kept.id);
+    else open(v, newTab);
+  }, [open, closeDrawer, view, tabs.tabs, activateTab]);
 
   // --- New dashboard: the L1 bar, N, and the current project's or group's + in the tree --------
   // The bar, the tree's + and Import name only the project or group the active tab's page is

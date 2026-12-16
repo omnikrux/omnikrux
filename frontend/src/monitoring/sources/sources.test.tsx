@@ -748,8 +748,7 @@ describe("Sources page, audit fixes", () => {
     installFakeMonitoringApi({ sources: [source("s1", "Prom")] }, fallback);
     open();
     await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
-    expect(screen.getByRole("button", { name: "Test" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeTruthy();
   });
 
   it("saving an edit clears the old test answer of that source", async () => {

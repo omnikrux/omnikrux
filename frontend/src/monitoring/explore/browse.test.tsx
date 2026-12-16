@@ -104,6 +104,18 @@ describe("Browse metrics and log streams", () => {
     expect(screen.getByRole("option", { name: /http_requests_total/ }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("a metric the catalog listed no labels for reads them on pick (M20 R6)", async () => {
+    const api = prom(catalogOf("p1", source("s1", { built_at: BUILT, metrics: [metric("kube_pod_info", { type: "gauge", labels: [] })] })),
+      { labelValues: { "p1|__names__": ["__name__", "namespace", "pod"], "p1|namespace": ["demo"], "p1|pod": ["a"] } });
+    const user = userEvent.setup();
+    await openExplore();
+    await pickMetric(user, "kube_pod_info");
+    expect(await screen.findByRole("button", { name: "namespace=demo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /__name__/ })).toBeNull();
+    const read = api.requests.find((r) => r.url.startsWith("/api/monitoring/label-names"));
+    expect(decodeURIComponent(read?.url ?? "")).toContain("match=kube_pod_info");
+  });
+
   it("an Only chip narrows the query", async () => {
     const api = prom();
     const user = userEvent.setup();
@@ -703,5 +715,25 @@ describe("A list that couldn't be read says nothing about its contents", () => {
     expect(await screen.findByText(/The source answered HTTP 500\./)).toBeTruthy();
     expect(screen.queryByText(/No log streams in the last/)).toBeNull();
     expect(screen.queryByText("This source lists no log streams yet.")).toBeNull();
+  });
+});
+
+describe("Log stream order", () => {
+  beforeEach(() => fakeBox());
+
+  it("lists namespace and pod ahead of a label full of ids (M20 R7)", async () => {
+    installFakeMonitoringApi({
+      projects: [{ ...seedProject("p1", "prod-east"), links: [linkTo("l1", "loki")] }],
+      catalogs: { p1: catalogOf("p1", source("l1", { source_type: "loki", built_at: BUILT, streams: [
+        stream("k8s_container_name", ["1b4e28ba-2fa1-11d2-883f-0016d3cca427"]),
+        stream("cluster", ["c"]), stream("k8s_namespace_name", ["demo"]),
+      ] })) },
+      queryAnswers: new Proxy({} as never, { get: () => answer }),
+    }, async () => json([]));
+    await openExplore();
+    const box = await list();
+    await within(box).findByRole("option", { name: /demo/ });
+    const names = within(box).getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(names.map((n) => n.replace(/\s*=.*$/, ""))).toEqual(["k8s_namespace_name", "cluster", "k8s_container_name"]);
   });
 });

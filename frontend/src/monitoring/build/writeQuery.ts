@@ -177,14 +177,18 @@ export function humanTitle(name: string): string {
   return words.join(" ");
 }
 
+/** A selector or a bare rate of one: many series, each with its own labels. */
+const MANY_SERIES = /^\s*((rate|irate|increase)\s*\()?\s*([A-Za-z_:][A-Za-z0-9_:]*\s*(\{[^{}]*\})?|\{[^{}]*\})\s*(\[[^\]]*\]\s*\))?\s*$/;
+
 /**
  * What a series is called in the legend: the grouping labels (`by (a, b)` is `{{a}} {{b}}`), or the
- * panel's title when the query doesn't group. Never the query itself. `le` is a bucket, not a series.
+ * panel's title when the query makes one series. Many ungrouped series get no template, so their
+ * labels name them. Never the query itself. `le` is a bucket, not a series.
  */
 export function legendFor(expr: string, title: string): string {
   for (const m of expr.matchAll(/\bby\s*\(([^)]*)\)/g)) {
     const labels = m[1].split(",").map((l) => l.trim()).filter((l) => LABEL_NAME.test(l) && l !== "le");
     if (labels.length > 0) return labels.map((l) => `{{${l}}}`).join(" ");
   }
-  return title;
+  return MANY_SERIES.test(expr) ? "" : title;
 }

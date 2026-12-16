@@ -125,7 +125,8 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
               <div className={s.main}>
                 <span className={s.badge}>{TYPE_LABEL[p.type]}</span>
                 <span className={s.name}>{p.name}</span>
-                <span className={s.summary}>{p.summary}</span>
+                {/* A webhook's masked address starts with the host the summary already says. */}
+                {!p.address_hint?.startsWith(p.summary) && <span className={s.summary}>{p.summary}</span>}
                 {p.address_hint && <span className={s.summary}>{p.address_hint}</span>}
               </div>
               <p className={s.meta}>

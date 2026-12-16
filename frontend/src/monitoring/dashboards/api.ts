@@ -299,6 +299,15 @@ export function labelValues(
   return request("GET", `/label-values?${params.toString()}`, undefined, signal);
 }
 
+/** The labels one metric's series carry, through the project's filter. */
+export function labelNames(
+  p: { sourceId: string; projectId: string; match: string; start: number; end: number },
+  signal?: AbortSignal,
+): Promise<LabelValuesOut> {
+  const params = new URLSearchParams({ source_id: p.sourceId, project_id: p.projectId, match: p.match, start: String(p.start), end: String(p.end) });
+  return request("GET", `/label-names?${params.toString()}`, undefined, signal);
+}
+
 /** Every query in one request; each item succeeds or fails on its own, in the order sent. At
  * most 64 items (see `runRequests` in runPanel.ts for more). */
 export async function runBatch(queries: QueryRequest[], signal?: AbortSignal): Promise<BatchItemOut[]> {
