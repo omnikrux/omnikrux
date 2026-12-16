@@ -22,6 +22,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     "/api/hub/people": { users: [{ id: "bg", kind: "break_glass", name: "bg-admin", username: "bg-admin", email: null, groups: [], last_seen_at: null }], grants: [grant] },
     "/api/hub/sso": { configured: false, provider: null, label: null, settings: null, redirect_uri: "https://console.example/api/hub/signin/sso/callback" },
     "/api/hub/tokens": [],
+    "/api/hub/invites": [],
     "/api/hub/session-settings": { idle_minutes: 60, absolute_hours: 12, max_idle_minutes: 1440, max_absolute_hours: 720 },
     "/api/hub/compliance": compliance,
     "/api/hub/apps": { apps: [] },
@@ -33,7 +34,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push([method, String(input), init?.body ? JSON.parse(String(init.body)) : null]);
     if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
-    return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
+    return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[`${method} ${input}`] ?? answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
   render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}><AccessSettings /></SignedIn.Provider></QueryClientProvider>);
   return sent;
@@ -42,11 +43,34 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("People and roles", () => {
+  it("invites a person who looks at everything and shows the link once", async () => {
+    const invite = { id: "i1", email: "ana@example.test", name: "Ana", grants: [], reset: false, created_by: "bg-admin", created_at: "2026-12-17T10:00:00+00:00", expires_at: "2026-12-19T10:00:00+00:00" };
+    const sent = serve("admin", false, null, { "POST /api/hub/invites": { invite, link: "https://console.example/#/invite/s3cret" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a person" }));
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ana@example.test" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ana" } });
+    expect(screen.getByRole("radio", { name: /Looks at everything/ })).toHaveProperty("checked", true);
+    expect(screen.getByText(/Single sign-on is still the better way/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create invite link" }));
+    expect(await screen.findByLabelText("Invite link")).toHaveProperty("value", "https://console.example/#/invite/s3cret");
+    const [method, url, body] = sent[0] as [string, string, { email: string; grants: { role: string }[] }];
+    expect([method, url, body.email]).toEqual(["POST", "/api/hub/invites", "ana@example.test"]);
+    expect(body.grants.length).toBeGreaterThan(1);
+    expect(body.grants.every(g => g.role === "viewer")).toBe(true);
+  });
+
+  it("sends people to single sign-on when it is on", async () => {
+    serve("admin", false, null, { "/api/hub/sso": { configured: true, provider: "entra", label: "Microsoft Entra ID", settings: null, redirect_uri: "x" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a person" }));
+    expect(await screen.findByText(/sign in with Microsoft Entra ID/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create invite link" })).toBeNull();
+  });
+
   it("shows everything read only to someone who is not an admin", async () => {
     serve("viewer");
     await screen.findByText("platform");
     await screen.findByLabelText(/minutes of no use/);
-    expect(screen.queryByRole("button", { name: /Add grant|Create token|Set up|Save timeouts|More for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add grant|Invite a person|Create token|Set up|Save timeouts|More for/ })).toBeNull();
     expect(screen.getByLabelText(/minutes of no use/)).toHaveProperty("disabled", true);
   });
 

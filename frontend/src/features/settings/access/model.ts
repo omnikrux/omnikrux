@@ -5,8 +5,11 @@ export type Spec = { role: Role; app: string } & Scope;
 export type Held = { role: Role; app: string; scope: Scope | null };
 export type SubjectKind = "user" | "group";
 export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: string };
-export type Person = { id: string; kind: "sso" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
+export type Person = { id: string; kind: "sso" | "local" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
 export type People = { users: Person[]; grants: GrantRow[] };
+export type Invite = { id: string; email: string; name: string; grants: Held[]; reset: boolean; created_by: string; created_at: string; expires_at: string };
+/** What the hub answers for a new invite or a reset: the link is shown once. */
+export type MadeInvite = { invite: Invite; link: string };
 
 export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security" };
 /** One chip or one drawer choice for the same role everywhere: it is stored as one grant per app. */
@@ -14,11 +17,19 @@ export const ALL_APPS = "*";
 
 export const ROLES: { id: Role; name: string; words: string }[] = [
   { id: "admin", name: "Admin", words: "Everything in the app, including who has access" },
-  { id: "operator", name: "Operator", words: "Look and act: restart, scale, apply, acknowledge" },
+  { id: "operator", name: "Operator", words: "Look and act: restart, scale, apply. Approves another person's change when a second person must" },
   { id: "viewer", name: "Viewer", words: "Look only" },
   { id: "auditor", name: "Auditor", words: "Look only, plus the audit log and evidence export" },
   { id: "member", name: "Member", words: "Only their own Compliance tasks" },
 ];
+/** The three plain choices of the invite, each a set of grants. */
+export const PRESETS: { id: string; name: string; words: string; grants: Spec[] }[] = [
+  { id: "look", name: "Looks at everything", words: "Sees every app, changes nothing. For leads, PMs and auditors.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
+  { id: "change", name: "Makes changes", words: "Can apply reviewed changes in Kubernetes, Cloud and Monitoring, and approve another person's change. Every change is in the audit log.",
+    grants: Object.keys(APPS).map(app => ({ role: ["kubernetes", "infra", "monitoring"].includes(app) ? "operator" : "viewer", app })) },
+  { id: "run", name: "Runs OmniKrux", words: "Everything above, plus people, sign-in and settings.", grants: Object.keys(APPS).map(app => ({ role: "admin", app })) },
+];
+
 export const roleName = (role: Role) => ROLES.find(r => r.id === role)?.name ?? role;
 
 /** Cluster and environment ids in words. */

@@ -143,12 +143,13 @@ class People:
             key = self.of_user[u["id"]] = f"u:{u['id']}"
             glass = u.get("kind") == "break_glass"
             # Not in a directory read: gone, unless no read says so or they first signed in after it.
+            # Invited people have a local account, so a directory never lists them.
             read_at = (directory or {}).get("read_at")
             status = (
                 "break_glass"
                 if glass
                 else "gone"
-                if read_at and not _after(u.get("created_at"), read_at)
+                if read_at and u.get("kind") != "local" and not _after(u.get("created_at"), read_at)
                 else "unknown"
             )
             self.by[key] = {

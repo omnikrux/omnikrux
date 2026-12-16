@@ -173,7 +173,8 @@ def test_enrolling_an_authenticator_in_settings(plain_hub):
     body = {"totp_key": new["totp_key"], "code": now_code(new["totp_key"])}
     assert plain_hub.put("/api/hub/me/totp", json=body).status_code == 200
     assert plain_hub.get("/api/hub/me").json()["user"]["totp"] is True
-    assert plain_hub.put("/api/hub/me/totp", json=body).status_code == 409
+    # A second one replaces it, and that takes the password again.
+    assert plain_hub.put("/api/hub/me/totp", json=body).status_code == 401
     assert [r.outcome for r in records(plain_hub, "totp_enrol")] == ["succeeded"]
     plain_hub.cookies.clear()
     form = {"username": USERNAME, "password": PASSWORD}
