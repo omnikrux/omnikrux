@@ -64,7 +64,7 @@ const cis = (c: ClusterApi): CisCluster => {
 };
 export function toKyverno(k: KyvApi, c: ClustersApi, note: string | null): KyvView {
   const items: KyvSuggestion[] = k.policies.map(p => ({
-    id: p.name, name: p.title, why: p.why, state: p.state === "pr_open" ? "pr" : p.state === "pr_merged" ? "merged" : p.state,
+    id: p.name, name: p.title, why: p.why.replaceAll("`", ""), state: p.state === "pr_open" ? "pr" : p.state === "pr_merged" ? "merged" : p.state,
     stateWhere: p.state === "on" || p.state === "audit" ? p.where.map(w => (w.path ? `${w.label}: ${w.path}` : w.label)).join(", ") || null : null,
     pr: pr(p.pr), note: p.places.length ? null : note,
     failing: p.places.length ? p.places.flatMap(pl => pl.failing.map(r => ({ source: pl.kind === "cluster" ? "live" as const : "repo" as const, where: pl.kind === "repo" ? `${r.file}${r.line ? `:${r.line}` : ""}` : [r.namespace, r.kind, r.name].filter(Boolean).join("/") }))) : null,

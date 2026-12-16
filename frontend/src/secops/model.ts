@@ -19,6 +19,7 @@ export type FixEdit = { path: string; old: string; new: string };
 
 export type FindingDetail = Finding & {
   platform: string; why: string; evidence: string; edits: FixEdit[]; steps: string;
+  accepted?: { reason: string; until: string; by: string } | null; prRepo?: string;
   repoScore: number | null; fixPr: { number: string; url: string } | null;
 };
 

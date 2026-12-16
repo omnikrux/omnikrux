@@ -8,7 +8,7 @@ interface ScanApi { id: string; connection_id: string; state: "running" | "waiti
 export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
 interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null }
 interface FindingApi { id: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null }; status: string; first_seen: string | null; fixable: boolean }
-interface FullApi extends FindingApi { why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
+interface FullApi extends FindingApi { accept_reason?: string | null; accept_until?: string | null; accepted_by?: string | null; why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
 interface FixPlan { id: string; can_write: boolean }
 
 export const PLATFORM: Record<Kind, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" };
@@ -59,7 +59,8 @@ export const toFinding = (f: FindingApi, now: number, names?: Map<string, string
 });
 export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number, names?: Map<string, string>): FindingDetail {
   const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
-  return { ...toFinding(f, now, names), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix };
+  return { ...toFinding(f, now, names), platform, why: f.why, evidence: f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix,
+    accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);

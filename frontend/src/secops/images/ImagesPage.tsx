@@ -35,7 +35,7 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
     );
   return (
     <>
-      <Head title="Images" action={where}>Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
+      <Head title="Images" action={<span className={s.chips}><button className="okx-btn okx-btn--sm" onClick={onConnect}>Add a registry</button>{where}</span>}>Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
       {view.databaseNote && <p className={s.tiny} role="status">{view.databaseNote}</p>}
       <div className={i.boxes}>
         <div className={s.box}><h3>Clusters read</h3><p className={s.tiny}>{view.clustersRead}</p></div>
@@ -51,7 +51,7 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
         <button className={i.chip} aria-pressed={uns} onClick={() => setUns(!uns)}>Unsigned</button>
         <span className={s.grow} /><span className={s.tiny}>Worst first. Counts are findings, not images.</span>
       </div>
-      {rows.length === 0 ? <Empty title="No image matches">Clear a filter to see the rest.</Empty> : (
+      {rows.length === 0 ? <Empty title="No image matches">{uns && view.rows.every(r => r.sig === "not_checked") ? "No signature has been checked yet, so this is not a sign that everything is signed. Clear the filter to see the images." : "Clear a filter to see the rest."}</Empty> : (
         <div className={s.tablewrap}>
           <table className={s.tbl}>
             <thead><tr><th>Image and tags</th><th>Where it runs</th>{KEYS.map(k => <th key={k} className={i.num}>{k[0].toUpperCase() + k.slice(1)}</th>)}<th className={`${i.num} ${s.hm}`}>Fix exists</th><th>Signed</th><th className={s.hm}>Provenance</th><th className={s.hm}>Last scanned</th></tr></thead>
@@ -71,7 +71,6 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
           </table>
         </div>
       )}
-      <p className={s.tiny}>ECR images show here later, through the Cloud app.</p>
     </>
   );
 }

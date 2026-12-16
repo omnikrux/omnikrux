@@ -107,7 +107,7 @@ function AllFindings({ poll }: { poll: boolean }) {
   return (
     <>
       <Head title="Findings" action={<div className={s.seg} role="group" aria-label="Status">{STATUSES.map(x => <button key={x} aria-pressed={status === x} onClick={() => setStatus(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>}>
-        Everything found in pipeline files and Dockerfiles, worst first.
+        Everything Security found, worst first.
       </Head>
       {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p> : rows.length ? <FindingsTable findings={rows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} /> : <Empty title={`No ${status} findings`}>Nothing to show here.</Empty>}
       {q.data?.truncated && <p className={s.tiny}>Only the first 2000 are shown.</p>}
@@ -128,7 +128,7 @@ function Finding({ id, operator, repoRows }: { id: string; operator: boolean; re
   const platform = r?.platform ?? "";
   const err = fix.error ?? accept.error ?? reopen.error;
   return (
-    <FindingPage f={toDetail(f, platform, r?.score ?? null, Date.now(), names)} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
+    <FindingPage f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
       busy={fix.isPending || accept.isPending || reopen.isPending} error={err ? failure(err) : null}
       onBack={() => go("overview")} onOpenFix={() => fix.mutate(id)} onReopen={() => reopen.mutate(id)}
       onAccept={a => accept.mutate({ id, ...a }, { onSuccess: () => go("overview") })} />

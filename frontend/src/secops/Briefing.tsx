@@ -30,7 +30,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
   return (
     <>
       <Head title="Security briefing">
-        {findings.length} open {findings.length === 1 ? "finding" : "findings"} in pipeline files and Dockerfiles. {sentence(scan)}
+        {findings.length} open {findings.length === 1 ? "finding" : "findings"}. {sentence(scan)}
       </Head>
       {top}
       {findings.length > 0 && <Mix counts={counts} />}

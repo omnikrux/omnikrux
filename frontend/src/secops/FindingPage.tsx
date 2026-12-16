@@ -61,6 +61,11 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
             {!isOpen ? (
               <>
                 <p className={s.tiny}>{f.status === "accepted" ? "This risk is accepted. It comes back as open when the date passes." : f.status === "fixed" ? "A later scan no longer finds this." : "The repo is no longer scanned or listed."}</p>
+                {f.accepted && <>
+                  <div className={s.kv}><span>Reason</span><span>{f.accepted.reason || "None recorded"}</span></div>
+                  <div className={s.kv}><span>Accepted by</span><span>{f.accepted.by || "Not recorded"}</span></div>
+                  <div className={s.kv}><span>Until</span><span>{f.accepted.until || "No end date"}</span></div>
+                </>}
                 {f.status === "accepted" && <button className="okx-btn" disabled={!canAccept || busy} onClick={onReopen}>End the acceptance</button>}
               </>
             ) : (
@@ -70,7 +75,7 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
               ) : fixable ? (
                 <>
                   <button className="okx-btn okx-btn--primary" disabled={!canFix || busy} onClick={onOpenFix}>{busy ? "Opening pull request..." : "Open fix PR"}</button>
-                  <p className={s.tiny}>{canFix ? `Creates a branch and a pull request in ${f.repo} with only this change. Nothing is merged.` : "Operators can open fix pull requests."}</p>
+                  <p className={s.tiny}>{canFix ? `Creates a branch and a pull request in ${f.prRepo ?? f.repo} with only this change. Nothing is merged.` : "Operators can open fix pull requests."}</p>
                 </>
               ) : (
                 <p className={s.tiny}>This one needs a manual fix, so there is no pull request to open.</p>

@@ -54,7 +54,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
       <div className={i.tools}>
         {["all", ...data.places.map(p => p.id)].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : name(p)}</button>)}
       </div>
-      {NOTE[tab] && <p className={c.note}>{NOTE[tab]}</p>}
+      {NOTE[tab] && data.places.some(p => p.kind === "azure") && <p className={c.note}>{NOTE[tab]}</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
       {rows.length > 0 ? (
         <div role="list">
