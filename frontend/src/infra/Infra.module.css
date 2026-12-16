@@ -206,7 +206,7 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .swatch[data-tone="ok"] { border-top: 3px solid var(--okx-success); }
 .swatch[data-tone="warn"] { border-top: 3px solid var(--okx-warning); }
 .swatch[data-tone="bad"] { border-top: 3px dashed var(--okx-danger); }
-.cvView { flex: 1; min-height: 240px; margin: 8px 10px 10px; border-radius: 14px; background: var(--okx-bg); border: 1px solid var(--okx-border); overflow: hidden; cursor: grab; touch-action: none; }
+.cvView { flex: 1; min-height: 240px; margin: 8px 10px 10px; border-radius: 14px; background: var(--okx-bg); border: 1px solid var(--okx-border); overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
 .cvView:active { cursor: grabbing; }
 .cvSvg { width: 100%; height: 100%; display: block; }
 .blk { color: var(--okx-text-muted); cursor: default; outline: none; }
