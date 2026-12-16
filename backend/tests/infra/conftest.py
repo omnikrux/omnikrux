@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException
 from omnikrux.cloud.http import CloudError
 from omnikrux.config import Settings
 from omnikrux.infra.app import create_app
+from omnikrux.infra.providers import aws_debug
 from omnikrux.infra.providers.base import Collected, Detail, Found
 from omnikrux.security.identity import HEADER, Grant, Identity
 from tests.hub.split import KEY, bind, serving
@@ -29,6 +30,13 @@ def lean_tofu_folders(tmp_path):
     yield
     for found in tmp_path.rglob(".terraform"):
         shutil.rmtree(found, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def fresh_pace():
+    aws_debug._trail_slot.clear()  # the pace is kept per account id, so tests would share it
+    yield
+    aws_debug._trail_slot.clear()
 
 
 def signed_in(*grants: tuple[str, str | None]) -> dict:
