@@ -312,7 +312,7 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
               <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
               <button className={s.btn} disabled={save.isPending}>Save</button>
-              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); setAsked("publish"); }}>Publish…</button>}
+              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); publish.reset(); setAsked("publish"); }}>Publish…</button>}
               {admin && dirty && <span className={s.hint}>Save before publishing.</span>}
               {admin && !dirty && p.placeholder && <span className={s.hint}>Replace {p.placeholder} with your own words before publishing.</span>}
               {save.isSuccess && !dirty && <span className={s.hint} role="status">Saved.</span>}

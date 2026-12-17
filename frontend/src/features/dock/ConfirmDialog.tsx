@@ -61,7 +61,8 @@ export function DialogShell({
   useEffect(() => {
     const release = registerDialogRoot(dialogRef.current!);
     returnTo.current = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastPressed;
-    first.current?.focus();
+    // A sheet with no button to start on still holds the keyboard.
+    (first.current ?? dialogRef.current)?.focus();
     return () => {
       const back = restoreFocusTo?.current ?? returnTo.current;
       if (back instanceof HTMLElement && back.isConnected) back.focus();

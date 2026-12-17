@@ -9,7 +9,7 @@ import i from "./Siem.module.css";
 
 const Audit = () => <p className={s.tiny} style={{ margin: 0 }}>Recorded in the audit log.</p>;
 const Reason = ({ v, set }: { v: string; set: (v: string) => void }) => (
-  <label>Reason (kept in the audit log)<input className="okx-input" value={v} onChange={e => set(e.target.value)} /></label>
+  <label style={{ display: "grid", gap: 4 }}>Reason (kept in the audit log)<input className="okx-input" value={v} onChange={e => set(e.target.value)} /></label>
 );
 
 /** A Kubernetes plan: what will change, then apply, wait for approval if compliance asks, and follow the job. */
@@ -33,7 +33,7 @@ export function KubePlanDialog({ plan, done, onClose, onAbandon }: { plan: Plan;
       {phase === "plan" && <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
         {plan.warnings.map(w => <p key={w} className={i.note}>{w}</p>)}
         {plan.blocked.map(w => <p key={w} className={s.err} role="alert">{w}</p>)}
-        {plan.confirm_text && <label>Type {plan.confirm_text} to confirm<input className="okx-input" value={typed} onChange={e => setTyped(e.target.value)} /></label>}
+        {plan.confirm_text && <label style={{ display: "grid", gap: 4 }}>Type {plan.confirm_text} to confirm<input className="okx-input" value={typed} onChange={e => setTyped(e.target.value)} /></label>}
         {askReason && <Reason v={reason} set={setReason} />}
         <Audit />
       </div>}
@@ -55,7 +55,7 @@ export function AgentPlanDialog({ plan, group, onClose }: { plan: AgentPlan; gro
   return (
     <ReviewSheet title={many ? `Install Wazuh agents on ${plan.machines.length} machines` : "Install Wazuh agent"} wide busy={apply.isPending} onCancel={onClose}
       confirmLabel={started || plan.machines.length === 0 ? undefined : ask ? "Ask for approval" : many ? `Install on ${plan.machines.length} machines` : "Install agent"}
-      disabled={ask && !reason.trim()} onConfirm={started ? undefined : () => apply.mutate({ id: plan.plan_id, reason: reason.trim() || undefined }, { onSuccess: () => setStarted(true) })}
+      disabled={ask && !reason.trim()} onConfirm={started || plan.machines.length === 0 ? undefined : () => apply.mutate({ id: plan.plan_id, reason: reason.trim() || undefined }, { onSuccess: () => setStarted(true) })}
       error={!started && apply.error && failure(apply.error)}>
       {!started && <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
         {plan.machines.length > 0 && <table className={s.tbl}><thead><tr><th>Machine</th><th>Will run</th><th>Command</th></tr></thead><tbody>
