@@ -32,7 +32,7 @@ function Parts({ v }: { v: AccessView }) {
   return (
     <ul className={s.plain}>
       <li className={s.li}><span className={s.badge} data-g={!d ? "warn" : d.stale ? "warn" : "done"}>{!d ? "Not set up" : d.stale ? "Not current" : "Read"}</span>
-        <span><b>Sign-in directory</b><span className={s.count}>{!d ? <><a href="#/settings">Set up the directory read in Settings, Sign-in</a>: without it, leavers can't be seen.</> : `${d.provider ?? "Directory"}, read ${d.read_at ? when(d.read_at) : "never"}${d.error ? `. ${d.error}` : ""}`}</span></span><span /></li>
+        <span><b>Sign-in directory</b><span className={s.count}>{!d ? <><a href="#/settings/sign-in">Set up the directory read in Settings, Sign-in</a>: without it, leavers can't be seen.</> : `${d.provider ?? "Directory"}, read ${d.read_at ? when(d.read_at) : "never"}${d.error ? `. ${d.error}` : ""}`}</span></span><span /></li>
       {v.areas.map(a => <AreaLine key={a.id} a={a} />)}
     </ul>
   );
@@ -78,7 +78,7 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
   }
   if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
   if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
-  if (r.kind === "token") return <a className={s.btn} href="#/settings/accounts">Revoke the token in Settings</a>;
+  if (r.kind === "token") return <a className={s.btn} href="#/settings/tokens">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
   return <span className={s.hint}>Always there, for when sign-in fails.</span>;
 }
@@ -182,7 +182,7 @@ function Read({ page, head }: { page: Exclude<AccessPage, "reviews">; head: Reac
       if (page === "leavers") {
         const gone = v.people.filter(p => v.leavers.includes(p.key));
         return <>{top}<section className={s.island}>
-          {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in <a href="#/settings">Settings, Sign-in</a>.</Empty>
+          {!v.directory ? <Empty title="No directory read is set up">Leavers are seen against the sign-in directory. Set up its read in <a href="#/settings/sign-in">Settings, Sign-in</a>.</Empty>
             : gone.length ? <>{partial(v) && <p className={s.hint}>Part of the read is missing, cut short or old (see People and grants), so this list may be short.</p>}<ul className={s.list}>{gone.map(p => <Person key={p.key} v={v} p={p} />)}</ul></>
             : partial(v) ? <Empty title="Not checked">Part of the read is missing, cut short or old (see People and grants), so someone who left may still have access there.</Empty>
             : <Empty title="Nobody who left still has access">Every person disabled in or gone from the directory holds no grant.</Empty>}

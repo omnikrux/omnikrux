@@ -49,7 +49,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
   }
 
   return <SettingsNote title="Calendar">
-    <p>Calendar uses the accounts you connect in the {link("Accounts", "mail-accounts")} tab. {link("Notification channels", "channels")} for reminders are in General.</p>
+    <p>Calendar uses the accounts you connect in {link("Mail and calendars", "mail-accounts")}. Reminders use your {link("notification channels", "channels")}.</p>
     {saved && <>
       <h3 style={{ margin: "16px 0 4px", fontSize: 15, fontWeight: 600 }}>Time zone</h3>
       <p>Reminders and checklists use {saved}. It only changes here, never because a browser opened Calendar.</p>
