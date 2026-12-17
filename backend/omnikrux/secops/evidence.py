@@ -1,13 +1,14 @@
 """What Compliance reads from Security (S8): counts per area, never a finding's text, a path, a
 name or a secret. Only the hub's relay reaches it, and only for Compliance."""
 
+import re
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
 from omnikrux.secops.detections.rules import RULES
-from omnikrux.secops.exposureapi import fix_first
+from omnikrux.secops.exposureapi import _open_findings, fix_first
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
@@ -25,7 +26,7 @@ from omnikrux.secops.models import (
     SiemState,
     utc,
 )
-from omnikrux.secops.router import iso
+from omnikrux.secops.router import finding_out, iso, names_hidden
 from omnikrux.secops.scanner import SEVERITY_ORDER
 from omnikrux.security.identity import can, identity_of
 
@@ -223,3 +224,64 @@ async def hub_attention(request: Request) -> dict:
         )
     )
     return {"items": items[:50], "partial": []}
+
+
+def _about(f: Finding, q) -> bool:
+    """Whether an open finding is about the asked object. A live finding's repo is
+    `cluster:<id>` and its place `<namespace>/<Kind>/<name>`."""
+    kind = q.get("kind")
+    if kind == "repository":
+        return False  # matched on the repo row, not here
+    if kind == "cloud_resource":
+        # shortcut: the resource id is looked for in the finding's place and target text, upgrade
+        # when exposure findings carry the provider's resource id as a field.
+        word = re.escape(q.get("resource", "\0"))  # whole ids only: "i-1" is not "i-12"
+        return (
+            f.area == "exposure"
+            and re.search(rf"(?<![\w-]){word}(?![\w-])", f"{f.place} {f.target}") is not None
+        )
+    if f.repo_id != f"cluster:{q.get('cluster')}":
+        return False
+    if kind == "namespace":
+        return f.place.startswith(f"{q.get('namespace')}/")
+    if kind == "workload":
+        return f.place.startswith(f"{q.get('namespace')}/") and f.place.endswith(
+            f"/{q.get('name')}"
+        )
+    return kind == "cluster"
+
+
+@internal.get("/hub/related")
+async def hub_related(request: Request) -> dict:
+    """The open findings about one cluster, namespace, workload, cloud resource or repository."""
+    if not can(identity_of(request), "secops", "viewer"):
+        return {"items": [], "partial": []}
+    q = request.query_params
+    if q.get("kind") not in ("cluster", "namespace", "workload", "cloud_resource", "repository"):
+        return {"items": [], "partial": []}
+    hide = names_hidden(request)
+    async with request.app.state.sessionmaker() as session:
+        repos = {r.id: r for r in await session.scalars(select(Repo))}
+        found = [
+            f
+            for f in await _open_findings(session)
+            if (q["kind"] == "repository" and (r := repos.get(f.repo_id)) and r.url == q.get("url"))
+            or _about(f, q)
+        ]
+    found.sort(key=lambda f: SEVERITY_ORDER.get(f.severity, 9))
+    items = []
+    for f in found[:50]:
+        out = finding_out(f, repos.get(f.repo_id), hide=hide)
+        items.append(
+            {
+                "id": f"finding:{f.id}",
+                "title": out["title"][:200],
+                "detail": (out["place"] or None) and out["place"][:300],
+                "link": "#/secops/exposure"
+                if f.target_kind == "cloud"
+                else f"#/secops/finding/{f.id}",
+                "severity": _HUB_SEVERITY.get(f.severity, "info"),
+                "group": "Findings",
+            }
+        )
+    return {"items": items, "partial": []}

@@ -120,3 +120,43 @@ def test_the_route_is_served_on_the_internal_router(tmp_path):
         )
     )
     assert "/internal/hub/attention" in app.openapi()["paths"]
+
+
+async def test_related_has_the_dashboards_and_alerts_that_name_a_workload(
+    monitoring_app, linked_project
+):
+    from omnikrux.hub.across import RelatedAnswer
+    from omnikrux.monitoring.hub_share import related
+    from tests.monitoring.test_dashboard_store import doc
+
+    http, app = monitoring_app
+    # the firing alert's instance carries route="/a": a workload named "a" shows it
+    rule = (await add_rule(http, rule_body(linked_project.project_id)))["rule"]
+    await fire(app, rule)
+    spec = doc("checkout latency")
+    board = await app.state.monitoring.dashboards.create("project", linked_project.project_id, spec)
+    viewer = person(Grant("viewer", "monitoring"))
+
+    def ask(**q):
+        request = asked(app, viewer)
+        request.query_params = q
+        return related(request)
+
+    body = await ask(
+        kind="workload", name="checkout", namespace="shop", cluster="c1", workload_kind="Pod"
+    )
+    RelatedAnswer.model_validate(body)
+    assert [i["link"] for i in body["items"]] == [f"#/monitoring/dashboard/{board.id}"]
+    assert body["items"][0]["group"] == "Dashboards"
+    nothing = await ask(
+        kind="workload",
+        name="nothing-by-this-name",
+        namespace="x",
+        cluster="c1",
+        workload_kind="Pod",
+    )
+    assert nothing == {"items": [], "partial": []}
+    blind = person(Grant("viewer", "kubernetes"))
+    request = asked(app, blind)
+    request.query_params = {"kind": "workload", "name": "checkout"}
+    assert await related(request) == {"items": [], "partial": []}

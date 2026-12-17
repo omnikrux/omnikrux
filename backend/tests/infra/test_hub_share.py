@@ -68,3 +68,18 @@ async def test_a_failing_account_is_critical_and_links_to_cloud(infra):
 async def test_an_account_never_synced_is_a_gap(infra):
     body = await ask(infra, ("viewer", None))
     assert body["partial"] == [{"name": "Contoso", "why": "Not synced recently."}]
+
+
+async def test_related_finds_the_resource_for_a_person_who_sees_it(two):
+    from omnikrux.hub.across import RelatedAnswer
+
+    url = f"/internal/hub/related?kind=cloud_resource&account=az1&resource={WEB}"
+    answer = await two.client.get(url, headers=signed_in(("viewer", "stage")))
+    body = answer.json()
+    RelatedAnswer.model_validate(body)
+    assert (
+        body["items"][0]["link"].startswith("#/infra/resource/")
+        and "web-stage" in body["items"][0]["title"]
+    )
+    hidden = await two.client.get(url, headers=signed_in(("viewer", "prod")))
+    assert hidden.json() == {"items": [], "partial": []}

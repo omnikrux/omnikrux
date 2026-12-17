@@ -54,3 +54,60 @@ async def attention(request: Request) -> dict:
         else []
     )
     return {"items": items, "partial": partial}
+
+
+@internal.get("/related")
+async def related(request: Request) -> dict:
+    """The dashboards and firing alerts that belong to one cluster, or that name a namespace or
+    workload. Read only, from what Monitoring already holds."""
+    if not can(identity_of(request), "monitoring", "viewer"):
+        return {"items": [], "partial": []}
+    q = request.query_params
+    kind = q.get("kind", "")
+    if kind not in ("cluster", "namespace", "workload"):
+        return {"items": [], "partial": []}
+    services = request.app.state.monitoring
+    projects = {p.id: p for p in await services.projects.list()}
+    if kind == "cluster":
+        own = {i for i, p in projects.items() if p.cluster_id == q.get("cluster")}
+        boards = [
+            d
+            for d in await services.dashboards.list()
+            if d.owner_kind == "project" and d.owner_id in own
+        ]
+        firing = [f for f in (await overview(request)).firing if f.project_id in own]
+    else:
+        # shortcut: a dashboard or alert "names" the object when its text holds the name; upgrade
+        # when dashboards carry a cluster and namespace of their own.
+        word = q.get("name") if kind == "workload" else q.get("namespace")
+        if not word:
+            return {"items": [], "partial": []}
+        named = set(await services.dashboards.ids_naming(word))
+        boards = [d for d in await services.dashboards.list() if d.id in named]
+        firing = [
+            f
+            for f in (await overview(request)).firing
+            if word.casefold() in f"{f.where} {f.summary}".casefold()
+        ]
+    items = [
+        {
+            "id": f"alert:{f.rule_id}:{f.target_id}"[:200],
+            "title": f.rule_name[:200],
+            "detail": ", ".join(x for x in (f.summary, f.project_name) if x)[:300] or None,
+            "link": f"#/monitoring/alerts/{quote(f.rule_id, safe='')}",
+            "severity": f.severity if f.severity in ("critical", "warning") else "info",
+            "group": "Alerts firing",
+        }
+        for f in sorted(firing, key=lambda f: _SEVERITY_ORDER.get(f.severity, 2))
+    ] + [
+        {
+            "id": f"dashboard:{d.id}"[:200],
+            "title": d.title[:200],
+            "detail": projects[d.owner_id].name[:300] if d.owner_id in projects else None,
+            "link": f"#/monitoring/dashboard/{quote(d.id, safe='')}",
+            "severity": None,
+            "group": "Dashboards",
+        }
+        for d in boards
+    ]
+    return {"items": items[:MOST], "partial": []}

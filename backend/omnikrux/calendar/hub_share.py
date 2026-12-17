@@ -167,6 +167,62 @@ async def agenda(start: str, end: str, request: Request) -> dict:
     return {"items": items[:MOST], "partial": partial[:20]}
 
 
+def _names(w: Window) -> list[str]:
+    return [
+        x for x in [*(str(s.get("name", "")) for s in w.systems or []), w.applies_to or ""] if x
+    ]
+
+
+@internal.get("/hub/related")
+async def related(request: Request) -> dict:
+    """Maintenance and freeze windows that name the object, from today on. A window names
+    systems in free text, so a window matches when a system or its "applies to" says the
+    object's name; shortcut: names only, upgrade when windows pick objects from a list."""
+    if not can(identity_of(request), "calendar", "viewer"):
+        return {"items": [], "partial": []}
+    q = request.query_params
+    word = {
+        "cluster": q.get("cluster"),
+        "namespace": q.get("namespace"),
+        "workload": q.get("name"),
+        "cloud_resource": q.get("resource"),
+    }.get(q.get("kind", ""))
+    if not word:
+        return {"items": [], "partial": []}
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        zone = await get_zone(session)
+        today = datetime.now(zone).date()
+        rows = list(await session.scalars(select(Window)))
+    items = []
+    for w in rows:
+        if not any(word.casefold() in n.casefold() for n in _names(w)):
+            continue
+        if w.kind == "maintenance":
+            begins = utc(w.starts_at).astimezone(zone).date()
+            ends = utc(w.ends_at).astimezone(zone).date()
+        else:
+            begins, ends = w.start_date, w.end_date
+        if ends < today:
+            continue
+        shown = f"{begins:%d %b %Y}" + (f" to {ends:%d %b %Y}" if ends != begins else "")
+        items.append(
+            (
+                begins,
+                {
+                    "id": f"window:{w.id}",
+                    "title": w.title[:200],
+                    "detail": f"{KINDS.get(w.kind, 'Maintenance and code freeze')}, {shown}"[:300],
+                    "link": f"#/calendar/window/{quote(w.id, safe='')}",
+                    "severity": None,
+                    "group": "Maintenance",
+                },
+            )
+        )
+    items.sort(key=lambda p: p[0])
+    return {"items": [i for _, i in items[:50]], "partial": []}
+
+
 @internal.get("/hub/search")
 async def search(request: Request, q: str = Query(max_length=100)) -> dict:
     """Palette: the person's own events, 7 days back to 60 ahead, whose title or place matches."""

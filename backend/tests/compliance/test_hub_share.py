@@ -69,6 +69,26 @@ async def test_agenda_compares_days_in_the_browsers_zone(comp, app_for):
     assert got["items"][0]["start"] == "2030-01-01T00:00:00-05:00"
 
 
+async def test_related_lists_the_open_issues_about_one_cluster(comp, app_for):
+    from omnikrux.hub.across import RelatedAnswer
+
+    facts_are(comp, FRESH)
+    comp.hub.clusters = [{"id": "c1", "name": "prod"}]
+    viewer = await app_for("viewer")
+    one = "/internal/hub/related?kind=cluster&cluster=c1"
+    early = (await viewer.get(one)).json()  # no scan yet: said, never "nothing"
+    assert early["items"] == [] and early["partial"][0]["name"] == "Compliance scan"
+    await (await app_for()).post("/api/compliance/scans")
+    got = (await viewer.get(one)).json()
+    RelatedAnswer.model_validate(got)
+    assert got["items"] and {i["group"] for i in got["items"]} == {"Controls"}
+    assert (await viewer.get("/internal/hub/related?kind=cluster&cluster=other")).json()[
+        "items"
+    ] == []
+    assert (await viewer.get("/internal/hub/related?kind=person&email=a@b.c")).json()["items"] == []
+    assert (await (await app_for(None)).get(one)).json() == {"items": [], "partial": []}
+
+
 async def test_search_finds_controls_by_id_or_title(comp, app_for):
     got = (
         await (await app_for("viewer")).get("/internal/hub/search", params={"q": " gov-1 "})

@@ -123,6 +123,36 @@ async def test_another_persons_meetings_stay_out(cal_two):  # noqa: F811
     assert "Standup" in [i["title"] for i in ana["items"]]
 
 
+async def test_related_lists_windows_that_name_the_object(cal_two):  # noqa: F811
+    from omnikrux.hub.across import RelatedAnswer
+
+    old = {
+        **MAINT,
+        "title": "Old",
+        "starts_at": "2020-01-01T00:00:00Z",
+        "ends_at": "2020-01-01T01:00:00Z",
+    }
+    await post(
+        cal_two, **{**MAINT, "starts_at": "2099-01-01T00:00:00Z", "ends_at": "2099-01-01T02:00:00Z"}
+    )
+    await post(cal_two, **old)
+    await post(
+        cal_two,
+        kind="code_freeze",
+        title="Freeze",
+        start_date="2099-01-01",
+        end_date="2099-01-02",
+        systems=[{"name": "other"}],
+    )
+    url = "/internal/hub/related?kind=workload&cluster=c&namespace=n&name=DB1&workload_kind=Pod"
+    body = (await cal_two.client.get(url)).json()
+    RelatedAnswer.model_validate(body)
+    assert [i["title"] for i in body["items"]] == ["Patch window"]  # named, not past
+    assert body["items"][0]["group"] == "Maintenance" and "SECRET" not in str(body)
+    gone = await cal_two.client.get(url, headers=as_person("calendar", None))
+    assert gone.json() == {"items": [], "partial": []}
+
+
 async def test_search_finds_my_events_by_title_or_place(cal_two):  # noqa: F811
     cal_two.app.state.clock = lambda: datetime(2026, 12, 5, tzinfo=UTC)
     found = (await cal_two.client.get("/internal/hub/search?q= STAND ")).json()
