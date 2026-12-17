@@ -6,6 +6,7 @@ import { Briefing, FindingsTable } from "./Briefing";
 import { Connections } from "./Connections";
 import { ConnectForm } from "./ConnectForm";
 import { FindingPage } from "./FindingPage";
+import type { Related } from "../design/Across";
 import { Layout, type Page } from "./Layout";
 import { DetectionsScreen } from "./detections/DetectionsScreen";
 import { SiemPage } from "./siem/SiemPage";
@@ -138,8 +139,12 @@ function Finding({ id, operator, repoRows }: { id: string; operator: boolean; re
   const r = repoRows.find(x => x.name === f.repo?.full_name);
   const platform = r?.platform ?? "";
   const err = fix.error ?? accept.error ?? reopen.error;
+  // A live finding's place is <namespace>/<Kind>/<name>; its cluster is in the target.
+  const [namespace, workload_kind, name] = (f.place ?? "").split("/").slice(-3);
+  const cluster = f.target?.cluster;
+  const across: Related | null = cluster ? (name ? { kind: "workload", cluster, namespace, name, workload_kind } : { kind: "cluster", cluster }) : null;
   return (
-    <FindingPage f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
+    <FindingPage across={across} f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
       busy={fix.isPending || accept.isPending || reopen.isPending} error={err ? failure(err) : null}
       onBack={() => go("overview")} onOpenFix={() => fix.mutate(id)} onReopen={() => reopen.mutate(id)}
       onAccept={a => accept.mutate({ id, ...a }, { onSuccess: () => go("overview") })} />

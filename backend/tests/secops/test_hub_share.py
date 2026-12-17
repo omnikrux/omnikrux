@@ -45,3 +45,46 @@ async def test_a_person_without_access_gets_nothing(sec, app_for):
     await seed(sec, finding(1, "code", "critical"))
     got = await ask(app_for, None)
     assert got.status_code == 200 and got.json() == {"items": [], "partial": []}
+
+
+async def test_related_lists_a_clusters_workloads_and_repositories_findings(sec, app_for):
+    from omnikrux.hub.across import RelatedAnswer
+    from tests.secops.test_evidence import repo
+
+    live = finding(1, "clusters", "high")
+    live.repo_id, live.place, live.title = "cluster:c1", "shop/Deployment/web", "Runs as root"
+    other = finding(2, "clusters", "high")
+    other.repo_id, other.place = "cluster:c1", "kube-system/Pod/dns"
+    elsewhere = finding(3, "clusters", "high")
+    elsewhere.repo_id, elsewhere.place = "cluster:c2", "shop/Deployment/web"
+    await seed(sec, live, other, elsewhere, finding(4, "code", "high"), repo("r1", "conn", 1))
+
+    async def related(role, **q):
+        got = await (await app_for(role)).get("/internal/hub/related", params=q)
+        assert got.status_code == 200
+        RelatedAnswer.model_validate(got.json())
+        return got.json()["items"]
+
+    assert {i["id"] for i in await related("viewer", kind="cluster", cluster="c1")} == {
+        "finding:f1",
+        "finding:f2",
+    }
+    [one] = await related(
+        "viewer",
+        kind="workload",
+        cluster="c1",
+        namespace="shop",
+        name="web",
+        workload_kind="Deployment",
+    )
+    assert (
+        one["title"] == "Runs as root"
+        and one["link"] == "#/secops/finding/f1"
+        and one["group"] == "Findings"
+    )
+    assert [
+        i["id"]
+        for i in await related("viewer", kind="namespace", cluster="c1", namespace="kube-system")
+    ] == ["finding:f2"]
+    assert [i["id"] for i in await related("viewer", kind="repository", url="u")] == ["finding:f4"]
+    assert await related(None, kind="cluster", cluster="c1") == []

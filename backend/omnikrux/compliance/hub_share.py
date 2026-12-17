@@ -85,3 +85,34 @@ async def hub_agenda(request: Request, start: str, end: str) -> dict:
             )
     items.sort(key=lambda i: i["start"])
     return {"items": items[:50], "partial": []}
+
+
+@internal.get("/hub/related")
+async def hub_related(request: Request) -> dict:
+    """The open compliance issues whose check is about this object: a cluster's checks are keyed
+    by its id. Accepted risks stay out, as in Today."""
+    if not can(identity_of(request), "compliance", "viewer"):
+        return NONE
+    q = request.query_params
+    keys = {q.get("cluster"), q.get("account"), q.get("resource")} - {None, ""}
+    if q.get("kind") not in ("cluster", "cloud_resource") or not keys:
+        return NONE
+    view = await process(request)
+    if view["scan"] is None:
+        return {
+            "items": [],
+            "partial": [{"name": "Compliance scan", "why": "No scan has run yet."}],
+        }
+    items = [
+        {
+            "id": f"{i['check']}:{i['target']}"[:200],
+            "title": i["title"][:200],
+            "detail": (i["found"] or None) and i["found"][:300],
+            "link": "#/compliance",
+            "severity": "critical" if i["severity"] == "blocker" else "warning",
+            "group": "Controls",
+        }
+        for i in view["issues"]
+        if i["risk"] is None and i["target"] in keys
+    ]
+    return {"items": items[:50], "partial": []}

@@ -117,3 +117,57 @@ async def attention(request: Request) -> dict:
     items += sorted(pods, key=lambda i: (RANK[i["severity"]], i["title"]))
     items.sort(key=lambda i: RANK[i["severity"]])
     return {"items": items[:MOST], "partial": partial[:20]}
+
+
+# The kind keys the console lists by, for the workload kinds other apps name.
+KIND_KEYS = {
+    "Pod": "pods",
+    "Node": "nodes",
+    "Deployment": "deployments.apps",
+    "StatefulSet": "statefulsets.apps",
+    "DaemonSet": "daemonsets.apps",
+    "ReplicaSet": "replicasets.apps",
+    "Job": "jobs.batch",
+    "CronJob": "cronjobs.batch",
+}
+
+
+@internal.get("/hub/related")
+async def related(request: Request) -> dict:
+    """Where the object lives in Kubernetes: one link, for an object the person may see. The link
+    filters the kind's list to it; a gone object shows an empty list, not a stale row."""
+    person = identity_of(request)
+    seen = scopes(person, "kubernetes")
+    q = request.query_params
+    cluster_id, namespace = q.get("cluster", ""), q.get("namespace")
+    kind = q.get("kind")
+    if not seen.sees_cluster(cluster_id) or (
+        namespace and not seen.sees_namespace(cluster_id, namespace)
+    ):
+        return {"items": [], "partial": []}
+    cluster = next((c for c in await request.app.state.registry.list() if c.id == cluster_id), None)
+    if cluster is None:
+        return {"items": [], "partial": []}
+    base = f"cluster={quote(cluster_id, safe='')}"
+    if kind == "cluster":
+        title, link = f"{cluster.name} in Kubernetes", f"#kind=pods?{base}"
+    elif kind == "namespace":
+        title = f"Namespace {namespace} in Kubernetes"
+        link = f"#kind=namespaces?{base}&name={quote(namespace or '', safe='')}"
+    elif kind == "workload" and q.get("workload_kind") in KIND_KEYS:
+        name = q.get("name", "")
+        title = f"{q['workload_kind']} {name} in Kubernetes"
+        link = f"#kind={KIND_KEYS[q['workload_kind']]}?{base}&name={quote(name, safe='')}"
+        if namespace:
+            link += f"&namespace={quote(namespace, safe='')}"
+    else:
+        return {"items": [], "partial": []}
+    item = {
+        "id": f"k8s:{kind}:{cluster_id}/{namespace or ''}/{q.get('name', '')}"[:200],
+        "title": title[:200],
+        "detail": f"On {cluster.name}"[:300],
+        "link": link[:500],
+        "severity": None,
+        "group": "Kubernetes",
+    }
+    return {"items": [item], "partial": []}

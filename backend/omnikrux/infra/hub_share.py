@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
+from sqlalchemy import select
 
 from omnikrux.infra.models import Resource
 from omnikrux.infra.roles import _limit
@@ -56,3 +57,30 @@ async def attention(request: Request, session: Session) -> dict:
         for i in sorted(v.ids - v.current - v.failing)
     ]
     return {"items": items[:50], "partial": partial[:20]}
+
+
+@internal.get("/related")
+async def related(request: Request, session: Session) -> dict:
+    """Where a cloud resource lives in Cloud: one link, for a resource the person may see."""
+    seen = scopes(identity_of(request), "infra")
+    q = request.query_params
+    if q.get("kind") != "cloud_resource" or (not seen.all and not seen.environments):
+        return {"items": [], "partial": []}
+    if not seen.all:
+        _limit(session, seen.environments)
+    found = await session.scalar(
+        select(Resource).where(
+            Resource.account_id == q.get("account"), Resource.native_id == q.get("resource")
+        )
+    )
+    if found is None:
+        return {"items": [], "partial": []}
+    item = {
+        "id": f"resource:{found.id}"[:200],
+        "title": f"{found.name} in Cloud"[:200],
+        "detail": " ".join(x for x in (found.type, found.region) if x)[:300] or None,
+        "link": f"#/infra/resource/{quote(found.id, safe='')}",
+        "severity": None,
+        "group": "Cloud",
+    }
+    return {"items": [item], "partial": []}

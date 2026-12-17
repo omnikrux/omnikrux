@@ -7,6 +7,7 @@ import { capsOf, isEditable, shortcutsFor } from "../chrome/shortcuts";
 import { useGoTo } from "../navigation/navigation";
 import { rowTitle, textColumn } from "../territories/model";
 import { DescribeView } from "./DescribeView";
+import { Across, type Related } from "../../design/Across";
 import { EventsTable } from "./EventsTable";
 import { MetricsView, NodeMetricsView } from "./MetricsView";
 import { ResourceDescribeView } from "./ResourceDescribeView";
@@ -164,6 +165,11 @@ export type WorkloadLogs = (row: ResourceRow, selector: string, opts?: { focus?:
 /** Why the YAML tab has no Edit button, where there is a reason to give. */
 const yamlNote = (kind: string) => (kind === "Secret" ? "Secrets can't be edited in OmniKrux. Use kubectl to change them." : undefined);
 
+const WORKLOADS = new Set(["Pod", "Node", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"]);
+/** What the other apps are asked about: the objects they can know by name (workloads and nodes). */
+const acrossOf = (row: ResourceRow): Related | null =>
+  WORKLOADS.has(row.kind) ? { kind: "workload", cluster: row.cluster_id, ...(row.namespace ? { namespace: row.namespace } : {}), name: row.name, workload_kind: row.kind } : null;
+
 export function Inspector({ kindKey = "pods", ...props }: Props) {
   const goTo = useGoTo();
   const clusterId = props.row.cluster_id;
@@ -198,12 +204,15 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
   return (
     <Frame row={row} provider={provider} tabs={WITH_METRICS} tab={tab} onTab={setTab} tools={tools} strip={change.strip} onKey={change.onKey} editing={change.editing} onUnsavedEscape={change.unsavedEscape} returnFocus={change.opener} onClose={onClose}>
       {tab === "Describe" && <Loaded q={describe}>{(d) => (
-        <DescribeView
-          data={d}
-          onLink={onLink}
-          onNodeShell={onNodeShell && ((node) => onNodeShell(row, node))}
-          onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
-        />
+        <>
+          <DescribeView
+            data={d}
+            onLink={onLink}
+            onNodeShell={onNodeShell && ((node) => onNodeShell(row, node))}
+            onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
+          />
+          <Across from="kubernetes" object={acrossOf(row)} />
+        </>
       )}</Loaded>}
       {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} onEdit={change.canEdit ? change.edit : undefined} note={yamlNote(row.kind)} />}</Loaded>)}
       {tab === "Metrics" && <MetricsView clusterId={row.cluster_id} ns={ns} name={row.name} podStatus={typeof row.columns.status === "string" ? row.columns.status : undefined} />}
@@ -275,15 +284,18 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
           {/* Keyed on the row's version: a revealed Secret value goes the moment the row changes,
               not when the new describe lands. */}
           {(d) => (
-            <ResourceDescribeView
-              key={version}
-              data={d}
-              clusterId={row.cluster_id}
-              onLink={onLink}
-              focusKeys={keysAsk}
-              onKeysFocused={keysFocused}
-              paneActive={paneActive}
-            />
+            <>
+              <ResourceDescribeView
+                key={version}
+                data={d}
+                clusterId={row.cluster_id}
+                onLink={onLink}
+                focusKeys={keysAsk}
+                onKeysFocused={keysFocused}
+                paneActive={paneActive}
+              />
+              <Across from="kubernetes" object={acrossOf(row)} />
+            </>
           )}
         </Loaded>
       )}

@@ -55,6 +55,20 @@ class AgendaItem(_Strict):
     shared: bool = False
 
 
+class RelatedItem(_Strict):
+    id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    detail: str | None = Field(default=None, max_length=300)
+    link: str = Field(pattern=LINK)
+    severity: Literal["critical", "warning", "info"] | None = None
+    group: str = Field(min_length=1, max_length=40)
+
+
+class RelatedAnswer(_Strict):
+    items: list[RelatedItem] = Field(max_length=MOST_ITEMS)
+    partial: list[Gap] = Field(default=[], max_length=20)
+
+
 class AttentionAnswer(_Strict):
     items: list[AttentionItem] = Field(max_length=MOST_ITEMS)
     partial: list[Gap] = Field(default=[], max_length=20)
@@ -65,7 +79,20 @@ class AgendaAnswer(_Strict):
     partial: list[Gap] = Field(default=[], max_length=20)
 
 
-ANSWERS: dict[str, type[_Strict]] = {"attention": AttentionAnswer, "agenda": AgendaAnswer}
+ANSWERS: dict[str, type[_Strict]] = {
+    "attention": AttentionAnswer,
+    "agenda": AgendaAnswer,
+    "related": RelatedAnswer,
+}
+# The names each kind of object is asked by (the X71 contract).
+RELATED_NAMES = {
+    "cluster": ("cluster",),
+    "namespace": ("cluster", "namespace"),
+    "workload": ("cluster", "namespace", "name", "workload_kind"),
+    "cloud_resource": ("account", "resource"),
+    "repository": ("url",),
+    "person": ("email",),
+}
 
 
 def _uses(identity: Identity | None, app_id: str) -> bool:
@@ -123,8 +150,11 @@ async def _ask_one(
     return _entry(app, "answered", **answer.model_dump(mode="json"))
 
 
-async def ask(request: Request, topic: str, query: dict | None = None) -> dict[str, Any]:
-    """Every app that shares `topic` and that the caller may open, asked at the same time."""
+async def ask(
+    request: Request, topic: str, query: dict | None = None, leave_out: str | None = None
+) -> dict[str, Any]:
+    """Every app that shares `topic` and that the caller may open, asked at the same time.
+    `leave_out` is the app the person is already looking at."""
     identity = identity_of(request)
     if identity is None:  # the gate lets no one unsigned in; kept for the type checker
         raise HTTPException(401)
@@ -132,7 +162,7 @@ async def ask(request: Request, topic: str, query: dict | None = None) -> dict[s
     apps = [
         app
         for app in directory.apps()  # every installed app, so a silent one still shows
-        if topic in APP_SHARES.get(app.id, ()) and _uses(identity, app.id)
+        if topic in APP_SHARES.get(app.id, ()) and app.id != leave_out and _uses(identity, app.id)
     ]
     answers = await asyncio.gather(
         *(_ask_one(directory, app, identity, topic, query or {}) for app in apps)
@@ -159,3 +189,17 @@ async def agenda(
         raise HTTPException(400, {"code": "bad_range", "message": message})
     query = {"start": start.isoformat(), "end": end.isoformat()}
     return await ask(request, "agenda", query)
+
+
+@router.get("/api/hub/across/related")
+async def related(request: Request) -> dict[str, Any]:
+    """What the other apps know about one object; `from` is the asking app, left out."""
+    query = {k: v for k, v in request.query_params.items() if k != "from"}
+    kind = query.get("kind", "")
+    names = RELATED_NAMES.get(kind)
+    # a Node has no namespace: it is the one name a workload may leave out
+    needed = [n for n in names or () if not (kind == "workload" and n == "namespace")]
+    if names is None or any(not 0 < len(query.get(n, "")) <= 500 for n in needed):
+        raise HTTPException(400, {"code": "bad_object", "message": "Say which object this is."})
+    query = {k: query[k] for k in ("kind", *names) if k in query}
+    return await ask(request, "related", query, request.query_params.get("from"))

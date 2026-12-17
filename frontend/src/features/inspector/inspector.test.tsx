@@ -182,16 +182,19 @@ describe("events", () => {
   });
 });
 
+// The panel also asks the other apps (Across OmniKrux); these tests count the describe reads only.
+const describes = (f: { mock: { calls: unknown[][] } }) => f.mock.calls.filter(c => String(c[0]).includes("/describe"));
+
 describe("inspector", () => {
   it("refetches when resource_version changes", async () => {
     const fetch = vi.fn((_url: string) => json(describeBody()));
     vi.stubGlobal("fetch", fetch);
     const { rerender } = wrap(<Inspector row={row("1")} provider="aks" />);
     await screen.findByText("aks-np1-03");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][0]).toBe("/api/clusters/c1/pods/payments/payments-api-1/describe");
+    expect(describes(fetch)).toHaveLength(1);
+    expect(describes(fetch)[0][0]).toBe("/api/clusters/c1/pods/payments/payments-api-1/describe");
     rerender(<Inspector row={row("2")} provider="aks" />);
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(describes(fetch)).toHaveLength(2));
     // The earlier answer stays on screen while the new one loads.
     expect(screen.queryByText("Loading details…")).toBeNull();
   });
@@ -212,7 +215,7 @@ describe("inspector", () => {
     expect(await screen.findByText(detail)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("aks-np1-03");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(describes(fetch)).toHaveLength(2);
   });
 
   it("yaml tab shows the manifest with line numbers", async () => {

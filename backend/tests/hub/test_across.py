@@ -160,3 +160,42 @@ async def test_an_app_that_stopped_is_not_answered_and_bad_ranges_are_refused(tm
             params={"start": "2026-12-17T00:00:00", "end": "2026-12-18T00:00:00"},
         )
         assert status == 422  # a time without a zone is refused
+
+
+async def test_related_leaves_out_the_asking_app_and_refuses_an_unnamed_object(tmp_path):
+    item = {"id": "d1", "title": "Pods", "link": "#/monitoring/dashboard/d1", "group": "Dashboards"}
+    async with split(tmp_path, apps=()) as s:
+        socks = {a: bind() for a in ("monitoring", "secops")}
+        made = {a: fake_app(a, {"items": [item]}) for a in socks}
+        servers = [serving(made[a], [socks[a]]) for a in socks]
+        for server in servers:
+            await server.__aenter__()
+        try:
+            for app_id, sock in socks.items():
+                await register(s, app_id, sock)
+            url = f"{s.public}/api/hub/across/related"
+            status, body = await call(
+                "GET",
+                url,
+                params={
+                    "kind": "cloud_resource",
+                    "account": "a1",
+                    "resource": "arn:x",
+                    "from": "secops",
+                    "junk": "1",
+                },
+            )
+            assert status == 200, body
+            assert list(by_id(body)) == ["monitoring"]
+            assert by_id(body)["monitoring"]["items"][0]["group"] == "Dashboards"
+            assert made["monitoring"].state.seen[0]["query"] == {
+                "kind": "cloud_resource",
+                "account": "a1",
+                "resource": "arn:x",
+            }
+            for bad in ({"kind": "workload", "cluster": "c1"}, {"kind": "nope"}, {}):
+                status, body = await call("GET", url, params=bad)
+                assert status == 400, body
+        finally:
+            for server in servers:
+                await server.__aexit__(None, None, None)

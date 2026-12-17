@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Across } from "../../design/Across";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useCan } from "../../api/useCan";
@@ -156,6 +157,7 @@ export default function Inspector({ id, now, row, tileLooks, extra, onOpen, onCl
               <div><dt>First seen</dt><dd>{when(r.first_seen)}</dd></div>
               <div><dt>Last seen</dt><dd>{when(r.last_seen)}</dd></div>
             </dl>
+            <Across from="infra" object={{ kind: "cloud_resource", account: r.account_id, resource: r.native_id }} />
             <GradeSection id={id} cloudMade={own?.status === "cloud_made"} onClose={onClose} />
             <ResourceCode key={r.id} environmentId={own?.environment_id} resourceId={r.id} />
             {live.isFetching && <p className={base.hint} role="status"><span className={base.spin} aria-hidden="true" /> Reading the details from the cloud…</p>}

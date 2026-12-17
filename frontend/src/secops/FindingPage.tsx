@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { FindingDetail } from "./model";
 import { Score, Sev, where } from "./parts";
+import { Across, type Related } from "../design/Across";
 import s from "./Secops.module.css";
 
 type Props = {
-  f: FindingDetail; canFix: boolean; canAccept: boolean; today: string; // today: YYYY-MM-DD, the clock stays outside
+  f: FindingDetail; across?: Related | null; canFix: boolean; canAccept: boolean; today: string; // today: YYYY-MM-DD, the clock stays outside
   busy: boolean; error: string | null;
   onBack: () => void; onOpenFix: () => void; onReopen: () => void; onAccept: (a: { reason: string; until: string; owner: string }) => void;
 };
@@ -12,7 +13,7 @@ type Props = {
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
 
 /** One finding on its own page: what, why, the ready fix (or steps), and the action column. */
-export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, onOpenFix, onReopen, onAccept }: Props) {
+export function FindingPage({ f, across = null, canFix, canAccept, today, busy, error, onBack, onOpenFix, onReopen, onAccept }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [until, setUntil] = useState(addDays(today, 90));
@@ -33,6 +34,7 @@ export function FindingPage({ f, canFix, canAccept, today, busy, error, onBack, 
           <div className={s.where}>{f.platform && <span className={s.plat}>{f.platform[0]}</span>}<b>{f.repo}</b><span className={s.file} style={{ margin: 0 }}>{where(f.path, f.line)}</span></div>
           <section><h3>What was found</h3><pre className={s.evi}>{f.evidence}</pre></section>
           <section><h3>Why this matters</h3><p>{f.why}</p></section>
+          <Across from="secops" object={across} />
           {fixable ? (
             <section>
               <h3>Fix, ready to review</h3>

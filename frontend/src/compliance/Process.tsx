@@ -3,6 +3,7 @@ import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
+import { Across } from "../design/Across";
 import s from "./Compliance.module.css";
 
 export const PROCESS_TITLE = "Get ready for ISO 27001 and SOC 2";
@@ -121,11 +122,12 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
   const admin = useCan("compliance", "admin");
   const fix = i.fix;
   const [asked, setAsked] = useState<"task" | "risk">();
+  const [shown, setShown] = useState(false); // ask the other apps only for a check someone opened
   const canTask = operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk;
   const canRisk = admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
   return (
     <li>
-      <details className={s.issue}>
+      <details className={s.issue} onToggle={e => setShown(e.currentTarget.open)}>
         <summary>
           <span className={s.badge} data-g={group}>{i.status === "unread" ? "Not checked" : BADGE[group]}</span>
           <b>{i.title}</b>
@@ -134,6 +136,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
         <div className={s.fix}>
           <p>{i.found}</p>
           <ControlLinks ids={i.controls} />
+          <Across from="compliance" object={shown && i.target ? { kind: "cluster", cluster: i.target } : null} />
           {fix.steps.length > 0 && <ol>{fix.steps.map(step => <li key={step}>{step}</li>)}</ol>}
           {fix.kind !== "apply" && fix.link && <p><a href={fix.link.href}>{fix.link.label}</a></p>}
           {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}

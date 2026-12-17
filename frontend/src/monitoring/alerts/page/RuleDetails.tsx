@@ -8,6 +8,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, typ
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { useProjects } from "../../api/hooks";
+import { Across } from "../../../design/Across";
 import { escapeCloses } from "../../focus";
 import { DeleteReviewDialog } from "../../DeleteReviewDialog";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "../../dashboards/page/popover";
@@ -269,6 +270,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
   const client = useQueryClient();
   const reviews = useToolReviews();
   const projects = useProjects();
+  const clusterId = projects.data?.find((p) => p.id === rule.targets[0]?.project_id)?.cluster_id ?? null;
   const more = useRef<HTMLButtonElement>(null);
   const restore = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -450,6 +452,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
 
       <RuleChart rule={rule} />
       <RuleHistory rule={rule} />
+      <Across from="monitoring" object={clusterId ? { kind: "cluster", cluster: clusterId } : null} />
 
       {attaching && (
         <AttachDialog rule={rule} restoreFocusTo={restore} onAttached={attached}

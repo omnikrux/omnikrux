@@ -143,3 +143,46 @@ async def test_an_unexpected_error_is_a_gap_not_an_unreachable_cluster(fake_api)
         ("Prod EU", "Could not be read."),
         ("Lab", "Could not be read."),
     }
+
+
+async def test_related_links_to_the_object_only_for_a_person_who_sees_it(monkeypatch):
+    from omnikrux.hub.across import RelatedAnswer
+
+    class Registry:
+        async def list(self):
+            return [SimpleNamespace(id="c1", name="Prod EU")]
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(registry=Registry())))
+
+    def asking(who, **q):
+        request.scope = {SCOPE_KEY: who}
+        request.query_params = q
+        return hub_share.related(request)
+
+    everyone = person(Grant("viewer", "kubernetes"))
+    got = await asking(
+        everyone,
+        kind="workload",
+        cluster="c1",
+        namespace="shop",
+        name="web 1",
+        workload_kind="Deployment",
+    )
+    RelatedAnswer.model_validate(got)
+    assert (
+        got["items"][0]["link"] == "#kind=deployments.apps?cluster=c1&name=web%201&namespace=shop"
+    )
+    assert got["items"][0]["group"] == "Kubernetes" and "Prod EU" in got["items"][0]["detail"]
+    empty = {"items": [], "partial": []}
+    assert (
+        await asking(
+            everyone, kind="workload", cluster="gone", namespace="s", name="w", workload_kind="Pod"
+        )
+        == empty
+    )
+    assert (
+        await asking(everyone, kind="workload", cluster="c1", name="w", workload_kind="Widget")
+        == empty
+    )
+    other = person(Grant("viewer", "monitoring"))
+    assert await asking(other, kind="cluster", cluster="c1") == empty
