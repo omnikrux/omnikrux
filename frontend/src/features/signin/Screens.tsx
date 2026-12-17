@@ -70,14 +70,14 @@ export function SignIn({ sso, to }: { sso: Me["sso"]; to: string }) {
       <Alert text={error} />
       <button type="button" className="okx-btn okx-btn--primary okx-btn--lg" autoFocus
         onClick={() => window.location.assign(`/api/hub/signin/sso?next=${encodeURIComponent(to)}`)}>Sign in with {name}</button>
-      <div className={s.quiet}>Local administrator? <a href="#/signin/break-glass">Sign in with a password</a></div>
+      <div className={s.quiet}>No company account? <a href="#/signin/break-glass">Sign in with a password</a></div>
     </Frame>
   );
 }
 
 const CODE = { inputMode: "numeric", autoComplete: "one-time-code", pattern: "[0-9]{6}", maxLength: 6 } as const;
 
-/** The local administrator's password form; without single sign-on it is the only way in. */
+/** The password form, for people invited with a link and the local administrator; without single sign-on it is the only way in. */
 export function BreakGlass({ sso, to }: { sso: Me["sso"]; to: string }) {
   const [f, setF] = useState({ username: "", password: "", code: "" });
   const [enrol, setEnrol] = useState<Key | null>(null);
@@ -102,12 +102,12 @@ export function BreakGlass({ sso, to }: { sso: Me["sso"]; to: string }) {
     );
   }
   return (
-    <Frame title={sso.configured ? "Local administrator sign-in" : "Sign in"} intro={sso.configured
-      ? "For when single sign-on is down. This sign-in notifies every administrator and is audited."
-      : "Sign in with the administrator account made at setup."}>
+    <Frame title={sso.configured ? "Sign in with a password" : "Sign in"} intro={sso.configured
+      ? "For people invited with a link, and for the local administrator when single sign-on is down. The administrator's sign-in notifies every administrator."
+      : "With the email your invite went to, or the administrator account made at setup."}>
       <form className={s.form} onSubmit={submit}>
         <Alert text={error} />
-        <Field label="Username" first autoComplete="username" value={f.username} onChange={set("username")} />
+        <Field label="Email or username" first autoComplete="username" value={f.username} onChange={set("username")} />
         <Field label="Password" type="password" autoComplete="current-password" value={f.password} onChange={set("password")} />
         <Field label="6-digit code" required={false} hint="Empty if the account has no authenticator app." {...CODE} value={f.code} onChange={set("code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={busy}>Sign in</button>
@@ -164,6 +164,58 @@ export function Setup() {
   );
 }
 
+/** An invite link: the person sets a password and an authenticator, which also signs them in. */
+export function InviteAccept({ me, token }: { me: Me; token: string }) {
+  const client = useQueryClient();
+  const [invite, setInvite] = useState<(Key & { email: string; name: string; reset: boolean }) | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
+  const [f, setF] = useState({ password: "", again: "", code: "" });
+  const signedIn = !!me.user;
+  useEffect(() => {
+    if (signedIn) return;
+    let live = true;
+    postJson<Key & { email: string; name: string; reset: boolean }>("/api/hub/signin/invite/check", { token })
+      .then(r => { if (live) setInvite(r); }, (e: Error) => { if (live) setGone(e instanceof TypeError ? "Can't reach the console's server. Check that it's running, then reload this page." : e.message); });
+    return () => { live = false; };
+  }, [token, signedIn]);
+  const join = useSubmit(async () => {
+    if (f.password !== f.again) throw new Error("The two passwords are not the same.");
+    await postJson("/api/hub/signin/invite", { token, password: f.password, totp_key: invite!.totp_key, code: f.code });
+  });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  if (signedIn) {
+    return (
+      <Frame title="Sign out to use this invite" intro={`This browser is signed in as ${me.user!.email ?? me.user!.name}. Sign out, and the invite opens here.`}>
+        <Alert text={gone} />
+        <button type="button" className="okx-btn okx-btn--primary" autoFocus onClick={() => signOut(client).catch((e: Error) => setGone(e.message))}>Sign out</button>
+        <div className={s.quiet}><a href="#/">Stay signed in</a></div>
+      </Frame>
+    );
+  }
+  if (gone) {
+    return (
+      <Frame title="This invite link doesn't work" intro={gone}>
+        <div className={s.quiet}><a href="#/signin/break-glass">Go to sign in</a></div>
+      </Frame>
+    );
+  }
+  if (!invite) return <Frame title="Opening your invite"><p role="status">Checking the link…</p></Frame>;
+  return (
+    <Frame title={invite.reset ? "Set your sign-in again" : `Welcome, ${invite.name}`}
+      intro={`Set a password and an authenticator for ${invite.email}. Signing in takes both. This link works once.`}>
+      <form className={s.form} onSubmit={join.submit}>
+        <Alert text={join.error} />
+        <Field label="Password" type="password" first autoComplete="new-password" minLength={14} hint="At least 14 characters, and not the first part of your email." value={f.password} onChange={set("password")} />
+        <Field label="Password again" type="password" autoComplete="new-password" minLength={14} value={f.again} onChange={set("again")} />
+        <p>Add this key to an authenticator app on your phone, then enter the code it shows.</p>
+        <KeyBlock k={invite} />
+        <Field label="6-digit code from the app" {...CODE} value={f.code} onChange={set("code")} />
+        <button type="submit" className="okx-btn okx-btn--primary" disabled={join.busy}>{invite.reset ? "Save and sign in" : "Join and sign in"}</button>
+      </form>
+    </Frame>
+  );
+}
+
 /** The one screen the gate shows when you are not in yet: it picks by setup, who you are and the address. */
 export default function Entry({ me }: { me: Me }) {
   const [hash, setHash] = useState(window.location.hash);
@@ -174,8 +226,9 @@ export default function Entry({ me }: { me: Me }) {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   // The last page asked for while signed out: the password form's own address must not replace it.
-  if (hash && !hash.startsWith("#/signin")) asked.current = hash;
+  if (hash && !hash.startsWith("#/signin") && !hash.startsWith("#/invite/")) asked.current = hash;
   if (me.setup === "needed") return <Setup />;
+  if (hash.startsWith("#/invite/")) return <InviteAccept me={me} token={hash.slice("#/invite/".length)} />;
   if (me.user) return <NoAccess me={me} />;
   return me.sso.configured && !hash.startsWith("#/signin/break-glass")
     ? <SignIn sso={me.sso} to={asked.current} />
