@@ -336,7 +336,7 @@ function endsExpression(t: Tok): boolean {
 /** A selector or a bare rate of one: many series, each with its own labels. */
 export const MANY_SERIES = /^\s*((rate|irate|increase)\s*\()?\s*([A-Za-z_:][A-Za-z0-9_:]*\s*(\{[^{}]*\})?|\{[^{}]*\})\s*(\[[^\]]*\]\s*\))?\s*$/;
 const AGGREGATIONS = new Set(["sum", "avg", "min", "max", "count", "group", "stddev", "stdvar", "quantile"]);
-const BY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const BY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** One aggregation's `by` clause, or the place for one. */
 type Site = { from: number; to: number; before: boolean; by: string[] };
@@ -351,7 +351,7 @@ function splitSites(expr: string): { sites: Site[]; metric: string } | null {
   const metric = r?.refs.find((x) => x.metric !== null)?.metric;
   if (!r || !metric) return null;
   const t = r.toks;
-  if (t.some((x) => x.k === "id" && /^(without|on|ignoring)$/i.test(x.s))) return null;
+  if (t.some((x) => x.k === "id" && /^(without|on|ignoring|and|or|unless)$/i.test(x.s))) return null;
   const sites: Site[] = [];
   const spans: [number, number][] = [];
   for (let i = 0; i < t.length; i++) {

@@ -159,7 +159,7 @@ describe("readSplit and writeSplit (Split by)", () => {
     for (const expr of [
       "sum without (pod) (x)", "max(sum by (pod) (x))", "sum(x) / y", "sum(x) / on (job) sum(y)",
       "a / b", "sum(", "", '{__name__=~".+"}',
-      "rate(x[5m]) > 0",
+      "rate(x[5m]) > 0", "sum(a) and sum(b)", "sum(a) or vector(0)",
     ]) expect(readSplit(expr), expr).toBeNull();
     expect(() => writeSplit("a / b", "job")).toThrow();
     expect(to("up", 'x) or vector(1')).toBe("up");

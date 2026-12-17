@@ -1,12 +1,12 @@
 // The Query tab: where the panel's queries run (a project's own sources, or each group member's),
 // each query as code with its legend, and the run line under them. Typing goes into the draft at
 // once; the run leaves 300 ms after the typing stops, or at once with Ctrl+Enter (F7).
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../../api/http";
 import { pressed } from "../../../features/chrome/shortcuts";
 import { isQueryable } from "../../sources/sourceLabels";
-import { readSplit, writeSplit } from "../../build/promql";
+import { BY_NAME, readSplit, writeSplit } from "../../build/promql";
 import { chipLabel, rankOnlyLabels, SHOWN_VALUES } from "../../explore/LabelChips";
 import chips from "../../explore/LabelChips.module.css";
 import { labelNames } from "../api";
@@ -188,19 +188,21 @@ function SplitBy({ query, run, onChange }: { query: QuerySpec; run: PanelRun | n
   const split = readSplit(query.expr);
   const at = run?.parts.findIndex((p) => p.queryRef === query.ref) ?? -1;
   const req = at >= 0 ? run?.requests[at] : undefined;
+  // The metric comes from the run (typing is debounced there, variables are filled in), not the draft.
   // shortcut: a group dashboard reads the labels of its first member only, when each member differs.
-  const asked = split !== null && req?.project_id && run
-    ? { sourceId: req.source_id, projectId: req.project_id, match: split.metric, start: run.range.start, end: run.range.end } : null;
+  const metric = req?.query ? readSplit(req.query)?.metric : undefined;
+  const asked = split !== null && req?.project_id && run && metric
+    ? { sourceId: req.source_id, projectId: req.project_id, match: metric, start: run.range.start, end: run.range.end } : null;
   const names = useQuery({
     // The window is left out of the key: the labels of a metric do not change with the clock.
     queryKey: ["monitoring", "labelValues", "names", asked && { ...asked, start: 0, end: 0 }],
-    enabled: asked !== null, retry: false, placeholderData: keepPreviousData,
+    enabled: asked !== null, retry: false,
     queryFn: ({ signal }) => labelNames(asked!, signal),
   });
   const [all, setAll] = useState(false);
   if (split === null) return <p className={chips.muted}>{SPLIT_CUSTOM}</p>;
   const current = split.by.length === 1 ? split.by[0] : null;
-  const labels = rankOnlyLabels((names.data?.values ?? []).filter((l) => l !== "__name__" && l !== "le" && l !== "quantile" && chipLabel(l)),
+  const labels = rankOnlyLabels((names.data?.values ?? []).filter((l) => l !== "__name__" && l !== "le" && l !== "quantile" && chipLabel(l) && BY_NAME.test(l)),
     { only: {}, split: null, loki: [] }, Infinity);
   if (current !== null && !labels.includes(current)) labels.unshift(current);
   const shown = all ? labels : labels.filter((l, i) => i < SHOWN_VALUES || l === current);
@@ -216,9 +218,10 @@ function SplitBy({ query, run, onChange }: { query: QuerySpec; run: PanelRun | n
           <button key={l} type="button" className={chips.chip} title={l} aria-pressed={current === l} onClick={() => pick(l)}>{l}</button>
         ))}
         {!all && labels.length > shown.length && (
-          <button type="button" className={`${chips.chip} ${chips.more}`} aria-expanded="false" onClick={() => setAll(true)}>{`${labels.length - shown.length} more`}</button>
+          <button type="button" className={`${chips.chip} ${chips.more}`} onClick={() => setAll(true)}>{`${labels.length - shown.length} more`}</button>
         )}
         {names.isPending && asked !== null && <span className={chips.muted}>Loading labels…</span>}
+        {asked === null && labels.length === 0 && <span className={chips.muted}>Labels appear once the query has run on a linked source.</span>}
         {names.error && <span className={chips.muted}>{`Couldn't read the labels: ${failure(names.error, "try again")}`}</span>}
         {names.data && labels.length === 0 && <span className={chips.muted}>This metric has no labels to split by.</span>}
       </span>
