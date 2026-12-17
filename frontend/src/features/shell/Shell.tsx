@@ -24,7 +24,9 @@ import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
 import { useMe } from "../../api/session";
-import { useAnyGrant } from "../../api/useCan";
+import { canDo, useAnyGrant } from "../../api/useCan";
+import { HUB_ONLY, MENU } from "../settings/menu";
+import { usePeople } from "../settings/access/data";
 import { useHubApps, type HubApp } from "./hubApps";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
@@ -296,8 +298,16 @@ export function Shell() {
 
   // In Monitoring, Ctrl K is its Find and ":" (kinds) does nothing.
   // Email, Calendar, Cloud, Compliance and Security have no kinds: their palette only goes places.
-  const placesOnly = email || calendar || infra;
+  const APP_PAGES: SettingsTab[] = ["kubernetes", "monitoring", "email", "calendar", "infra"];
+  const placesOnly = !kube && !monitoring; // Today, Audit and Settings have no kinds either
+  const canSeePeople = !!grants && canDo(grants, "omnikrux", "viewer");
+  const people = usePeople(palette !== null && canSeePeople).data?.users;
   const places = [
+    { id: "today", label: "Go to Today", keywords: ["today", "home", "overview"], run: () => switchApp("today") },
+    ...MENU.flatMap(([, pages]) => pages)
+      .filter(([tab]) => (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
+      .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
+    ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); } })),
     ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
       run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),
@@ -313,7 +323,7 @@ export function Shell() {
     const app = appForKey(e);
     // The app keys work from an input too (Monitoring's search box holds focus on a new Home tab), but
     // not when the key types a character, as Mac Option+digit does. Editors keep every key.
-    if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && e.target instanceof HTMLInputElement))) return;
+    if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)))) return;
     if (app) { if (app === "today" || app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     if (noAccess) return;
@@ -361,7 +371,7 @@ export function Shell() {
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={email || calendar || infra || noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...((email || calendar || infra || noAccess) && { hint: "" })} {...(!kube && !monitoring && !email && !calendar && !infra && { hint: "clusters, kinds, pods…" })} />
+            onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…" })} />
           <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}

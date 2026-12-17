@@ -8,7 +8,7 @@ import time
 from urllib.parse import quote
 
 from aiohttp import ClientError
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from kubernetes_asyncio.client import CoreV1Api
 from kubernetes_asyncio.client.exceptions import ApiException
 
@@ -171,3 +171,24 @@ async def related(request: Request) -> dict:
         "group": "Kubernetes",
     }
     return {"items": [item], "partial": []}
+
+
+@internal.get("/hub/search")
+async def search(request: Request, q: str = Query(max_length=100)) -> dict:
+    """Palette: the clusters the person may see whose name matches. Held in the registry, no cluster is asked."""
+    q = q.strip().lower()
+    if not q:
+        return {"items": [], "partial": []}
+    seen = scopes(identity_of(request), "kubernetes")
+    items = [
+        {
+            "id": f"cluster:{c.id}"[:200],
+            "title": c.name[:200],
+            "detail": " ".join(filter(None, (c.provider.upper(), c.region)))[:300],
+            "link": f"#kind=pods?cluster={quote(c.id, safe='')}",
+            "group": "Clusters",
+        }
+        for c in await request.app.state.registry.list()
+        if q in c.name.lower() and seen.sees_cluster(c.id)
+    ]
+    return {"items": items[:20], "partial": []}

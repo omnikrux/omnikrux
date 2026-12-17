@@ -1,6 +1,7 @@
 """What Security tells the hub's Today view: the Fix first list, for people who may open Security."""
 
 import datetime as dt
+import re
 
 from omnikrux.hub.across import AttentionAnswer
 from omnikrux.secops.models import ClusterSummary
@@ -88,3 +89,28 @@ async def test_related_lists_a_clusters_workloads_and_repositories_findings(sec,
     ] == ["finding:f2"]
     assert [i["id"] for i in await related("viewer", kind="repository", url="u")] == ["finding:f4"]
     assert await related(None, kind="cluster", cluster="c1") == []
+
+
+async def test_search_finds_findings_by_title_or_place(sec, app_for):
+    row = finding(1, "code", "high")
+    row.title, row.path = "Hardcoded token", "src/Deploy.py"
+    await seed(sec, row)
+    for q in ("TOKEN", "deploy.py"):
+        (item,) = (
+            await (await app_for("viewer")).get("/internal/hub/search", params={"q": q})
+        ).json()["items"]
+        assert item["link"] == "#/secops/finding/f1" and item["group"] == "Findings"
+        assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", item["link"])
+    nobody = await (await app_for(None)).get("/internal/hub/search", params={"q": "token"})
+    assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_search_keeps_people_names_from_viewers_but_not_operators(sec, app_for):
+    row = finding(1, "identity", "high")
+    row.title = "alice@example.com has no MFA"
+    await seed(sec, row)
+    seen = {}
+    for role in ("viewer", "operator"):
+        got = await (await app_for(role)).get("/internal/hub/search", params={"q": "alice"})
+        seen[role] = len(got.json()["items"])
+    assert seen == {"viewer": 0, "operator": 1}

@@ -102,6 +102,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [tab, setTabState] = useState<(typeof TABS)[number]>(() => { const t = stored<string>("omnikrux.calendar.tab", "Calendar"); return (TABS as readonly string[]).includes(t) ? (t as (typeof TABS)[number]) : "Calendar"; });
   const [view, setViewState] = useState<View>(() => { const v = stored<string>("omnikrux.calendar.view", ""); return VIEWS.some(([k]) => k === v) ? (v as View) : narrow() ? "agenda" : "week"; });
   const setTab = (t: (typeof TABS)[number]) => { keep("omnikrux.calendar.tab", t); setTabState(t); };
+  // The phone bar's On call asks for its tab, also when Calendar is already open.
+  useEffect(() => { const on = (e: Event) => { if ((e as CustomEvent).detail === "On call") setTab("On call"); }; window.addEventListener("omnikrux:calendar-tab", on); return () => window.removeEventListener("omnikrux:calendar-tab", on); }, []);
   const setView = (v: View) => { keep("omnikrux.calendar.view", v); setViewState(v); };
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {

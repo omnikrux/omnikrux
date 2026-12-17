@@ -2,9 +2,10 @@
 
 from datetime import date, datetime, time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from omnikrux.compliance.isms import my_tasks
+from omnikrux.compliance.library import AREAS, CONTROLS
 from omnikrux.compliance.router import process
 from omnikrux.security.identity import can, identity_of
 
@@ -116,3 +117,23 @@ async def hub_related(request: Request) -> dict:
         if i["risk"] is None and i["target"] in keys
     ]
     return {"items": items[:50], "partial": []}
+
+
+@internal.get("/hub/search")
+async def hub_search(request: Request, q: str = Query(max_length=100)) -> dict:
+    """Palette: the built-in controls whose id or title matches, for a person who may open Compliance."""
+    q = q.strip().lower()
+    if not q or not can(identity_of(request), "compliance", "viewer"):
+        return NONE
+    items = [
+        {
+            "id": f"control:{c.id}",
+            "title": f"{c.id} {c.title}"[:200],
+            "detail": AREAS.get(c.area),
+            "link": f"#/compliance/controls/{c.id}",
+            "group": "Controls",
+        }
+        for c in CONTROLS
+        if q in f"{c.id} {c.title}".lower()
+    ]
+    return {"items": items[:20], "partial": []}

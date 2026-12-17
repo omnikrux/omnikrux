@@ -1,6 +1,8 @@
 """X71: the agenda Calendar shares with the hub for one person."""
 
 import asyncio
+import re
+from datetime import UTC, datetime
 
 from omnikrux.calendar import hub_share
 from omnikrux.hub.across import AgendaAnswer
@@ -149,3 +151,27 @@ async def test_related_lists_windows_that_name_the_object(cal_two):  # noqa: F81
     assert body["items"][0]["group"] == "Maintenance" and "SECRET" not in str(body)
     gone = await cal_two.client.get(url, headers=as_person("calendar", None))
     assert gone.json() == {"items": [], "partial": []}
+
+
+async def test_search_finds_my_events_by_title_or_place(cal_two):  # noqa: F811
+    cal_two.app.state.clock = lambda: datetime(2026, 12, 5, tzinfo=UTC)
+    found = (await cal_two.client.get("/internal/hub/search?q= STAND ")).json()
+    assert [i["title"] for i in found["items"]] == ["Standup"] and found["items"][0][
+        "group"
+    ] == "Events"
+    assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", found["items"][0]["link"])
+    assert (await cal_two.client.get("/internal/hub/search?q=zzz")).json()["items"] == []
+    nobody = await cal_two.client.get(
+        "/internal/hub/search?q=stand", headers=as_person("calendar", None)
+    )
+    assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_search_never_shows_another_persons_calendar(cal_two):  # noqa: F811
+    cal_two.app.state.clock = lambda: datetime(2026, 12, 5, tzinfo=UTC)
+    cal_two.hub.reach["acc_g"] = {"u-other"}  # the Google account is not shared with u-ada
+    url = "/internal/hub/search?q=stand"
+    ada = await cal_two.client.get(url, headers=as_person("calendar", "viewer", "u-ada"))
+    other = await cal_two.client.get(url, headers=as_person("calendar", "viewer", "u-other"))
+    assert ada.json()["items"] == []
+    assert [i["title"] for i in other.json()["items"]] == ["Standup"]

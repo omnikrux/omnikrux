@@ -7,7 +7,7 @@ from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
 from omnikrux.calendar.events import MAX_DAYS
@@ -221,3 +221,50 @@ async def related(request: Request) -> dict:
         )
     items.sort(key=lambda p: p[0])
     return {"items": [i for _, i in items[:50]], "partial": []}
+
+
+@internal.get("/hub/search")
+async def search(request: Request, q: str = Query(max_length=100)) -> dict:
+    """Palette: the person's own events, 7 days back to 60 ahead, whose title or place matches."""
+    q = q.strip().lower()
+    person = identity_of(request)
+    if not q or not can(person, "calendar", "viewer"):
+        return {"items": [], "partial": []}
+    state = request.app.state
+    now = state.clock()
+    try:
+        got = await asyncio.wait_for(
+            asyncio.shield(
+                state.events.range(now - timedelta(days=7), now + timedelta(days=60), person)
+            ),
+            WAIT,
+        )
+    except (TimeoutError, ProviderError):
+        return {"items": [], "partial": [{"name": "Calendar accounts", "why": "Could not be read just now."}]}  # fmt: skip
+    async with state.sessionmaker() as session:
+        zone = await get_zone(session)
+    names = {c["key"]: c for c in got["calendars"]}
+    partial = [
+        {"name": (c.get("address") or c["provider"].capitalize())[:80],
+         "why": (c.get("message") or "Could not be read.")[:120]}
+        for c in {c["account_id"]: c for c in got["calendars"] if c["state"] != "ok"}.values()
+    ]  # fmt: skip
+    items = []
+    for e in got["events"]:
+        title = e["title"] or "Untitled event"
+        if e["status"] == "cancelled" or q not in f"{title}\n{e['location'] or ''}".lower():
+            continue
+        start = datetime.fromisoformat(e["start"])
+        day = e["start"] if len(e["start"]) == 10 else start.astimezone(zone).date()
+        detail = e["location"] or names.get(e["calendar"], {}).get("name")
+        link = f"#/calendar/event/{quote(e['key'], safe='')}?day={day}"
+        items.append(
+            {
+                "id": f"event:{e['key']}:{e['start']}"[:200],
+                "title": title[:200],
+                "detail": detail and detail[:300],
+                "link": link if len(link) <= 500 else "#/calendar",
+                "group": "Events",
+            }
+        )
+    return {"items": items[:20], "partial": partial[:20]}

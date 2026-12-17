@@ -1,5 +1,6 @@
 """X71: the attention list Kubernetes shares with the hub for one person."""
 
+import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -186,3 +187,25 @@ async def test_related_links_to_the_object_only_for_a_person_who_sees_it(monkeyp
     )
     other = person(Grant("viewer", "monitoring"))
     assert await asking(other, kind="cluster", cluster="c1") == empty
+
+
+async def test_search_finds_clusters_the_person_may_see():
+    clusters = [
+        SimpleNamespace(id=i, name=n, provider="eks", region="eu-1")
+        for i, n in (("c1", "Prod EU"), ("c2", "Lab"))
+    ]
+
+    async def listed():
+        return clusters
+
+    def request(who):
+        state = SimpleNamespace(registry=SimpleNamespace(list=listed))
+        return SimpleNamespace(scope={SCOPE_KEY: who}, app=SimpleNamespace(state=state))
+
+    got = await hub_share.search(request(person(Grant("viewer", "kubernetes", "c1"))), " PROD ")
+    assert [i["title"] for i in got["items"]] == ["Prod EU"]
+    assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", got["items"][0]["link"])
+    assert (await hub_share.search(request(person(Grant("viewer", "kubernetes", "c1"))), "lab"))[
+        "items"
+    ] == []
+    assert (await hub_share.search(request(None), "prod"))["items"] == []

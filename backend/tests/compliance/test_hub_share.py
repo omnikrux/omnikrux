@@ -1,5 +1,6 @@
 """What Compliance tells the hub's Today view: open issues and a person's own due tasks."""
 
+import re
 from datetime import UTC, date, datetime
 
 from omnikrux.compliance.models import Task
@@ -86,3 +87,13 @@ async def test_related_lists_the_open_issues_about_one_cluster(comp, app_for):
     ] == []
     assert (await viewer.get("/internal/hub/related?kind=person&email=a@b.c")).json()["items"] == []
     assert (await (await app_for(None)).get(one)).json() == {"items": [], "partial": []}
+
+
+async def test_search_finds_controls_by_id_or_title(comp, app_for):
+    got = (
+        await (await app_for("viewer")).get("/internal/hub/search", params={"q": " gov-1 "})
+    ).json()
+    assert got["items"][0]["id"] == "control:GOV-1" and got["items"][0]["group"] == "Controls"
+    assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", got["items"][0]["link"])
+    nobody = await (await app_for(None)).get("/internal/hub/search", params={"q": "gov"})
+    assert nobody.json() == {"items": [], "partial": []}
