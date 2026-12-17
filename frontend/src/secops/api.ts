@@ -103,7 +103,7 @@ export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: Cl
   for (const e of entries.filter(e => !e.read))
     gaps.push({ name: `Exposure, ${e.name}`, why: e.reason, href: "#/secops/exposure", kind: "failed" });
   for (const g of images)
-    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? (g.field === "cluster" && g.need.includes(": ") ? g.need.split(": ")[0] : g.field)}`, why: g.need, href: "#/secops/images", kind: "partly" });
+    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? clusters.find(c => g.need.startsWith(`${c.name}: `))?.name ?? (g.field === "cluster" ? "running images" : g.field)}`, why: g.need, href: "#/secops/images", kind: "partly" });
   gaps.push(...down);
   // Every unread place above is in the total; places read in full count once.
   const read = places.filter(full).length + entries.filter(e => e.read).length;

@@ -73,7 +73,10 @@ describe("overviewSources names and limits", () => {
     const place = (check: string) => ({ kind: "omnikrux", id: "o", name: "OmniKrux", read: true, read_at: null, reason: null, not_checked: [{ check, reason: "why" }] });
     expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [] });
     expect(overviewSources([], [], [], { places: [place("mfa")] }).gaps).toHaveLength(1);
-    expect(overviewSources([], [], [], { images: [{ connection_id: "k1", field: "cluster", need: "prod: only part of its images could be read." }] }).gaps[0].name).toBe("Images, prod");
+    const prod = { id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never };
+    const img = (need: string) => overviewSources([], [], [prod], { images: [{ connection_id: "x", field: "cluster", need }] }).gaps[0].name;
+    expect(img("prod: only part of its images could be read.")).toBe("Images, prod");
+    expect(img("Vulnerability report pending for 4 running images: not counted.")).toBe("Images, running images");
   });
 
   it("shows what was not read before any platform is connected", () => {
