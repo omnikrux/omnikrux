@@ -395,7 +395,12 @@ def _formats(provider: str, type_: str, region: str, core: dict, problems: list)
     if type_ == "kubernetes" and core.get("version") != "latest":
         check(core.get("version"), _VERSION, "core.version", "Use a version number such as 1.33.")
     if aws and type_ == "vm":
-        check(core.get("image"), _AMI, "core.image", "Use an AMI id of this region (ami-...).")
+        check(
+            core.get("image"),
+            _AMI,
+            "core.image",
+            "Use the system image id for this region (it starts with ami-).",
+        )
         check(core.get("size"), _INSTANCE, "core.size", "Use an instance type such as t3.micro.")
     if aws and type_ == "database":
         check(core.get("size"), _DB_CLASS, "core.size", "Use a class such as db.t3.micro.")

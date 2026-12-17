@@ -14,10 +14,10 @@ it("lists the hub and each app with its state", () => {
   show();
   const rows = within(screen.getByRole("list", { name: "Hub and apps" })).getAllByRole("listitem");
   expect(rows).toHaveLength(3);
-  expect(within(rows[0]).getByText("hub-v0.1.0")).toBeTruthy();
+  expect(within(rows[0]).getByText("OmniKrux 0.1.0")).toBeTruthy();
   expect(within(rows[2]).getByText("Not loaded")).toBeTruthy();
-  expect(within(rows[2]).getByText("Needs hub 0.2.0 or newer")).toBeTruthy();
-  expect(screen.getByText(/This hub is 0.1.0. Update the hub image to load Monitoring/)).toBeTruthy();
+  expect(within(rows[2]).getByText("Needs OmniKrux 0.2.0 or newer")).toBeTruthy();
+  expect(screen.getByText(/OmniKrux is 0.1.0. Update OmniKrux to load Monitoring/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
   expect(screen.getByText(/Every released app is running/)).toBeTruthy();
 });

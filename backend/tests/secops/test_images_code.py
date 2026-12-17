@@ -611,3 +611,16 @@ async def test_a_saved_dependency_fix_that_would_lower_the_version_gets_no_pr(se
     operator = await app_for("operator")
     got = await operator.post(f"/api/secops/findings/{found[0]['id']}/fixes")
     assert got.status_code == 409 and "Scan again" in got.text
+
+
+def test_image_title_names_the_image_and_the_flaws_in_words():
+    from omnikrux.secops.images import image_title
+
+    assert (
+        image_title("nginx", {"critical": 12, "high": 65}, 3)
+        == "nginx has 12 critical and 65 high flaws, some with a fix"
+    )
+    assert (
+        image_title("nginx", {"critical": 0, "high": 0}, 0)
+        == "nginx has known flaws, none with a fix yet"
+    )

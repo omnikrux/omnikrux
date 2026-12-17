@@ -73,7 +73,7 @@ const DECIDED = { approved: "Approved", rejected: "Rejected", withdrawn: "Withdr
 function decisionText(a: NonNullable<Plan["approval"]>): string | null {
   if (!a.decision) return null;
   const by = a.decision === "approved" || a.decision === "rejected"
-    ? ` by ${a.decided_by ?? "someone"}${a.break_glass ? " with a break-glass sign-in" : ""}` : "";
+    ? ` by ${a.decided_by ?? "someone"}${a.break_glass ? " signed in as the local administrator" : ""}` : "";
   return `${DECIDED[a.decision]}${by}${a.reason ? `: ${a.reason}` : ""}`;
 }
 

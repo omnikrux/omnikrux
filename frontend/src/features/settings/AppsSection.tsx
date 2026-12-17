@@ -71,8 +71,8 @@ export function AppsSection() {
       <ul className={a.rows} aria-label="Hub and apps">
         <li className={a.row}>
           <span className={a.top}><span className={a.icon}><HubIcon /></span><span className="okx-badge okx-badge--success">Running</span></span>
-          <span className={a.name}>Hub</span>
-          <span className={a.meta}><span className={a.mono}>hub-v{data.hub.version}</span><br />Shell, clusters, cloud accounts, audit</span>
+          <span className={a.name}>OmniKrux</span>
+          <span className={a.meta}><span className={a.mono}>OmniKrux {data.hub.version}</span><br />Sign-in, clusters, cloud accounts, audit</span>
         </li>
         {data.apps.map(app => {
           const Icon = APPS.find(def => def.id === app.id)?.Icon;
@@ -80,10 +80,10 @@ export function AppsSection() {
           return <li key={app.id} className={a.row}>
             <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : null}</span><span className={`okx-badge ${chip.tone}`}>{chip.text}</span></span>
             <span className={a.name}>{app.title}</span>
-            <span className={a.meta}><span className={a.mono}>{app.id}-v{app.version}</span><br />
-              {app.state === "needs_newer_hub" ? `Needs hub ${app.needs_hub} or newer` : answerWords(app, now.getTime())}</span>
+            <span className={a.meta}><span className={a.mono}>{app.title} {app.version}</span><br />
+              {app.state === "needs_newer_hub" ? `Needs OmniKrux ${app.needs_hub} or newer` : answerWords(app, now.getTime())}</span>
             {app.state === "not_responding" && <button type="button" aria-label={`Remove ${app.title} from the list`} onClick={() => setRemoving(app)}>Remove from list</button>}
-            {app.state === "needs_newer_hub" && <span className={a.why}>This hub is {data.hub.version}. Update the hub image to load {app.title}; its data is safe in its own volume.</span>}
+            {app.state === "needs_newer_hub" && <span className={a.why}>OmniKrux is {data.hub.version}. Update OmniKrux to load {app.title}; its data is safe in its own volume.</span>}
           </li>;
         })}
       </ul>

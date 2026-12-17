@@ -26,7 +26,7 @@ const EXAMPLES: Record<string, (provider: string) => Example | undefined> = {
     ? { placeholder: "debian-12-template", values: ["debian-12-template"], hint: "The name of the template to clone." }
     : provider === "proxmox"
     ? { placeholder: "9000", values: ["9000", "local:iso/debian-12.img"], hint: "A template VM's ID to clone, or a disk image file on the server." }
-    : per({ aws: "An AMI id of this region.", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name.", digitalocean: "An image slug." },
+    : per({ aws: "The system image for this region, as its id (starts with ami-).", azure: "Written publisher:offer:sku:version.", gcp: "An image family or name.", oci: "The OCID of the image.", hetzner: "An image name.", digitalocean: "An image slug." },
     { aws: ["ami-0123456789abcdef0"], azure: ["Canonical:ubuntu-24_04-lts:server:latest"], gcp: ["debian-cloud/debian-12", "ubuntu-os-cloud/ubuntu-2404-lts-amd64"], oci: ["ocid1.image.oc1..example"], hetzner: ["ubuntu-24.04", "debian-12"], digitalocean: ["ubuntu-24-04-x64", "debian-12-x64"] })(provider),
   "disk.disk_type": provider => provider === "hetzner" || provider === "digitalocean"
     ? { placeholder: "ext4", values: ["ext4", "xfs"], hint: "The file system it is formatted with." }

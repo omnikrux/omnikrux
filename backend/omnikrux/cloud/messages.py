@@ -67,22 +67,22 @@ def gke_api_disabled(project: str) -> str:
 
 def missing_login(cli: str, path: Path, login: str) -> str:
     return (
-        f"No {cli} login found at {path}. Sign in with `{login}` on this machine "
-        "and mount the folder into the container (see the README), or enter credentials instead."
+        f"No {cli} login found. Sign in with `{login}` on this machine "
+        "and share its folder with OmniKrux (see the README), or enter credentials instead."
     )
 
 
 def aws_missing_login(path: Path) -> str:
     return (
-        f"No AWS CLI login found at {path}. Sign in with `aws configure` or `aws sso login` "
-        "on this machine and mount the folder into the container (see the README), or enter "
+        "No AWS CLI login found. Sign in with `aws configure` or `aws sso login` "
+        "on this machine and share its folder with OmniKrux (see the README), or enter "
         "credentials instead."
     )
 
 
 def unreadable_login(path: Path) -> str:
     return (
-        f"Found {path}, but the console can't read it (permission denied). "
+        "Found a login, but OmniKrux can't read it (permission denied). "
         "Run the container as your own user, as the README shows."
     )
 
@@ -115,7 +115,7 @@ def credential_process(profile: str) -> str:
 
 def oci_key_file(profile: str, path: str, basename: str) -> str:
     return (
-        f"OCI profile {profile} points at the key file {path}, which isn't in the mounted folder. "
+        f"OCI profile {profile} points at the key file {path}, which isn't in the shared folder. "
         f"Put {basename} next to the OCI config, then try again."
     )
 

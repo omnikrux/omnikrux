@@ -231,8 +231,8 @@ async def test_missing_profile_plain_message(fake_cloud, tmp_path, monkeypatch):
     with pytest.raises(CloudError) as error:
         await login.keys()
     assert str(error.value) == (
-        f"No AWS CLI login found at {tmp_path}. Sign in with `aws configure` or `aws sso login` "
-        "on this machine and mount the folder into the container (see the README), or enter "
+        "No AWS CLI login found. Sign in with `aws configure` or `aws sso login` "
+        "on this machine and share its folder with OmniKrux (see the README), or enter "
         "credentials instead."
     )
     assert fake_cloud.requests == []

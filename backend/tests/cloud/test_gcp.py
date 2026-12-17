@@ -169,9 +169,9 @@ async def test_missing_login_plain_message(adapter, login_dirs, cli_account, gcp
     with pytest.raises(CloudError) as failure:
         await adapter.verify(cli_account)
     assert str(failure.value) == (
-        f"No gcloud login found at {login_dirs.gcloud}. Sign in with "
-        "`gcloud auth application-default login` on this machine and mount the folder into "
-        "the container (see the README), or enter credentials instead."
+        "No gcloud login found. Sign in with "
+        "`gcloud auth application-default login` on this machine and share its folder with "
+        "OmniKrux (see the README), or enter credentials instead."
     )
     assert gcp_cloud.requests == []
 

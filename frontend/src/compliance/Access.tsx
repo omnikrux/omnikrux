@@ -20,7 +20,7 @@ const LEDE: Record<AccessPage, string> = {
   leavers: "People disabled in or gone from the sign-in directory who still hold a grant. Each one blocks until the grant is removed through the app that owns it.",
 };
 const STATUS: Record<AccessPerson["status"], [string, string]> = {
-  active: ["", "Active"], disabled: ["blocks", "Disabled"], gone: ["blocks", "Not in directory"], unknown: ["warn", "Not checked"], break_glass: ["switch", "Break-glass"],
+  active: ["", "Active"], disabled: ["blocks", "Disabled"], gone: ["blocks", "Not in directory"], unknown: ["warn", "Not checked"], break_glass: ["switch", "Local administrator"],
 };
 const FLAG: Record<string, string> = { cluster_admin: "Cluster admin", secrets: "Reads Secrets", exec: "Exec into pods" };
 

@@ -114,7 +114,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["audit_prune", "Deleted old audit records"],
   ["sign_in", "Sign-in"],
   ["setup_claim", "Set up OmniKrux"],
-  ["break_glass_reset", "Reset the break-glass account"],
+  ["break_glass_reset", "Reset the local administrator account"],
   ["grant_add", "Granted a role"],
   ["grant_remove", "Removed a role"],
   ["token_create", "Made a service token"],

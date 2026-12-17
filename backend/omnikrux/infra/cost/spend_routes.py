@@ -18,7 +18,7 @@ _BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 _PREFIX = re.compile(r"^[A-Za-z0-9._=/-]*$")
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 AWS_SETUP = (
-    "Create a Data Export of type CUR 2.0 in the AWS Billing console, as CSV with gzip and "
+    "Create a cost and usage export in the AWS Billing console (Data Exports, type CUR 2.0), as CSV with gzip and "
     "resource IDs and tags included, delivered to an S3 bucket of yours. Then say where it is here. "
     "OmniKrux never creates the export. The export and reading it may add small S3 charges to "
     "your AWS bill."

@@ -145,7 +145,7 @@ describe("Console page states", () => {
   it("explains how to add clusters when there are none", async () => {
     vi.stubGlobal("fetch", routes(() => []));
     renderConsole();
-    expect(await screen.findByRole("link", { name: "Add a kubeconfig in Settings" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Add a cluster in Settings" })).toBeTruthy();
   });
 });
 

@@ -713,7 +713,7 @@ it("home explains missing clusters and retries a failed cluster list", async () 
   expect(screen.getByText("Loading clusters…")).toBeTruthy();
   expect(await screen.findByText("Can't load clusters: database is locked")).toBeTruthy();
   failed = false; fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("link", { name: "Add a kubeconfig in Settings" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "Add a cluster in Settings" })).toBeTruthy();
 });
 
 it.each(["Pending", "ContainerCreating", "Not ready", "Unknown"])("a %s pod needs attention rather than being called healthy", async status => {
@@ -909,7 +909,7 @@ it("shows an approved drain's progress to its approver, read only, and a break-g
     : served(url, init)));
   show();
   await screen.findByText("2 of 5 pods evicted");
-  expect(screen.getByText("Approved by Sam with a break-glass sign-in")).toBeTruthy();
+  expect(screen.getByText("Approved by Sam signed in as the local administrator")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Cancel drain" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close drain progress" }));
   expect(screen.queryByText("2 of 5 pods evicted")).toBeNull();

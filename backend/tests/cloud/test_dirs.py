@@ -32,6 +32,6 @@ def test_unreadable_login_plain_message(tmp_path, monkeypatch):
     folder = folder_state(tmp_path, ("azureProfile.json",))
     assert folder.state == "unreadable"
     assert unreadable_login(folder.path) == (
-        f"Found {tmp_path}, but the console can't read it (permission denied). "
+        "Found a login, but OmniKrux can't read it (permission denied). "
         "Run the container as your own user, as the README shows."
     )

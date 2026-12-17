@@ -546,8 +546,8 @@ afterEach(() => {
 it("logins show found, missing and notes, and Windows Azure offers entered credentials", async () => {
   serve();
   show();
-  expect(await screen.findByText(`AWS CLI login found at ${awsPath}`)).toBeTruthy();
-  expect(screen.getByText(/No gcloud login at \/fixture\/gcloud/i)).toBeTruthy();
+  expect(await screen.findByText("AWS CLI login found")).toBeTruthy();
+  expect(screen.getByText(/No gcloud login yet/i)).toBeTruthy();
   expect(screen.getByText(windowsNote)).toBeTruthy();
 
   const user = userEvent.setup();
@@ -572,7 +572,7 @@ it("connect with CLI login sends only the selected provider and source fields", 
   });
   serve({ write: post });
   show();
-  await screen.findByText(`AWS CLI login found at ${awsPath}`);
+  await screen.findByText("AWS CLI login found");
   const user = userEvent.setup();
   const form = await openConnect(user);
   const secret = await enterAwsCredentials(user, form);
@@ -735,7 +735,7 @@ it("connect conflict stays in the dialog in the server's words", async () => {
   const detail = "This AWS account is already connected.";
   serve({ write: () => json({ detail }, 409) });
   show();
-  await screen.findByText(`AWS CLI login found at ${awsPath}`);
+  await screen.findByText("AWS CLI login found");
   const user = userEvent.setup();
   const form = await openConnect(user);
   const secret = await enterAwsCredentials(user, form);
