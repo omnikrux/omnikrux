@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AccessSettings from "./AccessSettings";
 import { grantsFixture } from "../../../test/grants";
@@ -63,9 +63,10 @@ describe("People and roles", () => {
 
   it("ends a person's sessions after a confirmation", async () => {
     const sent = serve("admin");
-    vi.stubGlobal("confirm", vi.fn(() => true));
     fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));
     fireEvent.click(screen.getByRole("button", { name: "End sessions" }));
+    expect(sent).toEqual([]);
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Sign bg-admin out everywhere?" })).getByRole("button", { name: "End sessions" }));
     await screen.findByText("bg-admin is signed out everywhere.");
     expect(sent).toEqual([["DELETE", "/api/hub/people/bg/sessions", null]]);
   });

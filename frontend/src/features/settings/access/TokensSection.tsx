@@ -7,6 +7,7 @@ import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
 import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
+import { useConfirm } from "../../shell/ReviewSheet";
 import { useCompliance, useReload, useScopes } from "./data";
 import { Chips, GrantPicker } from "./GrantPicker";
 import { emptyChoice, specs, type Choice, type Held } from "./model";
@@ -24,8 +25,10 @@ export function TokensSection({ admin }: { admin: boolean }) {
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const [ask, sheet] = useConfirm();
+
   async function revoke(t: Token) {
-    if (!window.confirm(`Revoke ${t.name}? Whatever uses it stops working at once.`)) return;
+    if (!await ask({ title: `Revoke ${t.name}?`, text: "Whatever uses it stops working at once.", confirmLabel: "Revoke", danger: true })) return;
     setProblem(null);
     try { await deleteEmpty(`/api/hub/tokens/${encodeURIComponent(t.id)}`); } catch (e) { setProblem(failure(e)); }
     await reload();
@@ -46,6 +49,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
       })}</ul>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {creating && <CreateToken scopes={scopes} onClose={() => setCreating(false)} />}
+    {sheet}
   </section>;
 }
 

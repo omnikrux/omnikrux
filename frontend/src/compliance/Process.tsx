@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
+import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import s from "./Compliance.module.css";
 
@@ -101,15 +102,16 @@ function TurnOn() {
   const on = useChange(turnOn);
   const [asked, setAsked] = useState(false);
   if (!admin) return <p className={s.hint}>An admin of Compliance can now turn compliance mode on.</p>;
-  if (!asked) return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} onClick={() => setAsked(true)}>Turn compliance mode on</button></div>;
   return (
-    <div className={s.form} role="group" aria-label="Turn compliance mode on">
-      <p className={`${s.lede} ${s.wide}`}>OmniKrux scans once more, then the hub turns it on. From then on the break-glass account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched. Turning it off again takes an Admin of OmniKrux and a reason.</p>
-      <div className={s.act}>
-        <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={on.isPending} onClick={() => on.mutate()}>{on.isPending ? "Turning on…" : "Turn it on"}</button>
-        <button type="button" className={s.btn} disabled={on.isPending} onClick={() => setAsked(false)}>Cancel</button>
-      </div>
-      <Failed error={on.error} />
+    <div className={s.act}>
+      <button type="button" className={`${s.btn} ${s.primary}`} onClick={() => { on.reset(); setAsked(true); }}>Turn compliance mode on</button>
+      {asked && <ReviewSheet title="Turn compliance mode on" busy={on.isPending} confirmLabel={on.isPending ? "Turning on…" : "Turn it on"}
+        onConfirm={() => on.mutate(undefined, { onSuccess: () => setAsked(false) })} onCancel={() => setAsked(false)} error={on.error && failure(on.error)}
+        facts={[
+          ["What changes", "OmniKrux scans once more, then the hub turns it on. From then on the break-glass account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched."],
+          ["Who it reaches", "Every person and service token that signs in to OmniKrux."],
+          ["Can it be undone", "Yes. Turning it off again takes an Admin of OmniKrux and a reason."],
+        ]} />}
     </div>
   );
 }
@@ -154,16 +156,12 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
 function Apply({ fix, found }: { fix: Extract<Result["fix"], { kind: "apply" }>; found: string }) {
   const m = useChange(applyFix);
   const [asked, setAsked] = useState(false);
-  if (!asked) return <div className={s.act}><button type="button" className={`${s.btn} ${s.primary}`} onClick={() => setAsked(true)}>{fix.label}…</button><span className={s.hint}>Shows the change first.</span></div>;
   return (
-    <div className={s.form} role="group" aria-label={fix.label}>
-      <dl className={`${s.facts} ${s.wide}`}><div><dt>Now</dt><dd>{found}</dd></div><div><dt>Change</dt><dd>{fix.label}</dd></div></dl>
-      <div className={s.act}>
-        <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={m.isPending} onClick={() => m.mutate(fix)}>{m.isPending ? "Applying…" : "Apply"}</button>
-        <button type="button" className={s.btn} disabled={m.isPending} onClick={() => setAsked(false)}>Cancel</button>
-        <span className={s.hint}>Changes the setting as you, audited, then scans again.</span>
-      </div>
-      <Failed error={m.error} />
+    <div className={s.act}>
+      <button type="button" className={`${s.btn} ${s.primary}`} onClick={() => { m.reset(); setAsked(true); }}>{fix.label}…</button><span className={s.hint}>Shows the change first.</span>
+      {asked && <ReviewSheet title={fix.label} busy={m.isPending} confirmLabel={m.isPending ? "Applying…" : "Apply"}
+        onConfirm={() => m.mutate(fix, { onSuccess: () => setAsked(false) })} onCancel={() => setAsked(false)} error={m.error && failure(m.error)}
+        facts={[["Now", found], ["What changes", `${fix.label}. Changes the setting as you, audited, then scans again.`]]} />}
     </div>
   );
 }
@@ -220,14 +218,10 @@ function RiskRow({ risk: r }: { risk: ProcessView["risks"][number] }) {
     <li className={s.risk}>
       <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
       <span className={s.badge} data-g={r.active ? "risk" : undefined}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
-      {admin && r.active && (asked
-        ? <div className={s.act}>
-          <span className={s.hint}>End it? The check counts as an issue again.</span>
-          <button type="button" className={s.btn} autoFocus disabled={end.isPending} onClick={() => end.mutate(r.id)}>End it</button>
-          <button type="button" className={s.btn} onClick={() => setAsked(false)}>Keep it</button>
-        </div>
-        : <button type="button" className={s.btn} onClick={() => setAsked(true)}>End</button>)}
-      <Failed error={end.error} />
+      {admin && r.active && <button type="button" className={s.btn} onClick={() => { end.reset(); setAsked(true); }}>End</button>}
+      {asked && r.active && <ReviewSheet title={`End the accepted risk "${r.title}"?`} busy={end.isPending} confirmLabel="End it" cancelLabel="Keep it" danger
+        onConfirm={() => end.mutate(r.id, { onSuccess: () => setAsked(false) })} onCancel={() => setAsked(false)} error={end.error && failure(end.error)}
+        facts={[["What changes", "The check counts as an issue again."], ["Who it reaches", `Owner ${r.owner}.`], ["Can it be undone", "The record of this risk stays. To accept the issue again, accept it as a new risk."]]} />}
     </li>
   );
 }

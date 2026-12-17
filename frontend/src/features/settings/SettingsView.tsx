@@ -17,6 +17,7 @@ import { ChannelsSection } from "./ChannelsSection";
 import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
+import { useConfirm } from "../shell/ReviewSheet";
 import s from "./SettingsView.module.css";
 
 // People, tokens and sessions: its own chunk, so the first load does not grow.
@@ -26,7 +27,7 @@ type Section = "pinned-kinds" | "this-browser" | "address" | "mail-accounts" | "
 const TITLES: Record<SettingsTab, string> = { general: "General", accounts: "Accounts", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud" };
 /** The tab that holds a section (General unless listed). Mail and calendar accounts have their own tab. */
 export const tabOf = (section?: Section): SettingsTab => section === "pinned-kinds" || section === "cloud-accounts" ? "kubernetes" : section === "mail-accounts" ? "accounts" : "general";
-const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
+const LEAVE = { title: "Leave without saving?", text: "What you typed in the open form will be lost.", confirmLabel: "Leave", cancelLabel: "Stay", danger: true };
 
 function General({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
@@ -116,30 +117,33 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     return () => document.removeEventListener("input", note);
   }, []);
 
-  function go(to: SettingsTab, section?: "mail-accounts" | "channels") {
+  const [ask, sheet] = useConfirm();
+
+  /** False when the person kept the open form. */
+  async function go(to: SettingsTab, section?: "mail-accounts" | "channels") {
     const next = section === "mail-accounts" ? "accounts" : to;
     if (next !== current) {
-      if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !window.confirm(LEAVE)) return;
+      if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !await ask(LEAVE)) return false;
       dirty.current = null;
       try { history.pushState(history.state, "", settingsHash(next)); } catch { /* throttled: the tab still switches */ }
       setAsked(next);
     }
     if (section) requestAnimationFrame(() => root.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" }));
+    return true;
   }
   function onKey(e: KeyboardEvent) {
     const i = tabs.indexOf(current);
     const to = e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length] : e.key === "ArrowLeft" ? tabs[(i - 1 + tabs.length) % tabs.length] : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : null;
     if (!to) return;
     e.preventDefault();
-    go(to);
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`#settings-tab-${to}`)?.focus());
+    void go(to).then(went => { if (went) requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`#settings-tab-${to}`)?.focus()); });
   }
 
   return <div className={s.viewport} ref={root}><div className={s.page}>
     <h1 className={s.sr}>Settings</h1>
     <div className={s.tabsScroll}><div className={`okx-tabs ${s.tabs}`} role="tablist" aria-label="Settings" onKeyDown={onKey}>
       {tabs.map(t => <button key={t} id={`settings-tab-${t}`} type="button" role="tab" className={`okx-tab ${s.tab}`} aria-selected={t === current} aria-controls="settings-panel"
-        tabIndex={t === current ? 0 : -1} onClick={() => go(t)}>{TITLES[t]}</button>)}
+        tabIndex={t === current ? 0 : -1} onClick={() => void go(t)}>{TITLES[t]}</button>)}
     </div></div>
     <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${current}`} className={s.panel}>
       {current === "general" && <General saveProblem={saveProblem} />}
@@ -149,8 +153,9 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
         {access && <AccountsSection />}
         <PinnedKindsSection kinds={kinds}/>
       </>}
-      {current !== "general" && current !== "accounts" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => go("general", sec)} />}
+      {current !== "general" && current !== "accounts" && current !== "kubernetes" && <AppSettings id={current} onOpenGeneral={sec => void go("general", sec)} />}
       {current === "monitoring" && access && <ChannelsSection />}
     </div>
+    {sheet}
   </div></div>;
 }

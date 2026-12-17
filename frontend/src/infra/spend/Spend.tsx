@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { useCan } from "../../api/useCan";
 import { useNow } from "../../hooks/useNow";
+import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { ago, providerOf } from "../api";
 import { Failed, Skeleton } from "../discovery/parts";
 import shared from "../Infra.module.css";
@@ -45,14 +46,13 @@ function RemoveSource({ a }: { a: SpendAccount }) {
   const invalidate = useInvalidateSpend();
   const [asking, setAsking] = useState(false);
   const remove = useMutation({ mutationFn: () => removeSource(a.id), onSuccess: invalidate });
-  if (!asking) return <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={() => setAsking(true)}>Remove export</button>;
   return (
-    <div className={styles.setup} role="group" aria-label="Remove the export">
-      <p className={styles.note}>OmniKrux stops reading this export and forgets the spend it read. The export stays in your bucket.</p>
-      <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} autoFocus disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>
-      <button type="button" className={shared.btn} disabled={remove.isPending} onClick={() => setAsking(false)}>Keep it</button>
-      {remove.isError && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{failure(remove.error)}</p>}
-    </div>
+    <>
+      <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} onClick={() => { remove.reset(); setAsking(true); }}>Remove export</button>
+      {asking && <ReviewSheet title={`Remove the export of ${a.name}?`} busy={remove.isPending} confirmLabel="Remove" cancelLabel="Keep it" danger
+        onConfirm={() => remove.mutate(undefined, { onSuccess: () => setAsking(false) })} onCancel={() => setAsking(false)} error={remove.error && failure(remove.error)}
+        facts={[["What changes", "OmniKrux stops reading this export and forgets the spend it read."], ["In the cloud", "The export stays in your bucket."]]} />}
+    </>
   );
 }
 

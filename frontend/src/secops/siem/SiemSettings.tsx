@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { failure } from "../../api/http";
+import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import s from "../Secops.module.css";
 import { Dialog } from "./Dialog";
 import { LinkForm } from "./SetUp";
@@ -48,10 +49,13 @@ function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean
           <label className={s.chk}><input type="checkbox" checked={send.audit} onChange={e => setSend({ ...send, audit: e.target.checked })} />OmniKrux audit log</label></fieldset>
         {err && <p className={s.err} role="alert">{failure(err)}</p>}
         <div className={i.foot}>
-          {d && (sure ? <button type="button" className="okx-btn" onClick={() => remove.mutate(d.id, { onSuccess: onClose })}>Remove for good</button> : <button type="button" className="okx-btn" onClick={() => setSure(true)}>Remove destination</button>)}
+          {d && <button type="button" className="okx-btn" onClick={() => { remove.reset(); setSure(true); }}>Remove destination</button>}
           <span className={s.grow} /><button type="button" className="okx-btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || add.isPending || change.isPending}>{d ? "Save changes" : "Add destination"}</button></div>
       </form>
+      {d && sure && <ReviewSheet title={`Remove ${d.name}?`} busy={remove.isPending} confirmLabel="Remove for good" danger error={remove.error && failure(remove.error)}
+        onConfirm={() => remove.mutate(d.id, { onSuccess: onClose })} onCancel={() => setSure(false)}
+        facts={[["What changes", "OmniKrux stops sending to it, deletes its settings and stored secrets, and drops what is still queued for it."], ["Can it be undone", "No. Add it again with its secrets."]]} />}
     </Dialog>
   );
 }
@@ -91,9 +95,11 @@ function Wazuh({ onGo }: { onGo: () => void }) {
       {st.mode === "linked" && <div className={i.acts}>
         <button className="okx-btn okx-btn--sm" onClick={() => test.mutate(null)}>Test again</button>
         <button className="okx-btn okx-btn--sm" onClick={() => setEdit(true)}>Edit link</button>
-        {sure ? <button className="okx-btn okx-btn--sm" onClick={() => unlink.mutate(undefined, { onSuccess: () => setSure(false) })}>Unlink for good</button> : <button className="okx-btn okx-btn--sm" onClick={() => setSure(true)}>Unlink</button>}
+        <button className="okx-btn okx-btn--sm" onClick={() => { unlink.reset(); setSure(true); }}>Unlink</button>
       </div>}
-      {sure && <p className={s.tiny}>Unlinking forgets the stored passwords. Your Wazuh is not changed.</p>}
+      {sure && <ReviewSheet title="Unlink Wazuh?" busy={unlink.isPending} confirmLabel="Unlink for good" danger error={unlink.error && failure(unlink.error)}
+        onConfirm={() => unlink.mutate(undefined, { onSuccess: () => setSure(false) })} onCancel={() => setSure(false)}
+        facts={[["What changes", "Unlinking forgets the stored passwords."], ["In Wazuh", "Your Wazuh is not changed."], ["Can it be undone", "Yes. Link it again with its passwords."]]} />}
       {edit && <Dialog title="Edit Wazuh link" onClose={() => setEdit(false)}><LinkForm initial={link} onDone={() => setEdit(false)} onCancel={() => setEdit(false)} /></Dialog>}
     </div>
   );

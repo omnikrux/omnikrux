@@ -3,7 +3,7 @@ import { useState } from "react";
 import { failure } from "../../api/http";
 import { useOpenFix, useRepos } from "../api";
 import { Empty } from "../parts";
-import { Dialog } from "../siem/Dialog";
+import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import s from "../Secops.module.css";
 import { CodePage } from "../code/CodePage";
 import { ImagePage } from "./ImagePage";
@@ -107,14 +107,13 @@ export function Registries({ admin }: { admin: boolean }) {
       {edited && admin && <RegistryForm key={edited.id} initial={edited} busy={change.isPending} error={change.error ? failure(change.error) : null}
         onCancel={() => setEditing(null)} onSave={b => change.mutate({ id: edited.id, ...b }, { onSuccess: () => setEditing(null) })} />}
       {gone && admin && (
-        <Dialog title={`Remove ${gone.name}?`} onClose={() => setRemoving(null)}>
-          <p>Its images and their scan results leave OmniKrux, and the stored token is deleted. Nothing changes in the registry.</p>
-          {remove.error && <p className={s.err} role="alert">{failure(remove.error)}</p>}
-          <div className={s.chips}>
-            <button className="okx-btn okx-btn--danger" disabled={remove.isPending} onClick={() => remove.mutate(gone.id, { onSuccess: () => setRemoving(null) })}>Remove registry</button>
-            <button className="okx-btn" onClick={() => setRemoving(null)}>Cancel</button>
-          </div>
-        </Dialog>
+        <ReviewSheet title={`Remove ${gone.name}?`} busy={remove.isPending} confirmLabel="Remove registry" danger error={remove.error && failure(remove.error)}
+          onConfirm={() => remove.mutate(gone.id, { onSuccess: () => setRemoving(null) })} onCancel={() => setRemoving(null)}
+          facts={[
+            ["What changes", "Its images and their scan results leave OmniKrux, and the stored token is deleted."],
+            ["In the registry", "Nothing changes."],
+            ["Can it be undone", "No. Connecting it again starts over."],
+          ]} />
       )}
       {adding && admin && <RegistryForm busy={add.isPending} error={add.error ? failure(add.error) : null}
         onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}

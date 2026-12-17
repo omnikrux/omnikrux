@@ -4,6 +4,7 @@ import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
 import { Drawer } from "../Drawer";
+import { useConfirm } from "../../shell/ReviewSheet";
 import { useDirectory, useReload, type Directory } from "./data";
 
 const URL = "/api/hub/sso/directory";
@@ -90,7 +91,8 @@ function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
     ...(secret ? { secret } : {}),
   });
 
-  return <Drawer title={`Directory: ${needs.name}`} hint={`${needs.how} OmniKrux only reads: it never invites, disables or changes anyone.`} onClose={onClose}>
+  const [ask, sheet] = useConfirm();
+  return <><Drawer title={`Directory: ${needs.name}`} hint={`${needs.how} OmniKrux only reads: it never invites, disables or changes anyone.`} onClose={onClose}>
     <form className={a.form} onSubmit={e => { e.preventDefault(); void save(); }}>
       {needs.clientId && <label className={h.field}>Client ID<input className={h.mono} value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" placeholder={reuses ? "The sign-in client" : ""} /></label>}
       {dir.provider === "google" && <label className={h.field}>Admin to read as<input type="email" required value={adminEmail} onChange={e => setAdminEmail(e.target.value)} placeholder="admin@example.com" /></label>}
@@ -107,9 +109,9 @@ function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
         <small>{dir.groups.length ? "Disabled people drop out at the next read. Guests and service accounts never count." : "Groups to pick from appear after the first read."}</small></label>
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       <div className={`${h.foot} ${a.stick}`}>
-        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm("Stop reading the directory? The list read so far is forgotten, and the Compliance app counts the people who have signed in.")) void put(null); }}>Stop reading</button> : <span />}
+        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { void ask({ title: "Stop reading the directory?", text: "The list read so far is forgotten, and the Compliance app counts the people who have signed in.", confirmLabel: "Stop reading", danger: true }).then(yes => { if (yes) void put(null); }); }}>Stop reading</button> : <span />}
         <button type="submit" className={h.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
-  </Drawer>;
+  </Drawer>{sheet}</>;
 }

@@ -1,7 +1,9 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
 import { Fragment, type FormEvent, useEffect, useRef, useState } from "react";
+import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
+import { ReviewSheet } from "../features/shell/ReviewSheet";
 import {
   acceptItem, addEvidence, deleteEvidence, deletePolicy, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useDeleteRecord, useEvidenceFiles,
   useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
@@ -46,19 +48,17 @@ function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; reco
   );
 }
 
-function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", done }: { kind: string; record: Rec; label?: string; ask?: string; yes?: string; done?: () => void }) {
+function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title = `Delete “${record.fields.title}”?`, done }: { kind: string; record: Rec; label?: string; ask?: string; yes?: string; title?: string; done?: () => void }) {
   const admin = useCan("compliance", "admin");
   const del = useDeleteRecord();
   const [asked, setAsked] = useState(false);
   if (!admin) return null;
   return (
     <div className={s.act}>
-      {!asked ? <button type="button" className={s.btn} onClick={() => setAsked(true)}>{label}</button> : <>
-        <span className={s.hint}>{ask ?? `Delete “${record.fields.title}”? The audit trail keeps what it said.`}</span>
-        <button type="button" className={s.btn} autoFocus disabled={del.isPending} onClick={() => del.mutate({ kind, id: record.id }, { onSuccess: done })}>{yes}</button>
-        <button type="button" className={s.btn} onClick={() => setAsked(false)}>Keep it</button>
-      </>}
-      <Failed error={del.error} />
+      <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked(true); }}>{label}</button>
+      {asked && <ReviewSheet title={title} busy={del.isPending} confirmLabel={yes} cancelLabel="Keep it" danger
+        onConfirm={() => del.mutate({ kind, id: record.id }, { onSuccess: () => { setAsked(false); done?.(); } })} onCancel={() => setAsked(false)} error={del.error && failure(del.error)}
+        facts={[["What changes", ask ?? "The audit trail keeps what it said."]]} />}
     </div>
   );
 }
@@ -166,7 +166,7 @@ function SoaRow({ id, title, kind, record: a, state }: { id: string; title: stri
         <div className={s.fix}>
           {!operator && (a ? <p>{a.fields.reason}</p> : <p className={s.hint}>Not answered yet.</p>)}
           {operator && <RecordForm kind={kind} record={a} fixed={{ title: id }} />}
-          {a && <Delete kind="soa" record={a} label="Reopen" ask={`Clear the answer for A.${id}? The audit trail keeps what it said.`} yes="Clear it" />}
+          {a && <Delete kind="soa" record={a} label="Reopen" title={`Clear the answer for A.${id}?`} ask="The audit trail keeps what it said." yes="Clear it" />}
         </div>
       </details>
     </li>
@@ -320,22 +320,22 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
             </form>
           ) : <p className={s.text}>{p.draft}</p>}
           {asked === "publish" && !dirty && p.unpublished && (
-            <div className={s.form} role="group" aria-label={`Publish ${p.title}`}>
-              <p className={`${s.lede} ${s.wide}`}>Publish version {p.version + 1}? {p.accepted_by_people && (!people ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`)} A published version can’t be withdrawn.</p>
-              <div className={s.act}>
-                <button type="button" className={`${s.btn} ${s.primary}`} autoFocus disabled={publish.isPending} onClick={() => publish.mutate(p.id, { onSuccess: () => setAsked(undefined) })}>Publish it</button>
-                <button type="button" className={s.btn} disabled={publish.isPending} onClick={() => setAsked(undefined)}>Cancel</button>
-              </div>
-            </div>
+            <ReviewSheet title={`Publish version ${p.version + 1} of ${p.title}?`} busy={publish.isPending} wide confirmLabel="Publish it"
+              onConfirm={() => publish.mutate(p.id, { onSuccess: () => setAsked(undefined) })} onCancel={() => setAsked(undefined)} error={publish.error && failure(publish.error)}
+              facts={[
+                ["What changes", p.version ? `Version ${p.version + 1} replaces version ${p.version}. This is its text.` : "The first published version. This is its text."],
+                ...(p.accepted_by_people ? [["Who it reaches", !people ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`] as const] : []),
+                ["Can it be undone", "No. A published version can’t be withdrawn."],
+              ]}>
+              <p className={`${s.text} ${s.draft}`} tabIndex={0}>{p.draft}</p>
+            </ReviewSheet>
           )}
           {admin && p.custom && !p.version && asked !== "publish" && (
             <div className={s.act}>
-              {asked !== "delete" ? <button type="button" className={s.btn} onClick={() => setAsked("delete")}>Delete draft</button> : <>
-                <span className={s.hint}>Delete “{p.title}”? It was never published. The audit trail keeps that it was deleted.</span>
-                <button type="button" className={s.btn} autoFocus disabled={del.isPending} onClick={() => del.mutate(p.id)}>Delete it</button>
-                <button type="button" className={s.btn} onClick={() => setAsked(undefined)}>Keep it</button>
-              </>}
-              <Failed error={del.error} />
+              <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked("delete"); }}>Delete draft</button>
+              {asked === "delete" && <ReviewSheet title={`Delete “${p.title}”?`} busy={del.isPending} confirmLabel="Delete it" cancelLabel="Keep it" danger
+                onConfirm={() => del.mutate(p.id, { onSuccess: () => setAsked(undefined) })} onCancel={() => setAsked(undefined)} error={del.error && failure(del.error)}
+                facts={[["What changes", "The draft is deleted. It was never published."], ["Can it be undone", "No. The audit trail keeps that it was deleted."]]} />}
             </div>
           )}
         </div>
@@ -351,14 +351,18 @@ const size = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024
 function DeleteFile({ file }: { file: EvidenceFile }) {
   const del = useIsmsChange(deleteEvidence);
   const [asked, setAsked] = useState(false);
-  if (!asked) return <div className={s.act}><button type="button" className={s.btn} aria-label={`Delete ${file.name}`} onClick={() => setAsked(true)}>Delete</button></div>;
+  const [reason, setReason] = useState("");
+  const close = () => { setAsked(false); setReason(""); };
+  const run = () => { if (reason.trim()) del.mutate({ id: file.id, reason: reason.trim() }, { onSuccess: close }); };
   return (
-    <form className={s.form} aria-label={`Delete ${file.name}`} onSubmit={e => { e.preventDefault(); del.mutate({ id: file.id, reason: field(e, "reason") }); }}>
-      <label className={s.wide}>Why delete it? The audit trail keeps the name, the fingerprint and this reason.<input name="reason" required maxLength={2000} autoFocus /></label>
-      <button className={s.btn} disabled={del.isPending}>Delete it</button>
-      <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked(false); }}>Keep it</button>
-      <Failed error={del.error} />
-    </form>
+    <div className={s.act}>
+      <button type="button" className={s.btn} aria-label={`Delete ${file.name}`} onClick={() => { del.reset(); setAsked(true); }}>Delete</button>
+      {asked && <ReviewSheet title={`Delete ${file.name}?`} busy={del.isPending} disabled={!reason.trim()} confirmLabel="Delete it" cancelLabel="Keep it" danger
+        onConfirm={run} onCancel={close} error={del.error && failure(del.error)}
+        facts={[["What changes", "The file is deleted."], ["Can it be undone", "No. The audit trail keeps the name, the fingerprint and your reason."]]}>
+        <label className={s.sheetField}>Why delete it?<input value={reason} maxLength={2000} disabled={del.isPending} onChange={e => setReason(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.repeat) run(); }} /></label>
+      </ReviewSheet>}
+    </div>
   );
 }
 

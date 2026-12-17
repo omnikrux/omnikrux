@@ -112,8 +112,8 @@ it("sends nothing until the person agrees, and Cancel sends nothing at all", () 
   const sent = api();
   show();
   fireEvent.click(screen.getByRole("button", { name: "Edit as a plan" }));
-  expect(screen.getByRole("group", { name: /Write the code for/ }).textContent).toContain("Nothing in the cloud changes");
+  expect(screen.getByRole("dialog", { name: /Write the code for/ }).textContent).toContain("Nothing in the cloud changes");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("group", { name: /Write the code for/ })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: /Write the code for/ })).toBeNull();
   expect(sent).toHaveLength(0);
 });

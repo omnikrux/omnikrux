@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsView } from "./SettingsView";
 import { KINDS } from "../../test/kinds";
 import { grantsFixture } from "../../test/grants";
@@ -81,13 +81,13 @@ it("an open form with edits asks before a tab switch", async () => {
   const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog");
   const input = document.createElement("input"); dialog.append(input); document.body.append(dialog);
   fireEvent.input(input, { target: { value: "x" } });
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const answer = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog", { name: "Leave without saving?" })).getByRole("button", { name }));
   fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
-  expect(ask).toHaveBeenCalled();
+  answer("Stay");
   expect(screen.getByRole("tab", { name: "General", selected: true })).toBeTruthy();
-  ask.mockReturnValue(true);
   fireEvent.click(screen.getByRole("tab", { name: "Kubernetes" }));
-  expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
+  answer("Leave");
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy());
   dialog.remove();
 });
 
