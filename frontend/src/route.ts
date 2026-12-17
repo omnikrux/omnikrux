@@ -66,6 +66,7 @@ export function dashboardHash(view: { id: string; time?: { from: string; to: str
 }
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
+  if (hash === "#/today") return { app: "today" };
   if (hash === "#/settings") return { app: "settings" };
   // Addresses from before the section menu still open: General was the first page, Accounts held mail.
   if (hash === "#/settings/general") return { app: "settings" };

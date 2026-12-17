@@ -1,6 +1,6 @@
 import type { JSX, SVGProps } from "react";
 import type { AppId } from "./workspace";
-export interface AppDef { id: AppId; label: string; title: string; key: string; place: "top" | "bottom"; tabs: boolean; Icon: () => JSX.Element }
+export interface AppDef { id: AppId; label: string; title: string; key: string; place: "logo" | "top" | "bottom"; tabs: boolean; Icon: () => JSX.Element }
 // One outline icon per app; the shared attributes are written once to keep the startup bundle small.
 const icon = (d: string, p?: SVGProps<SVGPathElement>) => () => <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" {...p} /></svg>;
 const round = { strokeLinejoin: "round" } as const;
@@ -14,6 +14,8 @@ const Audit = icon("M5 3h14v18H5z M8 8h8M8 12h8M8 16h5");
 const Settings = icon("M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0");
 const Mail = icon("M3 6h18v12H3z M3 7l9 6 9-6", round);
 export const APPS: readonly AppDef[] = [
+  // The logo opens Today; it has no rail button of its own.
+  { id:"today",label:"Today",title:"Today",key:"0",place:"logo",tabs:false,Icon:Audit },
   { id:"kubernetes",label:"Kubernetes",title:"Kubernetes",key:"1",place:"top",tabs:true,Icon:Kube },
   { id:"monitoring",label:"Monitoring",title:"Monitoring",key:"2",place:"top",tabs:true,Icon:Pulse },
   { id:"email",label:"Email",title:"Email",key:"3",place:"top",tabs:false,Icon:Mail },

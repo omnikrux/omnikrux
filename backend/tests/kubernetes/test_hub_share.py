@@ -1,0 +1,112 @@
+"""X71: the attention list Kubernetes shares with the hub for one person."""
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+from omnikrux.hub.across import AttentionAnswer
+from omnikrux.kube.client import make_api_client
+from omnikrux.kubernetes import hub_share
+from omnikrux.security.identity import SCOPE_KEY, Grant, Identity
+from tests.fakekube import kubeconfig_for
+
+
+def pod(ns, name, **status):
+    return {"metadata": {"namespace": ns, "name": name, "uid": name}, "status": status}
+
+
+def waiting(reason):
+    return {"phase": "Running", "containerStatuses": [{"state": {"waiting": {"reason": reason}}}]}
+
+
+def person(*grants):
+    return Identity("user", "u", "u", "u", "sso", tuple(grants), None)
+
+
+async def ask(server, who, monkeypatch=None, down=()):
+    @asynccontextmanager
+    async def api(cluster_id):
+        if cluster_id in down:
+            raise ConnectionError("no route")
+        client = await make_api_client(kubeconfig_for(server))
+        try:
+            yield client
+        finally:
+            await client.close()
+
+    clusters = [SimpleNamespace(id=i, name=n) for i, n in (("c1", "Prod EU"), ("c2", "Lab"))]
+
+    async def listed():
+        return clusters
+
+    request = SimpleNamespace(
+        scope={SCOPE_KEY: who},
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                registry=SimpleNamespace(list=listed), connections=SimpleNamespace(api=api)
+            )
+        ),
+    )
+    body = await hub_share.attention(request)
+    AttentionAnswer.model_validate(body)
+    return body
+
+
+def seed(server):
+    server.pods.clear()
+    server.pods[("shop", "web-1")] = pod("shop", "web-1", **waiting("CrashLoopBackOff"))
+    server.pods[("shop", "img-1")] = pod("shop", "img-1", **waiting("ImagePullBackOff"))
+    server.pods[("shop", "dead-1")] = pod("shop", "dead-1", phase="Failed", reason="Evicted")
+    server.pods[("shop", "ok-1")] = pod(
+        "shop",
+        "ok-1",
+        phase="Running",
+        containerStatuses=[{"ready": True, "state": {"running": {}}}],
+    )
+    server.pods[("ops", "hidden-1")] = pod("ops", "hidden-1", **waiting("CrashLoopBackOff"))
+
+
+async def test_failing_pods_for_who_may_see_them(fake_api):
+    seed(fake_api)
+    body = await ask(fake_api, person(Grant("viewer", "kubernetes", "c1", "shop")), down={"c2"})
+    got = {i["title"]: i for i in body["items"] if i["label"] == "Pod"}
+    assert set(got) == {
+        "web-1 is CrashLoopBackOff",
+        "img-1 is ImagePullBackOff",
+        "dead-1 is Evicted",
+    }
+    assert got["web-1 is CrashLoopBackOff"]["severity"] == "critical"
+    assert got["dead-1 is Evicted"]["severity"] == "critical"
+    assert got["img-1 is ImagePullBackOff"]["severity"] == "warning"
+    assert got["web-1 is CrashLoopBackOff"]["detail"] == "shop on Prod EU"
+    assert (
+        got["web-1 is CrashLoopBackOff"]["link"]
+        == "#kind=pods?cluster=c1&namespace=shop&name=web-1"
+    )
+    assert body["partial"] == []  # c2 is not this person's to see
+
+
+async def test_everything_for_an_admin_and_unreachable_cluster_is_a_gap(fake_api):
+    seed(fake_api)
+    body = await ask(fake_api, person(Grant("admin", "kubernetes")), down={"c2"})
+    titles = [i["title"] for i in body["items"]]
+    assert "hidden-1 is CrashLoopBackOff" in titles and "Lab is not reachable" in titles
+    assert body["items"][0]["severity"] == "critical"
+    assert [g["name"] for g in body["partial"]] == ["Lab"]
+
+
+async def test_nothing_without_access(fake_api):
+    seed(fake_api)
+    assert await ask(fake_api, person(Grant("viewer", "monitoring"))) == {
+        "items": [],
+        "partial": [],
+    }
+    assert await ask(fake_api, None) == {"items": [], "partial": []}
+
+
+async def test_a_cluster_too_slow_is_a_gap_only(fake_api, monkeypatch):
+    seed(fake_api)
+    fake_api.mode = "hang"
+    monkeypatch.setattr(hub_share, "READ_SECONDS", 0.2)
+    body = await ask(fake_api, person(Grant("admin", "kubernetes")))
+    fake_api.release.set()
+    assert body["items"] == [] and {g["name"] for g in body["partial"]} == {"Prod EU", "Lab"}

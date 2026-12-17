@@ -48,6 +48,17 @@ it("names the Cloud app, never its internal id", async () => {
   expect(screen.getByRole("listitem").textContent).not.toContain("infra");
 });
 
+it("says how serious each notice is", async () => {
+  list = [notice(1, { level: "warning" }), notice(2, { level: "info" })];
+  fakeHub({ "GET /notices": () => ({ notices: list }) });
+  stubBrowser("default");
+  render(<NoticeBell />);
+  await screen.findByRole("button", { name: "Notices, 2 unread" });
+  await open();
+  const words = screen.getAllByRole("listitem").map((li) => li.querySelector("[data-level]")!.textContent);
+  expect(words.sort()).toEqual(["Info", "Warning"]);
+});
+
 it("a new notice after a poll shows on top, and Mark all read clears the badge", async () => {
   list = [notice(1)];
   const f = fakeHub({ "GET /notices": () => ({ notices: list }), "POST /notices/read-all": { status: 204 } });

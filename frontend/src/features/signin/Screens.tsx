@@ -36,7 +36,7 @@ function Field({ label, hint, first, ...rest }: { label: string; hint?: string; 
 }
 
 /** Runs a request, shows its error words, and asks for me again when it worked (unless run answers false). */
-function useSubmit(run: () => Promise<unknown>, done?: () => void, to = "#/") {
+function useSubmit(run: () => Promise<unknown>, done?: () => void, to = "#/today") {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -219,7 +219,8 @@ export function InviteAccept({ me, token }: { me: Me; token: string }) {
 /** The one screen the gate shows when you are not in yet: it picks by setup, who you are and the address. */
 export default function Entry({ me }: { me: Me }) {
   const [hash, setHash] = useState(window.location.hash);
-  const asked = useRef("#/");
+  // Signing in lands on Today unless a page was asked for first.
+  const asked = useRef("#/today");
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener("hashchange", on);

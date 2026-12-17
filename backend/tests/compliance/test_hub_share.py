@@ -1,0 +1,51 @@
+"""What Compliance tells the hub's Today view: open issues and a person's own due tasks."""
+
+from datetime import UTC, date, datetime
+
+from omnikrux.compliance.models import Task
+from omnikrux.hub.across import AgendaAnswer, AttentionAnswer
+from tests.compliance.test_checks import FRESH
+from tests.compliance.test_process import facts_are
+
+ME = "ada@example.com"
+WINDOW = {"start": "2030-01-01T00:00:00+00:00", "end": "2030-01-08T00:00:00+00:00"}
+
+
+async def add_task(comp, id, due, owner=ME, done=None):
+    async with comp.app.state.sessionmaker() as session:
+        session.add(Task(id=id, check_id="H1", title=f"Do {id}", owner=owner, due=due,
+                         created_by="x", done_at=done))  # fmt: skip
+        await session.commit()
+
+
+async def test_attention_lists_issues_for_a_viewer_only(comp, app_for):
+    facts_are(comp, FRESH)
+    await (await app_for()).post("/api/compliance/scans")
+    got = (await (await app_for("viewer")).get("/internal/hub/attention")).json()
+    AttentionAnswer.model_validate(got)
+    assert got["items"] and {i["label"] for i in got["items"]} <= {"Issue", "Blocker"}
+    assert all(i["link"] == "#/compliance" for i in got["items"])
+    assert got["items"][0]["severity"] == "critical"
+    for role in ("member", None):
+        nothing = await (await app_for(role)).get("/internal/hub/attention")
+        assert nothing.json() == {"items": [], "partial": []}
+
+
+async def test_agenda_has_my_open_tasks_due_inside_the_window(comp, app_for):
+    await add_task(comp, "in", date(2030, 1, 3))
+    await add_task(comp, "edge", date(2030, 1, 8))
+    await add_task(comp, "other", date(2030, 1, 3), owner="bob@example.com")
+    await add_task(comp, "done", date(2030, 1, 4), done=datetime.now(UTC))
+    me = await app_for("member", email=ME)
+    got = (await me.get("/internal/hub/agenda", params=WINDOW)).json()
+    AgendaAnswer.model_validate(got)
+    assert [i["id"] for i in got["items"]] == ["task:in"]
+    assert got["items"][0]["start"] == "2030-01-03T00:00:00+00:00" and not got["items"][0]["shared"]
+    nobody = await (await app_for(None, email=ME)).get("/internal/hub/agenda", params=WINDOW)
+    assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_agenda_refuses_a_time_without_a_zone(app_for):
+    me = await app_for("member")
+    bad = await me.get("/internal/hub/agenda", params={"start": "2030-01-01T00:00:00", "end": "x"})
+    assert bad.status_code == 400

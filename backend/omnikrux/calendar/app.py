@@ -25,6 +25,7 @@ from omnikrux.calendar import invites, notes, reminders
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.events import EventsService
 from omnikrux.calendar.evidence import internal as evidence_internal
+from omnikrux.calendar.hub_share import internal as hub_share_internal
 from omnikrux.calendar.models import Note, Reminder
 from omnikrux.calendar.providers import Endpoints, ProviderError
 from omnikrux.calendar.reminders import Scheduler
@@ -146,6 +147,7 @@ def create_app(
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(evidence_internal)
+    app.include_router(hub_share_internal)
     app.include_router(invites.internal)
     app.include_router(calendar_router)
     mount_ui(app, me.id, settings.static_dir)
