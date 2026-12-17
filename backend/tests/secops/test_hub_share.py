@@ -1,6 +1,9 @@
 """What Security tells the hub's Today view: the Fix first list, for people who may open Security."""
 
+import datetime as dt
+
 from omnikrux.hub.across import AttentionAnswer
+from omnikrux.secops.models import ClusterSummary
 from tests.secops.test_evidence import finding
 
 
@@ -27,6 +30,15 @@ async def test_a_viewer_gets_open_findings_with_severity_and_link(sec, app_for):
     assert by["finding:f2"]["severity"] == "warning" and by["finding:f3"]["severity"] == "info"
     assert by["finding:f1"]["link"] == "#/secops/finding/f1"
     assert [i["severity"] for i in body["items"]] == ["critical", "warning", "info"]
+
+
+async def test_a_cluster_finding_names_its_cluster(sec, app_for):
+    live = finding(1, "clusters", "high")
+    live.place = "c1/ns/Deployment/web"
+    named = ClusterSummary(cluster_id="c1", name="prod-eu", read_at=dt.datetime(2026, 12, 1))
+    await seed(sec, live, named)
+    (item,) = (await ask(app_for, "viewer")).json()["items"]
+    assert item["detail"] == "prod-eu/ns/Deployment/web"
 
 
 async def test_a_person_without_access_gets_nothing(sec, app_for):

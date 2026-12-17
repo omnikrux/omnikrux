@@ -63,3 +63,8 @@ async def test_a_failing_account_is_critical_and_links_to_cloud(infra):
     body = await ask(infra, ("viewer", None))
     item = next(i for i in body["items"] if i["id"] == "accounts_failing")
     assert (item["severity"], item["link"], item["detail"]) == ("critical", "#/infra", "Contoso")
+
+
+async def test_an_account_never_synced_is_a_gap(infra):
+    body = await ask(infra, ("viewer", None))
+    assert body["partial"] == [{"name": "Contoso", "why": "Not synced recently."}]

@@ -1,6 +1,6 @@
 """What Compliance tells the hub's Today view for one person (X71): read only, never audited."""
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime, time
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -21,6 +21,11 @@ async def hub_attention(request: Request) -> dict:
     view = await process(request)
     scan = view["scan"]
     today = request.app.state.clock().date()
+    if scan is None:
+        return {
+            "items": [],
+            "partial": [{"name": "Compliance scan", "why": "No scan has run yet."}],
+        }
     items = []
     for i in view["issues"]:
         if i["risk"] is not None:  # accepted as a risk: not asking for attention
@@ -29,13 +34,13 @@ async def hub_attention(request: Request) -> dict:
         blocker = i["severity"] == "blocker"
         items.append(
             {
-                "id": f"{i['check']}:{i['target'] or 'all'}",
+                "id": f"{i['check']}:{i['target'] or 'all'}"[:200],
                 "severity": "critical" if blocker else "warning" if late else "info",
                 "label": "Blocker" if blocker else "Issue",
                 "title": i["title"][:200],
                 "detail": (i["found"] or None) and i["found"][:300],
                 "link": "#/compliance",
-                "at": scan and scan["finished_at"],
+                "at": scan["finished_at"],
             }
         )
     items.sort(key=lambda i: RANK.index(i["severity"]))
@@ -62,9 +67,10 @@ async def hub_agenda(request: Request, start: str, end: str) -> dict:
     for t in (await my_tasks(request))["tasks"]:
         if not t["due"]:
             continue
-        # a task's due is a date: it counts from midnight UTC of that day
-        due = datetime.combine(date.fromisoformat(t["due"]), datetime.min.time(), UTC)
-        if first <= due < last:
+        # a task's due is a date: it falls in the window when its day is, in the window's own zone
+        day = date.fromisoformat(t["due"])
+        if first.date() <= day < last.date():
+            due = datetime.combine(day, time.min, first.tzinfo)
             items.append(
                 {
                     "id": f"task:{t['id']}",

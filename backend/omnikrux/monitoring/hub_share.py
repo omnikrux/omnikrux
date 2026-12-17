@@ -28,7 +28,7 @@ async def attention(request: Request) -> dict:
             "severity": f.severity if f.severity in ("critical", "warning") else "info",
             "label": "Alert",
             "title": f.rule_name[:200],
-            "detail": f"{f.summary} · {f.project_name}, {f.where}"[:300],
+            "detail": ", ".join(p for p in (f.summary, f.project_name, f.where) if p)[:300] or None,
             "link": f"#/monitoring/alerts/{quote(f.rule_id, safe='')}",
             "at": (f.since if f.since.tzinfo else f.since.replace(tzinfo=UTC)).isoformat(),
         }

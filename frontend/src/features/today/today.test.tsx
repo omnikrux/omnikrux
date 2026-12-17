@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
-import { agendaParts, attentionRows, gapsOf, setupOf, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
+import { agendaParts, attentionRows, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
 const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
@@ -49,6 +49,19 @@ describe("reading the apps' answers", () => {
     expect(parts.onCallNow.map((i) => i.id)).toEqual(["shift-now"]);
     expect(parts.onCallNext?.id).toBe("shift-next");
     expect(parts.mine.map((i) => i.id)).toEqual(["task", "later", "window"]);
+    // Later the same evening the first shift is over and the next one holds.
+    const evening = agendaParts([answer("calendar", [a("shift-now", "on_call", at(6), at(18)), a("shift-next", "on_call", at(18), at(23))])], new Date(at(19)));
+    expect(evening.onCallNow.map((i) => i.id)).toEqual(["shift-next"]);
+    expect(evening.onCallNext).toBeNull();
+  });
+
+  it("keeps a task due today all day, and sends days in the browser's own zone", () => {
+    const now = new Date(2026, 11, 17, 22, 30);
+    const due = { id: "t", kind: "task" as const, title: "Review", detail: null, start: startOfDay(now).toISOString(), end: null, link: null, shared: false };
+    expect(agendaParts([answer("compliance", [due])], now).mine).toHaveLength(1);
+    const sent = localIso(startOfDay(now));
+    expect(sent).toMatch(/^2026-12-17T00:00:00[+-]\d\d:\d\d$/);
+    expect(Date.parse(sent)).toBe(startOfDay(now).getTime());
   });
 });
 

@@ -49,3 +49,20 @@ async def test_agenda_refuses_a_time_without_a_zone(app_for):
     me = await app_for("member")
     bad = await me.get("/internal/hub/agenda", params={"start": "2030-01-01T00:00:00", "end": "x"})
     assert bad.status_code == 400
+
+
+async def test_no_scan_yet_is_a_gap_not_a_clean_answer(comp, app_for):
+    got = (await (await app_for("viewer")).get("/internal/hub/attention")).json()
+    AttentionAnswer.model_validate(got)
+    assert got["items"] == [] and [g["name"] for g in got["partial"]] == ["Compliance scan"]
+
+
+async def test_agenda_compares_days_in_the_browsers_zone(comp, app_for):
+    await add_task(comp, "today", date(2030, 1, 1))
+    await add_task(comp, "edge", date(2030, 1, 8))
+    me = await app_for("member", email=ME)
+    window = {"start": "2030-01-01T00:00:00-05:00", "end": "2030-01-08T00:00:00-05:00"}
+    got = (await me.get("/internal/hub/agenda", params=window)).json()
+    AgendaAnswer.model_validate(got)
+    assert [i["id"] for i in got["items"]] == ["task:today"]
+    assert got["items"][0]["start"] == "2030-01-01T00:00:00-05:00"

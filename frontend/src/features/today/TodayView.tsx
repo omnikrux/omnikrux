@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import { useMe } from "../../api/session";
@@ -18,7 +18,8 @@ import s from "./TodayView.module.css";
 const SEVERITY: Record<Severity, [word: string, badge: string]> = { critical: ["Critical", "danger"], warning: ["Warning", "warning"], info: ["Info", "info"] };
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-const dayWord = (iso: string, now: Date) => { const d = new Date(iso); return sameDay(d, now) ? hhmm(iso) : d.toLocaleDateString([], { weekday: "short" }); };
+// A task has a day, not a time: today's says Today.
+const dayWord = (iso: string, now: Date, task = false) => { const d = new Date(iso); return sameDay(d, now) ? (task ? "Today" : hhmm(iso)) : d.toLocaleDateString([], { weekday: "short" }); };
 const HIDE_KEY = "omnikrux.today.getStarted.hidden"; // shortcut: hidden per browser, move to the person's settings if people ask
 const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_call: "On call" } as const;
 
@@ -31,7 +32,9 @@ function Card({ title, extra, children, wide }: { title: string; extra?: ReactNo
 
 /** Today: what needs someone across the apps, my work, on call, recent changes, the team and first steps. */
 export function TodayView() {
-  const now = useMemo(() => new Date(), []);
+  // The clock moves while the page stays open, so on call, my work and the date never go stale.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
   const grants = useMe().data?.grants ?? [];
   const admin = canDo(grants, "omnikrux", "admin");
   const attention = useAttention();
@@ -72,7 +75,7 @@ function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
             <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}</span>
             <span className={s.end}>
               <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
-              {r.at && <time dateTime={r.at}>{ago(r.at)}</time>}
+              {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
               <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
             </span>
           </li>)}</ul>}
@@ -97,7 +100,7 @@ function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
         <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} />
         {mine.length === 0 ? <p className={s.quiet}>Nothing planned for the next 7 days.</p>
           : <ul className={s.slots}>{mine.slice(0, 10).map((i) => <li key={`${i.app}:${i.id}`}>
-            <time dateTime={i.start}>{dayWord(i.start, now)}</time>
+            <time dateTime={i.start}>{dayWord(i.start, now, i.kind === "task")}</time>
             <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{KIND_WORD[i.kind]}, {i.appTitle}{i.detail ? `, ${i.detail}` : ""}</span></span>
           </li>)}</ul>}
       </>}

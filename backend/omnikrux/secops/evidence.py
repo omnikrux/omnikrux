@@ -188,13 +188,25 @@ async def hub_attention(request: Request) -> dict:
     """The hub's Today view (X71): the person's Fix first list, for a person who may open Security."""
     if not can(identity_of(request), "secops", "viewer"):
         return {"items": [], "partial": []}
+    async with request.app.state.sessionmaker() as session:
+        names = dict(
+            (await session.execute(select(ClusterSummary.cluster_id, ClusterSummary.name)))
+            .tuples()
+            .all()
+        )
+
+    def place(text: str | None) -> str | None:
+        # A live finding's place starts with its cluster id; people read the cluster's name, as Security shows it.
+        head, sep, rest = (text or "").partition("/")
+        return (f"{names.get(head, head)}{sep}{rest}"[:300]) or None
+
     items = [
         {
             "id": f"finding:{f['id']}",
             "severity": _HUB_SEVERITY.get(f["severity"], "info"),
             "label": "Finding",
             "title": f["title"][:200],
-            "detail": f["place"][:300] or None,
+            "detail": place(f["place"]),
             # a Cloud entry is no finding of its own: it opens in the exposure page
             "link": "#/secops/exposure"
             if f["target"]["kind"] == "cloud"

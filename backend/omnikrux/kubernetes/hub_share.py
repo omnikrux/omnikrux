@@ -4,14 +4,17 @@ between visits (a pod watch lives only while a browser watches), so each cluster
 all at once, each with its own short limit; one that cannot answer is named in `partial`."""
 
 import asyncio
+import time
 from urllib.parse import quote
 
+from aiohttp import ClientError
 from fastapi import APIRouter, Request
 from kubernetes_asyncio.client import CoreV1Api
 from kubernetes_asyncio.client.exceptions import ApiException
 
 from omnikrux.actions.authz import sees_row
 from omnikrux.kube.http import read_json
+from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.resources.rows import pod_status
 from omnikrux.security.identity import identity_of, scopes
 
@@ -20,6 +23,10 @@ internal = APIRouter(prefix="/internal")
 READ_SECONDS = 2.5
 MOST = 50
 RANK = {"critical": 0, "warning": 1}
+SHARE_SECONDS = 30
+# shortcut: 30 s per-process cache, move to the watch cache if one exists
+_read_at: dict[str, tuple[float, list[dict] | Exception]] = {}
+_reading: dict[str, asyncio.Task] = {}
 
 
 async def _pods(request: Request, cluster_id: str) -> list[dict]:
@@ -32,19 +39,34 @@ async def _pods(request: Request, cluster_id: str) -> list[dict]:
     return found.get("items") or []
 
 
+async def _read(request: Request, cluster_id: str) -> list[dict] | Exception:
+    try:
+        got = await asyncio.wait_for(_pods(request, cluster_id), READ_SECONDS)
+    except Exception as exc:  # noqa: BLE001 (any failure is said, never hidden)
+        got = exc
+    _read_at[cluster_id] = (time.monotonic(), got)
+    return got
+
+
+async def _shared(request: Request, cluster_id: str) -> list[dict] | Exception:
+    """One read per cluster for everyone: a fresh answer is reused, askers in flight share it."""
+    hit = _read_at.get(cluster_id)
+    if hit and time.monotonic() - hit[0] < SHARE_SECONDS:
+        return hit[1]
+    task = _reading.get(cluster_id)
+    if task is None:
+        task = _reading[cluster_id] = asyncio.ensure_future(_read(request, cluster_id))
+        task.add_done_callback(lambda _: _reading.pop(cluster_id, None))
+    return await asyncio.shield(task)  # one asker leaving must not cancel the others' read
+
+
 @internal.get("/hub/attention")
 async def attention(request: Request) -> dict:
     person = identity_of(request)
     seen = scopes(person, "kubernetes")
     clusters = [c for c in await request.app.state.registry.list() if seen.sees_cluster(c.id)]
 
-    async def read(cluster):
-        try:
-            return await asyncio.wait_for(_pods(request, cluster.id), READ_SECONDS)
-        except Exception as exc:  # noqa: BLE001 (any failure is said, never hidden)
-            return exc
-
-    answers = await asyncio.gather(*(read(c) for c in clusters))
+    answers = await asyncio.gather(*(_shared(request, c.id) for c in clusters))
     items: list[dict] = []
     partial: list[dict] = []
     pods: list[dict] = []
@@ -55,6 +77,8 @@ async def attention(request: Request) -> dict:
                 partial.append({"name": name, "why": "Took too long to answer."})
             elif isinstance(got, ApiException):
                 partial.append({"name": name, "why": "Its pods could not be listed."})
+            elif not isinstance(got, ClusterUnavailable | ClientError | OSError):
+                partial.append({"name": name, "why": "Could not be read."})
             else:
                 partial.append({"name": name, "why": "Not reachable, its pods were not read."})
                 items.append(

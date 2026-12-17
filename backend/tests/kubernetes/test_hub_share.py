@@ -3,11 +3,20 @@
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from omnikrux.hub.across import AttentionAnswer
 from omnikrux.kube.client import make_api_client
 from omnikrux.kubernetes import hub_share
 from omnikrux.security.identity import SCOPE_KEY, Grant, Identity
 from tests.fakekube import kubeconfig_for
+
+
+@pytest.fixture(autouse=True)
+def fresh_reads():
+    hub_share._read_at.clear()
+    yield
+    hub_share._read_at.clear()
 
 
 def pod(ns, name, **status):
@@ -22,9 +31,13 @@ def person(*grants):
     return Identity("user", "u", "u", "u", "sso", tuple(grants), None)
 
 
-async def ask(server, who, monkeypatch=None, down=()):
+async def ask(server, who, monkeypatch=None, down=(), calls=None, fail=None):
     @asynccontextmanager
     async def api(cluster_id):
+        if calls is not None:
+            calls.append(cluster_id)
+        if fail:
+            raise fail
         if cluster_id in down:
             raise ConnectionError("no route")
         client = await make_api_client(kubeconfig_for(server))
@@ -110,3 +123,23 @@ async def test_a_cluster_too_slow_is_a_gap_only(fake_api, monkeypatch):
     body = await ask(fake_api, person(Grant("admin", "kubernetes")))
     fake_api.release.set()
     assert body["items"] == [] and {g["name"] for g in body["partial"]} == {"Prod EU", "Lab"}
+
+
+async def test_two_asks_share_one_read_and_scopes_still_apply(fake_api):
+    seed(fake_api)
+    calls: list[str] = []
+    await ask(fake_api, person(Grant("admin", "kubernetes")), calls=calls)
+    body = await ask(fake_api, person(Grant("viewer", "kubernetes", "c1", "shop")), calls=calls)
+    assert sorted(calls) == ["c1", "c2"]  # the second ask reused the first read
+    titles = [i["title"] for i in body["items"]]
+    assert "web-1 is CrashLoopBackOff" in titles and "hidden-1 is CrashLoopBackOff" not in titles
+
+
+async def test_an_unexpected_error_is_a_gap_not_an_unreachable_cluster(fake_api):
+    seed(fake_api)
+    body = await ask(fake_api, person(Grant("admin", "kubernetes")), fail=ValueError("odd"))
+    assert body["items"] == []
+    assert {(g["name"], g["why"]) for g in body["partial"]} == {
+        ("Prod EU", "Could not be read."),
+        ("Lab", "Could not be read."),
+    }

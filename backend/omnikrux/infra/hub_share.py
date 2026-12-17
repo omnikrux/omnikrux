@@ -50,4 +50,9 @@ async def attention(request: Request, session: Session) -> dict:
         for row in await _attention(session, v, mine)
     ]
     items.sort(key=lambda i: ("critical", "warning", "info").index(i["severity"]))
-    return {"items": items, "partial": []}
+    # a failing account already has its own row; one never synced or stale has neither
+    partial = [
+        {"name": v.names[i][:80], "why": "Not synced recently."}
+        for i in sorted(v.ids - v.current - v.failing)
+    ]
+    return {"items": items[:50], "partial": partial[:20]}

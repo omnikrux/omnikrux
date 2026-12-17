@@ -19,7 +19,7 @@ export const useAttention = () => useQuery({
   refetchInterval: REFRESH_MS, retry: false,
 });
 export function useAgenda(start: Date, end: Date) {
-  const q = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+  const q = new URLSearchParams({ start: localIso(start), end: localIso(end) });
   return useQuery({
     queryKey: ["hub", "across", "agenda", q.toString()], queryFn: ({ signal }) => getJson<Across<AgendaItem>>(`/api/hub/across/agenda?${q}`, signal),
     refetchInterval: REFRESH_MS, retry: false,
@@ -53,13 +53,21 @@ export function setupOf(apps: AppAnswer<AttentionItem>[] | undefined, id: string
 export function agendaParts(apps: AppAnswer<AgendaItem>[], now: Date) {
   const all = apps.flatMap((a) => a.state === "answered" ? a.items.map((i) => ({ ...i, app: a.id, appTitle: a.title })) : []);
   const t = now.getTime();
-  const shifts = all.filter((i) => i.kind === "on_call").sort((x, y) => x.start.localeCompare(y.start));
+  const shifts = all.filter((i) => i.kind === "on_call").sort(byStart);
   return {
-    mine: all.filter((i) => i.kind !== "on_call" && (i.end ? Date.parse(i.end) > t : Date.parse(i.start) >= t - 3_600_000)).sort((x, y) => x.start.localeCompare(y.start)),
+    // A task is due on a day: it stays all that day. Anything else without an end stays an hour after it starts.
+    mine: all.filter((i) => i.kind !== "on_call" && (i.end ? Date.parse(i.end) > t : Date.parse(i.start) >= (i.kind === "task" ? startOfDay(now).getTime() : t - 3_600_000))).sort(byStart),
     onCallNow: shifts.filter((i) => Date.parse(i.start) <= t && (!i.end || Date.parse(i.end) > t)),
     onCallNext: shifts.find((i) => Date.parse(i.start) > t) ?? null,
   };
 }
 
+const byStart = (x: { start: string }, y: { start: string }) => Date.parse(x.start) - Date.parse(y.start);
+/** The time with the browser's own offset (2026-12-17T00:00:00+02:00), so apps cut days where the person's day starts. */
+export function localIso(d: Date): string {
+  const p = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${off < 0 ? "-" : "+"}${p(off / 60)}:${p(off % 60)}`;
+}
 export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
