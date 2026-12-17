@@ -232,7 +232,7 @@ export function mergePanelResults(panel: PanelSpec, run: PanelRun, results: Batc
     // Without a legend, a query's series are named by the labels that tell them apart.
     const told = (q?.legend ?? "").trim() === "" ? seriesNames(res.series.map((s) => s.labels)) : null;
     for (const [at, s] of res.series.entries()) {
-      const name = told?.[at] || legendName(q?.legend ?? "", s.labels, unnamed || q?.expr || part.queryRef);
+      const name = told?.[at] || legendName(q?.legend ?? "", s.labels, unnamed || `Query ${part.queryRef}`);
       points += s.points.length;
       series.push({
         key: seriesKey(JSON.stringify([part.queryRef, part.projectId, sortedLabels(s.labels)])),
