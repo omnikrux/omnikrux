@@ -4,6 +4,8 @@ import {
   cancelReview, decideItem, findPeople, linkSubject, removeGrant, unlinkSubject, setPrefix, startReview, useAccess, useAccessChange, useMyReviews, useReview, useReviews,
   type AccessArea, type AccessPerson, type AccessRow, type AccessView, type Review, type ReviewItem, type Revoke,
 } from "./api";
+import { failure } from "../api/http";
+import { ReviewSheet } from "../features/shell/ReviewSheet";
 import s from "./Compliance.module.css";
 import { Failed, Load, when } from "./Process";
 
@@ -68,13 +70,14 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
   const r = row.revoke;
   if (r.kind === "omnikrux") {
     if (remove.isSuccess) return <span className={s.hint} role="status">Removed in OmniKrux. The next scan shows it gone.</span>;
-    return sure ? (
-      <span className={s.act}>
-        <span className={s.hint}>Remove {row.what} from {person ?? row.subject.name}?</span>
-        <button type="button" className={`${s.btn} ${s.primary}`} disabled={remove.isPending} onClick={() => remove.mutate(r.grant)}>Remove grant</button>
-        <button type="button" className={s.btn} onClick={() => setSure(false)}>Keep it</button><Failed error={remove.error} />
-      </span>
-    ) : <button type="button" className={s.btn} onClick={() => setSure(true)}>Remove grant…</button>;
+    return (
+      <>
+        <button type="button" className={s.btn} onClick={() => { remove.reset(); setSure(true); }}>Remove grant…</button>
+        {sure && <ReviewSheet title={`Remove ${row.what} from ${person ?? row.subject.name}?`} busy={remove.isPending} confirmLabel="Remove grant" cancelLabel="Keep it" danger
+          onConfirm={() => remove.mutate(r.grant, { onSuccess: () => setSure(false) })} onCancel={() => setSure(false)} error={remove.error && failure(remove.error)}
+          facts={[["What changes", "The grant is removed in OmniKrux. The next scan shows it gone."], ["Who it reaches", person ?? row.subject.name]]} />}
+      </>
+    );
   }
   if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
   if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { failure, getJson, postJson } from "../../api/http";
+import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { setMode } from "../code/mode";
 import base from "../Infra.module.css";
 import type { Inspected } from "./api";
@@ -95,18 +96,17 @@ export default function EditAsPlan({ resource: r }: { resource: Target }) {
   const codable = own?.status === "codable" && (!r.status || r.status === "not_yet");
   // Writing code changes the split and runs OpenTofu, so it is asked first.
   const [asking, setAsking] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const cancel = () => { setAsking(false); setTimeout(() => button.current?.focus(), 0); };
   if (!written && !codable && !job.isPending && !job.isError) return null;
   return (
     <>
-      <button ref={button} type="button" className={`${base.btn} ${base.btnSm}`} disabled={job.isPending || asking} onClick={() => (written ? openPlan(written) : setAsking(true))}>Edit as a plan</button>
+      <button type="button" className={`${base.btn} ${base.btnSm}`} disabled={job.isPending || asking} onClick={() => (written ? openPlan(written) : setAsking(true))}>Edit as a plan</button>
       {asking && !job.isPending && (
-        <div className={styles.ownRow} role="group" aria-label={`Write the code for ${r.name}`} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } }}>
-          <p>OmniKrux first accepts where <b>{r.name}</b> belongs in the split, proposing the split again for all accounts if it is out of date, then runs OpenTofu to write the code. A state that is already accepted has all of its missing resources written. Nothing in the cloud changes. The first run downloads a provider, and a run stops only after its current step.</p>
-          <button type="button" className={`${base.btn} ${base.btnSm} ${base.btnPrimary}`} autoFocus onClick={() => { setAsking(false); job.mutate(undefined); }}>Write the code</button>{" "}
-          <button type="button" className={`${base.btn} ${base.btnSm}`} onClick={cancel}>Cancel</button>
-        </div>
+        <ReviewSheet title={`Write the code for ${r.name}?`} confirmLabel="Write the code" onConfirm={() => { setAsking(false); job.mutate(undefined); }} onCancel={() => setAsking(false)}
+          facts={[
+            ["What changes", <>OmniKrux first accepts where <b>{r.name}</b> belongs in the split, proposing the split again for all accounts if it is out of date, then runs OpenTofu to write the code. A state that is already accepted has all of its missing resources written.</>],
+            ["In the cloud", "Nothing in the cloud changes."],
+            ["While it runs", "The first run downloads a provider, and a run stops only after its current step."],
+          ]} />
       )}
       {job.isPending && <p className={`${base.hint} ${styles.ownRow}`} role="status"><span className={base.spin} aria-hidden="true" /> {step} <a href="#/infra/code">Follow it on Code</a></p>}
       {job.isError && <p className={`${base.alert} ${styles.ownRow}`} data-tone="bad" role="alert"><span>{failure(job.error)} {r.name} is not in code yet.</span></p>}

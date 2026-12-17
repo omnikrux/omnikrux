@@ -5,6 +5,7 @@ import a from "./Access.module.css";
 import { clock } from "../ChannelsSection";
 import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
+import { useConfirm } from "../../shell/ReviewSheet";
 import { usePeople, useReload, useSso, type Sso } from "./data";
 
 const PROVIDERS = [["entra", "Microsoft Entra ID"], ["google", "Google Workspace"], ["okta", "Okta"], ["keycloak", "Keycloak"], ["authentik", "Authentik"], ["oidc", "Other OIDC"]] as const;
@@ -72,7 +73,8 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
     ...(provider === "oidc" && label.trim() ? { label: label.trim() } : {}),
   }, () => { setSecret(""); setDone(true); });
 
-  return <Drawer title="Single sign-on" hint="Register OmniKrux as a web application at your provider, then copy its details here." onClose={onClose}>
+  const [ask, sheet] = useConfirm();
+  return <><Drawer title="Single sign-on" hint="Register OmniKrux as a web application at your provider, then copy its details here." onClose={onClose}>
     <form className={a.form} onChange={() => setDone(false)} onSubmit={e => { e.preventDefault(); void save(); }}>
       <label className={h.field}>Callback URL to register at the provider
         <span className={h.copy}><input readOnly value={sso.redirect_uri} /><CopyButton className={h.btn} text={sso.redirect_uri} /></span>
@@ -87,10 +89,10 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       {done && <p role="status" className={h.sm}>Saved. Test sign-in opens in a new tab and leaves you signed in as you are now.</p>}
       <div className={`${h.foot} ${a.stick}`}>
-        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm("Turn single sign-on off? Only the local account will be able to sign in.")) void put(null, onClose); }}>Turn off</button> : <span />}
+        {saved ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { void ask({ title: "Turn single sign-on off?", text: "Only the local account will be able to sign in.", confirmLabel: "Turn off", danger: true }).then(yes => { if (yes) void put(null, onClose); }); }}>Turn off</button> : <span />}
         {saved && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener" title="Tests the saved settings">Test sign-in</a>}
         <button type="submit" className={h.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
-  </Drawer>;
+  </Drawer>{sheet}</>;
 }

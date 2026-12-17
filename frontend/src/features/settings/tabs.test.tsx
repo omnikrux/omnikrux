@@ -78,13 +78,13 @@ it("an open form with edits asks before the page changes", async () => {
   const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog");
   const input = document.createElement("input"); dialog.append(input); document.body.append(dialog);
   fireEvent.input(input, { target: { value: "x" } });
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const answer = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog", { name: "Leave without saving?" })).getByRole("button", { name }));
   fireEvent.click(link("Kubernetes"));
-  expect(ask).toHaveBeenCalled();
+  answer("Stay");
   expect(current()).toBe("Look");
-  ask.mockReturnValue(true);
   fireEvent.click(link("Kubernetes"));
-  expect(current()).toBe("Kubernetes");
+  answer("Leave");
+  await waitFor(() => expect(current()).toBe("Kubernetes"));
   dialog.remove();
 });
 

@@ -4,6 +4,7 @@ import s from "../SettingsView.module.css";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { Drawer } from "../Drawer";
+import { useConfirm } from "../../shell/ReviewSheet";
 import { useSignedIn } from "../../../api/session";
 import { useInvites, usePeople, useReload, useScopes, useSso } from "./data";
 import { InviteDrawer, LinkResult } from "./InviteDrawer";
@@ -51,6 +52,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   const [back, setBack] = useState<string | null>(null); // whose "…" takes focus back after Escape
   const [problem, setProblem] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
+  const [ask, sheet] = useConfirm();
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<{ made: MadeInvite; words: string } | null>(null);
 
@@ -66,9 +68,12 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     ["Local account", view === "all" ? all.local : []],
   ] as [string, Row[]][]).map(([title, list]) => [title, list.filter(match)] as const).filter(([, list]) => list.length > 0);
 
+  // The "…" takes focus back once the question is answered.
+  const closeMore = (row: Row) => { setBack(`${row.kind}-${row.id}`); setMore(null); };
+
   async function removeAll(row: Row) {
-    setMore(null);
-    if (!window.confirm(`Remove every grant of ${row.name}? Access through groups stays.`)) return;
+    closeMore(row);
+    if (!await ask({ title: `Remove every grant of ${row.name}?`, text: "Access through groups stays.", confirmLabel: "Remove all grants", danger: true })) return;
     setProblem(null);
     try { for (const id of removalOrder(row.grants.map(g => g.id), row.grants)) await removeGrant(id); }
     catch (e) { setProblem(failure(e)); }
@@ -76,8 +81,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function endSessions(row: Row) {
-    setMore(null);
-    if (!window.confirm(`Sign ${row.name} out everywhere? Their open pages need a new sign-in, and the service tokens they made stop working.`)) return;
+    closeMore(row);
+    if (!await ask({ title: `Sign ${row.name} out everywhere?`, text: "Their open pages need a new sign-in, and the service tokens they made stop working.", confirmLabel: "End sessions", danger: true })) return;
     setProblem(null);
     setEnded(null);
     try {
@@ -88,8 +93,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function resetSignIn(row: Row) {
-    setMore(null);
-    if (!window.confirm(`Reset the sign-in of ${row.name}? Their password and authenticator stop working and they are signed out. You get a new one-time link for them.`)) return;
+    closeMore(row);
+    if (!await ask({ title: `Reset the sign-in of ${row.name}?`, text: "Their password and authenticator stop working and they are signed out. You get a new one-time link for them.", confirmLabel: "Reset sign-in", danger: true })) return;
     setProblem(null);
     try {
       const made = await postJson<MadeInvite>(`/api/hub/people/${encodeURIComponent(row.id)}/reset`);
@@ -99,8 +104,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function cancelInvite(row: Row) {
-    setMore(null);
-    if (!window.confirm(`Cancel the invite for ${row.name}? The link stops working.`)) return;
+    closeMore(row);
+    if (!await ask({ title: `Cancel the invite for ${row.name}?`, text: "The link stops working.", confirmLabel: "Cancel invite", cancelLabel: "Keep it", danger: true })) return;
     setProblem(null);
     try { await deleteEmpty(`/api/hub/invites/${encodeURIComponent(row.id)}`); }
     catch (e) { setProblem(failure(e)); }
@@ -147,6 +152,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     {inviting && <InviteDrawer onClose={() => setInviting(false)} onGrant={() => { setInviting(false); setEditing({ subject: null, chip: null }); }} />}
     {link && <Drawer title="Sign-in reset" keep onClose={() => setLink(null)}><LinkResult {...link} onClose={() => setLink(null)} /></Drawer>}
     {editing && <GrantDrawer {...editing} data={people.data} scopes={scopes} onClose={() => setEditing(null)} />}
+    {sheet}
   </>;
 }
 
@@ -158,6 +164,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [ask, sheet] = useConfirm();
 
   const sso: Person[] = data.users.filter(u => u.kind !== "break_glass");
   const who = subject ? { kind: subject.kind, id: subject.id, name: subject.name } : { kind, id: typed.trim(), name: kind === "user" ? sso.find(u => u.id === typed)?.name ?? "" : typed.trim() };
@@ -185,7 +192,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
     await remove(todo.remove);
   });
 
-  return <Drawer title={chip ? "Edit grant" : "Add grant"} onClose={onClose}>
+  return <><Drawer title={chip ? "Edit grant" : "Add grant"} onClose={onClose}>
     <form className={a.form} onSubmit={e => { e.preventDefault(); void save(); }}>
       {subject ? <div className={a.who}><span className={a.avatar} data-kind={subject.kind}>{initials(subject.name)}</span><div><b>{subject.name}</b><small>{subject.kind === "group" ? `SSO group, ${subject.sub}` : subject.sub}</small></div></div> : <>
         <div className={a.pills} role="group" aria-label="Give it to">
@@ -207,10 +214,10 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
       <Summary subject={who.name} value={choice} scopes={scopes} />
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       <div className={`${h.foot} ${a.stick}`}>
-        {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => { if (window.confirm(`Remove this grant from ${who.name}${chip.app === ALL_APPS ? " on all apps" : ""}?`)) void apply(() => remove(chip.ids)); }}>Remove grant</button> : <span />}
+        {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => void ask({ title: `Remove this grant from ${who.name}${chip.app === ALL_APPS ? " on all apps" : ""}?`, confirmLabel: "Remove grant", danger: true }).then(yes => { if (yes) void apply(() => remove(chip.ids)); })}>Remove grant</button> : <span />}
         <button type="button" className={h.btn} onClick={onClose}>Cancel</button>
         <button type="submit" className={h.primary} disabled={busy || !who.id || wanted.length === 0}>{busy ? "Saving…" : "Save grant"}</button>
       </div>
     </form>
-  </Drawer>;
+  </Drawer>{sheet}</>;
 }

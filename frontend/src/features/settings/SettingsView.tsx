@@ -18,6 +18,7 @@ import { ChannelsSection } from "./ChannelsSection";
 import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
+import { useConfirm } from "../shell/ReviewSheet";
 import s from "./SettingsView.module.css";
 
 // Your account, people, tokens, sessions, sign-in and compliance: their own chunk, so the first load does not grow.
@@ -38,7 +39,7 @@ const HUB_ONLY: SettingsTab[] = ["people", "tokens", "sessions", "cloud-accounts
 const isAppPage = (p: SettingsTab): p is AppPage => (SETTINGS_TABS as readonly string[]).includes(p);
 /** The page that holds a section: its own, unless listed. */
 export const tabOf = (section?: Section): SettingsTab | undefined => section === "pinned-kinds" ? "kubernetes" : section === "this-browser" ? "look" : section;
-const LEAVE = "Leave without saving? What you typed in the open form will be lost.";
+const LEAVE = { title: "Leave without saving?", text: "What you typed in the open form will be lost.", confirmLabel: "Leave", cancelLabel: "Stay", danger: true };
 
 function Look({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
@@ -135,9 +136,11 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     return () => document.removeEventListener("input", note);
   }, []);
 
-  function go(to?: SettingsTab) {
+  const [ask, sheet] = useConfirm();
+
+  async function go(to?: SettingsTab) {
     if (!to || to === current) return;
-    if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !window.confirm(LEAVE)) return;
+    if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !await ask(LEAVE)) return;
     dirty.current = null;
     try { history.pushState(history.state, "", settingsHash(to)); } catch { /* throttled: the page still switches */ }
     setAsked(to);
@@ -145,7 +148,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   function onClick(e: MouseEvent, to: SettingsTab) {
     if (e.ctrlKey || e.metaKey || e.shiftKey) return; // open in a new tab, as any link
     e.preventDefault();
-    go(to);
+    void go(to);
   }
 
   return <div className={s.viewport} ref={root}><div className={s.page}>
@@ -172,5 +175,6 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {current === "kubernetes" && <PinnedKindsSection kinds={kinds}/>}
       {isAppPage(current) && current !== "kubernetes" && <AppSettings id={current} onOpen={go} />}
     </div>
+    {sheet}
   </div></div>;
 }

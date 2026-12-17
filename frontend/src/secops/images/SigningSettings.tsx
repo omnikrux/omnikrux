@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { Head } from "../parts";
 import s from "../Secops.module.css";
 import i from "./Images.module.css";
@@ -22,6 +23,13 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
     if (!/-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----/.test(pem)) { setBad("Paste a public key, from BEGIN PUBLIC KEY to END PUBLIC KEY."); return; }
     setBad(null); save({ keys: [...value.keys, { name: name.trim(), pem: pem.trim() }] }, () => { setName(""); setPem(""); });
   };
+  const [gone, setGone] = useState<{ title: string; button: string; what: string; kind: "identities" | "keys"; id: string; tried?: boolean } | null>(null);
+  // Read the list at confirm time: it may have changed while the sheet was open.
+  const remove = () => {
+    if (!gone) return;
+    setGone({ ...gone, tried: true });
+    save(gone.kind === "keys" ? { keys: value.keys.filter(k => k.name !== gone.id) } : { identities: value.identities.filter(d => d.identity + d.issuer !== gone.id) }, () => setGone(null));
+  };
   const off = !canEdit || busy;
   return (
     <>
@@ -33,7 +41,7 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
         {value.defaults.map(d => <div className={i.row} key={d.identity}><span><b className={i.mono}>{d.identity}</b><span className={i.sub}>{d.issuer}, default</span></span></div>)}
         {value.identities.map(d => (
           <div className={i.row} key={d.identity + d.issuer}><span><b className={i.mono}>{d.identity}</b><span className={i.sub}>{d.issuer}</span></span>
-            {canEdit && <button className="okx-btn okx-btn--sm" disabled={off} aria-label={`Remove identity ${d.identity}`} onClick={() => save({ identities: value.identities.filter(x => x !== d) })}>Remove</button>}</div>
+            {canEdit && <button className="okx-btn okx-btn--sm" disabled={off} aria-label={`Remove identity ${d.identity}`} onClick={() => setGone({ title: `Remove identity ${d.identity}?`, button: "Remove identity", what: "Images signed by this identity no longer count as yours through it.", kind: "identities", id: d.identity + d.issuer })}>Remove</button>}</div>
         ))}
       </div>
       {canEdit && (
@@ -49,7 +57,7 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
         {value.keys.length === 0 && <p className={s.tiny}>No key added.</p>}
         {value.keys.map(k => (
           <div className={i.row} key={k.name}><span><b>{k.name}</b></span>
-            {canEdit && <button className="okx-btn okx-btn--sm" disabled={off} aria-label={`Remove key ${k.name}`} onClick={() => save({ keys: value.keys.filter(x => x !== k) })}>Remove</button>}</div>
+            {canEdit && <button className="okx-btn okx-btn--sm" disabled={off} aria-label={`Remove key ${k.name}`} onClick={() => setGone({ title: `Remove key ${k.name}?`, button: "Remove key", what: "Images signed with this key no longer count as yours through it.", kind: "keys", id: k.name })}>Remove</button>}</div>
         ))}
       </div>
       {canEdit && (
@@ -60,6 +68,8 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
         </form>
       )}
       {(bad || error) && <p className={s.err} role="alert">{bad ?? error}</p>}
+      {gone && <ReviewSheet title={gone.title} busy={busy} confirmLabel={gone.button} danger error={gone.tried && error} onConfirm={remove} onCancel={() => setGone(null)}
+        facts={[["What changes", gone.what], ["Can it be undone", "Yes. Add it again."]]} />}
       {!canEdit && <p className={s.tiny}>Only admins can add or remove identities and keys.</p>}
     </>
   );

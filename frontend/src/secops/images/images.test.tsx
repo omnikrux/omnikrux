@@ -127,7 +127,9 @@ describe("SigningSettings", () => {
     render(<SigningSettings value={signing} canEdit busy={false} error={null} onSave={onSave} />);
     expect(screen.queryByRole("button", { name: /Remove identity \^https:\/\/github/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Remove identity/ }));
-    expect(onSave).toHaveBeenCalledWith({ identities: [], keys: signing.keys }, undefined);
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove identity" }));
+    expect(onSave).toHaveBeenCalledWith({ identities: [], keys: signing.keys }, expect.any(Function));
   });
   it("rejects a bad pattern or a pasted private key, and hides the forms from non-admins", () => {
     const onSave = vi.fn();

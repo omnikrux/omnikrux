@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "./siem/Dialog";
+import { ReviewSheet } from "../features/shell/ReviewSheet";
 import type { ConnectionView } from "./model";
 import { Empty, Head } from "./parts";
 import s from "./Secops.module.css";
@@ -64,7 +65,7 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
       <small className={s.tiny} style={{ margin: 0 }}>Reads: {c.reads}</small>
       {editor && <div className={s.chips}>
         <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Edit connection ${c.label}`} onClick={() => { setName(c.label); setDialog("edit"); }}>Edit</button>
-        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Remove connection ${c.label}`} onClick={() => setDialog("remove")}>Remove</button>
+        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Remove connection ${c.label}`} onClick={() => { onDialogClose?.(); setDialog("remove"); }}>Remove</button>
       </div>}
       {dialog === "edit" && <Dialog title={`Edit ${c.label}`} onClose={close}>
         <form onSubmit={e => { e.preventDefault(); if (name.trim()) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
@@ -75,12 +76,12 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
             <button type="button" className="okx-btn" onClick={close}>Cancel</button></div>
         </form>
       </Dialog>}
-      {dialog === "remove" && <Dialog title={`Remove ${c.label}?`} onClose={close}>
-        <p>Its repos, findings, fix records and scan history leave OmniKrux, and the stored token is deleted. Nothing changes on {c.platform}.</p>
-        {writeError && <p className={s.err} role="alert">{writeError}</p>}
-        <div className={s.chips}><button className="okx-btn okx-btn--danger" disabled={busy} onClick={() => onRemove(c.id, close)}>Remove connection</button>
-          <button className="okx-btn" onClick={close}>Cancel</button></div>
-      </Dialog>}
+      {dialog === "remove" && <ReviewSheet title={`Remove ${c.label}?`} confirmLabel="Remove connection" danger busy={busy} error={writeError} onConfirm={() => onRemove(c.id, close)} onCancel={close}
+        facts={[
+          ["What changes", "Its repos, findings, fix records and scan history leave OmniKrux, and the stored token is deleted."],
+          [`On ${c.platform}`, "Nothing changes."],
+          ["Can it be undone", "No. Connecting it again starts over."],
+        ]} />}
     </div>
   );
 }

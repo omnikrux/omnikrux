@@ -1,8 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { failure, HttpError, needsReason } from "../../api/http";
 import type { Plan } from "../../api/types";
-import { isMac } from "../chrome/shortcuts";
-import { DialogShell } from "../dock/ConfirmDialog";
+import { ReviewSheet } from "../shell/ReviewSheet";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import cd from "../dock/ConfirmDialog.module.css";
 import { DiffView } from "./DiffView";
@@ -62,11 +61,9 @@ export function ActionDialog({
 }) {
   const id = useId();
   const actions = useActions();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const typedRef = useRef<HTMLInputElement>(null);
   // Read once, on open: a review planned again keeps the focus where it is.
   const [focus] = useState(() => reviewFocus(plan));
-  const first = focus === "cancel" ? cancelRef : typedRef;
   /** An apply on its way: a second confirm in the same moment never sends it twice. */
   const applying = useRef(false);
   const [typed, setTyped] = useState("");
@@ -201,71 +198,61 @@ export function ActionDialog({
         {asks && plan.blocked.length === 0 && (
           <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={busy} />
         )}
-        {error && (
-          <div className={cd.error} role="alert">
-            {error.message}
-          </div>
-        )}
-        <div className={s.actions}>
-          {error?.review && (
-            <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review(plan.action === "edit" ? { rebase: true } : undefined)} disabled={busy}>
-              {phase === "reviewing" ? "Reviewing…" : "Review again"}
-            </button>
-          )}
-          <button ref={cancelRef} type="button" className={s.btn} onClick={() => onDone()} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={`${s.btn} ${DESTRUCTIVE.has(plan.action) ? s.danger : s.go}`}
-            onClick={() => void apply()}
-            disabled={!canApply}
-            aria-keyshortcuts={isMac() ? "Meta+Enter" : "Control+Enter"}
-          >
-            {phase === "applying" ? "Applying…" : plan.apply_label}
-          </button>
-        </div>
       </>
     );
   }
 
   return (
-    <DialogShell
+    <ReviewSheet
+      // Not portaled: the review stays where its host put it.
+      portal={false}
       provider={cluster.provider}
-      role="dialog"
       busy={busy}
       onCancel={close}
       onConfirm={started === null ? () => void apply() : undefined}
-      first={first}
-      labelledBy={`${id}-t`}
+      first={focus === "typed" ? typedRef : undefined}
       describedBy={plan.summary.length > 0 ? `${id}-b` : undefined}
-      className={`${s.dialog}${plan.diff ? ` ${s.wide}` : ""}`}
+      wide={!!plan.diff}
+      title={plan.title}
+      where={
+        <div className={cd.where}>
+          <ProviderBadge provider={knownProvider(cluster.provider)} />
+          <span className={`${cd.path} ${s.path}`} data-testid="action-where">
+            {cluster.name}
+            <span className={s.sep}> / </span>
+            {target.namespace !== null && (
+              <>
+                {target.namespace}
+                <span className={s.sep}> / </span>
+              </>
+            )}
+            <span className={s.kind}>{plan.kind}</span> <span className={s.name}>{target.name}</span>
+          </span>
+          {production && <span className={`${s.env} ${s.prod}`}>Production</span>}
+          {cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
+        </div>
+      }
+      warning={
+        production && (
+          <p className={s.production} data-tone="warn">
+            {PRODUCTION}
+          </p>
+        )
+      }
+      error={started === null && error?.message}
+      // The footer goes once a job runs: its progress has its own way out.
+      confirmLabel={started !== null ? undefined : phase === "applying" ? "Applying…" : plan.apply_label}
+      danger={DESTRUCTIVE.has(plan.action)}
+      disabled={!canApply}
+      extra={
+        error?.review && (
+          <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review(plan.action === "edit" ? { rebase: true } : undefined)} disabled={busy}>
+            {phase === "reviewing" ? "Reviewing…" : "Review again"}
+          </button>
+        )
+      }
     >
-      <div className={cd.where}>
-        <ProviderBadge provider={knownProvider(cluster.provider)} />
-        <span className={`${cd.path} ${s.path}`} data-testid="action-where">
-          {cluster.name}
-          <span className={s.sep}> / </span>
-          {target.namespace !== null && (
-            <>
-              {target.namespace}
-              <span className={s.sep}> / </span>
-            </>
-          )}
-          <span className={s.kind}>{plan.kind}</span> <span className={s.name}>{target.name}</span>
-        </span>
-        {production && <span className={`${s.env} ${s.prod}`}>Production</span>}
-        {cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
-      </div>
-      {production && (
-        <p className={s.production} data-tone="warn">
-          {PRODUCTION}
-        </p>
-      )}
-      <h2 id={`${id}-t`} className={cd.title}>
-        {plan.title}
-      </h2>
       {body}
-    </DialogShell>
+    </ReviewSheet>
   );
 }

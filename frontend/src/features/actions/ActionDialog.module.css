@@ -262,3 +262,22 @@
 
 /* Drain lists its pods one per line. */
 .note { white-space: pre-line; }
+
+/* The review sheet's facts: a short heading, then the answer. */
+.facts {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+
+.facts dt {
+  font-weight: 700;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
