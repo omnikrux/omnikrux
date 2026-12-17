@@ -81,7 +81,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
         {q.data.chosen_elsewhere && <p>Invites now go to a calendar in an account you can't use. Choosing one here replaces it.</p>}
         {q.data.unavailable.length > 0 && <p role="status">Could not reach {q.data.unavailable.join(", ")}, so its calendars are not listed. <button type="button" className={styles.linkBtn} onClick={() => void q.refetch()}>Retry</button></p>}
         {q.data.choices.length === 0 && q.data.unavailable.length === 0 && (q.data.connected === 0
-          ? <p>No CalDAV calendar is connected yet. {link("Connect one in Accounts", "mail-accounts")}.</p>
+          ? <p>No CalDAV calendar is connected yet. {link("Connect one in Mail and calendars", "mail-accounts")}.</p>
           : <p>A CalDAV account is connected, but its server has no calendars. Create one there, then <button type="button" className={styles.linkBtn} onClick={() => void q.refetch()}>check again</button>.</p>)}
         <span role="status">{note}</span>
       </>}
