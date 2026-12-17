@@ -36,7 +36,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
     return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[`${method} ${input}`] ?? answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
-  render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}><AccessSettings /></SignedIn.Provider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}>{(["account", "people", "tokens", "sessions", "sign-in", "compliance"] as const).map(page => <AccessSettings key={page} page={page} />)}</SignedIn.Provider></QueryClientProvider>);
   return sent;
 }
 

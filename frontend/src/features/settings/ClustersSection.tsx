@@ -68,7 +68,7 @@ export function ClustersSection() {
         <button type="button" aria-label={`Remove ${cluster.name}`} onClick={() => setRemoving(cluster)}>Remove</button>
       </li>)}
     </ul>}
-    <p className={s.muted}>Production clusters ask you to type a name before a change. Who may change things on a cluster is set under <a href="#/settings">People and roles</a>.</p>
+    <p className={s.muted}>Production clusters ask you to type a name before a change. Who may change things on a cluster is set under <a href="#/settings/people">People and roles</a>.</p>
     <ImportKubeconfig />
     {removing && <RemoveClusterDialog cluster={removing} onClose={() => setRemoving(null)} focusAfterRemoval={heading}
       location={location(removing, true)} />}

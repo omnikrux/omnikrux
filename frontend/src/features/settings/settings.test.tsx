@@ -20,7 +20,7 @@ function render(view: ReactElement, client = new QueryClient({ defaultOptions: {
 }
 
 /** Pinned kinds live in the Kubernetes tab and their notices in General, This browser: both views at once. */
-const Both = (props: ComponentProps<typeof SettingsView>) => <><SettingsView {...props} tab="kubernetes" /><SettingsView {...props} tab="general" /></>;
+const Both = (props: ComponentProps<typeof SettingsView>) => <><SettingsView {...props} tab="kubernetes" /><SettingsView {...props} tab="look" /></>;
 const list = () => screen.getByRole("list",{name:"Pinned kinds"});
 const rows = () => within(list()).getAllByRole("listitem");
 const rowOrder = () => rows().map(row => row.querySelector("strong")!.textContent);
@@ -419,14 +419,11 @@ it("workspace and pinned save failures remain independently visible in Settings"
   set.mockRestore(); fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
-it("edit pinned kinds reaches the section without writing its anchor into the route", () => {
-  const scroll=vi.fn(); Object.defineProperty(HTMLElement.prototype,"scrollIntoView",{configurable:true,value:scroll});
+it("edit pinned kinds opens the Kubernetes page and writes its address", () => {
   history.replaceState(null,"","/#/settings");
-  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} section="pinned-kinds"/>);
-  expect(scroll).toHaveBeenCalled();
+  render(<SettingsView kinds={KINDS.kinds} section="pinned-kinds"/>);
   expect(screen.getByRole("region",{name:"Pinned kinds"}).id).toBe("pinned-kinds");
   expect(location.hash).toBe("#/settings/kubernetes");
-  delete (HTMLElement.prototype as {scrollIntoView?: unknown}).scrollIntoView;
 });
 
 it.each([
@@ -517,7 +514,7 @@ function serve({ accounts = [], clusters = [], settings = envSettings, auditSize
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} />, client);
+  render(<><SettingsView tab="clusters" kinds={KINDS.kinds} /><SettingsView tab="cloud-accounts" kinds={KINDS.kinds} /></>, client);
   return client;
 }
 
@@ -533,6 +530,8 @@ async function enterAwsCredentials(user: ReturnType<typeof userEvent.setup>, for
   fireEvent.change(form.getByRole("textbox", { name: /Regions/i }), { target: { value: "us-east-1, us-west-2" } });
   return form.getByLabelText(/^Secret access key/i) as HTMLInputElement;
 }
+
+const asAuditor = () => grantsFixture.current.push({ app: "omnikrux", role: "auditor", scope: {} });
 
 beforeEach(() => {
   grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
@@ -1005,7 +1004,7 @@ it.each([
   [fileSettings, /Secrets are encrypted with the key in \/data\/fixture\.key, created on first start/],
 ] as const)("encryption section names the key source %#", async (settings, copy) => {
   serve({ settings });
-  render(<SettingsView kinds={KINDS.kinds} />);
+  render(<SettingsView tab="encryption" kinds={KINDS.kinds} />);
   await waitFor(() => expect(document.body.textContent).toMatch(copy));
 });
 
@@ -1013,40 +1012,45 @@ it.each([
   [0, /1,234 records, about 3 Mi of text\. Records are kept for ever\./],
   [365, /Finished records older than 365 days are deleted once a day/],
 ] as const)("the audit log section shows its size and how long it keeps records %#", async (keep_days, copy) => {
+  asAuditor();
   serve({ auditSize: { records: 1234, bytes: 3 * 1024 ** 2, keep_days } });
-  render(<SettingsView kinds={KINDS.kinds} />);
+  render(<SettingsView tab="audit" kinds={KINDS.kinds} />);
   await waitFor(() => expect(within(document.getElementById("audit-log")!).getByText(copy)).toBeTruthy());
 });
 
 it("audit retention set in the environment is shown and cannot be changed here", async () => {
+  asAuditor();
   serve({ auditSize: { records: 2, bytes: 100, keep_days: 120, keep_source: "environment" } });
-  render(<SettingsView kinds={KINDS.kinds} />);
+  render(<SettingsView tab="audit" kinds={KINDS.kinds} />);
   const section = within(document.getElementById("audit-log")!);
   await waitFor(() => expect(section.getByText(/Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment/)).toBeTruthy());
   expect(section.queryByRole("button", { name: "Save retention" })).toBeNull();
 });
 
 it("an auditor sees the audit log size but no retention form, and others see no card", async () => {
+  asAuditor();
   const me = { user: { id: "u", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: [{ app: "omnikrux", role: "auditor", scope: {} }] };
   serve({ auditSize: { records: 2, bytes: 100, keep_days: 400 }, me });
-  const { unmount } = render(<SettingsView kinds={KINDS.kinds} />);
+  const { unmount } = render(<SettingsView tab="audit" kinds={KINDS.kinds} />);
   const section = within(document.getElementById("audit-log")!);
   await waitFor(() => expect(section.getByText(/Finished records older than 400 days/)).toBeTruthy());
   expect(section.queryByRole("button", { name: "Save retention" })).toBeNull();
   unmount();
+  grantsFixture.current.pop();
   serve({ auditRefused: true, me: { ...me, grants: [] } });
-  render(<SettingsView kinds={KINDS.kinds} />);
+  render(<SettingsView tab="audit" kinds={KINDS.kinds} />);
   await waitFor(() => expect(document.getElementById("audit-log")).toBeNull());
 });
 
 it("saves audit retention: at least 90 days or for ever", async () => {
+  asAuditor();
   const user = userEvent.setup();
   const put = vi.fn((_path: string, init: RequestInit) => {
     const { days } = readBody(init) as { days: number };
     return json({ records: 3, bytes: 100, keep_days: days, keep_source: "settings" });
   });
   serve({ auditSize: { records: 2, bytes: 100, keep_days: 400, keep_source: "default" }, write: put });
-  render(<SettingsView kinds={KINDS.kinds} />);
+  render(<SettingsView tab="audit" kinds={KINDS.kinds} />);
   const section = within(document.getElementById("audit-log")!);
   const field = await section.findByRole("spinbutton", { name: "Days to keep finished records" });
   expect((field as HTMLInputElement).value).toBe("400");

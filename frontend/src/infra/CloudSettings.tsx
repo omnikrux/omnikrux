@@ -38,7 +38,7 @@ export function CloudSettings() {
 }
 
 function AllSettings() {
-  // Cloud accounts live on the Kubernetes tab, which shows them only to these people.
+  // Cloud accounts is its own Settings page, shown only to these people.
   const seesAccounts = useCan("omnikrux", "viewer");
   const operator = useCan("infra", "operator");
   const admin = useCan("infra", "admin");
@@ -82,7 +82,7 @@ function AllSettings() {
   </section>
   <ExpectedChanges />
   <AccountPlaces />
-  {seesAccounts && <p><a href="#/settings/kubernetes">Cloud accounts: connect, edit or check them</a></p>}
+  {seesAccounts && <p><a href="#/settings/cloud-accounts">Cloud accounts: connect, edit or check them</a></p>}
   </>;
 }
 

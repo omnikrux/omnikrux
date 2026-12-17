@@ -8,7 +8,7 @@ import { ExposurePage } from "./ExposurePage";
 import { FixFirst } from "./FixFirst";
 import { useExposure, useFixFirst, useMarkPublic } from "./api";
 
-const HASH = { repo: "#/secops/connections", cluster: "#/settings/kubernetes", cloud: "#/infra" } as const;
+const HASH = { repo: "#/secops/connections", cluster: "#/settings/clusters", cloud: "#/infra" } as const;
 
 export function ExposureScreen({ operator }: { operator: boolean }) {
   const q = useExposure();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHash, hashFor, dashboardHash } from "./route";
+import { parseHash, hashFor, dashboardHash, settingsHash } from "./route";
 
 describe("hash routing", () => {
   it("takes any Email address as Email", () => {
@@ -45,6 +45,13 @@ describe("settings sections", () => {
     expect(parseHash("#/settings/mail-accounts?error=access_denied")).toEqual({ app: "settings", section: "mail-accounts", query: { error: "access_denied" } });
     expect(parseHash("#/settings/channels")).toEqual({ app: "settings", section: "channels", query: {} });
     expect(parseHash("#/settings/address")).toEqual({ app: "settings", section: "address", query: {} });
+  });
+  it("opens every other page, and keeps addresses from before the section menu", () => {
+    expect(parseHash("#/settings/people")).toEqual({ app: "settings", settingsTab: "people" });
+    expect(parseHash("#/settings/clusters")).toEqual({ app: "settings", settingsTab: "clusters" });
+    expect(parseHash("#/settings/general")).toEqual({ app: "settings" });
+    expect(parseHash("#/settings/accounts")).toEqual({ app: "settings", settingsTab: "mail-accounts" });
+    expect(settingsHash("cloud-accounts")).toBe("#/settings/cloud-accounts");
   });
   it("ignores an unknown section", () => { expect(parseHash("#/settings/other")).toBeNull(); });
 });

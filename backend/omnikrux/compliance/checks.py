@@ -281,7 +281,7 @@ CHECKS: tuple[Check, ...] = (
                 "people in it, so access never rests on one person or on the break-glass account."),
           _admins),
     Check("H4", "Roles go to groups, not to single people", "warning", ("ACC-1", "ACC-2"),
-          _task("In Settings, Access, give each listed person's roles to a group instead, then "
+          _task("In Settings, People and roles, give each listed person's roles to a group instead, then "
                 "remove the grant to the person."),
           _direct),
     Check("H7", "Nobody keeps a role after 90 days without signing in", "warning",
@@ -291,7 +291,7 @@ CHECKS: tuple[Check, ...] = (
                 "Access."),
           _unseen),
     Check("H14", "Security events reach a notification channel", "warning", ("INC-2", "OPS-10"),
-          _task("In Settings, Notifications, add a channel your team watches and make it the "
+          _task("In Settings, Channels, add a channel your team watches and make it the "
                 "default."),
           _channel),
 )  # fmt: skip
