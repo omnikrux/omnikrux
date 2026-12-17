@@ -135,3 +135,13 @@ async def test_search_finds_my_events_by_title_or_place(cal_two):  # noqa: F811
         "/internal/hub/search?q=stand", headers=as_person("calendar", None)
     )
     assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_search_never_shows_another_persons_calendar(cal_two):  # noqa: F811
+    cal_two.app.state.clock = lambda: datetime(2026, 12, 5, tzinfo=UTC)
+    cal_two.hub.reach["acc_g"] = {"u-other"}  # the Google account is not shared with u-ada
+    url = "/internal/hub/search?q=stand"
+    ada = await cal_two.client.get(url, headers=as_person("calendar", "viewer", "u-ada"))
+    other = await cal_two.client.get(url, headers=as_person("calendar", "viewer", "u-other"))
+    assert ada.json()["items"] == []
+    assert [i["title"] for i in other.json()["items"]] == ["Standup"]
