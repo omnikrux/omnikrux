@@ -11,8 +11,8 @@ const SHOWN = 6;
 export function Coverage({ total, noun, gaps, when }: { total: number; noun: string; gaps: Gap[]; when?: string | null }) {
   if (total === 0) return null;
   const read = total - gaps.filter((g) => g.kind !== "partly").length;
-  const item = (g: Gap) => (
-    <li key={`${g.kind}:${g.name}`}>
+  const item = (g: Gap, i: number) => (
+    <li key={`${i}:${g.name}`}>
       {g.href ? <a href={g.href}>{g.name}</a>
         : g.onOpen ? <button type="button" onClick={(e) => g.onOpen!(e.ctrlKey || e.metaKey)}>{g.name}</button>
         : <b>{g.name}</b>}
@@ -23,14 +23,14 @@ export function Coverage({ total, noun, gaps, when }: { total: number; noun: str
     .map((k) => [gaps.filter((g) => g.kind === k).length, WORDS[k]] as const)
     .filter(([n]) => n > 0);
   return (
-    <div className={s.line} role="status" data-gaps={gaps.length > 0 || undefined}>
+    <div className={s.line} data-gaps={gaps.length > 0 || undefined}>
       <p className={s.sum}>
         {total <= MOST_MARKS && (
           <span className={s.marks} aria-hidden="true">
             {Array.from({ length: total }, (_, i) => <i key={i} data-read={i < read || undefined} />)}
           </span>
         )}
-        <span>{`${read} of ${total} ${noun}${total === 1 ? "" : "s"} read${counts.map(([n, w]) => `, ${n} ${w}`).join("")}`}</span>
+        <span role="status">{`${read} of ${total} ${noun}${total === 1 ? "" : "s"} read${counts.map(([n, w]) => `, ${n} ${w}`).join("")}`}</span>
         {when && <span className={s.when}>Last read {when}</span>}
       </p>
       {gaps.length > 0 && <ul className={s.gaps}>{gaps.slice(0, SHOWN).map(item)}</ul>}

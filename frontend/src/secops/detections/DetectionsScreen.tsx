@@ -45,9 +45,10 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
 
 /** What the rules could read: a source that is not set up or installed is not one of them. */
 function sourceCoverage(rows: SourceRow[]) {
-  const used = rows.filter(r => r.state !== "not_installed" && r.state !== "not_set_up");
+  // "not_read" without an error is a log left unread on purpose (a managed cluster's paid audit log).
+  const used = rows.filter(r => r.state !== "not_installed" && r.state !== "not_set_up" && (r.state !== "not_read" || r.error));
   const gaps: Gap[] = used.flatMap((r): Gap[] => {
-    const kind: GapKind | null = r.error || r.state === "not_read" ? "failed" : !r.last_read_at || r.state === "waiting" ? "never" : null;
+    const kind: GapKind | null = r.error ? "failed" : !r.last_read_at || r.state === "waiting" ? "never" : null;
     return kind ? [{ name: r.source === "omnikrux" ? SOURCE_NAME[r.source] : `${SOURCE_NAME[r.source]}, ${r.place}`, kind, why: r.error ?? r.note }] : [];
   });
   return { total: used.length, gaps };
@@ -57,7 +58,14 @@ function StatusBar({ rows, onView }: { rows?: SourceRow[]; onView: (v: View) => 
   if (!rows) return null;
   const { total, gaps } = sourceCoverage(rows);
   const last = rows.map(r => r.last_read_at).filter(Boolean).sort().pop() ?? null;
-  return <Coverage total={total} noun="source" when={last ? when(last) : null} gaps={gaps.map(g => ({ ...g, onOpen: () => onView("sources") }))} />;
+  const falco = rows.filter(r => r.source === "falco");
+  const without = falco.filter(r => r.state === "not_installed").length;
+  return (
+    <>
+      <Coverage total={total} noun="source" when={last ? when(last) : null} gaps={gaps.map(g => ({ ...g, onOpen: () => onView("sources") }))} />
+      {without > 0 && <p className={s.tiny}>Falco is on {falco.length - without} of {falco.length} clusters.</p>}
+    </>
+  );
 }
 
 function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[]; onView: (v: View) => void }) {

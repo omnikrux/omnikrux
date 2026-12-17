@@ -50,6 +50,12 @@ describe("Briefing", () => {
     expect(screen.getByText("Nothing found in what was read")).toBeTruthy();
     expect(screen.queryByText("Nothing open")).toBeNull();
   });
+  it("counts an unread cloud account and a partly read cluster (X69)", () => {
+    const sources = overviewSources([], [], [{ id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: ["Secrets were not read."] }],
+      { places: [{ id: "p", kind: "aws", name: "aws-main", read: false, read_at: null, reason: "Sign in again.", not_checked: [] }] });
+    expect(sources.total).toBe(2);
+    expect(sources.gaps.map(g => [g.name, g.kind])).toEqual([["prod", "partly"], ["Identity, aws-main", "failed"]]);
+  });
   it("says findings fill in while a scan runs", () => {
     render(<Briefing {...props} scan={{ state: "running", done: 1, total: 3 }} />);
     expect(screen.getByText("Reading your repos")).toBeTruthy();

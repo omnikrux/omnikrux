@@ -192,6 +192,18 @@ describe("Monitoring Home", () => {
     expect(screen.queryByText(/All quiet/)).toBeNull();
   });
 
+  it("health that stops answering hides All quiet (X69)", async () => {
+    seedHealthy({ health: { s1: health("up", 5), s2: health("up", 5) }, overview: overviewOf({}) });
+    const view = renderMonitoringApp();
+    expect(await screen.findByText(/All quiet/)).toBeTruthy();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).includes("/sources/health")
+      ? Promise.resolve(new Response("{}", { status: 500 })) : real(url, init));
+    await act(() => view.client.invalidateQueries());
+    expect(await screen.findByText(/Source health couldn't be read just now/)).toBeTruthy();
+    expect(screen.queryByText(/All quiet/)).toBeNull();
+  });
+
   it("a source never checked, or a rule that can't be checked, gives no All quiet (X69)", async () => {
     const api = seedHealthy({ health: { s1: health("up", 5), s2: health("unknown") }, overview: overviewOf({}) });
     const view = renderMonitoringApp();

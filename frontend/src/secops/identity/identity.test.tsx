@@ -27,7 +27,7 @@ describe("IdentityPage", () => {
   });
   it("says Not checked for Azure MFA and the SSO users, never a clean result", () => {
     page();
-    expect(screen.getByRole("status").textContent).toContain("azure-mainmfa not checked (needs an Entra ID P1 license)");
+    expect(screen.getByRole("link", { name: "azure-main" }).parentElement!.textContent).toContain("mfa not checked (needs an Entra ID P1 license)");
     expect(screen.getByText(/Azure MFA is Not checked/)).toBeTruthy();
   });
   it("counts a place it could not read, with a link to it (X69)", () => {

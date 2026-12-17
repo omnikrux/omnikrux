@@ -27,7 +27,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   const [place, setPlace] = useState("all");
   const [open, setOpen] = useState<string | null>(null);
   const others = data.places.filter(p => p.kind !== "omnikrux");
-  if (others.length === 0 && data.findings.length === 0)
+  if (others.length === 0 && data.findings.length === 0 && data.places.every(p => p.read))
     return (
       <>
         <Head title="Identity">Accounts, keys and admin rights that help an attacker, with steps to fix each one.</Head>

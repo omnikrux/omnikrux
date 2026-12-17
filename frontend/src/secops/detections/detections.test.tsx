@@ -61,7 +61,7 @@ describe("DetectionsScreen", () => {
     const real = globalThis.fetch;
     const row = (key: string, source: string, place: string, error: string | null) => ({ key, source, place, state: error ? "error" : "ok", last_read_at: "2026-12-17T08:00:00Z", error });
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).includes("/detections/sources")
-      ? Promise.resolve(new Response(JSON.stringify([row("omnikrux", "omnikrux", "OmniKrux", null), row("events:c1", "events", "prod", "The cluster did not answer.")]), { status: 200 }))
+      ? Promise.resolve(new Response(JSON.stringify([row("omnikrux", "omnikrux", "OmniKrux", null), row("events:c1", "events", "prod", "The cluster did not answer."), { ...row("k8saudit:c1", "k8saudit", "prod", null), state: "not_read" }]), { status: 200 }))
       : real(url, init));
     show();
     expect(await screen.findByText("1 of 2 sources read, 1 could not be read")).toBeTruthy();

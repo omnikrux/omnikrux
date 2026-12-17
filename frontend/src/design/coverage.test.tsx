@@ -11,7 +11,7 @@ describe("Coverage", () => {
       { name: "loki", kind: "unreachable", href: "#/loki" }, { name: "prom", kind: "unreachable", onOpen: open }, { name: "tempo", kind: "never" },
     ]} />);
     expect(screen.getByRole("status").textContent).toContain("2 of 5 sources read, 2 unreachable, 1 not read yet");
-    expect(screen.getByRole("status").textContent).toContain("Last read 2 min ago");
+    expect(screen.getByText("Last read 2 min ago")).toBeTruthy();
     expect(screen.getByRole("link", { name: "loki" }).getAttribute("href")).toBe("#/loki");
     fireEvent.click(screen.getByRole("button", { name: "prom" }), { ctrlKey: true });
     expect(open).toHaveBeenCalledWith(true);

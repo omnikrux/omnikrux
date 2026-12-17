@@ -1,5 +1,7 @@
 import type { Gap } from "../design/Coverage";
 import type { ClustersApi } from "./clusters/api";
+import type { ExposureApi } from "./exposure/api";
+import type { IdentityPlace } from "./identity/api";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson } from "../api/http";
 import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanView, Severity } from "./model";
@@ -69,7 +71,12 @@ export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
 }
 /** What the Overview's numbers rest on: every repo, connected platform and cluster, and the ones not read. */
-export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: ClustersApi["clusters"], clustersDown?: string | null) {
+interface OtherSources {
+  places?: IdentityPlace[]; exposure?: ExposureApi["sources"];
+  images?: { connection_id: string; field: string; need: string }[]; down?: Gap[];
+}
+export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: ClustersApi["clusters"], other: OtherSources = {}) {
+  const { places = [], exposure, images = [], down = [] } = other;
   const gaps: Gap[] = [];
   for (const r of repos) {
     if (r.state === "checked") continue;
@@ -81,11 +88,24 @@ export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: Cl
   for (const c of platforms)
     gaps.push({ name: c.name, why: c.scan?.error, href: "#/secops/connections", kind: c.scan?.state === "failed" ? "failed" : "never" });
   for (const c of clusters) {
-    if (c.read_at && !c.error) continue;
-    gaps.push({ name: c.name, why: c.error, href: "#/secops/clusters", kind: c.error ? "unreachable" : "never" });
+    const notes = c.notes?.join(" ");
+    if (c.read_at && !c.error && !notes) continue;
+    gaps.push({ name: c.name, why: c.error ?? notes, href: "#/secops/clusters", kind: c.error ? "unreachable" : c.read_at ? "partly" : "never" });
   }
-  if (clustersDown) gaps.push({ name: "Clusters", why: clustersDown, href: "#/secops/clusters", kind: "unreachable" });
-  return { total: repos.length + platforms.length + clusters.length + (clustersDown ? 1 : 0), gaps };
+  for (const p of places) {
+    if (p.read && !p.not_checked.length) continue;
+    gaps.push({ name: `Identity, ${p.name}`, why: p.reason ?? p.not_checked[0]?.reason, href: "#/secops/identity", kind: p.read ? "partly" : "failed" });
+  }
+  const entries = [...(exposure?.clusters ?? []), ...(exposure?.clouds ?? [])];
+  for (const e of entries.filter(e => !e.read))
+    gaps.push({ name: `Exposure, ${e.name}`, why: e.reason, href: "#/secops/exposure", kind: "failed" });
+  for (const g of images)
+    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? g.field}`, why: g.need, href: "#/secops/images", kind: "partly" });
+  gaps.push(...down);
+  // Every unread place above is in the total; places read in full count once.
+  const read = places.filter(p => p.read && !p.not_checked.length).length + entries.filter(e => e.read).length;
+  const listed = repos.filter(r => r.state === "checked").length + clusters.filter(c => c.read_at && !c.error && !c.notes?.length).length;
+  return { total: gaps.length + read + listed, gaps };
 }
 export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   id: c.id, platform: PLATFORM[c.kind], label: c.name, mode: c.mode, excludes: c.excluded,

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Coverage, type Gap } from "../design/Coverage";
-import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy } from "./api";
+import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy, type Unread } from "./api";
 import s from "./Compliance.module.css";
 import { day, Load, when } from "./Process";
 
@@ -75,12 +75,24 @@ const AREA: Record<string, [string, string]> = {
 };
 const LEVELS = ["critical", "high", "medium", "low"] as const;
 
-function Row({ a }: { a: SecopsArea }) {
+// What Security could not read: the word for it, its Security page and the areas it feeds.
+const UNREAD: Record<Unread | "platforms", [string, string, string, string[]]> = {
+  platforms: ["code platform", "code platforms", "connections", ["cicd", "dockerfile", "platform", "runs", "code"]],
+  repos: ["repository", "repositories", "repos", ["cicd", "dockerfile", "platform", "runs", "code"]],
+  clusters: ["cluster", "clusters", "clusters", ["clusters"]],
+  identity: ["identity place", "identity places", "identity", ["identity"]],
+  exposure: ["exposure source", "exposure sources", "exposure", ["exposure"]],
+  detections: ["detection source", "detection sources", "detections", ["detections"]],
+};
+const unreadOf = (f: SecopsSummary) => (Object.keys(UNREAD) as (keyof typeof UNREAD)[])
+  .map(k => [k, (k === "platforms" ? f.connections_stale : f.unread?.[k]) ?? 0] as const).filter(([, n]) => n > 0);
+
+function Row({ a, unread }: { a: SecopsArea; unread: boolean }) {
   const [label, page] = AREA[a.area] ?? [a.area, "findings"];
   const total = LEVELS.reduce((n, k) => n + a.open[k], 0);
   return (
     <li className={s.li}>
-      <span className={s.badge} data-g={a.open.critical ? "blocks" : total || !a.last_scan_at ? "warn" : "done"}>{a.open.critical ? `${a.open.critical} critical` : total ? `${total} open` : a.last_scan_at ? "Clear" : "Not scanned"}</span>
+      <span className={s.badge} data-g={a.open.critical ? "blocks" : total || unread || !a.last_scan_at ? "warn" : "done"}>{a.open.critical ? `${a.open.critical} critical` : total ? `${total} open` : !a.last_scan_at ? "Not scanned" : unread ? "Not all read" : "Clear"}</span>
       <span>
         <b>{label}</b>
         <span className={s.count}>{LEVELS.map(k => `${a.open[k]} ${k}`).join(", ")}{a.overdue > 0 && `, ${a.overdue} overdue`}</span>
@@ -99,6 +111,8 @@ function Summary({ id }: { id: string }) {
       // Not on, or on and not answering: the four pages stay.
       if (!isSummary(f)) return <Read id={id} page="vulnerabilities" head={<div className={s.head}><h2>{SECURITY_TITLE.vulnerabilities}</h2></div>} />;
       const { siem, detections: d } = f;
+      const unread = unreadOf(f);
+      const missed = new Set(unread.flatMap(([k]) => UNREAD[k][3]));
       return (
         <>
           <section className={s.island}>
@@ -110,7 +124,7 @@ function Summary({ id }: { id: string }) {
           {scan.facts.security && <ClusterImages read={scan.facts.security} />}
           <section className={s.island} aria-labelledby="sec-areas">
             <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
-            {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} />)}</ul>
+            {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} unread={missed.has(a.area)} />)}</ul>
               : <Empty title="Security has not scanned yet">Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</Empty>}
           </section>
           <section className={s.island} aria-labelledby="sec-feeds">
@@ -122,7 +136,7 @@ function Summary({ id }: { id: string }) {
                 <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
               </li>
               <li className={s.li}>
-                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "No critical waiting"}</span>
+                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total && !missed.has("detections") ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : missed.has("detections") ? "Not all read" : "No critical waiting"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
                 <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
               </li>
@@ -147,6 +161,11 @@ function summaryCoverage(f: SecopsSummary, read?: SecurityRead) {
     const [name, page] = AREA[a.area] ?? [a.area, "findings"];
     return { name, kind: "never", href: `#/secops/${page}` };
   });
+  for (const [k, n] of unreadOf(f)) {
+    const [one, many, page] = UNREAD[k];
+    gaps.push({ name: `${n} ${n === 1 ? one : many}`, kind: "failed", why: k === "platforms" ? "Not read in the last 7 days." : undefined, href: `#/secops/${page}` });
+  }
+  const sent = unreadOf(f).length;
   const clusters = Object.values(read?.clusters ?? {});
   for (const c of clusters) {
     const { counts, old } = imageReads(c);
@@ -155,7 +174,7 @@ function summaryCoverage(f: SecopsSummary, read?: SecurityRead) {
     else if (!counts) gaps.push({ name: c.name, kind: "never", why: "No image reports from this cluster.", href });
     else if (old) gaps.push({ name: c.name, kind: "partly", why: "Image reports are not current.", href });
   }
-  return { total: f.areas.length + clusters.length, gaps };
+  return { total: f.areas.length + sent + clusters.length, gaps };
 }
 
 /** The area counts below leave image vulnerabilities out. */

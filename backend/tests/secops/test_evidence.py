@@ -5,10 +5,13 @@ import datetime as dt
 import httpx
 
 from omnikrux.secops.models import (
+    ClusterSummary,
     Connection,
     Detection,
     DetectionState,
+    ExposureSource,
     Finding,
+    IdentityPlace,
     Repo,
     SiemDestination,
 )
@@ -92,4 +95,29 @@ async def test_counts_by_area_without_any_finding_text(sec):
     assert det["last_7_days"] == {"critical": 1, "high": 1}
     assert det["critical_new_over_7_days"] == 1 and det["falco_clusters"] == 1
     assert rows["detections"]["last_scan_at"] is not None  # the newest source read, never invented
+    assert got["unread"] == {
+        "repos": 0,
+        "clusters": 0,
+        "identity": 0,
+        "exposure": 0,
+        "detections": 0,
+    }
     assert "SECRET" not in str(got)
+
+
+async def test_unread_sources_are_counted(sec):
+    async with sec.state.sessionmaker() as session:
+        unread = repo("r1", "k1", 1)
+        unread.state = "error"
+        session.add_all([
+            unread,
+            IdentityPlace(id="p", kind="aws", name="a", read=False, not_checked=[]),
+            ExposureSource(place="cloud:a", name="a", read=False),
+            ClusterSummary(cluster_id="c1", name="prod", read_at=NOW, error="no answer"),
+            DetectionState(key="src:events:c1", data={"state": "error"}),
+            DetectionState(key="src:k8saudit:c1", data={"state": "not_read"}),
+        ])  # fmt: skip
+        await session.commit()
+    assert (await read(sec))["unread"] == dict.fromkeys(
+        ("repos", "clusters", "identity", "exposure", "detections"), 1
+    )

@@ -625,6 +625,18 @@ describe("Summary and clusters", () => {
     expect(screen.queryByText("Clear")).toBeNull();
   });
 
+  it("counts what Security could not read and calls no such area clear (X69)", async () => {
+    view = scanned;
+    security = { clusters: {}, cloud: null };
+    secops = { generated_at: at(0), areas: [{ area: "code", open: { critical: 0, high: 0, medium: 0, low: 0 }, overdue: 0, last_scan_at: at(0) }], connections: 2, connections_stale: 1, unread: { repos: 2, clusters: 0 }, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("1 of 3 sources read, 2 could not be read")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "2 repositories" })).toBeTruthy();
+    expect(screen.getByText("Not all read")).toBeTruthy();
+    expect(screen.queryByText("Clear")).toBeNull();
+  });
+
   it("never calls a cluster with old reports clear", async () => {
     view = scanned;
     security = { clusters: { c1: { ...prod, trivy: { ...prod.trivy, newest: at(-5), vulnerabilities: { reports: 0, critical: 0, high: 0, items: [], truncated: false } } } }, cloud: null };

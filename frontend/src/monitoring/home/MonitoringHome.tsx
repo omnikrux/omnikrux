@@ -175,9 +175,9 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
       <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
       <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
       <FiringSection projects={projects.data} onOpen={open}
-        sources={sources.data && (healthQuery.data || healthQuery.isError)
+        sources={sources.data && healthQuery.data && !healthQuery.isError
           ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab)) : undefined} />
-      {healthQuery.isError && !healthQuery.data && <p className={s.note} role="status">Source health couldn't be read, so it shows as not checked.</p>}
+      {healthQuery.isError && <p className={s.note} role="status">{healthQuery.data ? "Source health couldn't be read just now, so what shows may be out of date." : "Source health couldn't be read, so it shows as not checked."}</p>}
       {sources.isError && !sources.data && <p className={s.note} role="status">Sources couldn't be read, so it isn't known whether all of them answer.</p>}
 
       {tree.data.groups.length > 0 && (
