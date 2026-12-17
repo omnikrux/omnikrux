@@ -9,7 +9,7 @@ import { linkedProject, linkTo, panel, seedDashboard, spec } from "../../test/da
 import { renderMonitoringApp, tabsWith } from "../../test/renderMonitoringApp";
 import { newAlert, validateDashboard, type DashboardSpec, type PanelSpec } from "../schema";
 import { changeType } from "./ChartTab";
-import { sourceChoices } from "./QueryTab";
+import { legendAfterSplit, sourceChoices } from "./QueryTab";
 import { editSessions } from "./useDashboardEditor";
 
 // The chart chunk as a stub.
@@ -583,5 +583,48 @@ describe("Panel settings width", () => {
       expect(r, selector).toMatch(/width: 100%/);
     }
     for (const selector of [".rows", ".queries", ".query", ".run"]) expect(rule(selector), selector).toMatch(/min-width: 0/);
+  });
+});
+
+describe("Split by in the Query tab", () => {
+  const withLabels = () => installFakeMonitoringApi({
+    projects: [linkedProject("p1", "Shop", "s1")],
+    dashboards: { d1: seedDashboard("d1", SHOP, spec("API", [panel("p-1", "Requests", "rate(http_total[5m])", { x: 0, y: 0, w: 8, h: 8 })])) },
+    queryAnswers: { "rate(http_total[5m])": ok },
+    labelValues: { "p1|__names__": ["__name__", "job", "route", "pod", "id"] },
+  }, async () => json([]));
+
+  it("a chip writes the by clause and the legend, a second click takes it off", async () => {
+    const { user } = await openSettings(withLabels());
+    const row = await within(settings()).findByRole("group", { name: "Query A split by" });
+    // Well-known labels first; `id` (one value per object) and `__name__` are never chips.
+    await waitFor(() => expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["pod", "job", "route"]));
+    await user.click(within(row).getByRole("button", { name: "route" }));
+    expect(draftPanel("p-1").queries[0]).toMatchObject({ expr: "sum by (route) (rate(http_total[5m]))", legend: "{{route}}" });
+    expect(within(row).getByRole("button", { name: "route" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(within(row).getByRole("button", { name: "pod" }));
+    expect(draftPanel("p-1").queries[0]).toMatchObject({ expr: "sum by (pod) (rate(http_total[5m]))", legend: "{{pod}}" });
+    await user.click(within(row).getByRole("button", { name: "pod" }));
+    expect(draftPanel("p-1").queries[0]).toMatchObject({ expr: "sum(rate(http_total[5m]))", legend: "" });
+  });
+
+  it("a query it cannot rewrite says so and keeps the PromQL", async () => {
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, spec("API", [panel("p-1", "Ratio", "a / b", { x: 0, y: 0, w: 8, h: 8 })])) },
+      queryAnswers: { "a / b": ok },
+    }, async () => json([]));
+    await openSettings(api);
+    expect(within(settings()).getByText(/too custom to split here/)).toBeTruthy();
+    expect(within(settings()).queryByRole("group", { name: /split by/ })).toBeNull();
+  });
+
+  it("the legend keeps its own words only when they name the split", () => {
+    expect(legendAfterSplit("", "pod")).toBe("{{pod}}");
+    expect(legendAfterSplit("CPU", "pod")).toBe("{{pod}}");
+    expect(legendAfterSplit("{{job}}", "pod")).toBe("{{pod}}");
+    expect(legendAfterSplit("{{pod}}", "pod")).toBe("{{pod}}");
+    expect(legendAfterSplit("{{pod}}", null)).toBe("");
+    expect(legendAfterSplit("CPU", null)).toBe("CPU");
   });
 });

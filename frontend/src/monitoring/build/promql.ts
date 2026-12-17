@@ -330,3 +330,67 @@ function endsExpression(t: Tok): boolean {
   if (t.k === "id") return !JOINING_WORDS.has(t.s.toLowerCase());
   return true;
 }
+
+// --- Split by (M21) -----------------------------------------------------------------------------
+
+/** A selector or a bare rate of one: many series, each with its own labels. */
+export const MANY_SERIES = /^\s*((rate|irate|increase)\s*\()?\s*([A-Za-z_:][A-Za-z0-9_:]*\s*(\{[^{}]*\})?|\{[^{}]*\})\s*(\[[^\]]*\]\s*\))?\s*$/;
+const AGGREGATIONS = new Set(["sum", "avg", "min", "max", "count", "group", "stddev", "stdvar", "quantile"]);
+const BY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** One aggregation's `by` clause, or the place for one. */
+type Site = { from: number; to: number; before: boolean; by: string[] };
+
+/**
+ * Where a query's split is written: each outermost aggregation (none: the whole query, wrapped in
+ * `sum`). Null when rewriting could change what the query means: `without`, vector matching, one
+ * aggregation inside another, or a selector outside every aggregation.
+ */
+function splitSites(expr: string): { sites: Site[]; metric: string } | null {
+  const r = read(expr);
+  const metric = r?.refs.find((x) => x.metric !== null)?.metric;
+  if (!r || !metric) return null;
+  const t = r.toks;
+  if (t.some((x) => x.k === "id" && /^(without|on|ignoring)$/i.test(x.s))) return null;
+  const sites: Site[] = [];
+  const spans: [number, number][] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i].k !== "id" || !AGGREGATIONS.has(t[i].s.toLowerCase())) continue;
+    const before = isClauseWord(t[i + 1]);
+    const open = before ? skipClause(t, i + 1) : i + 1;
+    if (!isP(t[open], "(")) continue;
+    const close = groupEnd(t, open);
+    const after = !before && isClauseWord(t[close + 1]);
+    const end = after ? skipClause(t, close + 1) - 1 : close;
+    if (close < 0 || end < 0 || spans.some(([a, b]) => t[i].a >= a && t[i].a < b)) return null;
+    spans.push([t[i].a, t[close].b]);
+    const clause = before ? t.slice(i + 2, open) : after ? t.slice(close + 2, end + 1) : [];
+    const by = clause.filter((x) => x.k === "id").map((x) => x.s);
+    sites.push(after
+      ? { from: t[close].b, to: t[end].b, before: false, by }
+      : { from: t[i].b, to: t[open].a, before: true, by });
+  }
+  if (sites.length === 0) return MANY_SERIES.test(expr) ? { sites, metric } : null;
+  return r.refs.every((x) => spans.some(([a, b]) => x.start >= a && x.end <= b)) ? { sites, metric } : null;
+}
+
+/** What the query is split by (`le` is a bucket, not a split) and its first metric; null: not splittable. */
+export function readSplit(expr: string): { by: string[]; metric: string } | null {
+  const s = splitSites(expr);
+  return s && { by: [...new Set(s.sites.flatMap((x) => x.by))].filter((l) => l !== "le"), metric: s.metric };
+}
+
+/** The query split by `label` (null: not split). A name that is no label leaves the text alone. */
+export function writeSplit(expr: string, label: string | null): string {
+  const s = splitSites(expr);
+  if (!s) throw new Error("This query can't be split here.");
+  if (label !== null && !BY_NAME.test(label)) return expr;
+  if (s.sites.length === 0) return label === null ? expr : `sum by (${label}) (${expr.trim()})`;
+  let out = expr;
+  for (const site of [...s.sites].reverse()) {
+    const by = [...(label === null ? [] : [label]), ...(site.by.includes("le") ? ["le"] : [])];
+    const clause = by.length ? ` by (${by.join(", ")})${site.before ? " " : ""}` : "";
+    out = out.slice(0, site.from) + clause + out.slice(site.to);
+  }
+  return out;
+}

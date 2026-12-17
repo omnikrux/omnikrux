@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ONE_QUERY, UNREADABLE, findRawCounters, firstMetric, isLogQlMetric, isRateQuery, logSelector, quickCheck,
-  rangeDurations, replaceDurations, scanSelectors, severalQueries, wrapRate,
-} from "./promql";
+  rangeDurations, replaceDurations, scanSelectors, severalQueries, wrapRate, readSplit, writeSplit } from "./promql";
 
 const counter = (n: string) => n.endsWith("_total");
 
@@ -125,5 +124,44 @@ describe("promql", () => {
 
   it("one query at a time is said plainly", () => {
     expect(ONE_QUERY).toBe("Explore runs one query at a time. Keep one query in the field, or run them one after another.");
+  });
+});
+
+describe("readSplit and writeSplit (Split by)", () => {
+  const to = (expr: string, label: string | null) => writeSplit(expr, label);
+
+  it("wraps a bare selector or rate in sum by", () => {
+    expect(to("up", "job")).toBe("sum by (job) (up)");
+    expect(to('rate(x_total{a="b"}[$__rate_interval])', "pod")).toBe('sum by (pod) (rate(x_total{a="b"}[$__rate_interval]))');
+    expect(to("up", null)).toBe("up");
+  });
+
+  it("sets, changes and removes the by clause", () => {
+    expect(to("sum(rate(x[5m]))", "pod")).toBe("sum by (pod) (rate(x[5m]))");
+    expect(to("sum by (pod) (rate(x[5m]))", "job")).toBe("sum by (job) (rate(x[5m]))");
+    expect(to("sum(rate(x[5m])) by (pod)", "job")).toBe("sum(rate(x[5m])) by (job)");
+    expect(to("sum by (pod) (rate(x[5m]))", null)).toBe("sum(rate(x[5m]))");
+    expect(to("sum(x) by (pod)", null)).toBe("sum(x)");
+    expect(readSplit("sum by (pod) (x)")).toEqual({ by: ["pod"], metric: "x" });
+  });
+
+  it("keeps le for histograms and rewrites both halves of a ratio", () => {
+    expect(to("histogram_quantile(0.95, sum by (le) (rate(x_bucket[5m])))", "route"))
+      .toBe("histogram_quantile(0.95, sum by (route, le) (rate(x_bucket[5m])))");
+    expect(to("histogram_quantile(0.95, sum by (route, le) (rate(x_bucket[5m])))", null))
+      .toBe("histogram_quantile(0.95, sum by (le) (rate(x_bucket[5m])))");
+    expect(to("sum(rate(x_sum[5m])) / sum(rate(x_count[5m]))", "job"))
+      .toBe("sum by (job) (rate(x_sum[5m])) / sum by (job) (rate(x_count[5m]))");
+    expect(readSplit("histogram_quantile(0.9, sum by (route, le) (rate(x_bucket[5m])))")?.by).toEqual(["route"]);
+  });
+
+  it("refuses what it cannot rewrite safely", () => {
+    for (const expr of [
+      "sum without (pod) (x)", "max(sum by (pod) (x))", "sum(x) / y", "sum(x) / on (job) sum(y)",
+      "a / b", "sum(", "", '{__name__=~".+"}',
+      "rate(x[5m]) > 0",
+    ]) expect(readSplit(expr), expr).toBeNull();
+    expect(() => writeSplit("a / b", "job")).toThrow();
+    expect(to("up", 'x) or vector(1')).toBe("up");
   });
 });

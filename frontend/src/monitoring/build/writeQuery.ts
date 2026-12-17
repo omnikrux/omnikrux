@@ -6,7 +6,7 @@ import type { OwnerStreamLabel } from "../catalog/merge";
 import type { BrowseMetric } from "../catalog/metrics";
 import { escapeQueryString } from "../dashboards/interpolate";
 import type { Unit } from "../dashboards/schema";
-import { quickCheck } from "./promql";
+import { MANY_SERIES, quickCheck } from "./promql";
 
 export const SPLIT_LABELS = ["route", "handler", "path", "endpoint", "uri", "method"];
 export const STATUS_LABELS = ["status", "code", "status_code", "http_status", "response_code"];
@@ -176,9 +176,6 @@ export function humanTitle(name: string): string {
   if (!Object.values(ACRONYMS).includes(first)) words[0] = first[0].toUpperCase() + first.slice(1);
   return words.join(" ");
 }
-
-/** A selector or a bare rate of one: many series, each with its own labels. */
-const MANY_SERIES = /^\s*((rate|irate|increase)\s*\()?\s*([A-Za-z_:][A-Za-z0-9_:]*\s*(\{[^{}]*\})?|\{[^{}]*\})\s*(\[[^\]]*\]\s*\))?\s*$/;
 
 /**
  * What a series is called in the legend: the grouping labels (`by (a, b)` is `{{a}} {{b}}`), or the

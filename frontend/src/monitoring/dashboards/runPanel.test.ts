@@ -230,7 +230,7 @@ describe("mergePanelResults", () => {
     const r = buildPanelRun({ panel: two, owner: project(projA), vars: {}, range: HOUR, ownerName: "projA" });
     const labels = { job: "x", b: "1" };
     const first = mergePanelResults(two, r, [ok({ series: [{ labels, points: [] }] }), ok({ series: [{ labels: {}, points: [] }] })], "project");
-    expect(first.series.map((s) => [s.name, s.queryRef, s.projectName])).toEqual([["x", "A", null], ["up", "B", null]]);
+    expect(first.series.map((s) => [s.name, s.queryRef, s.projectName])).toEqual([["x", "A", null], ["Query B", "B", null]]);
     const again = mergePanelResults(two, r, [ok({ series: [{ labels: { b: "1", job: "x" }, points: [] }] }), ok()], "project");
     expect(again.series[0].key).toBe(first.series[0].key);
     expect(first.series[0].key).not.toBe(first.series[1].key);
