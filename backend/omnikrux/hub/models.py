@@ -121,15 +121,16 @@ class NoticeState(Base):
 
 
 class UserRecord(Base):
-    """A person: signed in once through single sign-on, or the break-glass administrator."""
+    """A person: signed in once through single sign-on, invited with a local account, or the
+    break-glass administrator."""
 
     __tablename__ = "hub_users"
     __table_args__ = (UniqueConstraint("issuer", "subject"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    kind: Mapped[str] = mapped_column(String)  # "sso" or "break_glass"
-    issuer: Mapped[str] = mapped_column(String)  # "local" for break-glass
-    subject: Mapped[str] = mapped_column(String)  # the provider's id, or the username
+    kind: Mapped[str] = mapped_column(String)  # "sso", "local" (invited) or "break_glass"
+    issuer: Mapped[str] = mapped_column(String)  # "local" for break-glass and invited people
+    subject: Mapped[str] = mapped_column(String)  # the provider's id, the username or the email
     # The directory's id for them (Entra's oid; elsewhere the subject), None before G2 sign-ins.
     directory_id: Mapped[str | None] = mapped_column(String, nullable=True)
     email: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -152,6 +153,23 @@ class SessionRecord(Base):
     method: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class InviteRecord(Base):
+    """A one-time link to a local account; `hash` is the SHA-256 of the link's secret. With
+    `user_id` it resets that person's password and authenticator instead of making a new one."""
+
+    __tablename__ = "hub_invites"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    hash: Mapped[str] = mapped_column(String, unique=True)
+    email: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    grants: Mapped[list] = mapped_column(JSON)  # Grant.out() of each, given on acceptance
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_by: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class GrantRecord(Base):

@@ -18,6 +18,7 @@ from omnikrux.hub.models import (
     COMPLIANCE_KEY,
     GrantRecord,
     HubSetting,
+    InviteRecord,
     SessionRecord,
     TokenRecord,
     UserRecord,
@@ -26,7 +27,7 @@ from omnikrux.hub.people.credentials import TOKEN_PREFIX, digest, new_secret, ne
 from omnikrux.security.identity import HUB_APP, SCOPE_FIELDS, Grant, Identity, can
 from omnikrux.security.secrets import SecretBox
 
-LOCAL_ISSUER = "local"  # the break-glass administrator's issuer
+LOCAL_ISSUER = "local"  # the issuer of the break-glass administrator and of invited people
 SSO_KEY = "sso"
 TIMEOUTS_KEY = "session_timeouts"
 DEFAULT_TIMEOUTS = {"idle_minutes": 60, "absolute_hours": 12}
@@ -34,6 +35,7 @@ MAX_TIMEOUTS = {"idle_minutes": 1440, "absolute_hours": 720}
 STRICT = {"idle_minutes": 30, "absolute_hours": 12}  # compliance mode's ceilings
 MAX_TOKEN_DAYS = 366
 STRICT_TOKEN_DAYS = 90
+INVITE_HOURS = 48
 COMPLIANCE_OFF = {"on": False}
 SEEN_EVERY = timedelta(seconds=60)  # last-seen writes, at most once a minute per session
 # The break-glass administrator is Admin everywhere, so an emergency sign-in sees everything.
@@ -68,6 +70,27 @@ def user_out(user: UserRecord) -> dict[str, Any]:
     }
 
 
+def invite_out(row: InviteRecord) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "email": row.email,
+        "name": row.name,
+        "grants": row.grants,
+        "reset": row.user_id is not None,
+        "created_by": row.created_by,
+        "created_at": aware(row.created_at).isoformat(),
+        "expires_at": aware(row.expires_at).isoformat(),
+    }
+
+
+def locked(user: UserRecord, strict: bool) -> bool:
+    """No authenticator where one is required: an invited person always, the break-glass
+    administrator while compliance mode is on."""
+    return user.totp_enc is None and (
+        user.kind == "local" or (user.kind == "break_glass" and strict)
+    )
+
+
 def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]:
     def when(value: datetime | None) -> str | None:
         return aware(value).isoformat() if value else None
@@ -88,6 +111,8 @@ def actor_of_user(user: UserRecord) -> str:
     """What the audit log records for this user's changes."""
     if user.kind == "break_glass":
         return f"{user.subject} (break-glass)"
+    if user.kind == "local":  # never the same words as an SSO person with that email
+        return f"{user.subject} (password)"
     # Without a verified email the name is free text at many providers: add the subject.
     return user.email or f"{user.name or user.subject} (sso {user.subject})"
 
@@ -199,6 +224,187 @@ class People:
                 .where(TokenRecord.created_by_id == user.id, TokenRecord.revoked_at.is_(None))
                 .values(revoked_at=self._clock())
             )
+            await session.commit()
+            return user
+
+    async def user(self, user_id: str) -> UserRecord | None:
+        async with self._sessionmaker() as session:
+            return await session.get(UserRecord, user_id)
+
+    async def password_user(self, username: str) -> UserRecord | None:
+        """Who signs in with this name and a password: the break-glass administrator (a
+        username, never with @) or an invited person (their email)."""
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(UserRecord).where(
+                    UserRecord.issuer == LOCAL_ISSUER,
+                    UserRecord.subject == username,
+                    UserRecord.kind.in_(("break_glass", "local")),
+                )
+            )
+
+    async def set_password(self, user_id: str, password_hash: str, keep: str) -> None:
+        """A new password; every other session of this person ends."""
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id)
+                .values(password_hash=password_hash)
+            )
+            await session.execute(
+                delete(SessionRecord).where(
+                    SessionRecord.user_id == user_id, SessionRecord.id != keep
+                )
+            )
+            await session.commit()
+
+    async def lock_local(self, user_id: str) -> None:
+        """An invited person's sign-in stops until they use a new link: no authenticator means
+        no access, and their sessions and tokens end."""
+        await self.end_sessions(user_id)
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id, UserRecord.kind == "local")
+                .values(totp_enc=None, totp_step=0)
+            )
+            await session.commit()
+
+    async def replace_totp(self, user_id: str, totp_key: str, step: int, keep: str) -> None:
+        """A new authenticator (often: the old phone is lost); every other session ends."""
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id)
+                .values(totp_enc=self._box.encrypt(totp_key.encode()), totp_step=step)
+            )
+            await session.execute(
+                delete(SessionRecord).where(
+                    SessionRecord.user_id == user_id, SessionRecord.id != keep
+                )
+            )
+            await session.commit()
+
+    # Invites: a one-time link to a local account
+
+    async def create_invite(
+        self, email: str, name: str, grants: list[Grant], maker: str, user_id: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
+        """The link's secret (shown once) and the invite. A newer invite for the same email
+        replaces the older one, and expired ones are cleared."""
+        secret = new_secret()
+        now = self._clock()
+        row = InviteRecord(
+            id=uuid.uuid4().hex,
+            hash=digest(secret),
+            email=email,
+            name=name,
+            grants=[g.out() for g in grants],
+            user_id=user_id,
+            created_by=maker,
+            created_at=now,
+            expires_at=now + timedelta(hours=INVITE_HOURS),
+        )
+        async with self._sessionmaker() as session:
+            await session.execute(
+                delete(InviteRecord).where(
+                    or_(InviteRecord.email == email, InviteRecord.expires_at <= now)
+                )
+            )
+            session.add(row)
+            await session.commit()
+        return secret, invite_out(row)
+
+    async def invites(self) -> list[dict[str, Any]]:
+        """The invites still waiting: not used and not expired."""
+        async with self._sessionmaker() as session:
+            rows = await session.scalars(
+                select(InviteRecord)
+                .where(InviteRecord.expires_at > self._clock())
+                .order_by(InviteRecord.created_at)
+            )
+            return [invite_out(r) for r in rows]
+
+    async def invite(self, secret: str) -> InviteRecord | None:
+        """The invite behind a link, or None when it is unknown, used or expired."""
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                select(InviteRecord).where(InviteRecord.hash == digest(secret))
+            )
+        return row if row is not None and aware(row.expires_at) > self._clock() else None
+
+    async def revoke_invite(self, invite_id: str) -> dict[str, Any] | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(InviteRecord, invite_id)
+            if row is None:
+                return None
+            await session.delete(row)
+            await session.commit()
+            return invite_out(row)
+
+    async def local_user(self, email: str) -> UserRecord | None:
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                select(UserRecord).where(
+                    UserRecord.issuer == LOCAL_ISSUER,
+                    UserRecord.subject == email,
+                    UserRecord.kind == "local",
+                )
+            )
+
+    async def accept_invite(
+        self, secret: str, password_hash: str, totp_key: str, step: int
+    ) -> UserRecord | None:
+        """Uses the invite once: a new local person with its grants, or (a reset) new sign-in
+        details for an existing one, whose sessions end. None when the link is no longer good."""
+        now = self._clock()
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                select(InviteRecord).where(
+                    InviteRecord.hash == digest(secret), InviteRecord.expires_at > now
+                )
+            )
+            if row is None:
+                return None
+            # Deleted first, in the same transaction: two tries at once can't both use it.
+            gone = await session.execute(delete(InviteRecord).where(InviteRecord.id == row.id))
+            if gone.rowcount != 1:
+                return None
+            totp_enc = self._box.encrypt(totp_key.encode())
+            if row.user_id is not None:
+                user = await session.get(UserRecord, row.user_id)
+                if user is None or user.kind != "local":
+                    await session.commit()  # the person is gone: the link is used up anyway
+                    return None
+                user.password_hash, user.totp_enc, user.totp_step = password_hash, totp_enc, step
+                await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user.id))
+            else:
+                user = UserRecord(
+                    id=uuid.uuid4().hex,
+                    kind="local",
+                    issuer=LOCAL_ISSUER,
+                    subject=row.email,
+                    email=row.email,
+                    name=row.name,
+                    groups=[],
+                    password_hash=password_hash,
+                    totp_enc=totp_enc,
+                    totp_step=step,
+                    created_at=now,
+                )
+                session.add(user)
+                session.add_all(
+                    GrantRecord(
+                        id=uuid.uuid4().hex,
+                        subject_kind="user",
+                        subject=user.id,
+                        role=g["role"],
+                        app=g["app"],
+                        scope=g["scope"],
+                        created_at=now,
+                    )
+                    for g in row.grants
+                )
             await session.commit()
             return user
 
@@ -358,7 +564,7 @@ class People:
             user = await session.get(UserRecord, row.user_id)
             if (
                 user is None
-                or (user.kind == "break_glass" and user.totp_enc is None and await self.strict())
+                or locked(user, await self.strict())
                 or now - seen > timedelta(minutes=limits["idle_minutes"])
                 or now - aware(row.created_at) > timedelta(hours=limits["absolute_hours"])
             ):
@@ -370,6 +576,26 @@ class People:
                 await session.commit()
             grants = await self._grants(session, user)
             return identity_of_user(user, row.method, grants, ("session", key))
+
+    async def sessions_of(self, user_id: str) -> list[SessionRecord]:
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    select(SessionRecord)
+                    .where(SessionRecord.user_id == user_id)
+                    .order_by(SessionRecord.last_seen_at.desc())
+                )
+            )
+
+    async def end_other_sessions(self, user_id: str, keep: str) -> None:
+        """Signs a person out of every browser but this one; their service tokens stay."""
+        async with self._sessionmaker() as session:
+            await session.execute(
+                delete(SessionRecord).where(
+                    SessionRecord.user_id == user_id, SessionRecord.id != keep
+                )
+            )
+            await session.commit()
 
     async def end_session(self, key: str) -> None:
         async with self._sessionmaker() as session:
@@ -528,9 +754,7 @@ class People:
         if touch and (row.last_used_at is None or now - aware(row.last_used_at) > SEEN_EVERY):
             row.last_used_at = now
         maker = await session.get(UserRecord, row.created_by_id)
-        if maker is None or (
-            maker.kind == "break_glass" and maker.totp_enc is None and await self.strict()
-        ):
+        if maker is None or locked(maker, await self.strict()):
             return None
         # Groups are refreshed only at sign-in; someone who stopped signing in may have left
         # them, so their group grants stop counting for their tokens.

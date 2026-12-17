@@ -46,6 +46,7 @@ SETTINGS_READS = (
     "/api/hub/oauth-clients",
     "/api/hub/address",
     "/api/hub/people",
+    "/api/hub/invites",
     "/api/hub/grants",
     "/api/hub/tokens",
     "/api/hub/sso",
@@ -55,7 +56,11 @@ SETTINGS_READS = (
     "/api/cloud/logins",
 )
 # Hub writes any signed-in person may send.
-ANYONE_WRITES = (re.compile(r"/api/hub/notices(/.*)?"), re.compile(r"/api/clusters/[^/]+/retry"))
+ANYONE_WRITES = (
+    re.compile(r"/api/hub/notices(/.*)?"),
+    re.compile(r"/api/clusters/[^/]+/retry"),
+    re.compile(r"/api/hub/me/(password|totp|totp/new|sessions)"),  # their own sign-in
+)
 SIGNED_IN = ("", "")
 # Mail and calendar accounts are personal (the routes check who owns each): Viewer on OmniKrux,
 # Email or Calendar sees their own; changing one (which reaches out to a server) takes Operator on

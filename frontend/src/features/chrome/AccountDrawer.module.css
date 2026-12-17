@@ -1,0 +1,9 @@
+.part { display: grid; gap: 12px; margin-top: 22px; }
+.part h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.part p { margin: 0; }
+.part code { font-family: var(--okx-font-code); font-size: 12px; user-select: all; overflow-wrap: anywhere; }
+.list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); }
+.list li { display: grid; gap: 2px; padding: 10px 14px; font-size: 13px; }
+.list li + li { border-top: 1px solid var(--okx-border); }
+.list small { color: var(--okx-text-muted); font-size: 12px; }
+.list li[data-current] b::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--okx-success); vertical-align: middle; }

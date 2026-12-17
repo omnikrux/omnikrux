@@ -7,7 +7,7 @@ export type Scope = { cluster?: string; namespace?: string; environment?: string
 export type Grant = { role: Role; app: string; scope: Scope | null };
 export type Me = {
   setup: "needed" | "done";
-  user: null | { id: string; kind: "user" | "token"; name: string; email: string | null; method: "sso" | "break_glass" | "token"; actor: string; totp?: boolean };
+  user: null | { id: string; kind: "user" | "token"; name: string; email: string | null; method: "sso" | "break_glass" | "password" | "token"; actor: string; totp?: boolean; password?: boolean };
   grants: Grant[];
   sso: { configured: boolean; provider: string | null; label: string | null };
 };
