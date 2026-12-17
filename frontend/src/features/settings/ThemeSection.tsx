@@ -34,7 +34,7 @@ function arrows<T>(items: readonly T[], i: number, pick: (v: T) => void) {
   };
 }
 
-/** Settings > General > Look: the Theme and the Accent, kept in this browser only. */
+/** Settings > Look: the Theme and the Accent, kept in this browser only. */
 export function ThemeSection() {
   const [theme, setChoice] = useState(savedTheme);
   const [accent, setAccentChoice] = useState(savedAccent);

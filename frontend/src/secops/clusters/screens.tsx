@@ -23,7 +23,7 @@ export function ClustersScreen({ operator }: { operator: boolean }) {
     <>
       <ClustersPage view={view} canFix={operator} busy={fix.isPending} error={fix.error ? failure(fix.error) : null}
         detail={id => (id === openId && detail.data ? toDetail(detail.data) : null)} onExpand={id => { fix.reset(); setOpenId(id); }} onOpenFix={fix.mutate}
-        onConnectCluster={() => { location.hash = "#/settings/kubernetes"; }} onConnectRepo={() => { location.hash = "#/secops/connections"; }} onTurnOn={k => { turnOn.reset(); setTurning(k); }} />
+        onConnectCluster={() => { location.hash = "#/settings/clusters"; }} onConnectRepo={() => { location.hash = "#/secops/connections"; }} onTurnOn={k => { turnOn.reset(); setTurning(k); }} />
       {turning && operator && <TurnOnDialog item={turning} view={view.kyverno} busy={turnOn.isPending} error={turnOn.error ? failure(turnOn.error) : null}
         onCancel={() => setTurning(null)} onSave={b => turnOn.mutate(turnOnBody(b, turning, kv.data), { onSuccess: () => setTurning(null) })} />}
     </>

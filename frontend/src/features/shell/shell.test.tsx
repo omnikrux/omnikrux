@@ -1148,19 +1148,20 @@ it("existing settings route shows global cloud sections and retains pinned kinds
 
   expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
   expect(location.hash).toBe("#/settings/kubernetes");
-  expect(screen.getByRole("tab", { name: "Kubernetes", selected: true })).toBeTruthy();
+  const menu = within(screen.getByRole("navigation", { name: "Settings sections" }));
+  expect(menu.getByRole("link", { current: "page" }).textContent).toBe("Kubernetes");
   const pins = screen.getByRole("region", { name: "Pinned kinds" });
   expect(pins.id).toBe("pinned-kinds");
   expect(within(pins).getByRole("button", { name: "Actions for Pods" })).toBeTruthy();
+  fireEvent.click(menu.getByRole("link", { name: "Cloud accounts" }));
   expect(screen.getByRole("heading", { name: "Cloud accounts" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Clusters" })).toBeTruthy();
+  fireEvent.click(menu.getByRole("link", { name: "Clusters" }));
   expect(await screen.findByText("West")).toBeTruthy();
-  fireEvent.click(screen.getByRole("tab", { name: "General" }));
-  expect(location.hash).toBe("#/settings");
+  fireEvent.click(menu.getByRole("link", { name: "Look" }));
+  expect(location.hash).toBe("#/settings/look");
   const browser = screen.getByRole("region", { name: "This browser" });
   expect(browser.id).toBe("this-browser");
   expect(within(browser).getByRole("alert").textContent).toContain("Your saved pinned kinds couldn't be read");
-  expect(screen.getByRole("heading", { name: "Security" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Clusters" })).toBeNull();
 });
 
@@ -1483,14 +1484,14 @@ it("a Settings tab named in the address wins over the remembered one, from any a
   try {
     history.replaceState(null, "", "/#/settings/calendar");
     renderShell();
-    await screen.findByRole("tab", { name: "Calendar", selected: true });
+    await screen.findByRole("link", { name: "Calendar", current: "page" });
     fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
     await screen.findByRole("heading", { name: "Audit log" });
     expect(location.hash).toBe("#/audit");
     history.pushState(null, "", "/#/settings/email");
     window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(await screen.findByRole("tab", { name: "Email", selected: true })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Email", current: "page" })).toBeTruthy();
     expect(location.hash).toBe("#/settings/email");
   } finally { hubFixture.current = bothRunning(); }
 });

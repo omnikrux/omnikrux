@@ -48,9 +48,9 @@ GRANT = {
     "proxmox": "Give the API token the PVEAuditor role on / to scan; changes need the privileges of what they change.",
     "vsphere": "Give the user the Read-only role on vCenter, with Propagate to children; changes need the privileges of what they change.",
 }
-SIGN_IN = "Sign in again in Settings, Kubernetes, Cloud accounts."
-NEW_TOKEN = "Replace the API token in Settings, Kubernetes, Cloud accounts."
-NEW_PASSWORD = "Replace the password in Settings, Kubernetes, Cloud accounts."
+SIGN_IN = "Sign in again in Settings, Cloud accounts."
+NEW_TOKEN = "Replace the API token in Settings, Cloud accounts."
+NEW_PASSWORD = "Replace the password in Settings, Cloud accounts."
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ def failure(exc: CloudError | None, provider: str) -> dict:
             "fix": "Check the network, then Refresh.",
         }
     if code == "certificate":
-        fix = "Replace the CA certificate in Settings, Kubernetes, Cloud accounts."
+        fix = "Replace the CA certificate in Settings, Cloud accounts."
         return {"code": code, "message": exc.message, "fix": fix}
     if code == "refused_host":
         fix = "Check OMNIKRUX_ONPREM_HOSTS, restart OmniKrux, then Refresh."

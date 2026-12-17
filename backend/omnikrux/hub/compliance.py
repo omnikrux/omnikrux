@@ -89,7 +89,7 @@ async def strict_notices(state: Any) -> None:
                 select(NoticeRecord.id).where(NoticeRecord.title == note).limit(1)
             )
         if shown is None:
-            await state.notices.add("hub", note, None, "#/settings", "warning")
+            await state.notices.add("hub", note, None, "#/settings/compliance", "warning")
 
 
 # Setting 11: plain connections
