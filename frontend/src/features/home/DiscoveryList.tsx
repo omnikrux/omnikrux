@@ -143,7 +143,7 @@ export function DiscoveryList({ accountId }: { accountId?: string }) {
       <button type="button" onClick={() => { void accounts.refetch(); void discovered.refetch(); }}>Try again</button>
     </p>}
     {pending && !loadError && <p role="status" className={s.muted}>Loading discovered clusters…</p>}
-    {!pending && !loadError && !visible.length && <p className={s.muted}><a href="#/settings/kubernetes">Connect a cloud account in Settings</a> to find its clusters.</p>}
+    {!pending && !loadError && !visible.length && <p className={s.muted}><a href="#/settings/cloud-accounts">Connect a cloud account in Settings</a> to find its clusters.</p>}
     {!discovered.isPending && visible.map(account => <DiscoveryGroup key={account.id} account={account}
       rows={grouped.get(account.id) ?? []} checked={checked} busy={working !== null} toggle={toggle} now={now} />)}
     {selected.length > 0 && <div className={s.actions}>

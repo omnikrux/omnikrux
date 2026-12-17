@@ -8,7 +8,9 @@ export function isKindKey(key: string): boolean {
 export const HUB_SECTIONS = ["address", "mail-accounts", "channels", "cloud-accounts"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
 export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "infra"] as const;
-export type SettingsTab = "general" | "accounts" | (typeof SETTINGS_TABS)[number];
+/** Every page of Settings, in menu order; the app pages are SETTINGS_TABS. */
+export type SettingsTab = "account" | "look" | "people" | "tokens" | "sessions" | "clusters" | "cloud-accounts" | "mail-accounts" | "channels"
+  | "address" | "sign-in" | "encryption" | "audit" | "compliance" | "apps" | (typeof SETTINGS_TABS)[number];
 export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
 /** One object in a kind's list (#kind=<kind>?cluster=&namespace=&name=&uid=): filtered to it, opened by uid. */
 export interface KindSelect { cluster: string; namespace?: string; name?: string; uid?: string }
@@ -65,7 +67,10 @@ export function dashboardHash(view: { id: string; time?: { from: string; to: str
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/settings") return { app: "settings" };
-  const settingsTab = /^#\/settings\/(general|accounts|kubernetes|monitoring|email|calendar|infra)$/.exec(hash);
+  // Addresses from before the section menu still open: General was the first page, Accounts held mail.
+  if (hash === "#/settings/general") return { app: "settings" };
+  if (hash === "#/settings/accounts") return { app: "settings", settingsTab: "mail-accounts" };
+  const settingsTab = /^#\/settings\/(account|look|people|tokens|sessions|clusters|sign-in|encryption|audit|compliance|apps|kubernetes|monitoring|email|calendar|infra)$/.exec(hash);
   if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
   const section = /^#\/settings\/(address|mail-accounts|channels|cloud-accounts)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
@@ -92,5 +97,5 @@ export function parseHash(hash: string): HashTarget {
 export function hashFor(app: import("./features/shell/workspace").AppId, tabId?: string): string {
   return `#/${app}${(app === "kubernetes" || app === "monitoring") && tabId ? `/${encodeURIComponent(tabId)}` : ""}`;
 }
-/** The address of a Settings tab: General is the bare Settings address. */
-export const settingsHash = (tab: SettingsTab) => tab === "general" ? "#/settings" : `#/settings/${tab}`;
+/** The address of a Settings page; without one, the bare Settings address (the first page you can see). */
+export const settingsHash = (tab?: SettingsTab) => tab ? `#/settings/${tab}` : "#/settings";

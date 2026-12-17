@@ -109,7 +109,7 @@ function SessionList() {
         return others === 1 ? "The other session is signed out." : `${others} other sessions are signed out.`;
       })}>Sign out everywhere else</button>
     </div>
-    <p className={h.sm}>Signing out elsewhere leaves your service tokens working. Stop those in Settings, Access.</p>
+    <p className={h.sm}>Signing out elsewhere leaves your service tokens working. Stop those in Settings, Service tokens.</p>
   </div>;
 }
 

@@ -232,7 +232,7 @@ export function Shell() {
   }, [switchApp]);
   const openKubernetes = useCallback(() => switchApp("kubernetes"), [switchApp]);
   const monitoringProps: MonitoringAppProps = {
-    tabs: ws.monitoring, nav: monitoringNav, dispatchTabs: dispatchMonitoring, onOpenSettings: openSettings, onOpenKubernetes: openKubernetes,
+    tabs: ws.monitoring, nav: monitoringNav, dispatchTabs: dispatchMonitoring, onOpenSettings: () => openAppSettings("clusters"), onOpenKubernetes: openKubernetes,
   };
   // An app's Settings tab has its own address, written first so the shell keeps it.
   const openAppSettings = useCallback((id: SettingsTab) => {
@@ -374,7 +374,7 @@ export function Shell() {
               ) : noAccess ? <AppStop title={`No access to ${appById(current)!.title} yet`} text={`Ask an administrator to grant you a role on ${appById(current)!.title}.`} />
                 : (
                 <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
-                  onRetry={() => retryApp(current)} onSettings={openSettings}
+                  onRetry={() => retryApp(current)} onSettings={() => openAppSettings("apps")}
                   render={(Entry) => kube ? (
                     <>
                       {ws.split && <div className={s.splitTools}><button type="button" onClick={closeSplit}>Close split</button></div>}

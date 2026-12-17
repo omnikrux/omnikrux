@@ -58,7 +58,7 @@ describe("Calendar settings: time zone", () => {
     await waitFor(() => expect(puts[0]).toEqual({ zone: "Europe/Paris", explicit: true }));
     await userEvent.click(await screen.findByRole("button", { name: "Use UTC" }));
     await waitFor(() => expect(puts[1]).toEqual({ zone: "UTC", explicit: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mail and calendars" }));
     expect(onOpen).toHaveBeenCalledWith("mail-accounts");
   });
 });
