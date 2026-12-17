@@ -32,6 +32,7 @@ from omnikrux.secops import (
     exploits,
     exposureapi,
     fixes,
+    hub_share,
     pipelines,
     scanner,
 )
@@ -120,6 +121,7 @@ def create_app(
     app.include_router(clusterapi.router)
     app.include_router(exposureapi.router)
     app.include_router(evidence.internal)
+    app.include_router(hub_share.internal)
     app.include_router(siem_api.router)
     app.include_router(sending_api.router)
     app.include_router(detections_api.router)
