@@ -52,13 +52,13 @@ APP_PREFIXES = {
 # Static, so an app that is down still counts and shows as not answered, never as having nothing.
 # shortcut: known apps only, add a heartbeat field when a third party app wants to share.
 APP_SHARES = {
-    "kubernetes": {"attention"},
+    "kubernetes": {"attention", "search"},
     "monitoring": {"attention"},
-    "email": set(),
-    "calendar": {"agenda"},
+    "email": {"search"},
+    "calendar": {"agenda", "search"},
     "infra": {"attention"},
-    "compliance": {"attention", "agenda"},
-    "secops": {"attention"},
+    "compliance": {"attention", "agenda", "search"},
+    "secops": {"attention", "search"},
 }
 # The apps the hub lends cloud credentials to (`/internal/cloud/...`).
 CLOUD_APPS = {"infra"}

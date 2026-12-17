@@ -122,7 +122,7 @@ function renderShell(){return render(<QueryClientProvider client={new QueryClien
 it("lists the built apps and marks the current app", () => {
   render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
   const nav = screen.getByRole("navigation", { name: "Apps" });
-  expect(nav.querySelectorAll("button")).toHaveLength(5);
+  expect(nav.querySelectorAll("button")).toHaveLength(6); // the logo, four apps (Kubernetes, Monitoring, Audit, Settings) and the names switch
   expect(screen.getByRole("button", { name: "Today" }).getAttribute("aria-keyshortcuts")).toBe("Alt+0");
   expect(screen.getByRole("button", { name: "Kubernetes" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("button", { name: "Monitoring" }).getAttribute("aria-keyshortcuts")).toBe("Alt+2");
@@ -1411,7 +1411,7 @@ it("the rail leaves out an app that is not installed, and shows only the hub's i
   expect(screen.queryByRole("button", { name: "Monitoring" })).toBeNull();
   expect(screen.getByRole("button", { name: "Kubernetes" })).toBeTruthy();
   rerender(<Rail app="settings" apps={undefined} onSelect={() => {}} />);
-  expect(Array.from(screen.getByRole("navigation", { name: "Apps" }).querySelectorAll("button")).map(b => b.getAttribute("aria-label"))).toEqual(["Today", "Audit log", "Settings"]);
+  expect(Array.from(screen.getByRole("navigation", { name: "Apps" }).querySelectorAll("button")).map(b => b.getAttribute("aria-label"))).toEqual(["Today", "Audit log", "Settings", "Show app names"]);
 });
 
 it("Alt+2 does nothing when Monitoring is not installed", async () => {
@@ -1595,4 +1595,28 @@ it("with a role on an app, screens that really fail to load still say so", async
     expect(await screen.findByRole("heading", { name: "Compliance's screens did not load" })).toBeTruthy();
     expect(screen.queryByText(/^No access/)).toBeNull();
   } finally { complianceBroken.current = false; quiet.mockRestore(); hubFixture.current = bothRunning(); }
+});
+
+it("the rail can show app names, and remembers it", () => {
+  localStorage.removeItem("omnikrux.rail.names");
+  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
+  const nav = screen.getByRole("navigation", { name: "Apps" });
+  expect(nav.getAttribute("data-names")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show app names" }));
+  expect(nav.getAttribute("data-names")).toBe("true");
+  expect(screen.getByRole("button", { name: "Hide app names" }).getAttribute("aria-expanded")).toBe("true");
+  expect(localStorage.getItem("omnikrux.rail.names")).toBe("1");
+  localStorage.removeItem("omnikrux.rail.names");
+});
+it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the other apps", () => {
+  const query = { matches: true, addEventListener() {}, removeEventListener() {} };
+  vi.stubGlobal("matchMedia", () => query);
+  const picked: string[] = [];
+  render(<Rail app="kubernetes" apps={[...bothRunning().apps, hubApp("calendar"), hubApp("calendar", { id: "email", title: "Email" } as never)]} onSelect={(a) => picked.push(a)} />);
+  const nav = screen.getByRole("navigation", { name: "Apps" });
+  expect(Array.from(nav.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Today", "Alerts", "On call", "Mail", "More"]);
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "More apps" })).getByRole("button", { name: "Kubernetes" }));
+  expect(picked).toEqual(["kubernetes"]);
+  expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });

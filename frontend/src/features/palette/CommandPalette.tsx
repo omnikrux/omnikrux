@@ -7,6 +7,7 @@ import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
+import { useAcrossSearch } from "./acrossSearch";
 import { KIND_GROUPS, MAX_RESULTS, buildCommands, rankCommands, type Command, type CommandGroup, type Place } from "./commands";
 import k from "../chrome/key.module.css";
 import s from "./CommandPalette.module.css";
@@ -155,7 +156,9 @@ export function CommandPalette({
   const kindsOnly = mode === "kinds" || split.kindsOnly;
   const pool = useMemo(() => (kindsOnly ? commands.filter((c) => KIND_GROUPS.has(c.group)) : commands), [kindsOnly, commands]);
   const ranked = useMemo(() => rankCommands(split.q, pool), [split.q, pool]);
-  const sections = useMemo(() => inGroups(ranked), [ranked]);
+  // What the other apps found is already matched by them; it follows the palette's own matches.
+  const across = useAcrossSearch(split.q, !kindsOnly);
+  const sections = useMemo(() => inGroups([...ranked, ...across.commands]), [ranked, across.commands]);
   const ordered = useMemo(() => sections.flatMap(([, cmds]) => cmds), [sections]);
   const at = ordered.length === 0 ? -1 : Math.min(active, ordered.length - 1);
   const suggestion = kindsOnly && split.q.trim() ? ordered[at] : undefined;
@@ -217,7 +220,7 @@ export function CommandPalette({
   };
 
   const title = mode === "kinds" ? "Jump to a kind" : "Commands";
-  const emptyWords = placesOnly ? `Nothing matches “${split.q.trim()}”. Try the name of an app or a cluster.` : null;
+  const emptyWords = placesOnly ? `Nothing matches “${split.q.trim()}”. Try a name, a subject or a setting.` : null;
   const total = pool.length;
   const capped = split.q.trim() === "" && total > MAX_RESULTS;
   let index = 0;
@@ -248,7 +251,7 @@ export function CommandPalette({
             aria-autocomplete="list"
             aria-activedescendant={at >= 0 ? optionId(at) : undefined}
             aria-label={mode === "kinds" ? "Kind" : placesOnly ? "Command or place" : "Command, kind or view"}
-            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : placesOnly ? "An app, a cluster or a view" : "A kind, an app, a cluster, or what to do with the selected row"}
+            placeholder={mode === "kinds" ? "deploy, svc, cm, a custom resource…" : placesOnly ? "Search apps, clusters, people, mail, events, findings, settings" : "A kind, an app, a cluster, or what to do with the selected row"}
             spellCheck={false}
             autoComplete="off"
             value={query}
@@ -302,6 +305,8 @@ export function CommandPalette({
               </div>
             );
           })}
+          {across.reading && <p className={s.empty}>Asking the other apps…</p>}
+          {across.missed.length > 0 && <p className={s.empty} role="status">{`Not read: ${across.missed.join(", ")}.`}</p>}
           {ordered.length === 0 && (emptyWords ? <p className={s.empty} role="status">{emptyWords}</p>
             : <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} slow={slowClusters} />)}
         </div>

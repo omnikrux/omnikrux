@@ -21,6 +21,7 @@ router = APIRouter()
 
 ASK_SECONDS = 4
 MOST_ITEMS = 50
+MOST_SEARCH = 20
 LINK = r"^#(/|kind=)\S{1,500}$"
 AGENDA_DAYS = 8
 
@@ -65,7 +66,24 @@ class AgendaAnswer(_Strict):
     partial: list[Gap] = Field(default=[], max_length=20)
 
 
-ANSWERS: dict[str, type[_Strict]] = {"attention": AttentionAnswer, "agenda": AgendaAnswer}
+class SearchItem(_Strict):
+    id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    detail: str | None = Field(default=None, max_length=300)
+    link: str = Field(pattern=LINK)
+    group: str = Field(min_length=1, max_length=40)
+
+
+class SearchAnswer(_Strict):
+    items: list[SearchItem] = Field(max_length=MOST_SEARCH)
+    partial: list[Gap] = Field(default=[], max_length=20)
+
+
+ANSWERS: dict[str, type[_Strict]] = {
+    "attention": AttentionAnswer,
+    "agenda": AgendaAnswer,
+    "search": SearchAnswer,
+}
 
 
 def _uses(identity: Identity | None, app_id: str) -> bool:
@@ -159,3 +177,11 @@ async def agenda(
         raise HTTPException(400, {"code": "bad_range", "message": message})
     query = {"start": start.isoformat(), "end": end.isoformat()}
     return await ask(request, "agenda", query)
+
+
+@router.get("/api/hub/across/search")
+async def search(request: Request, q: Annotated[str, Query(max_length=100)]) -> dict[str, Any]:
+    q = q.strip()
+    if not q:
+        raise HTTPException(400, {"code": "bad_query", "message": "Type something to search for."})
+    return await ask(request, "search", {"q": q})
