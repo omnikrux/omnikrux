@@ -20,6 +20,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
     return (
       <>
         <Head title="Security briefing" />
+        {sources && <Coverage total={sources.total} noun="source" gaps={sources.gaps} />}
         {top}
         <Empty title="No platform connected">
           Connect GitHub, GitLab or Azure DevOps and OmniKrux reads your pipeline files and Dockerfiles, then lists what to fix and why.

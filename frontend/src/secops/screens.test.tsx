@@ -68,6 +68,20 @@ const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
 });
 const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onReopen: vi.fn(), onAccept: vi.fn() };
 
+describe("overviewSources names and limits", () => {
+  it("is not held back by checks OmniKrux never does, and names each cluster", () => {
+    const place = (check: string) => ({ kind: "omnikrux", id: "o", name: "OmniKrux", read: true, read_at: null, reason: null, not_checked: [{ check, reason: "why" }] });
+    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [] });
+    expect(overviewSources([], [], [], { places: [place("mfa")] }).gaps).toHaveLength(1);
+    expect(overviewSources([], [], [], { images: [{ connection_id: "k1", field: "cluster", need: "prod: only part of its images could be read." }] }).gaps[0].name).toBe("Images, prod");
+  });
+
+  it("shows what was not read before any platform is connected", () => {
+    render(<Briefing connected={false} scan={{ state: "idle", last: null, repos: 0, failed: null }} findings={[]} repos={[]} sources={{ total: 2, gaps: [{ name: "prod", kind: "unreachable" }] }} onOpen={vi.fn()} onConnect={vi.fn()} onSeeAreas={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toBe("1 of 2 sources read, 1 unreachable");
+  });
+});
+
 describe("FindingPage", () => {
   it("shows the fix and opens the PR on click", () => {
     const onOpenFix = vi.fn();

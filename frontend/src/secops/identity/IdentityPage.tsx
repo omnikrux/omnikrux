@@ -42,7 +42,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   const name = (id: string) => data.places.find(p => p.id === id)?.name ?? id;
   const gaps: Gap[] = data.places.filter(p => !p.read || p.not_checked.length > 0).map(p => ({
     name: p.name, kind: p.read ? "partly" : "failed", href: placeHref(p.kind),
-    why: p.read ? p.not_checked.map(n => `${n.check.replaceAll("_", " ")} not checked (${n.reason})`).join("; ") : p.reason ?? p.not_checked[0]?.reason,
+    why: p.read ? "Not checked: " + p.not_checked.map(n => `${n.check.replaceAll("_", " ")} (${n.reason})`).join("; ") : p.reason ?? p.not_checked[0]?.reason,
   }));
   const readAt = data.places.map(p => p.read_at ?? "").sort().at(-1);
   const unread = data.places.filter(p => !p.read);

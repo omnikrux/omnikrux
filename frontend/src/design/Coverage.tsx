@@ -2,7 +2,7 @@
 import s from "./Coverage.module.css";
 
 export type GapKind = "unreachable" | "failed" | "never" | "partly";
-export interface Gap { name: string; kind: GapKind; why?: string | null; href?: string; onOpen?(newTab: boolean): void }
+export interface Gap { name: string; kind: GapKind; why?: string | null; n?: number; href?: string; onOpen?(newTab: boolean): void }
 
 const WORDS: Record<GapKind, string> = { unreachable: "unreachable", failed: "could not be read", never: "not read yet", partly: "partly read" };
 const MOST_MARKS = 24;
@@ -10,7 +10,8 @@ const SHOWN = 6;
 
 export function Coverage({ total, noun, gaps, when }: { total: number; noun: string; gaps: Gap[]; when?: string | null }) {
   if (total === 0) return null;
-  const read = total - gaps.filter((g) => g.kind !== "partly").length;
+  const sum = (list: Gap[]) => list.reduce((n, g) => n + (g.n ?? 1), 0); // one line may stand for n sources
+  const read = total - sum(gaps.filter((g) => g.kind !== "partly"));
   const item = (g: Gap, i: number) => (
     <li key={`${i}:${g.name}`}>
       {g.href ? <a href={g.href}>{g.name}</a>
@@ -20,7 +21,7 @@ export function Coverage({ total, noun, gaps, when }: { total: number; noun: str
     </li>
   );
   const counts = (Object.keys(WORDS) as GapKind[])
-    .map((k) => [gaps.filter((g) => g.kind === k).length, WORDS[k]] as const)
+    .map((k) => [sum(gaps.filter((g) => g.kind === k)), WORDS[k]] as const)
     .filter(([n]) => n > 0);
   return (
     <div className={s.line} data-gaps={gaps.length > 0 || undefined}>

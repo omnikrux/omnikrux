@@ -69,6 +69,7 @@
   background: none;
   font: inherit;
   font-weight: 600;
+  text-align: left;
   text-decoration: underline;
   cursor: pointer;
 }

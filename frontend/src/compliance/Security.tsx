@@ -163,9 +163,9 @@ function summaryCoverage(f: SecopsSummary, read?: SecurityRead) {
   });
   for (const [k, n] of unreadOf(f)) {
     const [one, many, page] = UNREAD[k];
-    gaps.push({ name: `${n} ${n === 1 ? one : many}`, kind: "failed", why: k === "platforms" ? "Not read in the last 7 days." : undefined, href: `#/secops/${page}` });
+    gaps.push({ name: `${n} ${n === 1 ? one : many}`, n, kind: "failed", why: k === "platforms" ? "Not read in the last 7 days." : undefined, href: `#/secops/${page}` });
   }
-  const sent = unreadOf(f).length;
+  const sent = unreadOf(f).reduce((sum, [, n]) => sum + n, 0);
   const clusters = Object.values(read?.clusters ?? {});
   for (const c of clusters) {
     const { counts, old } = imageReads(c);

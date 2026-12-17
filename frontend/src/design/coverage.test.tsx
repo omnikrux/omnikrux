@@ -28,3 +28,8 @@ describe("Coverage", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+it("a line that stands for several sources counts all of them", () => {
+  render(<Coverage total={9} noun="source" gaps={[{ name: "2 clusters", kind: "failed", n: 2 }, { name: "prod", kind: "unreachable" }]} />);
+  expect(screen.getByRole("status").textContent).toBe("6 of 9 sources read, 1 unreachable, 2 could not be read");
+});

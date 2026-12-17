@@ -75,6 +75,9 @@ interface OtherSources {
   places?: IdentityPlace[]; exposure?: ExposureApi["sources"];
   images?: { connection_id: string; field: string; need: string }[]; down?: Gap[];
 }
+// Checks OmniKrux never does (the Identity page says so): they do not make a place partly read here.
+const BY_DESIGN = new Set(["sso_mfa", "token_use"]);
+const full = (p: { read: boolean; not_checked: { check: string }[] }) => p.read && p.not_checked.every(n => BY_DESIGN.has(n.check));
 export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: ClustersApi["clusters"], other: OtherSources = {}) {
   const { places = [], exposure, images = [], down = [] } = other;
   const gaps: Gap[] = [];
@@ -93,17 +96,17 @@ export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: Cl
     gaps.push({ name: c.name, why: c.error ?? notes, href: "#/secops/clusters", kind: c.error ? "unreachable" : c.read_at ? "partly" : "never" });
   }
   for (const p of places) {
-    if (p.read && !p.not_checked.length) continue;
-    gaps.push({ name: `Identity, ${p.name}`, why: p.reason ?? p.not_checked[0]?.reason, href: "#/secops/identity", kind: p.read ? "partly" : "failed" });
+    if (full(p)) continue;
+    gaps.push({ name: `Identity, ${p.name}`, why: p.reason ?? p.not_checked.find(n => !BY_DESIGN.has(n.check))?.reason, href: "#/secops/identity", kind: p.read ? "partly" : "failed" });
   }
   const entries = [...(exposure?.clusters ?? []), ...(exposure?.clouds ?? [])];
   for (const e of entries.filter(e => !e.read))
     gaps.push({ name: `Exposure, ${e.name}`, why: e.reason, href: "#/secops/exposure", kind: "failed" });
   for (const g of images)
-    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? g.field}`, why: g.need, href: "#/secops/images", kind: "partly" });
+    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? (g.field === "cluster" && g.need.includes(": ") ? g.need.split(": ")[0] : g.field)}`, why: g.need, href: "#/secops/images", kind: "partly" });
   gaps.push(...down);
   // Every unread place above is in the total; places read in full count once.
-  const read = places.filter(p => p.read && !p.not_checked.length).length + entries.filter(e => e.read).length;
+  const read = places.filter(full).length + entries.filter(e => e.read).length;
   const listed = repos.filter(r => r.state === "checked").length + clusters.filter(c => c.read_at && !c.error && !c.notes?.length).length;
   return { total: gaps.length + read + listed, gaps };
 }
