@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "re
 import type { KindInfo } from "../../api/types";
 import { useSignedIn } from "../../api/session";
 import { useAnyGrant, useCan } from "../../api/useCan";
+import { MENU, HUB_ONLY } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -27,15 +28,6 @@ const AccessSettings = lazy(() => import("./access/AccessSettings"));
 type Section = "pinned-kinds" | "this-browser" | HubSection;
 type AppPage = (typeof SETTINGS_TABS)[number];
 
-const MENU: [string, [SettingsTab, string][]][] = [
-  ["You", [["account", "My account"], ["look", "Look"]]],
-  ["People", [["people", "People and roles"], ["tokens", "Service tokens"], ["sessions", "Sessions"]]],
-  ["Connections", [["clusters", "Clusters"], ["cloud-accounts", "Cloud accounts"], ["mail-accounts", "Mail and calendars"], ["channels", "Channels"]]],
-  ["OmniKrux", [["address", "Public address"], ["sign-in", "Sign-in"], ["encryption", "Security"], ["audit", "Audit log"], ["compliance", "Compliance mode"]]],
-  ["Apps", [["apps", "Apps and versions"], ["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["email", "Email"], ["calendar", "Calendar"], ["infra", "Cloud"]]],
-];
-/** The pages the hub answers only to a Viewer on OmniKrux: nobody else sees them. */
-const HUB_ONLY: SettingsTab[] = ["people", "tokens", "sessions", "cloud-accounts", "channels", "address", "sign-in", "encryption", "compliance"];
 const isAppPage = (p: SettingsTab): p is AppPage => (SETTINGS_TABS as readonly string[]).includes(p);
 /** The page that holds a section: its own, unless listed. */
 export const tabOf = (section?: Section): SettingsTab | undefined => section === "pinned-kinds" ? "kubernetes" : section === "this-browser" ? "look" : section;

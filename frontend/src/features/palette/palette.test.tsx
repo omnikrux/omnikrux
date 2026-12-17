@@ -303,3 +303,34 @@ describe("command palette", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Monitoring" }).getAttribute("aria-current")).toBe("page"));
   });
 });
+
+describe("search across the apps", () => {
+  const apps = (extra: object[]) => ({ read_at: "2026-12-17T08:00:00Z", apps: extra });
+  const open = () => render(<CommandPalette mode="all" kinds={[]} selection={null} placesOnly onKind={() => {}} onRowAction={() => {}} onAudit={() => {}} onClose={() => {}} />);
+
+  it("lists what the apps found under their own headings, opens its link, and names an app that did not answer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json(apps([
+      { id: "email", title: "Email", state: "answered", why: null, partial: [], items: [{ id: "m1", title: "Quarterly invoice", detail: "From Dana", link: "#/email/m1", group: "Mail" }] },
+      { id: "secops", title: "Security", state: "not_answered", why: "Security is not responding.", partial: [], items: [] },
+    ]))));
+    open();
+    fireEvent.change(input(), { target: { value: "invoice" } });
+    const mail = await within(palette()!).findByRole("option", { name: /Quarterly invoice/ });
+    expect(within(palette()!).getByText("Mail")).toBeTruthy();
+    expect(within(palette()!).getByText("Not read: Security.")).toBeTruthy();
+    fireEvent.click(mail);
+    expect(location.hash).toBe("#/email/m1");
+    expect(String((fetch as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])).toBe("/api/hub/across/search?q=invoice");
+  });
+
+  it("asks nothing for one letter, and says so when the hub itself cannot answer", async () => {
+    const f = vi.fn(() => Promise.resolve(new Response("{}", { status: 502, headers: { "content-type": "application/json" } })));
+    vi.stubGlobal("fetch", f);
+    open();
+    fireEvent.change(input(), { target: { value: "a" } });
+    await new Promise((r) => setTimeout(r, 350));
+    expect(f).not.toHaveBeenCalled();
+    fireEvent.change(input(), { target: { value: "zzzz" } });
+    expect(await within(palette()!).findByText("Not read: Other apps.")).toBeTruthy();
+  });
+});

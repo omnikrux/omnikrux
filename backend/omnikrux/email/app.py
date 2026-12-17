@@ -24,6 +24,7 @@ from omnikrux.config import Settings, load_settings
 from omnikrux.db import EMAIL_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.email import cache
 from omnikrux.email.accounts import AccountProblem
+from omnikrux.email.hub_share import internal as hub_share_internal
 from omnikrux.email.providers import DEFAULT_ENDPOINTS, Endpoints, ProviderError
 from omnikrux.email.router import router as email_router
 
@@ -160,6 +161,7 @@ def create_app(
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(email_router)
+    app.include_router(hub_share_internal)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

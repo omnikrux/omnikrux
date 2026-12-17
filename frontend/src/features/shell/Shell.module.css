@@ -1,4 +1,4 @@
-.shell { height:100vh; height:100dvh; display:grid; grid-template-columns:72px minmax(0,1fr); overflow:hidden; background:var(--bg); }
+.shell { height:100vh; height:100dvh; display:grid; grid-template-columns:auto minmax(0,1fr); overflow:hidden; background:var(--bg); }
 /* The page: the top bar on the floor, then the app in one island. Padded 10px top and right, 12px at the bottom, flush to the rail. */
 .content { min-width:0; min-height:0; display:flex; flex-direction:column; gap:10px; padding:10px 12px 12px 0; }
 .island { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--surf); border:1px solid var(--rule); border-radius:var(--okx-radius-xl); overflow:hidden; }

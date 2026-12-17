@@ -26,7 +26,7 @@ export type Compliance = {
 };
 
 export const useCompliance = () => useQuery({ queryKey: ["access", "compliance"], queryFn: () => getJson<Compliance>("/api/hub/compliance"), retry: false });
-export const usePeople = () => useQuery({ queryKey: ["access", "people"], queryFn: () => getJson<People>("/api/hub/people"), retry: false });
+export const usePeople = (enabled = true) => useQuery({ queryKey: ["access", "people"], queryFn: () => getJson<People>("/api/hub/people"), retry: false, enabled });
 export const useDirectory = () => useQuery({ queryKey: ["access", "directory"], queryFn: () => getJson<Directory>("/api/hub/sso/directory"), retry: false });
 export const useInvites = () => useQuery({ queryKey: ["access", "invites"], queryFn: () => getJson<Invite[]>("/api/hub/invites"), retry: false });
 export const useSso = () => useQuery({ queryKey: ["access", "sso"], queryFn: () => getJson<Sso>("/api/hub/sso"), retry: false });

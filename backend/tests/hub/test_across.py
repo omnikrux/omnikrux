@@ -160,3 +160,33 @@ async def test_an_app_that_stopped_is_not_answered_and_bad_ranges_are_refused(tm
             params={"start": "2026-12-17T00:00:00", "end": "2026-12-18T00:00:00"},
         )
         assert status == 422  # a time without a zone is refused
+
+
+async def test_search_asks_search_apps_with_the_trimmed_query_and_refuses_more_than_20(tmp_path):
+    hit = {
+        "id": "c1",
+        "title": "prod-eu-1",
+        "detail": None,
+        "link": "#kind=pods",
+        "group": "Clusters",
+    }
+    async with split(tmp_path, apps=()) as s:
+        socks = {"kubernetes": bind(), "calendar": bind()}
+        answers = {"kubernetes": {"items": [hit]}, "calendar": {"items": [hit] * 21}}
+        servers = [serving(fake_app(a, answers[a]), [socks[a]]) for a in socks]
+        for server in servers:
+            await server.__aenter__()
+        try:
+            for app_id, sock in socks.items():
+                await register(s, app_id, sock)
+            status, body = await call(
+                "GET", f"{s.public}/api/hub/across/search", params={"q": " prod "}
+            )
+            bad, _ = await call("GET", f"{s.public}/api/hub/across/search", params={"q": "  "})
+        finally:
+            for server in servers:
+                await server.__aexit__(None, None, None)
+    assert status == 200, body
+    assert by_id(body)["kubernetes"]["items"][0]["group"] == "Clusters"
+    assert by_id(body)["calendar"]["state"] == "failed"  # 21 items do not fit the model
+    assert bad == 400

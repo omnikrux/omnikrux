@@ -1,5 +1,6 @@
 """What Compliance tells the hub's Today view: open issues and a person's own due tasks."""
 
+import re
 from datetime import UTC, date, datetime
 
 from omnikrux.compliance.models import Task
@@ -66,3 +67,13 @@ async def test_agenda_compares_days_in_the_browsers_zone(comp, app_for):
     AgendaAnswer.model_validate(got)
     assert [i["id"] for i in got["items"]] == ["task:today"]
     assert got["items"][0]["start"] == "2030-01-01T00:00:00-05:00"
+
+
+async def test_search_finds_controls_by_id_or_title(comp, app_for):
+    got = (
+        await (await app_for("viewer")).get("/internal/hub/search", params={"q": " gov-1 "})
+    ).json()
+    assert got["items"][0]["id"] == "control:GOV-1" and got["items"][0]["group"] == "Controls"
+    assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", got["items"][0]["link"])
+    nobody = await (await app_for(None)).get("/internal/hub/search", params={"q": "gov"})
+    assert nobody.json() == {"items": [], "partial": []}
