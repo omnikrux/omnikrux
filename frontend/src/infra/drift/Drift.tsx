@@ -7,6 +7,7 @@ import { useNow } from "../../hooks/useNow";
 import { ago } from "../api";
 import { useEnvironments } from "../build/api";
 import { plural } from "../discovery/parts";
+import { Coverage, type Gap } from "../../design/Coverage";
 import { DRIFT_KEY, DRIFT_URL, type DriftSettings } from "../CloudSettings";
 import shared from "../Infra.module.css";
 import { addRule, decide, DECISIONS_KEY, getSource, removeRule, RULES_KEY, useDecisions, type Choice, type Decided, type Decision, type Rule, type Source } from "./api";
@@ -274,7 +275,11 @@ export default function Drift({ hash }: { hash: string }) {
   // Only code written from the cloud, or applied, can be compared with the cloud.
   const comparable = environments.filter(e => (e.from_cloud || e.last_apply_at) && (!chosen || e.id === chosen));
   const compared = comparable.filter(e => e.drift && e.drift.status !== "failed").length;
-  const notYet = comparable.length - compared - failed.length;
+  const notYet = comparable.filter(e => !e.drift).length;
+  const watched = environments.filter(e => comparable.includes(e) || failed.includes(e));
+  const gaps: Gap[] = watched.filter(e => !e.drift || e.drift.status === "failed").map(e => ({
+    name: `${e.service} / ${e.name}`, kind: e.drift ? "failed" : "never", why: e.drift?.message, href: `#/infra/build/${encodeURIComponent(e.id)}`,
+  }));
   const names = (list: typeof environments) => list.map(e => `${e.service} / ${e.name}`).join(", ");
 
   return (
@@ -302,7 +307,7 @@ export default function Drift({ hash }: { hash: string }) {
               <button type="button" className={shared.btn} aria-disabled={readingLog} onClick={() => { if (!readingLog) void client.refetchQueries({ queryKey: ["infra", "drift-source"] }); }}>Check the log again</button>
             </p>
           )}
-          {failed.length > 0 && <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> {names(failed)}, so changes there may be missing from this page.</span></p>}
+          <Coverage total={watched.length} noun="environment" gaps={gaps} when={data.checked_at ? ago(data.checked_at, now) : null} />
           {items.length > 0 ? (
             <ul className={`${shared.plain} ${styles.cards}`}>
               {items.map(d => <Card key={d.id} d={d} siblings={items.filter(o => o.id !== d.id && o.environment_id === d.environment_id && o.key === d.key)} onLog={onLog} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} service={environments.find(e => e.id === d.environment_id)?.service} onDone={onDone} />)}
@@ -315,9 +320,9 @@ export default function Drift({ hash }: { hash: string }) {
                   : !data.checked_at ? "No drift to show. No check has run yet."
                   : !loaded ? "Nothing to decide."
                   : unchecked.length > 0 ? `Nothing to decide here, but Build still shows ${names(unchecked)} as drifted. A put-back plan changes nothing until you apply it.`
-                  : failed.length > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`
                   : compared === 0 ? "Nothing has been compared yet."
-                  : `No drift. ${compared === 1 ? "1 environment matches its" : `${compared} environments match their`} code as of the last check (${ago(data.checked_at, now)}).${notYet > 0 ? ` ${plural(notYet, "environment")} not checked yet.` : ""}`}</p>}
+                  : failed.length > 0 || notYet > 0 ? `No drift in what could be checked, as of ${ago(data.checked_at, now)}.`
+                  : `No drift. ${compared === 1 ? "1 environment matches its" : `${compared} environments match their`} code as of the last check (${ago(data.checked_at, now)}).`}</p>}
               {operator && <button type="button" className={shared.btn} aria-disabled={checking} onClick={() => { if (!checking) checkNow(); }}>Check now</button>}
               {checking && <p role="status">Checking every environment now.</p>}
             </div>

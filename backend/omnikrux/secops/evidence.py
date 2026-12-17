@@ -117,6 +117,24 @@ async def detections_part(session, now) -> dict | None:
             "falco_clusters": sum(k.startswith("src:falco:") for k in sources)}  # fmt: skip
 
 
+async def unread_part(session) -> dict[str, int]:
+    """How many sources of each kind were not read, so a count of none is not taken as clean."""
+    detection = await session.scalars(
+        select(DetectionState.data).where(DetectionState.key.like("src:%"))
+    )
+
+    async def count(table, *where) -> int:
+        return await session.scalar(select(func.count()).select_from(table).where(*where))
+
+    return {
+        "repos": await count(Repo, Repo.listed, Repo.state != "checked"),
+        "clusters": await count(ClusterSummary, ClusterSummary.error.is_not(None)),
+        "identity": await count(IdentityPlace, ~IdentityPlace.read),
+        "exposure": await count(ExposureSource, ~ExposureSource.read),
+        "detections": sum(d.get("state") == "error" for d in detection),
+    }
+
+
 @internal.get("/evidence")
 async def evidence(request: Request) -> dict:
     """Open findings by area and severity, with the scan, SIEM and detection setup, for the
@@ -156,4 +174,5 @@ async def evidence(request: Request) -> dict:
             "fix_prs_open": await count(Fix, Fix.status == "open"),
             "siem": await siem_part(session),
             "detections": await detections_part(session, now),
+            "unread": await unread_part(session),
         }

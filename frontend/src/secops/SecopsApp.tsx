@@ -18,10 +18,14 @@ import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
-  toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
+  overviewSources, toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
   useFinding, useFindings, useOpenFix, useReopen, useRepos, useScan, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
+import { useExposure } from "./exposure/api";
+import { useIdentity } from "./identity/api";
+import { useImages } from "./images/api";
+import type { Gap } from "../design/Coverage";
 
 const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", "siem", "detections"] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
@@ -64,13 +68,20 @@ export default function SecopsApp() {
   const findings = (open.data?.findings ?? []).map(f => toFinding(f, now, clusterNames(cl.data)));
   const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
   const loading = conns.isPending;
+  const identity = useIdentity(), exposure = useExposure(), images = useImages();
+  const down: Gap[] = ([["Clusters", "clusters", cl], ["Identity", "identity", identity], ["Exposure", "exposure", exposure], ["Images", "images", images]] as const)
+    .flatMap(([name, page, q]) => q.error ? [{ name, why: failure(q.error), href: `#/secops/${page}`, kind: "unreachable" as const }] : []);
+  // Only once every answer is in: a source still loading is not a source that was read.
+  const sources = repos.data && open.data && [cl, identity, exposure, images].every(q => q.data || q.error)
+    ? overviewSources(repos.data, connections, cl.data?.clusters ?? [], { places: identity.data?.places, exposure: exposure.data?.sources, images: images.data?.not_checked, down }) : undefined;
 
   let body;
   if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
+  else if (at.page === "overview" && !at.finding && connections.length > 0 && open.isPending) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
+    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} sources={sources} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;

@@ -1,3 +1,7 @@
+import type { Gap } from "../design/Coverage";
+import type { ClustersApi } from "./clusters/api";
+import type { ExposureApi } from "./exposure/api";
+import type { IdentityPlace } from "./identity/api";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson } from "../api/http";
 import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanView, Severity } from "./model";
@@ -65,6 +69,46 @@ export function toDetail(f: FullApi, platform: string, repoScore: number | null,
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
   return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
+}
+/** What the Overview's numbers rest on: every repo, connected platform and cluster, and the ones not read. */
+interface OtherSources {
+  places?: IdentityPlace[]; exposure?: ExposureApi["sources"];
+  images?: { connection_id: string; field: string; need: string }[]; down?: Gap[];
+}
+// Checks OmniKrux never does (the Identity page says so): they do not make a place partly read here.
+const BY_DESIGN = new Set(["sso_mfa", "token_use"]);
+const full = (p: { read: boolean; not_checked: { check: string }[] }) => p.read && p.not_checked.every(n => BY_DESIGN.has(n.check));
+export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: ClustersApi["clusters"], other: OtherSources = {}) {
+  const { places = [], exposure, images = [], down = [] } = other;
+  const gaps: Gap[] = [];
+  for (const r of repos) {
+    if (r.state === "checked") continue;
+    gaps.push({ name: r.full_name, why: r.note, href: "#/secops/repos",
+      kind: r.state === "partly" ? "partly" : r.state === "error" ? "failed" : "never" });
+  }
+  // A platform whose scan failed, or that has no repo yet and never finished one, is a source of its own.
+  const platforms = conns.filter(c => c.scan?.state === "failed" || (!c.scan?.finished_at && !repos.some(r => r.connection_id === c.id)));
+  for (const c of platforms)
+    gaps.push({ name: c.name, why: c.scan?.error, href: "#/secops/connections", kind: c.scan?.state === "failed" ? "failed" : "never" });
+  for (const c of clusters) {
+    const notes = c.notes?.join(" ");
+    if (c.read_at && !c.error && !notes) continue;
+    gaps.push({ name: c.name, why: c.error ?? notes, href: "#/secops/clusters", kind: c.error ? "unreachable" : c.read_at ? "partly" : "never" });
+  }
+  for (const p of places) {
+    if (full(p)) continue;
+    gaps.push({ name: `Identity, ${p.name}`, why: p.reason ?? p.not_checked.find(n => !BY_DESIGN.has(n.check))?.reason, href: "#/secops/identity", kind: p.read ? "partly" : "failed" });
+  }
+  const entries = [...(exposure?.clusters ?? []), ...(exposure?.clouds ?? [])];
+  for (const e of entries.filter(e => !e.read))
+    gaps.push({ name: `Exposure, ${e.name}`, why: e.reason, href: "#/secops/exposure", kind: "failed" });
+  for (const g of images)
+    gaps.push({ name: `Images, ${conns.find(c => c.id === g.connection_id)?.name ?? clusters.find(c => g.need.startsWith(`${c.name}: `))?.name ?? (g.field === "cluster" ? "running images" : g.field)}`, why: g.need, href: "#/secops/images", kind: "partly" });
+  gaps.push(...down);
+  // Every unread place above is in the total; places read in full count once.
+  const read = places.filter(full).length + entries.filter(e => e.read).length;
+  const listed = repos.filter(r => r.state === "checked").length + clusters.filter(c => c.read_at && !c.error && !c.notes?.length).length;
+  return { total: gaps.length + read + listed, gaps };
 }
 export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   id: c.id, platform: PLATFORM[c.kind], label: c.name, mode: c.mode, excludes: c.excluded,

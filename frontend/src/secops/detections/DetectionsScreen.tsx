@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { failure } from "../../api/http";
+import { Coverage, type Gap, type GapKind } from "../../design/Coverage";
 import { SEVERITIES } from "../model";
 import { Empty, Head, Sev } from "../parts";
 import { KEY } from "../api";
@@ -34,7 +35,7 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
         <button className="okx-btn okx-btn--sm" onClick={refresh}>Refresh</button>
       </div>
       <Head title="Detections">{sub}</Head>
-      <StatusBar rows={src.data} />
+      <StatusBar rows={src.data} onView={setView} />
       {view === "detections" && <List operator={operator} rows={src.data} onView={setView} />}
       {view === "rules" && <Rules admin={admin} />}
       {view === "sources" && <Sources rows={src.data} error={src.error} admin={admin} />}
@@ -42,19 +43,28 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
   );
 }
 
-function StatusBar({ rows }: { rows?: SourceRow[] }) {
+/** What the rules could read: a source that is not set up or installed is not one of them. */
+function sourceCoverage(rows: SourceRow[]) {
+  // "not_read" without an error is a log left unread on purpose (a managed cluster's paid audit log).
+  const used = rows.filter(r => r.state !== "not_installed" && r.state !== "not_set_up" && (r.state !== "not_read" || r.error));
+  const gaps: Gap[] = used.flatMap((r): Gap[] => {
+    const kind: GapKind | null = r.error ? "failed" : !r.last_read_at || r.state === "waiting" ? "never" : null;
+    return kind ? [{ name: r.source === "omnikrux" ? SOURCE_NAME[r.source] : `${SOURCE_NAME[r.source]}, ${r.place}`, kind, why: r.error ?? r.note }] : [];
+  });
+  return { total: used.length, gaps };
+}
+
+function StatusBar({ rows, onView }: { rows?: SourceRow[]; onView: (v: View) => void }) {
   if (!rows) return null;
-  const logs = rows.filter(r => r.source === "omnikrux" || r.source === "cloud" || r.source === "events");
-  const bad = logs.filter(r => r.error).length;
-  const falco = rows.filter(r => r.source === "falco");
+  const { total, gaps } = sourceCoverage(rows);
   const last = rows.map(r => r.last_read_at).filter(Boolean).sort().pop() ?? null;
+  const falco = rows.filter(r => r.source === "falco");
+  const without = falco.filter(r => r.state === "not_installed").length;
   return (
-    <div className={d.bar}>
-      <span><b>{logs.length - bad} of {logs.length}</b> log sources reading</span>
-      {bad > 0 && <span className="w"><b>{bad}</b> failing</span>}
-      <span>Falco on <b>{falco.filter(r => r.state !== "not_installed" && !r.error).length} of {falco.length}</b> clusters</span>
-      <span>Last read <b>{last ? when(last) : "not yet"}</b></span>
-    </div>
+    <>
+      <Coverage total={total} noun="source" when={last ? when(last) : null} gaps={gaps.map(g => ({ ...g, onOpen: () => onView("sources") }))} />
+      {without > 0 && <p className={s.tiny}>Falco is on {falco.length - without} of {falco.length} clusters.</p>}
+    </>
   );
 }
 
@@ -70,7 +80,9 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
   useEffect(() => { if (f.state === "open" && !shown.length && hasNextPage && !isFetchingNextPage) void fetchNextPage(); }, [f.state, shown.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const set = (p: Partial<Filters>) => { setF({ ...f, ...p }); setOpen(null); };
   const pickRange = (r: string) => { setRange(r); set({ hours: RANGES.find(x => x[0] === r)![2] }); };
-  const off = (rows ?? []).filter(r => r.error);
+  const read = rows && sourceCoverage(rows);
+  const whole = !!read && read.gaps.length === 0;
+  const span = RANGES.find(x => x[0] === range)![1].toLowerCase().replace("last ", "");
   const none = !!rows && rows.length === 0;
   return (
     <>
@@ -86,9 +98,8 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
         <div className={s.seg} role="group" aria-label="Time range">{RANGES.map(([k, l]) => <button key={k} aria-pressed={range === k} onClick={() => pickRange(k)}>{l}</button>)}</div>
       </div>
       {none && <p className={d.note}><b>Not connected:</b> no source has been read yet. <a href="#/secops/detections" onClick={e => { e.preventDefault(); onView("sources"); }}>See Sources</a>.</p>}
-      {off.map(r => <p key={r.key} className={d.note} data-bad=""><b>{SOURCE_NAME[r.source]}{r.source === "cloud" || r.source === "events" || r.source === "falco" ? `, ${r.place}` : ""} not read.</b> {r.error}</p>)}
       {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p>
-        : !shown.length && !hasNextPage && !f.source && !f.rule && f.state === "open" && !f.severity ? <Empty title={`Nothing matched in the last ${RANGES.find(x => x[0] === range)![1].toLowerCase().replace("last ", "")}`}>The rules read {rows?.length ?? 0} sources and found nothing to report. New detections show here as they arrive.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></span></Empty>
+        : !shown.length && !hasNextPage && !f.source && !f.rule && f.state === "open" && !f.severity ? <Empty title={whole ? `Nothing matched in the last ${span}` : "Nothing matched in what was read"}>{whole ? `The rules read ${read.total} ${read.total === 1 ? "source" : "sources"} and found nothing to report.` : "Some sources were not read, so this is not a clean result for them."} New detections show here as they arrive.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => onView("rules")}>See the rules</button></span></Empty>
         : !shown.length && hasNextPage ? <p role="status" className={s.tiny}>Looking further back...</p>
         : !shown.length ? <Empty title="No detection matches these filters">Widen the time range or clear the filters.<span style={{ display: "block", marginTop: 12 }}><button className="okx-btn okx-btn--sm" onClick={() => { setF(NO_FILTER); setRange("7d"); }}>Clear filters</button></span></Empty>
         : (

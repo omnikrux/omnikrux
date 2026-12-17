@@ -1,0 +1,86 @@
+/* What a summary could read: one mark per source, a missing one is hollow. Never green. */
+.line {
+  margin: 10px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.line[data-gaps] .sum {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.marks i {
+  width: 6px;
+  height: 12px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1.5px var(--warn);
+}
+
+.marks i[data-read] {
+  background: var(--ink-3);
+  box-shadow: none;
+}
+
+.when {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.gaps {
+  margin: 4px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--warn);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.gaps li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.gaps a,
+.gaps button,
+.gaps b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.gaps button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gaps a:focus-visible,
+.gaps button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.more summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}

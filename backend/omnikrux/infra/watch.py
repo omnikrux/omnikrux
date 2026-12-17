@@ -64,6 +64,7 @@ class Watcher:
         self.problems: dict[str, str] = {}  # account id to why its last read failed
         self.pending: dict[str, set[datetime]] = {}  # environment id to write times to check
         self.watched_at: datetime | None = None
+        self.tried = 0  # accounts the last round had something to read for
 
     async def loop(self) -> None:
         while True:
@@ -79,6 +80,7 @@ class Watcher:
             if not (await drift.setting_of(session)).drift_watch:
                 await session.commit()
                 self.read, self.problems, self.pending, self.watched_at = {}, {}, {}, None
+                self.tried = 0
                 return
             index = await self.index(session)
             regions = {
@@ -97,12 +99,13 @@ class Watcher:
                 places.setdefault(account_id, set()).add(place)
             await session.commit()
         listed = await state.hub_cloud.accounts()
-        now, problems = state.clock(), {}
+        now, problems, tried = state.clock(), {}, 0
         for account in listed:
             held = index.get(account["id"])
             reader = getattr(state.debuggers.get(account["provider"]), "writes", None)
             if not held or reader is None:
                 continue
+            tried += 1
             if account["provider"] == "azure":
                 scopes = sorted({n.split("/")[2] for n in held if n.startswith("/subscriptions/")})
             elif account["provider"] in ("gcp", "oci", "cloudflare"):
@@ -135,7 +138,7 @@ class Watcher:
             for at, names in events:
                 for environment_id in {e for n in names for m in names_of(n) for e in held.get(m, ())}:  # fmt: skip
                     self.pending.setdefault(environment_id, set()).add(utc(at))
-        self.problems, self.watched_at = problems, now
+        self.problems, self.watched_at, self.tried = problems, now, tried
         await self.check_pending()
 
     async def index(self, session) -> dict[str, dict[str, set[str]]]:

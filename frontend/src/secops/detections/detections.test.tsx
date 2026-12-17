@@ -56,6 +56,18 @@ describe("DetectionsScreen", () => {
     show();
     expect(await screen.findByText(/Nothing matched/)).toBeTruthy();
   });
+  it("with one source down says so and gives no clean result (X69)", async () => {
+    items = [];
+    const real = globalThis.fetch;
+    const row = (key: string, source: string, place: string, error: string | null) => ({ key, source, place, state: error ? "error" : "ok", last_read_at: "2026-12-17T08:00:00Z", error });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).includes("/detections/sources")
+      ? Promise.resolve(new Response(JSON.stringify([row("omnikrux", "omnikrux", "OmniKrux", null), row("events:c1", "events", "prod", "The cluster did not answer."), { ...row("k8saudit:c1", "k8saudit", "prod", null), state: "not_read" }]), { status: 200 }))
+      : real(url, init));
+    show();
+    expect(await screen.findByText("1 of 2 sources read, 1 could not be read")).toBeTruthy();
+    expect(screen.getByText("The cluster did not answer.")).toBeTruthy();
+    expect(await screen.findByText("Nothing matched in what was read")).toBeTruthy();
+  });
   it("turns a rule off for an admin and keeps the switch read only for others", async () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Rules" }));

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { overviewSources } from "./api";
 import { Briefing } from "./Briefing";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
@@ -33,11 +34,27 @@ describe("Briefing", () => {
     expect(onOpen).toHaveBeenCalledWith("b");
   });
   it("shows a clean state, never fake rows, and says partly checked and not scored", () => {
-    render(<Briefing {...props} />);
+    render(<Briefing {...props} sources={{ total: 3, gaps: [] }} />);
     expect(screen.getByText("Nothing open")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getAllByText("Partly checked").length).toBe(2);
     expect(screen.getByText("Not scored")).toBeTruthy();
+  });
+  it("with one source down says what was read, never Nothing open (X69)", () => {
+    const sources = overviewSources(
+      [{ id: "r1", connection_id: "c1", full_name: "web", state: "checked", note: null, score: 90, open: null }],
+      [], [{ id: "k", name: "prod", read_at: null, error: "The API did not answer.", cis: null as never, notes: [] }]);
+    render(<Briefing {...props} sources={sources} />);
+    expect(screen.getByRole("status").textContent).toContain("1 of 2 sources read, 1 unreachable");
+    expect(screen.getByRole("link", { name: "prod" }).getAttribute("href")).toBe("#/secops/clusters");
+    expect(screen.getByText("Nothing found in what was read")).toBeTruthy();
+    expect(screen.queryByText("Nothing open")).toBeNull();
+  });
+  it("counts an unread cloud account and a partly read cluster (X69)", () => {
+    const sources = overviewSources([], [], [{ id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: ["Secrets were not read."] }],
+      { places: [{ id: "p", kind: "aws", name: "aws-main", read: false, read_at: null, reason: "Sign in again.", not_checked: [] }] });
+    expect(sources.total).toBe(2);
+    expect(sources.gaps.map(g => [g.name, g.kind])).toEqual([["prod", "partly"], ["Identity, aws-main", "failed"]]);
   });
   it("says findings fill in while a scan runs", () => {
     render(<Briefing {...props} scan={{ state: "running", done: 1, total: 3 }} />);
@@ -50,6 +67,23 @@ const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
   edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, ...over,
 });
 const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onReopen: vi.fn(), onAccept: vi.fn() };
+
+describe("overviewSources names and limits", () => {
+  it("is not held back by checks OmniKrux never does, and names each cluster", () => {
+    const place = (check: string) => ({ kind: "omnikrux", id: "o", name: "OmniKrux", read: true, read_at: null, reason: null, not_checked: [{ check, reason: "why" }] });
+    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [] });
+    expect(overviewSources([], [], [], { places: [place("mfa")] }).gaps).toHaveLength(1);
+    const prod = { id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: [] };
+    const img = (need: string) => overviewSources([], [], [prod], { images: [{ connection_id: "x", field: "cluster", need }] }).gaps[0].name;
+    expect(img("prod: only part of its images could be read.")).toBe("Images, prod");
+    expect(img("Vulnerability report pending for 4 running images: not counted.")).toBe("Images, running images");
+  });
+
+  it("shows what was not read before any platform is connected", () => {
+    render(<Briefing connected={false} scan={{ state: "idle", last: null, repos: 0, failed: null }} findings={[]} repos={[]} sources={{ total: 2, gaps: [{ name: "prod", kind: "unreachable" }] }} onOpen={vi.fn()} onConnect={vi.fn()} onSeeAreas={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toBe("1 of 2 sources read, 1 unreachable");
+  });
+});
 
 describe("FindingPage", () => {
   it("shows the fix and opens the PR on click", () => {

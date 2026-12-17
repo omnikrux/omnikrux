@@ -125,7 +125,7 @@ async def test_a_cloudtrail_write_checks_only_the_environment_holding_it(infra):
     assert t.checked == ["a", "m"]
     body = await settings(t)
     assert body["watch"] is True and body["watched_at"] == NOW.isoformat()
-    assert body["watch_problems"] == []
+    assert body["watch_problems"] == [] and body["watch_accounts"] == 2
 
 
 async def test_an_azure_activity_log_write_on_a_child_checks_its_environment(infra):
@@ -256,6 +256,7 @@ async def test_an_unreadable_state_or_an_account_scanning_no_region_never_stops_
     assert (await settings(t))["watch_problems"] == [
         {"account_id": "aws1", "message": watch.NO_REGION}
     ]
+    assert (await settings(t))["watch_accounts"] == 2  # the one not read counts as tried
 
 
 async def test_a_refused_read_is_a_watch_problem_and_the_switch_turns_watching_off(infra):
@@ -270,6 +271,7 @@ async def test_a_refused_read_is_a_watch_problem_and_the_switch_turns_watching_o
     off = await t.infra.client.put("/api/infra/drift/settings", json={"watch": False})
     assert off.status_code == 200, off.text
     assert off.json()["watch"] is False and off.json()["watch_problems"] == []
+    assert off.json()["watch_accounts"] == 0
     assert off.json()["watched_at"] is None and off.json()["hours"] == 6
     asked = len(t.logs["aws"].asked)
     await t.state.watcher.tick()

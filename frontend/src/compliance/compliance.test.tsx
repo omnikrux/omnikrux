@@ -609,8 +609,32 @@ describe("Summary and clusters", () => {
     secops = { generated_at: at(0), areas: [], connections: 1, scanned_repos: 1, accepted: 0, siem: null, detections: null };
     go("#/compliance/security");
     show();
-    expect(await screen.findByText("Not read: edge")).toBeTruthy();
+    expect(await screen.findByText("1 of 2 sources read, 1 unreachable")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "edge" })).toBeTruthy();
     expect(screen.getByText("2 critical")).toBeTruthy();
+  });
+
+  it("never calls an area nobody scanned clear (X69)", async () => {
+    view = scanned;
+    security = { clusters: {}, cloud: null };
+    secops = { generated_at: at(0), areas: [{ area: "code", open: { critical: 0, high: 0, medium: 0, low: 0 }, overdue: 0, last_scan_at: null }], connections: 1, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("0 of 1 source read, 1 not read yet")).toBeTruthy();
+    expect(screen.getByText("Not scanned")).toBeTruthy();
+    expect(screen.queryByText("Clear")).toBeNull();
+  });
+
+  it("counts what Security could not read and calls no such area clear (X69)", async () => {
+    view = scanned;
+    security = { clusters: {}, cloud: null };
+    secops = { generated_at: at(0), areas: [{ area: "code", open: { critical: 0, high: 0, medium: 0, low: 0 }, overdue: 0, last_scan_at: at(0) }], connections: 2, connections_stale: 1, unread: { repos: 2, clusters: 0 }, scanned_repos: 1, accepted: 0, siem: null, detections: null };
+    go("#/compliance/security");
+    show();
+    expect(await screen.findByText("1 of 4 sources read, 3 could not be read")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "2 repositories" })).toBeTruthy();
+    expect(screen.getByText("Not all read")).toBeTruthy();
+    expect(screen.queryByText("Clear")).toBeNull();
   });
 
   it("never calls a cluster with old reports clear", async () => {

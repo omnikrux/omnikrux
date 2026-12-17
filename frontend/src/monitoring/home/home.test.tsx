@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { alertsKeys, type FiringOut, type OverviewOut, type RuleOut } from "../alerts/api";
 import type { GroupOut, HealthOut, LinkOut, ProjectOut, SourceOut } from "../api/types";
-import { healthSummary } from "./MonitoringHome";
+import { sourceCoverage } from "./MonitoringHome";
 import { recordRecent } from "./recent";
 import { installFakeMonitoringApi, type FakeMonitoringState } from "../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject } from "../test/renderMonitoringApp";
@@ -188,7 +188,32 @@ describe("Monitoring Home", () => {
   it("an unreachable source shows a warning instead of All quiet (M20 R1)", async () => {
     seedHealthy({ health: { s1: health("up", 5), s2: health("down", 0, "connection refused") }, overview: overviewOf({}) });
     renderMonitoringApp();
-    expect(await screen.findByRole("button", { name: /1 source can't be reached/ })).toBeTruthy();
+    expect(await screen.findByText("1 of 2 sources read, 1 unreachable")).toBeTruthy();
+    expect(screen.queryByText(/All quiet/)).toBeNull();
+  });
+
+  it("health that stops answering hides All quiet (X69)", async () => {
+    seedHealthy({ health: { s1: health("up", 5), s2: health("up", 5) }, overview: overviewOf({}) });
+    const view = renderMonitoringApp();
+    expect(await screen.findByText(/All quiet/)).toBeTruthy();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).includes("/sources/health")
+      ? Promise.resolve(new Response("{}", { status: 500 })) : real(url, init));
+    await act(() => view.client.invalidateQueries());
+    expect(await screen.findByText(/Source health couldn't be read just now/)).toBeTruthy();
+    expect(screen.queryByText(/All quiet/)).toBeNull();
+  });
+
+  it("a source never checked, or a rule that can't be checked, gives no All quiet (X69)", async () => {
+    const api = seedHealthy({ health: { s1: health("up", 5), s2: health("unknown") }, overview: overviewOf({}) });
+    const view = renderMonitoringApp();
+    expect(await screen.findByText("1 of 2 sources read, 1 not read yet")).toBeTruthy();
+    expect(screen.queryByText(/All quiet/)).toBeNull();
+    view.unmount();
+    api.state.health = { s1: health("up", 5), s2: health("up", 5) };
+    api.state.overview = overviewOf({}, { cant_check: 1 });
+    renderMonitoringApp();
+    expect(await screen.findByRole("button", { name: "1 rule can't be checked right now." })).toBeTruthy();
     expect(screen.queryByText(/All quiet/)).toBeNull();
   });
 
@@ -304,10 +329,11 @@ describe("Monitoring Home", () => {
   });
 });
 
-describe("healthSummary", () => {
+describe("sourceCoverage", () => {
   it("counts up, down and unknown", () => {
     const sources = [source("a", "A"), source("b", "B"), source("c", "C")];
-    expect(healthSummary(sources, { a: health("up"), b: health("down") })).toEqual({ up: 1, down: 1, unknown: 1 });
+    const out = sourceCoverage(sources, { a: health("up"), b: health("down") }, () => {});
+    expect([out.total, out.gaps.map((g) => g.kind)]).toEqual([3, ["unreachable", "never"]]);
   });
 });
 

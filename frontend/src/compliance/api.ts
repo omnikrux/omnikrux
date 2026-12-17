@@ -31,8 +31,11 @@ export interface Evidence extends ScanRow { facts: { unread?: string; settings?:
 
 // What Security's evidence read gave the scan (secops/evidence.py): counts and ids only.
 export interface SecopsArea { area: string; open: Record<"critical" | "high" | "medium" | "low", number>; overdue: number; last_scan_at: string | null }
+export type Unread = "repos" | "clusters" | "identity" | "exposure" | "detections";
 export interface SecopsSummary {
   generated_at: string; areas: SecopsArea[]; connections: number; scanned_repos: number; accepted: number;
+  connections_stale?: number;
+  unread?: Partial<Record<Unread, number>>; // absent in scans kept before it was sent
   siem: { sending: boolean; destinations: number; wazuh_linked: boolean; last_sent_at: string | null } | null;
   detections: { rules_on: number; rules_total: number; last_7_days: { critical: number; high: number }; critical_new_over_7_days: number; falco_clusters: number } | null;
 }

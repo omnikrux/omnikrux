@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy } from "./api";
+import { Coverage, type Gap } from "../design/Coverage";
+import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy, type Unread } from "./api";
 import s from "./Compliance.module.css";
 import { day, Load, when } from "./Process";
 
@@ -74,12 +75,24 @@ const AREA: Record<string, [string, string]> = {
 };
 const LEVELS = ["critical", "high", "medium", "low"] as const;
 
-function Row({ a }: { a: SecopsArea }) {
+// What Security could not read: the word for it, its Security page and the areas it feeds.
+const UNREAD: Record<Unread | "platforms", [string, string, string, string[]]> = {
+  platforms: ["code platform", "code platforms", "connections", ["cicd", "dockerfile", "platform", "runs", "code"]],
+  repos: ["repository", "repositories", "repos", ["cicd", "dockerfile", "platform", "runs", "code"]],
+  clusters: ["cluster", "clusters", "clusters", ["clusters"]],
+  identity: ["identity place", "identity places", "identity", ["identity"]],
+  exposure: ["exposure source", "exposure sources", "exposure", ["exposure"]],
+  detections: ["detection source", "detection sources", "detections", ["detections"]],
+};
+const unreadOf = (f: SecopsSummary) => (Object.keys(UNREAD) as (keyof typeof UNREAD)[])
+  .map(k => [k, (k === "platforms" ? f.connections_stale : f.unread?.[k]) ?? 0] as const).filter(([, n]) => n > 0);
+
+function Row({ a, unread }: { a: SecopsArea; unread: boolean }) {
   const [label, page] = AREA[a.area] ?? [a.area, "findings"];
   const total = LEVELS.reduce((n, k) => n + a.open[k], 0);
   return (
     <li className={s.li}>
-      <span className={s.badge} data-g={a.open.critical ? "blocks" : total ? "warn" : "done"}>{a.open.critical ? `${a.open.critical} critical` : total ? `${total} open` : "Clear"}</span>
+      <span className={s.badge} data-g={a.open.critical ? "blocks" : total || unread || !a.last_scan_at ? "warn" : "done"}>{a.open.critical ? `${a.open.critical} critical` : total ? `${total} open` : !a.last_scan_at ? "Not scanned" : unread ? "Not all read" : "Clear"}</span>
       <span>
         <b>{label}</b>
         <span className={s.count}>{LEVELS.map(k => `${a.open[k]} ${k}`).join(", ")}{a.overdue > 0 && `, ${a.overdue} overdue`}</span>
@@ -98,6 +111,8 @@ function Summary({ id }: { id: string }) {
       // Not on, or on and not answering: the four pages stay.
       if (!isSummary(f)) return <Read id={id} page="vulnerabilities" head={<div className={s.head}><h2>{SECURITY_TITLE.vulnerabilities}</h2></div>} />;
       const { siem, detections: d } = f;
+      const unread = unreadOf(f);
+      const missed = new Set(unread.flatMap(([k]) => UNREAD[k][3]));
       return (
         <>
           <section className={s.island}>
@@ -105,10 +120,11 @@ function Summary({ id }: { id: string }) {
             <p className={s.lede}>{SUMMARY_LEDE}</p>
             <p className={s.hint}>Security reported this on {when(f.generated_at)}. Read by the scan of {when(scan.finished_at)}. <a href={`#/compliance/scans/${encodeURIComponent(id)}`}>See this scan's evidence</a></p>
           </section>
+          <Coverage {...summaryCoverage(f, scan.facts.security)} noun="source" when={when(scan.finished_at)} />
           {scan.facts.security && <ClusterImages read={scan.facts.security} />}
           <section className={s.island} aria-labelledby="sec-areas">
             <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
-            {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} />)}</ul>
+            {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} unread={missed.has(a.area)} />)}</ul>
               : <Empty title="Security has not scanned yet">Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</Empty>}
           </section>
           <section className={s.island} aria-labelledby="sec-feeds">
@@ -120,7 +136,7 @@ function Summary({ id }: { id: string }) {
                 <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
               </li>
               <li className={s.li}>
-                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : "No critical waiting"}</span>
+                <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total && !missed.has("detections") ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : missed.has("detections") ? "Not all read" : "No critical waiting"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
                 <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
               </li>
@@ -132,21 +148,45 @@ function Summary({ id }: { id: string }) {
   );
 }
 
-/** The area counts below leave image vulnerabilities out, and can't say which clusters were not read. */
+const imageReads = (c: ClusterRead) => {
+  const v = "error" in c || "error" in c.trivy || !c.trivy.installed ? undefined : c.trivy.vulnerabilities;
+  const counts = v && !("error" in v) ? v : undefined;
+  const newest = !("error" in c) && !("error" in c.trivy) && c.trivy.installed ? c.trivy.newest : undefined;
+  return { counts, old: !!counts && (!newest || daysSince(newest) >= OLD_DAYS) };
+};
+
+/** What the summary rests on: each area Security scanned or not, and each cluster's image reports. */
+function summaryCoverage(f: SecopsSummary, read?: SecurityRead) {
+  const gaps: Gap[] = f.areas.filter(a => !a.last_scan_at).map(a => {
+    const [name, page] = AREA[a.area] ?? [a.area, "findings"];
+    return { name, kind: "never", href: `#/secops/${page}` };
+  });
+  for (const [k, n] of unreadOf(f)) {
+    const [one, many, page] = UNREAD[k];
+    gaps.push({ name: `${n} ${n === 1 ? one : many}`, n, kind: "failed", why: k === "platforms" ? "Not read in the last 7 days." : undefined, href: `#/secops/${page}` });
+  }
+  const sent = unreadOf(f).reduce((sum, [, n]) => sum + n, 0);
+  const clusters = Object.values(read?.clusters ?? {});
+  for (const c of clusters) {
+    const { counts, old } = imageReads(c);
+    const href = "#/compliance/vulnerabilities";
+    if ("error" in c) gaps.push({ name: c.name, kind: "unreachable", why: c.error, href });
+    else if (!counts) gaps.push({ name: c.name, kind: "never", why: "No image reports from this cluster.", href });
+    else if (old) gaps.push({ name: c.name, kind: "partly", why: "Image reports are not current.", href });
+  }
+  return { total: f.areas.length + sent + clusters.length, gaps };
+}
+
+/** The area counts below leave image vulnerabilities out. */
 function ClusterImages({ read }: { read: SecurityRead }) {
   const list = Object.entries(read.clusters);
   if (!list.length) return null;
-  const unread = list.filter(([, c]) => "error" in c);
   return (
     <section className={s.island} aria-labelledby="sec-clusters">
       <div className={s.head}><h2 id="sec-clusters">Image vulnerabilities in clusters</h2></div>
-      {unread.length > 0 && <div className={s.alert} role="alert"><div><b>Not read: {unread.map(([, c]) => c.name).join(", ")}</b>Findings for {unread.length === 1 ? "this cluster" : "these clusters"} may be missing, so a count on this page is not a clean result.</div></div>}
       <p className={s.lede}>What Trivy Operator reported to the scan. The counts by area below do not include these.</p>
       <ul className={s.plain}>{list.map(([id, c]) => {
-        const v = "error" in c || "error" in c.trivy || !c.trivy.installed ? undefined : c.trivy.vulnerabilities;
-        const counts = v && !("error" in v) ? v : undefined;
-        const newest = !("error" in c) && !("error" in c.trivy) && c.trivy.installed ? c.trivy.newest : undefined;
-        const old = !!counts && (!newest || daysSince(newest) >= OLD_DAYS);
+        const { counts, old } = imageReads(c);
         return (
           <li key={id} className={s.li}>
             <span className={s.badge} data-g={!counts || old ? "warn" : counts.critical ? "blocks" : counts.high ? "warn" : "done"}>{!counts ? "Not read" : old ? "Not current" : counts.critical ? `${counts.critical} critical` : counts.high ? `${counts.high} high` : "Clear"}</span>

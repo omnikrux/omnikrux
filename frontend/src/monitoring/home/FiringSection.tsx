@@ -4,6 +4,8 @@
 
 import { useCan } from "../../api/useCan";
 import { failure } from "../../api/http";
+import { Coverage, type Gap } from "../../design/Coverage";
+import { ago } from "../../features/shell/NoticeBell";
 import { useAlertOverview, type FiringOut, type OverviewOut } from "../alerts/api";
 import { staleStateWords } from "../alerts/page/words";
 import type { ProjectOut } from "../api/types";
@@ -19,14 +21,12 @@ export function useFreshOverview(): OverviewOut | undefined {
 
 export const quietWords = (rules: number) =>
   rules === 0 ? "All quiet · no alert rules yet" : rules === 1 ? "All quiet · 1 rule, not firing" : `All quiet · ${rules} rules, none firing`;
-export const sourcesDownWords = (n: number) =>
-  n === 1 ? "1 source can't be reached, so what is firing may be out of date." : `${n} sources can't be reached, so what is firing may be out of date.`;
 export const cantCheckWords = (n: number) => (n === 1 ? "1 rule can't be checked right now." : `${n} rules can't be checked right now.`);
 
 interface Props {
   projects: ProjectOut[];
-  /** Sources known to be unreachable now: nothing reads as quiet while there are any. */
-  down: number;
+  /** What the sources could be read for; undefined until it is known. Nothing reads as quiet without it, or with a gap. */
+  sources?: { total: number; gaps: Gap[]; checkedAt: string | null };
   onOpen(view: MonitoringView, newTab: boolean): void;
 }
 
@@ -55,7 +55,7 @@ function FiringRow({ row, project, onOpen }: { row: FiringOut; project: ProjectO
   );
 }
 
-export function FiringSection({ projects, down, onOpen }: Props) {
+export function FiringSection({ projects, sources, onOpen }: Props) {
   const query = useAlertOverview();
   const overview = query.data;
   if (!overview) {
@@ -66,6 +66,7 @@ export function FiringSection({ projects, down, onOpen }: Props) {
   const { counts, engine } = overview;
   const byId = new Map(projects.map((p) => [p.id, p]));
   const enginePoor = !engine.enabled || engine.behind > 0 || !engine.running;
+  const quiet = sources?.gaps.length === 0 && counts.cant_check === 0 && !enginePoor && !stale;
   return (
     <div className={s.alertsBlock}>
       {overview.firing.length > 0 ? (
@@ -75,12 +76,11 @@ export function FiringSection({ projects, down, onOpen }: Props) {
             {overview.firing.map((row) => <FiringRow key={`${row.rule_id}:${row.target_id}`} row={row} project={byId.get(row.project_id)} onOpen={onOpen} />)}
           </ul>
         </section>
-      ) : down === 0 && (
+      ) : quiet && (
         <p className={s.quiet}><i className={s.quietDot} aria-hidden="true" />{quietWords(counts.rules)}</p>
       )}
-      {down > 0 && (
-        <button type="button" className={s.warnLine} onClick={(e) => onOpen({ page: "sources" }, e.ctrlKey || e.metaKey)}>{sourcesDownWords(down)}</button>
-      )}
+      {sources && <Coverage total={sources.total} noun="source" gaps={sources.gaps}
+        when={sources.checkedAt ? ago(sources.checkedAt) : null} />}
       {counts.cant_check > 0 && (
         <button type="button" className={s.warnLine} onClick={(e) => onOpen({ page: "alerts" }, e.ctrlKey || e.metaKey)}>{cantCheckWords(counts.cant_check)}</button>
       )}
