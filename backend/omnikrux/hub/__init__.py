@@ -48,6 +48,18 @@ APP_PREFIXES = {
     "compliance": ("/api/compliance",),
     "secops": ("/api/secops",),
 }
+# What each app answers when the hub asks for a person (`omnikrux.hub.across`, the X71 contract).
+# Static, so an app that is down still counts and shows as not answered, never as having nothing.
+# shortcut: known apps only, add a heartbeat field when a third party app wants to share.
+APP_SHARES = {
+    "kubernetes": {"attention"},
+    "monitoring": {"attention"},
+    "email": set(),
+    "calendar": {"agenda"},
+    "infra": {"attention"},
+    "compliance": {"attention", "agenda"},
+    "secops": {"attention"},
+}
 # The apps the hub lends cloud credentials to (`/internal/cloud/...`).
 CLOUD_APPS = {"infra"}
 

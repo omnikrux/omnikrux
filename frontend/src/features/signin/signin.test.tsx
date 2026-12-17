@@ -160,7 +160,7 @@ describe("invite link", () => {
     await userEvent.type(screen.getByLabelText("Password again"), "a long enough password");
     await userEvent.type(screen.getByLabelText("6-digit code from the app"), "123456");
     await userEvent.click(screen.getByRole("button", { name: "Join and sign in" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    await waitFor(() => expect(window.location.hash).toBe("#/today"));
     const sent = f.mock.calls.filter(([u]) => u === "/api/hub/signin/invite").map((c) => JSON.parse(String(c[1]?.body)));
     expect(sent).toEqual([{ token: "secret-abcdefghijklmnopqrstu", password: "a long enough password", totp_key: key.totp_key, code: "123456" }]);
   });

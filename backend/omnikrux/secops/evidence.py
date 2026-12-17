@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
 from omnikrux.secops.detections.rules import RULES
+from omnikrux.secops.exposureapi import fix_first
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
@@ -26,6 +27,7 @@ from omnikrux.secops.models import (
 )
 from omnikrux.secops.router import iso
 from omnikrux.secops.scanner import SEVERITY_ORDER
+from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal")
 AREAS = ("cicd", "dockerfile", "platform", "identity", "runs", "images", "code", "clusters",
@@ -176,3 +178,48 @@ async def evidence(request: Request) -> dict:
             "detections": await detections_part(session, now),
             "unread": await unread_part(session),
         }
+
+
+_HUB_SEVERITY = {"critical": "critical", "high": "critical", "medium": "warning"}
+
+
+@internal.get("/hub/attention")
+async def hub_attention(request: Request) -> dict:
+    """The hub's Today view (X71): the person's Fix first list, for a person who may open Security."""
+    if not can(identity_of(request), "secops", "viewer"):
+        return {"items": [], "partial": []}
+    async with request.app.state.sessionmaker() as session:
+        names = dict(
+            (await session.execute(select(ClusterSummary.cluster_id, ClusterSummary.name)))
+            .tuples()
+            .all()
+        )
+
+    def place(text: str | None) -> str | None:
+        # A live finding's place starts with its cluster id; people read the cluster's name, as Security shows it.
+        head, sep, rest = (text or "").partition("/")
+        return (f"{names.get(head, head)}{sep}{rest}"[:300]) or None
+
+    items = [
+        {
+            "id": f"finding:{f['id']}",
+            "severity": _HUB_SEVERITY.get(f["severity"], "info"),
+            "label": "Finding",
+            "title": f["title"][:200],
+            "detail": place(f["place"]),
+            # a Cloud entry is no finding of its own: it opens in the exposure page
+            "link": "#/secops/exposure"
+            if f["target"]["kind"] == "cloud"
+            else f"#/secops/finding/{f['id']}",
+            "at": f["first_seen"],
+        }
+        for f in (await fix_first(request))["items"]
+    ]
+    rank = ("critical", "warning", "info")
+    items.sort(
+        key=lambda i: (
+            rank.index(i["severity"]),
+            -(datetime.fromisoformat(i["at"]).timestamp() if i["at"] else 0),
+        )
+    )
+    return {"items": items[:50], "partial": []}

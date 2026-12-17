@@ -12,6 +12,8 @@
 .notice[data-unread]::before { content: ""; position: absolute; left: -7px; top: 14px; width: 5px; height: 5px; border-radius: 50%; background: var(--okx-accent); }
 .notice a { color: var(--focus); }
 .notice .sm { display: block; }
+.level { height: 18px; padding: 0 6px; margin-right: 2px; font-size: 11px; }
+.level[data-level="warning"] { background: var(--okx-warning-bg); color: var(--okx-warning); }
 .btn { padding: 4px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surf); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
 .btn:hover { background: var(--surf-2); color: var(--ink); }
 .btn:disabled { opacity: .5; background: var(--surf); color: var(--ink-2); cursor: default; }

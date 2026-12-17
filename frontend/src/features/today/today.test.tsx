@@ -1,0 +1,127 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TodayView } from "./TodayView";
+import { agendaParts, attentionRows, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
+
+const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
+const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
+
+describe("reading the apps' answers", () => {
+  it("lists answered items worst first, newest first, and keeps setup items out", () => {
+    const rows = attentionRows([
+      answer("monitoring", [item("a", { severity: "info" }), item("setup"), item("b", { severity: "critical", at: "2026-12-17T08:00:00Z" })]),
+      answer("secops", [item("c", { severity: "critical", at: "2026-12-17T09:00:00Z" })]),
+      answer("infra", [item("d")], { state: "failed", why: "It answered in a form OmniKrux cannot read." }),
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(["c", "b", "a"]);
+    expect(rows[0].appTitle).toBe("Secops");
+  });
+
+  it("turns silence and partial answers into gaps, never into all clear", () => {
+    expect(gapsOf([
+      answer("monitoring", []),
+      answer("infra", [], { state: "not_answered", why: "Infra took too long to answer." }),
+      answer("secops", [], { state: "failed", why: "Bad form." }),
+      answer("kubernetes", [], { partial: [{ name: "prod", why: null }, { name: "dev", why: null }] }),
+    ])).toEqual([
+      { name: "Infra", kind: "unreachable", why: "Infra took too long to answer." },
+      { name: "Secops", kind: "failed", why: "Bad form." },
+      { name: "Kubernetes", kind: "partly", why: "Could not read prod, dev." },
+    ]);
+  });
+
+  it("says whether an app is set up only from its own answer", () => {
+    expect(setupOf([answer("monitoring", [item("setup")])], "monitoring")).toBe("todo");
+    expect(setupOf([answer("monitoring", [item("x")])], "monitoring")).toBe("done");
+    expect(setupOf([answer("monitoring", [], { state: "not_answered" })], "monitoring")).toBe("unknown");
+    expect(setupOf([], "monitoring")).toBe("absent");
+    expect(setupOf(undefined, "monitoring")).toBe("unknown");
+  });
+
+  it("splits my work from who is on call now", () => {
+    const at = (h: number) => `2026-12-17T${String(h).padStart(2, "0")}:00:00Z`;
+    const a = (id: string, kind: AgendaItem["kind"], start: string, end: string | null): AgendaItem => ({ id, kind, title: id, detail: null, start, end, link: null, shared: kind !== "meeting" && kind !== "task" });
+    const parts = agendaParts([answer("calendar", [
+      a("shift-now", "on_call", at(6), at(18)), a("shift-next", "on_call", at(18), at(23)),
+      a("done-meeting", "meeting", at(7), at(8)), a("later", "meeting", at(14), at(15)), a("window", "window", at(22), at(23)),
+    ]), answer("compliance", [a("task", "task", at(12), null)])], new Date(at(10)));
+    expect(parts.onCallNow.map((i) => i.id)).toEqual(["shift-now"]);
+    expect(parts.onCallNext?.id).toBe("shift-next");
+    expect(parts.mine.map((i) => i.id)).toEqual(["task", "later", "window"]);
+    // Later the same evening the first shift is over and the next one holds.
+    const evening = agendaParts([answer("calendar", [a("shift-now", "on_call", at(6), at(18)), a("shift-next", "on_call", at(18), at(23))])], new Date(at(19)));
+    expect(evening.onCallNow.map((i) => i.id)).toEqual(["shift-next"]);
+    expect(evening.onCallNext).toBeNull();
+  });
+
+  it("keeps a task due today all day, and sends days in the browser's own zone", () => {
+    const now = new Date(2026, 11, 17, 22, 30);
+    const due = { id: "t", kind: "task" as const, title: "Review", detail: null, start: startOfDay(now).toISOString(), end: null, link: null, shared: false };
+    expect(agendaParts([answer("compliance", [due])], now).mine).toHaveLength(1);
+    const sent = localIso(startOfDay(now));
+    expect(sent).toMatch(/^2026-12-17T00:00:00[+-]\d\d:\d\d$/);
+    expect(Date.parse(sent)).toBe(startOfDay(now).getTime());
+  });
+});
+
+describe("the Today page", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+  function serve(routes: Record<string, unknown>) {
+    const fetch = vi.fn(async (url: string) => {
+      const hit = Object.entries(routes).find(([prefix]) => url.startsWith(prefix));
+      return hit ? new Response(JSON.stringify(hit[1]), { status: 200, headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify({ detail: `no route ${url}` }), { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+  const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TodayView /></QueryClientProvider>);
+  const me = (grants: { role: string; app: string }[]) => ({ setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: grants.map((g) => ({ ...g, scope: null })), sso: { configured: false, provider: null, label: null } });
+
+  it("shows what needs attention, who did not answer, and the first steps for an administrator", async () => {
+    serve({
+      "/api/hub/me": me([{ role: "admin", app: "omnikrux" }, { role: "viewer", app: "monitoring" }]),
+      "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [
+        answer("monitoring", [item("r1", { title: "Disk almost full", severity: "critical" }), item("setup")]),
+        answer("infra", [], { title: "Cloud", state: "not_answered", why: "Cloud is not responding." }),
+      ] },
+      "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] },
+      "/api/audit": { records: [], next_before: null },
+      "/api/hub/people": { users: [{ id: "u1", kind: "sso", name: "Ana", email: null, groups: [], last_seen_at: null }], grants: [] },
+      "/api/hub/invites": [],
+      "/api/clusters": [{ id: "c1" }],
+      "/api/cloud/accounts": [],
+      "/api/hub/accounts": { accounts: [] },
+    });
+    show();
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    expect(await within(attention).findByText("Disk almost full")).toBeTruthy();
+    expect(within(attention).getByRole("status").textContent).toBe("1 of 2 apps read, 1 unreachable");
+    expect(within(attention).getByText("Cloud is not responding.")).toBeTruthy();
+    expect(within(attention).getByRole("link", { name: "Open Disk almost full" }).getAttribute("href")).toBe("#/monitoring/alerts/r1");
+    expect(within(attention).queryByText("Item setup")).toBeNull();
+
+    const start = screen.getByRole("region", { name: "Get started" });
+    expect(await within(start).findByText("1 of 5 done")).toBeTruthy();
+    expect(within(start).getByRole("link", { name: "Set up" }).getAttribute("href")).toBe("#/monitoring/sources");
+    fireEvent.click(within(start).getByRole("button", { name: "Hide this list" }));
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+    expect(localStorage.getItem("omnikrux.today.getStarted.hidden")).toBe("1");
+  });
+
+  it("asks nothing it may not read for someone without OmniKrux roles", async () => {
+    const fetch = serve({
+      "/api/hub/me": me([{ role: "viewer", app: "monitoring" }]),
+      "/api/hub/across/attention": { read_at: new Date().toISOString(), apps: [answer("monitoring", [])] },
+      "/api/hub/across/agenda": { read_at: new Date().toISOString(), apps: [] },
+    });
+    show();
+    expect(await screen.findByText("Nothing needs attention right now.")).toBeTruthy();
+    expect(screen.getByText("Recent changes are shown to auditors and administrators.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Team" })).toBeNull();
+    expect(fetch.mock.calls.some(([u]) => String(u).startsWith("/api/audit") || String(u).startsWith("/api/hub/people"))).toBe(false);
+  });
+});

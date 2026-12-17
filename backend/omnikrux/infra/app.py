@@ -32,6 +32,7 @@ from omnikrux.infra import (
     debug,
     drift,
     grade,
+    hub_share,
     identity,
     places,
     snapshots,
@@ -168,6 +169,7 @@ def create_app(
     app.include_router(api_v1.router)  # before the UI routes: none may shadow /v1
     app.include_router(router)
     app.include_router(grade.internal)
+    app.include_router(hub_share.internal)
     app.include_router(access.internal)
     app.include_router(identity.internal)
     app.include_router(agents.internal)

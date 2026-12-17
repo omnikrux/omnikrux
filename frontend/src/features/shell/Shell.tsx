@@ -86,6 +86,7 @@ const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "in
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
+const TodayView = lazy(() => import("../today/TodayView").then(m => ({ default: m.TodayView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
 /** In Monitoring, Ctrl K and the top bar's box go to its Find (MonitoringApp listens; the same literal there). */
 const findInMonitoring = () => window.dispatchEvent(new Event("omnikrux:monitoring-find"));
@@ -142,14 +143,14 @@ export function Shell() {
   const hubApps = memberOnly ? hub.data?.apps.filter(a => a.id === "compliance") : hub.data?.apps;
   const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
   const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
-  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
+  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : ws.app === "today" || ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
   const email = current === "email";
   const calendar = current === "calendar";
   const anyRole = useAnyGrant(current);
   // The hub refuses an app's files to anyone without a grant on it. Audit and Settings are the shell's own.
-  const noAccess = current !== "audit" && current !== "settings" && !anyRole;
+  const noAccess = current !== "today" && current !== "audit" && current !== "settings" && !anyRole;
   // Cloud, Compliance and Security take no props from the shell.
   const infra = current === "infra" || current === "compliance" || current === "secops";
   const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
@@ -313,7 +314,7 @@ export function Shell() {
     // The app keys work from an input too (Monitoring's search box holds focus on a new Home tab), but
     // not when the key types a character, as Mac Option+digit does. Editors keep every key.
     if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && e.target instanceof HTMLInputElement))) return;
-    if (app) { if (app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
+    if (app) { if (app === "today" || app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     if (noAccess) return;
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
@@ -390,6 +391,10 @@ export function Shell() {
                     </>
                   ) : infra ? (() => { const Infra = Entry as ComponentType<Record<string, never>>; return <Infra />; })() : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
               )
+            ) : current === "today" ? (
+              <ViewBoundary key="today" label="Today">
+                <TodayView />
+              </ViewBoundary>
             ) : current === "audit" ? (
               <ViewBoundary key="audit" label="the audit log">
                 <AuditView filters={ws.audit.filters} onFilters={(filters) => dispatch({ type: "auditFilters", filters })} />

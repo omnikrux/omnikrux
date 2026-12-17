@@ -53,7 +53,7 @@ export function WorkspaceTabs({ app, tabs, active, clusters, kinds, onActivate, 
   // Monitoring draws its own tabs inside the app.
   if (app === "monitoring") return null;
   if (app !== "kubernetes") {
-    const title = app === "audit" ? "Audit log" : "Settings";
+    const title = app === "audit" ? "Audit log" : app === "today" ? "Today" : "Settings";
     return <div className={s.strip} role="tablist" aria-label={`${title} tabs`} data-page-keys>
       <button role="tab" aria-selected="true" className={s.tab}>{title}</button>
     </div>;

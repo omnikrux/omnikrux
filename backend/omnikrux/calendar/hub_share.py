@@ -1,0 +1,167 @@
+"""What the hub reads from Calendar for one person's agenda (hub relay, read only, not audited):
+their own meetings, who is on call and maintenance or freeze windows. Never more than the
+person's own Calendar views show."""
+
+import asyncio
+from datetime import UTC, datetime, time, timedelta
+from itertools import pairwise
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import select
+
+from omnikrux.calendar.events import MAX_DAYS
+from omnikrux.calendar.models import Shift, Window, utc
+from omnikrux.calendar.providers import ProviderError
+from omnikrux.calendar.zones import get_zone
+from omnikrux.security.identity import can, identity_of
+
+internal = APIRouter(prefix="/internal")
+
+MOST = 50
+WAIT = 2.5
+KINDS = {"maintenance": "Maintenance", "code_freeze": "Code freeze"}
+
+
+def _bad() -> HTTPException:
+    return HTTPException(400, "start and end must be times with a zone, end after start")
+
+
+def _read(value: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise _bad() from None
+    if moment.tzinfo is None:
+        raise _bad()
+    return moment.astimezone(UTC)
+
+
+@internal.get("/hub/agenda")
+async def agenda(start: str, end: str, request: Request) -> dict:
+    first, last = _read(start), _read(end)
+    if last <= first or last - first > timedelta(days=MAX_DAYS):
+        raise _bad()
+    person = identity_of(request)
+    if not can(person, "calendar", "viewer"):
+        return {"items": [], "partial": []}
+    state = request.app.state
+    items: list[dict] = []
+    partial: list[dict] = []
+    async with state.sessionmaker() as session:
+        zone = await get_zone(session)
+        shifts = await session.scalars(
+            select(Shift).where(
+                Shift.starts_at < last.replace(tzinfo=None),
+                Shift.ends_at > first.replace(tzinfo=None),
+            )
+        )
+        windows = await session.scalars(
+            select(Window).where(
+                (
+                    (Window.kind == "maintenance")
+                    & (Window.starts_at < last.replace(tzinfo=None))
+                    & (Window.ends_at > first.replace(tzinfo=None))
+                )
+                | (
+                    (Window.kind != "maintenance")
+                    & (Window.start_date <= last.astimezone(zone).date())
+                    & (Window.end_date >= first.astimezone(zone).date())
+                )
+            )
+        )
+        rows = list(shifts)
+        for role in {r.role for r in rows}:
+            mine = [r for r in rows if r.role == role]
+            edges = {first, last}
+            for r in mine:
+                edges |= {e for e in (utc(r.starts_at), utc(r.ends_at)) if first < e < last}
+            pieces: list[
+                list
+            ] = []  # [winner, from, to]: the shift added last wins, as the rota draws it
+            for lo, hi in pairwise(sorted(edges)):
+                covering = [r for r in mine if utc(r.starts_at) <= lo < utc(r.ends_at)]
+                if not covering:
+                    continue
+                win = max(covering, key=lambda r: r.added_at)
+                if pieces and pieces[-1][0] is win and pieces[-1][2] == lo:
+                    pieces[-1][2] = hi
+                else:
+                    pieces.append([win, lo, hi])
+            for win, lo, hi in pieces:
+                items.append(
+                    {
+                        "id": f"on_call:{win.id}:{lo.isoformat()}"[:200],
+                        "kind": "on_call",
+                        "title": f"{win.name} is on call"[:200],
+                        "detail": f"{role.capitalize()} shift",
+                        "start": lo.isoformat(),
+                        "end": hi.isoformat(),
+                        "link": "#/calendar",
+                        "shared": True,
+                    }
+                )
+        for w in windows:
+            if w.kind == "maintenance":
+                begins, ends = utc(w.starts_at), utc(w.ends_at)
+            else:  # a date-only window runs from midnight of its first day to the end of its last, in the saved zone
+                begins = datetime.combine(w.start_date, time.min, zone)
+                ends = datetime.combine(w.end_date + timedelta(days=1), time.min, zone)
+            items.append(
+                {
+                    "id": f"window:{w.id}",
+                    "kind": "window",
+                    "title": w.title[:200],
+                    "detail": KINDS.get(w.kind, "Maintenance and code freeze"),
+                    "start": begins.isoformat(),
+                    "end": ends.isoformat(),
+                    "link": f"#/calendar/window/{quote(w.id, safe='')}",
+                    "shared": True,
+                }
+            )
+        try:
+            # a cold cache can wait for a full provider sync, longer than the hub waits
+            got = await asyncio.wait_for(
+                asyncio.shield(state.events.range(first, last, person)), WAIT
+            )
+        except TimeoutError:
+            partial.append(
+                {"name": "Calendar accounts", "why": "Still reading, try again shortly."}
+            )
+            got = {"calendars": [], "events": []}
+        except ProviderError:
+            partial.append({"name": "Calendar accounts", "why": "Could not be read just now."})
+            got = {"calendars": [], "events": []}
+    names = {c["key"]: c for c in got["calendars"]}
+    seen: set[str] = set()
+    for c in got["calendars"]:
+        if c["state"] != "ok" and c["account_id"] not in seen:
+            seen.add(c["account_id"])
+            name = (c.get("address") or c["provider"].capitalize())[:80]
+            partial.append({"name": name, "why": (c.get("message") or "Could not be read.")[:120]})
+    for e in got["events"]:
+        if e["status"] == "cancelled":
+            continue
+        # an all-day event is a plain date: it starts at midnight in the saved zone
+        at = [
+            datetime.fromisoformat(e[k]).replace(tzinfo=zone)
+            if len(e[k]) == 10
+            else datetime.fromisoformat(e[k])
+            for k in ("start", "end")
+        ]
+        detail = e["location"] or names.get(e["calendar"], {}).get("name")
+        link = f"#/calendar/event/{quote(e['key'], safe='')}?day={at[0].astimezone(zone).date()}"
+        items.append(
+            {
+                "id": f"meeting:{e['key']}:{e['start']}"[:200],
+                "kind": "meeting",
+                "title": (e["title"] or "Untitled event")[:200],
+                "detail": detail and detail[:300],
+                "start": at[0].isoformat(),
+                "end": at[1].isoformat(),
+                "link": link if len(link) <= 500 else "#/calendar",
+                "shared": False,
+            }
+        )
+    items.sort(key=lambda i: datetime.fromisoformat(i["start"]))
+    return {"items": items[:MOST], "partial": partial[:20]}

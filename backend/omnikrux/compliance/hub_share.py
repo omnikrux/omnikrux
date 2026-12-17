@@ -1,0 +1,87 @@
+"""What Compliance tells the hub's Today view for one person (X71): read only, never audited."""
+
+from datetime import date, datetime, time
+
+from fastapi import APIRouter, HTTPException, Request
+
+from omnikrux.compliance.isms import my_tasks
+from omnikrux.compliance.router import process
+from omnikrux.security.identity import can, identity_of
+
+internal = APIRouter(prefix="/internal")
+NONE: dict = {"items": [], "partial": []}
+RANK = ("critical", "warning", "info")
+
+
+@internal.get("/hub/attention")
+async def hub_attention(request: Request) -> dict:
+    """Open issues of the latest scan, for a person who may read the process (Viewer and up)."""
+    if not can(identity_of(request), "compliance", "viewer"):
+        return NONE
+    view = await process(request)
+    scan = view["scan"]
+    today = request.app.state.clock().date()
+    if scan is None:
+        return {
+            "items": [],
+            "partial": [{"name": "Compliance scan", "why": "No scan has run yet."}],
+        }
+    items = []
+    for i in view["issues"]:
+        if i["risk"] is not None:  # accepted as a risk: not asking for attention
+            continue
+        late = i["task"] is not None and i["task"]["due"] and i["task"]["due"] < today.isoformat()
+        blocker = i["severity"] == "blocker"
+        items.append(
+            {
+                "id": f"{i['check']}:{i['target'] or 'all'}"[:200],
+                "severity": "critical" if blocker else "warning" if late else "info",
+                "label": "Blocker" if blocker else "Issue",
+                "title": i["title"][:200],
+                "detail": (i["found"] or None) and i["found"][:300],
+                "link": "#/compliance",
+                "at": scan["finished_at"],
+            }
+        )
+    items.sort(key=lambda i: RANK.index(i["severity"]))
+    return {"items": items[:50], "partial": []}
+
+
+def _moment(text: str, name: str) -> datetime:
+    try:
+        got = datetime.fromisoformat(text)
+    except ValueError:
+        got = None
+    if got is None or got.tzinfo is None:
+        raise HTTPException(400, {"code": "bad_time", "message": f"{name} needs a date and zone."})
+    return got
+
+
+@internal.get("/hub/agenda")
+async def hub_agenda(request: Request, start: str, end: str) -> dict:
+    """The person's own open tasks that fall due inside [start, end)."""
+    first, last = _moment(start, "start"), _moment(end, "end")
+    if not can(identity_of(request), "compliance", "member"):
+        return NONE
+    items = []
+    for t in (await my_tasks(request))["tasks"]:
+        if not t["due"]:
+            continue
+        # a task's due is a date: it falls in the window when its day is, in the window's own zone
+        day = date.fromisoformat(t["due"])
+        if first.date() <= day < last.date():
+            due = datetime.combine(day, time.min, first.tzinfo)
+            items.append(
+                {
+                    "id": f"task:{t['id']}",
+                    "kind": "task",
+                    "title": t["title"][:200],
+                    "detail": None,
+                    "start": due.isoformat(),
+                    "end": None,
+                    "link": "#/compliance/mine",
+                    "shared": False,
+                }
+            )
+    items.sort(key=lambda i: i["start"])
+    return {"items": items[:50], "partial": []}

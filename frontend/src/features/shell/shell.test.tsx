@@ -122,7 +122,8 @@ function renderShell(){return render(<QueryClientProvider client={new QueryClien
 it("lists the built apps and marks the current app", () => {
   render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
   const nav = screen.getByRole("navigation", { name: "Apps" });
-  expect(nav.querySelectorAll("button")).toHaveLength(4);
+  expect(nav.querySelectorAll("button")).toHaveLength(5);
+  expect(screen.getByRole("button", { name: "Today" }).getAttribute("aria-keyshortcuts")).toBe("Alt+0");
   expect(screen.getByRole("button", { name: "Kubernetes" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("button", { name: "Monitoring" }).getAttribute("aria-keyshortcuts")).toBe("Alt+2");
   expect(screen.getByRole("button", { name: "Audit log" })).toBeTruthy();
@@ -1410,7 +1411,7 @@ it("the rail leaves out an app that is not installed, and shows only the hub's i
   expect(screen.queryByRole("button", { name: "Monitoring" })).toBeNull();
   expect(screen.getByRole("button", { name: "Kubernetes" })).toBeTruthy();
   rerender(<Rail app="settings" apps={undefined} onSelect={() => {}} />);
-  expect(Array.from(screen.getByRole("navigation", { name: "Apps" }).querySelectorAll("button")).map(b => b.getAttribute("aria-label"))).toEqual(["Audit log", "Settings"]);
+  expect(Array.from(screen.getByRole("navigation", { name: "Apps" }).querySelectorAll("button")).map(b => b.getAttribute("aria-label"))).toEqual(["Today", "Audit log", "Settings"]);
 });
 
 it("Alt+2 does nothing when Monitoring is not installed", async () => {

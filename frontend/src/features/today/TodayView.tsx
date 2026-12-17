@@ -1,0 +1,166 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getJson } from "../../api/http";
+import { useMe } from "../../api/session";
+import { canDo } from "../../api/useCan";
+import { useClusters } from "../../api/useClusters";
+import { useCloudAccounts } from "../../api/useCloud";
+import type { AuditPage } from "../../api/types";
+import { Coverage } from "../../design/Coverage";
+import { recordActionLabel, whatOf } from "../audit/labels";
+import { getAccounts } from "../settings/api/hubAccounts";
+import { useInvites, usePeople } from "../settings/access/data";
+import { appName } from "../shell/apps";
+import { ago } from "../shell/NoticeBell";
+import { addDays, agendaParts, attentionRows, gapsOf, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
+import s from "./TodayView.module.css";
+
+const SEVERITY: Record<Severity, [word: string, badge: string]> = { critical: ["Critical", "danger"], warning: ["Warning", "warning"], info: ["Info", "info"] };
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+// A task has a day, not a time: today's says Today.
+const dayWord = (iso: string, now: Date, task = false) => { const d = new Date(iso); return sameDay(d, now) ? (task ? "Today" : hhmm(iso)) : d.toLocaleDateString([], { weekday: "short" }); };
+const HIDE_KEY = "omnikrux.today.getStarted.hidden"; // shortcut: hidden per browser, move to the person's settings if people ask
+const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_call: "On call" } as const;
+
+function Card({ title, extra, children, wide }: { title: string; extra?: ReactNode; children: ReactNode; wide?: boolean }) {
+  return <section className={`${s.card} ${wide ? s.wide : ""}`} aria-label={title}>
+    <div className={s.cardHead}><h2>{title}</h2>{extra}</div>
+    {children}
+  </section>;
+}
+
+/** Today: what needs someone across the apps, my work, on call, recent changes, the team and first steps. */
+export function TodayView() {
+  // The clock moves while the page stays open, so on call, my work and the date never go stale.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
+  const grants = useMe().data?.grants ?? [];
+  const admin = canDo(grants, "omnikrux", "admin");
+  const attention = useAttention();
+  const day = startOfDay(now);
+  const agenda = useAgenda(day, addDays(day, 7));
+  return <div className={s.page}>
+    <header className={s.top}>
+      <h1>{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</h1>
+      <p>What needs someone across OmniKrux, then your work.</p>
+    </header>
+    <div className={s.grid}>
+      <div className={s.main}>
+        <Attention q={attention} />
+        <Changes auditor={canDo(grants, "omnikrux", "auditor")} />
+      </div>
+      <aside className={s.side}>
+        <Agenda q={agenda} now={now} />
+        {canDo(grants, "omnikrux", "viewer") && <Team />}
+        {admin && <GetStarted attention={attention.data?.apps} />}
+      </aside>
+    </div>
+  </div>;
+}
+
+function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
+  const reply = q.data;
+  const rows = reply ? attentionRows(reply.apps) : [];
+  const gaps = reply ? gapsOf(reply.apps) : [];
+  return <Card title="Needs attention" wide>
+    {q.isError ? <p className={s.problem} role="alert">OmniKrux could not ask the apps. <button type="button" className="okx-btn okx-btn--sm" onClick={() => void q.refetch()}>Try again</button></p>
+      : !reply ? <p className={s.quiet} role="status">Asking the apps…</p>
+      : reply.apps.length === 0 ? <p className={s.quiet}>None of your apps share what needs attention yet. Ask an administrator for a role on an app to see its problems here.</p>
+      : <>
+        <Coverage total={reply.apps.length} noun="app" gaps={gaps} when={ago(reply.read_at)} />
+        {rows.length === 0 ? <p className={s.quiet}>{gaps.length ? "Nothing needs attention in the apps that answered." : "Nothing needs attention right now."}</p>
+          : <ul className={s.rows}>{rows.map((r) => <li key={`${r.app}:${r.id}`} className={s.row} data-severity={r.severity}>
+            <span className={s.app}>{r.appTitle}</span>
+            <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}</span>
+            <span className={s.end}>
+              <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
+              {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
+              <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
+            </span>
+          </li>)}</ul>}
+      </>}
+  </Card>;
+}
+
+function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
+  const reply = q.data;
+  if (q.isError) return <Card title="My work"><p className={s.problem} role="alert">OmniKrux could not ask the apps for your work. <button type="button" className="okx-btn okx-btn--sm" onClick={() => void q.refetch()}>Try again</button></p></Card>;
+  if (!reply) return <Card title="My work"><p className={s.quiet} role="status">Asking the apps…</p></Card>;
+  const { mine, onCallNow, onCallNext } = agendaParts(reply.apps, now);
+  const calendar = reply.apps.find((a) => a.id === "calendar");
+  return <>
+    {calendar && <Card title="On call now">
+      {calendar.state !== "answered" ? <p className={s.quiet}>{calendar.why ?? "Calendar did not answer."} On call is not known.</p>
+        : onCallNow.length === 0 ? <p className={s.quiet}>Nobody is on call right now.{onCallNext && ` Next: ${onCallNext.title.replace(/ is on call$/, "")}, ${dayWord(onCallNext.start, now)}.`}</p>
+        : <ul className={s.list}>{onCallNow.map((i) => <li key={i.id}><b>{i.title}</b>{(i.detail || i.end) && <span className={s.faint}>{[i.detail, i.end && `until ${dayWord(i.end, now)}`].filter(Boolean).join(", ")}</span>}</li>)}</ul>}
+    </Card>}
+    <Card title="My work">
+      {reply.apps.length === 0 ? <p className={s.quiet}>No app you use shares meetings or tasks yet.</p> : <>
+        <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} />
+        {mine.length === 0 ? <p className={s.quiet}>Nothing planned for the next 7 days.</p>
+          : <ul className={s.slots}>{mine.slice(0, 10).map((i) => <li key={`${i.app}:${i.id}`}>
+            <time dateTime={i.start}>{dayWord(i.start, now, i.kind === "task")}</time>
+            <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{KIND_WORD[i.kind]}, {i.appTitle}{i.detail ? `, ${i.detail}` : ""}</span></span>
+          </li>)}</ul>}
+      </>}
+    </Card>
+  </>;
+}
+
+function Changes({ auditor }: { auditor: boolean }) {
+  const q = useQuery({ queryKey: ["audit", "today"], queryFn: ({ signal }) => getJson<AuditPage>("/api/audit?limit=6", signal), enabled: auditor, retry: false, refetchInterval: 60_000 });
+  return <Card title="Recently changed" wide extra={auditor && <a href="#/audit" className={s.more}>Audit log</a>}>
+    {!auditor ? <p className={s.quiet}>Recent changes are shown to auditors and administrators.</p>
+      : q.isError ? <p className={s.problem} role="alert">The audit log could not be read.</p>
+      : !q.data ? <p className={s.quiet} role="status">Reading the audit log…</p>
+      : q.data.records.length === 0 ? <p className={s.quiet}>No changes recorded yet.</p>
+      : <ul className={s.feed}>{q.data.records.map((r) => <li key={r.id}>
+        <time dateTime={r.started_at}>{ago(r.started_at)}</time>
+        <span><b>{r.actor}</b> {recordActionLabel(r).toLowerCase()} {whatOf(r).name}<span className={s.faint}>{appName(r.app)}{r.outcome === "failed" ? ", failed" : ""}</span></span>
+      </li>)}</ul>}
+  </Card>;
+}
+
+function Team() {
+  const q = usePeople();
+  const people = [...(q.data?.users ?? [])].filter((p) => p.kind !== "break_glass").sort((a, b) => (b.last_seen_at ?? "").localeCompare(a.last_seen_at ?? ""));
+  return <Card title="Team" extra={<a href="#/settings/people" className={s.more}>People</a>}>
+    {q.isError ? <p className={s.problem} role="alert">The people list could not be read.</p>
+      : !q.data ? <p className={s.quiet} role="status">Reading the people list…</p>
+      : people.length === 0 ? <p className={s.quiet}>Nobody else has an account yet.</p>
+      : <ul className={s.list}>{people.slice(0, 6).map((p) => <li key={p.id}><b>{p.name}</b><span className={s.faint}>{p.last_seen_at ? `Seen ${ago(p.last_seen_at)}` : "Not signed in yet"}</span></li>)}
+        {people.length > 6 && <li className={s.faint}>{people.length - 6} more</li>}</ul>}
+  </Card>;
+}
+
+// done: null while it is being checked, "unknown" when it could not be.
+type Step = { id: string; title: string; text: string; done: boolean | null | "unknown"; href: string; action: string };
+function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] }) {
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(HIDE_KEY) === "1"; } catch { return false; } });
+  const clusters = useClusters(false);
+  const cloud = useCloudAccounts();
+  const mail = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
+  const people = usePeople();
+  const invites = useInvites();
+  if (hidden) return null;
+  const known = <T,>(q: { data?: T; isError: boolean }, done: (d: T) => boolean) => q.isError ? "unknown" as const : q.data !== undefined ? done(q.data) : null;
+  const monitoring = setupOf(attention, "monitoring");
+  const steps: Step[] = [
+    { id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" },
+    { id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" },
+    { id: "mail", title: "Connect mail and calendar", text: "Your own mail, invites and meetings in OmniKrux.", done: known(mail, (d) => d.length > 0), href: "#/settings/mail-accounts", action: "Connect" },
+    { id: "invite", title: "Invite someone", text: "Invite people by email, or set up single sign-on.", done: people.isError || invites.isError ? "unknown" : people.data && invites.data ? people.data.users.filter((p) => p.kind !== "break_glass").length > 1 || invites.data.length > 0 : null, href: "#/settings/people", action: "Invite people" },
+    ...(monitoring === "absent" ? [] : [{ id: "monitoring", title: "Set up Monitoring", text: "Connect Prometheus, Loki or another source.", done: monitoring === "unknown" ? (attention ? "unknown" as const : null) : monitoring === "done", href: "#/monitoring/sources", action: "Set up" }]),
+  ];
+  const done = steps.filter((x) => x.done === true).length;
+  const hide = () => { try { localStorage.setItem(HIDE_KEY, "1"); } catch { /* private mode: hidden until reload */ } setHidden(true); };
+  return <Card title="Get started" extra={<button type="button" className={s.link} onClick={hide}>Hide this list</button>}>
+    <div className={s.progress}><span className={s.bar}><i style={{ width: `${(100 * done) / steps.length}%` }} /></span><span className={s.faint}>{done} of {steps.length} done</span></div>
+    <ol className={s.steps}>{steps.map((x) => <li key={x.id} data-done={x.done === true || undefined}>
+      <span className={s.check} aria-hidden="true">{x.done === true ? "✓" : ""}</span>
+      <span><b>{x.title}</b><span className={s.faint}>{x.done === "unknown" ? (x.id === "monitoring" ? "Monitoring did not answer, so this is not known yet." : "Could not be checked right now.") : x.done === null ? "Checking…" : x.text}</span></span>
+      {x.done === true ? <span className={s.doneWord}>Done</span> : <a className="okx-btn okx-btn--sm" href={x.href}>{x.action}</a>}
+    </li>)}</ol>
+  </Card>;
+}
