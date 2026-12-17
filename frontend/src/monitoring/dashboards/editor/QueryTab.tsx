@@ -1,13 +1,19 @@
 // The Query tab: where the panel's queries run (a project's own sources, or each group member's),
 // each query as code with its legend, and the run line under them. Typing goes into the draft at
 // once; the run leaves 300 ms after the typing stops, or at once with Ctrl+Enter (F7).
+import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { failure } from "../../../api/http";
 import { pressed } from "../../../features/chrome/shortcuts";
 import { isQueryable } from "../../sources/sourceLabels";
+import { BY_NAME, readSplit, writeSplit } from "../../build/promql";
+import { chipLabel, rankOnlyLabels, SHOWN_VALUES } from "../../explore/LabelChips";
+import chips from "../../explore/LabelChips.module.css";
+import { labelNames } from "../api";
 import { usePanelEmptyWords } from "../emptyReason";
 import { PANEL_COPY } from "../grid/PanelState";
 import { isLokiLogQuery, LOG_QUERY_IN_CHART, logQueryFirst, logQueryInChart, SWITCH_TO_LOGS, switchRemoves } from "../logQueries";
-import type { DashboardOwner, PanelData } from "../runPanel";
+import type { DashboardOwner, PanelData, PanelRun } from "../runPanel";
 import { MAX_QUERIES, type OwnerKind, type PanelSpec, type QuerySpec, type SourceRef } from "../schema";
 import { changeType } from "./ChartTab";
 import { JSON_FIRST } from "./editorState";
@@ -94,10 +100,10 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
     const choice = choices.find((c) => c.value === value);
     if (choice) update((p) => ({ ...p, queries: p.queries.map((q) => ({ ...q, source: choice.source })) }), "once");
   };
-  // Typing in one field (a query's code or its legend) joins one step; Hide is a step of its own.
+  // Typing in one field (a query's code or its legend) joins one step; Hide and a Split by click are steps of their own.
   const setQuery = (ref: string, patch: Partial<QuerySpec>) =>
     update((p) => ({ ...p, queries: p.queries.map((q) => (q.ref === ref ? { ...q, ...patch } : q)) }),
-      "hidden" in patch ? "once" : `query:${ref}:${Object.keys(patch).sort().join("+")}`);
+      ("hidden" in patch || ("expr" in patch && "legend" in patch)) ? "once" : `query:${ref}:${Object.keys(patch).sort().join("+")}`);
   const add = () => {
     const used = new Set(panel.queries.map((q) => q.ref));
     const ref = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)).find((r) => !used.has(r));
@@ -152,7 +158,7 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
       <div ref={list} className={s.queries}>
         {panel.queries.map((q) => (
           <QueryField key={q.ref} query={q} legend={!isLokiLogQuery(q)} removable={panel.queries.length > 1} onChange={(patch) => setQuery(q.ref, patch)}
-            onRemove={() => remove(q.ref)} onKeyDown={onCodeKey} />
+            onRemove={() => remove(q.ref)} onKeyDown={onCodeKey} run={live?.run ?? null} />
         ))}
       </div>
       {canAdd && <button type="button" className={s.add} onClick={add}>+ Add query</button>}
@@ -165,9 +171,67 @@ export function QueryTab({ panel, update, owner, ownerKind, data, live, jsonPend
   );
 }
 
-function QueryField({ query, legend, removable, onChange, onRemove, onKeyDown }: {
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+/** The legend after a split: the label's value, unless the legend already says just that. A legend
+ * with other words or labels would name every series alike or by what no longer tells them apart. */
+export function legendAfterSplit(legend: string, label: string | null): string {
+  const named = [...legend.matchAll(PLACEHOLDER)].map((m) => m[1]);
+  if (label === null) return named.length > 0 ? "" : legend;
+  return named.length > 0 && named.every((n) => n === label) ? legend : `{{${label}}}`;
+}
+
+export const SPLIT_CUSTOM = "This query is too custom to split here. Edit the PromQL, or split in Explore.";
+
+/** Split by (M21): the labels of the query's metric as chips, the way Explore shows them. A click writes
+ * the `by` clause and the legend; the PromQL above stays the truth and can still be edited. */
+function SplitBy({ query, run, onChange }: { query: QuerySpec; run: PanelRun | null; onChange(patch: Partial<QuerySpec>): void }) {
+  const split = readSplit(query.expr);
+  const at = run?.parts.findIndex((p) => p.queryRef === query.ref) ?? -1;
+  const req = at >= 0 ? run?.requests[at] : undefined;
+  // The metric comes from the run (typing is debounced there, variables are filled in), not the draft.
+  // shortcut: a group dashboard reads the labels of its first member only, when each member differs.
+  const metric = req?.query ? readSplit(req.query)?.metric : undefined;
+  const asked = split !== null && req?.project_id && run && metric
+    ? { sourceId: req.source_id, projectId: req.project_id, match: metric, start: run.range.start, end: run.range.end } : null;
+  const names = useQuery({
+    // The window is left out of the key: the labels of a metric do not change with the clock.
+    queryKey: ["monitoring", "labelValues", "names", asked && { ...asked, start: 0, end: 0 }],
+    enabled: asked !== null, retry: false,
+    queryFn: ({ signal }) => labelNames(asked!, signal),
+  });
+  const [all, setAll] = useState(false);
+  if (split === null) return <p className={chips.muted}>{SPLIT_CUSTOM}</p>;
+  const current = split.by.length === 1 ? split.by[0] : null;
+  const labels = rankOnlyLabels((names.data?.values ?? []).filter((l) => l !== "__name__" && l !== "le" && l !== "quantile" && chipLabel(l) && BY_NAME.test(l)),
+    { only: {}, split: null, loki: [] }, Infinity);
+  if (current !== null && !labels.includes(current)) labels.unshift(current);
+  const shown = all ? labels : labels.filter((l, i) => i < SHOWN_VALUES || l === current);
+  const pick = (label: string) => {
+    const next = label === current ? null : label;
+    onChange({ expr: writeSplit(query.expr, next), legend: legendAfterSplit(query.legend, next) });
+  };
+  return (
+    <div className={chips.row} role="group" aria-label={`Query ${query.ref} split by`}>
+      <span className={chips.label} aria-hidden="true">Split by</span>
+      <span className={chips.set}>
+        {shown.map((l) => (
+          <button key={l} type="button" className={chips.chip} title={l} aria-pressed={current === l} onClick={() => pick(l)}>{l}</button>
+        ))}
+        {!all && labels.length > shown.length && (
+          <button type="button" className={`${chips.chip} ${chips.more}`} onClick={() => setAll(true)}>{`${labels.length - shown.length} more`}</button>
+        )}
+        {names.isPending && asked !== null && <span className={chips.muted}>Loading labels…</span>}
+        {asked === null && labels.length === 0 && <span className={chips.muted}>Labels appear once the query has run on a linked source.</span>}
+        {names.error && <span className={chips.muted}>{`Couldn't read the labels: ${failure(names.error, "try again")}`}</span>}
+        {names.data && labels.length === 0 && <span className={chips.muted}>This metric has no labels to split by.</span>}
+      </span>
+    </div>
+  );
+}
+
+function QueryField({ query, legend, removable, onChange, onRemove, onKeyDown, run }: {
   query: QuerySpec; legend: boolean; removable: boolean; onChange(patch: Partial<QuerySpec>): void; onRemove(): void;
-  onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>): void;
+  onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>): void; run: PanelRun | null;
 }) {
   const id = useId();
   return (
@@ -181,6 +245,7 @@ function QueryField({ query, legend, removable, onChange, onRemove, onKeyDown }:
       <textarea id={id} data-ref={query.ref} className={s.code} spellCheck={false} autoCapitalize="off" autoCorrect="off"
         rows={rowsFor(query.expr)} value={query.expr} aria-keyshortcuts="Control+Enter"
         onChange={(e) => onChange({ expr: e.target.value })} onKeyDown={onKeyDown} />
+      {legend && query.source.type === "prometheus" && query.expr.trim() !== "" && <SplitBy query={query} run={run} onChange={onChange} />}
       <div className={s.queryMeta}>
         {legend && <label className={s.legend}>
           <span className={s.metaLabel}>Legend</span>
