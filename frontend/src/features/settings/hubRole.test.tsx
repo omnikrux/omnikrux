@@ -35,3 +35,13 @@ it("shows the hub pages to a Viewer on OmniKrux", () => {
   for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(link(name)).toBeTruthy();
   expect(heading("Security")).toBeTruthy();
 });
+
+it("a link to a hidden page says so, and Mail and calendars opens to a role on Email", () => {
+  view("channels");
+  expect(screen.getByRole("status").textContent).toBe("Your roles do not open Channels. Ask an administrator.");
+  expect(link("Mail and calendars")).toBeNull();
+  cleanup();
+  grantsFixture.current = [{ app: "email", role: "viewer", scope: {} }];
+  view("look");
+  expect(link("Mail and calendars")).toBeTruthy();
+});

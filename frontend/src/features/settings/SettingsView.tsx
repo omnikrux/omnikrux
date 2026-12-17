@@ -84,6 +84,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const user = useSignedIn();
   const access = useCan("omnikrux", "viewer");
   const auditor = useCan("omnikrux", "auditor");
+  const emails = useCan("email", "viewer");
+  const calendars = useCan("calendar", "viewer");
   const [asked, setAsked] = useState<SettingsTab | undefined>(tab ?? tabOf(section));
   const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
@@ -92,10 +94,13 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     if (isAppPage(p)) return installed ? installed.includes(p) : p === asked;
     if (p === "account") return !!user;
     if (p === "audit") return auditor;
+    if (p === "mail-accounts") return access || emails || calendars; // the hub lists accounts to these only
     return access || !HUB_ONLY.includes(p);
   };
   const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => shown(id))] as const).filter(([, items]) => items.length);
   const current = asked && shown(asked) ? asked : menu[0][1][0][0];
+  // A link to a page your roles hide says so, not just shows another page.
+  const refused = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
 
   // A reload or a link lands with the shell's own address; this page's address replaces it.
   useEffect(() => {
@@ -152,6 +157,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       </div>)}
     </nav>
     <div className={s.panel}>
+      {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}
       {(current === "account" || current === "people" || current === "tokens" || current === "sessions" || current === "sign-in" || current === "compliance")
         && <Suspense fallback={null}><AccessSettings page={current} /></Suspense>}
       {current === "look" && <Look saveProblem={saveProblem} />}
