@@ -24,6 +24,9 @@ function useNarrow(): boolean {
 }
 
 /** The rail lists the hub's own views and the apps the hub reports; none shows while the list loads. */
+// shortcut: reads the Calendar app's saved tab when the bar renders, so a tab change inside Calendar shows on the next render; upgrade when Calendar puts its tab in the hash.
+const onCallTab = () => { try { return JSON.parse(localStorage.getItem("omnikrux.calendar.tab") ?? "null") === "On call"; } catch { return false; } };
+
 export function Rail({ app, apps, onSelect }: { app: AppId; apps: readonly HubApp[] | undefined; onSelect: (app: AppId) => void }) {
   const narrow = useNarrow();
   const [names, setNames] = useState(saved);
@@ -50,9 +53,9 @@ export function Rail({ app, apps, onSelect }: { app: AppId; apps: readonly HubAp
     return <nav ref={bar} className={s.rail} aria-label="Apps" data-page-keys>
       {item("Today", app === "today", () => go("today"))}
       {has("monitoring") && item("Alerts", false, () => { setMore(false); location.hash = "#/monitoring/alerts"; })}
-      {has("calendar") && item("On call", app === "calendar", () => go("calendar"))}
+      {has("calendar") && item("On call", app === "calendar" && onCallTab(), () => { try { localStorage.setItem("omnikrux.calendar.tab", JSON.stringify("On call")); } catch { /* tab not preset, Calendar still opens */ } go("calendar"); })}
       {has("email") && item("Mail", app === "email", () => go("email"))}
-      {item("More", more || rest.some((a) => a.id === app && a.id !== "calendar" && a.id !== "monitoring"), () => setMore((m) => !m), { "aria-expanded": more, "aria-haspopup": "true" })}
+      {item("More", more || rest.some((a) => a.id === app && a.id !== "monitoring") && !(app === "calendar" && onCallTab()), () => setMore((m) => !m), { "aria-expanded": more, "aria-haspopup": "true" })}
       {more && <div className={s.more} role="group" aria-label="More apps">
         {rest.map(({ id, title, Icon }) => <button key={id} className={s.moreItem} aria-current={app === id ? "page" : undefined} onClick={() => go(id)}><Icon />{title}{down(id) && <i className={s.dot} aria-label="not responding" />}</button>)}
       </div>}
