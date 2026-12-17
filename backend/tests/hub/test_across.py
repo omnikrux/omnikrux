@@ -1,0 +1,162 @@
+"""X71: the hub asks every app that shares a topic, for one person, and says which apps did not
+answer instead of showing them as having nothing."""
+
+import asyncio
+
+from fastapi import FastAPI, Request
+
+from omnikrux.appkit import secure_app
+from omnikrux.config import Settings
+from omnikrux.hub import across
+from omnikrux.hub.people.gate import SESSION_COOKIE
+from omnikrux.security.identity import Grant, identity_of
+from tests.hub.split import KEYS, bind, serving, split
+from tests.hub.test_split import call, heartbeat
+
+ITEM = {
+    "id": "a1",
+    "severity": "warning",
+    "label": "Alert",
+    "title": "Disk almost full",
+    "detail": None,
+    "link": "#/monitoring/alerts/r1",
+    "at": "2026-12-17T09:00:00Z",
+}
+
+
+def fake_app(app_id: str, answer) -> FastAPI:
+    """An app whose attention answer is `answer` (a dict, an int status, or "slow")."""
+    app = FastAPI()
+    secure_app(app, Settings(join_key=KEYS[app_id], in_container=False))
+    app.state.seen = []
+
+    @app.get("/internal/hub/{topic}")
+    async def share(topic: str, request: Request):
+        identity = identity_of(request)
+        app.state.seen.append(
+            {"grants": [g.app for g in identity.grants], "query": dict(request.query_params)}
+        )
+        if answer == "slow":
+            await asyncio.sleep(across.ASK_SECONDS + 1)
+        if isinstance(answer, int):
+            from fastapi import HTTPException
+
+            raise HTTPException(answer)
+        return answer
+
+    return app
+
+
+async def register(s, app_id: str, sock) -> None:
+    prefixes = ["/api/port-forwards"] if app_id == "kubernetes" else [f"/api/{app_id}"]
+    beat = heartbeat(app_id, f"http://127.0.0.1:{sock.getsockname()[1]}", prefixes=prefixes)
+    status, body = await call(
+        "POST",
+        f"{s.internal}/internal/apps/heartbeat",
+        json=beat,
+        headers={"x-omnikrux-join-key": KEYS[app_id]},
+    )
+    assert status == 200, body
+
+
+def by_id(body) -> dict:
+    return {a["id"]: a for a in body["apps"]}
+
+
+async def test_answers_gaps_and_bad_answers_are_each_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(across, "ASK_SECONDS", 1)
+    answers = {
+        "monitoring": {"items": [ITEM], "partial": [{"name": "eu-1", "why": "Not reachable."}]},
+        "infra": 404,
+        "secops": {"items": [ITEM | {"link": "javascript:alert(1)"}]},
+        "compliance": {"items": [ITEM | {"secret": "x"}]},
+        "kubernetes": "slow",
+    }
+    async with split(tmp_path, apps=()) as s:
+        socks = {a: bind() for a in answers}
+        servers = [serving(fake_app(a, answers[a]), [socks[a]]) for a in answers]
+        for server in servers:
+            await server.__aenter__()
+        try:
+            for app_id, sock in socks.items():
+                await register(s, app_id, sock)
+            status, body = await call("GET", f"{s.public}/api/hub/across/attention")
+        finally:
+            for server in servers:
+                await server.__aexit__(None, None, None)
+    assert status == 200, body
+    assert body["read_at"].endswith("Z")
+    apps = by_id(body)
+    assert apps["monitoring"]["state"] == "answered"
+    assert apps["monitoring"]["items"][0]["title"] == "Disk almost full"
+    assert apps["monitoring"]["partial"] == [{"name": "eu-1", "why": "Not reachable."}]
+    assert apps["infra"]["state"] == "not_answered"
+    assert "does not share this yet" in apps["infra"]["why"]
+    assert apps["secops"]["state"] == "failed" and apps["secops"]["items"] == []
+    assert apps["compliance"]["state"] == "failed"
+    assert apps["kubernetes"]["state"] == "not_answered"
+    assert "too long" in apps["kubernetes"]["why"]
+
+
+async def test_only_apps_the_person_uses_are_asked_with_only_their_grants(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        socks = {a: bind() for a in ("monitoring", "infra", "calendar")}
+        made = {a: fake_app(a, {"items": []}) for a in socks}
+        servers = [serving(made[a], [socks[a]]) for a in socks]
+        for server in servers:
+            await server.__aenter__()
+        try:
+            for app_id, sock in socks.items():
+                await register(s, app_id, sock)
+            people = s.hub.state.people
+            user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
+            await people.add_grant("user", user.id, Grant("viewer", "monitoring"))
+            await people.add_grant("user", user.id, Grant("viewer", "calendar"))
+            cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
+            status, body = await call("GET", f"{s.public}/api/hub/across/attention", headers=cookie)
+            assert status == 200, body
+            assert list(by_id(body)) == ["monitoring"]  # infra: no grant; calendar: no attention
+            assert made["monitoring"].state.seen == [{"grants": ["monitoring"], "query": {}}]
+            assert made["infra"].state.seen == []
+
+            status, body = await call(
+                "GET",
+                f"{s.public}/api/hub/across/agenda",
+                params={"start": "2026-12-17T00:00:00+01:00", "end": "2026-12-18T00:00:00+01:00"},
+                headers=cookie,
+            )
+            assert status == 200, body
+            assert list(by_id(body)) == ["calendar"]
+            assert made["calendar"].state.seen[0]["query"] == {
+                "start": "2026-12-17T00:00:00+01:00",
+                "end": "2026-12-18T00:00:00+01:00",
+            }
+        finally:
+            for server in servers:
+                await server.__aexit__(None, None, None)
+
+
+async def test_an_app_that_stopped_is_not_answered_and_bad_ranges_are_refused(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        sock = bind()
+        async with serving(fake_app("monitoring", {"items": [ITEM]}), [sock]):
+            await register(s, "monitoring", sock)
+        # The app is gone; its last heartbeat still says running, so the call itself fails.
+        status, body = await call("GET", f"{s.public}/api/hub/across/attention")
+        assert status == 200, body
+        assert by_id(body)["monitoring"]["state"] == "not_answered"
+
+        for start, end in (
+            ("2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
+            ("2026-12-17T00:00:00Z", "2026-12-27T00:00:00Z"),
+        ):
+            status, body = await call(
+                "GET", f"{s.public}/api/hub/across/agenda", params={"start": start, "end": end}
+            )
+            assert status == 400, body
+        status, _ = await call(
+            "GET",
+            f"{s.public}/api/hub/across/agenda",
+            params={"start": "2026-12-17T00:00:00", "end": "2026-12-18T00:00:00"},
+        )
+        assert status == 422  # a time without a zone is refused

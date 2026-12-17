@@ -36,6 +36,7 @@ from omnikrux.hub.accounts.routes import internal as accounts_internal
 from omnikrux.hub.accounts.routes import router as accounts_router
 from omnikrux.hub.accounts.service import AccountService
 from omnikrux.hub.accounts.store import AccountStore
+from omnikrux.hub.across import router as across_router
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.compliance import internal as compliance_internal
@@ -292,6 +293,7 @@ def create_app(
     app.include_router(accounts_internal)
     app.include_router(notify_internal)
     app.include_router(hub_router)
+    app.include_router(across_router)
     app.include_router(accounts_router)
     app.include_router(notify_router)
     app.include_router(clusters_router)
