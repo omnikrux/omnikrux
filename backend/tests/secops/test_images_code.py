@@ -205,10 +205,7 @@ async def test_cluster_images_are_scanned_and_rows_never_show_tokens(sec, app_fo
     )
     assert added.status_code == 201 and fakes.TOKEN not in added.text
     assert fakes.TOKEN not in (await admin.get("/api/secops/registries")).text
-    for _ in range(250):  # adding a registry starts the scan
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     scan = await run_images(admin)
     assert scan["state"] == "done"
     shown = (await admin.get("/api/secops/images")).json()
@@ -301,10 +298,7 @@ async def api_finding(sec, app_for, by_tag: dict[str, tuple[Vuln, ...]]):
     await admin.post(
         "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
     )
-    for _ in range(250):
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     await run_images(admin)
     found = (await admin.get("/api/secops/findings?area=images")).json()["findings"]
     return admin, next(f for f in found if f["target"]["image"] == "ghcr.io/acme/api")
@@ -360,12 +354,9 @@ async def test_signature_states_and_the_trust_that_was_asked(sec, app_for):
     assert (
         await admin.put("/api/secops/settings/signing", json={"keys": [{"name": "k", "pem": pem}]})
     ).status_code == 200
-    for _ in range(250):
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     await run_images(admin)
-    keys, ids = asked[-1]
+    keys, ids = next(a for a in reversed(asked) if a[0])  # the scan that ran with the key
     assert keys[0][0] == "k" and any("acme" in rx for _, rx in ids)  # the connected org is ours
     detail = (await admin.get("/api/secops/images/detail?id=ghcr.io/acme/api")).json()
     seen = {r["digest"]: r["signature"]["state"] for r in detail["rows"]}
@@ -385,10 +376,7 @@ async def test_a_docker_hub_login_failure_is_not_checked_in_plain_words(sec, app
         json={"kind": "dockerhub", "name": "Hub", "token": fakes.TOKEN, "username": "bob"},
     )
     assert added.status_code == 201
-    for _ in range(250):
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     need = [g["need"] for g in (await admin.get("/api/secops/images")).json()["not_checked"]]
     assert any("Docker Hub refused the login" in n for n in need)
     assert fakes.TOKEN not in str(need)
@@ -472,10 +460,7 @@ async def test_one_image_that_fails_does_not_block_the_others(sec, app_for):
     await admin.post(
         "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
     )
-    for _ in range(250):
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     assert "1.0.1" in scanned and "1.0.0" in scanned
     need = [g["need"] for g in (await admin.get("/api/secops/images")).json()["not_checked"]]
     assert any("1.0.2" in n for n in need)
@@ -494,10 +479,7 @@ async def test_a_running_image_without_its_vulnerability_report_is_not_scanned(s
         "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
     )
     await run_images(admin)
-    for _ in range(250):  # run_images answers for the first scan; the images scan is the last
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     [row] = (await admin.get("/api/secops/images")).json()["images"]
     assert row["scanned"] is False and row["worst"] is None and row["scanned_at"] is None
     assert "acme/api" not in str((await admin.get("/api/secops/findings?area=images")).json())
@@ -506,10 +488,7 @@ async def test_a_running_image_without_its_vulnerability_report_is_not_scanned(s
 
     entry["vuln_report"] = True  # the report arrives: now it is counted
     await run_images(admin)
-    for _ in range(250):  # run_images answers for the first scan; the images scan is the last
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     [row] = (await admin.get("/api/secops/images")).json()["images"]
     assert row["scanned"] is True
 
@@ -524,10 +503,7 @@ async def test_an_older_kubernetes_app_without_the_flag_is_never_clean(sec, app_
         "/api/secops/registries", json={"kind": "ghcr", "name": "G", "token": fakes.TOKEN}
     )
     await run_images(admin)
-    for _ in range(250):
-        await asyncio.sleep(0.02)
-        if not sec.state.scans:
-            break
+    await _idle(sec)
     [row] = (await admin.get("/api/secops/images")).json()["images"]
     assert row["scanned"] is False
 
@@ -567,10 +543,12 @@ def test_a_new_running_digest_without_a_report_is_not_judged_by_an_older_digest(
 
 
 async def _idle(sec):
-    for _ in range(250):
-        await asyncio.sleep(0.02)
+    """Wait for every scan to end; a loaded machine gets 30 s, and a scan that never ends fails."""
+    for _ in range(1500):
         if not sec.state.scans:
-            break
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("a scan did not finish in 30 s")
 
 
 async def test_scan_now_scans_images_when_only_a_cluster_is_joined(sec, app_for):
