@@ -109,7 +109,7 @@ function TurnOn() {
       {asked && <ReviewSheet title="Turn compliance mode on" busy={on.isPending} confirmLabel={on.isPending ? "Turning on…" : "Turn it on"}
         onConfirm={() => on.mutate(undefined, { onSuccess: () => setAsked(false) })} onCancel={() => setAsked(false)} error={on.error && failure(on.error)}
         facts={[
-          ["What changes", "OmniKrux scans once more, then the hub turns it on. From then on the break-glass account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched."],
+          ["What changes", "OmniKrux scans once more, then the hub turns it on. From then on the local administrator account needs an authenticator, idle sessions end after 30 minutes and every session after 12 hours, service tokens last 90 days at most, sign-in needs HTTPS, plain connections are refused, and audit events are streamed and watched."],
           ["Who it reaches", "Every person and service token that signs in to OmniKrux."],
           ["Can it be undone", "Yes. Turning it off again takes an Admin of OmniKrux and a reason."],
         ]} />}

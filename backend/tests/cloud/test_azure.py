@@ -258,8 +258,8 @@ async def test_missing_login_plain_message(adapter, login_dirs, cli_account, azu
     with pytest.raises(CloudError) as failure:
         await adapter.verify(cli_account)
     assert str(failure.value) == (
-        f"No Azure CLI login found at {login_dirs.azure}. Sign in with "
-        "`az login` on this machine and mount the folder into the container "
+        "No Azure CLI login found. Sign in with "
+        "`az login` on this machine and share its folder with OmniKrux "
         "(see the README), or enter credentials instead."
     )
     assert not azure_cloud.requests

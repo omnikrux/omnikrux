@@ -390,7 +390,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     );
   } else if (list.length === 0) {
     body = (
-      <><NavigationNotice text={scopeNoticeText} /><div className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a kubeconfig in Settings</a>, or mount one at /kube/config and restart.</div></>
+      <><NavigationNotice text={scopeNoticeText} /><div className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a cluster in Settings</a>: paste a kubeconfig, or connect a cloud account to find yours.</div></>
     );
   } else {
     body = (

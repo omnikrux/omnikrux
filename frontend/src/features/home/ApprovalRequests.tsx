@@ -17,7 +17,7 @@ const KEY = ["actions", "requests"] as const;
 const url = (id: string, verb: string) => `/api/actions/requests/${encodeURIComponent(id)}/${verb}`;
 
 function outcome(r: ChangeRequest): string | null {
-  const why = `${r.break_glass ? " with a break-glass sign-in" : ""}${r.reason ? `: ${r.reason}` : ""}`;
+  const why = `${r.break_glass ? " signed in as the local administrator" : ""}${r.reason ? `: ${r.reason}` : ""}`;
   switch (r.status) {
     case "approved": return `Approved by ${r.decided_by ?? "someone"}${why}`;
     case "rejected": return `Rejected by ${r.decided_by ?? "someone"}${why}`;

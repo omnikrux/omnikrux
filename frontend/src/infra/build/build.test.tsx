@@ -481,7 +481,7 @@ describe("plan", () => {
   it("says a break-glass approval, and a request that ended because the requester lost access", async () => {
     current = plan({ status: "applying", approval: approval({ decision: "approved", decided_by: "Sam", break_glass: true }) });
     open("#/infra/build/e1");
-    expect(await screen.findByText("Approved by Sam with a break-glass sign-in")).toBeTruthy();
+    expect(await screen.findByText("Approved by Sam signed in as the local administrator")).toBeTruthy();
     cleanup();
     current = plan({ status: "cancelled", approval: approval({ decision: "no_access", decided_by: "Sam" }) });
     open("#/infra/build/e1");

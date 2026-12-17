@@ -19,7 +19,7 @@ export function AuthenticatorCard() {
     try { await step(); setState({}); } catch (e) { setState({ problem: failure(e) }); }
   }
   return <div className={`${a.card} ${a.timeouts}`}>
-    <p className={a.wide}>Your break-glass account signs in with a password only. Add an authenticator app so a sign-in also needs its code.</p>
+    <p className={a.wide}>Your administrator account signs in with a password only. Add an authenticator app so a sign-in also needs its code.</p>
     {!key ? <button type="button" className={h.btn} disabled={state.busy} onClick={() => void run(async () => setKey(await postJson<Key>("/api/hub/me/totp/new")))}>Add an authenticator</button>
       : <form className={a.form} onSubmit={e => { e.preventDefault(); void run(async () => { await putJson("/api/hub/me/totp", { totp_key: key.totp_key, code }); await reload(); }); }}>
         <KeyBlock k={key} />

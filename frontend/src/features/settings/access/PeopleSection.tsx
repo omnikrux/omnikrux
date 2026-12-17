@@ -34,7 +34,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
     sub: `${i.email}. ${i.reset ? "Sign-in reset" : "Invited"} by ${i.created_by}, the link works until ${day(i.expires_at)}` }));
-  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Break-glass, ${u.totp ? "TOTP on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
+  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }
 

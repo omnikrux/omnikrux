@@ -219,7 +219,7 @@ def test_session_token_key_id(tmp_path, key):
 
 def missing_file_message(path, basename):
     return (
-        f"OCI profile DEFAULT points at the key file {path}, which isn't in the mounted folder. "
+        f"OCI profile DEFAULT points at the key file {path}, which isn't in the shared folder. "
         f"Put {basename} next to the OCI config, then try again."
     )
 

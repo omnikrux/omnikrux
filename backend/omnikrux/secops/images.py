@@ -518,6 +518,13 @@ def summary(c: dict, fixable: int) -> str:
     return ", ".join(parts) + (f", {fixable} have a fix" if fixable else ", none has a fix yet")
 
 
+def image_title(key: str, c: dict, fixable: int) -> str:
+    """What the finding is called: the image first, then how bad, in words."""
+    bad = [f"{c[s]} {s}" for s in ("critical", "high") if c.get(s)]
+    what = " and ".join(bad) + " flaws" if bad else "known flaws"
+    return f"{key} has {what}" + (", some with a fix" if fixable else ", none with a fix yet")
+
+
 async def findings(
     state, session, scan_id, now, clusters_ok, failed_regs, listings, budget, dbdate
 ) -> int:
@@ -572,7 +579,7 @@ async def image_hit(state, session, key, current, rows, vulns, listings, budget,
         "running": running[:WORKLOADS_SHOWN], "counts": c, "fixable": fixable,
         "signature": current[0].signature, "proof": proof, "fix_repo": fix_repo,
     }  # fmt: skip
-    return Hit("img.vulnerable", sev, "", None, summary(c, fixable),
+    return Hit("img.vulnerable", sev, "", None, image_title(key, c, fixable),
                "The image has known vulnerabilities in its operating system or packages.",
                summary(c, fixable), tuple(edits),
                steps or "Rebuild the image on a newer base image, or update the vulnerable packages.",

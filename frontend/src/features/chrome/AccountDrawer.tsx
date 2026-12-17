@@ -15,7 +15,7 @@ export const SESSIONS_KEY = ["hub", "me", "sessions"] as const;
 export const useMySessions = (enabled = true) => useQuery({ queryKey: SESSIONS_KEY, queryFn: () => getJson<Session[]>("/api/hub/me/sessions"), retry: false, enabled });
 
 const RESET = "docker compose exec hub python -m omnikrux.hub reset-break-glass";
-const HOW: Record<string, string> = { password: "Password and authenticator", break_glass: "Break-glass password", sso: "Single sign-on" };
+const HOW: Record<string, string> = { password: "Password and authenticator", break_glass: "Administrator password", sso: "Single sign-on" };
 
 /** Runs a change and keeps its busy, error and done words. */
 function useStep() {

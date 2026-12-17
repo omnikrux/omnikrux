@@ -5,9 +5,9 @@ import s from "./CloudSettings.module.css";
 export function loginWords(login: CliLogin): string {
   const { cli } = CLOUD_PROVIDERS[login.provider];
   if (login.note) return login.note;
-  if (login.state === "found") return `${cli} login found at ${login.path}`;
-  if (login.state === "unreadable") return `The ${cli} login at ${login.path} couldn't be read.`;
-  return `No ${cli} login at ${login.path}`;
+  if (login.state === "found") return `${cli} login found`;
+  if (login.state === "unreadable") return `The ${cli} login couldn't be read.`;
+  return `No ${cli} login yet. To use it, share its folder with OmniKrux.`;
 }
 
 export function LoginsSection({ logins }: { logins: CliLogin[] }) {
