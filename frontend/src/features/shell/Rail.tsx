@@ -9,7 +9,7 @@ const KEY = "omnikrux.rail.names";
 const NARROW = "(max-width: 720px)";
 const saved = () => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } };
 const narrowNow = () => window.matchMedia?.(NARROW).matches ?? false;
-// The four places a phone glance needs, then "More" for every other app.
+// Phone glance: these are shown by name in the bar, "More" lists every other app.
 const GLANCE: AppId[] = ["email"];
 
 function useNarrow(): boolean {
@@ -53,7 +53,7 @@ export function Rail({ app, apps, onSelect }: { app: AppId; apps: readonly HubAp
     return <nav ref={bar} className={s.rail} aria-label="Apps" data-page-keys>
       {item("Today", app === "today", () => go("today"))}
       {has("monitoring") && item("Alerts", false, () => { setMore(false); location.hash = "#/monitoring/alerts"; })}
-      {has("calendar") && item("On call", app === "calendar" && onCallTab(), () => { try { localStorage.setItem("omnikrux.calendar.tab", JSON.stringify("On call")); } catch { /* tab not preset, Calendar still opens */ } go("calendar"); })}
+      {has("calendar") && item("On call", app === "calendar" && onCallTab(), () => { try { localStorage.setItem("omnikrux.calendar.tab", JSON.stringify("On call")); } catch { /* tab not preset, Calendar still opens */ } window.dispatchEvent(new CustomEvent("omnikrux:calendar-tab", { detail: "On call" })); go("calendar"); })}
       {has("email") && item("Mail", app === "email", () => go("email"))}
       {item("More", more || rest.some((a) => a.id === app && a.id !== "monitoring") && !(app === "calendar" && onCallTab()), () => setMore((m) => !m), { "aria-expanded": more, "aria-haspopup": "true" })}
       {more && <div className={s.more} role="group" aria-label="More apps">

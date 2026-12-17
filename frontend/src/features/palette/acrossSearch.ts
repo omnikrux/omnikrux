@@ -24,7 +24,7 @@ export function useAcrossSearch(query: string, enabled: boolean): AcrossResult {
     const ctl = new AbortController();
     const timer = setTimeout(() => {
       getJson<Across<SearchItem>>(`/api/hub/across/search?${new URLSearchParams({ q })}`, ctl.signal).then(
-        (r) => setGot({ q, result: !Array.isArray(r?.apps) ? { commands: [], missed: ["Other apps"], reading: false } : {
+        (r) => !ctl.signal.aborted && setGot({ q, result: !Array.isArray(r?.apps) ? { commands: [], missed: ["Other apps"], reading: false } : {
           reading: false,
           missed: r.apps.filter((a) => a.state !== "answered" || a.partial.length > 0).map((a) => a.title),
           commands: r.apps.flatMap((a) => a.state !== "answered" ? [] : a.items.map((i): Command => ({

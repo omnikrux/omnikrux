@@ -60,3 +60,14 @@ async def test_search_finds_findings_by_title_or_place(sec, app_for):
         assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", item["link"])
     nobody = await (await app_for(None)).get("/internal/hub/search", params={"q": "token"})
     assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_search_keeps_people_names_from_viewers_but_not_operators(sec, app_for):
+    row = finding(1, "identity", "high")
+    row.title = "alice@example.com has no MFA"
+    await seed(sec, row)
+    seen = {}
+    for role in ("viewer", "operator"):
+        got = await (await app_for(role)).get("/internal/hub/search", params={"q": "alice"})
+        seen[role] = len(got.json()["items"])
+    assert seen == {"viewer": 0, "operator": 1}
