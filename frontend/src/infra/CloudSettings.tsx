@@ -1,3 +1,4 @@
+import { Coverage } from "../design/Coverage";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, postJson, putJson } from "../api/http";
@@ -13,7 +14,7 @@ import shared from "./Infra.module.css";
 
 export interface DriftSettings {
   hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean;
-  watch: boolean; watched_at: string | null; watch_problems: { account_id: string; message: string }[];
+  watch: boolean; watched_at: string | null; watch_accounts: number; watch_problems: { account_id: string; message: string }[];
 }
 export const DRIFT_URL = "/api/infra/drift/settings";
 export const DRIFT_KEY = ["infra", "drift-settings"];
@@ -73,8 +74,9 @@ function AllSettings() {
         Watch the activity log for changes
       </label>
       <p className={shared.hint} style={{ margin: 0 }}>Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.</p>
-      {s.watch && <p>{s.watched_at ? `Last read ${ago(s.watched_at, now)}.` : "Not read yet."}</p>}
-      {s.watch_problems.map(p => <p key={p.account_id} className={shared.alert} data-tone="bad" role="alert"><span>{`Could not read the activity log of ${nameOf(p.account_id)}: ${p.message}`}</span></p>)}
+      {s.watch && (!s.watched_at ? <p>Not read yet.</p> : !s.watch_accounts ? <p>No account has an activity log to read for these environments.</p>
+        : <Coverage total={s.watch_accounts} noun="account" when={ago(s.watched_at, now)}
+          gaps={s.watch_problems.map(p => ({ name: nameOf(p.account_id), kind: "failed", why: p.message, href: seesAccounts ? "#/settings/kubernetes" : undefined }))} />)}
     </>}
     <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
   </section>

@@ -1,6 +1,7 @@
 import { keyboardIsFree } from "../pages/Gone";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../api/http";
+import type { Gap } from "../../design/Coverage";
 import { useClusters } from "../../api/useClusters";
 import { useMonitoringTree, useProjects, useSourceHealth, useSources } from "../api/hooks";
 import type { HealthOut, SourceOut } from "../api/types";
@@ -10,13 +11,19 @@ import type { MonitoringView } from "../shell/tabState";
 import { FirstUse } from "./FirstUse";
 import { FiringSection, useFreshOverview } from "./FiringSection";
 import { GroupCard } from "./GroupCard";
-import { ProjectCard, summarize } from "./ProjectCard";
+import { ProjectCard, stateOf } from "./ProjectCard";
 import { readRecent } from "./recent";
 import s from "./MonitoringHome.module.css";
 
-/** Counts of the sources by what is known of them; a source nobody has checked is `unknown`. */
-export function healthSummary(sources: SourceOut[], health: Record<string, HealthOut>): { up: number; down: number; unknown: number } {
-  return summarize(sources, health);
+/** What Home could read of the sources: an unreachable or never-checked one is a gap. */
+export function sourceCoverage(sources: SourceOut[], health: Record<string, HealthOut>, onOpen: (newTab: boolean) => void) {
+  const gaps: Gap[] = sources.flatMap((x): Gap[] => {
+    const state = stateOf(health[x.id]);
+    if (state === "up") return [];
+    return [{ name: x.name, kind: state === "down" ? "unreachable" : "never", why: state === "down" ? health[x.id].message : null, onOpen }];
+  });
+  const checkedAt = sources.map((x) => health[x.id]?.checked_at ?? "").sort().at(-1) || null;
+  return { total: sources.length, gaps, checkedAt };
 }
 
 function HomeSearch({ index, mayFocus, onOpen }: { index: SearchEntry[]; mayFocus(): boolean; onOpen(view: MonitoringView, newTab: boolean): void }) {
@@ -167,8 +174,11 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
     <section className={s.home} aria-labelledby="monitoring-home-title">
       <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
       <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
-      <FiringSection projects={projects.data} down={healthSummary(sources.data ?? [], health).down} onOpen={open} />
+      <FiringSection projects={projects.data} onOpen={open}
+        sources={sources.data && (healthQuery.data || healthQuery.isError)
+          ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab)) : undefined} />
       {healthQuery.isError && !healthQuery.data && <p className={s.note} role="status">Source health couldn't be read, so it shows as not checked.</p>}
+      {sources.isError && !sources.data && <p className={s.note} role="status">Sources couldn't be read, so it isn't known whether all of them answer.</p>}
 
       {tree.data.groups.length > 0 && (
         <section aria-labelledby="monitoring-home-groups">

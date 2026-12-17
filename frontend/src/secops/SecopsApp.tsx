@@ -18,7 +18,7 @@ import { Empty, Head } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
-  toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
+  overviewSources, toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
   useFinding, useFindings, useOpenFix, useReopen, useRepos, useScan, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
@@ -64,13 +64,14 @@ export default function SecopsApp() {
   const findings = (open.data?.findings ?? []).map(f => toFinding(f, now, clusterNames(cl.data)));
   const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
   const loading = conns.isPending;
+  const sources = repos.data && (cl.data || cl.error) ? overviewSources(repos.data, connections, cl.data?.clusters ?? [], cl.error ? failure(cl.error) : null) : undefined;
 
   let body;
   if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
+    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} sources={sources} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;

@@ -224,7 +224,7 @@ async def test_settings_say_when_and_a_round_checks_what_was_applied(build):
     got = (await client.get("/api/infra/drift/settings")).json()
     assert got == {"hours": 6, "checked_at": None, "next_at": "2026-12-07T10:00:00+00:00",
                    "checking": False,
-                   "watch": True, "watched_at": None, "watch_problems": []}  # fmt: skip
+                   "watch": True, "watched_at": None, "watch_problems": [], "watch_accounts": 0}  # fmt: skip
     bad = await client.put("/api/infra/drift/settings", json={"hours": 5})
     assert bad.status_code == 422
     off = (await client.put("/api/infra/drift/settings", json={"hours": 0})).json()

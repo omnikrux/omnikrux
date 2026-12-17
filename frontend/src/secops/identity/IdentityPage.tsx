@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Coverage, type Gap } from "../../design/Coverage";
 import { FixDetail } from "../clusters/ClustersPage";
 import type { ClusterDetail } from "../clusters/model";
 import c from "../clusters/Clusters.module.css";
@@ -16,6 +17,9 @@ type Props = {
 const NOTE: Partial<Record<Topic, string>> = {
   no_mfa: "Azure MFA is Not checked, it needs an Entra ID P1 license. SSO users: MFA is set at your identity provider, Not checked here.",
 };
+
+const placeHref = (kind: string) =>
+  kind === "omnikrux" ? undefined : ["github", "gitlab", "azure_devops"].includes(kind) ? "#/secops/connections" : "#/infra";
 
 /** Who and what holds access, by topic: OmniKrux users, cloud accounts and code platforms in one list. */
 export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOpenFix, onConnect }: Props) {
@@ -36,7 +40,11 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   const mine = data.findings.filter(f => place === "all" || f.place_id === place);
   const rows = mine.filter(f => f.topic === tab).sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   const name = (id: string) => data.places.find(p => p.id === id)?.name ?? id;
-  const gaps = data.places.flatMap(p => (p.read ? p.not_checked.map(n => `${p.name}: ${n.check.replaceAll("_", " ")} (${n.reason})`) : [`${p.name}: ${p.reason ?? p.not_checked[0]?.reason ?? "could not be read"}`]));
+  const gaps: Gap[] = data.places.filter(p => !p.read || p.not_checked.length > 0).map(p => ({
+    name: p.name, kind: p.read ? "partly" : "failed", href: placeHref(p.kind),
+    why: p.read ? p.not_checked.map(n => `${n.check.replaceAll("_", " ")} not checked (${n.reason})`).join("; ") : p.reason ?? p.not_checked[0]?.reason,
+  }));
+  const readAt = data.places.map(p => p.read_at ?? "").sort().at(-1);
   const unread = data.places.filter(p => !p.read);
   // A zero nobody could check is not a zero: say so instead.
   const unknown = (t: Topic) => { const u = data.unchecked?.[t] ?? []; return place === "all" ? u.length > 0 : u.includes(place); };
@@ -45,8 +53,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   return (
     <>
       <Head title="Identity">Accounts, keys and admin rights that help an attacker, with steps to fix each one.</Head>
-      <div className={c.src}><span><b>Read:</b> {data.places.filter(p => p.read).map(p => p.name).join(", ") || "nothing yet"}</span></div>
-      {gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {gaps.join("; ")}</p>}
+      <Coverage total={data.places.length} noun="place" gaps={gaps} when={readAt ? new Date(readAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null} />
       {data.names_hidden && <p className={c.note}>Names are shown to Security operators. You see counts and the steps.</p>}
       <div className={c.tabs} role="group" aria-label="Topics" style={{ marginTop: 12 }}>
         {TOPICS.map(([t, l]) => <button key={t} aria-pressed={tab === t} onClick={() => { setTab(t); setOpen(null); onExpand(null); }}>{l}<b>{count(t)}</b></button>)}

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Coverage, type Gap } from "../design/Coverage";
 import { SEVERITIES, type Counts, type Finding, type RepoScore, type ScanView } from "./model";
 import { Empty, Head, Mix, Score, Sev, grade, where } from "./parts";
 import s from "./Secops.module.css";
@@ -7,13 +8,14 @@ type Props = {
   connected: boolean; scan: ScanView; findings: Finding[]; repos: RepoScore[];
   onOpen: (id: string) => void; onConnect: () => void; onSeeAreas: () => void;
   top?: ReactNode; // Fix first, above everything else
+  sources?: { total: number; gaps: Gap[] }; // undefined until known: nothing reads as clean without it
 };
 
 const sentence = (scan: ScanView) =>
   scan.state === "running" ? "A scan is running." : scan.failed ? `The last scan failed. ${scan.failed} Press Scan now to try again.` : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
 
 /** The home page: one line summary, the severity mix, one dense table, repo scores beside it. */
-export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas, top }: Props) {
+export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, onSeeAreas, top, sources }: Props) {
   if (!connected)
     return (
       <>
@@ -27,16 +29,18 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
     );
   const counts = Object.fromEntries(SEVERITIES.map(k => [k, findings.filter(f => f.severity === k).length])) as Counts;
   const scored = [...repos].sort((a, b) => (a.score ?? -1) - (b.score ?? -1));
+  const clean = !!sources && sources.total > 0 && sources.gaps.length === 0;
   return (
     <>
       <Head title="Security briefing">
         {findings.length} open {findings.length === 1 ? "finding" : "findings"}. {sentence(scan)}
       </Head>
+      {sources && <Coverage total={sources.total} noun="source" gaps={sources.gaps} when={scan.state === "idle" ? scan.last : null} />}
       {top}
       {findings.length > 0 && <Mix counts={counts} />}
       <div className={s.cols}>
         {findings.length === 0 ? (
-          <Empty title={scan.state === "idle" && scan.failed ? "The last scan failed" : scan.state === "running" ? "Reading your repos" : scan.state === "idle" && !scan.last ? "Waiting for the first scan" : "Nothing open"}>
+          <Empty title={scan.state === "idle" && scan.failed ? "The last scan failed" : scan.state === "running" ? "Reading your repos" : scan.state === "idle" && !scan.last ? "Waiting for the first scan" : clean ? "Nothing open" : "Nothing found in what was read"}>
             {scan.state === "idle" && scan.failed ? `${scan.failed} Press Scan now to try again.` : scan.state === "running" ? "Findings show up here as each repo is read." : scan.state === "idle" && !scan.last ? "Press Scan now to read the connected repos." : "The last scan found nothing to fix in the repos it could read."}
           </Empty>
         ) : (

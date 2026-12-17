@@ -1,3 +1,5 @@
+import type { Gap } from "../design/Coverage";
+import type { ClustersApi } from "./clusters/api";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson } from "../api/http";
 import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanView, Severity } from "./model";
@@ -65,6 +67,25 @@ export function toDetail(f: FullApi, platform: string, repoScore: number | null,
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
   return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
+}
+/** What the Overview's numbers rest on: every repo, connected platform and cluster, and the ones not read. */
+export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: ClustersApi["clusters"], clustersDown?: string | null) {
+  const gaps: Gap[] = [];
+  for (const r of repos) {
+    if (r.state === "checked") continue;
+    gaps.push({ name: r.full_name, why: r.note, href: "#/secops/repos",
+      kind: r.state === "partly" ? "partly" : r.state === "error" ? "failed" : "never" });
+  }
+  // A platform whose scan failed, or that has no repo yet and never finished one, is a source of its own.
+  const platforms = conns.filter(c => c.scan?.state === "failed" || (!c.scan?.finished_at && !repos.some(r => r.connection_id === c.id)));
+  for (const c of platforms)
+    gaps.push({ name: c.name, why: c.scan?.error, href: "#/secops/connections", kind: c.scan?.state === "failed" ? "failed" : "never" });
+  for (const c of clusters) {
+    if (c.read_at && !c.error) continue;
+    gaps.push({ name: c.name, why: c.error, href: "#/secops/clusters", kind: c.error ? "unreachable" : "never" });
+  }
+  if (clustersDown) gaps.push({ name: "Clusters", why: clustersDown, href: "#/secops/clusters", kind: "unreachable" });
+  return { total: repos.length + platforms.length + clusters.length + (clustersDown ? 1 : 0), gaps };
 }
 export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   id: c.id, platform: PLATFORM[c.kind], label: c.name, mode: c.mode, excludes: c.excluded,

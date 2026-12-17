@@ -27,8 +27,13 @@ describe("IdentityPage", () => {
   });
   it("says Not checked for Azure MFA and the SSO users, never a clean result", () => {
     page();
-    expect(screen.getByRole("status").textContent).toContain("azure-main: mfa (needs an Entra ID P1 license)");
+    expect(screen.getByRole("status").textContent).toContain("azure-mainmfa not checked (needs an Entra ID P1 license)");
     expect(screen.getByText(/Azure MFA is Not checked/)).toBeTruthy();
+  });
+  it("counts a place it could not read, with a link to it (X69)", () => {
+    page({ ...identity, findings: [], places: [identity.places[0], { kind: "gcp", id: "g", name: "gcp-core", read: false, read_at: null, reason: "no access", not_checked: [] }] });
+    expect(screen.getByRole("status").textContent).toContain("1 of 2 places read, 1 could not be read");
+    expect(screen.getByRole("link", { name: "gcp-core" }).getAttribute("href")).toBe("#/infra");
   });
   it("tells a Viewer that names are shown to operators", () => {
     page({ ...identity, names_hidden: true });

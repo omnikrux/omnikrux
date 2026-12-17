@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { overviewSources } from "./api";
 import { Briefing } from "./Briefing";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
@@ -33,11 +34,21 @@ describe("Briefing", () => {
     expect(onOpen).toHaveBeenCalledWith("b");
   });
   it("shows a clean state, never fake rows, and says partly checked and not scored", () => {
-    render(<Briefing {...props} />);
+    render(<Briefing {...props} sources={{ total: 3, gaps: [] }} />);
     expect(screen.getByText("Nothing open")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getAllByText("Partly checked").length).toBe(2);
     expect(screen.getByText("Not scored")).toBeTruthy();
+  });
+  it("with one source down says what was read, never Nothing open (X69)", () => {
+    const sources = overviewSources(
+      [{ id: "r1", connection_id: "c1", full_name: "web", state: "checked", note: null, score: 90, open: null }],
+      [], [{ id: "k", name: "prod", read_at: null, error: "The API did not answer.", cis: null as never, notes: [] }]);
+    render(<Briefing {...props} sources={sources} />);
+    expect(screen.getByRole("status").textContent).toContain("1 of 2 sources read, 1 unreachable");
+    expect(screen.getByRole("link", { name: "prod" }).getAttribute("href")).toBe("#/secops/clusters");
+    expect(screen.getByText("Nothing found in what was read")).toBeTruthy();
+    expect(screen.queryByText("Nothing open")).toBeNull();
   });
   it("says findings fill in while a scan runs", () => {
     render(<Briefing {...props} scan={{ state: "running", done: 1, total: 3 }} />);

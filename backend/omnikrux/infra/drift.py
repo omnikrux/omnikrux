@@ -242,6 +242,7 @@ async def settings_out(request: Request, session) -> dict:
         "checking": bool(state.runs.checks or state.drift_asked or state.drift_round),
         "watch": watching,
         "watched_at": iso(watcher.watched_at) if watching else None,
+        "watch_accounts": watcher.tried if watching else 0,
         "watch_problems": [
             {"account_id": account_id, "message": message}
             for account_id, message in sorted(watcher.problems.items())

@@ -35,7 +35,7 @@ function serve() {
       return answer({ items, total: items.length, expected: 1, checked_at: iso(4), environments: ["e1", "e2"].map(id => ({ id, name: id === "e1" ? "prod" : "staging", count: rows.filter(r => r.environment_id === id).length })).filter(e => e.count) });
     }
     if (path.endsWith("/source")) return answer(found);
-    if (url === "/api/infra/drift/settings") return answer({ hours: 6, checked_at: iso(4), next_at: iso(-60), checking: false, watch: true, watched_at: null, watch_problems: [] });
+    if (url === "/api/infra/drift/settings") return answer({ hours: 6, checked_at: iso(4), next_at: iso(-60), checking: false, watch: true, watched_at: null, watch_problems: [], watch_accounts: 0 });
     if (url === "/api/infra/drift/expected") return answer({ items: rules });
     if (method === "DELETE") { rules = []; return answer(null, 204); }
     if (url === "/api/infra/overview") return answer({ accounts: [], has_logins: true, totals: { resources: 0, services: 0, environments: 0, by_provider: {} }, grid: { environments: [], protected: [], services: [] }, not_grouped: { resources: 0, providers: 0 }, needs_look: [], changes: [] });
@@ -73,6 +73,17 @@ describe("drift decisions", () => {
     // Only a plan exists, so the page must not claim a match.
     expect(await screen.findByText(/Build still shows shop \/ prod as drifted/)).toBeTruthy();
     expect(screen.queryByText(/matches its code/)).toBeNull();
+  });
+
+  it("says which environment could not be checked, and never a bare No drift (X69)", async () => {
+    rows = []; fromCloud = true;
+    const env = (id: string, name: string, status: string) => ({ id, service: "shop", name, status: "ok", from_cloud: true, drift: { status, checked_at: iso(4), message: status === "failed" ? "Access was refused." : null }, account_ids: [], snapshots: [], definitions: [], secrets: [] });
+    routes["GET /api/infra/environments"] = () => [200, { environments: [env("e1", "prod", "failed"), env("e2", "staging", "in_sync")], suggested: [] }];
+    open();
+    expect(await screen.findByText("1 of 2 environments read, 1 could not be read")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "shop / prod" }).getAttribute("href")).toBe("#/infra/build/e1");
+    expect(screen.getByText(/No drift in what could be checked/)).toBeTruthy();
+    expect(screen.queryByText(/match(es)? (its|their) code/)).toBeNull();
   });
 
   it("says when no event explains it, and never shows a sensitive value", async () => {
