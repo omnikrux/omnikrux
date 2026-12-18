@@ -16,6 +16,7 @@ KNOWN_APPS = {
     "infra": "Cloud",
     "compliance": "Compliance",
     "secops": "Security",
+    "assistant": "Assistant",
 }
 
 # What each app may ask of accounts and which browser paths it may serve; a heartbeat outside
@@ -28,6 +29,7 @@ APP_NEEDS = {
     "infra": set(),
     "compliance": set(),
     "secops": set(),
+    "assistant": set(),
 }
 APP_PREFIXES = {
     "kubernetes": (
@@ -40,6 +42,7 @@ APP_PREFIXES = {
         "/api/metrics",
         "/api/port-forwards",
         "/api/clusters/*/",
+        "/api/kubernetes",  # its assistant pack (`appkit_assistant.pack_path`)
     ),
     "monitoring": ("/api/monitoring", "/api/actions/monitoring-"),
     "email": ("/api/email",),
@@ -47,6 +50,7 @@ APP_PREFIXES = {
     "infra": ("/api/infra",),
     "compliance": ("/api/compliance",),
     "secops": ("/api/secops",),
+    "assistant": ("/api/assistant",),
 }
 # What each app answers when the hub asks for a person (`omnikrux.hub.across`, the X71 contract).
 # Static, so an app that is down still counts and shows as not answered, never as having nothing.
