@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import uvicorn
 from fastapi import FastAPI
 
+from omnikrux.assistant.app import create_app as create_assistant
 from omnikrux.calendar.app import create_app as create_calendar
 from omnikrux.compliance.app import create_app as create_compliance
 from omnikrux.config import Settings
@@ -102,6 +103,7 @@ async def split(
             "infra": create_infra,
             "compliance": create_compliance,
             "secops": create_secops,
+            "assistant": create_assistant,
         }
         for app_id in apps:
             sock = bind()

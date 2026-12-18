@@ -15,7 +15,16 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "*.localhost")
 
 # The apps that join the hub, each with its own join key (OMNIKRUX_JOIN_KEY_<APP>).
-JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops")
+JOIN_KEY_APPS = (
+    "kubernetes",
+    "monitoring",
+    "email",
+    "calendar",
+    "infra",
+    "compliance",
+    "secops",
+    "assistant",
+)
 
 _PORT_RANGE = re.compile(r"^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$")
 

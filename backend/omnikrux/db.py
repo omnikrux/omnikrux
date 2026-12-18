@@ -23,6 +23,7 @@ CALENDAR_CHAIN = Path(__file__).parent / "calendar" / "migrations"
 INFRA_CHAIN = Path(__file__).parent / "infra" / "migrations"
 COMPLIANCE_CHAIN = Path(__file__).parent / "compliance" / "migrations"
 SECOPS_CHAIN = Path(__file__).parent / "secops" / "migrations"
+ASSISTANT_CHAIN = Path(__file__).parent / "assistant" / "migrations"
 _VERSION_TABLES = {
     HUB_CHAIN: "alembic_version_hub",
     MONITORING_CHAIN: "alembic_version_monitoring",
@@ -31,6 +32,7 @@ _VERSION_TABLES = {
     INFRA_CHAIN: "alembic_version_infra",
     COMPLIANCE_CHAIN: "alembic_version_compliance",
     SECOPS_CHAIN: "alembic_version_secops",
+    ASSISTANT_CHAIN: "alembic_version_assistant",
 }
 
 

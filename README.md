@@ -36,19 +36,19 @@ Linux and macOS:
 
 ```bash
 git clone https://github.com/omnikrux/omnikrux.git && cd omnikrux
-for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
+for app in KUBERNETES MONITORING EMAIL CALENDAR INFRA COMPLIANCE SECOPS ASSISTANT; do echo "OMNIKRUX_JOIN_KEY_$app=$(openssl rand -hex 32)"; done > .env
 ```
 
 Windows PowerShell:
 
 ```powershell
 git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
-"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
+"KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 ```
 
-Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these seven lines. Compose stops and names the missing key until you do.
+Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these eight lines. Compose stops and names the missing key until you do.
 
-Upgrading an install that already has its own join keys: add the lines it is missing, `OMNIKRUX_JOIN_KEY_COMPLIANCE` or `OMNIKRUX_JOIN_KEY_SECOPS`, each with a new key of its own, before the hub starts again. Cloud's key is `INFRA` and Security's is `SECOPS`.
+Upgrading an install that already has its own join keys: add the lines it is missing, `OMNIKRUX_JOIN_KEY_COMPLIANCE`, `OMNIKRUX_JOIN_KEY_SECOPS` or `OMNIKRUX_JOIN_KEY_ASSISTANT`, each with a new key of its own, before the hub starts again. Cloud's key is `INFRA` and Security's is `SECOPS`.
 
 **2. Build and start it**
 
@@ -56,7 +56,7 @@ Upgrading an install that already has its own join keys: add the lines it is mis
 docker compose --profile all up -d --build
 ```
 
-The first build takes a few minutes. Pick the apps with the profile: `all`, or any of `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance` and `secops` (Security). The hub is always started. To change the choice later, run the command again with another profile and `--remove-orphans`.
+The first build takes a few minutes. Pick the apps with the profile: `all`, or any of `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security) and `assistant`. The hub is always started. To change the choice later, run the command again with another profile and `--remove-orphans`.
 
 **3. Open http://localhost:8080**
 
