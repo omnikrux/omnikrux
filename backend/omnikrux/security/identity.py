@@ -11,7 +11,9 @@ import json
 from dataclasses import asdict, dataclass, field, fields
 
 from fastapi import HTTPException
+from fastapi.routing import APIRoute
 from starlette.requests import HTTPConnection, Request
+from starlette.responses import JSONResponse
 from starlette.routing import compile_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -66,7 +68,7 @@ class Grant:
 
 @dataclass(frozen=True)
 class Identity:
-    kind: str  # "user" or "token"
+    kind: str  # "user", "token", or "assistant" (the hub's `/internal/assistant`, for a person)
     id: str
     name: str
     actor: str  # what the audit log records
@@ -238,6 +240,32 @@ def scopes(identity: Identity | None, app: str, role: str = "viewer") -> Scopes:
     )
 
 
+ASSISTANT_REFUSED = {
+    "code": "assistant_not_allowed",
+    "message": "The Assistant only reads and prepares changes. A person applies them.",
+}
+
+
+def _api_routes(routes):
+    """Every APIRoute, routers' own included (newer FastAPI keeps an included router whole)."""
+    for route in routes:
+        if (inner := getattr(route, "original_router", None)) is not None:
+            yield from _api_routes(inner.routes)
+        elif isinstance(route, APIRoute):
+            yield route
+
+
+def assistant_may(app, method: str, path: str) -> bool:
+    """The Assistant may call `path` with `method`: a read, or a route whose own template ends in
+    /plan (a dry run). A parameter that happens to say "plan" never counts; no route, no call."""
+    if method in ("GET", "HEAD"):
+        return True
+    return any(
+        route.path.endswith("/plan") and method in route.methods and route.path_regex.match(path)
+        for route in _api_routes(app.router.routes)
+    )
+
+
 class IdentityFromHub:
     """An app's middleware, inside `JoinKeyGuard`: the identity the hub sent, into the scope.
     Only the hub reaches an app (the join key), and the hub drops the browser's own copy."""
@@ -252,4 +280,19 @@ class IdentityFromHub:
                 if name == HEADER.encode():
                     scope[SCOPE_KEY] = Identity.decode(value.decode("latin-1"))
                     break
+            who = scope.get(SCOPE_KEY)
+            # The hub lets the Assistant reach plan paths only; each app holds that line too.
+            if (
+                who is not None
+                and who.kind == "assistant"
+                and (
+                    scope["type"] == "websocket"
+                    or not assistant_may(scope["app"], scope["method"], scope["path"])
+                )
+            ):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await JSONResponse({"detail": ASSISTANT_REFUSED}, 403)(scope, receive, send)
+                return
         await self.app(scope, receive, send)

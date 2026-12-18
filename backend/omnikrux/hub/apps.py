@@ -64,6 +64,10 @@ class Heartbeat(BaseModel):
     needs: list[Literal["mail.read", "mail.send", "calendar"]] = Field(default=[], max_length=3)
 
 
+class AnswerTooLarge(Exception):
+    """An app's answer is larger than the caller would read."""
+
+
 class HeartbeatRefused(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -359,8 +363,10 @@ class AppDirectory:
         body: Any,
         timeout: float,
         extra: dict[str, str] | None = None,
+        limit: int | None = None,
     ) -> tuple[int, Any]:
-        """One call for another app: its status and JSON body, whatever they are."""
+        """One call for another app: its status and JSON body, whatever they are; with `limit`,
+        a body over that many bytes raises AnswerTooLarge before it is all read."""
         async with self.http().request(
             method,
             app.base_url + path,
@@ -371,7 +377,14 @@ class AppDirectory:
         ) as response:
             if response.status == 204:
                 return 204, None
-            return response.status, await response.json(content_type=None)
+            if limit is None:
+                return response.status, await response.json(content_type=None)
+            raw = bytearray()
+            async for chunk in response.content.iter_chunked(65_536):
+                raw += chunk
+                if len(raw) > limit:
+                    raise AnswerTooLarge
+            return response.status, json.loads(raw) if raw.strip() else None
 
     def cluster_apps(self) -> list[RegisteredApp]:
         return [app for app in self.reachable() if app.id in CLUSTER_APPS]

@@ -4,8 +4,9 @@ the clusters, borrow a cluster's credentials and write the audit log here."""
 import json
 import logging
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 
 import aiohttp
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -25,7 +26,13 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
 from omnikrux.hub.address import public_address
-from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRefused
+from omnikrux.hub.apps import (
+    CLUSTER_APPS,
+    AnswerTooLarge,
+    AppDirectory,
+    Heartbeat,
+    HeartbeatRefused,
+)
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -449,14 +456,104 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
             named = Identity.decode(person)
         except (ValueError, TypeError, KeyError):
             named = None
-        who = named and await request.app.state.people.by_id(named)
+        if named is not None and named.kind == "assistant":  # stays the Assistant downstream too
+            kind = "user" if named.owner in (None, named.id) else "token"
+            who = await request.app.state.people.by_id(replace(named, kind=kind))
+            who = who and replace(
+                who.for_app(app_id),
+                kind="assistant",
+                actor=f"assistant:{who.actor}",
+                owner=who.person,
+            )
+        else:
+            who = named and await request.app.state.people.by_id(named)
+            who = who and who.for_app(app_id)
         if who is None:
             raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
-        extra = {IDENTITY_HEADER: who.for_app(app_id).encode()}
+        extra = {IDENTITY_HEADER: who.encode()}
     try:
         status, answer = await directory.relay(
             app, request.method, f"/internal/{path}", body, RELAY_SECONDS, extra
         )
+    except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
+        raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None
+    if answer is None:
+        return Response(status_code=status)
+    return JSONResponse(answer, status_code=status)
+
+
+ASSISTANT_MAX_ANSWER = 4_000_000  # an export or a big log stays out of the hub's memory
+ASSISTANT_SECONDS = 15  # a plan reads the live object; the Assistant waits longer than this
+_RAW_SEGMENT = re.compile(r"^[A-Za-z0-9._~%\-]+$")  # one path segment, quoted as it came
+ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+
+def _assistant_refused(message: str) -> HTTPException:
+    return _relay_error(403, "assistant_not_allowed", message)
+
+
+@router.api_route("/assistant/{app_id}/{path:path}", methods=ALL_METHODS)
+async def assistant(app_id: str, path: str, request: Request) -> Response:
+    """The Assistant reads, or plans a change, in another app for one person (spec D20): sent to
+    that app's own browser path with the person's grants there now, as kind "assistant", which
+    no app lets apply, approve, reject or withdraw. Only GET, and POST to a plan step (a path
+    ending in /plan, a dry run); never the hub's, the Assistant's own or another app's paths."""
+    if caller(request) != "assistant":
+        raise _assistant_refused("Only the Assistant calls this way.")
+    if app_id in ("hub", "assistant") or not re.fullmatch(_APP_ID, app_id):
+        raise _relay_error(400, "bad_relay_path", "That app can't be called this way.")
+    # The path as it came, so a quoted value stays one segment for the app too.
+    raw = (request.scope.get("raw_path") or request.scope["path"].encode()).decode("latin-1")
+    rest = raw.split("/", 4)[4] if raw.count("/") >= 4 else ""
+    decoded = [unquote(s) for s in rest.split("/")]
+    if not all(_RAW_SEGMENT.fullmatch(s) for s in rest.split("/")) or any(
+        s in (".", "..") or "/" in s or "\\" in s for s in decoded
+    ):
+        raise _relay_error(400, "bad_relay_path", "That path can't be called.")
+    if not (request.method == "GET" or (request.method == "POST" and decoded[-1] == "plan")):
+        raise _assistant_refused("The Assistant only reads and prepares changes.")
+    directory: AppDirectory = request.app.state.directory
+    app = directory.get(app_id)
+    if app is None:
+        raise _relay_error(404, "app_not_installed", "That app is not installed.")
+    if directory.owner("/api/" + "/".join(decoded)) is not app:
+        raise _assistant_refused(f"That path is not one of {app.title}'s.")
+    if app.state(directory.now()) != "running":
+        raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.")
+    body = await request.body()
+    if len(body) > RELAY_MAX_BODY:
+        raise _relay_error(413, "relay_too_large", "That call is too large to relay.")
+    try:
+        sent = json.loads(body) if body else None
+    except ValueError:
+        raise _relay_error(400, "bad_relay_body", "The call body is not JSON.") from None
+    # The person comes from the hub's own records through the sealed credential the hub gave
+    # the Assistant with their call, so it acts only for someone signed in who asked it.
+    try:
+        named = Identity.decode(request.headers.get(IDENTITY_HEADER) or "")
+    except (ValueError, TypeError, KeyError, AttributeError):  # not one: no one
+        named = None
+    if named is None or not named.ref:
+        raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+    who = await request.app.state.people.by_ref(named.ref)
+    if who is None or who.id != named.id:
+        raise _relay_error(401, "signed_out", "Sign in to continue.")
+    acting = replace(
+        who.for_app(app_id), kind="assistant", actor=f"assistant:{who.actor}", owner=who.person
+    )
+    target = "/api/" + rest + (f"?{request.url.query}" if request.url.query else "")
+    try:
+        status, answer = await directory.relay(
+            app,
+            request.method,
+            target,
+            sent,
+            ASSISTANT_SECONDS,
+            {IDENTITY_HEADER: acting.encode()},
+            limit=ASSISTANT_MAX_ANSWER,
+        )
+    except AnswerTooLarge:
+        raise _relay_error(413, "answer_too_large", "That answer is too large to read.") from None
     except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None
     if answer is None:

@@ -58,7 +58,7 @@ from omnikrux.resources.yaml_out import (
     to_yaml,
 )
 from omnikrux.security import compliance
-from omnikrux.security.identity import Identity, identity_of
+from omnikrux.security.identity import ASSISTANT_REFUSED, Identity, identity_of
 
 log = logging.getLogger(__name__)
 
@@ -124,12 +124,21 @@ class Target(BaseModel):
     name: str = Field(min_length=1)
 
 
+class Origin(BaseModel):
+    """Where a plan came from: the Assistant's proposal that prepared it (spec D20)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assistant_proposal: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class PlanIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: ActionName
     target: Target
     params: dict = {}
+    origin: Origin | None = None
 
 
 class Diff(BaseModel):
@@ -159,6 +168,7 @@ class PlanOut(BaseModel):
     apply_label: str
     expires_at: datetime
     needs_reason: bool = False  # compliance mode, on a production cluster
+    origin: Origin | None = None
 
 
 class ApplyIn(BaseModel):
@@ -266,6 +276,7 @@ class StoredPlan:
     confirm_text: str | None
     actor: str
     checked: bool = False  # planned for a signed-in Kubernetes caller: checked again at apply
+    origin: dict | None = None  # `Origin` as a dict: lands in the audit record's details
 
 
 class PlanStore:
@@ -560,6 +571,14 @@ async def _open_api(stack: AsyncExitStack, connections: ClusterConnections, clus
 # --- routes -------------------------------------------------------------------------------
 
 
+def refuse_assistant(request: Request) -> None:
+    """The Assistant plans but never applies, approves, rejects, withdraws or cancels (spec D20).
+    The hub already lets it reach plan routes only; this holds even if that rule slips."""
+    identity = identity_of(request)
+    if identity is not None and identity.kind == "assistant":
+        raise HTTPException(status_code=403, detail=ASSISTANT_REFUSED)
+
+
 @router.post("/api/actions/plan")
 async def plan_action(body: PlanIn, request: Request) -> PlanOut:
     state = request.app.state
@@ -589,6 +608,7 @@ async def plan_action(body: PlanIn, request: Request) -> PlanOut:
         target=target,
         params=body.params,
         limit=MAX_OPEN_DELETE_PLANS if body.action == "delete" else None,
+        origin=body.origin.model_dump() if body.origin else None,
     )
 
 
@@ -602,6 +622,7 @@ async def make_plan(
     params: dict,
     limit: int | None = None,
     identity: Identity | None = None,
+    origin: dict | None = None,
 ) -> PlanOut:
     """Plan `action` on `target` with `handler` for `actor` and keep the plan (`state` is the
     app's state, read now: its plan store, registry, catalog and connections).
@@ -612,7 +633,8 @@ async def make_plan(
     `POST /api/actions/{plan_id}/apply`, audit first. The caller has checked the target's name
     (`object_name_problem`). `limit`: the most open plans of that action the actor may hold.
     `identity`: the signed-in caller whose Kubernetes roles are checked (the Monitoring app's
-    server-built plans pass none: its own checks come with its sign-in work)."""
+    server-built plans pass none: its own checks come with its sign-in work). `origin`: the
+    Assistant proposal that prepared it, kept for the audit record."""
     await _authorize(state, identity, action, target)
     if limit is not None and state.plans.open_count(actor, action) >= limit:
         raise HTTPException(status_code=429, detail=OPEN_DELETES_LIMIT)
@@ -662,6 +684,7 @@ async def make_plan(
         confirm_text=target.name if typed else None,
         actor=actor,
         checked=identity is not None,
+        origin=origin,
     )
     # Before the plan is stored: an unreachable hub must not leave it holding a place.
     production = cluster.environment == Environment.PRODUCTION
@@ -687,6 +710,7 @@ async def make_plan(
         confirm_text=stored.confirm_text,
         apply_label=apply_label,
         expires_at=datetime.now(UTC) + timedelta(seconds=plans.ttl),
+        origin=origin,
     )
 
 
@@ -700,6 +724,7 @@ async def discard_plan(plan_id: str, request: Request) -> None:
 async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOut:
     if request.query_params:  # nothing about the target can come from the browser
         raise HTTPException(status_code=422, detail=ONLY_PLAN_ID)
+    refuse_assistant(request)
     state = request.app.state
     plans: PlanStore = state.plans
     actor = actor_of(request)
@@ -771,7 +796,12 @@ async def run_plan(
         namespace=target.namespace,
         kind=target.kind_key,
         name=target.name,
-        details={"title": planned.title, "summary": list(planned.summary), **details},
+        details={
+            "title": planned.title,
+            "summary": list(planned.summary),
+            **({"origin": stored.origin} if stored.origin else {}),
+            **details,
+        },
         diff=audit_diff,
     )
     begun: list[int] = []
@@ -856,6 +886,7 @@ async def get_job(job_id: str, request: Request) -> JobOut:
 @router.post("/api/actions/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str, request: Request) -> JobOut:
     """Stop a running job; what it already did stays done (a drain's node stays cordoned)."""
+    refuse_assistant(request)
     try:
         return await _jobs(request).cancel(job_id, actor=actor_of(request))
     except KeyError as exc:
