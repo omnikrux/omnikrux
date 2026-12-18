@@ -1,0 +1,80 @@
+import { lazy, Suspense, useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getJson } from "../api/http";
+import { appName } from "../features/shell/apps";
+import { chip } from "./chip";
+import { get, put, setWin, toggleAssistant, useAssistant, type Proposal, type WinState } from "../features/shell/assistant";
+import { useContext_ } from "./ctx";
+import { useMe } from "../api/session";
+import { canDo } from "../api/useCan";
+import { settingsHash } from "../route";
+import s from "./Launcher.module.css";
+
+// The window itself is a lazy chunk; only this pill, the keys and the stores are in the startup bundle.
+const Frame = lazy(() => import("./Frame"));
+const WIN_KEY = "omnikrux.assistant.window";
+const PHONE = "(max-width: 767px)";
+
+/** The pill, and the window when it is not minimized. Admins see "Set up the assistant" until a provider exists; others see nothing until then (D3). */
+export default function Launcher({ app, page }: { app: string; page?: string }) {
+  const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
+  useEffect(() => put({ base: { app, page } }), [app, page]);
+  // The place and state per browser: read once, written on every change.
+  const saved = useRef(false);
+  useEffect(() => {
+    try {
+      if (!saved.current) { saved.current = true; const o = JSON.parse(localStorage.getItem(WIN_KEY) ?? "null") as WinState | null; if (o && get("win").mode === "min") { setWin(o); return; } }
+      localStorage.setItem(WIN_KEY, JSON.stringify(win));
+    } catch { /* no storage: the window starts as its pill */ }
+  }, [win]);
+  const grants = useMe().data?.grants, admin = !!grants && canDo(grants, "omnikrux", "admin"), onSetup = () => { location.hash = settingsHash("assistant"); };
+  const status = useQuery({ queryKey: ["assistant", "status"], queryFn: ({ signal }) => getJson<{ configured: boolean }>("/api/assistant/status", signal), retry: false, staleTime: 60_000 });
+  const configured = status.data?.configured === true;
+  const waiting = useQuery({
+    queryKey: ["assistant", "proposals"], enabled: configured, retry: false, refetchInterval: 30_000,
+    queryFn: ({ signal }) => getJson<Proposal[] | { proposals: Proposal[] }>("/api/assistant/proposals", signal),
+  });
+  useEffect(() => {
+    const d = waiting.data;
+    put({ proposals: configured && d ? (Array.isArray(d) ? d : d.proposals) : [] });
+  }, [waiting.data, configured]);
+  // Alt+A and the palette entry (Shell) arrive as an event; nothing happens until a provider exists.
+  const ready = useRef(false);
+  ready.current = configured;
+  useEffect(() => {
+    const on = (e: Event) => { if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
+    window.addEventListener("omnikrux:assistant", on);
+    return () => window.removeEventListener("omnikrux:assistant", on);
+  }, []);
+  // A link from Today (#/assistant, #/assistant/<id>) opens the window. shortcut: the same link twice in a row is one hashchange; upgrade when the window takes a route.
+  useEffect(() => {
+    const open = () => { if (/^#\/assistant(\/|$)/.test(location.hash)) setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode }); };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
+  // A dialog or review sheet is open: the window waits as its pill (D26), then comes back. Throttled to a frame.
+  const open = configured && win.mode !== "min";
+  useEffect(() => {
+    if (!open) return;
+    let frame = 0;
+    const look = () => { frame = 0; put({ hold: document.querySelector('[aria-modal="true"]') !== null }); };
+    const watch = new MutationObserver(() => { frame ||= requestAnimationFrame(look); });
+    look();
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });
+    return () => { watch.disconnect(); cancelAnimationFrame(frame); put({ hold: false }); };
+  }, [open]);
+  if (!(configured || (admin && status.isFetched))) return null;
+  const phone = window.matchMedia?.(PHONE).matches ?? false;
+  if (configured && win.mode !== "min" && !hold) return <Suspense fallback={null}><Frame phone={phone} /></Suspense>;
+  // The pill sits where the window last was: its bottom right corner.
+  const at = win.x !== undefined && win.y !== undefined && !phone ? { right: Math.max(8, innerWidth - win.x - (win.w ?? 420)), bottom: Math.max(8, innerHeight - win.y - (win.h ?? 620)) } : undefined;
+  return (
+    <button type="button" className={s.pill} style={at} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+      aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
+      <span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
+      {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
+      {count > 0 && <span className={s.dot} role="status" aria-label={`${count} changes waiting for review`}>{count}</span>}
+    </button>
+  );
+}

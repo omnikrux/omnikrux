@@ -87,6 +87,10 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
+// The pill and the window load after the first paint: the startup bundle holds only the stores, the hook and the key.
+// Alt+A and the palette tell the pill by event, so the stores load with it and not at startup.
+const askAssistant = (what: "toggle" | "open") => window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: what }));
+const Assistant = lazy(() => import("../../assistant/Launcher"));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const TodayView = lazy(() => import("../today/TodayView").then(m => ({ default: m.TodayView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
@@ -177,6 +181,8 @@ export function Shell() {
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
   const kind = kube && nav.view.page === "kind" ? nav.view.kind : undefined;
+  // The assistant's chip shows the app and page; Kubernetes' page is read here, the other apps say theirs with useAssistantContext.
+  const page = kube ? tabLabel(active.view, { clusters, kinds }) : undefined;
   const visible = ws.split ? ws.split.map((id) => tabs.find((tab) => tab.id === id)!) : [active];
 
   const reportScope = useCallback((id: string, value: ScopeCluster[] | null) => {
@@ -307,6 +313,7 @@ export function Shell() {
     ...MENU.flatMap(([, pages]) => pages)
       .filter(([tab]) => (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
       .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
+    ...(appById("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
     ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); } })),
     ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
@@ -325,6 +332,7 @@ export function Shell() {
     // not when the key types a character, as Mac Option+digit does. Editors keep every key.
     if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)))) return;
     if (app) { if (app === "today" || app === "audit" || app === "settings" || appById(app)) { e.preventDefault(); switchApp(app); } return; }
+    if (pressed("assistant", e)) { e.preventDefault(); askAssistant("toggle"); return; }
     if (pressed("help", e)) { e.preventDefault(); setHelp(true); return; }
     if (noAccess) return;
     // Alt+Down: into the logs, from any app (the dock is shared). Held, it moves in once.
@@ -372,7 +380,7 @@ export function Shell() {
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…" })} />
-          <div className={s.island} data-bare={OWN_ISLANDS.has(current) || undefined}>
+          <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
@@ -424,6 +432,7 @@ export function Shell() {
           </div>
         </div>
       </div>
+      {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
       {palette && <CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}

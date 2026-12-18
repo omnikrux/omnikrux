@@ -1,0 +1,21 @@
+.win { position:fixed; z-index:30; display:flex; flex-direction:column; min-width:340px; min-height:360px; background:var(--surf); color:var(--ink); border:1px solid var(--okx-border-strong); border-radius:var(--okx-radius-xl); box-shadow:var(--okx-shadow-lg); overflow:hidden; }
+.win[data-mode="full"] { border-radius:var(--okx-radius-xl); }
+.win[data-phone] { min-width:0; min-height:0; }
+.bar { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 14px; border-bottom:1px solid var(--rule); background:var(--surf-2); cursor:grab; user-select:none; touch-action:none; }
+.bar:active { cursor:grabbing; }
+.win[data-mode="full"] .bar, .win[data-phone] .bar { cursor:default; }
+.bar:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.name { font-size:14px; }
+.chip { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--ink-3); }
+.bar button { width:28px; height:28px; border:0; border-radius:var(--okx-radius-sm); background:none; color:var(--ink-2); font:inherit; font-size:16px; cursor:pointer; }
+.bar button:hover { background:var(--okx-hover); }
+.bar button:focus-visible { outline:2px solid var(--focus); }
+.body { flex:1; min-height:0; overflow:auto; }
+.quiet { margin:16px; font-size:13px; color:var(--ink-3); }
+.edge { position:absolute; touch-action:none; }
+.edge[data-dir="n"], .edge[data-dir="s"] { left:10px; right:10px; height:6px; cursor:ns-resize; }
+.edge[data-dir="e"], .edge[data-dir="w"] { top:10px; bottom:10px; width:6px; cursor:ew-resize; }
+.edge[data-dir="n"] { top:0; } .edge[data-dir="s"] { bottom:0; } .edge[data-dir="e"] { right:0; } .edge[data-dir="w"] { left:0; }
+.edge[data-dir$="e"]:not([data-dir="e"]), .edge[data-dir$="w"]:not([data-dir="w"]) { width:12px; height:12px; }
+.edge[data-dir="ne"] { top:0; right:0; cursor:nesw-resize; } .edge[data-dir="sw"] { bottom:0; left:0; cursor:nesw-resize; }
+.edge[data-dir="nw"] { top:0; left:0; cursor:nwse-resize; } .edge[data-dir="se"] { bottom:0; right:0; cursor:nwse-resize; }

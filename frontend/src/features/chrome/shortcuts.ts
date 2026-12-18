@@ -9,7 +9,7 @@ import type { AppId } from "../shell/workspace";
  */
 
 export type ShortcutId =
-  | "apps" | "newTab" | "closeTab" | "nextTab" | "previousTab" | "back" | "forward"
+  | "apps" | "assistant" | "newTab" | "closeTab" | "nextTab" | "previousTab" | "back" | "forward"
   | "move"
   | "moveKind"
   | "details"
@@ -89,6 +89,7 @@ const RESTARTABLE = ["deployments.apps", "statefulsets.apps", "daemonsets.apps"]
 const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 export const SHORTCUTS: readonly Shortcut[] = [
+  { id:"assistant",scope:"shell",keys:["Alt A"],code:["KeyA"],label:"Open or minimize the assistant",alt:true },
   { id:"apps",scope:"shell",keys:["Alt 1–9"],label:`Switch app (${APPS.map(a=>`${a.label} ${a.key}`).join(", ")})`,alt:true },
   { id:"newTab",scope:"shell",keys:["Alt T"],label:"New tab",code:["KeyT"],alt:true },
   { id:"closeTab",scope:"shell",keys:["Alt W"],label:"Close tab",code:["KeyW"],alt:true },

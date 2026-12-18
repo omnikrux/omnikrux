@@ -1,0 +1,8 @@
+.pill { position:fixed; right:20px; bottom:20px; z-index:30; display:flex; align-items:center; gap:8px; max-width:min(360px, calc(100vw - 24px)); padding:8px 14px; border:1px solid var(--okx-border-strong); border-radius:999px; background:var(--surf-2); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; box-shadow:var(--okx-shadow-lg); }
+.pill:hover { background:var(--okx-hover); }
+.pill:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.name { font-weight:600; white-space:nowrap; }
+.ctx { color:var(--ink-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dot { min-width:18px; padding:0 5px; border-radius:9px; background:var(--okx-accent); color:var(--okx-text-on-accent); font-size:11px; line-height:18px; text-align:center; }
+/* On the phone the bar takes the bottom 60px. */
+.pill[data-phone] { right:12px; bottom:72px; }

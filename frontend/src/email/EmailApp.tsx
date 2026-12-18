@@ -1,3 +1,4 @@
+import { useAssistantContext } from "../features/shell/assistant";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api, EmailError, words, type Conversation, type MailAccount, type MailAction, type MailMessage, type ScheduledJob } from "./api";
@@ -49,6 +50,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [tab, setTab] = useState<Tab>("all");
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
+  useAssistantContext({ app: "email", page: view.kind, filters: { search } });
   const [selected, setSelected] = useState<Conversation | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;

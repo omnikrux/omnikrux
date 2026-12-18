@@ -1,3 +1,4 @@
+import { useAssistantContext } from "../features/shell/assistant";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
@@ -98,6 +99,7 @@ export default function InfraApp() {
   const [path, setPath] = useState<{ n: number; a: End; b: End } | null>(null);
   const [lastPath, setLastPath] = useState<PathOut | null>(null);
   const [canvas, setCanvas] = useState(() => canvasOf(location.hash));
+  useAssistantContext({ app: "infra", page: canvas ? "Canvas" : hash.split("/")[2] || "overview", ref: openId ? { kind: "resource", id: openId } : undefined, filters: { search: debounced } });
   const cameFrom = useRef(false);
   const mode = useMode();
   const input = useRef<HTMLInputElement>(null);
