@@ -104,6 +104,7 @@ class Settings(BaseSettings):
     join_key_infra: str | None = None
     join_key_compliance: str | None = None
     join_key_secops: str | None = None
+    join_key_assistant: str | None = None
     # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
     hub_url: str = "http://127.0.0.1:8081"
     # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
@@ -112,7 +113,10 @@ class Settings(BaseSettings):
     @property
     def app_join_keys(self) -> dict[str, str]:
         """Each app's join key (hub), the ones that are set."""
-        keys = {app: getattr(self, f"join_key_{app}") for app in (*JOIN_KEY_APPS, "compliance")}
+        keys = {
+            app: getattr(self, f"join_key_{app}")
+            for app in (*JOIN_KEY_APPS, "compliance", "assistant")
+        }
         return {app: key for app, key in keys.items() if key}
 
     @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", "trusted_proxies", mode="before")

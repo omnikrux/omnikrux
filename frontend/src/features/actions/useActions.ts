@@ -26,7 +26,8 @@ export interface Actions {
 export function useActions(): Actions {
   const queryClient = useQueryClient();
   const plan = useCallback(
-    (req: PlanRequest) => postJson<Plan>("/api/actions/plan", { action: req.action, target: req.target, params: req.params ?? {} }),
+    (req: PlanRequest) =>
+      postJson<Plan>("/api/actions/plan", { action: req.action, target: req.target, params: req.params ?? {}, ...(req.origin && { origin: req.origin }) }),
     [],
   );
   const apply = useCallback(

@@ -42,6 +42,7 @@ export function ActionDialog({
   onReview,
   options,
   renderProgress,
+  origin,
 }: {
   plan: Plan;
   onDone: (outcome?: ActionOutcome) => void;
@@ -58,6 +59,8 @@ export function ActionDialog({
    * function: it must not use hooks; return an element (e.g. `<InstallProgress …/>`) that does.
    */
   renderProgress?: (p: { jobId: string; onClose(): void; onOutcome(o: ActionOutcome | null): void }) => ReactNode;
+  /** Why the Assistant prepared this change (its `WhyPrepared`), when it did. */
+  origin?: ReactNode;
 }) {
   const id = useId();
   const actions = useActions();
@@ -206,6 +209,7 @@ export function ActionDialog({
     <ReviewSheet
       // Not portaled: the review stays where its host put it.
       portal={false}
+      origin={origin}
       provider={cluster.provider}
       busy={busy}
       onCancel={close}

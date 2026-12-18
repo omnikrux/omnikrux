@@ -1,0 +1,85 @@
+"""Every app lets the Assistant read and plan, nothing else (spec D20): a walk over each app's
+route table, so a new write route can't be reached by kind "assistant" unnoticed."""
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from omnikrux.calendar.app import create_app as create_calendar
+from omnikrux.compliance.app import create_app as create_compliance
+from omnikrux.config import Settings
+from omnikrux.email.app import create_app as create_email
+from omnikrux.infra.app import create_app as create_infra
+from omnikrux.joinkey import HEADER as KEY_HEADER
+from omnikrux.kubernetes.main import create_app as create_kubernetes
+from omnikrux.monitoring.app import create_app as create_monitoring
+from omnikrux.secops.app import create_app as create_secops
+from omnikrux.security.identity import HEADER, Grant, Identity, assistant_may
+from tests.actions.test_pipeline import write_routes
+from tests.hub.split import KEYS
+
+MAKERS = {
+    "kubernetes": create_kubernetes,
+    "monitoring": create_monitoring,
+    "email": create_email,
+    "calendar": create_calendar,
+    "infra": create_infra,
+    "compliance": create_compliance,
+    "secops": create_secops,
+}
+# The plan steps (dry runs) the Assistant may reach. A new one is a choice: add it here.
+PLANS = {
+    "kubernetes": {"/api/actions/plan"},
+    "monitoring": {
+        "/api/actions/plan",
+        "/api/monitoring/install/plan",
+        "/api/monitoring/install/clusters/{cluster_id}/uninstall/plan",
+    },
+    "secops": {
+        "/api/secops/siem/install/plan",
+        "/api/secops/siem/agents/plan",
+        "/api/secops/siem/agents/nodes/plan",
+        "/api/secops/siem/sources/{source_id}/plan",
+        "/api/secops/detections/falco/{cluster_id}/plan",
+    },
+}
+
+
+def app_for(app_id: str, tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        kubeconfig="",
+        in_container=False,
+        join_key=KEYS[app_id],
+        hub_url="http://127.0.0.1:1",
+        app_url="http://127.0.0.1:2",
+        alert_engine=False,
+    )
+    return MAKERS[app_id](settings, port=2)
+
+
+@pytest.mark.parametrize("app_id", MAKERS)
+def test_only_plan_steps_are_writes_the_assistant_reaches(app_id, tmp_path):
+    app = app_for(app_id, tmp_path)
+    reached = set()
+    for method, template in write_routes(app.routes):
+        # every parameter says "plan": a value never makes a route a plan step
+        path = re.sub(r"\{[^}]+\}", "plan", template)
+        if assistant_may(app, method, path):
+            reached.add((method, template))
+    assert reached == {("POST", p) for p in PLANS.get(app_id, ())}
+
+
+def test_an_app_refuses_the_assistant_whatever_the_hub_let_through(tmp_path):
+    app = app_for("compliance", tmp_path)
+    acting = Identity(
+        "assistant", "u1", "Ana", "assistant:ana", "sso", (Grant("admin", "compliance"),)
+    )
+    headers = {KEY_HEADER: KEYS["compliance"], HEADER: acting.encode()}
+    with TestClient(app) as client:
+        r = client.post("/api/compliance/records/plan", json={"fields": {}}, headers=headers)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "assistant_not_allowed"
+        r = client.get("/api/health", headers=headers)  # reads go through
+        assert r.status_code == 200

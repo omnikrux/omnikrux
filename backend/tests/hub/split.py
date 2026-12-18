@@ -29,6 +29,7 @@ KEYS = {
     "infra": "i" * 40,
     "compliance": "g" * 40,
     "secops": "s" * 40,
+    "assistant": "a" * 40,
 }
 KEY = KEYS["kubernetes"]
 HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
