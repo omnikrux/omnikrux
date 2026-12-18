@@ -1,3 +1,4 @@
+import { useAssistantContext } from "../features/shell/assistant";
 import { useCan } from "../api/useCan";
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useClusters } from "../api/useClusters";
@@ -233,6 +234,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
   const sources = useSources();
   const clusters = useClusters().data;
   const view = nav.view;
+  useAssistantContext({ app: "monitoring", page: view.page, ref: "id" in view ? { kind: view.page, id: view.id } : undefined });
   const operator = useCan("monitoring", "operator");
   // A heading the page after a delete never took is dropped as the tab moves on.
   useEffect(() => { settleHeadingFocus(view); }, [view]);

@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { get, put, setWin, useAssistantContext, useProposals, type Proposal } from "../features/shell/assistant";
+import { useContext_ } from "./ctx";
+import { chip } from "./chip";
+import Frame, { fit, MIN_H, MIN_W, resized } from "./Frame";
+import Launcher from "./Launcher";
+import { parseHash } from "../route";
+
+let status: { configured: boolean } | Error = { configured: true };
+let admin = true;
+vi.mock("../api/http", () => ({ getJson: vi.fn(async (url: string) => {
+  if (url.endsWith("/status")) { if (status instanceof Error) throw status; return status; }
+  return { proposals: [{ id: "p1", app: "kubernetes", kind: "x", title: "Scale" }] };
+}) }));
+vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
+vi.mock("../api/useCan", () => ({ canDo: () => admin }));
+vi.mock("../features/shell/apps", () => ({ appName: (id: string) => id }));
+
+const reset = () => { put({ base: null, detail: null, proposals: [], win: { mode: "min" }, hold: false }); localStorage.clear(); location.hash = ""; };
+beforeEach(() => { reset(); status = { configured: true }; admin = true; });
+afterEach(() => { cleanup(); reset(); });
+
+const pr = (id: string, app: string, ref?: Proposal["ref"]): Proposal => ({ id, app, kind: "k", title: id, ref });
+const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+const launcher = () => render(<Launcher app="kubernetes" page="Workloads" />, { wrapper: wrap });
+
+it("joins the shell page with the app's detail, caps the selection at 20 and clears on unmount", () => {
+  put({ base: { app: "kubernetes", page: "Workloads" } });
+  const rows = Array.from({ length: 30 }, (_, i) => ({ name: `p${i}` }));
+  const { unmount } = renderHook(() => { useAssistantContext({ app: "kubernetes", selection: rows, ref: { kind: "Deployment", name: "web" } }); return useContext_(); });
+  const c = get("detail")!;
+  expect(c.ref?.name).toBe("web");
+  unmount();
+  expect(get("detail")).toBeNull();
+  put({ detail: { app: "kubernetes", selection: rows } });
+  const { result } = renderHook(() => useContext_());
+  expect(result.current?.selection).toHaveLength(20);
+  expect(result.current?.page).toBe("Workloads");
+  act(() => put({ detail: { app: "email" } }));
+  expect(result.current).toEqual({ app: "kubernetes", page: "Workloads" });
+});
+
+it("filters proposals by app and by every field of the ref", () => {
+  put({ proposals: [pr("a", "kubernetes", { name: "web" }), pr("b", "kubernetes", { name: "db" }), pr("c", "email")] });
+  expect(renderHook(() => useProposals("kubernetes")).result.current.map(p => p.id)).toEqual(["a", "b"]);
+  expect(renderHook(() => useProposals("kubernetes", { name: "web" })).result.current.map(p => p.id)).toEqual(["a"]);
+});
+
+it("keeps the window inside the browser, never fully off screen, never below the minimum", () => {
+  expect(fit({ x: -900, y: -50, w: 100, h: 100 }, 1000, 800)).toMatchObject({ w: MIN_W, h: MIN_H, y: 0 });
+  const off = fit({ x: 5000, y: 5000, w: 420, h: 620 }, 1000, 800);
+  expect(off.x).toBeLessThan(1000);
+  expect(off.y).toBeLessThan(800);
+  expect(resized("nw", { x: 100, y: 100, w: 400, h: 400 }, 300, 300)).toEqual({ x: 160, y: 140, w: MIN_W, h: MIN_H });
+});
+
+it("describes what is in view", () => {
+  expect(chip({ app: "kubernetes", page: "Workloads", ref: { kind: "Deployment", name: "web" }, selection: [{}, {}] }, "Kubernetes")).toContain("2 selected");
+});
+
+it("routes #/settings/assistant", () => {
+  expect(parseHash("#/settings/assistant")).toMatchObject({ settingsTab: "assistant" });
+});
+
+it("shows admins 'Set up the assistant' when nothing is configured, others nothing", async () => {
+  status = { configured: false };
+  launcher();
+  expect(await screen.findByRole("button", { name: "Set up the assistant" })).toBeTruthy();
+  cleanup();
+  admin = false;
+  launcher();
+  await waitFor(() => expect(get("base")).not.toBeNull());
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("opens and minimizes on the event, counts proposals on the pill", async () => {
+  launcher();
+  const pill = await screen.findByRole("button", { name: /Open the assistant/ });
+  await screen.findByRole("status");
+  fireEvent.click(pill);
+  expect(get("win").mode).toBe("normal");
+  act(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "toggle" })); });
+  expect(get("win").mode).toBe("min");
+  act(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "open" })); });
+  expect(get("win").mode).toBe("normal");
+});
+
+it("waits as the pill while a dialog is open and opens on #/assistant", async () => {
+  launcher();
+  await screen.findByRole("button", { name: /Open the assistant/ });
+  act(() => { location.hash = "#/assistant/p1"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(get("win").mode).toBe("normal");
+  expect(location.hash).toBe("");
+  const dlg = document.createElement("div");
+  dlg.setAttribute("aria-modal", "true");
+  document.body.append(dlg);
+  await waitFor(() => expect(get("hold")).toBe(true));
+  dlg.remove();
+  await waitFor(() => expect(get("hold")).toBe(false));
+  setWin({ mode: "min" });
+});
+
+it("frame: double click toggles fullscreen, arrows move 16 px, Esc returns focus to the page", () => {
+  document.body.insertAdjacentHTML("beforeend", '<main data-page-keys tabindex="-1"></main>');
+  setWin({ mode: "normal", x: 100, y: 100, w: 420, h: 500 });
+  render(<Frame phone={false} />);
+  const bar = screen.getByLabelText(/Assistant window/);
+  fireEvent.doubleClick(bar);
+  expect(get("win").mode).toBe("full");
+  fireEvent.doubleClick(bar);
+  expect(get("win").mode).toBe("normal");
+  bar.focus();
+  fireEvent.keyDown(bar, { key: "ArrowRight" });
+  fireEvent.keyDown(bar, { key: "ArrowDown" });
+  expect(get("win")).toMatchObject({ x: 116, y: 116 });
+  fireEvent.keyDown(bar, { key: "Escape" });
+  expect(document.activeElement).toBe(document.querySelector("main"));
+  document.querySelector("main")?.remove();
+});

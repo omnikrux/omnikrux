@@ -1,3 +1,4 @@
+import { useAssistantContext } from "../features/shell/assistant";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { failure } from "../api/http";
 import { useMe } from "../api/session";
@@ -53,6 +54,7 @@ function Full() {
   const auditor = useCan("compliance", "auditor");
   const operator = useCan("compliance", "operator");
   const at = pageOf(hash);
+  useAssistantContext({ app: "compliance", page: at.page });
   const { summary } = useSecops();
   const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
   return (

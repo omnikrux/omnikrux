@@ -1,3 +1,4 @@
+import { useAssistantContext } from "../features/shell/assistant";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
@@ -51,6 +52,7 @@ export default function SecopsApp() {
     return () => removeEventListener("hashchange", on);
   }, []);
   const at = parse(hash);
+  useAssistantContext({ app: "secops", page: at.page });
   const operator = useCan("secops", "operator");
   const admin = useCan("secops", "admin");
   const conns = useConnections();

@@ -7,7 +7,7 @@ export function isKindKey(key: string): boolean {
 
 export const HUB_SECTIONS = ["address", "mail-accounts", "channels", "cloud-accounts"] as const;
 export type HubSection = (typeof HUB_SECTIONS)[number];
-export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "infra"] as const;
+export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "infra", "assistant"] as const;
 /** Every page of Settings, in menu order; the app pages are SETTINGS_TABS. */
 export type SettingsTab = "account" | "look" | "people" | "tokens" | "sessions" | "clusters" | "cloud-accounts" | "mail-accounts" | "channels"
   | "address" | "sign-in" | "encryption" | "audit" | "compliance" | "apps" | (typeof SETTINGS_TABS)[number];
@@ -71,7 +71,7 @@ export function parseHash(hash: string): HashTarget {
   // Addresses from before the section menu still open: General was the first page, Accounts held mail.
   if (hash === "#/settings/general") return { app: "settings" };
   if (hash === "#/settings/accounts") return { app: "settings", settingsTab: "mail-accounts" };
-  const settingsTab = /^#\/settings\/(account|look|people|tokens|sessions|clusters|sign-in|encryption|audit|compliance|apps|kubernetes|monitoring|email|calendar|infra)$/.exec(hash);
+  const settingsTab = /^#\/settings\/(account|look|people|tokens|sessions|clusters|sign-in|encryption|audit|compliance|apps|kubernetes|monitoring|email|calendar|infra|assistant)$/.exec(hash);
   if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
   const section = /^#\/settings\/(address|mail-accounts|channels|cloud-accounts)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
