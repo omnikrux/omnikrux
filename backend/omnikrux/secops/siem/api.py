@@ -25,6 +25,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete
 
+from omnikrux.actions.pipeline import refuse_assistant
 from omnikrux.audit.store import actor_of
 from omnikrux.blocked_hosts import REFUSED, is_blocked
 from omnikrux.secops.models import SiemLink, SiemState
@@ -270,6 +271,7 @@ async def install_check(body: ClusterBody, request: Request) -> dict:
 
 @router.post("/install/plan", dependencies=WRITE)
 async def install_plan(body: InstallBody, request: Request) -> dict:
+    refuse_assistant(request)  # this plan step stores the link and its password, not a dry run
     state = request.app.state
     row = await stored(request)
     if row is not None and row.mode in ("linked", "installed"):

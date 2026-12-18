@@ -26,7 +26,13 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.clusters.registry import info_json
 from omnikrux.hub import CLOUD_APPS, HUB_VERSION
 from omnikrux.hub.address import public_address
-from omnikrux.hub.apps import CLUSTER_APPS, AppDirectory, Heartbeat, HeartbeatRefused
+from omnikrux.hub.apps import (
+    CLUSTER_APPS,
+    AnswerTooLarge,
+    AppDirectory,
+    Heartbeat,
+    HeartbeatRefused,
+)
 from omnikrux.joinkey import caller
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.tokens import CloudClusterUnavailable, ClusterUnavailable
@@ -450,10 +456,21 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
             named = Identity.decode(person)
         except (ValueError, TypeError, KeyError):
             named = None
-        who = named and await request.app.state.people.by_id(named)
+        if named is not None and named.kind == "assistant":  # stays the Assistant downstream too
+            kind = "user" if named.owner in (None, named.id) else "token"
+            who = await request.app.state.people.by_id(replace(named, kind=kind))
+            who = who and replace(
+                who.for_app(app_id),
+                kind="assistant",
+                actor=f"assistant:{who.actor}",
+                owner=who.person,
+            )
+        else:
+            who = named and await request.app.state.people.by_id(named)
+            who = who and who.for_app(app_id)
         if who is None:
             raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
-        extra = {IDENTITY_HEADER: who.for_app(app_id).encode()}
+        extra = {IDENTITY_HEADER: who.encode()}
     try:
         status, answer = await directory.relay(
             app, request.method, f"/internal/{path}", body, RELAY_SECONDS, extra
@@ -465,6 +482,7 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
     return JSONResponse(answer, status_code=status)
 
 
+ASSISTANT_MAX_ANSWER = 4_000_000  # an export or a big log stays out of the hub's memory
 ASSISTANT_SECONDS = 15  # a plan reads the live object; the Assistant waits longer than this
 _RAW_SEGMENT = re.compile(r"^[A-Za-z0-9._~%\-]+$")  # one path segment, quoted as it came
 ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -532,7 +550,10 @@ async def assistant(app_id: str, path: str, request: Request) -> Response:
             sent,
             ASSISTANT_SECONDS,
             {IDENTITY_HEADER: acting.encode()},
+            limit=ASSISTANT_MAX_ANSWER,
         )
+    except AnswerTooLarge:
+        raise _relay_error(413, "answer_too_large", "That answer is too large to read.") from None
     except (aiohttp.ClientError, TimeoutError, ValueError):  # ValueError: not JSON back
         raise _relay_error(503, "app_not_responding", f"{app.title} is not responding.") from None
     if answer is None:

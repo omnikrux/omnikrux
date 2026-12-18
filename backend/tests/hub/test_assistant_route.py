@@ -23,6 +23,8 @@ def fake_kubernetes() -> tuple[FastAPI, list]:
     @api.get("/api/kubernetes/{rest:path}")
     async def read(rest: str, request: Request):
         seen.append(("GET", request.url.path, request.url.query, request.headers))
+        if rest == "huge":
+            return {"blob": "x" * 5_000_000}
         return {"read": rest}
 
     @api.post("/api/actions/plan")
@@ -91,6 +93,16 @@ async def test_reads_and_plans_as_the_assistant_for_the_person(tmp_path):
         assert acting.grants == (Grant("operator", "kubernetes"),)  # that app's, from the hub
         assert acting.ref is None and acting.credential is None
         assert got[HEADER] == KEYS["kubernetes"]  # the app's own key
+
+
+async def test_a_huge_answer_is_not_read_whole(tmp_path):
+    api, _ = fake_kubernetes()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await started(s, sock)
+        told, _, _ = await signed_in(s, Grant("viewer", "kubernetes"))
+        status, body = await ask(s, "GET", "kubernetes/kubernetes/huge", told)
+        assert (status, body["detail"]["code"]) == (413, "answer_too_large")
 
 
 async def test_grants_are_read_now_not_at_turn_start(tmp_path):

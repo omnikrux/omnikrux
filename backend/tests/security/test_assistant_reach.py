@@ -46,7 +46,7 @@ PLANS = {
 }
 
 
-def app_for(app_id: str, tmp_path):
+def app_for(app_id: str, tmp_path, **extra):
     settings = Settings(
         data_dir=tmp_path,
         kubeconfig="",
@@ -56,7 +56,7 @@ def app_for(app_id: str, tmp_path):
         app_url="http://127.0.0.1:2",
         alert_engine=False,
     )
-    return MAKERS[app_id](settings, port=2)
+    return MAKERS[app_id](settings, port=2, **extra)
 
 
 @pytest.mark.parametrize("app_id", MAKERS)
@@ -83,3 +83,16 @@ def test_an_app_refuses_the_assistant_whatever_the_hub_let_through(tmp_path):
         assert r.json()["detail"]["code"] == "assistant_not_allowed"
         r = client.get("/api/health", headers=headers)  # reads go through
         assert r.status_code == 200
+
+
+def test_a_plan_step_that_stores_state_refuses_the_assistant(tmp_path):
+    # Wazuh's install plan saves the link and its enrollment password, so it is not a dry run
+    app = app_for("secops", tmp_path, daily=False)  # no feed downloads
+    acting = Identity("assistant", "u1", "Ana", "assistant:ana", "sso", (Grant("admin", "secops"),))
+    headers = {KEY_HEADER: KEYS["secops"], HEADER: acting.encode()}
+    with TestClient(app) as client:
+        body = {"cluster_id": "dev-a", "enrollment_password": "chosen-by-someone"}
+        r = client.post("/api/secops/siem/install/plan", json=body, headers=headers)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "assistant_not_allowed"
+        assert client.get("/api/secops/siem", headers=headers).json().get("mode") != "installing"

@@ -337,3 +337,29 @@ async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
             for app in ("compliance", "email", "monitoring"):
                 status, got = await call(method, url, json=body, headers={HEADER: KEYS[app]})
                 assert (status, got["detail"]["code"]) == (403, "relay_not_allowed"), (path, app)
+
+
+async def test_relay_keeps_the_assistant_the_assistant(tmp_path):
+    # Security plans for the Assistant through Kubernetes: Kubernetes must still see the Assistant
+    api, got = FastAPI(), []
+
+    @api.post("/internal/invites")
+    async def invites(request: Request):
+        got.append(Identity.decode(request.headers[IDENTITY_HEADER]))
+        return JSONResponse({}, status_code=201)
+
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
+        await people.add_grant("user", user.id, Grant("viewer", "calendar"))
+        acting = Identity("assistant", user.id, "Ana", "assistant:ana", "sso", (), owner=user.id)
+        await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
+        sent = {HEADER: KEYS["email"], IDENTITY_HEADER: acting.encode()}
+        assert (await call("POST", url, json={}, headers=sent))[0] == 201
+        (heard,) = got
+        assert (heard.kind, heard.person) == ("assistant", user.id)
+        assert heard.actor.startswith("assistant:") and heard.grants == (
+            Grant("viewer", "calendar"),
+        )
