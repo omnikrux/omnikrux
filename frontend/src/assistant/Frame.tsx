@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type P
 import { appName } from "../features/shell/apps";
 import { get, setWin, useAssistant } from "../features/shell/assistant";
 import { chip } from "./chip";
+import { Icon } from "./Icon";
 import { useContext_ } from "./ctx";
 import s from "./Frame.module.css";
 
@@ -51,13 +52,14 @@ export default function Frame({ phone }: { phone: boolean }) {
     const from = geo, sx = e.clientX, sy = e.clientY;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
-    let last = from;
+    let last = from, moved = false;
     const move = (m: globalThis.PointerEvent) => {
       const dx = m.clientX - sx, dy = m.clientY - sy;
+      moved = true;
       last = fit(dir === "move" ? { ...from, x: from.x + dx, y: from.y + dy } : resized(dir, from, dx, dy));
       setLive(last);
     };
-    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); setWin(last); setLive(null); };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); if (moved) setWin(last); setLive(null); };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
   };
   const step = (e: KeyboardEvent) => {
@@ -72,12 +74,13 @@ export default function Frame({ phone }: { phone: boolean }) {
   return (
     <section ref={box} className={s.win} style={style} data-mode={win.mode} data-phone={phone || undefined} role="dialog" aria-modal="false" aria-label="Assistant" onKeyDown={leave}>
       <header className={s.bar} tabIndex={0} aria-label="Assistant window. Arrow keys move it." onPointerDown={e => gesture(e, "move")} onDoubleClick={e => { if (!phone && !(e.target as HTMLElement).closest("button")) toggleFull(); }} onKeyDown={step}>
-        <strong className={s.name}>Assistant</strong>
-        <span className={s.chip} title={title}>{title}</span>
-        <button type="button" onClick={() => setWin({ mode: "min" })} aria-label="Minimize to the pill">–</button>
-        {!phone && <button type="button" onClick={toggleFull} aria-label={full ? "Restore the window" : "Fullscreen"}>{full ? "❐" : "□"}</button>}
-        <button type="button" onClick={() => setWin({ mode: "min", x: undefined, y: undefined, w: undefined, h: undefined })} aria-label="Close the window and put the pill back in the corner">×</button>
+        <strong className={s.name}><Icon name="assistant" />Assistant</strong>
+        <span className={s.grow} />
+        <button type="button" onClick={() => setWin({ mode: "min" })} aria-label="Minimize to the pill"><Icon name="min" size={15} /></button>
+        {!phone && <button type="button" onClick={toggleFull} aria-label={full ? "Restore the window" : "Fullscreen"}><Icon name={full ? "restore" : "full"} size={15} /></button>}
+        <button type="button" onClick={() => setWin({ mode: "min", x: undefined, y: undefined, w: undefined, h: undefined })} aria-label="Close the window and put the pill back in the corner"><Icon name="close" size={15} /></button>
       </header>
+      {title && <p className={s.chip} title={title}><b>{title}</b></p>}
       <div className={s.body}><Suspense fallback={<p className={s.quiet} role="status">Loading the assistant…</p>}><Body /></Suspense></div>
       {!full && !phone && DIRS.map(d => <span key={d} className={s.edge} data-dir={d} onPointerDown={e => gesture(e, d)} />)}
     </section>

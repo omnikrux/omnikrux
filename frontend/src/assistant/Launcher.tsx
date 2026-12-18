@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../api/http";
 import { appName } from "../features/shell/apps";
 import { chip } from "./chip";
+import { Icon } from "./Icon";
 import { get, put, setWin, toggleAssistant, useAssistant, type Proposal, type WinState } from "../features/shell/assistant";
 import { useContext_ } from "./ctx";
 import { useMe } from "../api/session";
@@ -46,9 +47,14 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     window.addEventListener("omnikrux:assistant", on);
     return () => window.removeEventListener("omnikrux:assistant", on);
   }, []);
-  // A link from Today (#/assistant, #/assistant/<id>) opens the window. shortcut: the same link twice in a row is one hashchange; upgrade when the window takes a route.
+  // A link from Today (#/assistant, #/assistant/<id>) opens the window, then the hash goes back to the page the user was on so the same link works again.
+  const back = useRef("");
   useEffect(() => {
-    const open = () => { if (/^#\/assistant(\/|$)/.test(location.hash)) setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode }); };
+    const open = () => {
+      if (!/^#\/assistant(\/|$)/.test(location.hash)) { back.current = location.hash; return; }
+      setWin({ mode: get("win").mode === "min" ? "normal" : get("win").mode });
+      history.replaceState(null, "", location.pathname + location.search + back.current);
+    };
     open();
     window.addEventListener("hashchange", open);
     return () => window.removeEventListener("hashchange", open);
@@ -72,9 +78,9 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   return (
     <button type="button" className={s.pill} style={at} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
       aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
-      <span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
+      <Icon name="assistant" /><span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
       {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
-      {count > 0 && <span className={s.dot} role="status" aria-label={`${count} changes waiting for review`}>{count}</span>}
+      {count > 0 && <span className={s.wait} role="status"><i className={s.dot} aria-hidden="true" />{count} {count === 1 ? "change" : "changes"} waiting</span>}
     </button>
   );
 }

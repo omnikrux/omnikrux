@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { get, put, setWin, useAssistantContext, useProposals, type Proposal } from "../features/shell/assistant";
 import { useContext_ } from "./ctx";
 import { chip } from "./chip";
-import { fit, MIN_H, MIN_W, resized } from "./Frame";
+import Frame, { fit, MIN_H, MIN_W, resized } from "./Frame";
 import Launcher from "./Launcher";
 import { parseHash } from "../route";
 
@@ -92,6 +92,7 @@ it("waits as the pill while a dialog is open and opens on #/assistant", async ()
   await screen.findByRole("button", { name: /Open the assistant/ });
   act(() => { location.hash = "#/assistant/p1"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
   expect(get("win").mode).toBe("normal");
+  expect(location.hash).toBe("");
   const dlg = document.createElement("div");
   dlg.setAttribute("aria-modal", "true");
   document.body.append(dlg);
@@ -99,4 +100,22 @@ it("waits as the pill while a dialog is open and opens on #/assistant", async ()
   dlg.remove();
   await waitFor(() => expect(get("hold")).toBe(false));
   setWin({ mode: "min" });
+});
+
+it("frame: double click toggles fullscreen, arrows move 16 px, Esc returns focus to the page", () => {
+  document.body.insertAdjacentHTML("beforeend", '<main data-page-keys tabindex="-1"></main>');
+  setWin({ mode: "normal", x: 100, y: 100, w: 420, h: 500 });
+  render(<Frame phone={false} />);
+  const bar = screen.getByLabelText(/Assistant window/);
+  fireEvent.doubleClick(bar);
+  expect(get("win").mode).toBe("full");
+  fireEvent.doubleClick(bar);
+  expect(get("win").mode).toBe("normal");
+  bar.focus();
+  fireEvent.keyDown(bar, { key: "ArrowRight" });
+  fireEvent.keyDown(bar, { key: "ArrowDown" });
+  expect(get("win")).toMatchObject({ x: 116, y: 116 });
+  fireEvent.keyDown(bar, { key: "Escape" });
+  expect(document.activeElement).toBe(document.querySelector("main"));
+  document.querySelector("main")?.remove();
 });
