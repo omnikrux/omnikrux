@@ -325,3 +325,16 @@ async def test_higher_role_sees_a_provider_limited_to_a_lower_one(asst, as_role)
 def test_6to4_metadata_is_refused():
     with pytest.raises(EgressRefused):
         check_address("2002:a9fe:a9fe::", on_network=True)
+
+
+async def test_status_is_configured_only_with_a_visible_enabled_provider(asst, as_role):
+    admin, viewer = await as_role(), await as_role("viewer", "u-bob")
+    url = "/api/assistant/status"
+    assert (await viewer.get(url)).json() == {"configured": False}
+    made = (await admin.post("/api/assistant/providers", json=body(asst, roles=["admin"]))).json()
+    assert (await admin.get(url)).json() == {"configured": True}
+    assert (await viewer.get(url)).json() == {"configured": False}  # not visible to this role
+    await admin.patch(
+        f"/api/assistant/providers/{made['id']}", json={"roles": None, "enabled": False}
+    )
+    assert (await admin.get(url)).json() == {"configured": False}  # disabled

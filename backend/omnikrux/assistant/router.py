@@ -259,6 +259,14 @@ def checked_allow(allow: list[str] | None) -> list[str]:
     return [a for a in dict.fromkeys(allow) if a not in consent.SENSITIVE]
 
 
+@router.get("/status")
+async def status(request: Request):
+    """Whether this person has at least one enabled provider to use (the shell's Ask button)."""
+    async with request.app.state.sessionmaker() as session:
+        rows = (await session.execute(select(Provider).where(Provider.enabled))).scalars()
+        return {"configured": any(visible(request, p) for p in rows)}
+
+
 @router.get("/providers")
 async def list_providers(request: Request):
     state, month = request.app.state, usage.month_of(request.app.state.clock())
