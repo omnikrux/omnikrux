@@ -25,7 +25,16 @@ PLAN_PATH = rf"^/api(?:/{_SEGMENT}){{0,11}}/plan$"
 # A kept field: `name` or a dotted path into nested objects (`metadata.name`).
 FIELD = r"^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,5}$"
 # Field names a read tool may never keep, whatever the app: their values are secrets (D17).
-SECRET_FIELDS = {"password", "token", "secret", "stringdata", "privatekey", "private_key", "apikey", "api_key"}
+SECRET_FIELDS = {
+    "password",
+    "token",
+    "secret",
+    "stringdata",
+    "privatekey",
+    "private_key",
+    "apikey",
+    "api_key",
+}
 PLACE = re.compile(r"\{([a-z][a-z0-9_]{0,47})\}")
 
 
@@ -46,7 +55,7 @@ class Arg(_Strict):
     enum: list[str | int | float | bool] | None = Field(default=None, min_length=1, max_length=50)
     minimum: float | None = None
     maximum: float | None = None
-    maxLength: int | None = Field(default=None, ge=1, le=2000)  # noqa: N815 (JSON schema's name)
+    maxLength: int | None = Field(default=None, ge=1, le=2000)
     pattern: str | None = Field(default=None, max_length=300)
 
 
@@ -139,7 +148,9 @@ class Pack(_Strict):
         if len({c.kind for c in self.changes}) < len(self.changes):
             raise ValueError("change kinds repeat")
         if (self.related is not None) != ("related" in APP_SHARES.get(self.app, ())):
-            raise ValueError("related is set exactly when the hub asks this app for it (APP_SHARES)")
+            raise ValueError(
+                "related is set exactly when the hub asks this app for it (APP_SHARES)"
+            )
         for path, args in [(t.path, t.args_schema) for t in self.tools] + [
             (c.plan.path, c.args_schema) for c in self.changes
         ]:
@@ -152,7 +163,9 @@ class Pack(_Strict):
 
 def _owner(path: str) -> str | None:
     """The app the hub would send `path` to: the longest declared prefix wins, as for heartbeats."""
-    fits = [(len(p), app) for app, ps in APP_PREFIXES.items() for p in ps if prefix_matches(p, path)]
+    fits = [
+        (len(p), app) for app, ps in APP_PREFIXES.items() for p in ps if prefix_matches(p, path)
+    ]
     return max(fits)[1] if fits else None
 
 
