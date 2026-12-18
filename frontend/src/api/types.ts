@@ -551,6 +551,12 @@ export interface PlanRequest {
   action: ActionName;
   target: ActionTarget;
   params?: Record<string, unknown>;
+  /** The Assistant proposal this review came from: kept on the plan, written to the audit record. */
+  origin?: PlanOrigin;
+}
+
+export interface PlanOrigin {
+  assistant_proposal: string;
 }
 
 /** The plan's cluster: what the dialog names, whatever is selected. */
@@ -582,6 +588,7 @@ export interface Plan {
   expires_at: string;
   /** Compliance mode is on and the cluster is production: apply needs a reason. */
   needs_reason?: boolean;
+  origin?: PlanOrigin | null;
 }
 
 /** The answer to `POST /api/actions/{plan_id}/apply`; `started`: a job carries on (`job_id`). */

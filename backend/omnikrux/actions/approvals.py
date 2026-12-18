@@ -28,6 +28,7 @@ from omnikrux.actions.pipeline import (
     StoredPlan,
     Target,
     _authorize,
+    refuse_assistant,
     run_plan,
     send_notice,
     stored_audit_diff,
@@ -380,6 +381,7 @@ async def list_requests(request: Request) -> list[RequestOut]:
 async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyOut:
     """Apply the requester's plan exactly as reviewed, with its precondition, the record naming
     the requester and who approved."""
+    refuse_assistant(request)
     state, store = request.app.state, _store(request)
     req = store.get(request_id)
     approver = await _may_decide(state, identity_of(request), req)
@@ -467,6 +469,7 @@ async def _review_logged(audit, req, approver: Identity, reason) -> None:
 
 @router.post("/api/actions/requests/{request_id}/reject")
 async def reject(request_id: str, body: DecisionIn, request: Request) -> dict:
+    refuse_assistant(request)
     state, store = request.app.state, _store(request)
     req = store.get(request_id)
     reason = _reason(body)
@@ -479,6 +482,7 @@ async def reject(request_id: str, body: DecisionIn, request: Request) -> dict:
 
 @router.post("/api/actions/requests/{request_id}/withdraw")
 async def withdraw(request_id: str, body: DecisionIn, request: Request) -> dict:
+    refuse_assistant(request)
     state, store = request.app.state, _store(request)
     req = store.get(request_id)
     identity = identity_of(request)

@@ -1,0 +1,29 @@
+/* The review sheet's "why" section: as quiet as the facts around it, the warning in warn ink. */
+.why {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  line-height: 1.5;
+}
+
+.why p {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.head {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 700;
+}
+
+.why .changed {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.why .read {
+  color: var(--ink-3);
+}
