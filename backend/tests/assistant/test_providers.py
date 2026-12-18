@@ -268,3 +268,60 @@ async def test_usage_counts_estimates_and_caps(asst, as_role):
     everyone = (await admin.get("/api/assistant/usage/all")).json()["usage"]
     assert {u["person"] for u in everyone} == {"u-ada", "u-bob"}
     assert (await (await as_role("viewer")).get("/api/assistant/usage/all")).status_code == 403
+
+
+# --- review fixes -------------------------------------------------------------------------------
+
+
+async def test_a_long_model_list_is_read_whole(asst, as_role):
+    asst.llm.models = [f"model-{i:05d}-with-a-longish-name" for i in range(20000)]
+    got = (await (await as_role()).post("/api/assistant/providers", json=body(asst))).json()
+    assert got["check_error"] is None and len(got["models"]) == 500
+
+
+async def test_key_with_a_newline_is_trimmed_or_refused(asst, as_role):
+    admin = await as_role()
+    ok = await admin.post("/api/assistant/providers", json=body(asst, key="sk-abcdefghijkl\n"))
+    assert ok.status_code == 201 and ok.json()["key_last4"] == "ijkl"
+    bad = await admin.post("/api/assistant/providers", json=body(asst, key="sk-abc\r\nX: y"))
+    assert bad.status_code == 422 and "sk-abc" not in bad.text
+
+
+async def test_new_address_needs_the_key_again_and_loses_consent(asst, as_role):
+    admin = await as_role()
+    made = (
+        await admin.post(
+            "/api/assistant/providers", json=body(asst, key="sk-abcdefghijkl", local=True)
+        )
+    ).json()
+    url = f"/api/assistant/providers/{made['id']}"
+    await admin.put(f"{url}/consent", json={"given": True})
+    other = asst.llm_url.replace("127.0.0.1", "localhost")
+    refused = await admin.patch(url, json={"base_url": other})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "key_again"
+    moved = (await admin.patch(url, json={"base_url": other, "key": "sk-zzzzzzzzzzzz"})).json()
+    assert moved["mail_consent"] is None and moved["local"] is False
+    assert "email" not in moved["data_allow"]
+    assert asst.hub.audit[-1]["details"]["to"] == other.rstrip("/")
+
+
+async def test_owner_gives_consent_on_a_personal_provider(asst, as_role):
+    admin = await as_role()
+    made = (await admin.post("/api/assistant/providers", json=body(asst, scope="personal"))).json()
+    got = await admin.put(f"/api/assistant/providers/{made['id']}/consent", json={"given": True})
+    assert got.status_code == 200 and got.json()["mail_consent"]["by"] == "u-ada"
+    other = await as_role("admin", "u-eve")
+    assert (
+        await other.put(f"/api/assistant/providers/{made['id']}/consent", json={"given": True})
+    ).status_code == 404
+
+
+async def test_higher_role_sees_a_provider_limited_to_a_lower_one(asst, as_role):
+    admin, operator = await as_role(), await as_role("operator", "u-op")
+    await admin.post("/api/assistant/providers", json=body(asst, roles=["viewer"]))
+    assert len((await operator.get("/api/assistant/providers")).json()["providers"]) == 1
+
+
+def test_6to4_metadata_is_refused():
+    with pytest.raises(EgressRefused):
+        check_address("2002:a9fe:a9fe::", on_network=True)

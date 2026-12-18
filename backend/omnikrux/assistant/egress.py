@@ -71,6 +71,10 @@ def check_address(address: str, *, on_network: bool) -> None:
     if is_blocked_ip(address):
         raise EgressRefused(BLOCKED)
     ip = _ip(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.sixtofour is not None:
+        ip = ip.sixtofour  # 2002:a9fe:a9fe:: is the metadata address in disguise
+        if is_blocked_ip(str(ip)):
+            raise EgressRefused(BLOCKED)
     if (
         ip.is_unspecified
         or ip.is_multicast
@@ -109,7 +113,7 @@ class _Pinned(AbstractResolver):
         self._host, self._addresses = host, addresses
 
     async def resolve(self, host, port=0, family=socket.AF_INET):
-        if host != self._host:
+        if host.encode("idna").decode() != self._host.encode("idna").decode():
             raise OSError(f"{host} is not the provider's host")
         return [
             {
@@ -174,9 +178,11 @@ class Egress:
         async with self.open(method, url, on_network=on_network, headers=headers, json=body) as r:
             if r.status >= 400:
                 raise EgressRefused(f"The provider answered HTTP {r.status}.")
-            data = await r.content.read(READ_LIMIT + 1)
-            if len(data) > READ_LIMIT:
-                raise EgressRefused("The provider's answer was too large.")
+            data = b""
+            async for chunk in r.content.iter_any():  # read returns what is buffered, not the body
+                data += chunk
+                if len(data) > READ_LIMIT:
+                    raise EgressRefused("The provider's answer was too large.")
             try:
                 import json as _json
 

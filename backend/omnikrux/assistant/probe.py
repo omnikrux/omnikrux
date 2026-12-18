@@ -10,6 +10,8 @@ from omnikrux.assistant.egress import Egress, EgressRefused
 
 KINDS = ("openai_compatible", "ollama", "lmstudio", "llamacpp")
 MODEL_LIMIT = 500
+ASK_LIMIT = 50  # models asked about one by one (Ollama); the rest keep the guess
+PROBE_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -65,7 +67,7 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
     out: dict[str, tuple[str, int | None]] = {}
     try:
         if kind == "ollama":
-            for model in ids:
+            for model in ids[:ASK_LIMIT]:
                 shown = await egress.json(
                     "POST", f"{root}/api/show", on_network=on_network, headers=headers,
                     body={"model": model},

@@ -18,8 +18,11 @@ GET, PUT /settings                    admin: {personal_keys}
 Every change writes its audit record first; no audit, no change (503). A key is never in an
 answer, an audit record or a log line."""
 
+import asyncio
 import logging
+import re
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
@@ -28,13 +31,12 @@ from sqlalchemy import select
 from omnikrux.assistant import consent, usage
 from omnikrux.assistant.egress import EgressRefused, split_url
 from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
-from omnikrux.assistant.probe import KINDS, probe
+from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, probe
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
-from omnikrux.security.identity import Identity, can, identity_of, require
+from omnikrux.security.identity import SATISFIES, Identity, can, identity_of, require
 from omnikrux.web_security import is_cross_origin
 
 log = logging.getLogger(__name__)
-LIST_LIMIT = 500
 
 
 def fail(status: int, code: str, message: str) -> HTTPException:
@@ -98,7 +100,9 @@ def visible(request: Request, p: Provider) -> bool:
         return me is not None and p.owner == me.person
     if is_admin(request) or p.roles is None:
         return True
-    return me is not None and any(g.role in p.roles for g in me.grants if g.app == "assistant")
+    return me is not None and any(
+        r in SATISFIES[g.role] for g in me.grants if g.app == "assistant" for r in p.roles
+    )
 
 
 def mine_or_admin(request: Request, p: Provider) -> bool:
@@ -162,9 +166,13 @@ async def run_probe(request: Request, session, p: Provider) -> None:
     key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
     p.checked_at, p.check_error = now(), None
     try:
-        found = await probe(state.egress, p.kind, p.base_url, key, p.on_network)
+        async with asyncio.timeout(PROBE_SECONDS):
+            found = await probe(state.egress, p.kind, p.base_url, key, p.on_network)
     except EgressRefused as exc:
         p.check_error = str(exc.args[0])
+        return
+    except TimeoutError:
+        p.check_error = "The provider took too long to answer."
         return
     old = {m.model_id: m for m in await models_of(session, p.id)}
     for m in old.values():
@@ -193,11 +201,27 @@ def last4(key: str) -> str:
 
 
 Name = Annotated[str, Field(min_length=1, max_length=100)]
+Apps = Literal[
+    "hub", "kubernetes", "monitoring", "email", "calendar", "infra", "secops", "compliance"
+]
 Kind = Literal["openai_compatible", "ollama", "lmstudio", "llamacpp"]
 assert set(KINDS) == set(Kind.__args__)
 Roles = Annotated[
     list[Literal["admin", "operator", "viewer", "auditor", "member"]], Field(max_length=5)
 ]
+
+
+KEY_OK = re.compile(r"[\x21-\x7e]+")
+
+
+def clean_key(key: SecretStr | None) -> str | None:
+    """The key without stray whitespace; a header can't carry anything but printable ASCII."""
+    if key is None:
+        return None
+    secret = key.get_secret_value().strip()
+    if not KEY_OK.fullmatch(secret):
+        raise fail(422, "bad_key", "The key has characters a key can't have.")
+    return secret
 
 
 class ProviderIn(BaseModel):
@@ -209,7 +233,7 @@ class ProviderIn(BaseModel):
     roles: Roles | None = None
     local: bool = False
     on_network: bool = False
-    data_allow: list[str] | None = Field(default=None, max_length=20)
+    data_allow: list[Apps] | None = Field(default=None, max_length=20)
     cap_tokens: int | None = Field(default=None, ge=1, le=10**12)
     cap_per: Literal["everyone", "person"] = "everyone"
 
@@ -221,7 +245,7 @@ class ProviderPatch(BaseModel):
     roles: Roles | None = None
     local: bool | None = None
     on_network: bool | None = None
-    data_allow: list[str] | None = Field(default=None, max_length=20)
+    data_allow: list[Apps] | None = Field(default=None, max_length=20)
     cap_tokens: int | None = Field(default=None, ge=1, le=10**12)
     clear_cap: bool = False
     cap_per: Literal["everyone", "person"] | None = None
@@ -240,7 +264,7 @@ async def list_providers(request: Request):
     state, month = request.app.state, usage.month_of(request.app.state.clock())
     me = identity_of(request)
     async with state.sessionmaker() as session:
-        rows = (await session.execute(select(Provider).limit(LIST_LIMIT))).scalars()
+        rows = (await session.execute(select(Provider))).scalars()
         shown = sorted((p for p in rows if visible(request, p)), key=lambda p: (p.scope, p.name))
         return {
             "personal_keys": await personal_keys_on(session),
@@ -269,8 +293,7 @@ async def add_provider(body: ProviderIn, request: Request):
             cap_tokens=body.cap_tokens if team else None, cap_per=body.cap_per, enabled=True,
             created_by=me.actor,
         )  # fmt: skip
-        if body.key is not None:
-            secret = body.key.get_secret_value()
+        if (secret := clean_key(body.key)) is not None:
             p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
         details = {"kind": p.kind, "scope": p.scope, "base_url": p.base_url,
                    "key": "set" if p.key_enc else "none", "local": p.local,
@@ -293,17 +316,25 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
         # Network reach, who may use it and the cap are the admin's, on a personal provider too.
         if set(given) & {"roles", "local", "on_network", "cap_tokens", "cap_per", "clear_cap"}:
             admin(request)
-        rebase = "base_url" in given or "on_network" in given or "key" in given
+        secret = clean_key(body.key)
+        new_base = checked_base(body.base_url) if body.base_url is not None else p.base_url
+        moved = urlsplit(new_base).netloc.lower() != urlsplit(p.base_url).netloc.lower()
+        if moved and secret is None and p.key_enc is not None:
+            raise fail(422, "key_again", "Enter the key again for the new address.")
+        rebase = moved or "base_url" in given or "on_network" in given or secret is not None
         details = {"fields": sorted(k for k in given if k != "key"),
-                   "key": "changed" if "key" in given else "same"}  # fmt: skip
+                   "key": "changed" if secret is not None else "same",
+                   "from": p.base_url, "to": new_base}  # fmt: skip
 
         async def work():
             if body.name is not None:
                 p.name = body.name.strip()
-            if body.base_url is not None:
-                p.base_url = checked_base(body.base_url)
-            if body.key is not None:
-                secret = body.key.get_secret_value()
+            if moved:  # consent and "local" were for the old host
+                p.local = False
+                p.data_allow = [a for a in p.data_allow if a not in consent.SENSITIVE]
+                p.mail_consent_by = p.mail_consent_at = None
+            p.base_url = new_base
+            if secret is not None:
                 p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
             for field in ("roles", "local", "on_network", "cap_per", "enabled"):
                 if field in given and (field == "roles" or given[field] is not None):
@@ -374,7 +405,7 @@ class Consent(BaseModel):
 
 @router.put("/providers/{provider_id}/consent", dependencies=WRITE)
 async def set_consent(provider_id: str, body: Consent, request: Request):
-    me = admin(request)
+    me = identity_of(request)  # a personal provider's owner consents; a team one needs an admin
     async with request.app.state.sessionmaker() as session:
         p = await provider_of(request, session, provider_id, change=True)
 
