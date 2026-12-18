@@ -1,0 +1,125 @@
+import copy
+
+import pytest
+from pydantic import ValidationError
+
+from omnikrux.appkit_assistant import Pack, _owner, pack_path, validate_pack
+from omnikrux.hub import APP_NEEDS, APP_PREFIXES, KNOWN_APPS
+
+SAMPLE = {
+    "app": "kubernetes",
+    "version": "1.4.0",
+    "summary": "Clusters, workloads and their state.",
+    "instructions": "Name the cluster and namespace of every object.",
+    "tools": [
+        {
+            "name": "list_workloads",
+            "description": "Workloads in one namespace.",
+            "args_schema": {
+                "type": "object",
+                "properties": {
+                    "cluster": {"type": "string"},
+                    "namespace": {"type": "string", "maxLength": 63},
+                },
+                "required": ["cluster"],
+                "additionalProperties": False,
+            },
+            "method": "GET",
+            "path": "/api/clusters/{cluster}/workloads",
+            "shape": {
+                "keep": ["name", "metadata.namespace", "status"],
+                "limit": 50,
+                "items": "items",
+                "coverage": "partial",
+            },
+        }
+    ],
+    "changes": [
+        {
+            "kind": "scale",
+            "description": "Set the replicas of a Deployment or StatefulSet.",
+            "args_schema": {
+                "type": "object",
+                "properties": {
+                    "action": {"const": "scale"},
+                    "target": {"type": "object"},
+                    "params": {"type": "object"},
+                },
+                "required": ["action", "target", "params"],
+                "additionalProperties": False,
+            },
+            "plan": {"method": "POST", "path": "/api/actions/plan"},
+            "destructive": False,
+        }
+    ],
+    "related": {"path": "/internal/hub/related"},
+}
+
+
+def edited(change):
+    pack = copy.deepcopy(SAMPLE)
+    change(pack)
+    return pack
+
+
+def test_a_sample_pack_validates_and_has_a_json_schema():
+    pack = validate_pack(SAMPLE)
+    assert pack.tools[0].shape.coverage == "partial"
+    assert Pack.model_json_schema()["title"] == "Pack"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # a read tool that is not a GET
+        lambda p: p["tools"][0].update(method="POST"),
+        # a change without a plan path, or pointing at a write instead of a plan step
+        lambda p: p["changes"][0].pop("plan"),
+        lambda p: p["changes"][0]["plan"].pop("path"),
+        lambda p: p["changes"][0]["plan"].update(path="/api/actions/abc/apply"),
+        lambda p: p["changes"][0]["plan"].update(method="DELETE"),
+        lambda p: p["changes"][0].pop("destructive"),
+        # paths outside the app's own, or climbing out of them
+        lambda p: p["tools"][0].update(path="/api/monitoring/alerts"),
+        lambda p: p["tools"][0].update(path="/api/actions/monitoring-x"),
+        lambda p: p["tools"][0].update(path="/internal/hub/related"),
+        lambda p: p["tools"][0].update(path="/api/resources/../hub/people"),
+        lambda p: p["tools"][0].update(path="/api/resources?all=1"),
+        # a path place the model may leave out
+        lambda p: p["tools"][0]["args_schema"]["required"].clear(),
+        # read args are flat values, and say no more
+        lambda p: p["tools"][0]["args_schema"]["properties"].update(q={"type": "object"}),
+        lambda p: p["tools"][0]["args_schema"].pop("additionalProperties"),
+        lambda p: p["tools"][0]["args_schema"]["required"].append("nope"),
+        # a kept secret, or no coverage said at all
+        lambda p: p["tools"][0]["shape"]["keep"].append("spec.password"),
+        lambda p: p["tools"][0]["shape"].pop("coverage"),
+        lambda p: p["tools"][0]["shape"].update(limit=201),
+        # repeats, unknown fields, related where the hub never asks
+        lambda p: p["tools"].append(copy.deepcopy(p["tools"][0])),
+        lambda p: p["changes"].append(copy.deepcopy(p["changes"][0])),
+        lambda p: p.update(extra=1),
+        lambda p: p.pop("related"),
+        lambda p: p.update(related={"path": "/api/kubernetes/related"}),
+        # only the apps the assistant reads, never itself
+        lambda p: p.update(app="assistant", tools=[], changes=[], related=None),
+        lambda p: p.update(app="someone-else", tools=[], changes=[], related=None),
+    ],
+)
+def test_a_pack_outside_the_contract_is_refused(change):
+    with pytest.raises(ValidationError):
+        validate_pack(edited(change))
+
+
+def test_an_app_without_related_leaves_it_out():
+    pack = {"app": "email", "version": "1.0.0", "summary": "Mail.", "instructions": ""}
+    assert validate_pack({**pack, "tools": []}).related is None
+    with pytest.raises(ValidationError):
+        validate_pack({**pack, "tools": [], "related": {"path": "/internal/hub/related"}})
+
+
+def test_the_hub_knows_the_assistant_and_every_pack_path_reaches_its_app():
+    assert KNOWN_APPS["assistant"] == "Assistant" and APP_NEEDS["assistant"] == set()
+    assert _owner("/api/assistant/turns") == "assistant"
+    for app in APP_PREFIXES:
+        assert _owner(pack_path(app)) == app
