@@ -7,8 +7,9 @@
 #   docker compose --profile infra up -d        the hub and Cloud only
 #   docker compose --profile compliance up -d   the hub and Compliance only
 #   docker compose --profile secops up -d       the hub and Security only
+#   docker compose --profile assistant up -d    the hub and the Assistant only
 # Needs one join key per app in a .env file next to this one (see the README):
-# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA, _COMPLIANCE and _SECOPS, each different.
+# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA, _COMPLIANCE, _SECOPS and _ASSISTANT, each different.
 # Only the hub's port is published; the apps are reached through it. At first start the hub
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
@@ -38,13 +39,14 @@ x-keys:
   infra: &key-infra "${OMNIKRUX_JOIN_KEY_INFRA:?Set OMNIKRUX_JOIN_KEY_INFRA in .env (openssl rand -hex 32)}"
   compliance: &key-compliance "${OMNIKRUX_JOIN_KEY_COMPLIANCE:?Set OMNIKRUX_JOIN_KEY_COMPLIANCE in .env (openssl rand -hex 32)}"
   secops: &key-secops "${OMNIKRUX_JOIN_KEY_SECOPS:?Set OMNIKRUX_JOIN_KEY_SECOPS in .env (openssl rand -hex 32)}"
+  assistant: &key-assistant "${OMNIKRUX_JOIN_KEY_ASSISTANT:?Set OMNIKRUX_JOIN_KEY_ASSISTANT in .env (openssl rand -hex 32)}"
 
 services:
   hub:
     <<: *app
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, all]
+    profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -55,12 +57,13 @@ services:
       OMNIKRUX_JOIN_KEY_INFRA: *key-infra
       OMNIKRUX_JOIN_KEY_COMPLIANCE: *key-compliance
       OMNIKRUX_JOIN_KEY_SECOPS: *key-secops
+      OMNIKRUX_JOIN_KEY_ASSISTANT: *key-assistant
       # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
       # A TLS proxy in front of the hub: its IPs or networks, comma-separated. Only these may
       # say the browser came over HTTPS (X-Forwarded-Proto) and from which address.
       OMNIKRUX_TRUSTED_PROXIES: ${OMNIKRUX_TRUSTED_PROXIES:-}
-    networks: [kubernetes, monitoring, email, calendar, infra, compliance, secops]
+    networks: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant]
     volumes:
       - ~/.kube:/kube:ro
       - hub-data:/data
@@ -172,6 +175,21 @@ services:
     volumes:
       - secops-data:/data
 
+  # Assistant: talks to the model providers you add (a local engine, or a remote one with a key
+  # you give it) and reads other apps only through the hub, as the person asking.
+  assistant:
+    <<: *app
+    build: {context: ., target: assistant}
+    image: omnikrux-assistant:dev
+    profiles: [assistant, all]
+    networks: [assistant]
+    environment:
+      OMNIKRUX_JOIN_KEY: *key-assistant
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://assistant:8089
+    volumes:
+      - assistant-data:/data
+
   # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
   #   docker compose --profile migrate run --rm migrate
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
@@ -194,6 +212,7 @@ networks:
   infra:
   compliance:
   secops:
+  assistant:
 
 volumes:
   hub-data:
@@ -203,6 +222,7 @@ volumes:
   infra-data:
   compliance-data:
   secops-data:
+  assistant-data:
   old-data:
     external: true
     name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

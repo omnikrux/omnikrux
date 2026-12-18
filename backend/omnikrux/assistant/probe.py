@@ -1,0 +1,104 @@
+"""What a provider's models can do (spec D6): list them, then ask the engine what it knows.
+
+`/v1/models` first (every kind answers it), then by the provider's own kind: Ollama
+`POST /api/show`, LM Studio `/api/v1/models`, llama.cpp `/props`. Tools are native, prompted or
+none; context is a number or None (unknown). The person's override sits on top, in the database."""
+
+from dataclasses import dataclass
+
+from omnikrux.assistant.egress import Egress, EgressRefused
+
+KINDS = ("openai_compatible", "ollama", "lmstudio", "llamacpp")
+MODEL_LIMIT = 500
+
+
+@dataclass(frozen=True)
+class Found:
+    id: str
+    tools: str  # native, prompted, none
+    context: int | None
+
+
+def root_of(base_url: str) -> str:
+    """The server's root: a provider address often ends in /v1."""
+    base = base_url.strip().rstrip("/")
+    return base.removesuffix("/v1")
+
+
+def auth(key: str | None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def _ids(answer: object) -> list[str]:
+    rows = []
+    if isinstance(answer, dict):
+        rows = answer.get("data") or answer.get("models") or []
+    ids = []
+    for row in rows if isinstance(rows, list) else []:
+        name = row if isinstance(row, str) else None
+        if isinstance(row, dict):
+            name = row.get("id") or row.get("model") or row.get("name")
+        if isinstance(name, str) and name and name not in ids:
+            ids.append(name)
+    return ids[:MODEL_LIMIT]
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+async def probe(egress: Egress, kind: str, base_url: str, key: str | None, on_network: bool):
+    """The models found, or `EgressRefused` with a sentence for the admin."""
+    root, headers = root_of(base_url), auth(key)
+    listed = await egress.get_json(f"{root}/v1/models", on_network=on_network, headers=headers)
+    ids = _ids(listed)
+    if not ids:
+        raise EgressRefused("The provider answered but lists no models.")
+    extra = await _extra(egress, kind, root, ids, headers, on_network)
+    # A plain OpenAI-style server takes tools in the request; an engine we can't ask is prompted.
+    guess = "native" if kind == "openai_compatible" else "prompted"
+    return [Found(i, *extra.get(i, (guess, None))) for i in ids]
+
+
+async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tuple[str, int | None]]:
+    """What the engine says per model; a failed question leaves the guess (never an error)."""
+    out: dict[str, tuple[str, int | None]] = {}
+    try:
+        if kind == "ollama":
+            for model in ids:
+                shown = await egress.json(
+                    "POST", f"{root}/api/show", on_network=on_network, headers=headers,
+                    body={"model": model},
+                )  # fmt: skip
+                caps = shown.get("capabilities") if isinstance(shown, dict) else None
+                info = shown.get("model_info") if isinstance(shown, dict) else None
+                context = next(
+                    (
+                        n
+                        for k, v in (info or {}).items()
+                        if k.endswith(".context_length") and (n := _int(v))
+                    ),
+                    None,
+                )
+                tools = "native" if isinstance(caps, list) and "tools" in caps else "prompted"
+                out[model] = (tools, context)
+        elif kind == "lmstudio":
+            listed = await egress.get_json(
+                f"{root}/api/v1/models", on_network=on_network, headers=headers
+            )
+            for row in listed.get("data", []) if isinstance(listed, dict) else []:
+                if isinstance(row, dict) and isinstance(row.get("id"), str):
+                    trained = (row.get("capabilities") or {}).get("trained_for_tool_use")
+                    context = _int(row.get("max_context_length"))
+                    out[row["id"]] = ("native" if trained else "prompted", context)
+        elif kind == "llamacpp":
+            props = await egress.get_json(f"{root}/props", on_network=on_network, headers=headers)
+            if isinstance(props, dict):
+                settings = props.get("default_generation_settings") or {}
+                caps = props.get("chat_template_caps") or {}
+                tools = "native" if caps.get("supports_tools") else "prompted"
+                context = _int(settings.get("n_ctx"))
+                out.update({i: (tools, context) for i in ids})
+    except EgressRefused:
+        return {}
+    return out

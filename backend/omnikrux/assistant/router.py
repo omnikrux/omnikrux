@@ -1,0 +1,448 @@
+"""Every route under /api/assistant (phase 2a: providers, usage, consent, settings).
+
+Anyone with a grant on the Assistant reads the providers they may use and can add a personal one
+(unless an admin turned personal keys off). Admins add and change team providers, set who may use
+them, the cap, the data they may receive and the consent.
+
+GET    /providers                     the providers this person may use, no key (last four only)
+POST   /providers                     add one {kind, name, base_url, scope, key?, ...}; it is probed
+PATCH  /providers/{id}                change fields (a new key replaces the old)
+DELETE /providers/{id}
+POST   /providers/{id}/check          probe again
+PUT    /providers/{id}/models/{model}/override {tools?, context?}   a person's own word
+PUT    /providers/{id}/consent {given}   admin: Email and Calendar contents may go to it
+GET    /usage                         this person's month
+GET    /usage/all                     admin: everyone's month
+GET, PUT /settings                    admin: {personal_keys}
+
+Every change writes its audit record first; no audit, no change (503). A key is never in an
+answer, an audit record or a log line."""
+
+import logging
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import select
+
+from omnikrux.assistant import consent, usage
+from omnikrux.assistant.egress import EgressRefused, split_url
+from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
+from omnikrux.assistant.probe import KINDS, probe
+from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
+from omnikrux.security.identity import Identity, can, identity_of, require
+from omnikrux.web_security import is_cross_origin
+
+log = logging.getLogger(__name__)
+LIST_LIMIT = 500
+
+
+def fail(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, {"code": code, "message": message})
+
+
+async def refuse_cross_origin(request: Request) -> None:
+    if is_cross_origin(request):
+        raise fail(403, "cross_origin", "Cross-origin request refused")
+
+
+async def signed_in(request: Request) -> Identity:
+    return require(request, "assistant", "viewer")
+
+
+router = APIRouter(
+    prefix="/api/assistant", dependencies=[Depends(refuse_cross_origin), Depends(signed_in)]
+)
+
+
+async def one_writer(request: Request):
+    async with request.app.state.writing:
+        yield
+
+
+WRITE = [Depends(one_writer)]
+
+
+def admin(request: Request) -> Identity:
+    return require(request, "assistant", "admin")
+
+
+async def audited(request: Request, action: Action, kind: str, name: str, details: dict, work):
+    """Write "started", do `work`, finish the record; 503 and nothing done when it can't be
+    written."""
+    state = request.app.state
+    entry = AppAuditEntry(actor_of(request), "assistant", action, kind, name, details)
+    try:
+        record = await state.audit.begin_app(entry)
+    except AuditUnavailable as exc:
+        raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+    try:
+        result = await work()
+    except Exception:
+        await state.audit.finish(record, "failed", "The change could not be saved.")
+        raise
+    await state.audit.finish(record, "succeeded")
+    return result
+
+
+# --- who sees what -------------------------------------------------------------------------
+
+
+def is_admin(request: Request) -> bool:
+    return can(identity_of(request), "assistant", "admin")
+
+
+def visible(request: Request, p: Provider) -> bool:
+    me = identity_of(request)
+    if p.scope == "personal":
+        return me is not None and p.owner == me.person
+    if is_admin(request) or p.roles is None:
+        return True
+    return me is not None and any(g.role in p.roles for g in me.grants if g.app == "assistant")
+
+
+def mine_or_admin(request: Request, p: Provider) -> bool:
+    me = identity_of(request)
+    if p.scope == "personal":
+        return me is not None and p.owner == me.person
+    return is_admin(request)
+
+
+async def provider_of(request: Request, session, provider_id: str, *, change: bool) -> Provider:
+    p = await session.get(Provider, provider_id)
+    # A provider this person can't see is a missing one, not a forbidden one.
+    if p is None or not visible(request, p):
+        raise fail(404, "not_found", "No such provider.")
+    if change and not mine_or_admin(request, p):
+        raise fail(403, "admin_needed", "Only an admin changes a team provider.")
+    return p
+
+
+async def personal_keys_on(session) -> bool:
+    row = await session.get(Setting, "personal_keys")
+    return True if row is None else bool(row.value.get("on", True))
+
+
+def out(p: Provider, found: list[ProviderModel], standing: dict | None = None) -> dict:
+    return {
+        "id": p.id, "kind": p.kind, "name": p.name, "base_url": p.base_url, "scope": p.scope,
+        "owner": p.owner, "roles": p.roles, "has_key": p.key_enc is not None,
+        "key_last4": p.key_last4, "local": p.local, "on_network": p.on_network,
+        "data_allow": p.data_allow,
+        "mail_consent": (
+            None if p.mail_consent_at is None
+            else {"by": p.mail_consent_by, "at": p.mail_consent_at.isoformat() + "Z"}
+        ),
+        "cap_tokens": p.cap_tokens, "cap_per": p.cap_per, "enabled": p.enabled,
+        "checked_at": p.checked_at and p.checked_at.isoformat() + "Z",
+        "check_error": p.check_error,
+        "models": [
+            {
+                "id": m.model_id, "tools": m.override_tools or m.tools,
+                "context": m.override_context or m.context, "found_tools": m.tools,
+                "found_context": m.context,
+                "overridden": bool(m.override_tools or m.override_context),
+            }
+            for m in found
+        ],
+        "usage": standing,
+    }  # fmt: skip
+
+
+async def models_of(session, provider_id: str) -> list[ProviderModel]:
+    rows = await session.execute(
+        select(ProviderModel).where(ProviderModel.provider_id == provider_id)
+    )
+    return sorted(rows.scalars(), key=lambda m: m.model_id)
+
+
+async def run_probe(request: Request, session, p: Provider) -> None:
+    """Probe and store what was found; a failure is kept as the provider's `check_error`."""
+    state = request.app.state
+    key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
+    p.checked_at, p.check_error = now(), None
+    try:
+        found = await probe(state.egress, p.kind, p.base_url, key, p.on_network)
+    except EgressRefused as exc:
+        p.check_error = str(exc.args[0])
+        return
+    old = {m.model_id: m for m in await models_of(session, p.id)}
+    for m in old.values():
+        if m.model_id not in {f.id for f in found}:
+            await session.delete(m)
+    for f in found:
+        row = old.get(f.id)
+        if row is None:
+            session.add(
+                ProviderModel(provider_id=p.id, model_id=f.id, tools=f.tools, context=f.context)
+            )
+        else:
+            row.tools, row.context = f.tools, f.context
+
+
+def checked_base(url: str) -> str:
+    try:
+        split_url(url)
+    except EgressRefused as exc:
+        raise fail(422, "bad_address", str(exc.args[0])) from None
+    return url.strip().rstrip("/")
+
+
+def last4(key: str) -> str:
+    return key[-4:] if len(key) >= 12 else ""
+
+
+Name = Annotated[str, Field(min_length=1, max_length=100)]
+Kind = Literal["openai_compatible", "ollama", "lmstudio", "llamacpp"]
+assert set(KINDS) == set(Kind.__args__)
+Roles = Annotated[
+    list[Literal["admin", "operator", "viewer", "auditor", "member"]], Field(max_length=5)
+]
+
+
+class ProviderIn(BaseModel):
+    kind: Kind
+    name: Name
+    base_url: Annotated[str, Field(min_length=1, max_length=500)]
+    scope: Literal["team", "personal"] = "personal"
+    key: SecretStr | None = Field(default=None, max_length=500)
+    roles: Roles | None = None
+    local: bool = False
+    on_network: bool = False
+    data_allow: list[str] | None = Field(default=None, max_length=20)
+    cap_tokens: int | None = Field(default=None, ge=1, le=10**12)
+    cap_per: Literal["everyone", "person"] = "everyone"
+
+
+class ProviderPatch(BaseModel):
+    name: Name | None = None
+    base_url: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    key: SecretStr | None = Field(default=None, max_length=500)
+    roles: Roles | None = None
+    local: bool | None = None
+    on_network: bool | None = None
+    data_allow: list[str] | None = Field(default=None, max_length=20)
+    cap_tokens: int | None = Field(default=None, ge=1, le=10**12)
+    clear_cap: bool = False
+    cap_per: Literal["everyone", "person"] | None = None
+    enabled: bool | None = None
+
+
+def checked_allow(allow: list[str] | None) -> list[str]:
+    if allow is None:
+        return list(consent.DEFAULT_ALLOW)
+    # Email and Calendar are added only by the consent route, with a name and a time on it.
+    return [a for a in dict.fromkeys(allow) if a not in consent.SENSITIVE]
+
+
+@router.get("/providers")
+async def list_providers(request: Request):
+    state, month = request.app.state, usage.month_of(request.app.state.clock())
+    me = identity_of(request)
+    async with state.sessionmaker() as session:
+        rows = (await session.execute(select(Provider).limit(LIST_LIMIT))).scalars()
+        shown = sorted((p for p in rows if visible(request, p)), key=lambda p: (p.scope, p.name))
+        return {
+            "personal_keys": await personal_keys_on(session),
+            "providers": [
+                out(p, await models_of(session, p.id),
+                    await usage.standing(session, p, me.person, month))
+                for p in shown
+            ],
+        }  # fmt: skip
+
+
+@router.post("/providers", status_code=201, dependencies=WRITE)
+async def add_provider(body: ProviderIn, request: Request):
+    team = body.scope == "team"
+    if team or body.local or body.on_network:  # network reach is the admin's word, never a member's
+        admin(request)
+    me = identity_of(request)
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        if not team and not await personal_keys_on(session):
+            raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
+        p = Provider(
+            id=new_id(), kind=body.kind, name=body.name.strip(), base_url=checked_base(body.base_url),
+            scope=body.scope, owner=None if team else me.person, roles=body.roles if team else None,
+            local=body.local, on_network=body.on_network, data_allow=checked_allow(body.data_allow),
+            cap_tokens=body.cap_tokens if team else None, cap_per=body.cap_per, enabled=True,
+            created_by=me.actor,
+        )  # fmt: skip
+        if body.key is not None:
+            secret = body.key.get_secret_value()
+            p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
+        details = {"kind": p.kind, "scope": p.scope, "base_url": p.base_url,
+                   "key": "set" if p.key_enc else "none", "local": p.local,
+                   "on_network": p.on_network}  # fmt: skip
+
+        async def work():
+            session.add(p)
+            await run_probe(request, session, p)
+            await session.commit()
+
+        await audited(request, "assistant_provider_add", "provider", p.name, details, work)
+        return out(p, await models_of(session, p.id))
+
+
+@router.patch("/providers/{provider_id}", dependencies=WRITE)
+async def change_provider(provider_id: str, body: ProviderPatch, request: Request):
+    state, given = request.app.state, body.model_dump(exclude_unset=True)
+    async with state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+        # Network reach, who may use it and the cap are the admin's, on a personal provider too.
+        if set(given) & {"roles", "local", "on_network", "cap_tokens", "cap_per", "clear_cap"}:
+            admin(request)
+        rebase = "base_url" in given or "on_network" in given or "key" in given
+        details = {"fields": sorted(k for k in given if k != "key"),
+                   "key": "changed" if "key" in given else "same"}  # fmt: skip
+
+        async def work():
+            if body.name is not None:
+                p.name = body.name.strip()
+            if body.base_url is not None:
+                p.base_url = checked_base(body.base_url)
+            if body.key is not None:
+                secret = body.key.get_secret_value()
+                p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
+            for field in ("roles", "local", "on_network", "cap_per", "enabled"):
+                if field in given and (field == "roles" or given[field] is not None):
+                    setattr(p, field, given[field])
+            if "data_allow" in given:
+                keep = [a for a in p.data_allow if a in consent.SENSITIVE]
+                p.data_allow = keep + checked_allow(given["data_allow"] or [])
+            if body.clear_cap:
+                p.cap_tokens = None
+            elif body.cap_tokens is not None:
+                p.cap_tokens = body.cap_tokens
+            if rebase:
+                await run_probe(request, session, p)
+            await session.commit()
+
+        await audited(request, "assistant_provider_change", "provider", p.name, details, work)
+        return out(p, await models_of(session, p.id))
+
+
+@router.delete("/providers/{provider_id}", status_code=204, dependencies=WRITE)
+async def remove_provider(provider_id: str, request: Request):
+    async with request.app.state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+
+        async def work():
+            for m in await models_of(session, p.id):
+                await session.delete(m)
+            for u in (
+                await session.execute(select(Usage).where(Usage.provider_id == p.id))
+            ).scalars():
+                await session.delete(u)
+            await session.delete(p)
+            await session.commit()
+
+        await audited(request, "assistant_provider_remove", "provider", p.name,
+                      {"scope": p.scope}, work)  # fmt: skip
+
+
+@router.post("/providers/{provider_id}/check", dependencies=WRITE)
+async def check_provider(provider_id: str, request: Request):
+    async with request.app.state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+        await run_probe(request, session, p)
+        await session.commit()
+        return out(p, await models_of(session, p.id))
+
+
+class Override(BaseModel):
+    tools: Literal["native", "prompted", "none"] | None = None
+    context: int | None = Field(default=None, ge=256, le=10**8)
+
+
+@router.put("/providers/{provider_id}/models/{model_id:path}/override", dependencies=WRITE)
+async def override_model(provider_id: str, model_id: str, body: Override, request: Request):
+    async with request.app.state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+        row = await session.get(ProviderModel, (p.id, model_id))
+        if row is None:
+            raise fail(404, "not_found", "The provider doesn't list that model.")
+        row.override_tools, row.override_context = body.tools, body.context
+        await session.commit()
+        return out(p, await models_of(session, p.id))
+
+
+class Consent(BaseModel):
+    given: bool
+
+
+@router.put("/providers/{provider_id}/consent", dependencies=WRITE)
+async def set_consent(provider_id: str, body: Consent, request: Request):
+    me = admin(request)
+    async with request.app.state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=True)
+
+        async def work():
+            rest = [a for a in p.data_allow if a not in consent.SENSITIVE]
+            if body.given:
+                p.data_allow = [*rest, *consent.SENSITIVE]
+                p.mail_consent_by, p.mail_consent_at = me.actor, now()
+            else:
+                p.data_allow, p.mail_consent_by, p.mail_consent_at = rest, None, None
+            await session.commit()
+
+        await audited(request, "assistant_consent_change", "provider", p.name,
+                      {"given": body.given}, work)  # fmt: skip
+        return out(p, await models_of(session, p.id))
+
+
+@router.get("/usage")
+async def my_usage(request: Request):
+    me, state = identity_of(request), request.app.state
+    month = usage.month_of(state.clock())
+    async with state.sessionmaker() as session:
+        rows = (await session.execute(
+            select(Usage).where(Usage.person == me.person, Usage.month == month)
+        )).scalars()  # fmt: skip
+        return {"month": month, "usage": [
+            {"provider_id": u.provider_id, "tokens": u.tokens, "estimated": u.estimated}
+            for u in rows]}  # fmt: skip
+
+
+@router.get("/usage/all")
+async def all_usage(request: Request):
+    admin(request)
+    state = request.app.state
+    month = usage.month_of(state.clock())
+    async with state.sessionmaker() as session:
+        rows = (
+            await session.execute(select(Usage).where(Usage.month == month).limit(5000))
+        ).scalars()
+        return {"month": month, "usage": [
+            {"provider_id": u.provider_id, "person": u.person, "tokens": u.tokens,
+             "estimated": u.estimated} for u in rows]}  # fmt: skip
+
+
+class Settings(BaseModel):
+    personal_keys: bool
+
+
+@router.get("/settings")
+async def get_settings(request: Request):
+    admin(request)
+    async with request.app.state.sessionmaker() as session:
+        return {"personal_keys": await personal_keys_on(session)}
+
+
+@router.put("/settings", dependencies=WRITE)
+async def put_settings(body: Settings, request: Request):
+    admin(request)
+    async with request.app.state.sessionmaker() as session:
+
+        async def work():
+            row = await session.get(Setting, "personal_keys")
+            if row is None:
+                session.add(Setting(key="personal_keys", value={"on": body.personal_keys}))
+            else:
+                row.value = {"on": body.personal_keys}
+            await session.commit()
+
+        await audited(request, "assistant_setting_change", "setting", "personal_keys",
+                      {"on": body.personal_keys}, work)  # fmt: skip
+        return {"personal_keys": body.personal_keys}
