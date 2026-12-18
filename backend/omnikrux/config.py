@@ -122,10 +122,7 @@ class Settings(BaseSettings):
     @property
     def app_join_keys(self) -> dict[str, str]:
         """Each app's join key (hub), the ones that are set."""
-        keys = {
-            app: getattr(self, f"join_key_{app}")
-            for app in (*JOIN_KEY_APPS, "compliance", "assistant")
-        }
+        keys = {app: getattr(self, f"join_key_{app}") for app in (*JOIN_KEY_APPS, "compliance")}
         return {app: key for app, key in keys.items() if key}
 
     @field_validator("allowed_hosts", "app_hosts", "onprem_hosts", "trusted_proxies", mode="before")
