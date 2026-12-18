@@ -15,7 +15,16 @@ from omnikrux.cloud.endpoints import CloudEndpoints
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "*.localhost")
 
 # The apps that join the hub, each with its own join key (OMNIKRUX_JOIN_KEY_<APP>).
-JOIN_KEY_APPS = ("kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops")
+JOIN_KEY_APPS = (
+    "kubernetes",
+    "monitoring",
+    "email",
+    "calendar",
+    "infra",
+    "compliance",
+    "secops",
+    "assistant",
+)
 
 _PORT_RANGE = re.compile(r"^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$")
 
@@ -104,6 +113,7 @@ class Settings(BaseSettings):
     join_key_infra: str | None = None
     join_key_compliance: str | None = None
     join_key_secops: str | None = None
+    join_key_assistant: str | None = None
     # OMNIKRUX_HUB_URL (apps): where an app reaches the hub's internal port.
     hub_url: str = "http://127.0.0.1:8081"
     # OMNIKRUX_APP_URL (apps): where the hub reaches this app.
