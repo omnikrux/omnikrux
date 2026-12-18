@@ -4,7 +4,7 @@ calls `validate_pack`. The JSON schema is `Pack.model_json_schema()`.
 
 Rules the schema keeps, so no app can widen what the assistant may do:
 - a read tool is a GET on the app's own browser paths; its args are flat values, filled into the
-  path's `{name}` places, the rest sent as the query string;
+  path's `{name}` places (always through `fill_path`), the rest sent as the query string;
 - a change names a POST to one of the app's plan steps (a path ending in `/plan`, a dry run), never
   a write; its args are the JSON body, minus the ones filled into the path;
 - `related` is the app's X71 `related` answer, asked through the hub (`/api/hub/across/related`).
@@ -12,10 +12,11 @@ Rules the schema keeps, so no app can widen what the assistant may do:
 
 import re
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from omnikrux.hub import APP_PREFIXES, APP_SHARES, prefix_matches
+from omnikrux.hub import APP_PREFIXES, APP_SHARES, HUB_CLUSTER_PATHS, prefix_matches
 
 NAME = r"^[a-z][a-z0-9_]{0,47}$"
 # A browser path: plain segments or `{arg}` places; no `.` or `..` segment, no query.
@@ -24,17 +25,9 @@ API_PATH = rf"^/api(?:/{_SEGMENT}){{1,12}}$"
 PLAN_PATH = rf"^/api(?:/{_SEGMENT}){{0,11}}/plan$"
 # A kept field: `name` or a dotted path into nested objects (`metadata.name`).
 FIELD = r"^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,5}$"
-# Field names a read tool may never keep, whatever the app: their values are secrets (D17).
-SECRET_FIELDS = {
-    "password",
-    "token",
-    "secret",
-    "stringdata",
-    "privatekey",
-    "private_key",
-    "apikey",
-    "api_key",
-}
+# Words a kept field may not hold in any part, whatever the app: their values are secrets (D17).
+# Matched in lower case without `_` and `-`, so `client_secret` and `stringData.x` are caught.
+SECRET_WORDS = ("password", "secret", "token", "privatekey", "apikey", "credential", "stringdata")
 PLACE = re.compile(r"\{([a-z][a-z0-9_]{0,47})\}")
 
 
@@ -99,7 +92,8 @@ class Shape(_Strict):
     @field_validator("keep")
     @classmethod
     def _no_secrets(cls, keep: list[str]) -> list[str]:
-        if bad := [k for k in keep if k.rsplit(".", 1)[-1].lower() in SECRET_FIELDS]:
+        plain = [(k, k.lower().replace("_", "").replace("-", "")) for k in keep]
+        if bad := [k for k, p in plain if any(w in p for w in SECRET_WORDS)]:
             raise ValueError(f"a read tool never keeps secret fields: {bad}")
         return keep
 
@@ -163,10 +157,35 @@ class Pack(_Strict):
 
 def _owner(path: str) -> str | None:
     """The app the hub would send `path` to: the longest declared prefix wins, as for heartbeats."""
+    parts = path.split("/")
+    if (
+        parts[1:3] == ["api", "clusters"]
+        and len(parts) > 4
+        and parts[4].startswith(HUB_CLUSTER_PATHS)
+    ):
+        return None  # the hub's own paths below a cluster
     fits = [
         (len(p), app) for app, ps in APP_PREFIXES.items() for p in ps if prefix_matches(p, path)
     ]
     return max(fits)[1] if fits else None
+
+
+def fill_path(app: str, path: str, args: dict[str, Any]) -> str:
+    """A tool's or plan's `path` with its `{places}` filled from `args`, each value one quoted
+    segment. Raises ValueError for a missing value, `.`, `..`, a `/` or a `\\`, or a filled path
+    the hub would not send to `app` (a value can't move a call into another app or the hub)."""
+
+    def one(match: re.Match[str]) -> str:
+        value = args.get(match[1])
+        text = "" if value is None else str(value)
+        if text in ("", ".", "..") or "/" in text or "\\" in text:
+            raise ValueError(f"{match[1]} can't be {text!r}")
+        return quote(text, safe="")
+
+    filled = PLACE.sub(one, path)
+    if _owner(filled) != app:  # values hold no `/`, so the hub's decoded path has these segments
+        raise ValueError(f"{filled} is not one of {app}'s paths")
+    return filled
 
 
 def validate_pack(data: dict[str, Any]) -> Pack:

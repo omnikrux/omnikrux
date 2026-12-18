@@ -3,7 +3,7 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from omnikrux.appkit_assistant import Pack, _owner, pack_path, validate_pack
+from omnikrux.appkit_assistant import Pack, _owner, fill_path, pack_path, validate_pack
 from omnikrux.hub import APP_NEEDS, APP_PREFIXES, KNOWN_APPS
 
 SAMPLE = {
@@ -85,6 +85,7 @@ def test_a_sample_pack_validates_and_has_a_json_schema():
         lambda p: p["tools"][0].update(path="/internal/hub/related"),
         lambda p: p["tools"][0].update(path="/api/resources/../hub/people"),
         lambda p: p["tools"][0].update(path="/api/resources?all=1"),
+        lambda p: p["tools"][0].update(path="/api/clusters/{cluster}/uses"),
         # a path place the model may leave out
         lambda p: p["tools"][0]["args_schema"]["required"].clear(),
         # read args are flat values, and say no more
@@ -93,6 +94,8 @@ def test_a_sample_pack_validates_and_has_a_json_schema():
         lambda p: p["tools"][0]["args_schema"]["required"].append("nope"),
         # a kept secret, or no coverage said at all
         lambda p: p["tools"][0]["shape"]["keep"].append("spec.password"),
+        lambda p: p["tools"][0]["shape"]["keep"].append("stringData.db"),
+        lambda p: p["tools"][0]["shape"]["keep"].append("auth.client_secret"),
         lambda p: p["tools"][0]["shape"].pop("coverage"),
         lambda p: p["tools"][0]["shape"].update(limit=201),
         # repeats, unknown fields, related where the hub never asks
@@ -123,3 +126,18 @@ def test_the_hub_knows_the_assistant_and_every_pack_path_reaches_its_app():
     assert _owner("/api/assistant/turns") == "assistant"
     for app in APP_PREFIXES:
         assert _owner(pack_path(app)) == app
+
+
+def test_a_filled_path_stays_one_segment_per_value_and_in_its_app():
+    assert fill_path("kubernetes", "/api/clusters/{c}/pods", {"c": "prod eu"}) == (
+        "/api/clusters/prod%20eu/pods"
+    )
+    for path, args in [
+        ("/api/actions/{id}", {"id": "monitoring-x"}),  # another app's prefix
+        ("/api/clusters/{c}/{view}", {"c": "prod", "view": "uses"}),  # the hub's own path
+        ("/api/clusters/{c}/pods", {"c": "a/b"}),
+        ("/api/clusters/{c}/pods", {"c": ".."}),
+        ("/api/clusters/{c}/pods", {}),
+    ]:
+        with pytest.raises(ValueError):
+            fill_path("kubernetes", path, args)
