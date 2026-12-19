@@ -8,8 +8,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from omnikrux.assistant import usage
-from omnikrux.assistant import loop
+from omnikrux.assistant import loop, usage
 from omnikrux.assistant.models import Message, Provider
 from tests.assistant.conftest import KEY
 from tests.assistant.test_providers import body
