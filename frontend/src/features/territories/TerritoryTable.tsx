@@ -31,7 +31,9 @@ import type { ToolIntent } from "../inspector/Tools";
 import { flatten, kindTitle, rowKey, type RowRef, type Selection, type Territory } from "./model";
 import { gridTemplate, minTableWidth } from "./cells";
 import { useColumnWidths } from "../tables/columnWidths";
+import { useAssistantContext, useProposals } from "../shell/assistant";
 import { ClusterBand } from "./ClusterBand";
+import { ghostFor } from "./ghost";
 import { ResourceRowView } from "./ResourceRowView";
 import { SelectionCheckbox } from "./SelectionCheckbox";
 import rv from "./ResourceRowView.module.css";
@@ -187,6 +189,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     shell: onOpenShell !== undefined,
     workloadLogs: onWorkloadLogs !== undefined,
   };
+  const proposals = useProposals("kubernetes");
   const [marked, setMarked] = useState<ReadonlySet<string>>(() => new Set());
   const bulkButton = useRef<HTMLButtonElement>(null);
   const [deleteReview, setDeleteReview] = useState<DeleteSelection[] | null>(null);
@@ -209,6 +212,16 @@ export const TerritoryTable = memo(function TerritoryTable({
   }, [can.change, kind, territories, denied]);
   const resyncing = useMemo(() => new Set(territories.filter(t => t.state === "syncing").map(t => t.cluster.id)), [territories]);
   const checked = useMemo(() => Array.from(deletableRows.values()).filter(choice => marked.has(choice.key)), [deletableRows, marked]);
+  // Here, in the lazy chunk, so the startup bundle does not grow; `page` stays with the shell, which names the tab.
+  const current = useMemo(
+    () => (open && selected ? territories.flatMap(t => t.rows).find(r => r.cluster_id === selected.clusterId && r.uid === selected.uid) : undefined),
+    [territories, selected, open],
+  );
+  useAssistantContext(!paneActive ? null : {
+    app: "kubernetes",
+    ref: current ? { kind: kind.key, cluster: current.cluster_id, namespace: current.namespace ?? undefined, name: current.name } : undefined,
+    selection: checked.length ? checked.map(c => ({ kind: kind.key, cluster: c.target.cluster_id, namespace: c.target.namespace ?? undefined, name: c.target.name })) : undefined,
+  });
   const allChecked = checked.length > 0 && checked.length === deletableRows.size;
   const partial = checked.length > 0 && !allChecked;
   const atLimit = checked.length >= MAX_DELETE_SELECTION;
@@ -868,6 +881,7 @@ export const TerritoryTable = memo(function TerritoryTable({
                     focusable={key === tabKey}
                     podCounts={podCounts}
                     metrics={metrics}
+                    ghost={proposals.length ? ghostFor(proposals, { kind: kind.key, cluster: it.row.cluster_id, namespace: it.row.namespace ?? undefined, name: it.row.name }) : undefined}
                     onActivate={toggle}
                     bulk={showCheckboxes ? {
                       checked: key !== null && marked.has(key),

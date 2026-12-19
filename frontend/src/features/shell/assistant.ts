@@ -24,9 +24,10 @@ export const setWin = (patch: Partial<WinState>) => put({ win: { ...s.win, ...pa
 export const toggleAssistant = () => setWin({ mode: s.win.mode === "min" ? "normal" : "min" });
 
 /** An app says what is in view (the object, selected rows, the filters); cleared when its page goes away. The window keeps the first 20 rows. */
-export function useAssistantContext(c: AssistantContext) {
+export function useAssistantContext(c: AssistantContext | null) {
   const key = JSON.stringify(c);
-  useEffect(() => { put({ detail: JSON.parse(key) }); return () => put({ detail: null }); }, [key]);
+  // null: a pane that is not in front says nothing, so it cannot overwrite the pane that is.
+  useEffect(() => { if (key === "null") return; put({ detail: JSON.parse(key) }); return () => put({ detail: null }); }, [key]);
 }
 
 /** The prepared changes for an app, or for one object of it (every field `ref` names must match). */

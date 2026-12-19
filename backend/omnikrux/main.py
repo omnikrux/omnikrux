@@ -37,6 +37,7 @@ from omnikrux.hub.startup import import_kubeconfig_files, mark_interrupted
 from omnikrux.kube.client import CloudApiClient
 from omnikrux.kube.connections import ClusterConnections, cloud_kube_error
 from omnikrux.kube.source import KubeResourceSource
+from omnikrux.kubernetes.assistant_pack import router as assistant_pack_router
 from omnikrux.kubernetes.link import LocalApps
 from omnikrux.logs.api import router as logs_router
 from omnikrux.metrics.api import router as metrics_router
@@ -196,6 +197,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(watch_router)
     app.include_router(resources_router)
     app.include_router(kinds_router)
+    app.include_router(assistant_pack_router)
     app.include_router(logs_router)
     app.include_router(exec_router)
     app.include_router(audit_router)
