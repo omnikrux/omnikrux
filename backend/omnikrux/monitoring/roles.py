@@ -20,6 +20,12 @@ OPERATOR = frozenset(
     for method, path in (
         ("POST", "/dashboards"),
         ("POST", "/dashboards/copy"),
+        # The assistant's dry runs: the write's own role, since they run its checks.
+        ("POST", "/dashboards/plan"),
+        ("POST", "/dashboards/{id}/plan"),
+        ("POST", "/alerts/rules/plan"),
+        ("POST", "/alerts/rules/{id}/plan"),
+        ("POST", "/alerts/silences/plan"),
         ("PUT", "/dashboards/{id}"),
         ("DELETE", "/dashboards/{id}"),
         ("POST", "/dashboards/{id}/versions/{v}/restore"),
