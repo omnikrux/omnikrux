@@ -316,6 +316,14 @@ async def policies(request: Request) -> dict:
         item["accepted"] = None if people is None else len(done & people)
         out.append(item)
     return {
+        "partial": []
+        if people is not None
+        else [
+            {
+                "name": "People",
+                "why": "Who is in the company could not be read, so no one is counted.",
+            }
+        ],
         "policies": out,
         "people": None if people is None else len(people),
         "counted_over": counted_over,
