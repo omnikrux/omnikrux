@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 
 @dataclass
@@ -11,6 +12,10 @@ class FakeHub:
     audit: list[dict] = field(default_factory=list)
     finished: list[dict] = field(default_factory=list)
     audit_down: bool = False
+    # The assistant route: (app, method, "/api/..." path) to (status, answer); anything else is
+    # an app that is not installed (404), as the hub answers.
+    answers: dict[tuple[str, str, str], tuple[int, object]] = field(default_factory=dict)
+    relayed: list[dict] = field(default_factory=list)  # method, app, path, query, headers, body
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -31,5 +36,17 @@ class FakeHub:
         async def finish(record_id: int, request: Request) -> dict:
             hub.finished.append({"id": record_id, **await request.json()})
             return {"finished": True}
+
+        @api.api_route("/internal/assistant/{app}/{rest:path}", methods=["GET", "POST"])
+        async def relay(app: str, rest: str, request: Request):
+            body = await request.json() if request.method == "POST" else None
+            path = f"/api/{rest}"
+            hub.relayed.append({"method": request.method, "app": app, "path": path,
+                                "query": dict(request.query_params),
+                                "headers": dict(request.headers), "body": body})  # fmt: skip
+            status, answer = hub.answers.get(
+                (app, request.method, path), (404, {"detail": {"code": "app_not_installed"}})
+            )
+            return JSONResponse(answer, status_code=status)
 
         return api

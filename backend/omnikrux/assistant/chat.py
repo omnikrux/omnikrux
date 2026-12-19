@@ -1,0 +1,274 @@
+"""One round with a model (spec D5, D7): the OpenAI chat completions stream, the Anthropic Messages
+adapter, and prompted tools for models without native ones (a fenced block the server parses;
+parsing grants nothing, the loop checks every call). Messages stay in the OpenAI form until here.
+Every call goes through `Egress`, so a provider address is checked each time."""
+
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from omnikrux.assistant.egress import Egress, EgressRefused
+from omnikrux.assistant.models import Provider
+from omnikrux.assistant.probe import auth, root_of
+
+MAX_ANSWER = 200_000  # characters of one round; past it the round counts as stopped
+MAX_TOKENS = 4096  # Anthropic needs a number
+FENCE = "```tool"
+PROMPTED = (
+    "You have tools. To use one, write exactly this and nothing after it, then wait for the "
+    'result:\n```tool\n{"name": "<tool name>", "arguments": {<arguments>}}\n```\n'
+    "Use one tool at a time. The tools:\n"
+)
+
+
+class ProviderDown(Exception):
+    """The provider could not be used; `args[0]` is the sentence to show."""
+
+
+@dataclass
+class Call:
+    id: str
+    name: str
+    args: Any  # None when the model wrote arguments that are not JSON
+    raw: str = ""
+
+
+@dataclass
+class Round:
+    text: str = ""
+    calls: list[Call] = field(default_factory=list)
+    tokens: int | None = None  # reported by the provider; None: estimate
+    stopped: bool = False  # the stream ended before the model finished
+
+
+def _json_or_none(raw: str) -> Any:
+    try:
+        return json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return None
+
+
+def as_prompted(messages: list[dict], tools: list[dict]) -> list[dict]:
+    """The history for a model without native tools: calls and results as plain text."""
+    out = []
+    for m in messages:
+        if m["role"] == "assistant" and m.get("tool_calls"):
+            blocks = "".join(
+                f"\n{FENCE}\n" + json.dumps({"name": c["function"]["name"],
+                                             "arguments": _json_or_none(c["function"]["arguments"])})
+                + "\n```" for c in m["tool_calls"]
+            )  # fmt: skip
+            out.append({"role": "assistant", "content": (m.get("content") or "") + blocks})
+        elif m["role"] == "tool":
+            out.append({"role": "user", "content": f"Tool result:\n{m['content']}"})
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    if tools:
+        listed = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools)
+        last_system = max(i for i, m in enumerate(out) if m["role"] == "system")
+        out.insert(last_system + 1, {"role": "system", "content": PROMPTED + listed})
+    return out
+
+
+def parse_prompted(text: str) -> tuple[str, list[Call]]:
+    """The text before the first tool block, and the calls in the blocks."""
+    head, _, rest = text.partition(FENCE)
+    calls = []
+    for n, block in enumerate(rest.split(FENCE) if rest else []):
+        raw = block.split("```", 1)[0].strip()
+        parsed = _json_or_none(raw)
+        name = parsed.get("name") if isinstance(parsed, dict) else None
+        args = parsed.get("arguments", {}) if isinstance(parsed, dict) else None
+        calls.append(Call(f"prompted_{n}", name if isinstance(name, str) else "", args, raw))
+    return head.rstrip(), calls
+
+
+class _Held:
+    """Passes text on as it streams, but holds back what may be the start of a tool block."""
+
+    def __init__(self, prompted: bool) -> None:
+        self.prompted, self.text, self.sent = prompted, "", 0
+
+    def add(self, piece: str) -> str:
+        self.text += piece
+        if not self.prompted:
+            return self._send(len(self.text))
+        if (at := self.text.find(FENCE)) >= 0:
+            return self._send(at)
+        return self._send(max(self.sent, len(self.text) - len(FENCE) + 1))
+
+    def end(self) -> str:
+        found = self.text.find(FENCE)
+        return self._send(len(self.text) if not self.prompted or found < 0 else found)
+
+    def _send(self, upto: int) -> str:
+        piece, self.sent = self.text[self.sent : upto], max(self.sent, upto)
+        return piece
+
+
+async def _lines(response):
+    async for raw in response.content:
+        yield raw.decode("utf-8", "replace").rstrip("\r\n")
+
+
+async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Round:
+    body: dict = {"model": model, "messages": messages, "stream": True,
+                  "stream_options": {"include_usage": True}}  # fmt: skip
+    if tools:
+        body["tools"] = [{"type": "function", "function": t} for t in tools]
+    out, calls, finished = Round(), {}, False
+    url = f"{root_of(p.base_url)}/v1/chat/completions"
+    async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
+                           json=body, seconds=seconds) as r:  # fmt: skip
+        if r.status >= 400:
+            raise ProviderDown(f"{p.name} answered HTTP {r.status}.")
+        async for line in _lines(r):
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                finished = True
+                break
+            chunk = _json_or_none(data)
+            if not isinstance(chunk, dict):
+                continue
+            if isinstance(usage := chunk.get("usage"), dict):
+                out.tokens = int(usage.get("prompt_tokens") or 0) + int(
+                    usage.get("completion_tokens") or 0
+                )
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                if isinstance(delta.get("content"), str) and (piece := held.add(delta["content"])):
+                    yield "text", piece
+                for tc in delta.get("tool_calls") or []:
+                    slot = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                    fn = tc.get("function") or {}
+                    slot["id"] = tc.get("id") or slot["id"]
+                    slot["name"] += fn.get("name") or ""
+                    slot["args"] += fn.get("arguments") or ""
+                if choice.get("finish_reason"):
+                    finished = True
+            if len(held.text) > MAX_ANSWER:
+                break
+    out.stopped = not finished
+    out.calls = [Call(c["id"] or f"call_{i}", c["name"], _json_or_none(c["args"]), c["args"])
+                 for i, c in sorted(calls.items())]  # fmt: skip
+    yield "round", out
+
+
+def as_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
+    """The system text and the Messages API turns (tool results as the next user turn)."""
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    turns: list[dict] = []
+    for m in messages:
+        if m["role"] == "system":
+            continue
+        if m["role"] == "tool":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": m["tool_call_id"],
+                "content": m["content"],
+            }
+            if turns and turns[-1]["role"] == "user" and isinstance(turns[-1]["content"], list):
+                turns[-1]["content"].append(block)
+            else:
+                turns.append({"role": "user", "content": [block]})
+        elif m["role"] == "assistant" and m.get("tool_calls"):
+            content = [{"type": "text", "text": m["content"]}] if m.get("content") else []
+            content += [{"type": "tool_use", "id": c["id"], "name": c["function"]["name"],
+                         "input": _json_or_none(c["function"]["arguments"]) or {}}
+                        for c in m["tool_calls"]]  # fmt: skip
+            turns.append({"role": "assistant", "content": content})
+        else:
+            turns.append({"role": m["role"], "content": m["content"] or "."})
+    return system, turns
+
+
+async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> Round:
+    system, turns = as_anthropic(messages)
+    body: dict = {"model": model, "max_tokens": MAX_TOKENS, "system": system, "messages": turns,
+                  "stream": True}  # fmt: skip
+    if tools:
+        body["tools"] = [{"name": t["name"], "description": t["description"],
+                          "input_schema": t["parameters"]} for t in tools]  # fmt: skip
+    out, blocks, finished, seen = Round(), {}, False, {}
+    url = f"{root_of(p.base_url)}/v1/messages"
+    async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
+                           json=body, seconds=seconds) as r:  # fmt: skip
+        if r.status >= 400:
+            raise ProviderDown(f"{p.name} answered HTTP {r.status}.")
+        async for line in _lines(r):
+            if not line.startswith("data:"):
+                continue
+            event = _json_or_none(line[5:].strip())
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            usage = (event.get("message") or {}).get("usage") or event.get("usage") or {}
+            # message_delta repeats the running totals: keep the latest of each
+            seen.update({k: int(usage[k]) for k in ("input_tokens", "output_tokens")
+                         if usage.get(k) is not None})  # fmt: skip
+            if kind == "content_block_start":
+                block = event.get("content_block") or {}
+                if block.get("type") == "tool_use":
+                    blocks[event.get("index", 0)] = {
+                        "id": block.get("id") or "",
+                        "name": block.get("name") or "",
+                        "args": "",
+                    }
+            elif kind == "content_block_delta":
+                delta = event.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    if piece := held.add(delta.get("text") or ""):
+                        yield "text", piece
+                elif delta.get("type") == "input_json_delta" and event.get("index", 0) in blocks:
+                    blocks[event.get("index", 0)]["args"] += delta.get("partial_json") or ""
+            elif kind == "message_stop":
+                finished = True
+                break
+            elif kind == "error":
+                raise ProviderDown(f"{p.name} stopped with an error.")
+            if len(held.text) > MAX_ANSWER:
+                break
+    out.stopped, out.tokens = not finished, sum(seen.values()) or None
+    out.calls = [Call(b["id"] or f"call_{i}", b["name"], _json_or_none(b["args"]), b["args"])
+                 for i, b in sorted(blocks.items())]  # fmt: skip
+    yield "round", out
+
+
+async def stream(
+    egress: Egress,
+    p: Provider,
+    key: str | None,
+    model: str,
+    messages: list[dict],
+    tools: list[dict],
+    mode: str,
+    seconds: float,
+) -> AsyncIterator[tuple[str, object]]:
+    """One round: ("text", piece) as it arrives, then ("round", Round). `mode`: native,
+    prompted or none. Raises ProviderDown when nothing arrived."""
+    prompted = mode == "prompted"
+    held = _Held(prompted)
+    send_tools = tools if mode == "native" else []
+    sent = messages if mode == "native" else as_prompted(messages, tools if prompted else [])
+    talk = _anthropic if p.kind == "anthropic" else _openai
+    out = Round(stopped=True)
+    try:
+        async for kind, value in talk(egress, p, key, model, sent, send_tools, held, seconds):
+            if kind == "text":
+                yield kind, value
+            else:
+                out = value
+    except EgressRefused as exc:
+        if not held.text:
+            raise ProviderDown(f"Can't reach {p.name}: {exc.args[0]}") from None
+        out = Round(stopped=True)  # the connection broke mid-answer: what arrived stays
+    if piece := held.end():
+        yield "text", piece
+    out.text = held.text
+    if prompted:
+        out.text, found = parse_prompted(held.text)
+        out.calls = out.calls or found
+    yield "round", out

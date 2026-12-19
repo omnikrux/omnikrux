@@ -63,6 +63,7 @@ APP_SHARES = {
     "infra": {"attention", "related"},
     "compliance": {"attention", "agenda", "search", "related"},
     "secops": {"attention", "search", "related"},
+    "assistant": {"attention"},
 }
 # The apps the hub lends cloud credentials to (`/internal/cloud/...`).
 CLOUD_APPS = {"infra"}

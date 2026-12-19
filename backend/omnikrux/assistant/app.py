@@ -20,7 +20,9 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
+from omnikrux.assistant import drafts, loop
 from omnikrux.assistant.egress import Egress
+from omnikrux.assistant.packs import Hub
 from omnikrux.assistant.router import fail
 from omnikrux.assistant.router import router as assistant_router
 from omnikrux.audit.store import AuditUnavailable, no_audit_message
@@ -60,10 +62,12 @@ def create_app(
         state.box = SecretBox.from_settings(settings)
         state.egress = Egress()
         state.writing = asyncio.Lock()  # one change at a time: each checks, then writes
+        state.assistant_hub = Hub(settings.hub_url, settings.join_key or "")
         try:
             async with heartbeat(hub_client, me, own_url(settings, port)):
                 yield
         finally:
+            await state.assistant_hub.close()
             await hub_client.close()
             await engine.dispose()
 
@@ -72,6 +76,9 @@ def create_app(
     secure_app(app, settings)
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(assistant_router)
+    app.include_router(loop.router)
+    app.include_router(drafts.router)
+    app.include_router(drafts.internal)
     mount_ui(app, me.id, settings.static_dir)
     return app
 

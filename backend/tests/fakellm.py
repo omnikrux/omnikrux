@@ -1,6 +1,6 @@
 """A fake model provider on loopback: OpenAI-compatible, plus the Ollama, LM Studio and llama.cpp
-questions the probe asks. No real model: it answers from `FakeLLM`'s fields. Later phases extend it
-(the turn loop reads `chat`)."""
+questions the probe asks, and the Anthropic Messages stream. No real model: it answers from
+`FakeLLM`'s fields; `script` gives one answer per round of a turn."""
 
 import asyncio
 import json
@@ -23,6 +23,9 @@ class FakeLLM:
     redirect_to: str | None = None  # /v1/models answers a redirect there
     reply: str = "Hello from the fake model."
     tool_call: dict | None = None  # {"name":..., "arguments": {...}} for a native tool answer
+    # One answer per streamed round, taken in order: {"text": str, "calls": [{"name",
+    # "arguments"}], "cut": bool (the stream stops with no end)}; empty: `reply` every time.
+    script: list[dict] = field(default_factory=list)
     seen: list[dict] = field(default_factory=list)  # every request: path, auth, host, body
 
     def app(self) -> FastAPI:
@@ -31,8 +34,12 @@ class FakeLLM:
         def note(request: Request, body=None) -> None:
             llm.seen.append({"path": request.url.path, "auth": request.headers.get("authorization"),
                              "host": request.headers.get("host"), "body": body})  # fmt: skip
-            if llm.key is not None and request.headers.get("authorization") != f"Bearer {llm.key}":
+            said = request.headers.get("authorization") or request.headers.get("x-api-key")
+            if llm.key is not None and said not in (f"Bearer {llm.key}", llm.key):
                 raise HTTPException(401, "bad key")
+
+        def next_round() -> dict:
+            return llm.script.pop(0) if llm.script else {"text": llm.reply}
 
         @api.get("/v1/models")
         async def models(request: Request):
@@ -83,13 +90,91 @@ class FakeLLM:
                 answer = {"choices": [{"message": message, "finish_reason": "stop"}]}
                 return {**answer, **({"usage": usage} if usage else {})}
 
+            turn = next_round()
+
             async def stream():
-                for word in llm.reply.split(" "):
-                    chunk = {"choices": [{"delta": {"content": word + " "}}]}
-                    yield f"data: {json.dumps(chunk)}\n\n"
+                for word in (turn.get("text") or "").split(" "):
+                    if word:
+                        chunk = {"choices": [{"delta": {"content": word + " "}}]}
+                        yield f"data: {json.dumps(chunk)}\n\n"
+                for i, call in enumerate(turn.get("calls") or []):
+                    args = json.dumps(call["arguments"])
+                    half = len(args) // 2  # arguments arrive in pieces, as real models send them
+                    first = {
+                        "index": i,
+                        "id": f"call_{i}",
+                        "type": "function",
+                        "function": {"name": call["name"], "arguments": args[:half]},
+                    }
+                    rest = {"index": i, "function": {"arguments": args[half:]}}
+                    for tc in (first, rest):
+                        yield f"data: {json.dumps({'choices': [{'delta': {'tool_calls': [tc]}}]})}\n\n"
+                if turn.get("cut"):
+                    return
                 end = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
                 yield f"data: {json.dumps({**end, **({'usage': usage} if usage else {})})}\n\n"
                 yield "data: [DONE]\n\n"
+
+            return StreamingResponse(stream(), media_type="text/event-stream")
+
+        @api.post("/v1/messages")
+        async def messages(request: Request):
+            body = await request.json()
+            note(request, body)
+            if llm.fail_chat:
+                return JSONResponse({"type": "error"}, status_code=500)
+            turn = next_round()
+
+            def event(data: dict) -> str:
+                return f"event: {data['type']}\ndata: {json.dumps(data)}\n\n"
+
+            async def stream():
+                usage = {"input_tokens": 12, "output_tokens": 0} if llm.reports_usage else {}
+                yield event({"type": "message_start", "message": {"usage": usage}})
+                yield event(
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "text", "text": ""},
+                    }
+                )
+                for word in (turn.get("text") or "").split(" "):
+                    if word:
+                        yield event(
+                            {
+                                "type": "content_block_delta",
+                                "index": 0,
+                                "delta": {"type": "text_delta", "text": word + " "},
+                            }
+                        )
+                for i, call in enumerate(turn.get("calls") or [], start=1):
+                    yield event(
+                        {
+                            "type": "content_block_start",
+                            "index": i,
+                            "content_block": {
+                                "type": "tool_use",
+                                "id": f"toolu_{i}",
+                                "name": call["name"],
+                                "input": {},
+                            },
+                        }
+                    )
+                    yield event(
+                        {
+                            "type": "content_block_delta",
+                            "index": i,
+                            "delta": {
+                                "type": "input_json_delta",
+                                "partial_json": json.dumps(call["arguments"]),
+                            },
+                        }
+                    )
+                if turn.get("cut"):
+                    return
+                done = {"output_tokens": 7} if llm.reports_usage else {}
+                yield event({"type": "message_delta", "delta": {}, "usage": done})
+                yield event({"type": "message_stop"})
 
             return StreamingResponse(stream(), media_type="text/event-stream")
 

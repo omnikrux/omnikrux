@@ -41,12 +41,14 @@ async def test_migration_matches_orm_model(tmp_settings):
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext
 
+    from omnikrux.assistant import models as assistant_models  # noqa: F401
     from omnikrux.audit import models as audit_models  # noqa: F401
     from omnikrux.calendar import models as calendar_models  # noqa: F401
     from omnikrux.cloud import models as cloud_models  # noqa: F401
     from omnikrux.clusters import models  # noqa: F401
     from omnikrux.compliance import models as compliance_models  # noqa: F401
     from omnikrux.db import (
+        ASSISTANT_CHAIN,
         CALENDAR_CHAIN,
         COMPLIANCE_CHAIN,
         EMAIL_CHAIN,
@@ -76,6 +78,7 @@ async def test_migration_matches_orm_model(tmp_settings):
             INFRA_CHAIN,
             COMPLIANCE_CHAIN,
             SECOPS_CHAIN,
+            ASSISTANT_CHAIN,
         ),
     )
     async with engine.connect() as conn:

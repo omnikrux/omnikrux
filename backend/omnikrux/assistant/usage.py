@@ -7,6 +7,7 @@ warns at 80% and stops at 100%."""
 from datetime import datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omnikrux.assistant.models import Provider, Usage
@@ -25,14 +26,16 @@ def estimate(*texts: str) -> int:
 async def record(
     session: AsyncSession, provider_id: str, person: str, month: str, tokens: int, *, guessed: bool
 ) -> None:
-    """Add one turn's tokens (the caller commits)."""
-    row = await session.get(Usage, (provider_id, person, month))
-    if row is None:
-        row = Usage(provider_id=provider_id, person=person, month=month, tokens=0, estimated=0)
-        session.add(row)
-    row.tokens += tokens
-    if guessed:
-        row.estimated += tokens
+    """Add one turn's tokens in one statement, so two turns at once both count (the caller
+    commits)."""
+    row = {"provider_id": provider_id, "person": person, "month": month, "tokens": tokens,
+           "estimated": tokens if guessed else 0}  # fmt: skip
+    add = insert(Usage).values(**row)
+    await session.execute(add.on_conflict_do_update(
+        index_elements=["provider_id", "person", "month"],
+        set_={"tokens": Usage.tokens + add.excluded.tokens,
+              "estimated": Usage.estimated + add.excluded.estimated},
+    ))  # fmt: skip
 
 
 async def used(session: AsyncSession, provider: Provider, person: str, month: str) -> int:
