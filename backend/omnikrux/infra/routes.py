@@ -129,6 +129,16 @@ class View:
             "problems": row.problems if row else [],
         }
 
+    def gaps(self, ids: set[str] | None = None) -> list[dict]:
+        """The accounts a cross-account answer could not read as current (X71 gap list)."""
+        return [
+            {
+                "name": self.names[i][:80],
+                "why": "The last read failed." if i in self.failing else "Not read recently.",
+            }
+            for i in sorted((self.ids if ids is None else ids) - self.current)
+        ]
+
     def resource(self, r: Resource) -> dict:
         return {
             "id": r.id, "name": r.name, "kind": r.kind, "type": r.type, "provider": r.provider,
@@ -287,6 +297,7 @@ async def overview(request: Request, session: Session) -> dict:
     return {
         "accounts": [v.account(a) for a in v.listed],
         "has_logins": bool(v.listed),
+        "partial": v.gaps(),
         "totals": {
             "resources": sum(by_provider.values()),
             "services": len(services),
@@ -356,7 +367,7 @@ async def find(
             group["resources"].sort(key=expiry)
         groups.sort(key=lambda group: expiry(group["resources"][0]))
     stale = [{"id": i, "name": v.names[i]} for i in sorted(v.ids - v.current)]
-    return {"total": total, "groups": groups, "stale_accounts": stale}
+    return {"total": total, "groups": groups, "stale_accounts": stale, "partial": v.gaps()}
 
 
 def detail_out(d: Detail | None, error: dict | None = None) -> dict | None:
@@ -520,6 +531,7 @@ async def refresh(body: RefreshIn, request: Request) -> dict:
 
 from omnikrux.infra import (  # they build on the helpers above
     agents,
+    assistant_pack,
     code_edit,
     codify_routes,
     cost_routes,
@@ -536,6 +548,7 @@ from omnikrux.infra import (  # they build on the helpers above
 )
 from omnikrux.infra.cost import spend_routes
 
+router.include_router(assistant_pack.router)
 router.include_router(environments.router)
 router.include_router(agents.browser)
 router.include_router(graph.router)

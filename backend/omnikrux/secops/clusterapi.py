@@ -73,6 +73,7 @@ async def clusters_out(request: Request) -> dict:
         for r in rows
     ]  # fmt: skip
     return {
+        "partial": [{"name": r.name, "why": r.error} for r in rows if r.error],
         "clusters": out,
         "no_cluster": None if rows else "No cluster connected",
         "sources": {"clusters": len(rows), "repos": repos,

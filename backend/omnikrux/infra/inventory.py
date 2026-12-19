@@ -96,6 +96,7 @@ async def inventory(
         })  # fmt: skip
     return {
         "read_at": await _read_at(session, v, ids, where),
+        "partial": v.gaps(ids),
         "scanning": any(i in v.syncer.running for i in ids),
         "left_out": left_out,
         "totals": {

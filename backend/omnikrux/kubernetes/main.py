@@ -41,6 +41,7 @@ from omnikrux.kube.source import KubeResourceSource
 from omnikrux.kube.tokens import ClusterUnavailable
 from omnikrux.kubernetes import KUBERNETES_VERSION
 from omnikrux.kubernetes.access import summary as access_summary
+from omnikrux.kubernetes.assistant_pack import router as assistant_pack_router
 from omnikrux.kubernetes.falco.routes import router as falco_router
 from omnikrux.kubernetes.hub_share import internal as hub_share_internal
 from omnikrux.kubernetes.images import images as images_page
@@ -74,6 +75,7 @@ PREFIXES = [
     "/api/actions",
     "/api/metrics",
     "/api/port-forwards",
+    "/api/kubernetes",  # its assistant pack
     # One cluster's resources, logs download and metrics, below the hub's /api/clusters/<id>.
     "/api/clusters/*/pods",
     "/api/clusters/*/resources",
@@ -357,6 +359,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
     secure_app(app, settings)
     app.include_router(internal)
     app.include_router(hub_share_internal)
+    app.include_router(assistant_pack_router)
     app.include_router(wazuh_router)
     app.include_router(falco_router)
     app.include_router(watch_router)

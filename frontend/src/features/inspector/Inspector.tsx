@@ -1,3 +1,4 @@
+import { GhostNote } from "../territories/ghost";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useOperatorDenied } from "../actions/access";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -174,7 +175,12 @@ export function Inspector({ kindKey = "pods", ...props }: Props) {
   const goTo = useGoTo();
   const clusterId = props.row.cluster_id;
   const onLink = useCallback((link: Link) => goTo({ ...link, clusterId }), [goTo, clusterId]);
-  return kindKey === "pods" ? <PodInspector {...props} onLink={onLink} /> : <ResourceInspector {...props} kindKey={kindKey} onLink={onLink} />;
+  return (
+    <>
+      <GhostNote at={{ kind: kindKey, cluster: clusterId, namespace: props.row.namespace ?? undefined, name: props.row.name }} />
+      {kindKey === "pods" ? <PodInspector {...props} onLink={onLink} /> : <ResourceInspector {...props} kindKey={kindKey} onLink={onLink} />}
+    </>
+  );
 }
 
 function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, onIntentDone, onOpenLogs, onOpenShell, onNodeShell, onOwnerLogs, onClose, onLink, paneActive = true }: Omit<Props, "kindKey"> & { onLink: (l: Link) => void }) {

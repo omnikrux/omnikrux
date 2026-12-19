@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from omnikrux.calendar import (
+    assistant_pack,
     checklists,
     columns,
     events,
@@ -33,6 +34,7 @@ ROLES = role_check(
 router = APIRouter(
     prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
 )
+router.include_router(assistant_pack.router)
 router.include_router(zones.router)
 router.include_router(events.router)
 router.include_router(columns.router)

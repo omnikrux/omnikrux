@@ -26,6 +26,7 @@ from omnikrux.config import Settings, load_settings
 from omnikrux.db import SECOPS_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.secops import (
     api,
+    assistant_pack,
     clusterapi,
     code,
     evidence,
@@ -115,6 +116,7 @@ def create_app(
     secure_app(app, settings)
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(secops_router)
+    app.include_router(assistant_pack.router)
     app.include_router(fixes.router)
     app.include_router(pipelines.router)
     app.include_router(api.router)

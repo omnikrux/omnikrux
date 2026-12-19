@@ -1,6 +1,8 @@
 import type { KindInfo, Provider, ResourceRow } from "../../api/types";
 import type { MetricsLookup } from "../../api/useMetrics";
+import type { Proposal } from "../shell/assistant";
 import { Cell } from "./cells";
+import { GhostTag } from "./ghost";
 import { rowKey, textColumn } from "./model";
 import { knownProvider } from "./ProviderBadge";
 import { SelectionCheckbox } from "./SelectionCheckbox";
@@ -22,6 +24,7 @@ export function ResourceRowView({
   metrics = null,
   onActivate,
   bulk,
+  ghost,
 }: {
   row: ResourceRow;
   kind: KindInfo;
@@ -41,6 +44,8 @@ export function ResourceRowView({
   metrics?: MetricsLookup | null;
   onActivate?: (row: ResourceRow) => void;
   bulk?: { checked: boolean; onToggle?: () => void };
+  /** Changes the assistant has prepared for this row. */
+  ghost?: readonly Proposal[];
 }) {
   const at = now ?? new Date();
   const nodePods = podCounts?.get(row.cluster_id);
@@ -54,6 +59,7 @@ export function ResourceRowView({
       aria-expanded={onActivate ? expanded : undefined}
       data-row-key={rowKey(row.cluster_id, row.uid)}
       data-bulk-selected={bulk?.checked || undefined}
+      data-ghost={ghost?.length ? "" : undefined}
       tabIndex={focusable ? 0 : -1}
       onClick={onActivate ? () => onActivate(row) : undefined}
       className={`${s.row} ${pc[knownProvider(provider)]}${last ? ` ${s.last}` : ""}${selected ? ` ${s.sel}` : ""}${onActivate ? ` ${s.active}` : ""}`}
@@ -75,6 +81,7 @@ export function ResourceRowView({
           nowMs={metrics?.now}
         />
       ))}
+      {ghost?.length ? <span role="gridcell" className={s.ghostCell}><GhostTag proposals={ghost} /></span> : null}
     </div>
   );
 }

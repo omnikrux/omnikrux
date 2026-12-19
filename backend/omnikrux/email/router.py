@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -14,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import audit, cache, compose, invites, mail, templates
+from omnikrux.email import assistant_pack, audit, cache, compose, invites, mail, templates
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
@@ -106,6 +108,8 @@ def hidden(account: dict, status) -> bool:
     )
 
 
+TEXT_MAX = 6000  # characters of one mail the assistant gets
+THREAD_LAST = 20  # the newest messages of a long conversation
 THREAD_AT_ONCE = 4  # raw messages held in memory together while a conversation is read
 BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
 
@@ -332,6 +336,18 @@ def page_of(conversations: list[dict], before: Cursor) -> list[dict]:
     return (back + rest)[:PAGE]
 
 
+async def gaps(request: Request, account: str | None) -> dict[str, dict]:
+    """The accounts a list or search leaves out or could not read, by id (the X71 gap list)."""
+    state = request.app.state
+    out = {}
+    for a in await hub_accounts(request):
+        status = state.sync.status(a["id"])
+        if account in (None, a["id"]) and (hidden(a, status) or status.problem):
+            why = (status.problem or {}).get("message") or "Not available just now."
+            out[a["id"]] = {"name": (a.get("address") or a["id"])[:80], "why": why[:120]}
+    return out
+
+
 @router.get("/conversations")
 async def conversations(
     request: Request,
@@ -388,7 +404,12 @@ async def conversations(
         if last
         else cursor_of(datetime.max.replace(tzinfo=UTC), "", "")
     )
-    return {"conversations": shown, "next": after if more and page else None, "syncing": syncing}
+    return {
+        "conversations": shown,
+        "next": after if more and page else None,
+        "syncing": syncing,
+        "partial": list((await gaps(request, account)).values()),
+    }
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:
@@ -474,8 +495,16 @@ async def search_accounts(request: Request, query: Query, account: str | None) -
 async def search(request: Request, q: str = "", account: str | None = None) -> dict:
     query = parse_query(q)
     if not (query.text or query.from_ or query.to or query.subject or query.has_attachment):
-        return {"conversations": [], "problems": []}
-    return await search_accounts(request, query, account)
+        return {"conversations": [], "problems": [], "partial": []}
+    found = await search_accounts(request, query, account)
+    named = await gaps(request, account)
+    address = {a["id"]: a.get("address") or a["id"] for a in await hub_accounts(request)}
+    for p in found["problems"]:  # an account the search asked and could not read
+        named.setdefault(
+            p["account_id"],
+            {"name": address.get(p["account_id"], p["account_id"])[:80], "why": p["message"][:120]},
+        )
+    return found | {"partial": list(named.values())}
 
 
 @router.get("/threads/{account_id}/{thread_id:path}")
@@ -485,6 +514,7 @@ async def thread(
     request: Request,
     images: Annotated[list[str] | None, QueryParam()] = None,
     ids: str | None = None,
+    last: int | None = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
     Opening changes nothing: the reader marks it read with `POST /threads-read`."""
@@ -509,6 +539,9 @@ async def thread(
     message_ids = cached or [i for i in (ids or "").split(",") if i]
     if not message_ids:
         raise fail(404, "not_found", "That conversation is no longer here.")
+    omitted = max(0, len(message_ids) - last) if last else 0  # only the newest `last` are read
+    if last:
+        message_ids = message_ids[-last:]
     subject = rows[-1].subject if rows else ""
 
     own = await address_of(request, account_id)
@@ -561,7 +594,51 @@ async def thread(
         # "Remove from Calendar" only for an event Email itself put there
         by_organizer = invite.pop("sent_by_organizer", False)
         invite["calendar"] = invite["cancelled"] and invite["uid"] in added and by_organizer
-    return {"subject": subject, "messages": messages}
+    return {"subject": subject, "messages": messages} | ({"omitted": omitted} if last else {})
+
+
+@router.get("/assistant/pack")
+async def assistant_pack_route() -> dict:
+    return assistant_pack.PACK
+
+
+def plain_text(m: dict) -> str:
+    """The mail's text; a mail with only HTML gives its tags stripped (the HTML is already safe)."""
+    if m["text"] or not m["html"]:
+        return m["text"] or ""
+    return " ".join(unescape(re.sub(r"<[^>]*>", " ", m["html"])).split())
+
+
+@router.get("/assistant/thread")
+async def assistant_thread(account: str, thread_id: str, request: Request) -> dict:
+    """One conversation as text, for the assistant: the person's question asked for it. No HTML,
+    no remote images, no attachment contents; each text cut at TEXT_MAX characters."""
+    await address_of(request, account)
+    got = await thread(account, thread_id, request, last=THREAD_LAST)
+    return {
+        "subject": got["subject"],
+        "messages": [
+            {
+                "from": f"{m['from_name']} <{m['from_addr']}>".strip(),
+                "to": m["to"],
+                "cc": m["cc"],
+                "sent_at": m["sent_at"],
+                "text": (text := plain_text(m))[:TEXT_MAX],
+                "cut": len(text) > TEXT_MAX,
+                "attachments": [
+                    {k: a.get(k) for k in ("filename", "size", "content_type")}
+                    for a in m["attachments"]
+                ],
+                "error": m.get("error"),
+            }
+            for m in got["messages"]
+        ],
+        "partial": [
+            {"name": "Older messages", "why": f"{got['omitted']} older messages were left out."}
+        ]
+        if got["omitted"]
+        else [],
+    }
 
 
 class ThreadIn(BaseModel):
