@@ -150,6 +150,11 @@ def _rule_view(rule: Any, names: Any) -> dict:
         },
         "severity": rule.severity,
         "message": rule.message,
+        "channel": (
+            {"receiver": rule.channel.receiver, "labels": dict(rule.channel.labels)}
+            if getattr(rule, "channel", None)
+            else None
+        ),
         "contact_points": [
             names.contact_points[i].name
             for i in rule.contact_point_ids
