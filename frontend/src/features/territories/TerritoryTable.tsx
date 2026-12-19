@@ -213,8 +213,11 @@ export const TerritoryTable = memo(function TerritoryTable({
   const resyncing = useMemo(() => new Set(territories.filter(t => t.state === "syncing").map(t => t.cluster.id)), [territories]);
   const checked = useMemo(() => Array.from(deletableRows.values()).filter(choice => marked.has(choice.key)), [deletableRows, marked]);
   // Here, in the lazy chunk, so the startup bundle does not grow; `page` stays with the shell, which names the tab.
-  const current = selected ? territories.flatMap(t => t.rows).find(r => r.cluster_id === selected.clusterId && r.uid === selected.uid) : undefined;
-  useAssistantContext({
+  const current = useMemo(
+    () => (open && selected ? territories.flatMap(t => t.rows).find(r => r.cluster_id === selected.clusterId && r.uid === selected.uid) : undefined),
+    [territories, selected, open],
+  );
+  useAssistantContext(!paneActive ? null : {
     app: "kubernetes",
     ref: current ? { kind: kind.key, cluster: current.cluster_id, namespace: current.namespace ?? undefined, name: current.name } : undefined,
     selection: checked.length ? checked.map(c => ({ kind: kind.key, cluster: c.target.cluster_id, namespace: c.target.namespace ?? undefined, name: c.target.name })) : undefined,

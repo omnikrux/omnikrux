@@ -197,3 +197,9 @@
   box-shadow: inset 0 0 0 1.5px var(--okx-info);
   background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--okx-info-bg) 6px 7px);
 }
+
+.ghostCell {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

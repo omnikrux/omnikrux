@@ -30,3 +30,8 @@ describe("GhostNote", () => {
     expect(container.innerHTML).toBe("");
   });
 });
+
+it("does not match a proposal for another kind with the same name", () => {
+  expect(ghostFor([{ ...scale, ref: { ...scale.ref, kind: "services" } }], at)).toEqual([]);
+  expect(ghostFor([{ ...scale, ref: { ...scale.ref, kind: undefined } }], at)).toEqual([]);
+});

@@ -81,7 +81,7 @@ export function ResourceRowView({
           nowMs={metrics?.now}
         />
       ))}
-      {ghost && <GhostTag proposals={ghost} />}
+      {ghost?.length ? <span role="gridcell" className={s.ghostCell}><GhostTag proposals={ghost} /></span> : null}
     </div>
   );
 }
