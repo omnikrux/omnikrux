@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, delete, func, or_, select, tuple_, update
 
 from omnikrux.audit.store import AuditUnavailable, actor_of
-from omnikrux.email import audit, cache, compose, invites, mail, templates
+from omnikrux.email import assistant_pack, audit, cache, compose, invites, mail, templates
 from omnikrux.email.accounts import AccountProblem
 from omnikrux.email.jobs import TimeInPast
 from omnikrux.email.models import (
@@ -106,6 +106,8 @@ def hidden(account: dict, status) -> bool:
     )
 
 
+TEXT_MAX = 6000  # characters of one mail the assistant gets
+THREAD_LAST = 20  # the newest messages of a long conversation
 THREAD_AT_ONCE = 4  # raw messages held in memory together while a conversation is read
 BACK_FOR = timedelta(days=1)  # how long a mail brought back from snooze stays on top
 
@@ -332,6 +334,18 @@ def page_of(conversations: list[dict], before: Cursor) -> list[dict]:
     return (back + rest)[:PAGE]
 
 
+async def gaps(request: Request, account: str | None) -> dict[str, dict]:
+    """The accounts a list or search leaves out or could not read, by id (the X71 gap list)."""
+    state = request.app.state
+    out = {}
+    for a in await hub_accounts(request):
+        status = state.sync.status(a["id"])
+        if account in (None, a["id"]) and (hidden(a, status) or status.problem):
+            why = (status.problem or {}).get("message") or "Not available just now."
+            out[a["id"]] = {"name": (a.get("address") or a["id"])[:80], "why": why[:120]}
+    return out
+
+
 @router.get("/conversations")
 async def conversations(
     request: Request,
@@ -388,7 +402,12 @@ async def conversations(
         if last
         else cursor_of(datetime.max.replace(tzinfo=UTC), "", "")
     )
-    return {"conversations": shown, "next": after if more and page else None, "syncing": syncing}
+    return {
+        "conversations": shown,
+        "next": after if more and page else None,
+        "syncing": syncing,
+        "partial": list((await gaps(request, account)).values()),
+    }
 
 
 async def add_wake_times(state, shown: list[dict]) -> None:
@@ -474,8 +493,12 @@ async def search_accounts(request: Request, query: Query, account: str | None) -
 async def search(request: Request, q: str = "", account: str | None = None) -> dict:
     query = parse_query(q)
     if not (query.text or query.from_ or query.to or query.subject or query.has_attachment):
-        return {"conversations": [], "problems": []}
-    return await search_accounts(request, query, account)
+        return {"conversations": [], "problems": [], "partial": []}
+    found = await search_accounts(request, query, account)
+    named = await gaps(request, account)
+    for p in found["problems"]:  # an account the search asked and could not read
+        named.setdefault(p["account_id"], {"name": p["account_id"], "why": p["message"][:120]})
+    return found | {"partial": list(named.values())}
 
 
 @router.get("/threads/{account_id}/{thread_id:path}")
@@ -562,6 +585,38 @@ async def thread(
         by_organizer = invite.pop("sent_by_organizer", False)
         invite["calendar"] = invite["cancelled"] and invite["uid"] in added and by_organizer
     return {"subject": subject, "messages": messages}
+
+
+@router.get("/assistant/pack")
+async def assistant_pack_route() -> dict:
+    return assistant_pack.PACK
+
+
+@router.get("/assistant/thread")
+async def assistant_thread(account: str, thread_id: str, request: Request) -> dict:
+    """One conversation as text, for the assistant: the person's question asked for it. No HTML,
+    no remote images, no attachment contents; each text cut at TEXT_MAX characters."""
+    got = await thread(account, thread_id, request)
+    return {
+        "subject": got["subject"],
+        "messages": [
+            {
+                "from": f"{m['from_name']} <{m['from_addr']}>".strip(),
+                "to": m["to"],
+                "cc": m["cc"],
+                "sent_at": m["sent_at"],
+                "text": (m["text"] or "")[:TEXT_MAX],
+                "cut": len(m["text"] or "") > TEXT_MAX,
+                "attachments": [
+                    {k: a.get(k) for k in ("filename", "size", "content_type")}
+                    for a in m["attachments"]
+                ],
+                "error": m.get("error"),
+            }
+            for m in got["messages"][-THREAD_LAST:]
+        ],
+        "partial": [],
+    }
 
 
 class ThreadIn(BaseModel):
