@@ -52,6 +52,7 @@ from omnikrux.security.identity import can, identity_of, role_check
 from omnikrux.web_security import is_cross_origin
 
 ACCEPT_DAYS = 365
+GAPS_SHOWN = 30
 LIST_LIMIT = 2000  # shortcut: findings lists stop here, paging when a company has more
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
@@ -412,6 +413,15 @@ def finding_out(
     return out
 
 
+async def gap_list(session) -> list[dict]:
+    """The X71 gap list: each part a scan could not read, once per source and right needed."""
+    names = {c.id: c.name for c in await session.scalars(select(Connection))}
+    names |= {r.id: r.name for r in await session.scalars(select(RegistryConn))}
+    seen = {(names.get(g.connection_id, g.connection_id), f"{g.field}: {g.need}")
+            for g in await session.scalars(select(Gap))}  # fmt: skip
+    return [{"name": n, "why": w} for n, w in sorted(seen)][:GAPS_SHOWN]
+
+
 @router.get("/findings")
 async def findings(
     request: Request,
@@ -445,11 +455,12 @@ async def findings(
     async with request.app.state.sessionmaker() as session:
         found = list(await session.scalars(query))
         repos_by = {r.id: r for r in await session.scalars(select(Repo))}
+        partial = await gap_list(session)
     found.sort(key=lambda f: (scanner.SEVERITY_ORDER.get(f.severity, 9), f.due or date.max,
                               f.first_seen))  # fmt: skip
     hide = names_hidden(request)
     return {"findings": [finding_out(f, repos_by.get(f.repo_id), hide=hide) for f in found[:LIST_LIMIT]],
-            "truncated": len(found) > LIST_LIMIT}  # fmt: skip
+            "truncated": len(found) > LIST_LIMIT, "partial": partial}  # fmt: skip
 
 
 async def finding_or_404(session, finding_id: str) -> Finding:
