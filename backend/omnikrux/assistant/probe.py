@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 from omnikrux.assistant.egress import Egress, EgressRefused
 
-KINDS = ("openai_compatible", "ollama", "lmstudio", "llamacpp")
+KINDS = ("openai_compatible", "anthropic", "ollama", "lmstudio", "llamacpp")
+ANTHROPIC_VERSION = "2023-06-01"
 MODEL_LIMIT = 500
 ASK_LIMIT = 50  # models asked about one by one (Ollama); the rest keep the guess
 PROBE_SECONDS = 60
@@ -27,7 +28,9 @@ def root_of(base_url: str) -> str:
     return base.removesuffix("/v1")
 
 
-def auth(key: str | None) -> dict[str, str]:
+def auth(kind: str, key: str | None) -> dict[str, str]:
+    if kind == "anthropic":  # the Messages API's own headers, also for its model list
+        return {"anthropic-version": ANTHROPIC_VERSION, **({"x-api-key": key} if key else {})}
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
@@ -51,14 +54,14 @@ def _int(value: object) -> int | None:
 
 async def probe(egress: Egress, kind: str, base_url: str, key: str | None, on_network: bool):
     """The models found, or `EgressRefused` with a sentence for the admin."""
-    root, headers = root_of(base_url), auth(key)
+    root, headers = root_of(base_url), auth(kind, key)
     listed = await egress.get_json(f"{root}/v1/models", on_network=on_network, headers=headers)
     ids = _ids(listed)
     if not ids:
         raise EgressRefused("The provider answered but lists no models.")
     extra = await _extra(egress, kind, root, ids, headers, on_network)
     # A plain OpenAI-style server takes tools in the request; an engine we can't ask is prompted.
-    guess = "native" if kind == "openai_compatible" else "prompted"
+    guess = "native" if kind in ("openai_compatible", "anthropic") else "prompted"
     return [Found(i, *extra.get(i, (guess, None))) for i in ids]
 
 

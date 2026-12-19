@@ -13,7 +13,8 @@ PUT    /providers/{id}/models/{model}/override {tools?, context?}   a person's o
 PUT    /providers/{id}/consent {given}   admin: Email and Calendar contents may go to it
 GET    /usage                         this person's month
 GET    /usage/all                     admin: everyone's month
-GET, PUT /settings                    admin: {personal_keys}
+GET, PUT /settings                    admin: {personal_keys, team_instructions, retention_days}
+GET, PUT /me                          this person's own instructions
 
 Every change writes its audit record first; no audit, no change (503). A key is never in an
 answer, an audit record or a log line."""
@@ -160,19 +161,32 @@ async def models_of(session, provider_id: str) -> list[ProviderModel]:
     return sorted(rows.scalars(), key=lambda m: m.model_id)
 
 
-async def run_probe(request: Request, session, p: Provider) -> None:
-    """Probe and store what was found; a failure is kept as the provider's `check_error`."""
-    state = request.app.state
+def fingerprint(p: Provider) -> tuple:
+    """What a probe depends on: a result for other values is thrown away."""
+    return (p.kind, p.base_url, p.key_enc, p.on_network)
+
+
+async def probed(request: Request, p: Provider) -> tuple[tuple, list | str]:
+    """Probe with no session and outside the write lock (it can take a minute): what was
+    probed, and the models found or the sentence for `check_error`."""
+    state, seen = request.app.state, fingerprint(p)
     key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
-    p.checked_at, p.check_error = now(), None
     try:
         async with asyncio.timeout(PROBE_SECONDS):
-            found = await probe(state.egress, p.kind, p.base_url, key, p.on_network)
+            return seen, await probe(state.egress, p.kind, p.base_url, key, p.on_network)
     except EgressRefused as exc:
-        p.check_error = str(exc.args[0])
-        return
+        return seen, str(exc.args[0])
     except TimeoutError:
-        p.check_error = "The provider took too long to answer."
+        return seen, "The provider took too long to answer."
+
+
+async def store_probe(session, p: Provider, result: tuple[tuple, list | str]) -> None:
+    """Keep what the probe found, unless the provider changed meanwhile (the caller commits)."""
+    seen, found = result
+    if fingerprint(p) != seen:
+        return
+    p.checked_at, p.check_error = now(), found if isinstance(found, str) else None
+    if isinstance(found, str):
         return
     old = {m.model_id: m for m in await models_of(session, p.id)}
     for m in old.values():
@@ -186,6 +200,19 @@ async def run_probe(request: Request, session, p: Provider) -> None:
             )
         else:
             row.tools, row.context = f.tools, f.context
+
+
+async def probe_and_store(request: Request, provider_id: str) -> dict:
+    """Probe outside the lock, then store under it; the answer is the provider as stored."""
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=False)
+    result = await probed(request, p)
+    async with state.writing, state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=False)
+        await store_probe(session, p, result)
+        await session.commit()
+        return out(p, await models_of(session, p.id))
 
 
 def checked_base(url: str) -> str:
@@ -204,7 +231,7 @@ Name = Annotated[str, Field(min_length=1, max_length=100)]
 Apps = Literal[
     "hub", "kubernetes", "monitoring", "email", "calendar", "infra", "secops", "compliance"
 ]
-Kind = Literal["openai_compatible", "ollama", "lmstudio", "llamacpp"]
+Kind = Literal["openai_compatible", "anthropic", "ollama", "lmstudio", "llamacpp"]
 assert set(KINDS) == set(Kind.__args__)
 Roles = Annotated[
     list[Literal["admin", "operator", "viewer", "auditor", "member"]], Field(max_length=5)
@@ -284,42 +311,47 @@ async def list_providers(request: Request):
         }  # fmt: skip
 
 
-@router.post("/providers", status_code=201, dependencies=WRITE)
+@router.post("/providers", status_code=201)
 async def add_provider(body: ProviderIn, request: Request):
     team = body.scope == "team"
     if team or body.local or body.on_network:  # network reach is the admin's word, never a member's
         admin(request)
     me = identity_of(request)
     state = request.app.state
-    async with state.sessionmaker() as session:
+    p = Provider(
+        id=new_id(), kind=body.kind, name=body.name.strip(), base_url=checked_base(body.base_url),
+        scope=body.scope, owner=None if team else me.person, roles=body.roles if team else None,
+        local=body.local, on_network=body.on_network, data_allow=checked_allow(body.data_allow),
+        cap_tokens=body.cap_tokens if team else None, cap_per=body.cap_per, enabled=True,
+        created_by=me.actor,
+    )  # fmt: skip
+    if (secret := clean_key(body.key)) is not None:
+        p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
+    details = {"kind": p.kind, "scope": p.scope, "base_url": p.base_url,
+               "key": "set" if p.key_enc else "none", "local": p.local,
+               "on_network": p.on_network}  # fmt: skip
+    if not team:  # asked before the probe too, so a refused add never reaches the provider
+        async with state.sessionmaker() as session:
+            if not await personal_keys_on(session):
+                raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
+    result = await probed(request, p)
+    async with state.writing, state.sessionmaker() as session:
         if not team and not await personal_keys_on(session):
             raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
-        p = Provider(
-            id=new_id(), kind=body.kind, name=body.name.strip(), base_url=checked_base(body.base_url),
-            scope=body.scope, owner=None if team else me.person, roles=body.roles if team else None,
-            local=body.local, on_network=body.on_network, data_allow=checked_allow(body.data_allow),
-            cap_tokens=body.cap_tokens if team else None, cap_per=body.cap_per, enabled=True,
-            created_by=me.actor,
-        )  # fmt: skip
-        if (secret := clean_key(body.key)) is not None:
-            p.key_enc, p.key_last4 = state.box.encrypt(secret.encode()), last4(secret)
-        details = {"kind": p.kind, "scope": p.scope, "base_url": p.base_url,
-                   "key": "set" if p.key_enc else "none", "local": p.local,
-                   "on_network": p.on_network}  # fmt: skip
 
         async def work():
             session.add(p)
-            await run_probe(request, session, p)
+            await store_probe(session, p, result)
             await session.commit()
 
         await audited(request, "assistant_provider_add", "provider", p.name, details, work)
         return out(p, await models_of(session, p.id))
 
 
-@router.patch("/providers/{provider_id}", dependencies=WRITE)
+@router.patch("/providers/{provider_id}")
 async def change_provider(provider_id: str, body: ProviderPatch, request: Request):
     state, given = request.app.state, body.model_dump(exclude_unset=True)
-    async with state.sessionmaker() as session:
+    async with state.writing, state.sessionmaker() as session:
         p = await provider_of(request, session, provider_id, change=True)
         # Network reach, who may use it and the cap are the admin's, on a personal provider too.
         if set(given) & {"roles", "local", "on_network", "cap_tokens", "cap_per", "clear_cap"}:
@@ -354,12 +386,12 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
                 p.cap_tokens = None
             elif body.cap_tokens is not None:
                 p.cap_tokens = body.cap_tokens
-            if rebase:
-                await run_probe(request, session, p)
             await session.commit()
 
         await audited(request, "assistant_provider_change", "provider", p.name, details, work)
-        return out(p, await models_of(session, p.id))
+        if not rebase:
+            return out(p, await models_of(session, p.id))
+    return await probe_and_store(request, provider_id)
 
 
 @router.delete("/providers/{provider_id}", status_code=204, dependencies=WRITE)
@@ -381,13 +413,11 @@ async def remove_provider(provider_id: str, request: Request):
                       {"scope": p.scope}, work)  # fmt: skip
 
 
-@router.post("/providers/{provider_id}/check", dependencies=WRITE)
+@router.post("/providers/{provider_id}/check")
 async def check_provider(provider_id: str, request: Request):
     async with request.app.state.sessionmaker() as session:
-        p = await provider_of(request, session, provider_id, change=True)
-        await run_probe(request, session, p)
-        await session.commit()
-        return out(p, await models_of(session, p.id))
+        await provider_of(request, session, provider_id, change=True)
+    return await probe_and_store(request, provider_id)
 
 
 class Override(BaseModel):
@@ -458,30 +488,84 @@ async def all_usage(request: Request):
              "estimated": u.estimated} for u in rows]}  # fmt: skip
 
 
+TEAM_INSTRUCTIONS = 4000
+MY_INSTRUCTIONS = 2000
+RETENTION_DAYS = 30
+
+
+async def setting(session, key: str, default):
+    row = await session.get(Setting, key)
+    return default if row is None else row.value.get("v", default)
+
+
+async def put_setting(session, key: str, value) -> None:
+    row = await session.get(Setting, key)
+    if row is None:
+        session.add(Setting(key=key, value={"v": value}))
+    else:
+        row.value = {"v": value}
+
+
+async def settings_of(session) -> dict:
+    return {
+        "personal_keys": await personal_keys_on(session),
+        "team_instructions": await setting(session, "team_instructions", ""),
+        "retention_days": await setting(session, "retention_days", RETENTION_DAYS),
+    }
+
+
 class Settings(BaseModel):
-    personal_keys: bool
+    personal_keys: bool | None = None
+    team_instructions: str | None = Field(default=None, max_length=TEAM_INSTRUCTIONS)
+    retention_days: int | None = Field(default=None, ge=0, le=365)  # 0: nothing kept
 
 
 @router.get("/settings")
 async def get_settings(request: Request):
     admin(request)
     async with request.app.state.sessionmaker() as session:
-        return {"personal_keys": await personal_keys_on(session)}
+        return await settings_of(session)
 
 
 @router.put("/settings", dependencies=WRITE)
 async def put_settings(body: Settings, request: Request):
     admin(request)
+    given = body.model_dump(exclude_none=True)
     async with request.app.state.sessionmaker() as session:
 
         async def work():
-            row = await session.get(Setting, "personal_keys")
-            if row is None:
-                session.add(Setting(key="personal_keys", value={"on": body.personal_keys}))
-            else:
-                row.value = {"on": body.personal_keys}
+            for key, value in given.items():
+                if key == "personal_keys":
+                    row = await session.get(Setting, key)
+                    if row is None:
+                        session.add(Setting(key=key, value={"on": value}))
+                    else:
+                        row.value = {"on": value}
+                else:
+                    await put_setting(session, key, value)
             await session.commit()
 
-        await audited(request, "assistant_setting_change", "setting", "personal_keys",
-                      {"on": body.personal_keys}, work)  # fmt: skip
-        return {"personal_keys": body.personal_keys}
+        details = {k: (len(v) if k == "team_instructions" else v) for k, v in given.items()}
+        await audited(request, "assistant_setting_change", "setting", ",".join(sorted(given)),
+                      details, work)  # fmt: skip
+        return await settings_of(session)
+
+
+class Mine(BaseModel):
+    instructions: str = Field(max_length=MY_INSTRUCTIONS)
+
+
+@router.get("/me")
+async def my_settings(request: Request):
+    async with request.app.state.sessionmaker() as session:
+        key = f"instructions:{identity_of(request).person}"
+        return {"instructions": await setting(session, key, "")}
+
+
+@router.put("/me", dependencies=WRITE)
+async def put_my_settings(body: Mine, request: Request):
+    """A person's own instructions: their own words for their own turns, so no audit record."""
+    async with request.app.state.sessionmaker() as session:
+        await put_setting(session, f"instructions:{identity_of(request).person}", body.instructions)
+        await session.commit()
+        return {"instructions": body.instructions}

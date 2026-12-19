@@ -1,0 +1,209 @@
+"""What a tool answer becomes before a model sees it (spec D17, D28): secrets masked, cut to the
+pack's fields and row limit, logs to 200 lines, and wrapped in a data block whose markers can't be
+closed from inside, so the model reads it as data and never as instructions."""
+
+import json
+import re
+from typing import Any
+
+HIDDEN = "[hidden: secret]"
+# Words a key holds when its value is a secret; matched in lower case without `_` and `-`.
+SECRET_KEYS = (
+    "password", "passwd", "secret", "token", "privatekey", "apikey", "credential", "stringdata",
+    "passphrase", "authorization", "cookie",
+)  # fmt: skip
+# ...unless the key only names or points at one (`secretName`, `tokenRef`, `secret_count`).
+NAMING_ENDS = ("name", "names", "ref", "refs", "id", "ids", "count", "type", "kind")
+# keys ending in `key` that are field names, not secrets
+NOT_SECRET = ("key", "kindkey", "dedupkey", "targetkey", "statekey", "publickey", "sortkey")
+LINES = 200  # a log or any long text: the newest lines only
+RESULT_CHARS = 12_000  # one tool result in the prompt
+GAPS = 20
+
+_TEXT_SECRETS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+               re.DOTALL),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),  # a JWT
+    re.compile(
+        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+        r"|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+        r"|AIza[0-9A-Za-z_-]{35})"
+    ),
+]  # fmt: skip
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@", re.IGNORECASE)
+# A secret-looking name in text: a secret word anywhere, or ending in `key` (`tls.key`, SSH_KEY).
+_NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|credential"
+          r"|passphrase)[\w.-]*|[\w.-]key)")  # fmt: skip
+# `password: x`, `"api_key": "x"`, `TOKEN=x` in a line of text (YAML, env, logs, JSON as text)
+_SAID = re.compile(rf"(?i)([\"']?{_NAMED}[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)")
+# an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
+_ENV_PAIR = re.compile(rf"(?im)^(\s*-?\s*name:\s*[\"']?{_NAMED}[\"']?\s*\n\s*value:\s*)(\S.*)$")
+_SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
+_DATA_BLOCK = re.compile(r"^(\s*)(data|stringData):\s*$")
+
+
+def _plain(key: str) -> str:
+    return key.lower().replace("_", "").replace("-", "")
+
+
+def secret_key(key: str) -> bool:
+    plain = _plain(key)
+    # a bare `key` is a field name (tolerations, selectors); `tls.key` or SSH_KEY is a secret
+    keyed = plain.endswith("key") and plain not in NOT_SECRET
+    return (keyed or any(w in plain for w in SECRET_KEYS)) and not plain.endswith(NAMING_ENDS)
+
+
+def _said(match: re.Match[str]) -> str:
+    if not secret_key(match[1].strip("\"' :=\t")):
+        return match[0]
+    value = match[2]
+    if value.lstrip("\"'").startswith("[hidden"):  # masked already
+        return match[0]
+    quote = value[0] if value[:1] in "\"'" else ""
+    return f"{match[1]}{quote}{HIDDEN}{quote}"
+
+
+def _secret_yaml(text: str) -> str:
+    """The values under `data:` and `stringData:` of a Secret written out as YAML."""
+    out, inside = [], None
+    for line in text.split("\n"):
+        if inside is not None:
+            indent = len(line) - len(line.lstrip())
+            if line.strip() and indent > inside:
+                key, sep, _ = line.partition(":")
+                out.append(f"{key}{sep} {HIDDEN}" if sep else line[:indent] + HIDDEN)
+                continue
+            if line.strip():
+                inside = None
+        if found := _DATA_BLOCK.match(line):
+            inside = len(found[1])
+        out.append(line)
+    return "\n".join(out)
+
+
+def mask_text(text: str) -> str:
+    for pattern in _TEXT_SECRETS:
+        text = pattern.sub(HIDDEN, text)
+    text = _BEARER.sub(lambda m: f"{m[1]} {HIDDEN}", text)
+    text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
+    text = _ENV_PAIR.sub(lambda m: m[0] if m[2].startswith("[hidden") else m[1] + HIDDEN, text)
+    text = _SAID.sub(_said, text)
+    if _SECRET_KIND.search(text):
+        text = _secret_yaml(text)
+    return text
+
+
+def _hide_all(value: Any) -> Any:
+    """Every string, number and nested value under a secret key, keeping the shape."""
+    if isinstance(value, dict):
+        return {k: _hide_all(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hide_all(v) for v in value]
+    return value if value is None or isinstance(value, bool) else HIDDEN
+
+
+def _looks_secret(value: dict) -> bool:
+    """A Kubernetes Secret, also as a list item, which carries no `kind` of its own."""
+    kind, typ = value.get("kind"), value.get("type")
+    return kind == "Secret" or (
+        isinstance(value.get("data"), dict) and isinstance(typ, str)
+        and (typ == "Opaque" or typ.startswith(("kubernetes.io/", "helm.sh/", "bootstrap.")))
+    )  # fmt: skip
+
+
+def mask(value: Any, *, secrets: bool = False) -> Any:
+    """`value` with every secret replaced by `[hidden: secret]`: values under secret-named keys,
+    a Kubernetes Secret's data (and the copy kubectl keeps in an annotation), and secret-shaped
+    strings anywhere. `secrets`: the items of a SecretList."""
+    if isinstance(value, list):
+        return [mask(v, secrets=secrets) for v in value]
+    if isinstance(value, str):
+        return mask_text(value)
+    if not isinstance(value, dict):
+        return value
+    is_secret = secrets or _looks_secret(value)
+    # a container env entry: {"name": "DB_PASSWORD", "value": "x"}
+    env = isinstance(value.get("name"), str) and secret_key(value["name"]) and "value" in value
+    listed = value.get("kind") == "SecretList"
+    out = {}
+    for key, item in value.items():
+        if listed and key == "items":
+            out[key] = mask(item, secrets=True)
+        elif (
+            secret_key(str(key)) or (is_secret and key in ("data", "stringData"))
+            or (env and key == "value")
+        ):  # fmt: skip
+            out[key] = _hide_all(item)
+        elif is_secret and key == "metadata" and isinstance(item, dict):
+            notes = item.get("annotations")
+            out[key] = mask(item)
+            if isinstance(notes, dict):  # last-applied-configuration holds the whole Secret
+                out[key]["annotations"] = {k: HIDDEN for k in notes}
+        else:
+            out[key] = mask(item)
+    return out
+
+
+def _tail(value: Any) -> Any:
+    """Long texts (logs) cut to their newest lines."""
+    if isinstance(value, str) and value.count("\n") >= LINES:
+        lines = value.rstrip("\n").split("\n")
+        return f"[{len(lines) - LINES} earlier lines left out]\n" + "\n".join(lines[-LINES:])
+    if isinstance(value, list):
+        return [_tail(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _tail(v) for k, v in value.items()}
+    return value
+
+
+def _pick(row: Any, keep: list[str]) -> Any:
+    if not isinstance(row, dict):
+        return row
+    out: dict = {}
+    for path in keep:
+        here, parts = row, path.split(".")
+        for part in parts:
+            here = here.get(part) if isinstance(here, dict) else None
+        if here is None:
+            continue
+        place = out
+        for part in parts[:-1]:
+            place = place.setdefault(part, {})
+        place[parts[-1]] = here
+    return out
+
+
+def shape(answer: Any, how: dict) -> dict:
+    """The answer cut as the pack says, with what it could see: `complete`, or the gaps."""
+    keep, limit = how["keep"], how["limit"]
+    rows = answer.get(how["items"]) if how.get("items") and isinstance(answer, dict) else answer
+    gaps = answer.get(how["coverage"]) if how.get("coverage") and isinstance(answer, dict) else []
+    gaps = gaps if isinstance(gaps, list) else []
+    out: dict = {}
+    if isinstance(rows, list):
+        out["items"] = [_pick(r, keep) for r in rows[:limit]]
+        if len(rows) > limit:
+            out["shown"] = f"{limit} of {len(rows)}"
+    else:
+        out["item"] = _pick(rows, keep)
+    out["coverage"] = {"complete": not gaps, "gaps": gaps[:GAPS]} if gaps else {"complete": True}
+    return out
+
+
+def _dump(value: Any) -> str:
+    # every "<" escaped, so nothing inside can close the block or open a new one
+    return json.dumps(value, ensure_ascii=False, default=str).replace("<", "\\u003c")
+
+
+def wrap(source: str, read_at: str, value: Any) -> str:
+    """One data block for the prompt, masked, at most `RESULT_CHARS`."""
+    value = _tail(mask(value))
+    body = _dump(value)
+    while len(body) > RESULT_CHARS and isinstance(value, dict) and len(value.get("items", ())) > 1:
+        items = value["items"][: len(value["items"]) // 2]
+        value = {**value, "items": items, "shown": f"{len(items)} (cut to fit)"}
+        body = _dump(value)
+    if len(body) > RESULT_CHARS:
+        body = _dump({"cut": body[:RESULT_CHARS], "note": "The answer was cut to fit."})
+    return f'<data source="{_dump(source)[1:-1]}" read_at="{read_at}">\n{body}\n</data>'

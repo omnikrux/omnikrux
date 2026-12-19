@@ -71,3 +71,49 @@ class Setting(Base):
     __tablename__ = "assistant_settings"
     key: Mapped[str] = mapped_column(String, primary_key=True)
     value: Mapped[dict] = mapped_column(JSON)
+
+
+class Conversation(Base):
+    """One person's chat; kept as long as the retention setting says (D29)."""
+
+    __tablename__ = "assistant_conversations"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str] = mapped_column(String, index=True)
+    title: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class Message(Base):
+    """A said line; `meta` on an answer holds the model, the tools used and the sources read."""
+
+    __tablename__ = "assistant_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(String, index=True)
+    role: Mapped[str] = mapped_column(String)  # user or assistant
+    text: Mapped[str] = mapped_column(String)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Draft(Base):
+    """A change the assistant prepared for one person: never applied here (D23), 24 hours."""
+
+    __tablename__ = "assistant_drafts"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str] = mapped_column(String, index=True)
+    conversation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    app: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    ref: Mapped[dict] = mapped_column(
+        JSON
+    )  # {kind, cluster, namespace, name, id}, as the shell has
+    args: Mapped[dict] = mapped_column(JSON)
+    plan: Mapped[dict] = mapped_column(JSON)  # the app's plan answer, secrets masked
+    destructive: Mapped[bool] = mapped_column(Boolean)
+    production: Mapped[bool] = mapped_column(Boolean)
+    confirm: Mapped[str | None] = mapped_column(String, nullable=True)  # what the person types
+    prepared_after: Mapped[list] = mapped_column(JSON)  # [{source, at}] read before it (D28)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
