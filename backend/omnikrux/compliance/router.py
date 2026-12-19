@@ -139,7 +139,12 @@ async def process(request: Request) -> dict:
         for r in results
         if r["status"] != "pass"
     ]
+    # The X71 gap list: no scan yet, or a check whose input was not read ("unread", never passed).
+    partial = [{"name": r["title"], "why": r["found"]} for r in results if r["status"] == "unread"]
+    if last is None:
+        partial = [{"name": "Compliance scan", "why": "No scan has run yet."}]
     return {
+        "partial": partial,
         "on": True if state.switched_on else (last.facts.get("on") if last else None),
         "scan": _scan(last) if last else None,
         "open_blockers": sum(checks.blocks(r, set(active)) for r in results),

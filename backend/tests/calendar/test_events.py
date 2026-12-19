@@ -465,3 +465,11 @@ async def test_an_account_with_no_calendars_yet_is_asked_again(cal_two):
     await cal_two.app.state.events.settled()
     body = (await cal_two.client.get(RANGE)).json()
     assert cal_of(body, "acc_g/ops")["state"] == "ok"
+
+
+async def test_events_name_the_accounts_they_could_not_read(cal_two):
+    assert (await cal_two.client.get(RANGE)).json()["partial"] == []
+    cal_two.hub.accounts[1]["state"] = "sign_in_expired"
+    partial = (await cal_two.client.get(RANGE)).json()["partial"]
+    assert [p["name"] for p in partial] == ["acc_m@example.com"]
+    assert "Sign in again" in partial[0]["why"]

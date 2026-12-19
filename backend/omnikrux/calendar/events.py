@@ -531,9 +531,20 @@ async def list_events(start: datetime, end: datetime, request: Request) -> dict:
     if end - start > timedelta(days=MAX_DAYS):
         raise fail(422, "range_too_long", f"Choose at most {MAX_DAYS} days at a time.")
     try:
-        return await request.app.state.events.range(start, end, identity_of(request))
+        got = await request.app.state.events.range(start, end, identity_of(request))
     except ProviderError as exc:
         raise refused(exc) from None
+    # the accounts that could not be read, once each (the X71 gap list the assistant names)
+    broken = {c["account_id"]: c for c in got["calendars"] if c["state"] != "ok"}
+    return got | {
+        "partial": [
+            {
+                "name": (c.get("address") or c["provider"].capitalize())[:80],
+                "why": (c.get("message") or "Could not be read.")[:120],
+            }
+            for c in broken.values()
+        ]
+    }
 
 
 @router.get("/events/one")

@@ -50,7 +50,11 @@ async def exposure_out(request: Request) -> dict:
         "read": s.read,
         "reason": s.reason,
     }
+    partial = [{"name": r.full_name, "why": r.note or NOT_CHECKED} for r in repos
+               if r.state not in OK_REPO]  # fmt: skip
+    partial += [{"name": s.name, "why": s.reason or "Not read."} for s in sources if not s.read]
     return {
+        "partial": partial,
         "sources": {
             "repos": {"read": sum(r.state in OK_REPO for r in repos),
                       "not_checked": [{"name": r.full_name, "reason": r.note or NOT_CHECKED}
