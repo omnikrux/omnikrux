@@ -8,6 +8,8 @@ import type { DashboardOwner, RangePin } from "../runPanel";
 import type { PanelSpec } from "../schema";
 import type { PanelStatusStore } from "../page/useDashboardContext";
 import { PanelFrame } from "./PanelFrame";
+import { Ghosts } from "./Ghosts";
+import { useProposals } from "../../../features/shell/assistant";
 import s from "./DashboardGrid.module.css";
 
 interface Props {
@@ -47,6 +49,7 @@ export function DashboardGrid({
   dashboardId, panels, owner, ownerName, vars, range, waiting, blocked, blockedDown, missingWords, refreshSeq, status, editor, onAddPanel, controls, board, openRule, spotlight, onSettings,
 }: Props) {
   const gridRef = useRef<HTMLDivElement>(null);
+  const proposed = useProposals("monitoring", { kind: "dashboard", id: dashboardId });
   const edit = useEditableGrid(editor ?? null, gridRef, owner, { onAddPanel });
   const addEmpty = edit?.addEmpty;
   const announce = edit?.announce;
@@ -89,6 +92,7 @@ export function DashboardGrid({
             </p>
           </div>
         )}
+        {!edit && <Ghosts proposals={proposed} />}
         {edit?.layer}
       </div>
       {edit?.aside}
