@@ -31,7 +31,7 @@ async def test_lists_carry_no_text_and_only_the_thread_tool_returns_it(start_ema
             account("acc_2", "google", "ana@example.com"),
         ]
         fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
-        fake_hub.credentials["acc_2"] = oauth_creds("google", "ana@example.com")
+        fake_hub.credentials["ana@example.com"] = oauth_creds("google", "ana@example.com")
         graph.add(_raw=HTML_MAIL, subject="Quote")
         (row,) = await synced(client)
         listed = (await client.get("/api/email/conversations")).json()
@@ -42,7 +42,7 @@ async def test_lists_carry_no_text_and_only_the_thread_tool_returns_it(start_ema
                 and "text" not in answer["conversations"][0]
             )
         assert isinstance(listed["partial"], list)
-        assert [p["name"] for p in searched["partial"]] == ["acc_2"]
+        assert [p["name"] for p in searched["partial"]] == ["ana@example.com"]
         got = (
             await client.get(
                 "/api/email/assistant/thread",
@@ -51,3 +51,9 @@ async def test_lists_carry_no_text_and_only_the_thread_tool_returns_it(start_ema
         ).json()
         (message,) = got["messages"]
         assert "text" in message and "html" not in message and got["partial"] == []
+        assert (
+            await client.get(
+                "/api/email/assistant/thread", params={"account": "nope", "thread_id": "x"}
+            )
+        ).status_code == 404
+        assert message["text"], "an HTML-only mail still has text"

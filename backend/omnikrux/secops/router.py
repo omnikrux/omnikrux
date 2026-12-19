@@ -415,10 +415,15 @@ def finding_out(
 
 async def gap_list(session) -> list[dict]:
     """The X71 gap list: each part a scan could not read, once per source and right needed."""
-    names = {c.id: c.name for c in await session.scalars(select(Connection))}
+    conns = {c.id: c for c in await session.scalars(select(Connection))}
+    names = {i: c.name for i, c in conns.items()}
     names |= {r.id: r.name for r in await session.scalars(select(RegistryConn))}
+    # a repo no longer in scope is never scanned again: its old gap is not a gap (as /not-checked)
+    scoped = {r.id for r in await session.scalars(select(Repo).where(Repo.listed))
+              if scanner.in_scope(conns[r.connection_id], r.full_name)}  # fmt: skip
     seen = {(names.get(g.connection_id, g.connection_id), f"{g.field}: {g.need}")
-            for g in await session.scalars(select(Gap))}  # fmt: skip
+            for g in await session.scalars(select(Gap))
+            if g.repo_id is None or g.repo_id in scoped}  # fmt: skip
     return [{"name": n, "why": w} for n, w in sorted(seen)][:GAPS_SHOWN]
 
 

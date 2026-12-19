@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -496,8 +498,12 @@ async def search(request: Request, q: str = "", account: str | None = None) -> d
         return {"conversations": [], "problems": [], "partial": []}
     found = await search_accounts(request, query, account)
     named = await gaps(request, account)
+    address = {a["id"]: a.get("address") or a["id"] for a in await hub_accounts(request)}
     for p in found["problems"]:  # an account the search asked and could not read
-        named.setdefault(p["account_id"], {"name": p["account_id"], "why": p["message"][:120]})
+        named.setdefault(
+            p["account_id"],
+            {"name": address.get(p["account_id"], p["account_id"])[:80], "why": p["message"][:120]},
+        )
     return found | {"partial": list(named.values())}
 
 
@@ -508,6 +514,7 @@ async def thread(
     request: Request,
     images: Annotated[list[str] | None, QueryParam()] = None,
     ids: str | None = None,
+    last: int | None = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
     Opening changes nothing: the reader marks it read with `POST /threads-read`."""
@@ -532,6 +539,9 @@ async def thread(
     message_ids = cached or [i for i in (ids or "").split(",") if i]
     if not message_ids:
         raise fail(404, "not_found", "That conversation is no longer here.")
+    omitted = max(0, len(message_ids) - last) if last else 0  # only the newest `last` are read
+    if last:
+        message_ids = message_ids[-last:]
     subject = rows[-1].subject if rows else ""
 
     own = await address_of(request, account_id)
@@ -584,7 +594,7 @@ async def thread(
         # "Remove from Calendar" only for an event Email itself put there
         by_organizer = invite.pop("sent_by_organizer", False)
         invite["calendar"] = invite["cancelled"] and invite["uid"] in added and by_organizer
-    return {"subject": subject, "messages": messages}
+    return {"subject": subject, "messages": messages} | ({"omitted": omitted} if last else {})
 
 
 @router.get("/assistant/pack")
@@ -592,11 +602,19 @@ async def assistant_pack_route() -> dict:
     return assistant_pack.PACK
 
 
+def plain_text(m: dict) -> str:
+    """The mail's text; a mail with only HTML gives its tags stripped (the HTML is already safe)."""
+    if m["text"] or not m["html"]:
+        return m["text"] or ""
+    return " ".join(unescape(re.sub(r"<[^>]*>", " ", m["html"])).split())
+
+
 @router.get("/assistant/thread")
 async def assistant_thread(account: str, thread_id: str, request: Request) -> dict:
     """One conversation as text, for the assistant: the person's question asked for it. No HTML,
     no remote images, no attachment contents; each text cut at TEXT_MAX characters."""
-    got = await thread(account, thread_id, request)
+    await address_of(request, account)
+    got = await thread(account, thread_id, request, last=THREAD_LAST)
     return {
         "subject": got["subject"],
         "messages": [
@@ -605,17 +623,21 @@ async def assistant_thread(account: str, thread_id: str, request: Request) -> di
                 "to": m["to"],
                 "cc": m["cc"],
                 "sent_at": m["sent_at"],
-                "text": (m["text"] or "")[:TEXT_MAX],
-                "cut": len(m["text"] or "") > TEXT_MAX,
+                "text": (text := plain_text(m))[:TEXT_MAX],
+                "cut": len(text) > TEXT_MAX,
                 "attachments": [
                     {k: a.get(k) for k in ("filename", "size", "content_type")}
                     for a in m["attachments"]
                 ],
                 "error": m.get("error"),
             }
-            for m in got["messages"][-THREAD_LAST:]
+            for m in got["messages"]
         ],
-        "partial": [],
+        "partial": [
+            {"name": "Older messages", "why": f"{got['omitted']} older messages were left out."}
+        ]
+        if got["omitted"]
+        else [],
     }
 
 
