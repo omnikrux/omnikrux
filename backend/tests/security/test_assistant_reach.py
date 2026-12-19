@@ -35,6 +35,11 @@ PLANS = {
         "/api/actions/plan",
         "/api/monitoring/install/plan",
         "/api/monitoring/install/clusters/{cluster_id}/uninstall/plan",
+        "/api/monitoring/alerts/silences/plan",
+        "/api/monitoring/dashboards/plan",
+        "/api/monitoring/dashboards/{id}/plan",
+        "/api/monitoring/alerts/rules/plan",
+        "/api/monitoring/alerts/rules/{id}/plan",
     },
     "secops": {
         "/api/secops/siem/install/plan",
