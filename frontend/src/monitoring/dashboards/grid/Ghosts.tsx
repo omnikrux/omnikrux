@@ -26,7 +26,13 @@ export function Ghosts({ proposals }: { proposals: Proposal[] }) {
       {proposals.flatMap((p) => {
         const before = (p.before as Doc)?.panels ?? [];
         const after = (p.after as Doc)?.panels ?? [];
-        return after.flatMap((panel) => {
+        const gone = before.filter((b) => b.layout && !after.some((a) => a.id === b.id));
+        return [...gone.map((b) => (
+          <div key={`${p.id}:${b.id}:gone`} className={`${s.add} ${s.gone}`} style={area(b.layout!)} data-ghost="removed" role="note" aria-label={`Proposed removal: ${b.title ?? b.id}`}>
+            <span className={s.tag}>Removed</span>
+            <span className={s.title}>{b.title ?? b.id}</span>
+          </div>
+        )), ...after.flatMap((panel) => {
           const was = before.find((b) => b.id === panel.id);
           if (!panel.layout) return [];
           if (!was) {
@@ -39,14 +45,20 @@ export function Ghosts({ proposals }: { proposals: Proposal[] }) {
           }
           const diffs = fieldChanges(was, panel);
           if (diffs.length === 0) return [];
-          return [(
+          const moved = was.layout && JSON.stringify(was.layout) !== JSON.stringify(panel.layout);
+          return [...(moved ? [(
+            <div key={`${p.id}:${panel.id}:to`} className={s.add} style={area(panel.layout)} data-ghost="moved" role="note" aria-label={`Proposed place for ${panel.title ?? panel.id}`}>
+              <span className={s.tag}>Moves here</span>
+            </div>
+          )] : []), (
             <ul key={`${p.id}:${panel.id}`} className={s.change} style={area(was.layout ?? panel.layout)} data-ghost="changed" aria-label={`Proposed changes to ${was.title ?? panel.id}`}>
               {diffs.slice(0, 4).map((d) => (
                 <li key={d.path}><span className={s.path}>{d.path}</span> <span className={s.old}>{show(d.old)}</span> <span className={s.now}>{show(d.now)}</span></li>
               ))}
+              {diffs.length > 4 && <li className={s.path}>+{diffs.length - 4} more</li>}
             </ul>
           )];
-        });
+        })];
       })}
     </>
   );

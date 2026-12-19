@@ -27,3 +27,13 @@ describe("Ghosts", () => {
     expect(fieldChanges({ a: { b: 1 }, c: 2 }, { a: { b: 1 }, c: 3 })).toEqual([{ path: "c", old: 2, now: 3 }]);
   });
 });
+
+describe("Ghosts, removals and moves", () => {
+  it("shows a removed panel and the new place of a moved one", () => {
+    const moved = { ...p1, layout: { x: 6, y: 0, w: 12, h: 6 } };
+    const gone = { id: "p-3", title: "Disk", layout: { x: 0, y: 6, w: 12, h: 6 } };
+    render(<Ghosts proposals={[{ ...proposal, before: { panels: [p1, gone] }, after: { panels: [moved] } }]} />);
+    expect(screen.getByLabelText("Proposed removal: Disk").getAttribute("data-ghost")).toBe("removed");
+    expect(screen.getByLabelText("Proposed place for CPU").getAttribute("data-ghost")).toBe("moved");
+  });
+});

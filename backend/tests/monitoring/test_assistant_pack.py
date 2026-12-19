@@ -135,3 +135,8 @@ async def test_the_query_tool_is_always_filtered_by_a_project(monitoring_app, li
         f"{API}/assistant/query", params={k: v for k, v in args.items() if k != "project_id"}
     )
     assert without.status_code == 422
+    nan = await http.get(
+        f"{API}/assistant/query",
+        params={**args, "kind": "range", "start": "nan", "end": "1", "step": "1"},
+    )
+    assert nan.status_code == 422

@@ -54,7 +54,9 @@ def diff(before: dict | None, after: dict) -> list[dict]:
     _flat(before or {}, "", old)
     _flat(after, "", new)
     paths = [p for p in [*old, *(p for p in new if p not in old)] if old.get(p) != new.get(p)]
-    return [{"path": p, "before": old.get(p), "after": new.get(p)} for p in paths[:MAX_CHANGES]]
+    return [
+        {"path": p, "before": old.get(p), "after": new.get(p)} for p in paths[:MAX_CHANGES]
+    ]  # shortcut: cut at MAX_CHANGES, when a plan needs more
 
 
 def _answer(
@@ -92,8 +94,9 @@ async def _free_title(request: Request, owner_kind: str, owner_id: str, title: s
 
 
 @router.post("/dashboards/plan")
-async def plan_dashboard_create(body: dash.DashboardCreateIn, request: Request) -> dict:
+async def plan_dashboard_create(request: Request) -> dict:
     """What `POST /dashboards` would create."""
+    body = await dash._body(request, dash.DashboardCreateIn)
     services = request.app.state.monitoring
     owner = await owner_of(services, body.owner_kind, body.owner_id)
     doc = check_document(body.spec, owner)
@@ -104,8 +107,9 @@ async def plan_dashboard_create(body: dash.DashboardCreateIn, request: Request) 
 
 
 @router.post("/dashboards/{id}/plan")
-async def plan_dashboard_save(id: str, body: dash.DashboardSaveIn, request: Request) -> dict:
+async def plan_dashboard_save(id: str, request: Request) -> dict:
     """What `PUT /dashboards/{id}` would save as the next version."""
+    body = await dash._body(request, dash.DashboardSaveIn)
     refuse_ready_made(id)
     services = request.app.state.monitoring
     current = await dashboard_record(services, id)

@@ -12,8 +12,7 @@ from fastapi import APIRouter, Query, Request
 from omnikrux.appkit_assistant import validate_pack
 from omnikrux.monitoring.alerts import api as alerts
 from omnikrux.monitoring.query.api import http_error
-from omnikrux.monitoring.query.run import QueryError, run_query
-from omnikrux.monitoring.query.series import QueryRequest
+from omnikrux.monitoring.query.run import QueryError, query_request, run_query
 
 router = APIRouter()
 API = "/api/monitoring"
@@ -266,16 +265,18 @@ async def query(
 ) -> dict:
     """`POST /query` for the assistant: a project is always named (the filter is applied), and the
     answer is cut to the newest points and lines."""
-    req = QueryRequest(
-        source_id=source_id,
-        project_id=project_id,
-        kind=kind,
-        query=q,
-        start=start,
-        end=end,
-        step=step,
-    )
     try:
+        req = query_request(
+            {
+                "source_id": source_id,
+                "project_id": project_id,
+                "kind": kind,
+                "query": q,
+                "start": start,
+                "end": end,
+                "step": step,
+            }
+        )
         res = await run_query(request.app.state.monitoring, req)
     except QueryError as exc:
         raise http_error(exc) from None
@@ -290,5 +291,9 @@ async def query(
             {"labels": s.labels, "entries": s.entries[:MAX_LINES]} for s in res.streams[:20]
         ],
         "warnings": res.warnings,
-        "truncated": res.truncated or len(res.series) > 100 or len(res.streams) > 20,
+        "truncated": res.truncated
+        or len(res.series) > 100
+        or len(res.streams) > 20
+        or any(len(s.points) > MAX_POINTS for s in res.series)
+        or any(len(s.entries) > MAX_LINES for s in res.streams),
     }
