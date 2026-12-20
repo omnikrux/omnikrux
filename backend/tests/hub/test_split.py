@@ -1,7 +1,7 @@
 """The hub with its apps in separate servers: registration, forwarding, states, the internal
 port's key, credentials lent, uses and audit through the hub."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 import pytest
@@ -10,6 +10,7 @@ from omnikrux.appkit import HubClient, RemoteAudit
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable
 from omnikrux.hub import HUB_VERSION
 from omnikrux.joinkey import HEADER
+from omnikrux.security.identity import Grant, Identity
 from tests.fakekube import kubeconfig_for
 from tests.hub.split import KEY, KEYS, split
 
@@ -94,8 +95,8 @@ async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
             {"id": "secops", "title": "Security"},
             {"id": "assistant", "title": "Assistant"},
         ]
-        status, answer = await get(f"{s.public}/apps/monitoring/entry.js")
-        assert status == 404 and answer["detail"]["code"] == "app_not_installed"
+        status, _ = await get(f"{s.public}/apps/monitoring/entry.js")
+        assert status == 404  # the hub serves the UI itself; nothing is proxied under /apps
 
 
 async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path):
@@ -209,6 +210,20 @@ async def test_cluster_uses_names_apps_that_did_not_answer(tmp_path, fake_api):
         status, body = await get(f"{s.public}/api/clusters/{cluster_id}/uses")
         assert body == {"uses": [], "unanswered": ["monitoring"]}
         assert (await get(f"{s.public}/api/clusters/nope/uses"))[0] == 404
+
+
+async def test_cluster_uses_needs_admin(tmp_path, fake_api):
+    async with split(tmp_path, kubeconfig_for(fake_api)) as s:
+        people = s.hub.state.people
+        user = await people.sso_user("https://idp.example", "v1", "v@example.com", "Vi", [])
+        await people.add_grant("user", user.id, Grant("viewer", "kubernetes"))
+        maker = Identity("user", user.id, "Vi", "v@example.com", "sso")
+        made, _ = await people.create_token(
+            "ro", maker, datetime.now(UTC) + timedelta(days=1), [Grant("viewer", "kubernetes")]
+        )
+        headers = {"authorization": f"Bearer {made}"}
+        status, _ = await get(f"{s.public}/api/clusters/any/uses", headers=headers)
+        assert status == 403
 
 
 async def test_audit_goes_through_the_hub_and_refuses_without_it(tmp_path):

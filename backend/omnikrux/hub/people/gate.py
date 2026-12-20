@@ -54,6 +54,8 @@ SETTINGS_READS = (
     "/api/hub/compliance",
     "/api/settings",
     "/api/cloud/logins",
+    "/api/cloud/accounts",
+    "/api/cloud/discovered",
 )
 # Hub writes any signed-in person may send.
 ANYONE_WRITES = (

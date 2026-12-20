@@ -95,7 +95,11 @@ async def test_reads_and_plans_as_the_assistant_for_the_person(tmp_path):
         assert acting.actor.startswith("assistant:") and acting.actor != told.actor
         assert acting.person == user_id
         assert acting.grants == (Grant("operator", "kubernetes"),)  # that app's, from the hub
-        assert acting.ref is None and acting.credential is None
+        people = s.hub.state.people
+        assert acting.credential is None
+        # the ref it carries proves the Assistant only: it never opens as the person
+        assert acting.ref and await people.by_ref(acting.ref) is None
+        assert (await people.by_assistant_ref(acting.ref)).id == user_id
         assert got[HEADER] == KEYS["kubernetes"]  # the app's own key
 
 

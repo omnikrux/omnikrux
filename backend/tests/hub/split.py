@@ -75,6 +75,7 @@ async def split(
     kubeconfig: dict | None = None,
     apps=("kubernetes", "monitoring"),
     signed_in: bool = True,
+    ui_root=None,
 ):
     """`signed_in`: requests to the public port without a cookie or bearer carry the session
     of a break-glass administrator, like a signed-in browser."""
@@ -86,8 +87,16 @@ async def split(
             config = str(path)
         public, internal = bind(), bind()
         hub_url = f"http://127.0.0.1:{internal.getsockname()[1]}"
-        hub_settings = Settings(
-            data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, **HUB_KEYS
+        hub_settings = (
+            Settings(data_dir=tmp_path / "hub", kubeconfig=config, in_container=False, **HUB_KEYS)
+            if ui_root is None
+            else Settings(
+                data_dir=tmp_path / "hub",
+                kubeconfig=config,
+                in_container=False,
+                ui_root=ui_root,
+                **HUB_KEYS,
+            )
         )
         hub = create_hub(hub_settings, internal_port=internal.getsockname()[1])
         browser = SignedIn(hub, public.getsockname()[1])

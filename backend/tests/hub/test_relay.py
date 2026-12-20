@@ -1,5 +1,6 @@
 """The hub relays one app's internal call to another app, and nothing else."""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from yarl import URL
 
+from omnikrux.hub.people.store import digest
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import Grant, Identity
@@ -139,8 +141,15 @@ async def test_relay_passes_the_person_along(tmp_path):
         await people.add_grant("user", user.id, Grant("operator", "email"))
         await people.add_grant("user", user.id, Grant("viewer", "calendar"))
         # what Email was told: only its own grants
+        secret = await people.start_session(user.id, "sso")
         told = Identity(
-            "user", user.id, "Ana", "ana@example.com", "sso", (Grant("admin", "email"),)
+            "user",
+            user.id,
+            "Ana",
+            "ana@example.com",
+            "break_glass",
+            (Grant("admin", "email"),),
+            ref=people.ref_of(("session", digest(secret))),
         )
         await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
         url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
@@ -149,6 +158,7 @@ async def test_relay_passes_the_person_along(tmp_path):
         assert (await call("POST", url, json={}, headers={HEADER: KEYS["email"]}))[0] == 201
         # Calendar hears the person's own Calendar grants, from the hub's records, not Email's word
         assert Identity.decode(got[0]).grants == (Grant("viewer", "calendar"),)
+        assert Identity.decode(got[0]).method == "sso"  # the session's, not the header's
         assert got[1] is None  # background work: no person
         gone = Identity("user", "u-gone", "Gone", "gone", "sso", ())
         for bad in ("not-an-identity", gone.encode()):
@@ -353,13 +363,57 @@ async def test_relay_keeps_the_assistant_the_assistant(tmp_path):
         people = s.hub.state.people
         user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
         await people.add_grant("user", user.id, Grant("viewer", "calendar"))
-        acting = Identity("assistant", user.id, "Ana", "assistant:ana", "sso", (), owner=user.id)
+        secret = await people.start_session(user.id, "sso")
+        ref = people.assistant_ref(people.ref_of(("session", digest(secret))))
+        acting = Identity(
+            "assistant", user.id, "Ana", "assistant:ana", "sso", (), owner=user.id, ref=ref
+        )
         await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
         url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
         sent = {HEADER: KEYS["email"], IDENTITY_HEADER: acting.encode()}
         assert (await call("POST", url, json={}, headers=sent))[0] == 201
+        # an app that only claims the Assistant kind, or hands back a person's own ref, is refused
+        for fake in (
+            replace(acting, ref=None),
+            replace(acting, ref=people.ref_of(("session", "x"))),
+        ):
+            sent = {HEADER: KEYS["email"], IDENTITY_HEADER: fake.encode()}
+            assert (await call("POST", url, json={}, headers=sent))[0] in (400, 401)
         (heard,) = got
         assert (heard.kind, heard.person) == ("assistant", user.id)
         assert heard.actor.startswith("assistant:") and heard.grants == (
             Grant("viewer", "calendar"),
         )
+
+
+async def test_relay_person_needs_their_ref(tmp_path):
+    api = FastAPI()
+
+    @api.post("/internal/invites")
+    async def invites():
+        return JSONResponse({}, status_code=201)
+
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        people = s.hub.state.people
+        ana = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
+        bob = await people.sso_user("https://idp.example", "u2", "bob@example.com", "Bob", [])
+        secret = await people.start_session(bob.id, "sso")
+        await register(s, "calendar", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        url = URL(f"{s.internal}/internal/relay/calendar/invites", encoded=True)
+
+        async def ask(ref):
+            told = Identity("user", ana.id, "Ana", "ana", "break_glass", (), ref=ref)
+            return await call(
+                "POST",
+                url,
+                json={},
+                headers={HEADER: KEYS["email"], IDENTITY_HEADER: told.encode()},
+            )
+
+        status, body = await ask(None)
+        assert (status, body["detail"]["code"]) == (400, "bad_identity")
+        status, body = await ask(people.ref_of(("session", digest(secret))))  # Bob's ref
+        assert (status, body["detail"]["code"]) == (401, "signed_out")
+        mine = await people.start_session(ana.id, "sso")
+        assert (await ask(people.ref_of(("session", digest(mine)))))[0] == 201

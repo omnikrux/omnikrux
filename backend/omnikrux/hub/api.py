@@ -28,6 +28,7 @@ from omnikrux.hub.address import (
 )
 from omnikrux.hub.apps import AppDirectory, RegisteredApp
 from omnikrux.hub.startup import mark_interrupted
+from omnikrux.security.identity import HUB_APP, require
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(remember_origin)])
@@ -90,6 +91,7 @@ async def remove_app(app_id: str, request: Request) -> Response:
 async def cluster_uses(cluster_id: str, request: Request) -> dict[str, Any]:
     """What each app keeps that depends on the cluster; apps that didn't answer in 3 s are
     listed apart so the dialog can say it couldn't check them."""
+    require(request, HUB_APP, "admin")  # which apps use a cluster is for those who may change it
     try:
         await request.app.state.registry.get(cluster_id)
     except KeyError:

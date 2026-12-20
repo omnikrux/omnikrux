@@ -353,6 +353,8 @@ COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calenda
     --exclude=stream_sessions.py --exclude=kube/source.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/hub /app/static
+# Every app's screens run in the hub's origin, so the hub serves them from its own release
+COPY --from=frontend /ui /app/ui
 COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 # Where migrate-from-single finds the new volumes (owned by the user, so a fresh volume is too).
 RUN install -d -o omnikrux -g omnikrux /migrate /migrate/hub /migrate/monitoring

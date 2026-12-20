@@ -4,7 +4,7 @@ stream once its caller signs out or loses access."""
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, Request, Response, WebSocket
 
 from omnikrux.appkit import secure_app
 from omnikrux.audit.store import actor_of
@@ -36,6 +36,16 @@ def echo_app(app_id: str = "email") -> FastAPI:
             "authorization": request.headers.get("authorization"),
             "ref": identity.ref if identity else None,
         }
+
+    @app.get(f"{PREFIX[app_id]}/cookie")
+    async def cookie() -> Response:
+        response = Response("{}")
+        response.set_cookie(SESSION_COOKIE, "x")
+        return response
+
+    @app.get("/apps/email/entry.js")
+    async def entry() -> Response:
+        return Response("alert('from the app')")
 
     @app.websocket(f"{PREFIX[app_id]}/stream")
     async def stream(websocket: WebSocket) -> None:
@@ -71,7 +81,7 @@ async def test_the_app_hears_the_signed_in_caller_and_never_the_browser(tmp_path
         assert body["actor"] == "admin (break-glass)"
         assert body["grants"] == [{"role": "admin", "app": "email", "scope": None}]
         assert body["cookie"] is None and body["authorization"] is None
-        assert body["ref"] is None  # only the Kubernetes app owns raw listeners it must check
+        assert body["ref"]  # sealed for the apps that check the caller again (relay, listeners)
 
         # Straight to the app with a forged identity: no join key, no answer.
         port = sock.getsockname()[1]
@@ -202,3 +212,32 @@ async def test_a_token_is_checked_by_id_as_itself(tmp_path):
         await people.add_grant("user", user.id, Grant("operator", "infra"))
         await people.revoke_token(ci["id"])
         assert await by_id(ci["id"]) == {ci["id"]: None}
+
+
+async def test_app_cannot_set_hub_cookie(tmp_path):
+    sock = bind()
+    async with split(tmp_path, apps=()) as s, serving(echo_app(), [sock]):
+        await with_echo(s, sock)
+        async with (
+            aiohttp.ClientSession() as http,
+            http.get(
+                f"{s.public}/api/email/cookie", headers={"Cookie": f"{SESSION_COOKIE}={s.session}"}
+            ) as answer,
+        ):
+            assert answer.status == 200 and "set-cookie" not in answer.headers
+            assert answer.headers["content-security-policy"] == "sandbox"  # never runs as the hub
+
+
+async def test_app_ui_served_by_hub(tmp_path):
+    ui = tmp_path / "ui"
+    (ui / "email").mkdir(parents=True)
+    (ui / "email" / "entry.js").write_text("console.log('hub')")
+    sock = bind()
+    async with split(tmp_path, apps=(), ui_root=ui) as s, serving(echo_app(), [sock]):
+        await with_echo(s, sock)
+        async with aiohttp.ClientSession() as http:
+            got = await http.get(f"{s.public}/apps/email/entry.js")
+            text = await got.text()
+        assert got.status == 200 and "hub" in text and "from the app" not in text
+        assert (await call("GET", f"{s.public}/apps/email/other.js"))[0] == 404
+        assert (await call("POST", f"{s.public}/apps/email/entry.js"))[0] in (404, 405)

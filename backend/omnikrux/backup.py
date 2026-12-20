@@ -523,6 +523,21 @@ async def _restore_hub(settings, backup, actor, database, staged, prepare, repla
         key = prepare(staged)
         with closing(sqlite3.connect(staged)) as con:
             con.execute("DELETE FROM hub_sessions")  # nobody signed out since is signed back in
+            if database.is_file():
+                # A revoked token or a used invite stays gone after a restore.
+                con.execute("ATTACH DATABASE ? AS now", (str(database),))
+                tables = {r[0] for r in con.execute("SELECT name FROM now.sqlite_master")}
+                if {"hub_tokens", "hub_invites"} <= tables:
+                    con.execute(
+                        "UPDATE hub_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id NOT IN "
+                        "(SELECT id FROM now.hub_tokens WHERE revoked_at IS NULL)",
+                        (datetime.now(UTC).isoformat(sep=" "),),
+                    )
+                    con.execute(
+                        "DELETE FROM hub_invites WHERE id NOT IN (SELECT id FROM now.hub_invites)"
+                    )
+                con.commit()
+                con.execute("DETACH DATABASE now")
             con.commit()
         async with _audit(settings, "hub", staged) as (audit, _):
             record = await audit.begin_app(entry)
