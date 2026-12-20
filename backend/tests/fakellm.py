@@ -95,6 +95,9 @@ class FakeLLM:
             turn = next_round(body)
 
             async def stream():
+                await asyncio.sleep(turn.get("delay", 0))
+                if turn.get("big"):  # one line past the reader's limit
+                    yield "data: " + "x" * 300_000 + "\n\n"
                 for word in (turn.get("text") or "").split(" "):
                     if word:
                         chunk = {"choices": [{"delta": {"content": word + " "}}]}
@@ -110,10 +113,14 @@ class FakeLLM:
                     }
                     rest = {"index": i, "function": {"arguments": args[half:]}}
                     for tc in (first, rest):
+                        if turn.get("no_index"):  # Gemini's endpoint: whole calls, no index
+                            tc = {k: v for k, v in tc.items() if k != "index"}
+                            if tc is rest or "id" not in tc:
+                                tc.pop("id", None)
                         yield f"data: {json.dumps({'choices': [{'delta': {'tool_calls': [tc]}}]})}\n\n"
                 if turn.get("cut"):
                     return
-                end = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+                end = {"choices": [{"delta": {}, "finish_reason": turn.get("finish", "stop")}]}
                 yield f"data: {json.dumps({**end, **({'usage': usage} if usage else {})})}\n\n"
                 yield "data: [DONE]\n\n"
 
@@ -175,7 +182,8 @@ class FakeLLM:
                 if turn.get("cut"):
                     return
                 done = {"output_tokens": 7} if llm.reports_usage else {}
-                yield event({"type": "message_delta", "delta": {}, "usage": done})
+                delta = {"stop_reason": turn["finish"]} if turn.get("finish") else {}
+                yield event({"type": "message_delta", "delta": delta, "usage": done})
                 yield event({"type": "message_stop"})
 
             return StreamingResponse(stream(), media_type="text/event-stream")

@@ -12,7 +12,8 @@ differ."""
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnikrux.monitoring.alerts import api as alerts
 from omnikrux.monitoring.alerts.silences import matchers_text
@@ -68,6 +69,7 @@ def _answer(
     *,
     base_version: int | None = None,
     affects: dict | None = None,
+    apply: dict | None = None,
 ) -> dict:
     return {
         "kind": kind,
@@ -78,6 +80,7 @@ def _answer(
         "after": after,
         "base_version": base_version,
         "affects": affects,
+        **({"apply": apply} if apply else {}),  # the body to send, when it differs from the draft
     }
 
 
@@ -152,7 +155,7 @@ def _rule_view(rule: Any, names: Any) -> dict:
         "message": rule.message,
         "channel": (
             {"receiver": rule.channel.receiver, "labels": dict(rule.channel.labels)}
-            if getattr(rule, "channel", None)
+            if rule.channel
             else None
         ),
         "contact_points": [
@@ -185,18 +188,64 @@ async def plan_rule_create(body: alerts.RuleIn, request: Request) -> dict:
     )
 
 
+class RulePatchIn(BaseModel):
+    """The fields to change; every other field keeps what the rule has now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_version: int
+    name: str | None = None
+    scope: alerts.ScopeIn | None = None
+    source: alerts.SourceRefIn | None = None
+    expr: str | None = None
+    condition: dict | None = None
+    severity: alerts.Severity | None = None
+    message: str | None = None
+    contact_point_ids: list[str] | None = None
+    engine: alerts.Engine | None = None
+    channel: alerts.ChannelIn | None = None
+
+
+def _rule_now(rule: Any) -> dict:
+    """The live rule as the body `PUT /alerts/rules/{id}` takes."""
+    cond = alerts._condition_out(rule.condition)
+    chan = getattr(rule, "channel", None)
+    return {
+        "name": rule.name,
+        "scope": {"kind": rule.scope_kind, "id": rule.scope_id},
+        "source": {"type": rule.source_type, "id": rule.source_id},
+        "expr": rule.expr,
+        "condition": {
+            "of": cond.of, "op": cond.op, "threshold": cond.threshold,
+            "for": cond.for_, "every": cond.every,
+        },
+        "severity": rule.severity,
+        "message": rule.message,
+        "contact_point_ids": list(rule.contact_point_ids),
+        "engine": rule.engine,
+        "channel": {"receiver": chan.receiver, "labels": dict(chan.labels)} if chan else None,
+    }  # fmt: skip
+
+
 @router.post("/alerts/rules/{id}/plan")
-async def plan_rule_save(id: str, body: alerts.RuleSaveIn, request: Request) -> dict:
-    """What `PUT /alerts/rules/{id}` would save."""
+async def plan_rule_save(id: str, patch: RulePatchIn, request: Request) -> dict:
+    """What `PUT /alerts/rules/{id}` would save, for the fields sent (the rest stay as they are)."""
     services = request.app.state.monitoring
     rule = await alerts._live_rule(services, id)
     try:
         if (refusal := await alerts._panel_refusal(services, rule)) is not None:
             raise refusal
-        if rule.version != body.base_version:
+        if rule.version != patch.base_version:
             raise alerts._stale(rule.version)
     except alerts.RuleRefused as exc:
         raise exc.http() from None
+    sent = patch.model_dump(exclude_unset=True, exclude={"base_version"})
+    merged = _rule_now(rule) | {k: v for k, v in sent.items() if k != "condition"}
+    merged["condition"] = merged["condition"] | (sent.get("condition") or {})
+    try:
+        body = alerts.RuleSaveIn.model_validate(merged | {"base_version": patch.base_version})
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from None
     _, spec, names = await _rule_after(request, body)
     target = {"kind": "alert_rule", "id": id, "name": rule.name}
     return _answer(
@@ -206,6 +255,7 @@ async def plan_rule_save(id: str, body: alerts.RuleSaveIn, request: Request) -> 
         _rule_view(rule, names),
         _rule_view(spec, names),
         base_version=rule.version,
+        apply=body.model_dump(mode="json", by_alias=True),
     )
 
 

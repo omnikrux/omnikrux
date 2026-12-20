@@ -57,3 +57,18 @@ async def test_lists_carry_no_text_and_only_the_thread_tool_returns_it(start_ema
             )
         ).status_code == 404
         assert message["text"], "an HTML-only mail still has text"
+
+
+async def test_thread_last_must_be_positive(start_email, fake_hub):
+    async with (
+        FakeGraph().serving() as graph,
+        start_email(endpoints=Endpoints(graph=graph.url, gmail="http://127.0.0.1:1")) as client,
+    ):
+        fake_hub.accounts.append(account("acc_1", "microsoft", ADDRESS))
+        fake_hub.credentials["acc_1"] = oauth_creds("microsoft", ADDRESS)
+        graph.add(_raw=HTML_MAIL, subject="Quote")
+        (row,) = await synced(client)
+        url = f"/api/email/threads/acc_1/{row['thread_id']}"
+        for bad in ("-1", "0", "201"):
+            assert (await client.get(url, params={"last": bad})).status_code == 422
+        assert (await client.get(url, params={"last": "1"})).status_code == 200

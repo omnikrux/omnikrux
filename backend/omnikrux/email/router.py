@@ -514,7 +514,7 @@ async def thread(
     request: Request,
     images: Annotated[list[str] | None, QueryParam()] = None,
     ids: str | None = None,
-    last: int | None = None,
+    last: Annotated[int | None, QueryParam(ge=1, le=200)] = None,
 ) -> dict:
     """`ids` lists the thread's message ids for a thread that is not in the cache (a search hit).
     Opening changes nothing: the reader marks it read with `POST /threads-read`."""

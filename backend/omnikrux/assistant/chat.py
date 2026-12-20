@@ -4,9 +4,12 @@ parsing grants nothing, the loop checks every call). Messages stay in the OpenAI
 Every call goes through `Egress`, so a provider address is checked each time."""
 
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
+
+import aiohttp
 
 from omnikrux.assistant.egress import Egress, EgressRefused
 from omnikrux.assistant.models import Provider
@@ -15,6 +18,8 @@ from omnikrux.assistant.probe import auth, root_of
 MAX_ANSWER = 200_000  # characters of one round; past it the round counts as stopped
 MAX_TOKENS = 4096  # Anthropic needs a number
 FENCE = "```tool"
+_FENCE = re.compile(r"```tool[ \t]*\n")  # not "```tool_code"
+HOLD = 12  # a fence may be cut anywhere inside its first characters
 PROMPTED = (
     "You have tools. To use one, write exactly this and nothing after it, then wait for the "
     'result:\n```tool\n{"name": "<tool name>", "arguments": {<arguments>}}\n```\n'
@@ -73,9 +78,9 @@ def as_prompted(messages: list[dict], tools: list[dict]) -> list[dict]:
 
 def parse_prompted(text: str) -> tuple[str, list[Call]]:
     """The text before the first tool block, and the calls in the blocks."""
-    head, _, rest = text.partition(FENCE)
+    head, *blocks = _FENCE.split(text)
     calls = []
-    for n, block in enumerate(rest.split(FENCE) if rest else []):
+    for n, block in enumerate(blocks):
         raw = block.split("```", 1)[0].strip()
         parsed = _json_or_none(raw)
         name = parsed.get("name") if isinstance(parsed, dict) else None
@@ -94,13 +99,13 @@ class _Held:
         self.text += piece
         if not self.prompted:
             return self._send(len(self.text))
-        if (at := self.text.find(FENCE)) >= 0:
-            return self._send(at)
-        return self._send(max(self.sent, len(self.text) - len(FENCE) + 1))
+        if found := _FENCE.search(self.text):
+            return self._send(found.start())
+        return self._send(max(self.sent, len(self.text) - HOLD))
 
     def end(self) -> str:
-        found = self.text.find(FENCE)
-        return self._send(len(self.text) if not self.prompted or found < 0 else found)
+        found = _FENCE.search(self.text)
+        return self._send(len(self.text) if not self.prompted or not found else found.start())
 
     def _send(self, upto: int) -> str:
         piece, self.sent = self.text[self.sent : upto], max(self.sent, upto)
@@ -108,8 +113,11 @@ class _Held:
 
 
 async def _lines(response):
-    async for raw in response.content:
-        yield raw.decode("utf-8", "replace").rstrip("\r\n")
+    try:
+        async for raw in response.content:
+            yield raw.decode("utf-8", "replace").rstrip("\r\n")
+    except (aiohttp.http_exceptions.LineTooLong, ValueError):  # aiohttp's 128 KB line limit
+        raise ProviderDown("The provider sent a line too large to read.") from None
 
 
 async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Round:
@@ -117,7 +125,7 @@ async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Roun
                   "stream_options": {"include_usage": True}}  # fmt: skip
     if tools:
         body["tools"] = [{"type": "function", "function": t} for t in tools]
-    out, calls, finished = Round(), {}, False
+    out, calls, finished, last_id, cut = Round(), {}, False, "", False
     url = f"{root_of(p.base_url)}/v1/chat/completions"
     async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
                            json=body, seconds=seconds) as r:  # fmt: skip
@@ -142,16 +150,22 @@ async def _openai(egress, p, key, model, messages, tools, held, seconds) -> Roun
                 if isinstance(delta.get("content"), str) and (piece := held.add(delta["content"])):
                     yield "text", piece
                 for tc in delta.get("tool_calls") or []:
-                    slot = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                    # no `index` (Gemini, some proxies): a new id opens a new call, none continues
+                    at = tc.get("index")
+                    if at is None:
+                        new = bool(tc.get("id")) and tc["id"] != last_id
+                        at = len(calls) if new or not calls else len(calls) - 1
+                    last_id = tc.get("id") or last_id
+                    slot = calls.setdefault(at, {"id": "", "name": "", "args": ""})
                     fn = tc.get("function") or {}
                     slot["id"] = tc.get("id") or slot["id"]
                     slot["name"] += fn.get("name") or ""
                     slot["args"] += fn.get("arguments") or ""
                 if choice.get("finish_reason"):
-                    finished = True
+                    finished, cut = True, cut or choice["finish_reason"] == "length"
             if len(held.text) > MAX_ANSWER:
                 break
-    out.stopped = not finished
+    out.stopped = not finished or cut  # cut by the token limit is not a finished answer
     out.calls = [Call(c["id"] or f"call_{i}", c["name"], _json_or_none(c["args"]), c["args"])
                  for i, c in sorted(calls.items())]  # fmt: skip
     yield "round", out
@@ -192,7 +206,7 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
     if tools:
         body["tools"] = [{"name": t["name"], "description": t["description"],
                           "input_schema": t["parameters"]} for t in tools]  # fmt: skip
-    out, blocks, finished, seen = Round(), {}, False, {}
+    out, blocks, finished, seen, cut = Round(), {}, False, {}, False
     url = f"{root_of(p.base_url)}/v1/messages"
     async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
                            json=body, seconds=seconds) as r:  # fmt: skip
@@ -224,6 +238,8 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
                         yield "text", piece
                 elif delta.get("type") == "input_json_delta" and event.get("index", 0) in blocks:
                     blocks[event.get("index", 0)]["args"] += delta.get("partial_json") or ""
+            elif kind == "message_delta":
+                cut = cut or (event.get("delta") or {}).get("stop_reason") == "max_tokens"
             elif kind == "message_stop":
                 finished = True
                 break
@@ -231,7 +247,7 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
                 raise ProviderDown(f"{p.name} stopped with an error.")
             if len(held.text) > MAX_ANSWER:
                 break
-    out.stopped, out.tokens = not finished, sum(seen.values()) or None
+    out.stopped, out.tokens = not finished or cut, sum(seen.values()) or None
     out.calls = [Call(b["id"] or f"call_{i}", b["name"], _json_or_none(b["args"]), b["args"])
                  for i, b in sorted(blocks.items())]  # fmt: skip
     yield "round", out

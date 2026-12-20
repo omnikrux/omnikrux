@@ -164,6 +164,8 @@ async def agenda(start: str, end: str, request: Request) -> dict:
             }
         )
     items.sort(key=lambda i: datetime.fromisoformat(i["start"]))
+    if len(items) > MOST:
+        partial.append({"name": "Calendar", "why": f"Shown up to {items[MOST - 1]['start'][:10]}."})
     return {"items": items[:MOST], "partial": partial[:20]}
 
 

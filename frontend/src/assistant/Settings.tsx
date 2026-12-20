@@ -114,7 +114,7 @@ function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
   const rows = (admin ? all.data : mine.data)?.usage ?? [];
   return <section className={v.section} aria-labelledby="as-use">
     <div className={v.sh}><h2 id="as-use">Usage this month</h2></div>
-    {(admin ? all : mine).isError ? <p role="alert" className={h.err}>Usage could not be read.</p> : rows.length === 0 ? <p className={v.notice}>Nothing used yet this month.</p>
+    {(admin ? all : mine).isError ? <p role="alert" className={h.err}>Usage could not be read.</p> : (admin ? all : mine).isPending ? <p className={v.notice} role="status">Reading the usage…</p> : rows.length === 0 ? <p className={v.notice}>Nothing used yet this month.</p>
       : <ul className={v.group}>{rows.map((r, i) => <li key={i} className={v.line}><div className={v.lab}>{name(r.provider_id)}{r.person && <small>{who(r.person)}</small>}</div><span className={v.val}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens</span></li>)}</ul>}
   </section>;
 }

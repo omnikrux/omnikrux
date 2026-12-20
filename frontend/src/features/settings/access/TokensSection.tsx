@@ -75,7 +75,7 @@ function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>
     setBusy(false);
   }
 
-  if (token) return <Drawer key="shown" title="Copy the token now" hint="It is shown this once. If you lose it, revoke it and create another." onClose={onClose}>
+  if (token) return <Drawer key="shown" keep title="Copy the token now" hint="It is shown this once. If you lose it, revoke it and create another." onClose={onClose}>
     <div className={a.form}>
       <div className={h.copy}><input readOnly aria-label="Token" value={token} onFocus={e => e.target.select()} /><CopyButton className={h.btn} text={token} /></div>
       <p className={h.sm}>Send it as the header <span className={h.mono}>Authorization: Bearer</span> followed by the token.</p>

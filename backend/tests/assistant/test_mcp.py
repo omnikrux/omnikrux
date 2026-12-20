@@ -1,6 +1,7 @@
 """MCP (D30): a personal token's agent gets the packs as tools, limited by its switches; reads are
 masked like a turn's; a change is only ever a draft."""
 
+import asyncio
 from contextlib import AsyncExitStack
 
 import httpx
@@ -240,3 +241,34 @@ async def test_a_token_made_through_my_tokens_reaches_mcp(asst, agent, tmp_path)
         assert any(n.startswith("kubernetes__") for n in listed)
         assert not any("__prepare_" in n for n in listed)
     hubs.close()
+
+
+async def test_draft_cap_holds_under_parallel_calls(asst, agent, monkeypatch):
+    from omnikrux.assistant import loop
+
+    monkeypatch.setattr(loop, "MAX_DRAFTS", 2)
+    serve(asst)
+    client = agent()
+    await rpc(client, "ping")
+    await switches(asst, ["read:kubernetes", "changes"])
+    call = {"name": "kubernetes__prepare_scale", "arguments": SCALE}
+    got = await asyncio.gather(*[rpc(client, "tools/call", call, mid=i) for i in range(8)])
+    async with asst.state.sessionmaker() as session:
+        assert len((await session.scalars(select(Draft))).all()) == 2
+    said = [r.json()["result"]["content"][0]["text"] for r in got]
+    assert sum("changes already wait" in t for t in said) == 6
+
+
+async def test_failed_read_sets_is_error_and_old_protocol_is_refused(asst, agent):
+    serve(asst)
+    client = agent()
+    asst.hub.answers[("kubernetes", "GET", "/api/kubernetes/clusters/c1/deployments/web")] = (
+        503, {"detail": "down"})  # fmt: skip
+    r = await rpc(
+        client,
+        "tools/call",
+        {"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}},
+    )
+    assert r.json()["result"]["isError"] is True
+    old = await rpc(client, "initialize", {"protocolVersion": "2025-03-26"})
+    assert old.json()["result"]["protocolVersion"] == "2025-11-25"

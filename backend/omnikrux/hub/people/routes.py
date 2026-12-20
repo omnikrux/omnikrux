@@ -944,7 +944,7 @@ async def _issue(
                 "token_too_long",
                 f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
             )
-        if limit and len(await _my_tokens(people, maker, live=True)) >= limit:
+        if limit and len(await _my_tokens(people, maker)) >= limit:
             raise _fail(
                 409,
                 "too_many_tokens",
@@ -1020,7 +1020,7 @@ def _person(request: Request) -> Identity:
     return who
 
 
-async def _my_tokens(people: People, who: Identity, *, live: bool = False) -> list[dict[str, Any]]:
+async def _my_tokens(people: People, who: Identity) -> list[dict[str, Any]]:
     now = utcnow()
     return [
         t
@@ -1028,7 +1028,7 @@ async def _my_tokens(people: People, who: Identity, *, live: bool = False) -> li
         if t["grants"]
         and all(g["app"] == "assistant" for g in t["grants"])
         and not t["revoked_at"]
-        and (not live or datetime.fromisoformat(t["expires_at"]) > now)
+        and datetime.fromisoformat(t["expires_at"]) > now
     ]
 
 

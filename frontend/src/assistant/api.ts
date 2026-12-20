@@ -52,8 +52,11 @@ export async function* streamTurn(body: unknown, signal: AbortSignal): AsyncGene
     buf += dec.decode(value, { stream: true });
     for (let at = buf.indexOf("\n\n"); at >= 0; at = buf.indexOf("\n\n")) {
       const block = buf.slice(0, at); buf = buf.slice(at + 2);
-      const ev = /^event: (.+)$/m.exec(block)?.[1], data = /^data: (.*)$/m.exec(block)?.[1];
-      if (ev && data) { try { yield { event: ev, data: JSON.parse(data) } as TurnEvent; } catch { /* a broken block is skipped */ } }
+      // Split by line, not by a regexp: U+2028 inside a data line is not a line end here.
+      const lines = block.split("\n"), ev = lines.find(l => l.startsWith("event: "))?.slice(7);
+      const data = lines.filter(l => l.startsWith("data: ")).map(l => l.slice(6)).join("\n");
+      if (!ev || !data) continue; // a keepalive comment
+      try { yield { event: ev, data: JSON.parse(data) } as TurnEvent; } catch { yield { event: "error", data: { message: "Part of the answer could not be read." } }; }
     }
   }
 }

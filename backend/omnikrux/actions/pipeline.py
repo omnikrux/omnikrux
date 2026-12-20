@@ -682,7 +682,10 @@ async def make_plan(
     production = cluster.environment == Environment.PRODUCTION
     needs_reason = production and await compliance.is_on(state)
     plans: PlanStore = state.plans
-    plan_id = plans.put(stored, limit=limit)
+    # The assistant only describes a change: the browser re-plans it as the person, so its plans
+    # are never stored (they would fill the places humans need) and carry no id.
+    dry = identity is not None and identity.kind == "assistant"
+    plan_id = "" if dry else plans.put(stored, limit=limit)
     if plan_id is None:  # other reviews filled the last places while this one was made
         raise HTTPException(
             status_code=429, detail=OPEN_DELETES_LIMIT if limit is not None else TOO_MANY_PLANS

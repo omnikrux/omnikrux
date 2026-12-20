@@ -16,7 +16,7 @@ const MON: Record<string, (a: Record<string, unknown>) => { path: string; method
   silence_create: () => ({ path: "/alerts/silences", method: "POST" }),
 };
 type Change = { path: string; before: unknown; after: unknown };
-interface MonPlan { title?: string; changes?: Change[]; affects?: unknown; before?: unknown; after?: unknown }
+interface MonPlan { title?: string; changes?: Change[]; affects?: unknown; apply?: Record<string, unknown>; before?: unknown; after?: unknown }
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const show = (v: unknown) => v == null ? "(none)" : typeof v === "string" ? v : JSON.stringify(v);
 // shortcut: only starts_at is ignored (it defaults to the time of planning), when to upgrade: another plan field that defaults to now.
@@ -65,8 +65,9 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
     if (!open || going.current) return;
     going.current = true;
     const route = MON[open.d.kind](open.d.args);
-    const { id: _id, ...body } = open.d.args;
+    const { id: _id, ...sent } = open.d.args;
     void _id;
+    const body = open.plan.apply ?? sent;
     setBusy(true); setProblem(null);
     try {
       if (route.method === "PUT") await putJson(`/api/monitoring${route.path}`, body); else await postJson(`/api/monitoring${route.path}`, body);

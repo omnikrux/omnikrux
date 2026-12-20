@@ -105,11 +105,14 @@ export function Connect() {
     </form>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
+      : list.isPending ? <p className={v.notice} role="status">Reading your connections…</p>
       : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
       : <ul className={v.group} aria-label="Your connected agents">{mine.map(t => <li key={t.id} className={v.line}>
         <div className={v.lab}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
         <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button>
-        <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} /></li>)}</ul>}
+        {conns.isSuccess ? <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} />
+          : conns.isError ? <p role="alert" className={h.err}>The switches could not be read. <button type="button" className={h.btn} onClick={() => void conns.refetch()}>Retry</button></p>
+          : <p className={v.notice} role="status">Reading the switches…</p>}</li>)}</ul>}
     {sheet}
   </section>;
 }

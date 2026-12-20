@@ -30,3 +30,22 @@ def test_loopback_hosts_are_allowed_by_default(tmp_path, monkeypatch):
 def test_star_allows_any_host(tmp_settings):
     client = TestClient(create_app(tmp_settings.model_copy(update={"allowed_hosts": ["*"]})))
     assert client.get("/api/health", headers={"host": "anything.example"}).status_code == 200
+
+
+def test_ready_needs_a_database_that_answers_and_no_join_key():
+    from fastapi import FastAPI
+
+    from omnikrux.appkit import secure_app
+    from omnikrux.config import Settings
+
+    class Broken:
+        def __call__(self):
+            raise OSError("db gone")
+
+    app = FastAPI()
+    secure_app(app, Settings(join_key="k" * 40, allowed_hosts=["*"]))
+    client = TestClient(app)
+    assert client.get("/api/ready").status_code == 200  # no database held: nothing to check
+    app.state.sessionmaker = Broken()
+    assert client.get("/api/ready").status_code == 503
+    assert client.get("/api/health").status_code == 200  # liveness never looks at the database

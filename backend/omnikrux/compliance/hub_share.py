@@ -45,7 +45,12 @@ async def hub_attention(request: Request) -> dict:
             }
         )
     items.sort(key=lambda i: RANK.index(i["severity"]))
-    return {"items": items[:50], "partial": []}
+    partial = (
+        [{"name": "Compliance", "why": f"Only the first 50 of {len(items)} are shown."}]
+        if len(items) > 50
+        else []
+    )
+    return {"items": items[:50], "partial": partial}
 
 
 def _moment(text: str, name: str) -> datetime:

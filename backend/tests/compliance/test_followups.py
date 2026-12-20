@@ -144,3 +144,17 @@ async def test_an_owner_is_asked_once_a_day_and_reminded_of_a_late_task(comp, ap
     assert [n["title"] for n in comp.hub.notices] == [
         "Reminder: 1 person has a policy to accept or a task past due: Sam"
     ]
+
+
+async def test_a_draft_company_policy_can_be_deleted_a_published_one_cannot(comp, app_for):
+    facts(comp)
+    admin, operator = await app_for("admin"), await app_for("operator")
+    draft = (await admin.post(f"{API}/policies", json=OWN)).json()
+    kept = (await admin.post(f"{API}/policies", json=OWN | {"title": "Kept"})).json()
+    assert (await admin.post(f"{API}/policies/{kept['id']}/publish")).status_code == 200
+    assert (await operator.delete(f"{API}/policies/{draft['id']}")).status_code == 403
+    assert (await admin.delete(f"{API}/policies/access-control")).status_code == 422
+    assert (await admin.delete(f"{API}/policies/{kept['id']}")).status_code == 409
+    assert (await admin.delete(f"{API}/policies/{draft['id']}")).status_code == 204
+    assert any(a["action"] == "compliance_record_delete" for a in comp.hub.audit)
+    assert (await admin.delete(f"{API}/policies/{draft['id']}")).status_code == 404

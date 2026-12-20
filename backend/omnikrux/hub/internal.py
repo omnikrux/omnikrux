@@ -483,7 +483,7 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
 
 
 ASSISTANT_MAX_ANSWER = 4_000_000  # an export or a big log stays out of the hub's memory
-ASSISTANT_SECONDS = 15  # a plan reads the live object; the Assistant waits longer than this
+ASSISTANT_SECONDS = 35  # longer than an app's own waits (email search 20 s, a plan read 15 s)
 _RAW_SEGMENT = re.compile(r"^[A-Za-z0-9._~%\-]+$")  # one path segment, quoted as it came
 ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 

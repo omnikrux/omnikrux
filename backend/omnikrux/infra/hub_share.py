@@ -56,6 +56,8 @@ async def attention(request: Request, session: Session) -> dict:
         {"name": v.names[i][:80], "why": "Not synced recently."}
         for i in sorted(v.ids - v.current - v.failing)
     ]
+    if len(items) > 50:
+        partial.append({"name": "Cloud", "why": f"Only the first 50 of {len(items)} are shown."})
     return {"items": items[:50], "partial": partial[:20]}
 
 
