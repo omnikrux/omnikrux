@@ -178,6 +178,13 @@ def args_problem(schema: dict, args: Any, *, flat: bool) -> str | None:
         return f"Unknown arguments: {', '.join(sorted(unknown))}."
     if missing := [r for r in schema["required"] if args.get(r) in (None, "")]:
         return f"Missing arguments: {', '.join(missing)}."
+    fixed = {
+        k: s["const"]
+        for k, s in schema["properties"].items()
+        if isinstance(s, dict) and "const" in s
+    }
+    if wrong := sorted(k for k, v in fixed.items() if k in args and args[k] != v):
+        return f"These arguments must stay as the tool gives them: {', '.join(wrong)}."
     if flat and any(isinstance(v, (dict, list)) for v in args.values()):
         return "A read tool takes plain values only."
     return None

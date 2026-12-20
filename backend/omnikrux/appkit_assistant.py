@@ -80,6 +80,8 @@ class ChangeArgs(_Args):
 class Shape(_Strict):
     """How the assistant cuts a read tool's answer before the model sees it."""
 
+    # Field names or dotted paths kept from each row; naming the `items` key itself keeps rows
+    # whole, and its other names are then read from the answer beside the list.
     keep: list[Annotated[str, Field(pattern=FIELD)]] = Field(min_length=1, max_length=40)
     limit: int = Field(ge=1, le=200)
     # The key holding the list in the answer; null: the answer is a list itself, or one object.

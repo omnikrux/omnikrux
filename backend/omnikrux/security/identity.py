@@ -268,10 +268,17 @@ def assistant_may(app, method: str, path: str) -> bool:
     /plan (a dry run). A parameter that happens to say "plan" never counts; no route, no call."""
     if method in ("GET", "HEAD"):
         return True
-    return any(
-        route.path.endswith("/plan") and method in route.methods and route.path_regex.match(path)
-        for route in _api_routes(app.router.routes)
+    # the route that answers is the first that matches, as Starlette dispatches: a POST /x/{id}
+    # declared before POST /x/plan takes /x/plan, so its own template decides
+    route = next(
+        (
+            r
+            for r in _api_routes(app.router.routes)
+            if method in r.methods and r.path_regex.match(path)
+        ),
+        None,
     )
+    return route is not None and route.path.endswith("/plan")
 
 
 class IdentityFromHub:
