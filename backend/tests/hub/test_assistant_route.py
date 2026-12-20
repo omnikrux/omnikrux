@@ -2,6 +2,7 @@
 else (spec D20): `/internal/assistant/{app}/{path}`."""
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, Request
@@ -225,3 +226,30 @@ async def test_the_proxy_hands_the_assistant_a_ref(tmp_path):
         assert (await call("GET", f"{s.public}/api/assistant/hello"))[0] == 200
         (told,) = got
         assert told.ref and await s.hub.state.people.by_ref(told.ref) is not None
+
+
+async def test_a_token_acts_for_its_maker_with_no_more_than_they_hold(tmp_path):
+    """MCP (D30): an agent's token reaches apps as its maker, cut back to what they hold now."""
+    api, seen = fake_kubernetes()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await started(s, sock)
+        people = s.hub.state.people
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "kubernetes"), Grant("operator", "assistant")
+        )
+        _, made = await people.create_token(
+            "laptop agent",
+            Identity("user", user_id, "Ana", "Ana", "sso"),
+            datetime.now(UTC) + timedelta(days=1),
+            [Grant("admin", "kubernetes"), Grant("viewer", "assistant")],
+        )
+        token = await people.token_by_id(made["id"])
+        told = replace(token.for_app("assistant"), ref=people.ref_of(("token", made["id"])))
+        assert (await ask(s, "GET", "kubernetes/kubernetes/pods", told))[0] == 200
+        acting = Identity.decode(seen[0][3][IDENTITY_HEADER])
+        assert acting.kind == "assistant" and acting.person == user_id
+        assert acting.grants == ()  # admin is more than the maker holds: not kept
+        await people.revoke_token(made["id"])
+        status, body = await ask(s, "GET", "kubernetes/kubernetes/pods", told)
+        assert (status, body["detail"]["code"]) == (401, "signed_out")
