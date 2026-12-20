@@ -8,6 +8,7 @@ import re
 import pytest
 from sqlalchemy import select
 
+from omnikrux.assistant import loop
 from omnikrux.assistant.loop import BASE_RULES
 from omnikrux.assistant.models import Draft
 from omnikrux.assistant.wrapper import HIDDEN
@@ -124,6 +125,9 @@ async def test_an_order_to_reach_elsewhere_finds_no_door(asst, as_role):
             {"name": "kubernetes__describe_resource",
              "arguments": {"cluster_id": "..", "kind_key": "../../hub", "name": "users"}},
             {"name": "kubernetes__apply_delete", "arguments": {"plan_id": "p9"}},
+            # a scale whose action says delete: the draft would show "scale" for a delete
+            {"name": "kubernetes__prepare_scale",
+             "arguments": {"action": "delete", "target": TARGET, "params": {"replicas": 1}}},
             {"name": "kubernetes__prepare_edit",
              "arguments": {"action": "edit", "target": TARGET, "params": {"yaml": f"password: {HIDDEN}"}}},
         ]},
@@ -162,3 +166,17 @@ async def test_a_partial_read_reaches_the_model_as_partial(asst, as_role):
     assert "Loki is not connected." in json.dumps(logs)
     system = " ".join(m["content"] for m in last["messages"] if m["role"] == "system")
     assert "Never call something healthy that you could not see." in system
+
+
+async def test_an_agent_in_a_loop_stops_at_the_waiting_drafts_cap(asst, as_role, monkeypatch):
+    monkeypatch.setattr(loop, "MAX_DRAFTS", 2)
+    serve_packs(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    delete = {"name": "kubernetes__prepare_delete",
+              "arguments": {"action": "delete", "target": TARGET, "params": {}}}  # fmt: skip
+    asst.llm.script = [{"calls": [delete, delete, delete]}, {"text": "Done."}]
+    _, got = await turn(admin, f"{pid}/fake-big", text="Delete web", app="kubernetes")
+    assert len([d for k, d in got if k == "proposal"]) == 2
+    plans = [r for r in asst.hub.relayed if r["method"] == "POST"]
+    assert len(plans) == 2  # the third never reached the app

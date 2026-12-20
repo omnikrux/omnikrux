@@ -59,6 +59,12 @@ def test_shape_keeps_what_the_pack_says_and_the_gaps():
     }
 
 
+def test_a_kubeconfig_key_is_hidden_as_a_field_and_as_text():
+    config = "users:\n- name: admin\n  user:\n    client-key-data: LS0tLS1CRUdJTiBLEAK\n"
+    assert mask({"client-key-data": "LS0tLS1CRUdJTiBLEAK"}) == {"client-key-data": HIDDEN}
+    assert "LEAK" not in mask_text(config) and "client-key-data" in mask_text(config)
+
+
 def test_shape_keeps_whole_rows_when_the_pack_keeps_the_list_itself():
     # the X84 and X85 packs say keep ["conversations", "next", ...]: rows whole, never {}
     answer = {"conversations": [{"subject": "hi", "from": "a"}] * 3, "next": "c2", "drop": 1,

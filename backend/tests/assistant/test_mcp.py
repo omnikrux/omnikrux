@@ -102,6 +102,16 @@ async def test_only_a_token_with_the_assistant_grant(asst, agent, as_role):
     assert r.status_code == 403 and r.json()["detail"]["code"] == "token_only"
 
 
+async def test_a_token_reaches_the_assistant_through_mcp_only(asst, agent):
+    # its switches hold only there: no conversations, drafts, instructions or turns
+    client = agent()
+    for method, path in [("GET", "/conversations"), ("GET", "/proposals"), ("PUT", "/me"),
+                         ("POST", "/turns"), ("GET", "/providers")]:  # fmt: skip
+        r = await client.request(method, f"/api/assistant{path}", json={})
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "person_only", path
+    assert (await rpc(client, "ping")).status_code == 200
+
+
 async def test_switched_off_tools_are_not_listed_and_refused(asst, agent):
     serve(asst)
     client = agent()
