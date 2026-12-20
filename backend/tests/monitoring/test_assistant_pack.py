@@ -140,3 +140,16 @@ async def test_the_query_tool_is_always_filtered_by_a_project(monitoring_app, li
         params={**args, "kind": "range", "start": "nan", "end": "1", "step": "1"},
     )
     assert nan.status_code == 422
+
+
+async def test_rule_save_plan_keeps_unsent_fields(monitoring_app, linked_project):
+    http, _ = monitoring_app
+    pid = linked_project.project_id
+    mine = _rule(pid) | {"message": "CPU is high", "severity": "critical"}
+    rule = (await http.post(f"{API}/alerts/rules", json=mine)).json()["rule"]
+    patch = {"base_version": rule["version"], "condition": {"threshold": 0.9}}
+    got = await http.post(f"{API}/alerts/rules/{rule['id']}/plan", json=patch)
+    assert got.status_code == 200, got.text
+    assert [c["path"] for c in got.json()["changes"]] == ["condition.threshold"]
+    after = got.json()["after"]
+    assert after["message"] == "CPU is high" and after["severity"] == "critical"

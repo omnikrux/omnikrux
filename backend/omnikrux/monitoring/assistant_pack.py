@@ -53,6 +53,8 @@ _RULE_BODY = {
     "severity": {"type": "string", "enum": ["info", "warning", "critical"]},
     "message": {"type": "string"},
     "contact_point_ids": {"type": "array", "items": {"type": "string"}},
+    "engine": {"type": "string", "enum": ["omnikrux", "tool"]},
+    "channel": {"type": "object", "description": "{receiver, labels}, for the tool engine"},
 }
 
 
@@ -135,7 +137,10 @@ PACK = {
             "/alerts/rules/{id}",
             {"id": _str("Rule id")},
             ["id"],
-            keep=["id", "name", "scope", "expr", "condition", "severity", "state", "targets"],
+            keep=[
+                "id", "name", "scope", "source_type", "source_id", "expr", "condition", "severity",
+                "message", "contact_points", "engine", "channel", "state", "targets", "version",
+            ],
         ),
         _tool(
             "alerts_overview",
@@ -210,10 +215,10 @@ PACK = {
         ),
         _change(
             "alert_rule_save",
-            "Change an alert rule: send all of its fields.",
+            "Change an alert rule: send only the fields to change; scope as {kind, id}.",
             "/alerts/rules/{id}/plan",
             {"id": {"type": "string"}, "base_version": {"type": "integer"}, **_RULE_BODY},
-            ["id", "base_version", "name", "scope", "source", "expr", "condition"],
+            ["id", "base_version"],
         ),
         _change(
             "silence_create",
