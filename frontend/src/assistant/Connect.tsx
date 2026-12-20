@@ -2,11 +2,12 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
-import { deleteEmpty, failure, getJson, postJson } from "../api/http";
+import { deleteEmpty, failure, getJson, postJson, putJson } from "../api/http";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import h from "../features/settings/HubSettings.module.css";
+import c from "./Connect.module.css";
 import v from "../features/settings/SettingsView.module.css";
 
 type Client = "claude-code" | "codex" | "vscode" | "other";
@@ -24,11 +25,40 @@ export function setup(client: Client, url: string, token: string): { where: stri
   }
 }
 
-const switches = (g: string[]) => `Reads ${g.filter(x => x.startsWith("read:")).map(x => x.slice(5)).join(", ") || "nothing"}${g.includes("changes") ? ", may prepare changes" : ""}.`;
+// What an agent can be given: a read switch per app, and one for preparing changes (X86 names them).
+const APPS: [string, string][] = [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["infra", "Cloud"], ["secops", "Security"], ["compliance", "Compliance"], ["email", "Email"], ["calendar", "Calendar"]];
+/** Mail, calendar and changes start off, as the server gives them to a new agent. */
+const STARTING = APPS.filter(([a]) => a !== "email" && a !== "calendar").map(([a]) => `read:${a}`);
+
+/** The new switches after one is flipped, in the form the server stores them. */
+export function flipped(groups: string[], key: string, on: boolean): string[] {
+  return [...new Set(on ? [...groups, key] : groups.filter(g => g !== key))].sort();
+}
+
+function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?: Conn; viewer: boolean }) {
+  const qc = useQueryClient(), [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const groups = conn?.groups ?? STARTING;
+  async function flip(key: string, on: boolean) {
+    setBusy(true); setProblem(null);
+    try {
+      await putJson(`/api/assistant/connections/${encodeURIComponent(id)}`, { client: conn?.client ?? name, groups: flipped(groups, key, on) });
+      await qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
+    } catch (e) { setProblem(failure(e)); }
+    setBusy(false);
+  }
+  const box = (key: string, label: string, off?: boolean, why?: string) => <label key={key} className={c.sw}>
+    <input type="checkbox" checked={!off && groups.includes(key)} disabled={busy || off} onChange={e => void flip(key, e.target.checked)} />{label}{why && <small>{why}</small>}</label>;
+  return <fieldset className={c.set}><legend>What {name} may do</legend>
+    {APPS.map(([a, l]) => box(`read:${a}`, `Read ${l}`))}
+    {box("changes", "Prepare changes", viewer, viewer ? "Your role only reads, so an agent cannot prepare changes for you." : undefined)}
+    {problem && <p role="alert" className={h.err}>{problem}</p>}
+  </fieldset>;
+}
 
 export function Connect() {
   const qc = useQueryClient(), [ask, sheet] = useConfirm(), me = useMe().data;
   const admin = canDo(me?.grants ?? [], "omnikrux", "admin");
+  const viewer = !APPS.some(([a]) => canDo(me?.grants ?? [], a, "operator"));
   const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/tokens", signal), retry: false });
   // The switches the agent was given (X86): what it may read and whether it may prepare changes.
   const conns = useQuery({ queryKey: ["assistant", "connections"], queryFn: ({ signal }) => getJson<Conn[]>("/api/assistant/connections", signal), retry: false });
@@ -78,8 +108,9 @@ export function Connect() {
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
       : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
       : <ul className={v.group} aria-label="All agents with assistant access">{mine.map(t => <li key={t.id} className={v.line}>
-        <div className={v.lab}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ${switches(byToken.get(t.id)!.groups)} ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
-        <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button></li>)}</ul>}
+        <div className={v.lab}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
+        <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button>
+        <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} /></li>)}</ul>}
     {sheet}
   </section>;
 }
