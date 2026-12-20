@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, postJson, putJson } from "../api/http";
 import type { Plan } from "../api/types";
@@ -34,7 +34,8 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
   const [open, setOpen] = useState<{ d: Draft; plan: MonPlan; changed: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const done = useRef<(r: Applied | null) => void>(() => {});
+  const done = useRef<(r: Applied | null) => void>(() => {}), going = useRef(false);
+  useEffect(() => () => done.current(null), []);
   const finish = useCallback((r: Applied | null) => { setOpen(null); setProblem(null); done.current(r); }, []);
 
   const review = useCallback(async (d: Draft): Promise<Applied | null> => {
@@ -52,12 +53,14 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
     void _id;
     const route = kind(d.args);
     const plan = await postJson<MonPlan>(`/api/monitoring${route.path}/plan`, body);
+    done.current(null);
     setOpen({ d, plan, changed: !same(plan.changes, d.changes) });
     return new Promise<Applied | null>(resolve => { done.current = resolve; });
   }, [start]);
 
   async function apply() {
-    if (!open) return;
+    if (!open || going.current) return;
+    going.current = true;
     const route = MON[open.d.kind](open.d.args);
     const { id: _id, ...body } = open.d.args;
     void _id;
@@ -67,6 +70,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
       void qc.invalidateQueries({ queryKey: ["monitoring"] });
       finish({ message: `Applied: ${open.plan.title ?? open.d.title}.`, at: new Date().toISOString() });
     } catch (e) { setProblem(failure(e)); }
+    going.current = false;
     setBusy(false);
   }
 

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMe } from "../api/session";
+import { canDo } from "../api/useCan";
 import { deleteEmpty, failure, getJson, postJson } from "../api/http";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago } from "../features/shell/NoticeBell";
@@ -22,7 +24,8 @@ export function setup(client: Client, url: string, token: string): { where: stri
 }
 
 export function Connect() {
-  const qc = useQueryClient(), [ask, sheet] = useConfirm();
+  const qc = useQueryClient(), [ask, sheet] = useConfirm(), me = useMe().data;
+  const admin = canDo(me?.grants ?? [], "hub", "admin");
   const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/tokens", signal), retry: false });
   const [client, setClient] = useState<Client>("claude-code"), [name, setName] = useState(""), [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ client: Client; token: string } | null>(null), [problem, setProblem] = useState<string | null>(null);
@@ -53,7 +56,7 @@ export function Connect() {
       <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
       <pre className={h.mono} aria-label="Setup">{guide.text}</pre>
       <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
-    </div> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
+    </div> : !admin ? <p className={v.lede}>Ask an OmniKrux administrator to connect an agent for you.</p> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
       <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" /></label>
       <button type="submit" className={h.primary} disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>
@@ -61,7 +64,7 @@ export function Connect() {
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
       : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
-      : <ul className={v.group} aria-label="Connected agents">{mine.map(t => <li key={t.id} className={v.line}>
+      : <ul className={v.group} aria-label="All agents with assistant access">{mine.map(t => <li key={t.id} className={v.line}>
         <div className={v.lab}>{t.name}<small>{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
         <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button></li>)}</ul>}
     {sheet}

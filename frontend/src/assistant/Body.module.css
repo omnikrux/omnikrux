@@ -37,3 +37,5 @@
 .go { background:var(--okx-accent) !important; border-color:transparent !important; color:var(--okx-text-on-accent) !important; font-weight:600 !important; }
 .row button:disabled { opacity:.4; cursor:default; }
 .sub { margin:0; font-size:12px; color:var(--ink-3); }
+
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }

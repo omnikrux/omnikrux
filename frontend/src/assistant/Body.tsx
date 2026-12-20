@@ -28,7 +28,7 @@ export default function Body() {
   const [mode, setMode] = useState<Mode>("chat");
   const [conv, setConv] = useState<string | null>(() => localStorage.getItem(KEY_CONV));
   const [log, setLog] = useState<Entry[]>([]);
-  const [applied, setApplied] = useState<{ d: Draft; r: Applied }[]>([]);
+  const [applied, setApplied] = useState<{ d: Draft; r: Applied; conv: string | null }[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [alone, setAlone] = useState(false);
@@ -71,6 +71,7 @@ export default function Body() {
     const edit = (f: (e: Entry) => Entry) => setLog(l => l.map(e => e.id === mine.id ? f(e) : e));
     try {
       for await (const ev of streamTurn({ conversation_id: conv ?? undefined, text: words, context, model_id: model.v }, ctl.signal)) {
+        if (ctl.signal.aborted) break;
         if (ev.event === "id") { fresh.current = ev.data; setConv(ev.data); }
         else if (ev.event === "text") edit(e => ({ ...e, text: e.text + ev.data.text }));
         else if (ev.event === "tool") setLog(l => ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : [...l, entry("prep", "Preparing a change…")]) : [...l, entry("tool", `Read ${ev.data.read_from}`)]);
@@ -78,22 +79,25 @@ export default function Body() {
         else if (ev.event === "error") setLog(l => [...l, entry("error", ev.data.message)]);
       }
     } catch (e) { if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
+    if (stop.current !== ctl) return;
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
     void refresh();
-    box.current?.focus({ preventScroll: true });
+    // Focus returns to the box only when nothing else (a sheet, settings) holds it.
+    const at = document.activeElement;
+    if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
   }, [alone, busy, conv, ctx, model, refresh]);
 
   const submit = () => { const t = text; setText(""); void send(t); };
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
   const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
   const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };
-  const onReview = async (d: Draft) => { const r = await review(d); if (r) { setApplied(a => [...a, { d, r }]); void remove(d); } };
+  const onReview = async (d: Draft) => { const r = await review(d); if (r) { setApplied(a => [...a, { d, r, conv }]); void remove(d); } };
 
   // A change from the person's own agent (MCP) has no conversation and waits here too.
   const mine = proposals.filter(p => !p.conversation_id || p.conversation_id === conv) as Draft[];
   const ordered = [...proposals].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) as Draft[];
-  const diffs = ordered.filter(p => p.app === "monitoring" && (p.before !== undefined || p.after !== undefined));
+  const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
   const shown = tabs.some(t => t[0] === mode) ? mode : "chat";
 
@@ -131,11 +135,12 @@ export default function Body() {
           {!providers.isPending && !model && <p className={s.note}>No model is set up yet. <a href={settingsHash("assistant")}>Add one in the assistant settings.</a></p>}
           {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
           {log.length === 0 && model && <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>}
-          <ul className={s.log} aria-live="polite" aria-label="Conversation">
+          <ul className={s.log} aria-busy={busy} aria-label="Conversation">
             {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" && !e.text ? <span className={s.dots} role="status">Thinking…</span> : e.text}</li>)}
           </ul>
+          <p className={s.sr} role="status">{busy ? "" : [...log].reverse().find(e => e.k === "assistant")?.text}</p>
           {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
-          {applied.map(a => <Done key={a.d.id} title={a.d.title} result={a.r} onReverse={() => void send(`Prepare the reverse of the change you prepared: ${a.d.title}.`)} />)}
+          {applied.filter(a => a.conv === conv).map(a => <Done key={a.d.id} title={a.d.title} result={a.r} onReverse={() => void send(`Prepare the reverse of the change you prepared: ${a.d.title}.`)} />)}
         </>}
         {shown === "changes" && <ol className={s.seq} aria-label="Prepared changes, in order">{ordered.map(d => <li key={d.id}><Card draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} /></li>)}</ol>}
         {shown === "diff" && diffs.map(d => {
