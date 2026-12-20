@@ -11,7 +11,7 @@ vi.mock("../api/http", () => ({
   postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: vi.fn(),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
-vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
+vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => true }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
 afterEach(() => { cleanup(); put.mockReset(); post.mockReset(); });

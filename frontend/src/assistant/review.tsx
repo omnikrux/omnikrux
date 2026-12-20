@@ -18,7 +18,10 @@ const MON: Record<string, (a: Record<string, unknown>) => { path: string; method
 type Change = { path: string; before: unknown; after: unknown };
 interface MonPlan { title?: string; changes?: Change[]; affects?: unknown; before?: unknown; after?: unknown }
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const show = (v: unknown) => v === undefined ? "(none)" : typeof v === "string" ? v : JSON.stringify(v);
+const show = (v: unknown) => v == null ? "(none)" : typeof v === "string" ? v : JSON.stringify(v);
+// shortcut: only starts_at is ignored (it defaults to the time of planning), when to upgrade: another plan field that defaults to now.
+const stable = (c: Change[] | null | undefined, d: Draft) => d.args.starts_at === undefined ? c?.filter(x => x.path !== "starts_at") : c;
+const reach = (a: unknown) => { const r = a as { alerts?: number; rules?: unknown[] }; return typeof r?.alerts === "number" && Array.isArray(r.rules) ? `${r.alerts} firing alerts, ${r.rules.length} rules` : show(a); };
 const read = (d: Draft) => (d.prepared_after ?? []).map(p => ({ name: p.source, read_at: p.at }));
 /** Only Kubernetes and Monitoring changes can be applied from here; the other apps' packs only read. */
 export const canReview = (d: Draft) => d.app === "kubernetes" || (d.app === "monitoring" && d.kind in MON);
@@ -54,7 +57,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
     const route = kind(d.args);
     const plan = await postJson<MonPlan>(`/api/monitoring${route.path}/plan`, body);
     done.current(null);
-    setOpen({ d, plan, changed: !same(plan.changes, d.changes) });
+    setOpen({ d, plan, changed: !same(stable(plan.changes, d), stable(d.changes, d)) });
     return new Promise<Applied | null>(resolve => { done.current = resolve; });
   }, [start]);
 
@@ -75,9 +78,9 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
   }
 
   const sheet = open && (
-    <ReviewSheet title={open.plan.title ?? open.d.title} provider="monitoring" confirmLabel="Apply" onConfirm={() => void apply()} onCancel={() => finish(null)} busy={busy} error={problem}
+    <ReviewSheet title={open.plan.title ?? open.d.title} provider="monitoring" portal={false} confirmLabel="Apply" onConfirm={() => void apply()} onCancel={() => finish(null)} busy={busy} error={problem}
       origin={<WhyPrepared why={why(open.d)} sources={read(open.d)} changed={open.changed} />}
-      facts={open.plan.affects ? [["Who it reaches", show(open.plan.affects)]] : undefined}>
+      facts={open.plan.affects ? [["Who it reaches", reach(open.plan.affects)]] : undefined}>
       <ul aria-label="What changes">
         {(open.plan.changes ?? []).map(c => <li key={c.path}><code>{c.path}</code>: {show(c.before)} to {show(c.after)}</li>)}
       </ul>

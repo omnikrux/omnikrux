@@ -25,7 +25,7 @@ export function setup(client: Client, url: string, token: string): { where: stri
 
 export function Connect() {
   const qc = useQueryClient(), [ask, sheet] = useConfirm(), me = useMe().data;
-  const admin = canDo(me?.grants ?? [], "hub", "admin");
+  const admin = canDo(me?.grants ?? [], "omnikrux", "admin");
   const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/tokens", signal), retry: false });
   const [client, setClient] = useState<Client>("claude-code"), [name, setName] = useState(""), [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ client: Client; token: string } | null>(null), [problem, setProblem] = useState<string | null>(null);

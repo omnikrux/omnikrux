@@ -13,7 +13,7 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
   const [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const run = async () => { setBusy(true); setProblem(null); try { await onReview(draft); } catch (e) { setProblem(e instanceof Error ? e.message : "The change could not be planned again."); } setBusy(false); };
   const at = where(draft.target, draft);
-  const lines = draft.changes?.length ? draft.changes.map(c => `${c.path}: ${JSON.stringify(c.before) ?? "(none)"} to ${JSON.stringify(c.after)}`).join("\n") : null;
+  const lines = draft.changes?.length ? draft.changes.map(c => `${c.path}: ${c.before == null ? "(none)" : JSON.stringify(c.before)} to ${JSON.stringify(c.after)}`).join("\n") : null;
   return (
     <article className={s.card} aria-label={draft.title}>
       <header><strong>{draft.title}</strong>
