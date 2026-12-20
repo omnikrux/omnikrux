@@ -161,8 +161,10 @@ def test_kube_error_message_connector_error():
     key = aiohttp.client_reqrep.ConnectionKey("h", 1, False, None, None, None, None)
     exc = aiohttp.ClientConnectorError(key, OSError("connection refused"))
     message = kube_error_message(exc, "list pods")
-    assert message.startswith("Can't reach the cluster while trying to list pods: ")
-    assert "connection refused" in message
+    assert (
+        message == "Can't reach the cluster while trying to list pods. Check the network and retry."
+    )
+    assert "connection refused" not in message
 
 
 def test_kube_error_message_other_is_short_and_one_line():

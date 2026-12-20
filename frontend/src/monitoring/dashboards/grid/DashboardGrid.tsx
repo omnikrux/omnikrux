@@ -72,7 +72,7 @@ export function DashboardGrid({
   // In edit mode a panel's badge compares its draft alert with the saved one.
   const base = editor?.state.base.panels;
   const saved = useMemo(() => (base ? new Map(base.map((p) => [p.id, p.alert])) : null), [base]);
-  if (ordered.length === 0 && !edit) return <p className={s.empty}>This dashboard has no panels yet.</p>;
+  if (ordered.length === 0 && !edit) return <p className={s.empty}>This dashboard has no panels yet. Choose Edit to add one.</p>;
   return (
     <div className={s.frame}>
       <div ref={gridRef} className={s.grid} data-editing={edit ? "" : undefined}

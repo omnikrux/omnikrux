@@ -1,5 +1,6 @@
 // "Across OmniKrux": what the other apps know about the object a panel shows (the hub's `related` topic).
 // Only what an app answered is listed; an app that did not answer is named, never read as "nothing".
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../api/http";
 import s from "./Across.module.css";
@@ -25,6 +26,7 @@ export function useRelated(from: string, object: Related | null) {
 
 export function Across({ from, object }: { from: string; object: Related | null }) {
   const { data, isError, isPending } = useRelated(from, object);
+  const [open, setOpen] = useState<string[]>([]);
   if (object === null || isPending) return null;
   if (isError || !Array.isArray(data.apps)) return <section className={s.box} aria-label="Across OmniKrux"><h3>Across OmniKrux</h3><p className={s.quiet}>The other apps could not be asked just now.</p></section>;
   const found = data.apps.flatMap((a) => a.state === "answered" ? a.items.map((i) => ({ ...i, app: a.title })) : []);
@@ -39,13 +41,16 @@ export function Across({ from, object }: { from: string; object: Related | null 
         <div key={g}>
           <h4>{g}</h4>
           <ul>
-            {found.filter((i) => i.group === g).map((i) => (
+            {found.filter((i) => i.group === g).slice(0, open.includes(g) ? undefined : SHOWN).map((i) => (
               <li key={`${i.app}:${i.id}`} data-severity={i.severity ?? undefined}>
                 <a href={i.link}>{i.title}</a>
                 <span>{i.app}{i.detail ? `, ${i.detail}` : ""}</span>
               </li>
             ))}
           </ul>
+          {!open.includes(g) && found.filter((i) => i.group === g).length > SHOWN && (
+            <button type="button" className={s.more} onClick={() => setOpen([...open, g])}>Show {found.filter((i) => i.group === g).length - SHOWN} more</button>
+          )}
         </div>
       ))}
       {(missed.length > 0 || partly.length > 0) && (
@@ -58,4 +63,5 @@ export function Across({ from, object }: { from: string; object: Related | null 
   );
 }
 
+const SHOWN = 5;
 const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
