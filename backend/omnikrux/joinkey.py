@@ -115,8 +115,8 @@ class InternalGate:
 
 
 class JoinKeyGuard:
-    """An app's gate: only the hub talks to an app, so every path but `/api/health` (the
-    container's health check) needs the join key."""
+    """An app's gate: only the hub talks to an app, so every path but `/api/health` and
+    `/api/ready` (the container and pod probes) needs the join key."""
 
     def __init__(self, app: ASGIApp, *, key: str) -> None:
         self.app = app
@@ -125,7 +125,7 @@ class JoinKeyGuard:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
             scope["type"] in ("http", "websocket")
-            and scope.get("path") != "/api/health"
+            and scope.get("path") not in ("/api/health", "/api/ready")
             and not key_matches(scope, self.key)
         ):
             await refuse(scope, receive, send)
