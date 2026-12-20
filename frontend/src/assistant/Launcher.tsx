@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../api/http";
 import { appName } from "../features/shell/apps";
@@ -17,6 +17,9 @@ const WIN_KEY = "omnikrux.assistant.window";
 const PHONE = "(max-width: 767px)";
 
 /** The pill, and the window when it is not minimized. Admins see "Set up the assistant" until a provider exists; others see nothing until then (D3). */
+const watchPhone = (f: () => void) => { const m = window.matchMedia?.(PHONE); m?.addEventListener("change", f); return () => m?.removeEventListener("change", f); };
+const isPhone = () => window.matchMedia?.(PHONE).matches ?? false;
+
 export default function Launcher({ app, page }: { app: string; page?: string }) {
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
   useEffect(() => put({ base: { app, page } }), [app, page]);
@@ -71,17 +74,20 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });
     return () => { watch.disconnect(); cancelAnimationFrame(frame); put({ hold: false }); };
   }, [open]);
+  const phone = useSyncExternalStore(watchPhone, isPhone);
   if (!(configured || (admin && status.isFetched))) return null;
-  const phone = window.matchMedia?.(PHONE).matches ?? false;
-  if (configured && win.mode !== "min" && !hold) return <Suspense fallback={null}><Frame phone={phone} /></Suspense>;
+  const framed = configured && win.mode !== "min";
+  // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
+  const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
   // The pill sits where the window last was: its bottom right corner.
   const at = win.x !== undefined && win.y !== undefined && !phone ? { right: Math.max(8, innerWidth - win.x - (win.w ?? 420)), bottom: Math.max(8, innerHeight - win.y - (win.h ?? 620)) } : undefined;
-  return (
-    <button type="button" className={s.pill} style={at} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+  return (<>
+    {frame}
+    {(!framed || hold) && <button type="button" className={s.pill} style={at} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
       aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
       <Icon name="assistant" /><span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
       {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
       {count > 0 && <span className={s.wait} role="status"><i className={s.dot} aria-hidden="true" />{count} {count === 1 ? "change" : "changes"} waiting</span>}
-    </button>
-  );
+    </button>}
+  </>);
 }

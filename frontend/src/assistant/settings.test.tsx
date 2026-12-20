@@ -5,9 +5,9 @@ import { AssistantSettings } from "./Settings";
 
 const put = vi.fn(), post = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
-const tokenRows: unknown[] = [], del = vi.fn();
+const tokenRows: unknown[] = [], del = vi.fn(), broken = { connections: false };
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.includes("/connections") ? [{ token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }] : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
   postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
@@ -16,7 +16,7 @@ vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
 vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
-afterEach(() => { cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
+afterEach(() => { broken.connections = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
 
 it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
@@ -99,4 +99,12 @@ it("keeps the change switch off for a person who only reads, and says why", asyn
   expect(box.disabled).toBe(true);
   expect(screen.getByText(/Your role only reads/)).toBeTruthy();
   tokenRows.length = 0;
+});
+
+it("shows no switches and offers a retry when the connections could not be read", async () => {
+  agent(); broken.connections = true;
+  page();
+  expect(await screen.findByText(/The switches could not be read/)).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "What Laptop may do" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });

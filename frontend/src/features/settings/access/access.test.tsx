@@ -161,3 +161,17 @@ describe("People and roles", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });
+
+describe("Service tokens", () => {
+  it("keeps the one-time token on screen when the dimmed page is clicked", async () => {
+    serve("admin", false, null, { "POST /api/hub/tokens": { token: "okx_secret_value" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Create token" }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "ci" } });
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Create token" }).pop() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getAllByRole("button", { name: "Create token" }).pop()!);
+    const field = await screen.findByLabelText("Token");
+    expect((field as HTMLInputElement).value).toBe("okx_secret_value");
+    fireEvent.click(document.querySelector("[class*=overlay]")!);
+    expect(screen.queryByLabelText("Token")).not.toBeNull();
+  });
+});

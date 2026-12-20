@@ -21,6 +21,7 @@ export function useAcrossSearch(query: string, enabled: boolean): AcrossResult {
   const asks = enabled && q.length >= MIN_LETTERS;
   useEffect(() => {
     if (!asks) return;
+    setGot(null); // a retyped query shows as pending, never the last query's results
     const ctl = new AbortController();
     const timer = setTimeout(() => {
       getJson<Across<SearchItem>>(`/api/hub/across/search?${new URLSearchParams({ q })}`, ctl.signal).then(
