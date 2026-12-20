@@ -12,9 +12,10 @@ vi.mock("../api/http", () => ({
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }] } }) }));
-vi.mock("../api/useCan", () => ({ canDo: () => true }));
+const can = vi.fn((..._a: unknown[]) => true);
+vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
-afterEach(() => { cleanup(); put.mockReset(); post.mockReset(); });
+afterEach(() => { cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
 
 it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
@@ -55,10 +56,35 @@ it("shows the switches and revokes the hub token before it forgets the connectio
   tokenRows.push({ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] });
   del.mockResolvedValue(undefined);
   page();
-  expect((await screen.findByText(/Reads kubernetes, may prepare changes/)).textContent).toContain("Claude Code");
+  expect((await screen.findByText(/Claude Code\./)).textContent).toContain("Never used");
   fireEvent.click(screen.getByRole("button", { name: "Remove Laptop" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
   expect(del.mock.calls.map(c => c[0])).toEqual(["/api/hub/tokens/t1", "/api/assistant/connections/t1"]);
+  tokenRows.length = 0;
+});
+
+const agent = () => tokenRows.push({ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] });
+
+it("sends the whole switch list through the PUT when one is flipped", async () => {
+  agent(); put.mockResolvedValue({});
+  page();
+  const group = await screen.findByRole("group", { name: "What Laptop may do" });
+  expect((within(group).getByRole("checkbox", { name: "Read Kubernetes" }) as HTMLInputElement).checked).toBe(true);
+  expect((within(group).getByRole("checkbox", { name: "Read Email" }) as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(within(group).getByRole("checkbox", { name: "Read Email" }));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes", "read:email", "read:kubernetes"] }));
+  fireEvent.click(within(group).getByRole("checkbox", { name: "Read Kubernetes" }));
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes"] }));
+  tokenRows.length = 0;
+});
+
+it("keeps the change switch off for a person who only reads, and says why", async () => {
+  agent(); can.mockImplementation((_g: unknown, app: unknown, role: unknown) => app === "omnikrux" || role !== "operator");
+  page();
+  const box = await screen.findByRole("checkbox", { name: /Prepare changes/ }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  expect(box.disabled).toBe(true);
+  expect(screen.getByText(/Your role only reads/)).toBeTruthy();
   tokenRows.length = 0;
 });
