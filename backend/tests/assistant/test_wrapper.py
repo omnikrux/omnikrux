@@ -148,3 +148,20 @@ def test_field_names_ending_in_key_are_kept():
     assert mask_text("kind_key: deployments\npublic_key: ssh-ed25519") == (
         "kind_key: deployments\npublic_key: ssh-ed25519"
     )
+
+
+def test_a_secret_flag_hides_the_next_item():
+    assert mask(["--password", "hunter2", "--port", "80"]) == ["--password", HIDDEN, "--port", "80"]
+    assert mask(["--api-key", "k1", "--client-secret", "s1"]) == [
+        "--api-key", HIDDEN, "--client-secret", HIDDEN]  # fmt: skip
+    assert mask(["--name", "web"]) == ["--name", "web"]
+    assert mask(["--token", "--verbose"]) == ["--token", "--verbose"]
+    assert mask(["--password=x", "--token", "t"]) == [f"--password={HIDDEN}", "--token", HIDDEN]
+    assert mask(["--password", "-abc123", "--token", 12345]) == [
+        "--password",
+        HIDDEN,
+        "--token",
+        HIDDEN,
+    ]
+    assert mask(["--secret-name", "db", "--verbose"]) == ["--secret-name", "db", "--verbose"]
+    assert mask(["--password hunter2 --port 80"]) == [f"--password {HIDDEN} --port 80"]

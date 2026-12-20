@@ -5,6 +5,7 @@ import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
+import { usePeople } from "../features/settings/access/data";
 import h from "../features/settings/HubSettings.module.css";
 import v from "../features/settings/SettingsView.module.css";
 import { tokens, useProviders, type ModelInfo, type Prov } from "./api";
@@ -105,12 +106,14 @@ function Model({ p, m, edit }: { p: Prov; m: ModelInfo; edit: boolean }) {
 function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
   const mine = useQuery({ queryKey: ["assistant", "usage"], queryFn: ({ signal }) => getJson<Used>("/api/assistant/usage", signal), retry: false });
   const all = useQuery({ queryKey: ["assistant", "usage-all"], enabled: admin, queryFn: ({ signal }) => getJson<Used>("/api/assistant/usage/all", signal), retry: false });
+  const people = usePeople(admin);
   const name = (id: string) => list.find(p => p.id === id)?.name ?? id;
+  const who = (id: string) => people.data?.users.find(u => u.id === id)?.name || id;
   const rows = (admin ? all.data : mine.data)?.usage ?? [];
   return <section className={v.section} aria-labelledby="as-use">
     <div className={v.sh}><h2 id="as-use">Usage this month</h2></div>
     {(admin ? all : mine).isError ? <p role="alert" className={h.err}>Usage could not be read.</p> : rows.length === 0 ? <p className={v.notice}>Nothing used yet this month.</p>
-      : <ul className={v.group}>{rows.map((r, i) => <li key={i} className={v.line}><div className={v.lab}>{name(r.provider_id)}{r.person && <small>{r.person}</small>}</div><span className={v.val}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens</span></li>)}</ul>}
+      : <ul className={v.group}>{rows.map((r, i) => <li key={i} className={v.line}><div className={v.lab}>{name(r.provider_id)}{r.person && <small>{who(r.person)}</small>}</div><span className={v.val}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens</span></li>)}</ul>}
   </section>;
 }
 
