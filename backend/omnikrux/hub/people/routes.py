@@ -1025,7 +1025,8 @@ async def _my_tokens(people: People, who: Identity, *, live: bool = False) -> li
     return [
         t
         for t in await people.tokens(who.id)
-        if any(g["app"] == "assistant" for g in t["grants"])
+        if t["grants"]
+        and all(g["app"] == "assistant" for g in t["grants"])
         and not t["revoked_at"]
         and (not live or datetime.fromisoformat(t["expires_at"]) > now)
     ]

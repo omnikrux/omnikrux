@@ -227,10 +227,10 @@ async def test_a_token_made_through_my_tokens_reaches_mcp(asst, agent, tmp_path)
     serve(asst)
     hubs = _hub(tmp_path / "hub", signed_in=True)  # kept: closing the generator stops the hub
     hub = next(hubs)
-    person(hub, "ada", Grant("viewer", "assistant"))
+    uid = person(hub, "ada", Grant("viewer", "assistant"))
     made = hub.post("/api/hub/my-tokens", json={"name": "desk", "expires_in_days": 7}).json()
     who = hub.run(hub.app.state.people.token_identity(made["token"])).for_app("assistant")
-    assert (who.kind, who.owner) == ("token", who.owner) and who.owner
+    assert (who.kind, who.owner) == ("token", uid)
     client = httpx.AsyncClient(base_url=asst.base, timeout=30,
                                headers={"X-OmniKrux-Join-Key": KEY, HEADER: who.encode()})  # fmt: skip
     async with client:

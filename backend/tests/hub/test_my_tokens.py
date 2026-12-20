@@ -7,7 +7,7 @@ import pytest
 
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.people.gate import SESSION_COOKIE
-from omnikrux.security.identity import Grant
+from omnikrux.security.identity import Grant, Identity
 from tests.hub.test_sign_in import ISSUER, audited, make_token
 from tests.signin import sign_in
 
@@ -66,6 +66,11 @@ def test_a_person_lists_only_their_own_assistant_tokens(hub):
     other_app, _ = make_token(hub, {"role": "viewer", "app": "kubernetes"})
     ada = person(hub, "ada", Grant("operator", "assistant"))
     mine = hub.post("/api/hub/my-tokens", json=BODY).json()
+    maker = Identity("user", ada, "Ada", "ada", "sso", (Grant("operator", "assistant"),))
+    both = [Grant("viewer", "assistant"), Grant("viewer", "kubernetes")]
+    wide = hub.run(
+        hub.app.state.people.create_token("wide", maker, utcnow() + timedelta(days=1), both)
+    )[1]["id"]
     person(hub, "bo", Grant("viewer", "assistant"))
     his = hub.post("/api/hub/my-tokens", json=BODY | {"name": "bo's"}).json()
     assert [t["id"] for t in hub.get("/api/hub/my-tokens").json()] == [his["id"]]
@@ -74,6 +79,7 @@ def test_a_person_lists_only_their_own_assistant_tokens(hub):
     assert [t["id"] for t in hub.get("/api/hub/my-tokens").json()] == [mine["id"]]
     assert admin_made not in [t["id"] for t in hub.get("/api/hub/my-tokens").json()]
     assert other_app not in [t["id"] for t in hub.get("/api/hub/my-tokens").json()]
+    assert wide not in [t["id"] for t in hub.get("/api/hub/my-tokens").json()]  # a service token
     hub.delete(f"/api/hub/my-tokens/{mine['id']}")
     assert hub.get("/api/hub/my-tokens").json() == []
 
@@ -140,8 +146,6 @@ def test_expired_agents_do_not_count_toward_the_cap(hub):
     user = hub.run(people.sso_user(ISSUER, "ada", "ada@example.com", "Ada", []))
     assert user.id == ada
     past = utcnow() - timedelta(days=1)
-    from omnikrux.security.identity import Identity
-
     maker = Identity("user", ada, "Ada", "ada", "sso", (Grant("operator", "assistant"),))
     for _ in range(10):
         hub.run(people.create_token("old", maker, past, [Grant("operator", "assistant")]))
