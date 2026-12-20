@@ -10,6 +10,7 @@ and a destructive one needs the person to type its name. Errors before the strea
 HTTP answers; a provider that fails mid-turn is an `error` event, and nothing falls back to
 another provider (a fallback could send data somewhere the person did not choose)."""
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -52,6 +53,7 @@ VIEW_READS = 2  # tools the server runs itself for a model without tools (D7)
 DRAFT_HOURS = 24
 MAX_DRAFTS = 50  # waiting per person: an agent in a loop can't fill the disk
 LEFT_OUT = "[left out: it used data this provider may not receive]"
+KEEPALIVE_SECONDS = 15  # a proxy cuts a stream that is silent for 60 s
 CHAT_SECONDS = 120  # the longest pause in a model's stream; `state.chat_seconds` in tests
 
 BASE_RULES = """You help people run OmniKrux, a console for Kubernetes, monitoring, cloud, \
@@ -250,6 +252,20 @@ class Turn:
             return wrap(name, moment, {"error": message_of(answer, status)}), event
         return wrap(name, moment, shape(mask(answer), tool["shape"])), event
 
+    async def waiting(self, session=None) -> int:
+        async def count(s) -> int:
+            return await s.scalar(select(func.count()).select_from(Draft).where(
+                Draft.person == self.me.person, Draft.expires_at > utcnow(self.state)))  # fmt: skip
+
+        if session is not None:
+            return await count(session)
+        async with self.state.sessionmaker() as s:
+            return await count(s)
+
+    def full(self, name: str) -> str:
+        said = f"{MAX_DRAFTS} changes already wait for review. Ask the person to review them first."
+        return wrap(name, iso(utcnow(self.state)), {"not_prepared": said})
+
     async def change_tool(self, name: str, app: str, change: dict, args: Any):
         """(text for the model, draft or None)."""
         if problem := args_problem(change["args_schema"], args, flat=False):
@@ -261,12 +277,10 @@ class Turn:
             path, body = fill(change["plan"]["path"], args)
         except ValueError as exc:
             return f"Those arguments can't be used: {exc}.", None
-        async with self.state.sessionmaker() as session:
-            waiting = await session.scalar(select(func.count()).select_from(Draft).where(
-                Draft.person == self.me.person, Draft.expires_at > utcnow(self.state)))  # fmt: skip
-        if waiting >= MAX_DRAFTS:
-            said = f"{MAX_DRAFTS} changes already wait for review. Ask the person to review them first."
-            return wrap(name, iso(utcnow(self.state)), {"not_prepared": said}), None
+        if (
+            await self.waiting() >= MAX_DRAFTS
+        ):  # a cheap early check; the real one is under the lock
+            return self.full(name), None
         self.apps.add(app)
         status, answer = await self.state.assistant_hub.call(
             "POST", app, path, self.identity, body=body
@@ -295,7 +309,11 @@ class Turn:
             prepared_after=list(sources.values()), source=self.source, created_at=created,
             expires_at=created + timedelta(hours=DRAFT_HOURS),
         )  # fmt: skip
-        async with self.state.sessionmaker() as session:
+        async with self.state.writing, self.state.sessionmaker() as session:
+            if (
+                await self.waiting(session) >= MAX_DRAFTS
+            ):  # parallel calls all passed the first check
+                return self.full(name), None
             session.add(draft)
             await session.commit()
         said = {
@@ -353,15 +371,19 @@ async def turn(body: TurnIn, request: Request):
             raise fail(429, "cap_reached", f"This month's limit for {p.name} is used up.")
         history: list[Message] = []
         conversation = None
+        keep = await setting(session, "retention_days", RETENTION_DAYS) > 0
         if body.conversation_id:
             conversation = await session.get(Conversation, body.conversation_id)
-            if conversation is None or conversation.person != me.person:
+            # nothing is kept: the open window's id points at a purged conversation, start afresh
+            if (conversation is None and keep) or (
+                conversation and conversation.person != me.person
+            ):
                 raise fail(404, "not_found", "No such conversation.")
-            history = list((await session.execute(
-                select(Message).where(Message.conversation_id == conversation.id)
-                .order_by(Message.id.desc()).limit(HISTORY)
-            )).scalars())[::-1]  # fmt: skip
-        keep = await setting(session, "retention_days", RETENTION_DAYS) > 0
+            if conversation:
+                history = list((await session.execute(
+                    select(Message).where(Message.conversation_id == conversation.id)
+                    .order_by(Message.id.desc()).limit(HISTORY)
+                )).scalars())[::-1]  # fmt: skip
         t = Turn(request, body, p, model)
         t.team = await setting(session, "team_instructions", "")
         t.mine = (await setting(session, f"instructions:{me.person}", ""))[:MY_INSTRUCTIONS]
@@ -390,9 +412,30 @@ async def turn(body: TurnIn, request: Request):
     if t.conversation_id:
         headers["X-Conversation-Id"] = t.conversation_id
     return StreamingResponse(
-        events(t, history, key, model_name, seconds), media_type="text/event-stream",
+        kept_alive(events(t, history, key, model_name, seconds)), media_type="text/event-stream",
         headers=headers,
     )  # fmt: skip
+
+
+async def kept_alive(source):
+    """`source`, with an SSE comment whenever it is quiet for KEEPALIVE_SECONDS."""
+    ahead = None
+    try:
+        while True:
+            ahead = ahead or asyncio.ensure_future(anext(source))
+            done, _ = await asyncio.wait({ahead}, timeout=KEEPALIVE_SECONDS)
+            if not done:
+                yield ": keep\n\n"
+                continue
+            task, ahead = ahead, None
+            try:
+                yield task.result()
+            except StopAsyncIteration:
+                return
+    finally:
+        if ahead is not None:  # the client left: let the turn save what it has
+            ahead.cancel()
+            await asyncio.gather(ahead, return_exceptions=True)
 
 
 def left_out(t: Turn, m: Message) -> bool:
@@ -444,7 +487,8 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
 
 async def events(t: Turn, history: list[Message], key: str | None, model: str, seconds: float):
     state = t.state
-    answer, sent, reported, estimated, error, stopped = "", "", 0, False, None, False
+    round_start = 0
+    answer, sent, reported, estimated, error, stopped = "", 0, 0, False, None, False
     pending = False  # a round under way: if it is cut, its tokens are estimated
     try:
         # an app this provider may not see is not even asked for its pack
@@ -462,9 +506,9 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
         messages.append({"role": "user", "content": t.body.text})
         for _ in range(ROUNDS):
             offered = t.offered() if t.mode != "none" else []
-            sent += json.dumps(messages) + json.dumps(offered)
+            sent += len(json.dumps(messages)) + len(json.dumps(offered))
             result = chat.Round(stopped=True)
-            pending = True
+            round_start, pending = len(answer), True
             async for kind, value in chat.stream(
                 state.egress, t.p, key, model, messages, offered, t.mode, seconds
             ):
@@ -504,6 +548,8 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
             yield sse("text", {"text": line})
     except chat.ProviderDown as exc:
         error = str(exc.args[0])
+        if len(answer) == round_start:  # a refused call spent nothing
+            pending = False
     except Exception:
         log.exception("assistant turn failed")
         error = "Something went wrong in this turn."
