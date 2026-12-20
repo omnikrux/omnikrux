@@ -24,7 +24,8 @@ class FakeLLM:
     reply: str = "Hello from the fake model."
     tool_call: dict | None = None  # {"name":..., "arguments": {...}} for a native tool answer
     # One answer per streamed round, taken in order: {"text": str, "calls": [{"name",
-    # "arguments"}], "cut": bool (the stream stops with no end)}; empty: `reply` every time.
+    # "arguments"}], "cut": bool (the stream stops with no end)}, or a function of the request
+    # body that returns one (a model that acts on what it read); empty: `reply` every time.
     script: list[dict] = field(default_factory=list)
     seen: list[dict] = field(default_factory=list)  # every request: path, auth, host, body
 
@@ -38,8 +39,9 @@ class FakeLLM:
             if llm.key is not None and said not in (f"Bearer {llm.key}", llm.key):
                 raise HTTPException(401, "bad key")
 
-        def next_round() -> dict:
-            return llm.script.pop(0) if llm.script else {"text": llm.reply}
+        def next_round(body: dict) -> dict:
+            turn = llm.script.pop(0) if llm.script else {"text": llm.reply}
+            return turn(body) if callable(turn) else turn
 
         @api.get("/v1/models")
         async def models(request: Request):
@@ -90,7 +92,7 @@ class FakeLLM:
                 answer = {"choices": [{"message": message, "finish_reason": "stop"}]}
                 return {**answer, **({"usage": usage} if usage else {})}
 
-            turn = next_round()
+            turn = next_round(body)
 
             async def stream():
                 for word in (turn.get("text") or "").split(" "):
@@ -123,7 +125,7 @@ class FakeLLM:
             note(request, body)
             if llm.fail_chat:
                 return JSONResponse({"type": "error"}, status_code=500)
-            turn = next_round()
+            turn = next_round(body)
 
             def event(data: dict) -> str:
                 return f"event: {data['type']}\ndata: {json.dumps(data)}\n\n"
