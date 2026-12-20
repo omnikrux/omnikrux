@@ -340,6 +340,7 @@ function FreshInstall({ charts, gate, onReview, others }: {
   others: ReactNode;
 }) {
   const [picked, setPicked] = useState<Component[]>([]);
+  const { planning } = useInstallReviews();
   const pick = (c: Component, on: boolean) => setPicked((now) => COMPONENTS.filter((x) => (x === c ? on : now.includes(x))));
   return (
     <>
@@ -359,7 +360,7 @@ function FreshInstall({ charts, gate, onReview, others }: {
       <div className={s.actions}>
         <button type="button" className={s.primary} disabled={picked.length === 0 || !gate.available || !gate.idle}
           title={!gate.available ? gate.title : undefined} onClick={onReview(picked)}>
-          Review install…
+          {planning ? "Reading the cluster…" : "Review install…"}
         </button>
       </div>
       {others}

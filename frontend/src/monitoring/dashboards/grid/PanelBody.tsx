@@ -5,7 +5,7 @@ import type { PanelDataResult, PanelRun } from "../runPanel";
 import type { PanelSpec } from "../schema";
 import { usePanelEmptyState } from "../emptyReason";
 import { LOG_QUERY_IN_CHART, LOGS_NEED_LOKI, logQueryInChart, metricQueryInLogs } from "../logQueries";
-import { PANEL_COPY, PanelFailure, PanelNote, PanelWait } from "./PanelState";
+import { PANEL_COPY, PanelFailure, PanelLoading, PanelNote, PanelWait } from "./PanelState";
 
 const ChartView = lazy(() => import("../../charts"));
 
@@ -79,7 +79,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
   const holding = useHeldWords(empty && !logsInChart && !metricsInLogs, (pending || !settled) && reason === null, reason !== null);
   // Waiting on variables, nothing read yet, or the last thing kept is from before this panel had a run.
   if (waiting || data === null || (data.state === "noQuery" && run.requests.length > 0)) {
-    return <PanelNote text={PANEL_COPY.loading} busy />;
+    return <PanelLoading />;
   }
   // Whatever it answered, a chart cannot draw lines. A failure still says what failed.
   if (logsInChart && data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery") {
@@ -104,7 +104,7 @@ export function PanelBody({ panel, run, result, waiting, changeId, animate, comp
       return <PanelFailure kind={data.big ? "big" : "error"} reason={data.problems[0]} />;
     default:
       return (
-        <Suspense fallback={<PanelNote text={PANEL_COPY.loading} busy />}>
+        <Suspense fallback={<PanelLoading />}>
           {/* Refreshes and time changes never animate: only a newer edit count morphs (F28). */}
           <ChartView panel={panel} data={data} range={run.range} animate={animate} changeId={changeId} step={run.step} />
         </Suspense>

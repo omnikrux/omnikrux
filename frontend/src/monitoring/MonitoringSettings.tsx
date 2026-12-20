@@ -7,6 +7,6 @@ import { SettingsNote } from "./SettingsNote";
 export function MonitoringSettings() {
   return <SettingsNote title="Install settings">
     <p>Install settings are chosen in the review that opens when you install or change tools. Open a project in <a href="#/monitoring">Monitoring</a> and choose Open Monitoring tools on its page.</p>
-    <p>Notification channels are shared with the other apps: <a href="#/settings/channels">open Channels</a>.</p>
+    <p>Where do alerts go? Monitoring alerts go to the contact points of its own Alertmanager: <a href="#/monitoring/alerts">open Alerts</a> and choose Contact points. Reminders from the other apps go to the notification channels: <a href="#/settings/channels">open Channels</a>.</p>
   </SettingsNote>;
 }

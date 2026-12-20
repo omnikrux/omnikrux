@@ -98,6 +98,8 @@ const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ 
 const findInMonitoring = () => window.dispatchEvent(new Event("omnikrux:monitoring-find"));
 const MONITORING_FIND_BOX = { hint: "projects, dashboards, sources…", label: "Find in Monitoring", prompt: "/", keys: "/ Control+K" };
 
+// Three "not responding" answers inside 30 s blank an app; fewer show a strip for 8 s.
+const HITS_WINDOW = 30_000;
 export function Shell() {
   const client = useQueryClient();
   const { ws, dispatch, loadProblem, saveProblem, dismissLoadProblem } = useWorkspace();
@@ -159,17 +161,25 @@ export function Shell() {
   const noAccess = current !== "today" && current !== "audit" && current !== "settings" && !anyRole;
   // Cloud, Compliance and Security take no props from the shell.
   const infra = current === "infra" || current === "compliance" || current === "secops";
-  const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, number>>(new Map());
-  // A forwarded call answered "app not responding": show that app's page now, before the list catches up.
+  // The times each app answered "app not responding" lately. One answer keeps the page and shows a strip while the
+  // hub list is read again (it blanks the page itself when the app really is down); three in 30 s blank it here.
+  const [forcedDown, setForcedDown] = useState<ReadonlyMap<string, readonly number[]>>(new Map());
   useEffect(() => {
     const onDown = (e: Event) => {
       const title = (e as CustomEvent<string>).detail;
       const id = hubApps?.find(a => a.title === title)?.id;
-      if (id) setForcedDown(old => new Map(old).set(id, Date.now()));
+      if (!id) return;
+      const now = Date.now();
+      // A page's burst of failed calls is one hit: answers within a second of the last do not count.
+      setForcedDown(old => { const h = (old.get(id) ?? []).filter(t => now - t < HITS_WINDOW); return now - h.at(-1)! < 1000 /* NaN when there is none */ ? old : new Map(old).set(id, [...h, now]); });
+      void hub.refetch(); // the query client keeps refetch stable
     };
     window.addEventListener(APP_UNRESPONSIVE, onDown);
     return () => window.removeEventListener(APP_UNRESPONSIVE, onDown);
   }, [hubApps]);
+  const hits = forcedDown.get(current)?.filter(t => Date.now() - t < HITS_WINDOW) ?? [];
+  // The strip hides itself after 8 s (a CSS animation, started again by each new answer through its key).
+  const reconnecting = hits.length > 0 && hits.length < 3;
   const retryApp = useCallback((id: string) => {
     setForcedDown(old => { const next = new Map(old); next.delete(id); return next; });
     void hub.refetch();
@@ -386,13 +396,14 @@ export function Shell() {
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
+            {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
             {kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
               ) : noAccess ? <AppStop title={`No access to ${appById(current)!.title} yet`} text={`Ask an administrator to grant you a role on ${appById(current)!.title}.`} />
                 : (
-                <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={(forcedDown.get(current) ?? 0) > hub.dataUpdatedAt || (forcedDown.has(current) && appById(current)!.state !== "running")}
+                <AppHost app={appById(current)!} hubVersion={hub.data!.hub.version} down={hits.length >= 3}
                   onRetry={() => retryApp(current)} onSettings={() => openAppSettings("apps")}
                   render={(Entry) => kube ? (
                     <>

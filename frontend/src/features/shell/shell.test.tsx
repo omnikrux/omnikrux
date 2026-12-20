@@ -1442,14 +1442,24 @@ it("a Monitoring that needs a newer hub shows that page and never loads its scre
   expect(screen.queryByText("Loading Monitoring…")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
 });
-it("a forwarded 503 app_not_responding switches the open app to the not responding page", async () => {
+it("one forwarded 503 app_not_responding keeps the app and shows a strip, three switch to the not responding page", async () => {
   renderShell();
   fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
   expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeTruthy();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(
     JSON.stringify({ detail: { code: "app_not_responding", message: "Monitoring is not responding." } }),
     { status: 503, headers: { "content-type": "application/json" } })));
-  await act(async () => { await getJson("/api/monitoring/sources").catch(() => {}); });
+  const hit = () => act(async () => { await getJson("/api/monitoring/sources").catch(() => {}); });
+  await hit();
+  await hit();
+  expect(await screen.findByText("Reconnecting…")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Monitoring" })).toBeTruthy();
+  // Two quick answers were one burst: the app stays. Answers a second apart count.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  try {
+    vi.setSystemTime(Date.now() + 1100); await hit();
+    vi.setSystemTime(Date.now() + 1100); await hit();
+  } finally { vi.useRealTimers(); }
   expect(await screen.findByRole("heading", { name: "Monitoring is not responding" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
 });

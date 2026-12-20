@@ -165,6 +165,8 @@ export function InstallReviewHost({ children, place }: {
   const nextId = useRef(0);
   const region = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  /** The server is building a plan (it reads the cluster, 10 to 20 s): the buttons that asked say so. */
+  const [planning, setPlanning] = useState(false);
   /** The review on screen, for the dialog's callbacks (they may run after a re-render). */
   const shown = useRef<Open | null>(null);
   /** Ends the review on screen. */
@@ -212,11 +214,14 @@ export function InstallReviewHost({ children, place }: {
 
   const runOne = useCallback(async (item: Item): Promise<InstallOutcome> => {
     let first: Omit<Open, "item"> | "done";
+    setPlanning(true);
     try {
       first = await planFor(item);
     } catch (err) {
       say("failed", reviewFailedWords(item.kind, nameOf(item.clusterId)), failure(err));
       return "failed";
+    } finally {
+      setPlanning(false);
     }
     if (!alive.current) {
       if (first !== "done") discardPlans([first.plan.plan_id]);
@@ -276,7 +281,8 @@ export function InstallReviewHost({ children, place }: {
     uninstall: (clusterId, focusAfter) => request({ kind: "uninstall", clusterId, components: [], focusAfter }),
     contacts: (clusterId, focusAfter) => request({ kind: "contacts", clusterId, components: [], focusAfter }),
     turn,
-  }), [request, turn]);
+    planning,
+  }), [request, turn, planning]);
 
   /** Follows the job of the review on screen once it closes (nothing to follow without one). */
   const watch = useCallback(() => {
