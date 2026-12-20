@@ -81,6 +81,9 @@ TOO_MANY_PLANS = (
     "Too many reviews are open. Wait 5 minutes for unused ones to expire, then try again."
 )
 
+ENVIRONMENT_CHANGED = (
+    "This cluster's environment changed since the review. Review the change again."
+)
 EXPIRED = "This change expired or was already applied. Review it again."
 CONFLICT = "{kind} {name} changed since you reviewed this change. Review it again."
 TYPE_TO_CONFIRM = "Type {name} to confirm"
@@ -731,6 +734,12 @@ async def apply_action(plan_id: str, body: ApplyIn, request: Request) -> ApplyOu
         raise HTTPException(status_code=422, detail=" ".join(seen.planned.blocked))
     if seen.confirm_text is not None and body.confirm_text != seen.confirm_text:
         raise HTTPException(status_code=422, detail=TYPE_TO_CONFIRM.format(name=seen.confirm_text))
+    try:  # the approval rule comes from the environment: a change since the review voids it
+        now = (await state.registry.get(seen.target.cluster_id)).environment
+    except KeyError:
+        raise HTTPException(status_code=404, detail=EXPIRED) from None
+    if now != seen.cluster.environment:
+        raise HTTPException(status_code=409, detail=ENVIRONMENT_CHANGED)
     # Checked again: grants may have changed since the review. A plan the Monitoring app built
     # carries no caller to check (its own checks come with its sign-in work).
     identity = identity_of(request) if seen.checked else None

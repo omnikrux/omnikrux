@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.actions import authz
 from omnikrux.actions.pipeline import (
+    ENVIRONMENT_CHANGED,
     ApplyOut,
     ClusterRef,
     Diff,
@@ -410,6 +411,21 @@ async def approve(request_id: str, body: DecisionIn, request: Request) -> ApplyO
             req, "failed", approver.name, reason=reason, message=NO_ACCESS, **_by(approver)
         )
         raise HTTPException(status_code=409, detail=NO_ACCESS)
+    try:  # the rule that asked for this approval came from the environment at the review
+        moved = (await state.registry.get(req.plan.target.cluster_id)).environment
+        moved = moved != req.plan.cluster.environment
+    except KeyError:
+        moved = True
+    if moved:
+        store.decided(
+            req,
+            "failed",
+            approver.name,
+            reason=reason,
+            message=ENVIRONMENT_CHANGED,
+            **_by(approver),
+        )
+        raise HTTPException(status_code=409, detail=ENVIRONMENT_CHANGED)
     flag = _sign_in(approver)
     started = True
 

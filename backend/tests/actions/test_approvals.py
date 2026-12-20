@@ -424,3 +424,32 @@ async def test_the_approver_follows_a_drain_read_only(env, switch, monkeypatch):
             assert (await client.get(f"/api/actions/jobs/{job_id}")).status_code == status
     async with as_caller(env, sam) as client:  # read only: the approver can't stop it
         assert (await client.post(f"/api/actions/jobs/{job_id}/cancel")).status_code == 404
+
+
+async def test_apply_refused_when_cluster_turned_production(env, switch):
+    from omnikrux.clusters.models import Environment
+
+    who = operator(env, "pat", "dev-a")
+    body = {"action": "scale", "target": target(env, "dev-a"), "params": {"replicas": 3}}
+    async with as_caller(env, who) as client:
+        planned = (await client.post("/api/actions/plan", json=body)).json()
+        await env.app.state.registry.set_environment(env.ids["dev-a"], Environment.PRODUCTION)
+        r = await client.post(f"/api/actions/{planned['plan_id']}/apply", json={"reason": WHY})
+    assert r.status_code == 409 and "environment changed" in r.json()["detail"]
+    assert replicas(env, "dev-a") == 2
+    planned, applied = await ask(
+        env, who, "dev-a"
+    )  # planned afresh: now it waits for a second person
+    assert applied.json()["outcome"] == "pending"
+
+
+async def test_waiting_approval_refused_when_the_environment_changed(env, switch):
+    from omnikrux.clusters.models import Environment
+
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
+    await env.app.state.registry.set_environment(env.ids["prod-east"], Environment.DEVELOPMENT)
+    r = await decide(env, sam, request_id, "approve", "Looks right")
+    assert r.status_code == 409 and "environment changed" in r.json()["detail"]
+    assert replicas(env) == 2
