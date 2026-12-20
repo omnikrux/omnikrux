@@ -217,3 +217,26 @@ async def test_switches_are_the_persons_own(asst, agent, as_role):
     assert bad.status_code == 422
     assert (await ada.delete("/api/assistant/connections/t-1")).status_code == 204
     assert [c["token_id"] for c in (await ada.get("/api/assistant/connections")).json()] == ["t-2"]
+
+
+async def test_a_token_made_through_my_tokens_reaches_mcp(asst, agent, tmp_path):
+    """The hub's own identity for a person's token, as it sends it on: Viewer gets no changes."""
+    from tests.hub.conftest import _hub
+    from tests.hub.test_my_tokens import person
+
+    serve(asst)
+    hubs = _hub(tmp_path / "hub", signed_in=True)  # kept: closing the generator stops the hub
+    hub = next(hubs)
+    uid = person(hub, "ada", Grant("viewer", "assistant"))
+    made = hub.post("/api/hub/my-tokens", json={"name": "desk", "expires_in_days": 7}).json()
+    who = hub.run(hub.app.state.people.token_identity(made["token"])).for_app("assistant")
+    assert (who.kind, who.owner) == ("token", uid)
+    client = httpx.AsyncClient(base_url=asst.base, timeout=30,
+                               headers={"X-OmniKrux-Join-Key": KEY, HEADER: who.encode()})  # fmt: skip
+    async with client:
+        await rpc(client, "ping")
+        await switches(asst, ["read:kubernetes", "changes"], token_id=who.id, person=who.owner)
+        listed = await names(client)
+        assert any(n.startswith("kubernetes__") for n in listed)
+        assert not any("__prepare_" in n for n in listed)
+    hubs.close()

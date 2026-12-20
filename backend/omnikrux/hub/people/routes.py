@@ -10,7 +10,7 @@ import re
 import time
 from collections import deque
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from html import escape
 from typing import Any, Literal
 from urllib.parse import quote
@@ -56,6 +56,7 @@ from omnikrux.security.identity import (
     can,
     identity_of,
     require,
+    signed_out,
 )
 
 log = logging.getLogger(__name__)
@@ -910,6 +911,11 @@ class TokenIn(BaseModel):
     grants: list[GrantIn] = Field(min_length=1, max_length=50)
 
 
+class MyTokenIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    expires_in_days: int = Field(ge=1, le=MAX_TOKEN_DAYS)
+
+
 def _within(maker: Identity, grant: Grant) -> bool:
     return can(
         maker,
@@ -919,6 +925,57 @@ def _within(maker: Identity, grant: Grant) -> bool:
         namespace=grant.namespace,
         environment=grant.environment,
     )
+
+
+MY_TOKEN_LIMIT = 10
+
+
+async def _issue(
+    request: Request, maker: Identity, name: str, days: int, grants: list[Grant], *, limit: int = 0
+) -> dict[str, Any]:
+    """Makes and audits a token (`limit` caps the maker's live assistant ones); the answer holds
+    the secret once."""
+    people = _people(request)
+    async with people.switching:  # turning on caps tokens: none made meanwhile may escape it
+        strict = await people.strict()
+        if strict and days > STRICT_TOKEN_DAYS:
+            raise _fail(
+                422,
+                "token_too_long",
+                f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
+            )
+        if limit and len(await _my_tokens(people, maker, live=True)) >= limit:
+            raise _fail(
+                409,
+                "too_many_tokens",
+                f"You have {limit} connected agents. Remove one first.",
+            )
+        expires = utcnow() + timedelta(days=days)
+        async with audited_change(
+            request,
+            "token_create",
+            "Token",
+            name,
+            {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
+        ):
+            secret, out = await people.create_token(name, maker, expires, grants)
+    if strict and any(g.role == "admin" for g in grants):
+        await security_event(
+            request.app.state, f"Token {name} was made with Admin", bell_when_off=False
+        )
+    return out | {"token": secret}
+
+
+async def _revoke(request: Request, token: dict[str, Any] | None) -> Response:
+    if token is None or token["revoked_at"]:
+        raise _fail(404, "not_found", "No such token, or it was already revoked.")
+    async with audited_change(
+        request, "token_revoke", "Token", token["name"], {"token": token["id"]}
+    ):
+        if await _people(request).revoke_token(token["id"]) is None:
+            raise _fail(404, "not_found", "No such token, or it was already revoked.")
+    request.app.state.streams.check_soon()
+    return Response(status_code=204)
 
 
 @router.get("/api/hub/tokens")
@@ -941,42 +998,61 @@ async def create_token(body: TokenIn, request: Request) -> dict[str, Any]:
             f"A token can't have more than you: you don't hold {first.role.title()} on "
             f"{first.cluster or first.environment or APP_TITLES.get(first.app, first.app)}.",
         )
-    people = _people(request)
-    async with people.switching:  # turning on caps tokens: none made meanwhile may escape it
-        strict = await people.strict()
-        if strict and body.expires_in_days > STRICT_TOKEN_DAYS:
-            raise _fail(
-                422,
-                "token_too_long",
-                f"Compliance mode is on: a token lasts at most {STRICT_TOKEN_DAYS} days.",
-            )
-        expires = utcnow() + timedelta(days=body.expires_in_days)
-        async with audited_change(
-            request,
-            "token_create",
-            "Token",
-            body.name,
-            {"expires_at": expires.isoformat(), "grants": [g.out() for g in grants]},
-        ):
-            secret, out = await people.create_token(body.name, maker, expires, grants)
-    if strict and any(g.role == "admin" for g in grants):
-        await security_event(
-            request.app.state, f"Token {body.name} was made with Admin", bell_when_off=False
-        )
-    return out | {"token": secret}
+    return await _issue(request, maker, body.name, body.expires_in_days, grants)
 
 
 @router.delete("/api/hub/tokens/{token_id}", status_code=204)
 async def revoke_token(token_id: str, request: Request) -> Response:
-    people = _people(request)
-    token = next((t for t in await people.tokens() if t["id"] == token_id), None)
-    if token is None or token["revoked_at"]:
-        raise _fail(404, "not_found", "No such token, or it was already revoked.")
-    async with audited_change(request, "token_revoke", "Token", token["name"], {"token": token_id}):
-        if await people.revoke_token(token_id) is None:
-            raise _fail(404, "not_found", "No such token, or it was already revoked.")
-    request.app.state.streams.check_soon()
-    return Response(status_code=204)
+    token = next((t for t in await _people(request).tokens() if t["id"] == token_id), None)
+    return await _revoke(request, token)
+
+
+# A person's own agent tokens (Assistant, MCP): never more than they hold there
+
+
+def _person(request: Request) -> Identity:
+    """The caller when a signed-in person: a service token never makes tokens."""
+    who = identity_of(request)
+    if who is None:
+        raise signed_out()
+    if who.kind == "token":
+        raise _fail(403, "forbidden", "A service token can't make other tokens.")
+    return who
+
+
+async def _my_tokens(people: People, who: Identity, *, live: bool = False) -> list[dict[str, Any]]:
+    now = utcnow()
+    return [
+        t
+        for t in await people.tokens(who.id)
+        if t["grants"]
+        and all(g["app"] == "assistant" for g in t["grants"])
+        and not t["revoked_at"]
+        and (not live or datetime.fromisoformat(t["expires_at"]) > now)
+    ]
+
+
+@router.get("/api/hub/my-tokens")
+async def list_my_tokens(request: Request) -> list[dict[str, Any]]:
+    return await _my_tokens(_people(request), _person(request))
+
+
+@router.post("/api/hub/my-tokens", status_code=201)
+async def create_my_token(body: MyTokenIn, request: Request) -> dict[str, Any]:
+    maker = _person(request)
+    if not can(maker, "assistant", "viewer"):
+        raise _fail(403, "no_assistant", "You need access to the Assistant to connect an agent.")
+    role = "operator" if can(maker, "assistant", "operator") else "viewer"
+    return await _issue(
+        request, maker, body.name, body.expires_in_days, [Grant(role, "assistant")],
+        limit=MY_TOKEN_LIMIT,
+    )  # fmt: skip
+
+
+@router.delete("/api/hub/my-tokens/{token_id}", status_code=204)
+async def revoke_my_token(token_id: str, request: Request) -> Response:
+    mine = await _my_tokens(_people(request), _person(request))
+    return await _revoke(request, next((t for t in mine if t["id"] == token_id), None))
 
 
 # Invites: with single sign-on off, an administrator invites a person with a one-time link

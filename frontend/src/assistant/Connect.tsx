@@ -57,9 +57,8 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
 
 export function Connect() {
   const qc = useQueryClient(), [ask, sheet] = useConfirm(), me = useMe().data;
-  const admin = canDo(me?.grants ?? [], "omnikrux", "admin");
   const viewer = !APPS.some(([a]) => canDo(me?.grants ?? [], a, "operator"));
-  const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/tokens", signal), retry: false });
+  const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/my-tokens", signal), retry: false });
   // The switches the agent was given (X86): what it may read and whether it may prepare changes.
   const conns = useQuery({ queryKey: ["assistant", "connections"], queryFn: ({ signal }) => getJson<Conn[]>("/api/assistant/connections", signal), retry: false });
   const byToken = new Map((conns.data ?? []).map(c => [c.token_id, c]));
@@ -72,7 +71,7 @@ export function Connect() {
     setBusy(true); setProblem(null);
     try {
       // The token lives in this component's state only: it is not cached and cannot be read again.
-      const out = await postJson<{ token: string }>("/api/hub/tokens", { name: name.trim(), expires_in_days: 90, grants: [{ role: "operator", app: "assistant", scope: null }] });
+      const out = await postJson<{ token: string }>("/api/hub/my-tokens", { name: name.trim(), expires_in_days: 90 });
       setMade({ client, token: out.token }); setName("");
       void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });
       void qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
@@ -84,7 +83,7 @@ export function Connect() {
     setProblem(null);
     try {
       // The hub token goes first: a live token would get its default switches back on its next call.
-      await deleteEmpty(`/api/hub/tokens/${encodeURIComponent(t.id)}`);
+      await deleteEmpty(`/api/hub/my-tokens/${encodeURIComponent(t.id)}`);
       await deleteEmpty(`/api/assistant/connections/${encodeURIComponent(t.id)}`);
     } catch (e) { setProblem(failure(e)); }
     void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });
@@ -94,12 +93,12 @@ export function Connect() {
 
   return <section className={v.section} aria-labelledby="as-connect">
     <div className={v.sh}><h2 id="as-connect">Connect your own agent</h2></div>
-    <p className={v.lede}>Connect an AI agent you already use, such as Claude Code, Codex or VS Code with Copilot. It signs in to your own account on your own computer; OmniKrux never sees that sign-in. Check your AI provider's terms for how your plan may be used. What the agent prepares waits for you in the assistant window, and you review and apply it there.</p>
+    <p className={v.lede}>Connect an AI agent you already use, such as Claude Code, Codex or VS Code with Copilot. It signs in to your own account on your own computer; OmniKrux never sees that sign-in. Check your AI provider's terms for how your plan may be used. What the agent prepares waits for you in the assistant window, and you review and apply it there. An agent never holds more than your own role in the Assistant, and you can connect up to 10.</p>
     {guide ? <div className={h.status} role="status">
       <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
       <pre className={h.mono} aria-label="Setup">{guide.text}</pre>
       <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
-    </div> : !admin ? <p className={v.lede}>Ask an OmniKrux administrator to connect an agent for you.</p> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
+    </div> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
       <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" /></label>
       <button type="submit" className={h.primary} disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>
@@ -107,7 +106,7 @@ export function Connect() {
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
       : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
-      : <ul className={v.group} aria-label="All agents with assistant access">{mine.map(t => <li key={t.id} className={v.line}>
+      : <ul className={v.group} aria-label="Your connected agents">{mine.map(t => <li key={t.id} className={v.line}>
         <div className={v.lab}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
         <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button>
         <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} /></li>)}</ul>}
