@@ -58,7 +58,7 @@ from omnikrux.resources.yaml_out import (
     to_yaml,
 )
 from omnikrux.security import compliance
-from omnikrux.security.identity import ASSISTANT_REFUSED, Identity, identity_of
+from omnikrux.security.identity import Identity, identity_of, refuse_assistant
 
 log = logging.getLogger(__name__)
 
@@ -569,14 +569,6 @@ async def _open_api(stack: AsyncExitStack, connections: ClusterConnections, clus
 
 
 # --- routes -------------------------------------------------------------------------------
-
-
-def refuse_assistant(request: Request) -> None:
-    """The Assistant plans but never applies, approves, rejects, withdraws or cancels (spec D20).
-    The hub already lets it reach plan routes only; this holds even if that rule slips."""
-    identity = identity_of(request)
-    if identity is not None and identity.kind == "assistant":
-        raise HTTPException(status_code=403, detail=ASSISTANT_REFUSED)
 
 
 @router.post("/api/actions/plan")

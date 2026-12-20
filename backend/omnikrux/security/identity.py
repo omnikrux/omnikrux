@@ -246,6 +246,14 @@ ASSISTANT_REFUSED = {
 }
 
 
+def refuse_assistant(request: Request) -> None:
+    """The Assistant plans but never applies, approves, rejects, withdraws or cancels (spec D20).
+    The hub already lets it reach plan routes only; this holds even if that rule slips."""
+    identity = identity_of(request)
+    if identity is not None and identity.kind == "assistant":
+        raise HTTPException(status_code=403, detail=ASSISTANT_REFUSED)
+
+
 def _api_routes(routes):
     """Every APIRoute, routers' own included (newer FastAPI keeps an included router whole)."""
     for route in routes:

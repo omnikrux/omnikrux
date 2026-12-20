@@ -25,7 +25,6 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete
 
-from omnikrux.actions.pipeline import refuse_assistant
 from omnikrux.audit.store import actor_of
 from omnikrux.blocked_hosts import REFUSED, is_blocked
 from omnikrux.secops.models import SiemLink, SiemState
@@ -33,6 +32,7 @@ from omnikrux.secops.router import DEPENDS, WRITE, audited, checked_url, fail
 from omnikrux.secops.rules import siem as checks
 from omnikrux.secops.siem import plans, scan, sources
 from omnikrux.secops.siem.wazuh import SiemError, link_dict, reader_for, test_link, tls_context
+from omnikrux.security.identity import refuse_assistant
 
 router = APIRouter(prefix="/api/secops/siem", dependencies=DEPENDS)
 Text = Annotated[str, Field(max_length=2000)]
