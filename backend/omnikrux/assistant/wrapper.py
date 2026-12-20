@@ -117,7 +117,15 @@ def mask(value: Any, *, secrets: bool = False) -> Any:
     a Kubernetes Secret's data (and the copy kubectl keeps in an annotation), and secret-shaped
     strings anywhere. `secrets`: the items of a SecretList."""
     if isinstance(value, list):
-        return [mask(v, secrets=secrets) for v in value]
+        out = [mask(v, secrets=secrets) for v in value]
+        # `--password`, `hunter2`: a secret flag and its value are two items
+        for i in range(1, len(value)):
+            before, item = value[i - 1], value[i]
+            if (isinstance(before, str) and before.startswith("-") and "=" not in before
+                    and secret_key(before.lstrip("-")) and isinstance(item, str)
+                    and not item.startswith("-")):  # fmt: skip
+                out[i] = HIDDEN
+        return out
     if isinstance(value, str):
         return mask_text(value)
     if not isinstance(value, dict):
