@@ -34,7 +34,7 @@ _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
 _URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+@", re.IGNORECASE)
 # A secret-looking name in text: a secret word anywhere, or ending in `key` (`tls.key`, SSH_KEY).
 _NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|credential"
-          r"|passphrase)[\w.-]*|[\w.-]key(?:[-_]?data)?|[\w.-]*[_.-]pass\b|(?:[\w.-]*[_.-])?pwd\b)")  # fmt: skip
+          r"|passphrase)[\w.-]*|[\w.-]key(?:[-_]?data)?|[_.-]pass\b|pwd\b)")  # fmt: skip
 # `password: x`, `"api_key": "x"`, `TOKEN=x` in a line of text (YAML, env, logs, JSON as text).
 # A name starts at a boundary (else the scan is quadratic on long word runs) and the value stays
 # on its line (else the next YAML line's first word is swallowed).
