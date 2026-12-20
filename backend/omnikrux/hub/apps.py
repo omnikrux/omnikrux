@@ -384,7 +384,14 @@ class AppDirectory:
                 raw += chunk
                 if len(raw) > limit:
                     raise AnswerTooLarge
-            return response.status, json.loads(raw) if raw.strip() else None
+            try:
+                return response.status, json.loads(raw) if raw.strip() else None
+            except ValueError:
+                if response.status < 400:
+                    raise
+                return response.status, {  # a text 500 is the app's error, not "not responding"
+                    "detail": {"code": "app_error", "message": "The app answered with an error."}
+                }
 
     def cluster_apps(self) -> list[RegisteredApp]:
         return [app for app in self.reachable() if app.id in CLUSTER_APPS]
