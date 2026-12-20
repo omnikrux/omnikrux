@@ -196,11 +196,8 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
   };
 
   /** Opens a review from a button, then reads the cluster again whatever came of it. */
-  const [reading, setReading] = useState(false);
   const review = (open: (from: HTMLElement) => Promise<unknown>): Click => (e) => {
-    setReading(true);
     void open(e.currentTarget).finally(() => {
-      if (alive.current) setReading(false);
       reviewedAt.current = Date.now();
       if (alive.current) read();
     });
@@ -236,7 +233,7 @@ export default function ToolsPage({ view, nav, openInNewTab }: MonitoringPagePro
   if (status?.problem && install !== null) body = <Recorded install={install} onSource={openSource} />;
   if (status && !status.problem) {
     body = install === null
-      ? admin ? <FreshInstall charts={status.tools.charts} gate={gate} reading={reading} onReview={runInstall} others={others} />
+      ? admin ? <FreshInstall charts={status.tools.charts} gate={gate} onReview={runInstall} others={others} />
         : <><p className={s.note}>Nothing is installed here by OmniKrux. Installing needs the Admin role in Monitoring.</p>{others}</>
       : (
         <Installed admin={admin} status={status} install={install} others={others} gate={gate}
@@ -336,10 +333,9 @@ function Recorded({ install, onSource }: { install: InstallOut; onSource(id: str
 
 // --- No install ------------------------------------------------------------------------------
 
-function FreshInstall({ charts, gate, reading, onReview, others }: {
+function FreshInstall({ charts, gate, onReview, others }: {
   charts: Charts;
   gate: Gate;
-  reading: boolean;
   onReview(components: Component[]): Click;
   others: ReactNode;
 }) {
@@ -362,8 +358,8 @@ function FreshInstall({ charts, gate, reading, onReview, others }: {
       </div>
       <div className={s.actions}>
         <button type="button" className={s.primary} disabled={picked.length === 0 || !gate.available || !gate.idle}
-          title={!gate.available ? gate.title : undefined} onClick={reading ? undefined : onReview(picked)} aria-busy={reading || undefined}>
-          {reading ? "Reading the cluster…" : "Review install…"}
+          title={!gate.available ? gate.title : undefined} onClick={onReview(picked)}>
+          Review install…
         </button>
       </div>
       {others}
