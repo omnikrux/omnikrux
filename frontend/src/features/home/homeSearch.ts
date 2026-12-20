@@ -47,7 +47,9 @@ export function searchHome(query: string, ctx: { clusters: Cluster[]; kinds: Kin
   }
   const pods = tiers.flat().slice(0, PODS_SHOWN);
   const served = new Map(ctx.kinds.filter(k => k.clusters.length > 0).map(k => [k.key, k]));
-  const find: HomeResult[] = ctx.pinned.filter(key => key !== "pods" && served.has(key)).slice(0, 8)
+  // Deployments and services are always offered, as the placeholder says: no watch holds their names here, so Find opens the kind filtered by the text.
+  const keys = [...new Set([...ctx.pinned, "deployments.apps", "services"])];
+  const find: HomeResult[] = keys.filter(key => key !== "pods" && served.has(key)).slice(0, 8)
     .map(key => ({ group: "Find", kind: served.get(key)!, text: q }));
   return [...clusters, ...kinds, ...pods, ...find];
 }

@@ -1,8 +1,12 @@
 // What a panel says instead of a chart: waiting, no query, no data, or why it failed.
+import { useEffect, useState } from "react";
 import s from "./DashboardGrid.module.css";
+
+const SLOW_MS = 6000;
 
 export const PANEL_COPY = {
   loading: "Loading…",
+  slow: "Still loading. A shorter time range is faster.",
   noQuery: "This panel has no query yet.",
   empty: "No data in this time range.",
   unreachable: "Source unreachable",
@@ -20,6 +24,16 @@ export function PanelNote({ text, busy = false, reason = false }: { text: string
         title={reason ? text : undefined}>{text}</p>
     </div>
   );
+}
+
+/** Loading, and after a few seconds a hint: a wide time range on a big source (Loki) can take half a minute. */
+export function PanelLoading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return <PanelNote text={slow ? PANEL_COPY.slow : PANEL_COPY.loading} busy />;
 }
 
 /**

@@ -744,12 +744,12 @@ it("Find limits its filter text to the supported length and survives reload", as
   expect((await screen.findByPlaceholderText("Filter by name, label or image") as HTMLInputElement).value).toHaveLength(500);
   expect(screen.queryByText(/Your saved tabs couldn't be read/)).toBeNull();
 });
-it("shows no matches when no pinned kind is served", async () => {
+it("with no pinned kind served, a search still offers to find the text in deployments", async () => {
   localStorage.setItem("omnikrux.pinnedKinds", JSON.stringify({ version: 1, kinds: ["unserved.example.io"] }));
   show(); await screen.findByRole("button", { name: /prod-east/ });
   fireEvent.change(search(), { target: { value: "zzzz" } });
-  expect(screen.getByText('Nothing matches "zzzz".')).toBeTruthy();
-  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.queryByText('Nothing matches "zzzz".')).toBeNull();
+  expect(screen.getAllByRole("option").some(o => /Find "zzzz" in Deployment/.test(o.textContent ?? ""))).toBe(true);
 });
 it("recently closed entries show relative times", () => {
   const ws = defaultWorkspace();
