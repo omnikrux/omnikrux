@@ -247,6 +247,8 @@ def rule_event(rule: str, start: str):
         ("FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3", "17000503T090000Z", False),  # an old birthday
         ("FREQ=MONTHLY;BYDAY=1MO", "19000101T090000Z", False),
         ("FREQ=DAILY", "19000101T090000Z", False),
+        ("FREQ=MINUTELY;BYMONTH=2;BYYEARDAY=300", "20261130T090000Z", True),
+        ("FREQ=SECONDLY;BYMONTH=2;BYWEEKNO=9", "20261130T090000Z", True),
     ],
 )
 def test_only_repeats_too_costly_to_expand_are_left_out(rule, start, left_out):
@@ -741,3 +743,16 @@ async def test_a_redirect_to_another_host_is_not_followed(cal):
     finally:
         odd.server.shutdown()
         other.shutdown()
+
+
+async def test_connect_refuses_host_that_now_resolves_to_blocked_address(dav):
+    from unittest.mock import patch
+
+    from omnikrux import blocked_hosts
+
+    async def moved(host):
+        return ["169.254.169.254"]
+
+    with patch.object(blocked_hosts, "_addresses", moved), pytest.raises(ProviderError) as got:
+        await dav.provider.calendars()
+    assert got.value.message == blocked_hosts.REFUSED

@@ -13,7 +13,7 @@ from email.message import EmailMessage
 
 import httpx
 
-from omnikrux import tlspin
+from omnikrux import blocked_hosts, tlspin
 
 SEND_SECONDS = 30
 _ADDRESS = re.compile(r"[^\s<>@,;:\"']+@[^\s<>@,;:\"']+")
@@ -63,6 +63,8 @@ async def send_mail(
             if http is None:
                 await client.aclose()
     if creds.get("kind") == "password" and "smtp" in creds:
+        if await blocked_hosts.is_blocked(creds["smtp"]["host"]):  # checked again at send time
+            raise MailSendError("rejected", blocked_hosts.REFUSED)
         return await asyncio.to_thread(_smtp, creds, message)
     raise ValueError("these credentials can't send mail")
 

@@ -342,3 +342,18 @@ async def test_search_covers_the_users_own_folders_but_not_trash(imap):
     await folders(imap)
     hits = await imap.provider.search(Query(subject="Findable"))
     assert [h.message_id.split("|")[0] for h in hits] == ["OmniKrux test mine"]
+
+
+async def test_connect_refuses_host_that_now_resolves_to_blocked_address(imap):
+    from unittest.mock import patch
+
+    from omnikrux import blocked_hosts
+    from omnikrux.email.providers import ProviderError
+
+    async def moved(host):
+        return ["169.254.169.254"]
+
+    provider = ImapProvider(imap.creds(), Endpoints(), None)
+    with patch.object(blocked_hosts, "_addresses", moved), pytest.raises(ProviderError) as got:
+        await provider.folders()
+    assert got.value.message == blocked_hosts.REFUSED

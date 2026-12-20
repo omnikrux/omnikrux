@@ -29,7 +29,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from itertools import islice
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import icalendar
@@ -42,6 +42,7 @@ from caldav.lib import error
 from caldav.search import filter_search_results
 from dateutil.rrule import rrulestr
 
+from omnikrux import blocked_hosts
 from omnikrux.calendar.accounts import HubAccounts
 from omnikrux.calendar.providers import (
     CERTAIN,
@@ -443,6 +444,9 @@ def made(comp: icalendar.Event, end: datetime) -> int:
 def costly(comp: icalendar.Event, end: datetime) -> bool:
     try:
         first = comp.decoded("DTSTART")
+        # a repeat every hour or faster is never walked: Calendar adds none from invites either
+        if any(str((r.get("FREQ") or [""])[0]).upper() in RANK[:3] for r in rules_of(comp)):
+            return True
         if any(rule_never_matches(rule, first) for rule in rules_of(comp)):
             return True
         return steps(comp, end) > MAX_STEPS and made(comp, end) > MAX_STEPS
@@ -573,6 +577,9 @@ class CalDavCalendar:
 
     async def _run(self, work: Callable[[DAVClient], Any]) -> Any:
         creds = await self._accounts.creds(self._account_id)
+        host = urlsplit(creds["caldav"]["url"]).hostname or ""
+        if await blocked_hosts.is_blocked(host):  # checked again: the name may have moved
+            raise ProviderError("unreachable", blocked_hosts.REFUSED)
 
         def job() -> Any:
             client = _Client(

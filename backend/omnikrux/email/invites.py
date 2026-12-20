@@ -59,8 +59,21 @@ def moment(value: date | datetime) -> str:
     return value.isoformat()
 
 
+MAX_INVITE = 256_000
+
+
+def oversized_zone(ics: str) -> bool:
+    """A VTIMEZONE with more than 50 rule parts: building it takes seconds, so it is not read."""
+    return any(
+        part.count("BEGIN:STANDARD") + part.count("BEGIN:DAYLIGHT") > 50
+        for part in ics.split("BEGIN:VTIMEZONE")[1:]
+    )
+
+
 def request_event(ics: bytes, methods: tuple[str, ...] = ("REQUEST",)):
     """The first event of a calendar with one of these METHODs, or None for anything else."""
+    if len(ics) > MAX_INVITE or oversized_zone(ics.decode(errors="replace")):
+        return None  # a stranger's time zone can take seconds to read
     try:
         calendar = Calendar.from_ical(ics)
     except ValueError:

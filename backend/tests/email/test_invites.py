@@ -52,6 +52,24 @@ def test_read_invite_fields():
     }
 
 
+def test_invite_with_huge_timezone_is_not_read_and_returns_fast():
+    import time
+
+    zone = (
+        "BEGIN:VTIMEZONE\r\nTZID:Big\r\n"
+        + (
+            "BEGIN:STANDARD\r\nDTSTART:19000101T000000\r\nTZOFFSETFROM:+0100\r\n"
+            "TZOFFSETTO:+0100\r\nEND:STANDARD\r\n"
+        )
+        * 3000
+        + "END:VTIMEZONE\r\n"
+    )
+    huge = INVITE.replace(b"BEGIN:VEVENT", zone.encode() + b"BEGIN:VEVENT", 1)
+    started = time.monotonic()
+    assert read_invite(parse(huge), ADDRESS) is None
+    assert time.monotonic() - started < 1
+
+
 def test_ical_reply_partstat():
     out = Calendar.from_ical(ical_reply(ICS.encode(), ADDRESS, "tentative"))
     assert out["METHOD"] == "REPLY"

@@ -15,7 +15,7 @@ from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 from typing import Literal as Lit
 
-from omnikrux import tlspin
+from omnikrux import blocked_hosts, tlspin
 from omnikrux.email.providers import Changes, Endpoints, Folder, Header, ProviderError, Query
 from omnikrux.email.providers.imapclient import (
     AuthError,
@@ -254,6 +254,8 @@ class ImapProvider:
 
     async def _new(self) -> ImapConnection:
         setup = self._creds["imap"]
+        if await blocked_hosts.is_blocked(setup["host"]):  # checked again: the name may have moved
+            raise ProviderError("rejected", blocked_hosts.REFUSED)
         gate = self.gate
         async with gate.lock:
             gate.check()
