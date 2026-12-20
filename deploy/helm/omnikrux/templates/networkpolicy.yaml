@@ -50,8 +50,9 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
       ports: [{port: 8081, protocol: TCP}]
+    # every pod of the cluster, on any port (DNS, Prometheus, Loki): Cilium does not apply the
+    # ipBlock rule below to pod or node addresses. The apps' ingress policy still admits the hub only.
     - to: [{namespaceSelector: {}}]
-      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
