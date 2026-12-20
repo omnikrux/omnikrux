@@ -182,9 +182,14 @@ def shape(answer: Any, how: dict) -> dict:
     gaps = gaps if isinstance(gaps, list) else []
     out: dict = {}
     if isinstance(rows, list):
-        out["items"] = [_pick(r, keep) for r in rows[:limit]]
+        # keep naming the list itself means whole rows, and the other names are read beside it
+        whole = how.get("items") in keep
+        out["items"] = rows[:limit] if whole else [_pick(r, keep) for r in rows[:limit]]
         if len(rows) > limit:
             out["shown"] = f"{limit} of {len(rows)}"
+        beside = [k for k in keep if k not in (how.get("items"), how.get("coverage"))]
+        if whole and (rest := _pick(answer, beside)):
+            out["item"] = rest
     else:
         out["item"] = _pick(rows, keep)
     out["coverage"] = {"complete": not gaps, "gaps": gaps[:GAPS]} if gaps else {"complete": True}
