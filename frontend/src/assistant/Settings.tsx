@@ -108,7 +108,7 @@ function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
   const all = useQuery({ queryKey: ["assistant", "usage-all"], enabled: admin, queryFn: ({ signal }) => getJson<Used>("/api/assistant/usage/all", signal), retry: false });
   const people = usePeople(admin);
   const name = (id: string) => list.find(p => p.id === id)?.name ?? id;
-  const who = (id: string) => people.data?.users.find(u => u.id === id)?.name ?? id;
+  const who = (id: string) => people.data?.users.find(u => u.id === id)?.name || id;
   const rows = (admin ? all.data : mine.data)?.usage ?? [];
   return <section className={v.section} aria-labelledby="as-use">
     <div className={v.sh}><h2 id="as-use">Usage this month</h2></div>

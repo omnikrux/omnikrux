@@ -157,3 +157,11 @@ def test_a_secret_flag_hides_the_next_item():
     assert mask(["--name", "web"]) == ["--name", "web"]
     assert mask(["--token", "--verbose"]) == ["--token", "--verbose"]
     assert mask(["--password=x", "--token", "t"]) == [f"--password={HIDDEN}", "--token", HIDDEN]
+    assert mask(["--password", "-abc123", "--token", 12345]) == [
+        "--password",
+        HIDDEN,
+        "--token",
+        HIDDEN,
+    ]
+    assert mask(["--secret-name", "db", "--verbose"]) == ["--secret-name", "db", "--verbose"]
+    assert mask(["--password hunter2 --port 80"]) == [f"--password {HIDDEN} --port 80"]
