@@ -4,6 +4,7 @@ route table, so a new write route can't be reached by kind "assistant" unnoticed
 import re
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omnikrux.calendar.app import create_app as create_calendar
@@ -74,6 +75,15 @@ def test_only_plan_steps_are_writes_the_assistant_reaches(app_id, tmp_path):
         if assistant_may(app, method, path):
             reached.add((method, template))
     assert reached == {("POST", p) for p in PLANS.get(app_id, ())}
+
+
+def test_the_route_that_answers_decides_not_a_later_plan_route():
+    app = FastAPI()
+    app.post("/api/x/{id}")(lambda id: None)  # a write, declared first, answers /api/x/plan
+    app.post("/api/x/plan")(lambda: None)
+    app.post("/api/y/plan")(lambda: None)
+    assert not assistant_may(app, "POST", "/api/x/plan")
+    assert assistant_may(app, "POST", "/api/y/plan") and assistant_may(app, "GET", "/api/x/1")
 
 
 def test_an_app_refuses_the_assistant_whatever_the_hub_let_through(tmp_path):
