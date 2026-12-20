@@ -247,6 +247,7 @@ def rule_event(rule: str, start: str):
         ("FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3", "17000503T090000Z", False),  # an old birthday
         ("FREQ=MONTHLY;BYDAY=1MO", "19000101T090000Z", False),
         ("FREQ=DAILY", "19000101T090000Z", False),
+        ("FREQ=HOURLY;COUNT=6", "20261130T090000Z", False),
         ("FREQ=MINUTELY;BYMONTH=2;BYYEARDAY=300", "20261130T090000Z", True),
         ("FREQ=SECONDLY;BYMONTH=2;BYWEEKNO=9", "20261130T090000Z", True),
     ],

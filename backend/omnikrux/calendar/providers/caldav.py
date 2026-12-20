@@ -444,8 +444,12 @@ def made(comp: icalendar.Event, end: datetime) -> int:
 def costly(comp: icalendar.Event, end: datetime) -> bool:
     try:
         first = comp.decoded("DTSTART")
-        # a repeat every hour or faster is never walked: Calendar adds none from invites either
-        if any(str((r.get("FREQ") or [""])[0]).upper() in RANK[:3] for r in rules_of(comp)):
+        # a repeat every hour or faster with a month or day filter can search for years: never walked
+        by = ("BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO")
+        if any(
+            str((r.get("FREQ") or [""])[0]).upper() in RANK[:3] and any(r.get(n) for n in by)
+            for r in rules_of(comp)
+        ):
             return True
         if any(rule_never_matches(rule, first) for rule in rules_of(comp)):
             return True
