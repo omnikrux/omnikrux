@@ -10,7 +10,7 @@ HIDDEN = "[hidden: secret]"
 # Words a key holds when its value is a secret; matched in lower case without `_` and `-`.
 SECRET_KEYS = (
     "password", "passwd", "secret", "token", "privatekey", "apikey", "credential", "stringdata",
-    "passphrase", "authorization", "cookie",
+    "passphrase", "authorization", "cookie", "keydata",
 )  # fmt: skip
 # ...unless the key only names or points at one (`secretName`, `tokenRef`, `secret_count`).
 NAMING_ENDS = ("name", "names", "ref", "refs", "id", "ids", "count", "type", "kind")
@@ -34,7 +34,7 @@ _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
 _URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@", re.IGNORECASE)
 # A secret-looking name in text: a secret word anywhere, or ending in `key` (`tls.key`, SSH_KEY).
 _NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|credential"
-          r"|passphrase)[\w.-]*|[\w.-]key)")  # fmt: skip
+          r"|passphrase)[\w.-]*|[\w.-]key(?:[-_]?data)?)")  # fmt: skip
 # `password: x`, `"api_key": "x"`, `TOKEN=x` in a line of text (YAML, env, logs, JSON as text)
 _SAID = re.compile(rf"(?i)([\"']?{_NAMED}[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)")
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
@@ -182,9 +182,14 @@ def shape(answer: Any, how: dict) -> dict:
     gaps = gaps if isinstance(gaps, list) else []
     out: dict = {}
     if isinstance(rows, list):
-        out["items"] = [_pick(r, keep) for r in rows[:limit]]
+        # keep naming the list itself means whole rows, and the other names are read beside it
+        whole = how.get("items") in keep
+        out["items"] = rows[:limit] if whole else [_pick(r, keep) for r in rows[:limit]]
         if len(rows) > limit:
             out["shown"] = f"{limit} of {len(rows)}"
+        beside = [k for k in keep if k not in (how.get("items"), how.get("coverage"))]
+        if whole and (rest := _pick(answer, beside)):
+            out["item"] = rest
     else:
         out["item"] = _pick(rows, keep)
     out["coverage"] = {"complete": not gaps, "gaps": gaps[:GAPS]} if gaps else {"complete": True}

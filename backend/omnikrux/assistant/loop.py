@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from omnikrux.assistant import chat, consent, usage
 from omnikrux.assistant.models import Conversation, Draft, Message, Provider, ProviderModel, new_id
@@ -50,6 +50,7 @@ HISTORY = 20  # earlier messages sent again
 SMALL_CONTEXT = 16_000  # under it: only the active app's tools (D16)
 VIEW_READS = 2  # tools the server runs itself for a model without tools (D7)
 DRAFT_HOURS = 24
+MAX_DRAFTS = 50  # waiting per person: an agent in a loop can't fill the disk
 LEFT_OUT = "[left out: it used data this provider may not receive]"
 CHAT_SECONDS = 120  # the longest pause in a model's stream; `state.chat_seconds` in tests
 
@@ -260,6 +261,12 @@ class Turn:
             path, body = fill(change["plan"]["path"], args)
         except ValueError as exc:
             return f"Those arguments can't be used: {exc}.", None
+        async with self.state.sessionmaker() as session:
+            waiting = await session.scalar(select(func.count()).select_from(Draft).where(
+                Draft.person == self.me.person, Draft.expires_at > utcnow(self.state)))  # fmt: skip
+        if waiting >= MAX_DRAFTS:
+            said = f"{MAX_DRAFTS} changes already wait for review. Ask the person to review them first."
+            return wrap(name, iso(utcnow(self.state)), {"not_prepared": said}), None
         self.apps.add(app)
         status, answer = await self.state.assistant_hub.call(
             "POST", app, path, self.identity, body=body
