@@ -39,6 +39,8 @@ _NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|cred
 _SAID = re.compile(rf"(?i)([\"']?{_NAMED}[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)")
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
 _ENV_PAIR = re.compile(rf"(?im)^(\s*-?\s*name:\s*[\"']?{_NAMED}[\"']?\s*\n\s*value:\s*)(\S.*)$")
+# `--password hunter2` written as one string
+_FLAG_SAID = re.compile(rf"(?i)(?<![\w-])(--{_NAMED}\s+)(?!-)(\S+)")
 _SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
 _DATA_BLOCK = re.compile(r"^(\s*)(data|stringData):\s*$")
 
@@ -89,6 +91,7 @@ def mask_text(text: str) -> str:
     text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
     text = _ENV_PAIR.sub(lambda m: m[0] if m[2].startswith("[hidden") else m[1] + HIDDEN, text)
     text = _SAID.sub(_said, text)
+    text = _FLAG_SAID.sub(lambda m: m[1] + HIDDEN if secret_key(m[1].strip(" -")) else m[0], text)
     if _SECRET_KIND.search(text):
         text = _secret_yaml(text)
     return text
@@ -117,7 +120,15 @@ def mask(value: Any, *, secrets: bool = False) -> Any:
     a Kubernetes Secret's data (and the copy kubectl keeps in an annotation), and secret-shaped
     strings anywhere. `secrets`: the items of a SecretList."""
     if isinstance(value, list):
-        return [mask(v, secrets=secrets) for v in value]
+        out = [mask(v, secrets=secrets) for v in value]
+        # `--password`, `hunter2`: a secret flag and its value are two items
+        # shortcut: only long flags (`--password`), not `-p`, whose meaning depends on the tool
+        for i in range(1, len(value)):
+            before, item = value[i - 1], value[i]
+            if (isinstance(before, str) and before.startswith("-") and "=" not in before
+                    and secret_key(before.lstrip("-")) and not (isinstance(item, str) and item.startswith("--"))):  # fmt: skip
+                out[i] = HIDDEN
+        return out
     if isinstance(value, str):
         return mask_text(value)
     if not isinstance(value, dict):
