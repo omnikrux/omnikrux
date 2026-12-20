@@ -19,7 +19,7 @@ import aiohttp
 from omnikrux.joinkey import HEADER as JOIN_HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 
-HUB_SECONDS = 20  # above the hub's own 15 (ASSISTANT_SECONDS), so its answer arrives first
+HUB_SECONDS = 40  # above the hub's own 35 (ASSISTANT_SECONDS), so its answer arrives first
 PACK_SECONDS = 5
 PACK_TTL = 60
 READ_LIMIT = 4_000_000  # the hub's own limit for these answers

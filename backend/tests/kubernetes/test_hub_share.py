@@ -209,3 +209,20 @@ async def test_search_finds_clusters_the_person_may_see():
         "items"
     ] == []
     assert (await hub_share.search(request(None), "prod"))["items"] == []
+
+
+async def test_attention_reads_with_a_limit_and_says_when_cut(fake_api, monkeypatch):
+    seed(fake_api)
+    monkeypatch.setattr(hub_share, "PAGES", 0)
+    body = await ask(fake_api, person(Grant("admin", "kubernetes")))
+    assert {g["name"] for g in body["partial"]} == {"Prod EU", "Lab"}
+    assert "pods were read" in body["partial"][0]["why"]
+
+
+async def test_a_long_list_says_it_was_cut(fake_api):
+    fake_api.pods.clear()
+    for i in range(60):
+        fake_api.pods[("shop", f"p{i}")] = pod("shop", f"p{i}", **waiting("CrashLoopBackOff"))
+    body = await ask(fake_api, person(Grant("admin", "kubernetes")), down={"c2"})
+    assert len(body["items"]) == 50
+    assert any("first 50 of" in g["why"] for g in body["partial"])

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse
 from yarl import URL
 
 from omnikrux.hub.people.credentials import digest
@@ -26,6 +27,8 @@ def fake_kubernetes() -> tuple[FastAPI, list]:
         seen.append(("GET", request.url.path, request.url.query, request.headers))
         if rest == "huge":
             return {"blob": "x" * 5_000_000}
+        if rest == "boom":
+            return PlainTextResponse("Internal Server Error", status_code=500)
         return {"read": rest}
 
     @api.post("/api/actions/plan")
@@ -257,3 +260,21 @@ async def test_a_token_acts_for_its_maker_with_no_more_than_they_hold(tmp_path):
         await people.revoke_token(made["id"])
         status, body = await ask(s, "GET", "kubernetes/kubernetes/pods", told)
         assert (status, body["detail"]["code"]) == (401, "signed_out")
+
+
+async def test_app_500_text_is_an_error_not_unreachable(tmp_path):
+    api, _ = fake_kubernetes()
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await started(s, sock)
+        told, _, _ = await signed_in(s, Grant("viewer", "kubernetes"))
+        status, body = await ask(s, "GET", "kubernetes/kubernetes/boom", told)
+        assert (status, body["detail"]["code"]) == (500, "app_error")
+
+
+def test_relay_waits_longer_than_an_app_search():
+    from omnikrux.assistant.packs import HUB_SECONDS
+    from omnikrux.email.router import SEARCH_LIMIT
+    from omnikrux.hub.internal import ASSISTANT_SECONDS
+
+    assert SEARCH_LIMIT < ASSISTANT_SECONDS < HUB_SECONDS

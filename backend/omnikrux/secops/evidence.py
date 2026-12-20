@@ -27,7 +27,7 @@ from omnikrux.secops.models import (
     utc,
 )
 from omnikrux.secops.router import finding_out, iso, names_hidden
-from omnikrux.secops.scanner import SEVERITY_ORDER
+from omnikrux.secops.scanner import SEVERITY_ORDER, in_scope
 from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal")
@@ -129,8 +129,15 @@ async def unread_part(session) -> dict[str, int]:
     async def count(table, *where) -> int:
         return await session.scalar(select(func.count()).select_from(table).where(*where))
 
+    # the rule the gap list uses: an excluded or archived repo is never read, so it is not "unread"
+    conns = {c.id: c for c in await session.scalars(select(Connection))}
+    pending = await session.scalars(
+        select(Repo).where(Repo.listed, Repo.state != "checked", ~Repo.archived)
+    )
     return {
-        "repos": await count(Repo, Repo.listed, Repo.state != "checked"),
+        "repos": sum(
+            (c := conns.get(r.connection_id)) is None or in_scope(c, r.full_name) for r in pending
+        ),
         "clusters": await count(ClusterSummary, ClusterSummary.error.is_not(None)),
         "identity": await count(IdentityPlace, ~IdentityPlace.read),
         "exposure": await count(ExposureSource, ~ExposureSource.read),
@@ -223,7 +230,12 @@ async def hub_attention(request: Request) -> dict:
             -(datetime.fromisoformat(i["at"]).timestamp() if i["at"] else 0),
         )
     )
-    return {"items": items[:50], "partial": []}
+    partial = (
+        [{"name": "Security", "why": f"Only the first 50 of {len(items)} are shown."}]
+        if len(items) > 50
+        else []
+    )
+    return {"items": items[:50], "partial": partial}
 
 
 def _about(f: Finding, q) -> bool:
@@ -260,13 +272,21 @@ async def hub_related(request: Request) -> dict:
     if q.get("kind") not in ("cluster", "namespace", "workload", "cloud_resource", "repository"):
         return {"items": [], "partial": []}
     hide = names_hidden(request)
+    kind = q["kind"]
+    if kind == "cloud_resource" and not q.get("resource"):
+        return {"items": [], "partial": []}
     async with request.app.state.sessionmaker() as session:
         repos = {r.id: r for r in await session.scalars(select(Repo))}
+        if kind == "repository":
+            where = [Finding.repo_id.in_([i for i, r in repos.items() if r.url == q.get("url")])]
+        elif kind == "cloud_resource":
+            where = [Finding.area == "exposure"]
+        else:  # a live finding's repo is `cluster:<id>`, its place starts with the namespace
+            where = [Finding.repo_id == f"cluster:{q.get('cluster')}"]
+            if kind != "cluster":
+                where.append(Finding.place.startswith(f"{q.get('namespace')}/", autoescape=True))
         found = [
-            f
-            for f in await _open_findings(session)
-            if (q["kind"] == "repository" and (r := repos.get(f.repo_id)) and r.url == q.get("url"))
-            or _about(f, q)
+            f for f in await _open_findings(session, *where) if kind == "repository" or _about(f, q)
         ]
     found.sort(key=lambda f: SEVERITY_ORDER.get(f.severity, 9))
     items = []

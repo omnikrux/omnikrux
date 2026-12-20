@@ -135,3 +135,18 @@ it("frame: double click toggles fullscreen, arrows move 16 px, Esc returns focus
   expect(document.activeElement).toBe(document.querySelector("main"));
   document.querySelector("main")?.remove();
 });
+
+it("keeps the window mounted, hidden, while a dialog is open", async () => {
+  setWin({ mode: "normal" });
+  launcher();
+  const win = await screen.findByRole("dialog", { name: "Assistant" });
+  const dlg = document.createElement("div");
+  dlg.setAttribute("aria-modal", "true");
+  document.body.append(dlg);
+  await waitFor(() => expect(get("hold")).toBe(true));
+  expect(win.isConnected).toBe(true);
+  expect(win.parentElement?.hidden).toBe(true);
+  dlg.remove();
+  await waitFor(() => expect(win.parentElement?.hidden).toBe(false));
+  setWin({ mode: "min" });
+});

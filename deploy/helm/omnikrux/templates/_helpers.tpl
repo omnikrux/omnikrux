@@ -14,25 +14,28 @@ not made yet is caught by kube-system. */}}
 {{- end -}}
 {{/* Rolls every pod when joinKey changes, so the hub and its apps never hold different keys. */}}
 {{- define "omnikrux.keyChecksum" -}}
-{{- with .Values.joinKey }}
-annotations: {checksum/join-key: {{ sha256sum . }}}
+{{- if .Values.joinKey }}
+annotations: {checksum/join-key: {{ sha256sum .Values.joinKey }}}
+{{- else if .Values.joinKeyVersion }}
+annotations: {checksum/join-key: {{ .Values.joinKeyVersion | toString | sha256sum }}}
 {{- end }}
 {{- end -}}
 {{/* Restart a process that stopped answering (a wedged event loop); readiness only takes it
-out of the Service. Same check as readiness, more patient. Call with the health URL. */}}
+out of the Service. Call with dict "live" (the health URL) and "ready" (what readiness asks);
+liveness stays on the health URL, so a broken database never restarts a pod in a loop. */}}
 {{- define "omnikrux.probes" -}}
 readinessProbe:
-  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}')"]}
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ .ready }}')"]}
   periodSeconds: 10
 # Liveness starts counting only once the app answered: a long migration at start (a big audit
 # table) is never killed halfway into a crash loop. Up to 20 minutes to start.
 startupProbe:
-  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}', timeout=10)"]}
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ .live }}', timeout=10)"]}
   periodSeconds: 10
   timeoutSeconds: 15
   failureThreshold: 120
 livenessProbe:
-  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ . }}', timeout=10)"]}
+  exec: {command: [python, -c, "import urllib.request; urllib.request.urlopen('{{ .live }}', timeout=10)"]}
   periodSeconds: 20
   timeoutSeconds: 15
   failureThreshold: 6
@@ -65,4 +68,12 @@ securityContext:
 {{- end -}}
 {{- define "omnikrux.containerSecurity" -}}
 securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end -}}
+{{/* Extra environment variables: the global `extraEnv` map, then the app's own (it wins). */}}
+{{- define "omnikrux.extraEnv" -}}
+{{- $all := merge (dict) (index . 1 | default dict) (index . 0 | default dict) -}}
+{{- range $k, $v := $all }}
+- name: {{ $k }}
+  value: {{ $v | toString | quote }}
+{{- end }}
 {{- end -}}

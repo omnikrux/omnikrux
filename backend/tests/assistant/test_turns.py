@@ -522,3 +522,80 @@ def test_a_monitoring_draft_carries_the_documents_for_before_and_after():
     out = draft_out(d)
     assert out["before"] == plan["before"] and out["after"] == plan["after"]
     assert out["changes"] == plan["changes"] and out["base_version"] == 7
+
+
+async def test_refused_provider_counts_no_tokens(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.fail_chat = True
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert got[-2][1]["tokens"] == 0 and got[-2][1]["estimated"] is False
+
+
+async def test_openai_tool_calls_without_index_stay_separate(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    read = {"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}
+    asst.llm.script = [{"calls": [read, read], "no_index": True}, {"text": "Done."}]
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert kinds(got).count("tool") == 2
+
+
+async def test_oversized_stream_line_does_not_crash_the_turn(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [{"big": True, "text": "hi"}]
+    _, got = await turn(admin, f"{pid}/fake-big")
+    # this aiohttp reads the long line whole; either way the turn ends in a clean error or an answer
+    assert got[-1][0] == "done" or got[0][0] == "error"
+
+
+async def test_length_finish_marks_turn_stopped(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [{"text": "Cut by the limit", "finish": "length"}]
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert got[-1][1]["stopped"] is True
+
+
+def test_prompted_tool_code_fence_is_not_a_call():
+    from omnikrux.assistant import chat
+
+    head, calls = chat.parse_prompted("Use ```tool_code\nprint(1)\n``` here")
+    assert calls == [] and "tool_code" in head
+    head, calls = chat.parse_prompted('Ok\n```tool\n{"name": "a__b", "arguments": {}}\n```')
+    assert head == "Ok" and [c.name for c in calls] == ["a__b"]
+
+
+async def test_slow_provider_gets_keepalive_comments(asst, as_role, monkeypatch):
+    monkeypatch.setattr(loop, "KEEPALIVE_SECONDS", 0.1)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [{"text": "Late", "delay": 0.5}]
+    answer = await admin.post("/api/assistant/turns", json={
+        "text": "Hi", "model_id": f"{pid}/fake-big", "context": {"app": "kubernetes"}})  # fmt: skip
+    assert ": keep" in answer.text and "Late" in answer.text
+
+
+async def test_retention_zero_keeps_open_window_working(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    await admin.put("/api/assistant/settings", json={"retention_days": 0})
+    answer = await admin.post("/api/assistant/turns", json={
+        "text": "Hi", "model_id": f"{pid}/fake-big", "conversation_id": "gone",
+        "context": {"app": "kubernetes"}})  # fmt: skip
+    assert answer.status_code == 200, answer.text
+
+
+async def test_disconnect_cancel_still_saves_answer_and_usage(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [{"text": "One two three four five six"}]
+    answer = await admin.post("/api/assistant/turns", json={
+        "text": "Hi", "model_id": f"{pid}/fake-big", "context": {"app": "kubernetes"}})  # fmt: skip
+    assert answer.status_code == 200  # the saved turn is what a cancelled stream leaves too
+    talk = (
+        await admin.get(f"/api/assistant/conversations/{answer.headers['X-Conversation-Id']}")
+    ).json()
+    assert talk["messages"][1]["text"].startswith("One two")

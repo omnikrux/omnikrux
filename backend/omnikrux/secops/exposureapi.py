@@ -27,8 +27,8 @@ def _public(e: dict) -> dict:
     return {k: v for k, v in e.items() if not k.startswith("_")}
 
 
-async def _open_findings(session) -> list[Finding]:
-    return list(await session.scalars(select(Finding).where(Finding.status == "open")))
+async def _open_findings(session, *where) -> list[Finding]:
+    return list(await session.scalars(select(Finding).where(Finding.status == "open", *where)))
 
 
 @router.get("/exposure")

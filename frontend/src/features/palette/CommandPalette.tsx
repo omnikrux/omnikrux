@@ -307,7 +307,7 @@ export function CommandPalette({
           })}
           {across.reading && <p className={s.empty}>Asking the other apps…</p>}
           {across.missed.length > 0 && <p className={s.empty} role="status">{`Not read: ${across.missed.join(", ")}.`}</p>}
-          {ordered.length === 0 && (emptyWords ? <p className={s.empty} role="status">{emptyWords}</p>
+          {ordered.length === 0 && (emptyWords ? !across.reading && <p className={s.empty} role="status">{emptyWords}</p>
             : <Empty kindsOnly={kindsOnly} query={split.q.trim()} loading={kinds === undefined} error={kindsError} slow={slowClusters} />)}
         </div>
         <div className={s.foot}>

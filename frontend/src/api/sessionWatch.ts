@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { ME_KEY } from "./session";
+import { forgetUser } from "./signOut";
+import { ME_KEY, type Me } from "./session";
 import { SESSION_CLOSED } from "./ws";
 
 const CODES = ["signed_out", "setup_needed", "no_access"];
@@ -16,6 +17,12 @@ export function installSessionWatch(client: QueryClient): void {
     if (res.status === 401 || res.status === 403 || res.status === 503) res.clone().json().then((b) => { if (CODES.includes(b?.detail?.code)) refetchMe(); }, () => {});
     return res;
   }) as typeof window.fetch & { watched?: true };
+  // A different person signed in on this tab (no sign-out in between): drop what the last one had.
+  let who: string | undefined;
+  client.getQueryCache().subscribe(({ query: q }) => {
+    const id = String(q.queryKey) === String(ME_KEY) ? (q.state.data as Me | undefined)?.user?.id : undefined;
+    if (id) { if (who && who !== id) forgetUser(client); who = id; }
+  });
   wrapped.watched = true;
   window.fetch = wrapped;
 }
