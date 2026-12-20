@@ -16,7 +16,6 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnikrux.monitoring.alerts import api as alerts
-from omnikrux.monitoring.alerts.rule_expr import duration_text
 from omnikrux.monitoring.alerts.silences import matchers_text
 from omnikrux.monitoring.dashboards import api as dash
 from omnikrux.monitoring.dashboards.store import VersionConflict, _title_free

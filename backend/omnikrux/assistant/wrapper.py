@@ -15,7 +15,16 @@ SECRET_KEYS = (
 # ...unless the key only names or points at one (`secretName`, `tokenRef`, `secret_count`).
 NAMING_ENDS = ("name", "names", "ref", "refs", "id", "ids", "count", "type", "kind")
 # keys ending in `key` that are field names, not secrets
-NOT_SECRET = ("key", "kindkey", "dedupkey", "targetkey", "statekey", "publickey", "sortkey", "topologykey")
+NOT_SECRET = (
+    "key",
+    "kindkey",
+    "dedupkey",
+    "targetkey",
+    "statekey",
+    "publickey",
+    "sortkey",
+    "topologykey",
+)
 LINES = 200  # a log or any long text: the newest lines only
 RESULT_CHARS = 12_000  # one tool result in the prompt
 GAPS = 20
@@ -38,9 +47,13 @@ _NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|cred
 # `password: x`, `"api_key": "x"`, `TOKEN=x` in a line of text (YAML, env, logs, JSON as text).
 # A name starts at a boundary (else the scan is quadratic on long word runs) and the value stays
 # on its line (else the next YAML line's first word is swallowed).
-_SAID = re.compile(rf"(?i)(?<![\w.-])([\"']?{_NAMED}[\"']?[ \t]*[:=][ \t]*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)")
+_SAID = re.compile(
+    rf"(?i)(?<![\w.-])([\"']?{_NAMED}[\"']?[ \t]*[:=][ \t]*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)"
+)
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
-_ENV_PAIR = re.compile(rf"(?im)^(\s*-?\s*name:\s*[\"']?(?<![\w.-]){_NAMED}[\"']?\s*\n\s*value:\s*)(\S.*)$")
+_ENV_PAIR = re.compile(
+    rf"(?im)^(\s*-?\s*name:\s*[\"']?(?<![\w.-]){_NAMED}[\"']?\s*\n\s*value:\s*)(\S.*)$"
+)
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(rf"(?i)(?<![\w-])(--{_NAMED}\s+)(?!-)(\S+)")
 _SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
@@ -227,11 +240,16 @@ def wrap(source: str, read_at: str, value: Any) -> str:
         value = {**value, "items": items, "shown": f"{len(items)} (cut to fit)"}
         body = _dump(value)
     if len(body) > RESULT_CHARS and '"yaml":' in body:  # half a manifest would edit as removals
-        return _block(source, read_at, _dump(
-            {"error": "This object is too large to edit here; open it in the console."}))
+        return _block(
+            source,
+            read_at,
+            _dump({"error": "This object is too large to edit here; open it in the console."}),
+        )
     if len(body) > RESULT_CHARS:
         # the gaps and `shown` stay: a cut answer must not look complete
-        small = {k: value[k] for k in ("coverage", "shown") if isinstance(value, dict) and k in value}
+        small = {
+            k: value[k] for k in ("coverage", "shown") if isinstance(value, dict) and k in value
+        }
         room = RESULT_CHARS - len(_dump(small)) - 100
         body = _dump({"cut": body[:room], **small, "note": "The answer was cut to fit."})
     return _block(source, read_at, body)

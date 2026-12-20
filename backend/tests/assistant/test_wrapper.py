@@ -190,8 +190,13 @@ def test_yaml_text_masking_keeps_structure():
 
 def test_masks_pass_and_pwd_names_and_userless_urls():
     got = mask(
-        {"env": [{"name": "SMTP_PASS", "value": "hunter2"}, {"name": "DB_PASS", "value": "hunter2"},
-                 {"name": "MYSQL_PWD", "value": "hunter2"}]}
+        {
+            "env": [
+                {"name": "SMTP_PASS", "value": "hunter2"},
+                {"name": "DB_PASS", "value": "hunter2"},
+                {"name": "MYSQL_PWD", "value": "hunter2"},
+            ]
+        }
     )
     assert "hunter2" not in json.dumps(got)
     text = mask_text("DB_PASS=hunter2 redis://:hunter2@redis:6379/0 bypass: true compass: north")
