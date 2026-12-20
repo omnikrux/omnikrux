@@ -304,7 +304,7 @@ export function Shell() {
 
   // In Monitoring, Ctrl K is its Find and ":" (kinds) does nothing.
   // Email, Calendar, Cloud, Compliance and Security have no kinds: their palette only goes places.
-  const APP_PAGES: SettingsTab[] = ["kubernetes", "monitoring", "email", "calendar", "infra"];
+  const APP_PAGES: SettingsTab[] = ["kubernetes", "monitoring", "email", "calendar", "infra", "assistant"];
   const placesOnly = !kube && !monitoring; // Today, Audit and Settings have no kinds either
   const canSeePeople = !!grants && canDo(grants, "omnikrux", "viewer");
   const people = usePeople(palette !== null && canSeePeople).data?.users;

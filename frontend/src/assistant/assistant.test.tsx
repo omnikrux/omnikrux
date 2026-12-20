@@ -76,6 +76,21 @@ it("shows admins 'Set up the assistant' when nothing is configured, others nothi
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+it("sends an admin to the setup page when Alt+A or the palette asks before a provider exists", async () => {
+  status = { configured: false };
+  launcher();
+  await screen.findByRole("button", { name: "Set up the assistant" });
+  location.hash = "";
+  act(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "open" })); });
+  expect(location.hash).toBe("#/settings/assistant");
+  cleanup();
+  admin = false; location.hash = "";
+  launcher();
+  await waitFor(() => expect(get("base")).not.toBeNull());
+  act(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "open" })); });
+  expect(location.hash).toBe("");
+});
+
 it("opens and minimizes on the event, counts proposals on the pill", async () => {
   launcher();
   const pill = await screen.findByRole("button", { name: /Open the assistant/ });
