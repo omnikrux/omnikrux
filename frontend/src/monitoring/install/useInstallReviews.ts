@@ -36,12 +36,14 @@ export interface InstallReviews {
    * dialog closed. The tool review queue takes it before each review it opens.
    */
   turn(): Promise<() => void>;
+  /** True while a plan is being built, before its dialog opens. */
+  planning: boolean;
 }
 
 export const InstallReviewsContext = createContext<InstallReviews | null>(null);
 
 const cancelled = () => Promise.resolve<InstallOutcome>("cancelled");
-const NONE: InstallReviews = { install: cancelled, uninstall: cancelled, contacts: cancelled, turn: () => Promise.resolve(() => {}) };
+const NONE: InstallReviews = { install: cancelled, uninstall: cancelled, contacts: cancelled, turn: () => Promise.resolve(() => {}), planning: false };
 
 /** The reviews of the Monitoring app; outside it, ones that do nothing (each reads cancelled). */
 export function useInstallReviews(): InstallReviews {

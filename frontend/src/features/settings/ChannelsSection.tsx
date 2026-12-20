@@ -71,7 +71,7 @@ export function ChannelsSection() {
   return <section className={settings.section} id="channels" aria-labelledby={`${hid}-h`}>
     <div className={settings.sh}>
       <h2 id={`${hid}-h`} ref={heading} tabIndex={-1}>Channels</h2>
-      <HelpTip label="About channels">Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another.</HelpTip>
+      <HelpTip label="About channels">Where OmniKrux sends reminders and alerts. The default channel is used unless an app asks for another. Monitoring alerts use the contact points under Alerts in Monitoring.</HelpTip>
       <button type="button" className={`${s.btn} ${settings.push}`} onClick={() => setPanel({})}>Add a channel</button>
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}

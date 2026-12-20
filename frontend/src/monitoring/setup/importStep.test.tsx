@@ -20,7 +20,7 @@ vi.mock("../alerts/reviews/useToolReviews", async (orig) => {
 vi.mock("../install/useInstallReviews", async (orig) => {
   const real = await orig<typeof import("../install/useInstallReviews")>();
   const cancelled = () => Promise.resolve("cancelled" as const);
-  return { ...real, useInstallReviews: () => ({ install, uninstall: cancelled, contacts: cancelled, turn: () => Promise.resolve(() => {}) }) };
+  return { ...real, useInstallReviews: () => ({ install, uninstall: cancelled, contacts: cancelled, turn: () => Promise.resolve(() => {}), planning: false }) };
 });
 
 beforeEach(() => {

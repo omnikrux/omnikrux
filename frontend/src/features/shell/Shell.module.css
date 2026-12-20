@@ -5,6 +5,8 @@
 /* An app that draws its own islands gets the floor. */
 .island[data-bare] { background:none; border:0; border-radius:0; overflow:visible; gap:10px; }
 .main { flex:1; min-height:0; display:flex; flex-direction:column; outline:none; }
+/* The floating assistant pill (44px, 20px off the edge) never hides the last row or the primary buttons: the page ends above it. */
+@media (max-width: 767px) { .main { padding-bottom:64px; } }
 .saveProblem { flex-shrink:0; margin:0; padding:8px 20px; border-bottom:1px solid var(--rule); color:var(--warn); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 
 @media (max-width: 720px) {
@@ -95,3 +97,17 @@
     grid-template-rows: repeat(2, minmax(0, 1fr));
   }
 }
+
+.reconnecting {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 13px;
+  border-left: 3px solid var(--warn);
+  background: var(--surf);
+  color: inherit;
+  animation: gone 0s 8s forwards;
+}
+@keyframes gone { to { visibility: hidden; height: 0; padding: 0; } }
