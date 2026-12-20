@@ -59,6 +59,7 @@ SETTINGS_READS = (
 ANYONE_WRITES = (
     re.compile(r"/api/hub/notices(/.*)?"),
     re.compile(r"/api/clusters/[^/]+/retry"),
+    re.compile(r"/api/hub/my-tokens(/[^/]+)?"),  # their own agent tokens (the route checks)
     re.compile(r"/api/hub/me/(password|totp|totp/new|sessions)"),  # their own sign-in
 )
 SIGNED_IN = ("", "")

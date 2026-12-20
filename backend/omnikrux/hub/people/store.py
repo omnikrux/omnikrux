@@ -707,9 +707,13 @@ class People:
             tokens = await session.scalars(select(TokenRecord.name))
             return kinds | {f"token {name}": "token" for name in tokens}
 
-    async def tokens(self) -> list[dict[str, Any]]:
+    async def tokens(self, maker_id: str | None = None) -> list[dict[str, Any]]:
+        """Every token, or the ones `maker_id` made."""
+        query = select(TokenRecord).order_by(TokenRecord.created_at)
+        if maker_id is not None:
+            query = query.where(TokenRecord.created_by_id == maker_id)
         async with self._sessionmaker() as session:
-            rows = list(await session.scalars(select(TokenRecord).order_by(TokenRecord.created_at)))
+            rows = list(await session.scalars(query))
             grants = list(
                 await session.scalars(
                     select(GrantRecord).where(GrantRecord.subject_kind == "token")

@@ -7,11 +7,12 @@ const put = vi.fn(), post = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
 const tokenRows: unknown[] = [], del = vi.fn();
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.includes("/connections") ? [{ token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }] : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  getJson: vi.fn(async (url: string) => url.includes("/connections") ? [{ token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }] : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
   postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
-vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }] } }) }));
+const grants = [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }];
+vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
 vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
@@ -46,7 +47,7 @@ it("shows the connection token once, with the setup filled in", async () => {
   const setup = await screen.findByLabelText("Setup");
   expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
   expect(setup.textContent).toContain("Bearer okx_secret_value");
-  expect(post).toHaveBeenCalledWith("/api/hub/tokens", expect.objectContaining({ grants: [{ role: "operator", app: "assistant", scope: null }] }));
+  expect(post).toHaveBeenCalledWith("/api/hub/my-tokens", { name: "Laptop Claude Code", expires_in_days: 90 });
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByText(/okx_secret_value/)).toBeNull();
   expect(screen.queryByLabelText("Setup")).toBeNull();
@@ -60,8 +61,19 @@ it("shows the switches and revokes the hub token before it forgets the connectio
   fireEvent.click(screen.getByRole("button", { name: "Remove Laptop" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
-  expect(del.mock.calls.map(c => c[0])).toEqual(["/api/hub/tokens/t1", "/api/assistant/connections/t1"]);
+  expect(del.mock.calls.map(c => c[0])).toEqual(["/api/hub/my-tokens/t1", "/api/assistant/connections/t1"]);
   tokenRows.length = 0;
+});
+
+it("lets a person who is not an administrator connect an agent, and shows the cap message", async () => {
+  grants.splice(0, grants.length, { role: "operator", app: "assistant", scope: null });
+  post.mockRejectedValue(new Error("You have 10 connected agents. Remove one first."));
+  page();
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Desk" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("You have 10 connected agents");
+  expect(screen.queryByText(/administrator/)).toBeNull();
+  grants.splice(0, grants.length, { role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null });
 });
 
 const agent = () => tokenRows.push({ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] });
