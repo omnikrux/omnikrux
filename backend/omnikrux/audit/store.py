@@ -259,6 +259,7 @@ Action = Literal[
     "assistant_provider_remove",
     "assistant_consent_change",
     "assistant_setting_change",
+    "assistant_connection_change",
 ]
 App = Literal[
     "kubernetes",

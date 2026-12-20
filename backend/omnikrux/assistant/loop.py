@@ -148,7 +148,7 @@ def draft_out(d: Draft) -> dict:
         "summary": plan.get("summary"), "warnings": plan.get("warnings"),
         "before": plan.get("before"), "after": plan.get("after"), "changes": plan.get("changes"),
         "base_version": plan.get("base_version"), "destructive": d.destructive, "production": d.production, "confirm": d.confirm,
-        "prepared_after": d.prepared_after, "conversation_id": d.conversation_id,
+        "prepared_after": d.prepared_after, "source": d.source, "conversation_id": d.conversation_id,
         "created_at": iso(d.created_at), "expires_at": iso(d.expires_at),
     }  # fmt: skip
 
@@ -170,6 +170,7 @@ class Turn:
         self.before: list[dict] = []  # {source, at} earlier in the conversation
         self.used_tools: list[str] = []
         self.apps: set[str] = set()  # apps whose data reached the model this turn
+        self.source: str | None = None  # the client, for a draft made over MCP
 
     def allowed(self, app: str) -> bool:
         return consent.refusal(self.p, app) is None
@@ -284,7 +285,7 @@ class Turn:
             kind=change["kind"], title=title, ref=ref, args=args, plan=plan,
             destructive=destructive, production=cluster.get("environment") == "production",
             confirm=str(confirm)[:200] if confirm else None,
-            prepared_after=list(sources.values()), created_at=created,
+            prepared_after=list(sources.values()), source=self.source, created_at=created,
             expires_at=created + timedelta(hours=DRAFT_HOURS),
         )  # fmt: skip
         async with self.state.sessionmaker() as session:

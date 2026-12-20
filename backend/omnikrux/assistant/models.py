@@ -115,5 +115,20 @@ class Draft(Base):
     production: Mapped[bool] = mapped_column(Boolean)
     confirm: Mapped[str | None] = mapped_column(String, nullable=True)  # what the person types
     prepared_after: Mapped[list] = mapped_column(JSON)  # [{source, at}] read before it (D28)
+    source: Mapped[str | None] = mapped_column(String, nullable=True)  # MCP: the client's name
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class Connection(Base):
+    """A person's own agent over MCP (D30): one hub token, its client and its tool switches.
+    Keyed by the token and its maker, so a row someone else made for that token never counts."""
+
+    __tablename__ = "assistant_connections"
+    token_id: Mapped[str] = mapped_column(String, primary_key=True)
+    person: Mapped[str] = mapped_column(String, primary_key=True)
+    client: Mapped[str] = mapped_column(String)  # "Claude Code", as the person or the client said
+    name: Mapped[str] = mapped_column(String)
+    groups: Mapped[list] = mapped_column(JSON)  # switched on: "read:<app>", "changes"
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

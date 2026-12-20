@@ -20,7 +20,7 @@ from omnikrux.appkit import (
     own_url,
     secure_app,
 )
-from omnikrux.assistant import drafts, loop
+from omnikrux.assistant import drafts, loop, mcp
 from omnikrux.assistant.egress import Egress
 from omnikrux.assistant.packs import Hub
 from omnikrux.assistant.router import fail
@@ -79,6 +79,7 @@ def create_app(
     app.include_router(loop.router)
     app.include_router(drafts.router)
     app.include_router(drafts.internal)
+    app.include_router(mcp.router)
     mount_ui(app, me.id, settings.static_dir)
     return app
 
