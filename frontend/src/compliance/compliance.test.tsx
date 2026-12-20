@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
-import { countedOver } from "./Isms";
+import { countedOver, RecordForm } from "./Isms";
 import { when } from "./Process";
 
 const library = {
@@ -288,6 +288,18 @@ describe("ISMS core", () => {
     expect(countedOver(failed)).toBe(`Acceptance is counted over the active members of Staff in the sign-in directory, as read ${when(read.read_at)}. That read is more than two days old. The directory read at ${when(failed.failed_at)} failed: The directory answered 401.`);
     expect(countedOver({ ...failed, list: "signed_in", read_at: null })).toMatch(/^Acceptance is counted over the people who have signed in\. The directory read at .* failed/);
     expect(countedOver(null)).toMatch(/can't be read just now/);
+  });
+  it("keeps typed text when the record is refreshed, and offers the new one", () => {
+    const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
+    const rec = (at: string, title: string) => ({ id: "r1", kind: "risks", fields: { title }, created_at: at, created_by: "a", updated_at: at, updated_by: "a" });
+    const ui = (r: ReturnType<typeof rec>) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
+    const { rerender } = render(ui(rec("1", "Old")));
+    const box = screen.getByLabelText("Risk") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "Mine" } });
+    rerender(ui(rec("2", "Theirs")));
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
+    fireEvent.click(screen.getByRole("button", { name: "Reload it" }));
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Theirs");
   });
 });
 

@@ -240,3 +240,32 @@ def test_an_existing_join_key_secret_must_hold_every_app(tmp_path, gone):
     found = [f"found.data.join-key-{app}=x" for app in APPS if app != gone]
     result = helm_template("existingJoinKeySecret=mine", *found, chart=chart)
     assert result.returncode != 0 and f"has no join-key-{gone}:" in result.stderr
+
+
+def test_scan_covers_every_image():
+    text = (REPO / "scripts" / "scan.sh").read_text(encoding="utf-8")
+    loop = re.search(r"for app in ([a-z ]+); do", text)
+    assert loop and tuple(loop.group(1).split()) == IMAGES
+
+
+@pytest.mark.helm
+def test_extra_env_and_join_key_version_reach_the_pods():
+    done = helm_template(
+        "joinKey=" + "k" * 40,
+        "extraEnv.OMNIKRUX_AUDIT_KEEP_DAYS=90",
+        "kubernetes.extraEnv.OMNIKRUX_DEBUG_IMAGE=mirror/debug:1",
+    )
+    assert done.returncode == 0, done.stderr
+    names = {}
+    for doc in yaml.safe_load_all(done.stdout):
+        if doc and doc.get("kind") == "Deployment":
+            env = doc["spec"]["template"]["spec"]["containers"][0]["env"]
+            names[doc["metadata"]["name"]] = {e["name"]: e.get("value") for e in env}
+    kube = next(v for k, v in names.items() if k.endswith("-kubernetes"))
+    mon = next(v for k, v in names.items() if k.endswith("-monitoring"))
+    assert kube["OMNIKRUX_DEBUG_IMAGE"] == "mirror/debug:1" and "OMNIKRUX_DEBUG_IMAGE" not in mon
+    assert kube["OMNIKRUX_AUDIT_KEEP_DAYS"] == mon["OMNIKRUX_AUDIT_KEEP_DAYS"] == "90"
+    first, second = (
+        helm_template("existingJoinKeySecret=mine", f"joinKeyVersion={v}").stdout for v in "ab"
+    )
+    assert first != second  # the pod annotation moves with the version

@@ -4,9 +4,11 @@ more than they do; they see and remove only their own."""
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.people.gate import SESSION_COOKIE
+from omnikrux.hub.people.store import GrantRecord
 from omnikrux.security.identity import Grant, Identity
 from tests.hub.test_sign_in import ISSUER, audited, make_token
 from tests.signin import sign_in
@@ -178,3 +180,44 @@ def test_signed_out_gets_nothing(hub):
     hub.cookies.clear()
     assert hub.get("/api/hub/my-tokens").status_code == 401
     assert hub.post("/api/hub/my-tokens", json=BODY).status_code == 401
+
+
+async def drop_assistant(people, user_id: str) -> None:
+    async with people._sessionmaker() as session:
+        rows = await session.scalars(
+            select(GrantRecord).where(
+                GrantRecord.subject == user_id, GrantRecord.app == "assistant"
+            )
+        )
+        ids = [r.id for r in rows]
+    for i in ids:
+        await people.remove_grant(i)
+
+
+def test_a_demoted_maker_keeps_a_viewer_agent(hub):
+    ada = person(hub, "ada", Grant("operator", "assistant"))
+    made = hub.post("/api/hub/my-tokens", json=BODY).json()
+    people = hub.app.state.people
+    hub.run(drop_assistant(people, ada))
+    hub.run(people.add_grant("user", ada, Grant("viewer", "assistant")))
+    who = hub.run(people.token_identity(made["token"]))
+    assert who.grants == (Grant("viewer", "assistant"),)
+
+
+def test_a_maker_without_the_assistant_gets_nothing(hub):
+    ada = person(hub, "ada", Grant("operator", "assistant"))
+    made = hub.post("/api/hub/my-tokens", json=BODY).json()
+    people = hub.app.state.people
+    hub.run(drop_assistant(people, ada))
+    assert hub.run(people.token_identity(made["token"])).grants == ()
+
+
+def test_expired_agents_are_not_listed(hub):
+    ada = person(hub, "ada", Grant("operator", "assistant"))
+    maker = Identity("user", ada, "Ada", "ada", "sso", (Grant("operator", "assistant"),))
+    hub.run(
+        hub.app.state.people.create_token(
+            "old", maker, utcnow() - timedelta(days=1), [Grant("operator", "assistant")]
+        )
+    )
+    assert hub.get("/api/hub/my-tokens").json() == []

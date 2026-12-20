@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from omnikrux.hub import KNOWN_APPS
@@ -464,7 +465,18 @@ class People:
                 session.add(user)
             user.email, user.name, user.groups = email, name, groups
             user.directory_id = directory_id or subject
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:  # a second first sign-in of the same person won the insert
+                await session.rollback()
+                user = await session.scalar(
+                    select(UserRecord).where(
+                        UserRecord.issuer == issuer, UserRecord.subject == subject
+                    )
+                )
+                user.email, user.name, user.groups = email, name, groups
+                user.directory_id = directory_id or subject
+                await session.commit()
             return user
 
     async def users(self, created: bool = False) -> list[dict[str, Any]]:
@@ -716,7 +728,10 @@ class People:
             rows = list(await session.scalars(query))
             grants = list(
                 await session.scalars(
-                    select(GrantRecord).where(GrantRecord.subject_kind == "token")
+                    select(GrantRecord).where(
+                        GrantRecord.subject_kind == "token",
+                        GrantRecord.subject.in_([t.id for t in rows]),
+                    )
                 )
             )
         return [token_out(t, [g for g in grants if g.subject == t.id]) for t in rows]
@@ -755,8 +770,6 @@ class People:
         now = self._clock()
         if row.revoked_at is not None or aware(row.expires_at) <= now:
             return None
-        if touch and (row.last_used_at is None or now - aware(row.last_used_at) > SEEN_EVERY):
-            row.last_used_at = now
         maker = await session.get(UserRecord, row.created_by_id)
         if maker is None or locked(maker, await self.strict()):
             return None
@@ -773,10 +786,11 @@ class People:
                 GrantRecord.subject_kind == "token", GrantRecord.subject == row.id
             )
         )
+        stored = list(map(grant_of, grants))
         # Only what the maker still holds: a token never outlasts its maker's access.
         kept = [
             g
-            for g in map(grant_of, grants)
+            for g in stored
             if can(
                 held,
                 g.app,
@@ -786,6 +800,21 @@ class People:
                 environment=g.environment,
             )
         ]
+        if stored and all(g.app == "assistant" for g in stored):
+            # a personal agent keeps what its maker still holds, at the lower role, not nothing
+            top = next((r for r in ("operator", "viewer") if can(held, "assistant", r)), None)
+            low = min((g.role for g in stored), key=("viewer", "operator").index, default=None)
+            kept = (
+                []
+                if top is None or low is None
+                else [Grant(min(low, top, key=("viewer", "operator").index), "assistant")]
+            )
+        if (
+            touch
+            and kept
+            and (row.last_used_at is None or now - aware(row.last_used_at) > SEEN_EVERY)
+        ):
+            row.last_used_at = now
         return Identity(
             "token",
             row.id,

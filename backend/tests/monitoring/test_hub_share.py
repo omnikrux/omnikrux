@@ -56,7 +56,10 @@ async def test_a_firing_alert_is_shared_and_a_muted_one_is_not(monitoring_app, l
     [item] = body["items"]
     assert (item["label"], item["title"]) == ("Alert", "API latency high")
     assert item["link"] == f"#/monitoring/alerts/{rule['id']}"
-    assert "Shop" in item["detail"] and body["partial"] == []
+    assert "Shop" in item["detail"]
+    assert [p["name"] for p in body["partial"]] == [
+        "Alert checks"
+    ]  # the test app runs with checks off
 
     await fire(app, rule, silenced=True)
     assert (await attention(asked(app, viewer)))["items"] == []
@@ -160,3 +163,9 @@ async def test_related_has_the_dashboards_and_alerts_that_name_a_workload(
     request = asked(app, blind)
     request.query_params = {"kind": "workload", "name": "checkout"}
     assert await related(request) == {"items": [], "partial": []}
+
+
+async def test_attention_says_checks_off(monitoring_app):
+    _, app = monitoring_app
+    body = await attention(asked(app, person(Grant("viewer", "monitoring"))))
+    assert [p["name"] for p in body["partial"]] == ["Alert checks"]

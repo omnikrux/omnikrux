@@ -19,8 +19,9 @@ def month_of(moment: datetime) -> str:
     return f"{moment.year:04d}-{moment.month:02d}"
 
 
-def estimate(*texts: str) -> int:
-    return -(-sum(len(t) for t in texts) // 4)
+def estimate(*texts: str | int) -> int:
+    """Tokens guessed from characters; a number is a character count already."""
+    return -(-sum(t if isinstance(t, int) else len(t) for t in texts) // 4)
 
 
 async def record(

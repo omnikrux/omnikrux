@@ -10,6 +10,14 @@ joinKey: ""
 # Or name your own Secret, with one key per app: join-key-kubernetes, join-key-monitoring,
 # join-key-email, join-key-calendar, join-key-infra, join-key-compliance, join-key-secops and join-key-assistant (each at least 32 characters, all different).
 existingJoinKeySecret: ""
+# With existingJoinKeySecret, change this text (any value) after you rotate the Secret: it is
+# part of the pod annotation, so every pod restarts and picks up the new keys.
+joinKeyVersion: ""
+
+# Extra environment variables for every pod, as a map (for example OMNIKRUX_AUDIT_KEEP_DAYS or
+# OMNIKRUX_DEBUG_IMAGE on an air-gapped cluster). One pod only: `<app>.extraEnv` (and
+# `hub.extraEnv`); the pod's own value wins over this one.
+extraEnv: {}
 
 # Only the hub reaches the apps, and only the apps reach the hub's internal port. The hub's
 # web port takes no in-cluster traffic unless you list its sources here (NetworkPolicy `from`

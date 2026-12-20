@@ -165,3 +165,72 @@ def test_a_secret_flag_hides_the_next_item():
     ]
     assert mask(["--secret-name", "db", "--verbose"]) == ["--secret-name", "db", "--verbose"]
     assert mask(["--password hunter2 --port 80"]) == [f"--password {HIDDEN} --port 80"]
+
+
+def test_mask_is_linear_on_long_word_runs():
+    import time
+
+    start = time.perf_counter()
+    mask_text("A" * 200_000)
+    for run in (
+        "password" * 20_000,
+        "token." * 20_000,
+        "--password" * 20_000,
+        "a." * 20_000,
+        " " * 50_000,
+    ):
+        mask_text(run)
+        mask_text("- name: " + run)
+    pods = {"items": [{"metadata": {"annotations": {"a": "x" * 300}}}] * 1500}
+    mask(pods)
+    assert time.perf_counter() - start < 1
+
+
+def test_yaml_text_masking_keeps_structure():
+    text = (
+        "env:\n- name: X\n  valueFrom:\n    secretKeyRef:\n      name: db\n"
+        "volumes:\n- secret:\n    secretName: web-tls\n"
+        "topologyKey: kubernetes.io/hostname\nautomountServiceAccountToken: false\n"
+    )
+    assert mask_text(text) == text
+    got = mask_text(text + "password: hunter2\n")
+    assert "hunter2" not in got and got.startswith(text)
+
+
+def test_masks_pass_and_pwd_names_and_userless_urls():
+    got = mask(
+        {
+            "env": [
+                {"name": "SMTP_PASS", "value": "hunter2"},
+                {"name": "DB_PASS", "value": "hunter2"},
+                {"name": "MYSQL_PWD", "value": "hunter2"},
+            ]
+        }
+    )
+    assert "hunter2" not in json.dumps(got)
+    text = mask_text("DB_PASS=hunter2 redis://:hunter2@redis:6379/0 bypass: true compass: north")
+    assert "hunter2" not in text and "bypass: true" in text and "compass: north" in text
+
+
+def test_cut_keeps_gaps():
+    shaped = {"big": "x" * 20000, "coverage": {"complete": False, "gaps": [{"name": "Prod AWS"}]}}
+    got = wrap("cloud", "now", shaped)
+    assert "Prod AWS" in got and '"complete": false' in got
+    assert len(got) < RESULT_CHARS + 400
+
+
+def test_yaml_is_never_tailed_or_half_cut():
+    yml = "\n".join(f"line{i}: v" for i in range(250))
+    assert yml.count("\n") >= 200 and len(yml) < RESULT_CHARS
+    assert "line0: v" in wrap("k", "now", {"yaml": yml})
+    got = wrap("k", "now", {"yaml": "a: b\n" * 6000})
+    assert "too large" in got and "a: b" not in got
+
+
+def test_value_on_the_next_line_and_plain_pass_are_masked():
+    out = mask_text(
+        "db:\n  password:\n    hunter2\n  pass: abc12345\nenv:\n  secretKeyRef:\n    name: db\n"
+    )
+    assert "hunter2" not in out and "abc12345" not in out
+    assert "secretKeyRef:\n    name: db" in out
+    assert "hunter2" not in mask_text("password: |\n  hunter2\n")

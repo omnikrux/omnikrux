@@ -21,17 +21,21 @@ export const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "P
 
 // Records
 
-function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; record?: Rec; fixed?: Record<string, string>; done?: () => void }) {
+export function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; record?: Rec; fixed?: Record<string, string>; done?: () => void }) {
   const save = useIsmsChange(saveRecord);
+  // The fields start again when the record changes, unless someone has typed: then they choose.
+  const [shownAt, setShownAt] = useState(record?.updated_at);
+  const dirty = useRef(false);
+  const stale = record?.updated_at !== shownAt;
+  useEffect(() => { if (stale && !dirty.current) setShownAt(record?.updated_at); }, [stale, record?.updated_at]);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
-    save.mutate({ kind: kind.id, id: record?.id, fields: { ...fields(form), ...fixed } }, { onSuccess: () => { if (!record) form.reset(); done?.(); } });
+    save.mutate({ kind: kind.id, id: record?.id, fields: { ...fields(form), ...fixed } }, { onSuccess: () => { dirty.current = false; if (!record) form.reset(); done?.(); } });
   };
   return (
-    <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit}>
-      {/* The fields start again when the record changes, so a save never writes back old text. */}
-      <Fragment key={record?.updated_at}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
+    <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { dirty.current = true; }}>
+      <Fragment key={shownAt}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
         const common = { name: f.name, required: f.required, defaultValue: record?.fields[f.name] ?? "" };
         return (
           <label key={f.name} className={f.type === "long" ? s.wide : undefined}>{f.label}
@@ -41,6 +45,7 @@ function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; reco
           </label>
         );
       })}</Fragment>
+      {stale && dirty.current && <span className={s.hint} role="status">This record changed. <button type="button" className={s.btn} onClick={() => { dirty.current = false; setShownAt(record?.updated_at); }}>Reload it</button></span>}
       <button className={s.btn} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
       {record && save.isSuccess && <span className={s.hint} role="status">Saved.</span>}
       <Failed error={save.error} />

@@ -69,6 +69,7 @@ export default function Body() {
     setBusy(true);
     const ctl = stop.current = new AbortController();
     const edit = (f: (e: Entry) => Entry) => setLog(l => l.map(e => e.id === mine.id ? f(e) : e));
+    let sawDone = false, cut = false, failed = false;
     try {
       for await (const ev of streamTurn({ conversation_id: conv ?? undefined, text: words, context, model_id: model.v }, ctl.signal)) {
         if (ctl.signal.aborted) break;
@@ -77,8 +78,10 @@ export default function Body() {
         else if (ev.event === "tool") setLog(l => ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : [...l, entry("prep", "Preparing a change…")]) : [...l, entry("tool", `Read ${ev.data.read_from}`)]);
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
         else if (ev.event === "error") setLog(l => [...l, entry("error", ev.data.message)]);
+        else if (ev.event === "done") { sawDone = true; cut = !!ev.data.stopped; }
       }
-    } catch (e) { if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
+    } catch (e) { failed = true; if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
+    if (!failed && !ctl.signal.aborted && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
     if (stop.current !== ctl) return;
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
@@ -88,7 +91,7 @@ export default function Body() {
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
   }, [alone, busy, conv, ctx, model, refresh]);
 
-  const submit = () => { const t = text; setText(""); void send(t); };
+  const submit = () => { if (busy || !model || !text.trim()) return; const t = text; setText(""); void send(t); };
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
   const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
   const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };

@@ -47,6 +47,7 @@ WS_OWN = {
 }
 # What the browser sends that is the hub's alone: its credentials and any identity it made up.
 BROWSER_ONLY = {IDENTITY_HEADER, "authorization", "cookie"}
+HEADERS_SECONDS = 120  # an app that sends no headers in this long is stuck, not slow
 CONNECT_SECONDS = 5
 REVOKED = 4401  # a stream closed because its session ended or its grants changed
 
@@ -149,13 +150,17 @@ async def forward(request: Request) -> Response:
             raise
 
     try:
-        upstream = await session.request(
-            request.method,
-            _url(app, request.scope),
-            headers=headers,
-            data=incoming() if has_body else None,
-            allow_redirects=False,
-            timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
+        # shortcut: the deadline counts a slow upload too, upgrade if uploads over 2 minutes appear
+        upstream = await asyncio.wait_for(
+            session.request(
+                request.method,
+                _url(app, request.scope),
+                headers=headers,
+                data=incoming() if has_body else None,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS),
+            ),
+            HEADERS_SECONDS,
         )
     except (aiohttp.ClientConnectionError, TimeoutError, ClientDisconnect) as exc:
         if hung_up or isinstance(exc, ClientDisconnect):  # the browser cancelled, the app is fine

@@ -33,11 +33,12 @@ spec:
             {{- if .Values.onpremHosts }}
             - {name: OMNIKRUX_ONPREM_HOSTS, value: {{ .Values.onpremHosts | quote }}}
             {{- end }}
+            {{- include "omnikrux.extraEnv" (list .Values.extraEnv .Values.hub.extraEnv) | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
             - {name: internal, containerPort: 8081}
           # exec, not httpGet: the hub refuses a Host header that is a pod address
-          {{- include "omnikrux.probes" "http://127.0.0.1:8080/api/health" | nindent 10 }}
+          {{- include "omnikrux.probes" (dict "live" "http://127.0.0.1:8080/api/health" "ready" "http://127.0.0.1:8080/api/health") | nindent 10 }}
           volumeMounts: [{name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
           resources: {{- toYaml .Values.hub.resources | nindent 12 }}
       volumes:

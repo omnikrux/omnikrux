@@ -202,6 +202,7 @@ function SplitBy({ query, run, onChange }: { query: QuerySpec; run: PanelRun | n
   const [all, setAll] = useState(false);
   if (split === null) return <p className={chips.muted}>{SPLIT_CUSTOM}</p>;
   const current = split.by.length === 1 ? split.by[0] : null;
+  const several = split.by.length > 1; // a click would drop all but one label, so the chips only show
   const labels = rankOnlyLabels((names.data?.values ?? []).filter((l) => l !== "__name__" && l !== "le" && l !== "quantile" && chipLabel(l) && BY_NAME.test(l)),
     { only: {}, split: null, loki: [] }, Infinity);
   if (current !== null && !labels.includes(current)) labels.unshift(current);
@@ -215,11 +216,12 @@ function SplitBy({ query, run, onChange }: { query: QuerySpec; run: PanelRun | n
       <span className={chips.label} aria-hidden="true">Split by</span>
       <span className={chips.set}>
         {shown.map((l) => (
-          <button key={l} type="button" className={chips.chip} title={l} aria-pressed={current === l} onClick={() => pick(l)}>{l}</button>
+          <button key={l} type="button" className={chips.chip} title={l} aria-pressed={current === l} disabled={several} onClick={() => pick(l)}>{l}</button>
         ))}
         {!all && labels.length > shown.length && (
           <button type="button" className={`${chips.chip} ${chips.more}`} onClick={() => setAll(true)}>{`${labels.length - shown.length} more`}</button>
         )}
+        {several && <span className={chips.muted}>This query groups by several labels. Edit the PromQL to change it.</span>}
         {names.isPending && asked !== null && <span className={chips.muted}>Loading labels…</span>}
         {asked === null && labels.length === 0 && <span className={chips.muted}>Labels appear once the query has run on a linked source.</span>}
         {names.error && <span className={chips.muted}>{`Couldn't read the labels: ${failure(names.error, "try again")}`}</span>}

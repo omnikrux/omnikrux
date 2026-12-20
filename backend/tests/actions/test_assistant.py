@@ -26,11 +26,11 @@ async def test_the_assistant_plans_but_neither_it_nor_the_person_applies_that_pl
     async with as_caller(env, helper_of(pat)) as helper, as_caller(env, pat) as person:
         r = await helper.post("/api/actions/plan", json=scale(env))
         assert r.status_code == 200, r.text
-        plan_id = r.json()["plan_id"]
-        r = await helper.post(f"/api/actions/{plan_id}/apply", json={})
+        assert r.json()["plan_id"] == ""  # a dry run: never stored, so it takes no place
+        r = await helper.post("/api/actions/any/apply", json={})
         assert (r.status_code, r.json()["detail"]["code"]) == (403, REFUSED)
-        r = await person.post(f"/api/actions/{plan_id}/apply", json={})
-        assert r.status_code == 404  # bound to the actor that planned it
+        r = await person.post("/api/actions/any/apply", json={})
+        assert r.status_code == 404
         r = await helper.post("/api/actions/jobs/j1/cancel")
         assert (r.status_code, r.json()["detail"]["code"]) == (403, REFUSED)
     assert await records(env) == []
@@ -62,3 +62,14 @@ async def test_origin_lands_in_the_audit_record_and_the_chain_holds(env, switch)
     [change] = await records(env)
     assert change.details["origin"] == origin
     assert (await env.app.state.audit.check()).intact
+
+
+async def test_assistant_plans_do_not_fill_the_store(env, switch):  # noqa: F811
+    switch["on"] = False
+    pat = operator(env, "pat", "dev-a")
+    async with as_caller(env, helper_of(pat)) as helper, as_caller(env, pat) as person:
+        for _ in range(3):
+            r = await helper.post("/api/actions/plan", json=scale(env))
+            assert r.status_code == 200 and r.json()["plan_id"] == ""
+        assert len(env.app.state.plans._plans) == 0
+        assert (await person.post("/api/actions/plan", json=scale(env))).json()["plan_id"]

@@ -476,3 +476,17 @@ def test_the_reset_command_with_no_input_changes_nothing(hub):
     assert main(hub.app.state.settings, ask, said.append) == 1
     assert said == ["Cancelled. Nothing changed."]
     assert hub.run(hub.app.state.people.break_glass()).password_hash == before
+
+
+def test_two_first_sign_ins_at_once(hub):
+    import asyncio
+
+    people = hub.app.state.people
+
+    async def both():
+        return await asyncio.gather(
+            *[people.sso_user(ISSUER, "same", "s@example.com", "Same", []) for _ in range(2)]
+        )
+
+    first, second = hub.run(both())
+    assert first.id == second.id

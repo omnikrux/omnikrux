@@ -29,6 +29,10 @@ def fake_app(hits: list) -> FastAPI:
 
         return StreamingResponse(chunks())
 
+    @api.get("/api/calendar/stuck")
+    async def stuck():
+        await asyncio.sleep(30)
+
     @api.post("/api/calendar/slow")
     async def slow(request: Request):
         hits.append(len(await request.body()))
@@ -125,3 +129,14 @@ async def test_upstream_released_when_client_disconnects(tmp_path, monkeypatch):
                 break
             await asyncio.sleep(0.1)
         assert released
+
+
+async def test_headers_deadline(tmp_path, monkeypatch):
+    from omnikrux.hub import proxy
+
+    monkeypatch.setattr(proxy, "HEADERS_SECONDS", 0.1)
+    sock = bind()
+    async with split(tmp_path, apps=()) as s, serving(fake_app([]), [sock]):
+        await register(s, f"http://127.0.0.1:{sock.getsockname()[1]}")
+        status, _ = await get(f"{s.public}/api/calendar/stuck")
+        assert status == 502 or status == 503

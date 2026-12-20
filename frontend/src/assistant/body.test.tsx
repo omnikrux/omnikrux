@@ -96,3 +96,26 @@ it("does not say it changed when the plan is the same", async () => {
   await waitFor(() => expect(screen.getByText("Why the assistant prepared it")).toBeTruthy());
   expect(screen.queryByText(/This changed since it was prepared/)).toBeNull();
 });
+
+it("keeps the typed text when Enter is pressed while an answer streams", async () => {
+  let release: () => void = () => {};
+  stream = async function* () { await new Promise<void>(r => { release = r; }); yield { event: "done", data: { conversation_id: null, tools: 0 } }; };
+  body();
+  const box = await screen.findByLabelText("Message the assistant");
+  fireEvent.change(box, { target: { value: "first" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await screen.findByRole("button", { name: "Stop" });
+  fireEvent.change(box, { target: { value: "second" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect((box as HTMLTextAreaElement).value).toBe("second");
+  await act(async () => { release(); });
+});
+
+it("marks a stream that ends without done as incomplete", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "half an answ" } }; };
+  body();
+  const box = await screen.findByLabelText("Message the assistant");
+  fireEvent.change(box, { target: { value: "hi" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(await screen.findByText("This answer is incomplete.")).toBeTruthy();
+});
