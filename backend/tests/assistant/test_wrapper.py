@@ -234,3 +234,33 @@ def test_value_on_the_next_line_and_plain_pass_are_masked():
     assert "hunter2" not in out and "abc12345" not in out
     assert "secretKeyRef:\n    name: db" in out
     assert "hunter2" not in mask_text("password: |\n  hunter2\n")
+
+
+def test_deployment_yaml_hides_env_secrets_in_last_applied():
+    from omnikrux.resources.yaml_out import dump_yaml
+
+    env = [
+        {"name": "DB_PASSWORD", "value": "pw-one-1"},
+        {"name": "MYSQL_PWD", "value": "pw-two-2"},
+        {"name": "REDIS_AUTH", "value": "pw-three-3"},
+        {"name": "DB_PASS", "value": "pw-four-4"},
+        {"name": "LOG_LEVEL", "value": "debug-level"},
+    ]
+    spec = {"spec": {"template": {"spec": {"containers": [{"name": "app", "env": env}]}}}}
+    applied = json.dumps({"kind": "Deployment", **spec})
+    deploy = {
+        "kind": "Deployment",
+        "metadata": {
+            "name": "web",
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied},
+        },
+        **spec,
+    }
+    text = dump_yaml(deploy)
+    out = wrap("kubernetes__resource_yaml", "now", {"item": mask({"yaml": text})})
+    for secret in ("pw-one-1", "pw-two-2", "pw-three-3", "pw-four-4"):
+        assert secret not in out
+    assert "debug-level" in out
+    # the object itself as data and as a one-line JSON string
+    assert "pw-one-1" not in json.dumps(mask(deploy))
+    assert "pw-two-2" not in mask_text(applied)

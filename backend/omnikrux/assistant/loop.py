@@ -54,6 +54,9 @@ DRAFT_HOURS = 24
 MAX_DRAFTS = 50  # waiting per person: an agent in a loop can't fill the disk
 LEFT_OUT = "[left out: it used data this provider may not receive]"
 KEEPALIVE_SECONDS = 15  # a proxy cuts a stream that is silent for 60 s
+MAX_RUNNING = 2  # answers one person runs at once: the token cap is read when a turn starts
+# shortcut: per process count, one assistant container; move to the database if it ever runs more
+RUNNING: dict[str, int] = {}
 CHAT_SECONDS = 120  # the longest pause in a model's stream; `state.chat_seconds` in tests
 
 BASE_RULES = """You help people run OmniKrux, a console for Kubernetes, monitoring, cloud, \
@@ -172,6 +175,7 @@ class Turn:
         self.read: list[dict] = []  # {source, at} this turn
         self.before: list[dict] = []  # {source, at} earlier in the conversation
         self.used_tools: list[str] = []
+        self.spent = 0  # this provider's tokens used before the turn
         self.apps: set[str] = set()  # apps whose data reached the model this turn
         self.source: str | None = None  # the client, for a draft made over MCP
 
@@ -366,8 +370,11 @@ async def turn(body: TurnIn, request: Request):
         model = await session.get(ProviderModel, (p.id, model_name))
         if model is None:
             raise fail(404, "model_not_found", f"{p.name} doesn't list that model.")
+        if RUNNING.get(me.person, 0) >= MAX_RUNNING:
+            raise fail(429, "turn_running", "You have two answers running; wait for one to finish.")
         month = usage.month_of(state.clock())
-        if usage.level(p, await usage.used(session, p, me.person, month)) == "stop":
+        spent = await usage.used(session, p, me.person, month)
+        if usage.level(p, spent) == "stop":
             raise fail(429, "cap_reached", f"This month's limit for {p.name} is used up.")
         history: list[Message] = []
         conversation = None
@@ -385,6 +392,7 @@ async def turn(body: TurnIn, request: Request):
                     .order_by(Message.id.desc()).limit(HISTORY)
                 )).scalars())[::-1]  # fmt: skip
         t = Turn(request, body, p, model)
+        t.spent = spent
         t.team = await setting(session, "team_instructions", "")
         t.mine = (await setting(session, f"instructions:{me.person}", ""))[:MY_INSTRUCTIONS]
         key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
@@ -477,7 +485,7 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
             meta = {"model_id": t.body.model_id, "tools": t.used_tools, "sources": t.read,
                     "stopped": stopped, "error": error, "apps": sorted(t.apps)}  # fmt: skip
             session.add(Message(conversation_id=t.conversation_id, role="assistant",
-                                text=answer, meta=meta))  # fmt: skip
+                                text=answer[: chat.MAX_ANSWER + 100], meta=meta))  # fmt: skip
         month = usage.month_of(state.clock())
         if tokens:
             await usage.record(session, t.p.id, t.me.person, month, tokens, guessed=estimated)
@@ -490,6 +498,11 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
     round_start = 0
     answer, sent, reported, estimated, error, stopped = "", 0, 0, False, None, False
     pending = False  # a round under way: if it is cut, its tokens are estimated
+    if RUNNING.get(t.me.person, 0) >= MAX_RUNNING:  # turns sent at once all passed turn()
+        yield sse("error", {"message": "You have two answers running; wait for one to finish."})
+        yield sse("done", {"conversation_id": t.conversation_id, "tools": t.mode, "stopped": True})
+        return
+    RUNNING[t.me.person] = RUNNING.get(t.me.person, 0) + 1
     try:
         # an app this provider may not see is not even asked for its pack
         allowed = [a for a in APPS if t.allowed(a)]
@@ -505,6 +518,13 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
                      for m in history]  # fmt: skip
         messages.append({"role": "user", "content": t.body.text})
         for _ in range(ROUNDS):
+            now = t.spent + usage.estimate(sent, answer)
+            if usage.level(t.p, now) == "stop" or len(answer) >= chat.MAX_ANSWER:
+                stopped = True  # the cap, or the answer is as long as one turn may store
+                line = "\nI stopped here: this turn reached its limit."
+                answer += line
+                yield sse("text", {"text": line})
+                break
             offered = t.offered() if t.mode != "none" else []
             sent += len(json.dumps(messages)) + len(json.dumps(offered))
             result = chat.Round(stopped=True)
@@ -554,6 +574,10 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
         log.exception("assistant turn failed")
         error = "Something went wrong in this turn."
     finally:
+        left = RUNNING.get(t.me.person, 1) - 1
+        RUNNING[t.me.person] = left
+        if left <= 0:
+            RUNNING.pop(t.me.person, None)
         estimated = estimated or pending
         # A provider that reports none for some round: the whole turn counts as characters/4.
         tokens = usage.estimate(sent, answer) if estimated else reported

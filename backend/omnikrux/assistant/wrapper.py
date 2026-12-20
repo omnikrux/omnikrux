@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any
 
+from omnikrux.resources.yaml_out import SECRET_ENV_NAME
+
 HIDDEN = "[hidden: secret]"
 # Words a key holds when its value is a secret; matched in lower case without `_` and `-`.
 SECRET_KEYS = (
@@ -57,6 +59,15 @@ _SAID_BELOW = re.compile(
 _ENV_PAIR = re.compile(
     r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n[ \t]*value:[ \t]*)(\S.*)$"
 )
+# the same env entry inside the last-applied annotation, as one line of JSON
+_ENV_JSON = re.compile(r'("name"\s*:\s*"([^"\\]*)"\s*,\s*"value"\s*:\s*)"(?:[^"\\]|\\.)*"')
+# the annotation kubectl keeps with the whole object, env values included
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+_LAST_APPLIED = re.compile(
+    r"(?m)^(([ \t]*)"
+    + re.escape(LAST_APPLIED)
+    + r":)[ \t]*(?:[|>][-+]?[ \t]*\n(?:[ \t]+.*(?:\n|$))*|.*$(?:\n\2[ \t]+.*)*)"
+)
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")
 _SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
@@ -76,6 +87,14 @@ def secret_key(key: str) -> bool:
     return (keyed or any(w in plain for w in SECRET_KEYS)) and not plain.endswith(NAMING_ENDS)
 
 
+def secret_env(name: str) -> bool:
+    return secret_key(name) or SECRET_ENV_NAME.search(name) is not None
+
+
+def _env_json(m: re.Match[str]) -> str:
+    return f'{m[1]}"{HIDDEN}"' if secret_env(m[2]) else m[0]
+
+
 def _said(match: re.Match[str]) -> str:
     if not secret_key(match[1].strip("\"' :=\t")):
         return match[0]
@@ -89,7 +108,7 @@ def _said(match: re.Match[str]) -> str:
 
 
 def _env_pair(m: re.Match[str]) -> str:
-    if not secret_key(m[2]) or m[4].startswith("[hidden"):
+    if not secret_env(m[2]) or m[4].startswith("[hidden"):
         return m[0]
     return m[1] + m[2] + m[3] + HIDDEN
 
@@ -122,6 +141,8 @@ def _secret_yaml(text: str) -> str:
 def mask_text(text: str) -> str:
     for pattern in _TEXT_SECRETS:
         text = pattern.sub(HIDDEN, text)
+    text = _LAST_APPLIED.sub(lambda m: f"{m[1]} {HIDDEN}", text)
+    text = _ENV_JSON.sub(_env_json, text)
     text = _BEARER.sub(lambda m: f"{m[1]} {HIDDEN}", text)
     text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
     text = _ENV_PAIR.sub(_env_pair, text)
@@ -171,7 +192,7 @@ def mask(value: Any, *, secrets: bool = False) -> Any:
         return value
     is_secret = secrets or _looks_secret(value)
     # a container env entry: {"name": "DB_PASSWORD", "value": "x"}
-    env = isinstance(value.get("name"), str) and secret_key(value["name"]) and "value" in value
+    env = isinstance(value.get("name"), str) and secret_env(value["name"]) and "value" in value
     listed = value.get("kind") == "SecretList"
     out = {}
     for key, item in value.items():
@@ -189,6 +210,10 @@ def mask(value: Any, *, secrets: bool = False) -> Any:
                 out[key]["annotations"] = {k: HIDDEN for k in notes}
         else:
             out[key] = mask(item)
+    meta = out.get("metadata")
+    notes = meta.get("annotations") if isinstance(meta, dict) else None
+    if isinstance(notes, dict) and LAST_APPLIED in notes:
+        notes[LAST_APPLIED] = HIDDEN
     return out
 
 

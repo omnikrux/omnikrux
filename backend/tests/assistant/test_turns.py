@@ -599,3 +599,63 @@ async def test_disconnect_cancel_still_saves_answer_and_usage(asst, as_role):
         await admin.get(f"/api/assistant/conversations/{answer.headers['X-Conversation-Id']}")
     ).json()
     assert talk["messages"][1]["text"].startswith("One two")
+
+
+async def test_third_parallel_turn_refused(asst, as_role):
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    loop.RUNNING["u-ada"] = loop.MAX_RUNNING  # two answers are running
+    try:
+        answer = await admin.post("/api/assistant/turns", json={
+            "text": "Hi", "model_id": f"{pid}/fake-big", "context": {"app": "kubernetes"}})  # fmt: skip
+        assert answer.status_code == 429 and answer.json()["detail"]["code"] == "turn_running"
+        loop.RUNNING["u-ada"] = 1  # one ended: a new one runs
+        _, got = await turn(admin, f"{pid}/fake-big")
+        assert got[-1][0] == "done"
+        assert loop.RUNNING.get("u-ada") == 1  # and gave its place back
+    finally:
+        loop.RUNNING.clear()
+
+
+async def test_cap_stops_between_rounds(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin, cap_tokens=1000)
+    read = {"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}
+    async with asst.state.sessionmaker() as s:  # 900 of 1,000 tokens are already spent
+        month = usage.month_of(asst.state.clock())
+        await usage.record(s, pid, "u-ada", month, 900, guessed=False)
+        await s.commit()
+    asst.llm.script = [{"calls": [read]}, {"text": "Never asked."}]
+    before = len(asst.llm.seen)
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert "Never asked." not in said(got) and "I stopped here" in said(got)
+    assert got[-1][1]["stopped"] is True
+    assert len([s for s in asst.llm.seen[before:] if s["path"].endswith("completions")]) == 1
+
+
+async def test_turn_answer_capped_across_rounds(asst, as_role, monkeypatch):
+    serve(asst)
+    monkeypatch.setattr(loop.chat, "MAX_ANSWER", 1000)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    read = {"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1", "name": "web"}}
+    asst.llm.script = [{"text": "x" * 600, "calls": [read]}] * 5
+    before = len(asst.llm.seen)
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert len([s for s in asst.llm.seen[before:] if s["path"].endswith("completions")]) == 2
+    assert len(said(got)) <= 1300 and got[-1][1]["stopped"] is True
+
+
+async def test_turns_sent_at_once_cannot_all_start():
+    from types import SimpleNamespace
+
+    t = SimpleNamespace(state=None, me=SimpleNamespace(person="u-ada"), conversation_id=None,
+                        mode="none")  # fmt: skip
+    loop.RUNNING["u-ada"] = loop.MAX_RUNNING  # both places taken after turn() passed its check
+    try:
+        got = "".join([chunk async for chunk in loop.events(t, [], None, "m", 5)])
+        assert "event: error" in got and "running" in got
+        assert loop.RUNNING["u-ada"] == loop.MAX_RUNNING
+    finally:
+        loop.RUNNING.clear()
