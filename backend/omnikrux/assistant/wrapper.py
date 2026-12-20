@@ -6,9 +6,10 @@ import json
 import re
 from typing import Any
 
-from omnikrux.resources.yaml_out import SECRET_ENV_NAME
-
 HIDDEN = "[hidden: secret]"
+# Same as resources.yaml_out.SECRET_ENV_NAME (a test keeps them equal): the Assistant image has no
+# resources package.
+SECRET_ENV_NAME = re.compile(r"PASS|TOKEN|SECRET|KEY|CRED|PWD|AUTH", re.IGNORECASE)
 # Words a key holds when its value is a secret; matched in lower case without `_` and `-`.
 SECRET_KEYS = (
     "password", "passwd", "secret", "token", "privatekey", "apikey", "credential", "stringdata",
