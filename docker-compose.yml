@@ -24,11 +24,20 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
-x-app: &app
-  <<: *hardened
+# Only the hub, Kubernetes and Monitoring reach the host (kind clusters, port-forwards, host tools):
+# on Docker Desktop that name reaches the host's loopback, where the port-forwards listen.
+x-host: &host
   extra_hosts:
     - host.docker.internal:host-gateway
+
+# Every other app gets the name pointed at itself: Docker Desktop would otherwise resolve it to the
+# host. shortcut: Desktop's raw gateway IP (192.168.65.254) still reaches the host; a network
+# policy or firewall closes that, compose cannot.
+x-app: &app
+  <<: *hardened
   restart: unless-stopped
+  extra_hosts:
+    - host.docker.internal:127.0.0.1
 
 # Every key is required whatever the profile: compose checks them all.
 x-keys:
@@ -43,7 +52,7 @@ x-keys:
 
 services:
   hub:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
     profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, all]
@@ -74,7 +83,7 @@ services:
       # - ~/.oci:/cloud/oci:ro
 
   kubernetes:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: kubernetes}
     image: omnikrux-kubernetes:dev
     profiles: [kubernetes, all]
@@ -93,7 +102,7 @@ services:
       OMNIKRUX_PORT_FORWARD_PORTS: ${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
 
   monitoring:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: monitoring}
     image: omnikrux-monitoring:dev
     profiles: [monitoring, all]

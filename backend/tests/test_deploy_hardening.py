@@ -138,6 +138,11 @@ def check_keys_and_policies(docs: list[dict]) -> None:
             }
         }
     ]
+    assert apps["policyTypes"] == ["Ingress", "Egress"]
+    egress = apps["egress"]
+    assert {"port": 8081, "protocol": "TCP"} in egress[0]["ports"]
+    assert egress[1]["to"] == [{"namespaceSelector": {}}] and "ports" not in egress[1]
+    assert "169.254.0.0/16" in egress[2]["to"][0]["ipBlock"]["except"]
 
 
 def helm_template(*sets: str, chart: Path = CHART) -> subprocess.CompletedProcess:
@@ -210,6 +215,11 @@ def test_compose_hardens_every_service():
         assert service["cap_drop"] == ["ALL"], name
         assert "no-new-privileges:true" in service["security_opt"], name
         assert "/tmp" in service["tmpfs"], name
+    for name in ("email", "calendar", "infra", "compliance", "secops", "assistant"):
+        # S-17: the name points at the container itself, not the host's loopback
+        assert services[name]["extra_hosts"] == ["host.docker.internal=127.0.0.1"], name
+    for name in ("hub", "kubernetes", "monitoring"):
+        assert services[name]["extra_hosts"] == ["host.docker.internal=host-gateway"], name
     assert services["kubernetes"]["stop_grace_period"] in ("40s", 40, "40")  # CA-40
     # SA-5: each app gets only its own key; the hub gets every key.
     for app in APPS:
