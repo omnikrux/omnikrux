@@ -5,10 +5,10 @@ import { AssistantSettings } from "./Settings";
 
 const put = vi.fn(), post = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
-const tokenRows: unknown[] = [];
+const tokenRows: unknown[] = [], del = vi.fn();
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
-  postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: vi.fn(),
+  getJson: vi.fn(async (url: string) => url.includes("/connections") ? [{ token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }] : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }] } }) }));
@@ -49,4 +49,16 @@ it("shows the connection token once, with the setup filled in", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByText(/okx_secret_value/)).toBeNull();
   expect(screen.queryByLabelText("Setup")).toBeNull();
+});
+
+it("shows the switches and revokes the hub token before it forgets the connection", async () => {
+  tokenRows.push({ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] });
+  del.mockResolvedValue(undefined);
+  page();
+  expect((await screen.findByText(/Reads kubernetes, may prepare changes/)).textContent).toContain("Claude Code");
+  fireEvent.click(screen.getByRole("button", { name: "Remove Laptop" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
+  expect(del.mock.calls.map(c => c[0])).toEqual(["/api/hub/tokens/t1", "/api/assistant/connections/t1"]);
+  tokenRows.length = 0;
 });
