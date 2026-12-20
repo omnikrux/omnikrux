@@ -457,8 +457,12 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
         except (ValueError, TypeError, KeyError):
             named = None
         if named is not None and named.kind == "assistant":  # stays the Assistant downstream too
-            kind = "user" if named.owner in (None, named.id) else "token"
-            who = await request.app.state.people.by_id(replace(named, kind=kind))
+            # proved by the wrapped ref the hub gave the Assistant, not by a kind an app claims
+            if not named.ref:
+                raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+            who = await request.app.state.people.by_assistant_ref(named.ref)
+            if who is None or who.person != (named.owner or named.id):
+                raise _relay_error(401, "signed_out", "The caller is signed out.")
             who = who and replace(
                 who.for_app(app_id),
                 kind="assistant",
@@ -466,7 +470,13 @@ async def relay(app_id: str, path: str, request: Request) -> Response:
                 owner=who.person,
             )
         else:
-            who = named and await request.app.state.people.by_id(named)
+            # the person is proved by their own sealed ref, never by an id the app names: a
+            # compromised app cannot speak for someone else or claim another sign-in method
+            if named is not None and not named.ref:
+                raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
+            who = named and await request.app.state.people.by_ref(named.ref)
+            if named is not None and (who is None or who.id != named.id):
+                raise _relay_error(401, "signed_out", "The caller is signed out.")
             who = who and who.for_app(app_id)
         if who is None:
             raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
@@ -539,7 +549,11 @@ async def assistant(app_id: str, path: str, request: Request) -> Response:
     if who is None or who.id != named.id:
         raise _relay_error(401, "signed_out", "Sign in to continue.")
     acting = replace(
-        who.for_app(app_id), kind="assistant", actor=f"assistant:{who.actor}", owner=who.person
+        who.for_app(app_id),
+        kind="assistant",
+        actor=f"assistant:{who.actor}",
+        owner=who.person,
+        ref=request.app.state.people.assistant_ref(named.ref),
     )
     target = "/api/" + rest + (f"?{request.url.query}" if request.url.query else "")
     try:

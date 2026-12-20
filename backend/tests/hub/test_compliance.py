@@ -262,7 +262,7 @@ def test_the_hub_hands_the_compliance_app_a_sealed_ref():
     caller = Identity("user", "u1", "Ana", "ana", "sso", (), None, ("session", "s1"))
     state = SimpleNamespace(people=SimpleNamespace(ref_of=lambda credential: "sealed"))
     scope = {"type": "http", "headers": [], SCOPE_KEY: caller, "app": SimpleNamespace(state=state)}
-    for app_id, ref in (("compliance", "sealed"), ("email", None)):
+    for app_id, ref in (("compliance", "sealed"), ("calendar", None)):
         headers = dict(
             _forward_headers(Request(scope), SimpleNamespace(id=app_id), "k", skip=set())
         )

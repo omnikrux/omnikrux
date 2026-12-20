@@ -12,11 +12,11 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from omnikrux.appkit import BodyLimitGuard
+from omnikrux.appkit import BodyLimitGuard, mount_ui
 from omnikrux.audit.api import keep_days
 from omnikrux.audit.api import router as audit_router
 from omnikrux.audit.store import AuditLog, keep_audit
@@ -31,7 +31,7 @@ from omnikrux.clusters.api import router as clusters_router
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.config import Settings, join_key_problem, load_settings
 from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
-from omnikrux.hub import INTERNAL_PORT
+from omnikrux.hub import INTERNAL_PORT, KNOWN_APPS
 from omnikrux.hub.accounts.routes import internal as accounts_internal
 from omnikrux.hub.accounts.routes import router as accounts_router
 from omnikrux.hub.accounts.service import AccountService
@@ -304,6 +304,13 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    # The scripts that run in the hub's origin come from the hub's own files, never from an app.
+    @app.get("/apps/{app_id}/", include_in_schema=False)
+    async def app_page(app_id: str) -> RedirectResponse:
+        return RedirectResponse(f"/#/{app_id}")  # a browser address: the shell
+
+    for app_id in KNOWN_APPS:
+        mount_ui(app, app_id, settings.ui_root / app_id)
     app.include_router(proxy_router)  # after the hub's own routes: it takes the rest of /api
     if settings.static_dir is not None and settings.static_dir.is_dir():
         mount_spa(app, settings.static_dir)  # last: must not shadow /api/* or /apps/*

@@ -114,6 +114,16 @@ async def test_restore_needs_the_flag_and_keeps_the_old_database(tmp_path, hub):
     assert not list(hub.data_dir.glob(".restore-*"))
 
 
+async def test_hub_restore_keeps_revocations(tmp_path, hub):
+    database = hub.data_dir / "omnikrux.db"
+    token = "('t1', 'ci', 'h1', 'a', 'a', '2026-01-01', '2027-01-01', NULL, NULL)"
+    run(database, f"INSERT INTO hub_tokens VALUES {token}")
+    made = await backed_up(hub, tmp_path / "out")
+    run(database, "UPDATE hub_tokens SET revoked_at='2026-06-01 00:00:00' WHERE id='t1'")
+    await backup.restore(hub, made, ACTOR, overwrite=True)
+    assert rows(database, "SELECT revoked_at IS NOT NULL FROM hub_tokens WHERE id='t1'") == [(1,)]
+
+
 async def test_restore_refuses_while_the_app_has_the_database_open(tmp_path, hub):
     made = await backed_up(hub, tmp_path / "out")
     with closing(sqlite3.connect(hub.data_dir / "omnikrux.db")) as app:

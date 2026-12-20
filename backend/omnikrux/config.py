@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     rewrite_loopback: bool | None = None
     kubeconfig: str | None = None
     static_dir: Path | None = None
+    # The hub serves every app's UI bundle from <ui_root>/<app id>/ (an app never serves its own).
+    ui_root: Path = Path("/app/ui")
     # OMNIKRUX_DEBUG_IMAGE: the image for debug containers and node shells.
     debug_image: str = "busybox:1.36"
     # OMNIKRUX_ALLOWED_HOSTS: comma-separated; "*" turns the Host check off.

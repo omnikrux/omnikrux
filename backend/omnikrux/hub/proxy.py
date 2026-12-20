@@ -110,7 +110,13 @@ def _forward_headers(
     headers.append((HEADER, key))
     if identity is not None:
         told = identity.for_app(app.id)
-        if identity.credential is not None and app.id in ("kubernetes", "compliance", "assistant"):
+        if identity.credential is not None and app.id in (
+            "kubernetes",
+            "compliance",
+            "assistant",
+            "secops",
+            "email",
+        ):
             # Kubernetes checks its port-forwards' callers; Compliance names who runs a scan;
             # the Assistant hands it back to reach other apps for this caller (`/internal/assistant`).
             told = replace(told, ref=conn.app.state.people.ref_of(identity.credential))
@@ -133,6 +139,8 @@ async def forward(request: Request) -> Response:
     entry = re.fullmatch(r"/apps/([a-z0-9-]+)/?", request.url.path)
     if entry and request.method == "GET" and "text/html" in request.headers.get("accept", ""):
         return RedirectResponse(f"/#/{entry[1]}")  # a browser address, not an API call: the shell
+    if request.url.path.startswith("/apps/"):  # the hub serves every app's UI itself (mount_ui)
+        raise HTTPException(status_code=404, detail="Not Found")
     app = _target(directory, request.url.path)
     headers = _forward_headers(request, app, directory.join_key(app.id), skip=HOP_BY_HOP)
     has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
@@ -185,13 +193,14 @@ async def forward(request: Request) -> Response:
     response.raw_headers = [
         (name, value)
         for name, value in upstream.raw_headers
-        if name.decode("latin-1").lower() not in HOP_BY_HOP
-    ]
+        if name.decode("latin-1").lower() not in HOP_BY_HOP | {"set-cookie", "clear-site-data"}
+    ] + [
+        (b"content-security-policy", b"sandbox")
+    ]  # a page an app sends never runs as the hub  # an app never sets a cookie on the hub's origin
     return response
 
 
 @router.websocket("/api/{path:path}")
-@router.websocket("/apps/{path:path}")
 async def forward_socket(websocket: WebSocket) -> None:
     directory = _directory(websocket)
     try:

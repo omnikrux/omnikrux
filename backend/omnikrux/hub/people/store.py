@@ -841,9 +841,10 @@ class People:
             return await self.token_by_id(identity.id)
         async with self._sessionmaker() as session:
             user = await session.get(UserRecord, identity.id)
-            if user is None:
+            if user is None or locked(user, await self.strict()):
                 return None
-            return identity_of_user(user, identity.method, await self._grants(session, user), None)
+            grants = await self._grants(session, user, groups=await self._fresh(user))
+            return identity_of_user(user, identity.method, grants, None)
 
     async def by_credential(self, credential: tuple[str, str]) -> Identity | None:
         kind, key = credential
@@ -852,6 +853,17 @@ class People:
     def ref_of(self, credential: tuple[str, str]) -> str:
         """The credential sealed for an app to hand back (`Identity.ref`); only the hub opens it."""
         return self._box.encrypt(json.dumps(credential).encode()).decode()
+
+    def assistant_ref(self, ref: str) -> str:
+        """`ref` wrapped so it only proves the Assistant acting for that person, never them."""
+        return self.ref_of(("assistant", ref))
+
+    async def by_assistant_ref(self, ref: str) -> Identity | None:
+        try:
+            kind, inner = json.loads(self._box.decrypt(ref.encode()))
+        except Exception:  # noqa: BLE001 (forged or garbled: no one)
+            return None
+        return await self.by_ref(inner) if kind == "assistant" else None
 
     async def by_ref(self, ref: str) -> Identity | None:
         """The caller behind an app's `ref` as they are now, or None (signed out, or not a ref)."""
