@@ -53,7 +53,16 @@ async def attention(request: Request) -> dict:
         if cant
         else []
     )
-    return {"items": items, "partial": partial}
+    eng = seen.engine
+    if not eng.enabled or not eng.running or eng.behind:
+        partial.append(
+            {"name": "Alert checks", "why": (eng.note or "Alert checks are not running.")[:120]}
+        )
+    if len(loud) > MOST:
+        partial.append(
+            {"name": "Alerts", "why": f"Only the first {MOST} of {len(loud)} are shown."}
+        )
+    return {"items": items, "partial": partial[:20]}
 
 
 @internal.get("/related")
