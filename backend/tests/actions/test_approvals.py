@@ -441,3 +441,15 @@ async def test_apply_refused_when_cluster_turned_production(env, switch):
         env, who, "dev-a"
     )  # planned afresh: now it waits for a second person
     assert applied.json()["outcome"] == "pending"
+
+
+async def test_waiting_approval_refused_when_the_environment_changed(env, switch):
+    from omnikrux.clusters.models import Environment
+
+    pat, sam = operator(env, "pat"), operator(env, "sam")
+    _, r = await ask(env, pat)
+    request_id = r.json()["request_id"]
+    await env.app.state.registry.set_environment(env.ids["prod-east"], Environment.DEVELOPMENT)
+    r = await decide(env, sam, request_id, "approve", "Looks right")
+    assert r.status_code == 409 and "environment changed" in r.json()["detail"]
+    assert replicas(env) == 2
