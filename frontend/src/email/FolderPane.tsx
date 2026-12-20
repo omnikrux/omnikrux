@@ -111,7 +111,7 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
       {labels.map(({ a, f }) => folderRow(a, f, ""))}
       <h2 className={s.section}>Reply templates</h2>
       <button type="button" className={s.nav} onClick={onTemplates}><span>{templates === undefined ? "Templates" : `${templates} ${templates === 1 ? "template" : "templates"}`}</span></button>
-      <button type="button" className={s.link} onClick={onSettings}>Manage accounts in Settings</button>
+      {accounts.length > 0 && <button type="button" className={s.link} onClick={onSettings}>Manage accounts in Settings</button>}
       {job && <FolderDialog job={job} onClose={() => {
         const opts = job.kind === "new" ? null : `${job.account}|${job.folder.folder_id}`;
         setJob(null);
