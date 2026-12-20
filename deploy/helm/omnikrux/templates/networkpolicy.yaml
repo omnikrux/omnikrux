@@ -34,7 +34,7 @@ spec:
     matchExpressions:
       - {key: app.kubernetes.io/instance, operator: In, values: [{{ $instance }}]}
       - {key: omnikrux/component, operator: In, values: [{{ include "omnikrux.appIds" . | replace " " ", " }}]}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
@@ -43,4 +43,20 @@ spec:
         {{- range include "omnikrux.appPorts" . | fromJson }}
         - port: {{ . }}
         {{- end }}
+  # Egress: the hub, DNS and the outside world, but not the cloud metadata addresses or the
+  # other pods of this release (an app has no business talking to another app).
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ $instance }}, omnikrux/component: hub}
+      ports: [{port: 8081, protocol: TCP}]
+    - to: [{namespaceSelector: {}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{- toYaml .Values.networkPolicy.appEgressExcept | nindent 14 }}
+        - ipBlock:
+            cidr: ::/0
+            except: [fe80::/10, fd00:ec2::254/128]
 {{- end }}

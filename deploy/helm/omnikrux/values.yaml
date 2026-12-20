@@ -26,6 +26,8 @@ extraEnv: {}
 networkPolicy:
   enabled: true
   hubIngressFrom: []
+  # Never reachable from an app pod: link-local and cloud metadata addresses.
+  appEgressExcept: [169.254.0.0/16, 100.100.100.200/32]
 
 hub:
   image: {repository: omnikrux-hub, tag: dev, pullPolicy: IfNotPresent}

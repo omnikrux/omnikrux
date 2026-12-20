@@ -24,10 +24,14 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
-x-app: &app
-  <<: *hardened
+# Only the hub, Kubernetes and Monitoring reach the host (kind clusters, port-forwards, host tools):
+# on Docker Desktop that name reaches the host's loopback, where the port-forwards listen.
+x-host: &host
   extra_hosts:
     - host.docker.internal:host-gateway
+
+x-app: &app
+  <<: *hardened
   restart: unless-stopped
 
 # Every key is required whatever the profile: compose checks them all.
@@ -43,7 +47,7 @@ x-keys:
 
 services:
   hub:
-    <<: *app
+    <<: [*app, *host]
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
     profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, all]
@@ -74,7 +78,7 @@ services:
       # - ~/.oci:/cloud/oci:ro
 
   kubernetes:
-    <<: *app
+    <<: [*app, *host]
     build: {context: ., target: kubernetes}
     image: omnikrux-kubernetes:dev
     profiles: [kubernetes, all]
@@ -93,7 +97,7 @@ services:
       OMNIKRUX_PORT_FORWARD_PORTS: ${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
 
   monitoring:
-    <<: *app
+    <<: [*app, *host]
     build: {context: ., target: monitoring}
     image: omnikrux-monitoring:dev
     profiles: [monitoring, all]
