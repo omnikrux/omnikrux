@@ -139,8 +139,8 @@ type Step = { id: string; title: string; text: string; done: boolean | null | "u
 function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] }) {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(HIDE_KEY) === "1"; } catch { return false; } });
   const clusters = useClusters(false);
-  const cloud = useCloudAccounts();
   const sees = useCan("omnikrux", "viewer"); // cloud accounts are the hub Viewers'; others get no such step
+  const cloud = useCloudAccounts(sees);
   const mail = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
   const people = usePeople();
   const invites = useInvites();

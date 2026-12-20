@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
-import { useCloudAccounts, useDiscovered } from "./useCloud";
+import { DiscoveryList } from "../features/home/DiscoveryList";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,7 +13,7 @@ function seen(grants: typeof grantsFixture.current) {
   vi.stubGlobal("fetch", fetcher);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  renderHook(() => [useCloudAccounts(), useDiscovered()], { wrapper });
+  render(<DiscoveryList />, { wrapper });
   return fetcher;
 }
 

@@ -61,8 +61,8 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
 
 export function AccountsSection() {
   const client = useQueryClient();
-  const accounts = useCloudAccounts();
   const allowed = useCan("omnikrux", "viewer");
+  const accounts = useCloudAccounts(allowed);
   const logins = useCliLogins();
   const heading = useRef<HTMLHeadingElement>(null);
   const now = useNow(30_000);
