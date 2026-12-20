@@ -131,3 +131,19 @@ async def test_merged_rechecks_and_closed_leaves_a_note(sec, app_for):
     await settled(operator, again.id)
     closed = (await operator.get(f"/api/secops/findings/{finding['id']}")).json()
     assert closed["status"] == "fixed" and closed["fix"]["status"] == "merged"
+
+
+def test_fix_diff_and_edits_mask_secrets_in_context_lines():
+    from types import SimpleNamespace
+
+    from omnikrux.secops.router import fix_out, masked_edits
+
+    diff = "-FROM node:latest\n+FROM node:22\n password: hunter2hunter2\n"
+    fix = SimpleNamespace(
+        id="f", finding_id="g", status="planned", branch="b", title="t", diff=diff,
+        can_write=True, number=None, url=None, error=None, created_at=None,
+        created_by="x", opened_at=None, opened_by=None,
+    )  # fmt: skip
+    assert "hunter2" not in fix_out(fix)["diff"]
+    [edit] = masked_edits([{"path": "ci.yml", "old": "password: hunter2hunter2\nx", "new": "y"}])
+    assert "hunter2" not in edit["old"] and edit["new"] == "y"

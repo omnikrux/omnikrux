@@ -48,6 +48,7 @@ from omnikrux.secops.models import (
     new_id,
     utc,
 )
+from omnikrux.secops.rules.base import mask
 from omnikrux.security.identity import can, identity_of, role_check
 from omnikrux.web_security import is_cross_origin
 
@@ -361,11 +362,17 @@ async def repos(request: Request) -> dict:
 # --- findings ------------------------------------------------------------------------------
 
 
+def masked_edits(edits: list | None) -> list:
+    """Secrets next to a fixed line stay out of what a Viewer reads, as in the evidence."""
+    return [{k: mask(v) if k in ("old", "new") and isinstance(v, str) else v for k, v in e.items()}
+            for e in edits or []]  # fmt: skip
+
+
 def fix_out(fix: Fix | None) -> dict | None:
     if fix is None:
         return None
     return {"id": fix.id, "finding_id": fix.finding_id, "status": fix.status,
-            "branch": fix.branch, "title": fix.title, "diff": fix.diff,
+            "branch": fix.branch, "title": fix.title, "diff": mask(fix.diff or ""),
             "can_write": fix.can_write, "number": fix.number, "url": fix.url,
             "error": fix.error, "created_at": iso(fix.created_at), "created_by": fix.created_by,
             "opened_at": iso(fix.opened_at), "opened_by": fix.opened_by}  # fmt: skip
@@ -400,7 +407,7 @@ def finding_out(
            "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,
            "fixable": bool(f.edits)}  # fmt: skip
     if full:
-        out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": f.edits,
+        out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": masked_edits(f.edits),
                 "fix": fix_out(fix)}  # fmt: skip
     if hide and (f.area == "identity" or f.check_id in rules.identity.NAMING):
         for key in ("title", "place", "path", "note", "why", "steps", "evidence", "owner"):
