@@ -1040,9 +1040,7 @@ async def list_my_tokens(request: Request) -> list[dict[str, Any]]:
 async def create_my_token(body: MyTokenIn, request: Request) -> dict[str, Any]:
     maker = _person(request)
     if not can(maker, "assistant", "viewer"):
-        raise _fail(
-            403, "no_assistant", "You need access to the Assistant to connect an agent."
-        )
+        raise _fail(403, "no_assistant", "You need access to the Assistant to connect an agent.")
     role = "operator" if can(maker, "assistant", "operator") else "viewer"
     return await _issue(
         request, maker, body.name, body.expires_in_days, [Grant(role, "assistant")],
