@@ -64,9 +64,9 @@ _ENV_JSON = re.compile(r'("name"\s*:\s*"([^"\\]*)"\s*,\s*"value"\s*:\s*)"(?:[^"\
 # the annotation kubectl keeps with the whole object, env values included
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 _LAST_APPLIED = re.compile(
-    r"(?m)^([ \t]*"
+    r"(?m)^(([ \t]*)"
     + re.escape(LAST_APPLIED)
-    + r":)[ \t]*(?:[|>][-+]?[ \t]*\n(?:[ \t]+.*(?:\n|$))*|.*$)"
+    + r":)[ \t]*(?:[|>][-+]?[ \t]*\n(?:[ \t]+.*(?:\n|$))*|.*$(?:\n\2[ \t]+.*)*)"
 )
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")

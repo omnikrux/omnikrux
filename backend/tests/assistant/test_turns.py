@@ -645,3 +645,17 @@ async def test_turn_answer_capped_across_rounds(asst, as_role, monkeypatch):
     _, got = await turn(admin, f"{pid}/fake-big")
     assert len([s for s in asst.llm.seen[before:] if s["path"].endswith("completions")]) == 2
     assert len(said(got)) <= 1300 and got[-1][1]["stopped"] is True
+
+
+async def test_turns_sent_at_once_cannot_all_start():
+    from types import SimpleNamespace
+
+    t = SimpleNamespace(state=None, me=SimpleNamespace(person="u-ada"), conversation_id=None,
+                        mode="none")  # fmt: skip
+    loop.RUNNING["u-ada"] = loop.MAX_RUNNING  # both places taken after turn() passed its check
+    try:
+        got = "".join([chunk async for chunk in loop.events(t, [], None, "m", 5)])
+        assert "event: error" in got and "running" in got
+        assert loop.RUNNING["u-ada"] == loop.MAX_RUNNING
+    finally:
+        loop.RUNNING.clear()

@@ -485,7 +485,7 @@ async def save(t: Turn, answer: str, stopped: bool, error: str | None, tokens: i
             meta = {"model_id": t.body.model_id, "tools": t.used_tools, "sources": t.read,
                     "stopped": stopped, "error": error, "apps": sorted(t.apps)}  # fmt: skip
             session.add(Message(conversation_id=t.conversation_id, role="assistant",
-                                text=answer, meta=meta))  # fmt: skip
+                                text=answer[: chat.MAX_ANSWER + 100], meta=meta))  # fmt: skip
         month = usage.month_of(state.clock())
         if tokens:
             await usage.record(session, t.p.id, t.me.person, month, tokens, guessed=estimated)
@@ -498,6 +498,10 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
     round_start = 0
     answer, sent, reported, estimated, error, stopped = "", 0, 0, False, None, False
     pending = False  # a round under way: if it is cut, its tokens are estimated
+    if RUNNING.get(t.me.person, 0) >= MAX_RUNNING:  # turns sent at once all passed turn()
+        yield sse("error", {"message": "You have two answers running; wait for one to finish."})
+        yield sse("done", {"conversation_id": t.conversation_id, "tools": t.mode, "stopped": True})
+        return
     RUNNING[t.me.person] = RUNNING.get(t.me.person, 0) + 1
     try:
         # an app this provider may not see is not even asked for its pack
