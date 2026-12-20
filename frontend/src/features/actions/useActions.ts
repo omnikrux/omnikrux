@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { deleteEmpty, getJson, HttpError, postJson } from "../../api/http";
 import type { ApplyResult, Job, Plan, PlanRequest, Revision } from "../../api/types";
@@ -102,7 +102,7 @@ export interface ActionOutcome {
  * after `isCurrent()` turned false (you moved to another row, closed the details) or after a newer
  * start is dropped: it never opens a dialog or takes focus (Plan 2 R16).
  */
-export type StartAction = (req: PlanRequest, opts?: { isCurrent?: () => boolean }) => Promise<ActionOutcome | null>;
+export type StartAction = (req: PlanRequest, opts?: { isCurrent?: () => boolean; origin?: (plan: Plan) => ReactNode }) => Promise<ActionOutcome | null>;
 
 export const StartActionContext = createContext<StartAction | null>(null);
 

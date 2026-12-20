@@ -135,6 +135,12 @@ async def test_read_then_proposal_through_the_hub(asst, as_role):
     assert proposal["ref"] == {"kind": "deployments", "cluster": "c1", "namespace": "shop",
                                "name": "web"}  # fmt: skip
     assert proposal["production"] and not proposal["destructive"] and proposal["confirm"] is None
+    assert {
+        "before",
+        "after",
+        "changes",
+        "base_version",
+    } <= proposal.keys()  # the window and ghost panels read them
     assert [s["source"] for s in proposal["prepared_after"]] == ["Kubernetes: read_deployment"]
     # the hub got the person's own identity header, exactly as it came, and our join key
     sent_identity = admin.headers["x-omnikrux-identity"]
@@ -499,3 +505,20 @@ async def test_a_closed_window_still_saves_the_answer_and_counts_tokens(asst, as
         assert saved.text and "A long answer".startswith(saved.text.strip()[:5])
         month = usage.month_of(asst.state.clock())
         assert await usage.used(s, await s.get(Provider, pid), "u-ada", month) > 0
+
+
+def test_a_monitoring_draft_carries_the_documents_for_before_and_after():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from omnikrux.assistant.loop import draft_out
+
+    plan = {"before": {"panels": [{"title": "CPU"}]}, "after": {"panels": [{"title": "CPU"}, {"title": "Memory"}]},
+            "changes": [{"path": "panels", "before": 1, "after": 2}], "base_version": 7}  # fmt: skip
+    now = datetime(2026, 12, 20, tzinfo=UTC)
+    d = SimpleNamespace(id="d1", app="monitoring", kind="dashboard_save", title="t", ref={}, plan=plan, args={},
+                        destructive=False, production=False, confirm=None, prepared_after=[], source=None, conversation_id=None,
+                        created_at=now, expires_at=now)  # fmt: skip
+    out = draft_out(d)
+    assert out["before"] == plan["before"] and out["after"] == plan["after"]
+    assert out["changes"] == plan["changes"] and out["base_version"] == 7

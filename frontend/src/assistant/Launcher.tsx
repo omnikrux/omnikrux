@@ -64,7 +64,8 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   useEffect(() => {
     if (!open) return;
     let frame = 0;
-    const look = () => { frame = 0; put({ hold: document.querySelector('[aria-modal="true"]') !== null }); };
+    // A sheet inside the window (Monitoring's review) must not send the window away: it would take the sheet with it.
+    const look = () => { frame = 0; put({ hold: [...document.querySelectorAll('[aria-modal="true"]')].some(m => !m.closest('[role="dialog"][aria-label="Assistant"]')) }); };
     const watch = new MutationObserver(() => { frame ||= requestAnimationFrame(look); });
     look();
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });

@@ -16,6 +16,7 @@ vi.mock("../api/http", () => ({ getJson: vi.fn(async (url: string) => {
 }) }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => admin }));
+vi.mock("./Body", () => ({ default: () => null }));
 vi.mock("../features/shell/apps", () => ({ appName: (id: string) => id }));
 
 const reset = () => { put({ base: null, detail: null, proposals: [], win: { mode: "min" }, hold: false }); localStorage.clear(); location.hash = ""; };
