@@ -46,6 +46,8 @@ function Providers({ admin, personalKeys, list, loading }: { admin: boolean; per
   </section>;
 }
 
+const LOCAL: Record<string, string> = { ollama: "http://localhost:11434", lmstudio: "http://localhost:1234/v1", llamacpp: "http://localhost:8080/v1" };
+
 function AddProvider({ admin, personalKeys, onDone }: { admin: boolean; personalKeys: boolean; onDone: () => void }) {
   const { run, note } = useDo();
   const [f, setF] = useState({ kind: "openai_compatible", name: "", base_url: "", key: "", scope: admin ? "team" : "personal", local: false, on_network: false });
@@ -55,8 +57,8 @@ function AddProvider({ admin, personalKeys, onDone }: { admin: boolean; personal
   return <form className={h.form} onSubmit={e => { e.preventDefault(); void submit(); }} aria-label="Add a provider">
     <label className={h.field}>Kind<select value={f.kind} onChange={e => set("kind", e.target.value)}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
     <label className={h.field}>Name<input required maxLength={80} value={f.name} onChange={e => set("name", e.target.value)} placeholder="Team model" /></label>
-    <label className={h.field}>Address<input required type="url" value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder="https://api.example.com/v1" /></label>
-    <label className={h.field}>Key<input type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Stored encrypted. Leave empty for a model that needs none.</small></label>
+    <label className={h.field}>Address<input required type="url" value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} /></label>
+    <label className={h.field}>Key<input aria-label="Key" type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Stored encrypted. Leave empty for a model that needs none.</small></label>
     {admin && personalKeys && <label className={h.field}>For<select value={f.scope} onChange={e => set("scope", e.target.value)}><option value="team">Everyone on the team</option><option value="personal">Only me</option></select></label>}
     {admin && f.scope === "team" && <><label className={h.keep}><span><input type="checkbox" checked={f.local} onChange={e => set("local", e.target.checked)} /> Runs on this machine</span></label>
       <label className={h.keep}><span><input type="checkbox" checked={f.on_network} onChange={e => set("on_network", e.target.checked)} /> Runs on your own network</span></label></>}

@@ -39,11 +39,11 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     const d = waiting.data;
     put({ proposals: configured && d ? (Array.isArray(d) ? d : d.proposals) : [] });
   }, [waiting.data, configured]);
-  // Alt+A and the palette entry (Shell) arrive as an event; nothing happens until a provider exists.
-  const ready = useRef(false);
-  ready.current = configured;
+  // Alt+A and the palette entry (Shell) arrive as an event; until a provider exists an admin goes to its setup and others get nothing.
+  const ready = useRef(0);
+  ready.current = configured ? 1 : admin ? 2 : 0;
   useEffect(() => {
-    const on = (e: Event) => { if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
+    const on = (e: Event) => { if (ready.current === 2) location.hash = settingsHash("assistant"); else if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
     window.addEventListener("omnikrux:assistant", on);
     return () => window.removeEventListener("omnikrux:assistant", on);
   }, []);

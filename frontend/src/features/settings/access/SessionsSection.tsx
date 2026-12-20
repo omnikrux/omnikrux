@@ -11,7 +11,7 @@ type Timeouts = { idle_minutes: number; absolute_hours: number; max_idle_minutes
 export function SessionsSection({ admin }: { admin: boolean }) {
   const saved = useQuery({ queryKey: ["access", "sessions"], queryFn: () => getJson<Timeouts>("/api/hub/session-settings"), retry: false });
   return <section aria-labelledby="sessions-heading" className={s.section}>
-    <div className={s.sh}><h2 id="sessions-heading">Sessions</h2></div>
+    <div className={s.sh}><h2 id="sessions-heading">Session timeouts</h2></div>
     {saved.isError ? <p role="alert" className={h.err}>The session timeouts could not be read. {failure(saved.error)}</p>
       : !saved.data ? <p className={s.notice} role="status">Reading the session timeouts…</p>
       : <Form saved={saved.data} admin={admin} />}

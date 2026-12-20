@@ -96,7 +96,7 @@ export function Connect() {
     <p className={v.lede}>Connect an AI agent you already use, such as Claude Code, Codex or VS Code with Copilot. It signs in to your own account on your own computer; OmniKrux never sees that sign-in. Check your AI provider's terms for how your plan may be used. What the agent prepares waits for you in the assistant window, and you review and apply it there. An agent never holds more than your own role in the Assistant, and you can connect up to 10.</p>
     {guide ? <div className={h.status} role="status">
       <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
-      <pre className={h.mono} aria-label="Setup">{guide.text}</pre>
+      <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
       <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
     </div> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
       <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
