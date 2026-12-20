@@ -264,3 +264,11 @@ def test_deployment_yaml_hides_env_secrets_in_last_applied():
     # the object itself as data and as a one-line JSON string
     assert "pw-one-1" not in json.dumps(mask(deploy))
     assert "pw-two-2" not in mask_text(applied)
+
+
+def test_secret_env_name_matches_kubernetes():
+    from omnikrux.assistant import wrapper
+    from omnikrux.resources import yaml_out
+
+    assert wrapper.SECRET_ENV_NAME.pattern == yaml_out.SECRET_ENV_NAME.pattern
+    assert wrapper.SECRET_ENV_NAME.flags == yaml_out.SECRET_ENV_NAME.flags
