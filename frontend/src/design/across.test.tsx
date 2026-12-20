@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Across } from "./Across";
 
@@ -35,5 +35,13 @@ describe("Across", () => {
   it("says the other apps could not be asked when the hub fails", async () => {
     show({ error: "x" }, 500);
     expect(await screen.findByText(/could not be asked just now/)).toBeTruthy();
+  });
+
+  it("shows the first five of a long group and the rest on request", async () => {
+    const items = Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, title: `Finding ${i}`, detail: null, link: `#/x/${i}`, severity: null, group: "Findings" }));
+    show({ read_at: "x", apps: [app("secops", "Security", "answered", items)] });
+    expect((await screen.findAllByRole("link")).length).toBe(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
+    expect(screen.getAllByRole("link").length).toBe(8);
   });
 });

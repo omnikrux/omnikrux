@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from base64 import b64encode
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -39,6 +40,8 @@ from omnikrux.kube.tokens import (
 )
 
 MAX_REASON = 200
+
+logger = logging.getLogger(__name__)
 
 
 class KubeconfigSource(Protocol):
@@ -197,7 +200,8 @@ def kube_error_message(exc: Exception, action: str) -> str:
             reason = (_status_message(exc) or "the cluster refused the request")[:MAX_REASON]
             return f"Couldn't {action}: {reason}"
     elif isinstance(exc, aiohttp.ClientConnectorError):
-        return f"Can't reach the cluster while trying to {action}: {exc.os_error}"
+        logger.info("cluster unreachable while trying to %s: %s", action, exc.os_error)
+        return f"Can't reach the cluster while trying to {action}. Check the network and retry."
     elif isinstance(exc, TimeoutError | aiohttp.ServerTimeoutError):
         return f"The cluster didn't answer while trying to {action}."
     return f"Couldn't {action}: {_short_reason(exc)}"

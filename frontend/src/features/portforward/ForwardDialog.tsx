@@ -244,6 +244,7 @@ function ForwardForm({
           />
         </label>
       </div>
+      {chosen === CUSTOM && custom !== "" && !valid && <p className={c.error} role="alert">Use a port from 1 to 65535.</p>}
       {error && <p className={c.error} role="alert">{error}</p>}
       <div className={c.actions}>
         <button ref={cancelRef} type="button" className={c.btn} onClick={onCancel} disabled={busy}>
