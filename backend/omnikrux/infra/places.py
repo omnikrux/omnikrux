@@ -34,7 +34,7 @@ from omnikrux.infra.codify import leaked
 from omnikrux.infra.engine.creds import NO_STATE_KEY, cloud_env, oci_state_env, same_cloud
 from omnikrux.infra.engine.git import GitFailed, git, git_env
 from omnikrux.infra.engine.runs import Busy, accounts_of
-from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, compat_url
+from omnikrux.infra.engine.tofu import BACKEND, Run, TofuFailed, backend, compat_url, strip_comments
 from omnikrux.infra.environments import (
     RUN_GOING,
     begin,
@@ -488,7 +488,7 @@ async def pull(state, account_id: str) -> None:
 # Pushed code is planned with the read login, the secrets and the state key at hand, so it may
 # not run programs, read the server's files or change where providers, state and modules come from.
 _SETTINGS = re.compile(r'(?<![\w."])(terraform|provider)\s*("[^"]*"|[\w-]+)?\s*\{')
-_TYPED = re.compile(r'(?<![\w."])(resource|data|ephemeral)\s+"?([\w-]+)')
+_TYPED = re.compile(r'(?<![\w."])(resource|data|ephemeral)(?:\s+|\s*(?="))"?([\w-]+)')
 _REFUSED = [
     (re.compile(r'(?<![\w."])(module|provisioner)\s*("[^"]*"|[\w-]+)?\s*\{'),
      "modules and provisioners"),
@@ -514,6 +514,21 @@ def _settings(files: dict[str, str]) -> set[str]:
 def unsafe(files: dict[str, str], now: dict[str, str]) -> str | None:
     """Why pushed code is not planned on its own, or None. `now` is the code OmniKrux wrote:
     its terraform and provider blocks are the only ones allowed, unchanged."""
+    # the raw text holds every byte OpenTofu reads; the stripped one catches `data /**/ "x"`.
+    # Both are checked, so a string the stripper misreads cannot hide code.
+    for seen, written in (
+        (files, now),
+        (
+            {k: strip_comments(v) for k, v in files.items()},
+            {k: strip_comments(v) for k, v in now.items()},
+        ),
+    ):
+        if why := _unsafe(seen, written):
+            return why
+    return None
+
+
+def _unsafe(files: dict[str, str], now: dict[str, str]) -> str | None:
     for pattern, what in _REFUSED:
         if any(pattern.search(text) for text in files.values()):
             return f"The push uses {what}, which OmniKrux never plans on its own."

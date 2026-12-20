@@ -263,3 +263,15 @@ async def test_a_wrong_bucket_is_said_in_words_and_can_be_removed(billed):
     got = (await billed.client.get("/api/infra/spend")).json()
     aws = {a["id"]: a for a in got["accounts"]}["aws1"]
     assert aws["state"] == "setup" and aws["aws"]["bucket"] is None
+
+
+async def test_aws_source_set_and_remove_are_audited(billed):
+    put = await billed.client.put(
+        "/api/infra/spend/accounts/aws1/aws", json={"bucket": "bills", "region": "eu-west-1"}
+    )
+    assert put.status_code == 200
+    await asyncio.gather(*billed.app.state.spend_tasks.values())
+    assert (await billed.client.delete("/api/infra/spend/accounts/aws1/aws")).status_code == 200
+    got = [a for a in billed.hub.audit if a["action"].startswith("infra_spend_source")]
+    assert [a["action"] for a in got] == ["infra_spend_source_set", "infra_spend_source_remove"]
+    assert all(a["name"] == "aws1" for a in got)
