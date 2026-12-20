@@ -89,6 +89,10 @@ async def test_protocol_edges(asst, agent):
     assert (await rpc(client, "ping")).json()["result"] == {}
     big = await client.post("/api/assistant/mcp", content=b" " * 300_000)
     assert big.status_code == 413
+    deep = await client.post("/api/assistant/mcp", content=b"[" * 200_000)
+    assert deep.status_code == 400 and deep.json()["error"]["code"] == -32700
+    odd = await rpc(client, "initialize", {"clientInfo": "not an object"})
+    assert odd.status_code == 200 and "result" in odd.json()
 
 
 async def test_only_a_token_with_the_assistant_grant(asst, agent, as_role):
@@ -156,6 +160,11 @@ async def test_a_change_is_only_a_draft_from_the_client(asst, agent):
     assert draft.person == "u-ada" and draft.source == "Desk Agent"
     assert draft.prepared_after[0]["source"] == "Desk Agent (your own agent)"
     assert draft.conversation_id is None
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (409, {"detail": "busy"})
+    refused = await rpc(
+        client, "tools/call", {"name": "kubernetes__prepare_scale", "arguments": SCALE}
+    )
+    assert refused.json()["result"]["isError"] is True
 
 
 async def test_a_viewer_token_gets_no_change_tools(asst, agent):
@@ -178,6 +187,8 @@ async def test_switches_are_the_persons_own(asst, agent, as_role):
     assert asst.hub.audit[-1]["action"] == "assistant_connection_change"
     client = agent()
     assert {n.split("__")[0] for n in await names(client)} == {"kubernetes"}
+    listed = (await ada.get("/api/assistant/connections")).json()
+    assert listed[0]["name"] == "laptop agent"  # the token's own name once it called
     # a token can never change its own switches
     own = await client.put(
         "/api/assistant/connections/t-1",

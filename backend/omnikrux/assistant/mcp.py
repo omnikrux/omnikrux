@@ -51,18 +51,23 @@ def connection_out(c: Connection) -> dict:
 
 
 async def connection_of(state, me: Identity, client: str) -> Connection:
-    """This token's row, made on first use with the default switches; `last_used_at` moves at
-    most once a minute."""
+    """This token's row, made on first use with the default switches. It writes only when
+    something changed: `last_used_at` moves at most once a minute, `name` follows the token."""
     moment = utcnow(state)
     async with state.sessionmaker() as session:
-        new = insert(Connection).values(
-            token_id=me.id, person=me.person, client=client or me.name, name=me.name,
-            groups=DEFAULT_GROUPS, created_at=moment, last_used_at=moment,
-        )  # fmt: skip
-        await session.execute(new.on_conflict_do_nothing())
         row = await session.get(Connection, (me.id, me.person))
-        if row.last_used_at is None or moment - row.last_used_at > timedelta(minutes=1):
-            row.last_used_at = moment
+        if row is None:
+            new = insert(Connection).values(
+                token_id=me.id, person=me.person, client=client or me.name, name=me.name,
+                groups=DEFAULT_GROUPS, created_at=moment, last_used_at=moment,
+            )  # fmt: skip
+            await session.execute(new.on_conflict_do_nothing())  # two first calls at once
+            row = await session.get(Connection, (me.id, me.person))
+        elif (row.name != me.name or row.last_used_at is None
+              or moment - row.last_used_at > timedelta(minutes=1)):  # fmt: skip
+            row.name, row.last_used_at = me.name, moment
+        else:
+            return row
         await session.commit()
         return row
 
@@ -119,11 +124,6 @@ async def body_of(request: Request) -> bytes:
     return raw
 
 
-@router.get("/mcp")
-async def no_stream() -> Response:
-    return Response(status_code=405, headers={"Allow": "POST"})
-
-
 @router.post("/mcp")
 async def mcp(request: Request):
     me = identity_of(request)
@@ -131,7 +131,7 @@ async def mcp(request: Request):
         raise fail(403, "token_only", "MCP is reached with a personal token, not a session.")
     try:
         msg = json.loads(await body_of(request))
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested past the parser's depth
         return error(None, -32700, "Parse error", 400)
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return error(None, -32600, "Invalid request", 400)
@@ -141,7 +141,8 @@ async def mcp(request: Request):
     if (not isinstance(mid, (str, int)) or isinstance(mid, bool) or not isinstance(method, str)
             or not isinstance(params, dict)):  # fmt: skip
         return error(None, -32600, "Invalid request", 400)
-    client = cleaned((params.get("clientInfo") or {}).get("name")) if method == "initialize" else ""
+    info = params.get("clientInfo")
+    client = cleaned(info.get("name")) if method == "initialize" and isinstance(info, dict) else ""
     row = await connection_of(request.app.state, me, client)
     if method == "initialize":
         asked = params.get("protocolVersion")
@@ -164,16 +165,18 @@ async def mcp(request: Request):
         return error(mid, -32602, "The tool name is missing.")
     if turn.switched_off(name):
         return error(mid, SWITCHED_OFF, "This tool is switched off for this connection.", 403)
+    turn.on = [a for a in turn.on if a == name.partition("__")[0]]  # only this tool's pack
     await turn.load()
     found = turn.tools().get(name)
     if found is None:
         return error(mid, -32602, f"Unknown tool: {name[:100]}")
     kind, app, spec = found
     if kind == "read":
-        text, _ = await turn.read_tool(name, app, spec, args)
+        text, failed = (await turn.read_tool(name, app, spec, args))[0], False
     else:
-        text, _ = await turn.change_tool(name, app, spec, args)
-    return answer(mid, {"content": [{"type": "text", "text": text}], "isError": False})
+        text, draft = await turn.change_tool(name, app, spec, args)
+        failed = draft is None
+    return answer(mid, {"content": [{"type": "text", "text": text}], "isError": failed})
 
 
 # --- the person's own connections (the window's settings, X82) -------------------------------
@@ -213,14 +216,16 @@ async def put_connection(token_id: str, body: ConnectionIn, request: Request) ->
 
     async def work():
         async with request.app.state.sessionmaker() as session:
-            row = await session.get(Connection, (token_id, me.person))
-            if row is None:  # set before the agent's first call; keyed by its maker (see model)
-                row = Connection(token_id=token_id, person=me.person, name=client,
-                                 created_at=utcnow(request.app.state))  # fmt: skip
-                session.add(row)
-            row.client, row.groups = client, groups
+            # Set before the agent's first call or after it; keyed by its maker (see model).
+            put = insert(Connection).values(
+                token_id=token_id, person=me.person, client=client, name=client, groups=groups,
+                created_at=utcnow(request.app.state),
+            )  # fmt: skip
+            await session.execute(put.on_conflict_do_update(
+                index_elements=["token_id", "person"], set_={"client": client, "groups": groups}
+            ))  # fmt: skip
             await session.commit()
-            return connection_out(row)
+            return connection_out(await session.get(Connection, (token_id, me.person)))
 
     details = {"client": client, "groups": groups}
     return await audited(request, "assistant_connection_change", "connection", token_id,
@@ -229,7 +234,8 @@ async def put_connection(token_id: str, body: ConnectionIn, request: Request) ->
 
 @router.delete("/connections/{token_id}", status_code=204, dependencies=WRITE)
 async def forget_connection(token_id: str, request: Request) -> Response:
-    """Forgets the switches; revoking the token itself is the hub's."""
+    """Forgets the switches; revoking the token itself is the hub's. Call it only after the hub
+    revoked the token: a live token gets the default switches back on its next call."""
     me = person_of(request)
 
     async def work():
