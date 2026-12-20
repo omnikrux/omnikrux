@@ -34,6 +34,8 @@ export default function Frame({ phone }: { phone: boolean }) {
   const win = useAssistant("win"), ctx = useContext_();
   const [live, setLive] = useState<Geo | null>(null);
   const [, tick] = useState(0);
+  // Focus goes back to what opened the window (the pill, the palette) when it closes.
+  useEffect(() => { const from = document.activeElement as HTMLElement | null; return () => { if (from?.isConnected && from !== document.body) from.focus({ preventScroll: true }); }; }, []);
   const box = useRef<HTMLElement>(null);
   const full = win.mode === "full";
   // The browser got smaller: pull the window back in.

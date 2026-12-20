@@ -619,6 +619,22 @@ describe("Split by in the Query tab", () => {
     expect(within(settings()).queryByRole("group", { name: /split by/ })).toBeNull();
   });
 
+  it("does not rewrite a query that groups by two labels", async () => {
+    const q = "sum by (pod, job) (rate(http_total[5m]))";
+    const api = installFakeMonitoringApi({
+      projects: [linkedProject("p1", "Shop", "s1")],
+      dashboards: { d1: seedDashboard("d1", SHOP, spec("API", [panel("p-1", "Requests", q, { x: 0, y: 0, w: 8, h: 8 })])) },
+      queryAnswers: { [q]: ok },
+      labelValues: { "p1|__names__": ["__name__", "job", "route", "pod"] },
+    }, async () => json([]));
+    const { user } = await openSettings(api);
+    const row = await within(settings()).findByRole("group", { name: "Query A split by" });
+    expect(within(row).getByText(/groups by several labels/)).toBeTruthy();
+    await waitFor(() => expect(within(row).getAllByRole("button").length).toBeGreaterThan(0));
+    for (const b of within(row).getAllByRole("button")) { expect((b as HTMLButtonElement).disabled).toBe(true); await user.click(b); }
+    expect(draftPanel("p-1").queries[0].expr).toBe(q);
+  });
+
   it("the legend keeps its own words only when they name the split", () => {
     expect(legendAfterSplit("", "pod")).toBe("{{pod}}");
     expect(legendAfterSplit("CPU", "pod")).toBe("{{pod}}");

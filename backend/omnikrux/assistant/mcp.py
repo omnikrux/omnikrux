@@ -31,7 +31,7 @@ router = APIRouter(
     prefix="/api/assistant", dependencies=[Depends(refuse_cross_origin), Depends(signed_in)]
 )
 
-PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")  # newest first
+PROTOCOLS = ("2025-11-25", "2025-06-18")  # newest first; 2025-03-26 allowed batches, not served
 BODY_BYTES = 256_000
 CHANGES = "changes"
 GROUPS = {f"read:{a}" for a in APPS} | {CHANGES}
@@ -172,7 +172,8 @@ async def mcp(request: Request):
         return error(mid, -32602, f"Unknown tool: {name[:100]}")
     kind, app, spec = found
     if kind == "read":
-        text, failed = (await turn.read_tool(name, app, spec, args))[0], False
+        text = (await turn.read_tool(name, app, spec, args))[0]
+        failed = not text.startswith("<data") or '\n{"error":' in text  # a failed read says so
     else:
         text, draft = await turn.change_tool(name, app, spec, args)
         failed = draft is None

@@ -84,6 +84,10 @@ def test_secrets_are_masked_and_dependencies_group():
     assert hits[1].severity == "high" and hits[1].target["fixed"] == "4.17.21"
 
 
+def test_fix_version_ignores_lower_branch_fix():
+    assert fix_version("3.0.1", ["3.0.5, 3.2.13", "3.1.9"]) == "3.2.13"
+
+
 def test_a_fix_version_is_newer_and_fixes_everything_or_there_is_none():
     django = ["3.2.13, 2.2.28", "3.0.14, 3.1.8, 2.2.20", "3.2.4, 3.1.12, 2.2.24"]
     assert fix_version("3.2.0", django) == "3.2.13"  # never 3.1.9 for an installed 3.2.0

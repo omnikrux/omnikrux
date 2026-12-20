@@ -31,9 +31,10 @@ spec:
             {{- include "omnikrux.appJoinKey" (dict "root" $ "id" $id) | nindent 12 }}
             - {name: OMNIKRUX_HUB_URL, value: "http://{{ include "omnikrux.name" $ }}-hub-internal:8081"}
             - {name: OMNIKRUX_APP_URL, value: "http://{{ $name }}:{{ $port }}"}
+            {{- include "omnikrux.extraEnv" (list $.Values.extraEnv $app.extraEnv) | nindent 12 }}
           ports: [{name: http, containerPort: {{ $port }}}]
           # exec, not httpGet: the hub refuses a Host header that is a pod address
-          {{- include "omnikrux.probes" (printf "http://127.0.0.1:%v/api/health" $port) | nindent 10 }}
+          {{- include "omnikrux.probes" (dict "live" (printf "http://127.0.0.1:%v/api/health" $port) "ready" (printf "http://127.0.0.1:%v/api/ready" $port)) | nindent 10 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             {{- if $app.persistence }}

@@ -333,4 +333,25 @@ describe("search across the apps", () => {
     fireEvent.change(input(), { target: { value: "zzzz" } });
     expect(await within(palette()!).findByText("Not read: Other apps.")).toBeTruthy();
   });
+  it("does not say 'Nothing matches' while the other apps are still asked", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    open();
+    fireEvent.change(input(), { target: { value: "zzzz" } });
+    expect(await within(palette()!).findByText("Asking the other apps…")).toBeTruthy();
+    expect(within(palette()!).queryByText(/Nothing matches/)).toBeNull();
+  });
+
+  it("shows a retyped query as pending, not with the last query's results", async () => {
+    const hit = (t: string) => json(apps([{ id: "email", title: "Email", state: "answered", why: null, partial: [], items: [{ id: t, title: t, detail: null, link: "#/e", group: "Mail" }] }]));
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(() => (++calls === 1 ? hit("first hit") : new Promise(() => {}))));
+    open();
+    fireEvent.change(input(), { target: { value: "first" } });
+    await within(palette()!).findByRole("option", { name: /first hit/ });
+    fireEvent.change(input(), { target: { value: "firsty" } });
+    await within(palette()!).findByText("Asking the other apps…");
+    fireEvent.change(input(), { target: { value: "first" } });
+    await within(palette()!).findByText("Asking the other apps…");
+    expect(within(palette()!).queryByRole("option", { name: /first hit/ })).toBeNull();
+  });
 });
