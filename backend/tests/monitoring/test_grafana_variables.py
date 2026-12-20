@@ -369,3 +369,17 @@ def test_a_huge_label_values_query_is_refused_fast():
     assert time.perf_counter() - began < 1
     assert c.doc["variables"] == []
     assert c.skipped  # reported as not converted
+
+
+def test_long_label_values_query_is_fast():
+    import time
+
+    from omnikrux.monitoring.transfer.grafana.variables import _query_parts
+
+    hostile = {"query": "label_values(" + " " * 1990 + "x"}
+    started = time.monotonic()
+    assert [_query_parts(hostile) for _ in range(3)] == [None] * 3
+    assert time.monotonic() - started < 0.5
+    ok = {"query": 'label_values(up{a="b,c"}, job)'}
+    assert _query_parts(ok) == ('up{a="b,c"}', "job")
+    assert _query_parts({"query": "label_values(job)"}) == ("", "job")

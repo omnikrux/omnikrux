@@ -5,7 +5,7 @@ import re
 
 GRID = 24
 MAX_Y = 999
-_PX = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*")
+_PX = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px\s*)?")
 
 
 def _number(value: object) -> float | None:
@@ -30,7 +30,7 @@ def _px(value: object) -> float | None:
     n = _number(value)
     if n is not None:
         return n
-    if isinstance(value, str):
+    if isinstance(value, str) and len(value) <= 32:
         m = _PX.fullmatch(value)
         if m:
             return float(m.group(1))

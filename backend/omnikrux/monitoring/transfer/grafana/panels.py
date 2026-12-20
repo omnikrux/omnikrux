@@ -452,7 +452,7 @@ def _one_panel_for_repeat(var: str, queries: list[dict], title: str) -> tuple[st
     """One panel with every value for a repeat variable: `label="$var"` matches All (a literal
     compare would match nothing), the label joins the legend, and `$var: ` leaves the title."""
     name = re.escape(var)
-    equal = re.compile(rf'([A-Za-z_]\w*)\s*=\s*"(\$\{{?{name}\}}?)"')
+    equal = re.compile(rf'(?<!\w)([A-Za-z_]\w*)\s*=\s*"(\$\{{?{name}\}}?)"')
     told_apart = False
     for q in queries:
         labels: list[str] = []

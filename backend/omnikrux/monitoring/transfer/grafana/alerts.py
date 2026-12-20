@@ -48,7 +48,7 @@ def _seconds(value: object) -> int | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not text:
+    if not text or len(text) > 32:
         return None
     if text.isdigit():
         return min(int(text), _MAX_SECONDS)

@@ -17,9 +17,6 @@ from omnikrux.monitoring.transfer.types import SkippedItem
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_LABEL_VALUES = re.compile(
-    r"\s*label_values\(\s*(?:(.*?)\s*,\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*", re.DOTALL
-)
 _MAX_QUERY = 2000
 _MAX_VALUES = 100
 _MAX_MATCH = 1000
@@ -67,11 +64,17 @@ def _query_parts(v: dict) -> tuple[str, str] | None:
         text = query["query"]
     if text is None and isinstance(v.get("definition"), str):
         text = v["definition"]
-    # a long text is refused before the pattern: it backtracks badly on a run of spaces
-    m = _LABEL_VALUES.fullmatch(text) if text is not None and len(text) <= _MAX_QUERY else None
-    if m is None:
+    # parsed by hand: a pattern with nested spaces costs seconds on a hostile dashboard
+    if text is None or len(text) > _MAX_QUERY:
         return None
-    return (m.group(1) or ""), m.group(2)
+    t = text.strip()
+    if not (t.startswith("label_values(") and t.endswith(")")):
+        return None
+    selector, _, label = t[len("label_values(") : -1].rpartition(",")
+    label = label.strip()
+    if not _LABEL.fullmatch(label):
+        return None
+    return selector.strip(), label
 
 
 def _default(v: dict, multi: bool, include_all: bool) -> tuple[object, str | None]:
