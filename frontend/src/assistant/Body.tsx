@@ -1,4 +1,165 @@
-// The window's inside. Phase 4 (X82) replaces this with the conversation; until then it says so.
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { deleteEmpty, failure, getJson, patchJson } from "../api/http";
+import { useMe } from "../api/session";
+import { canDo } from "../api/useCan";
+import { get, put, useAssistant } from "../features/shell/assistant";
+import { useConfirm } from "../features/shell/ReviewSheet";
+import { settingsHash } from "../route";
+import { modelId, streamTurn, tokens, useConversations, useProviders, type Conversation, type Draft, type Said } from "./api";
+import { Card, Done } from "./Card";
+import { useContext_ } from "./ctx";
+import { useReview, type Applied } from "./review";
+import s from "./Body.module.css";
+
+type Mode = "chat" | "changes" | "diff";
+type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error"; text: string };
+const KEY_MODEL = "omnikrux.assistant.model", KEY_CONV = "omnikrux.assistant.conversation";
+const VIEW_ONLY = "You can view only, so I can explain but not prepare changes.";
+let seq = 0;
+const entry = (k: Entry["k"], text: string): Entry => ({ id: ++seq, k, text });
+const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unknown })?.panels) ? (doc as { panels: { title?: string }[] }).panels.map(p => p.title ?? "Untitled panel") : [];
+
 export default function Body() {
-  return <p style={{ margin: 16, color: "var(--ink-3)", fontSize: 13, lineHeight: 1.5 }}>The conversation is not part of this build yet. The window already follows what you are looking at.</p>;
+  const me = useMe().data, ctx = useContext_(), qc = useQueryClient();
+  const can = canDo(me?.grants ?? [], "assistant", "operator");
+  const providers = useProviders(), convs = useConversations();
+  const proposals = useAssistant("proposals") as Draft[];
+  const [mode, setMode] = useState<Mode>("chat");
+  const [conv, setConv] = useState<string | null>(() => localStorage.getItem(KEY_CONV));
+  const [log, setLog] = useState<Entry[]>([]);
+  const [applied, setApplied] = useState<{ d: Draft; r: Applied }[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [alone, setAlone] = useState(false);
+  const [chosen, setChosen] = useState(() => localStorage.getItem(KEY_MODEL) ?? "");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null), stop = useRef<AbortController | null>(null), fresh = useRef<string | null>(null);
+  const { review, sheet } = useReview();
+  const [ask, confirm] = useConfirm();
+
+  const options = (providers.data?.providers ?? []).filter(p => p.enabled).flatMap(p => p.models.map(m => ({ p, v: modelId(p, m) })));
+  const model = options.find(o => o.v === chosen) ?? options[0];
+  // The box is disabled until a model is known, so focus waits for it.
+  useEffect(() => { if (model) box.current?.focus({ preventScroll: true }); }, [!!model]);
+  useEffect(() => () => stop.current?.abort(), []);
+  useEffect(() => { if (conv) localStorage.setItem(KEY_CONV, conv); else localStorage.removeItem(KEY_CONV); }, [conv]);
+
+  // The conversation comes from the server; a turn that just made its id already holds the log.
+  useEffect(() => {
+    if (!conv || fresh.current === conv) return;
+    const gone = new AbortController();
+    getJson<{ messages: Said[] }>(`/api/assistant/conversations/${encodeURIComponent(conv)}`, gone.signal)
+      .then(c => setLog(c.messages.filter(m => m.text).map(m => entry(m.role, m.text))), e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); } });
+    return () => gone.abort();
+  }, [conv]);
+
+  const refresh = useCallback(async () => {
+    try { const d = await getJson<Draft[] | { proposals: Draft[] }>("/api/assistant/proposals"); put({ proposals: Array.isArray(d) ? d : d.proposals }); } catch { /* the pill polls again */ }
+    void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
+    void qc.invalidateQueries({ queryKey: ["assistant", "providers"] });
+  }, [qc]);
+
+  const send = useCallback(async (words: string, own?: Entry[]) => {
+    if (!words.trim() || busy || !model) return;
+    const c = ctx ?? { app: "hub" };
+    const context = alone ? { app: c.app } : { ...c, selection: c.selection?.slice(0, 20) };
+    const mine = entry("assistant", "");
+    setLog(l => [...l, ...(own ?? [entry("user", words)]), mine]);
+    setBusy(true);
+    const ctl = stop.current = new AbortController();
+    const edit = (f: (e: Entry) => Entry) => setLog(l => l.map(e => e.id === mine.id ? f(e) : e));
+    try {
+      for await (const ev of streamTurn({ conversation_id: conv ?? undefined, text: words, context, model_id: model.v }, ctl.signal)) {
+        if (ev.event === "id") { fresh.current = ev.data; setConv(ev.data); }
+        else if (ev.event === "text") edit(e => ({ ...e, text: e.text + ev.data.text }));
+        else if (ev.event === "tool") setLog(l => ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : [...l, entry("prep", "Preparing a change…")]) : [...l, entry("tool", `Read ${ev.data.read_from}`)]);
+        else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
+        else if (ev.event === "error") setLog(l => [...l, entry("error", ev.data.message)]);
+      }
+    } catch (e) { if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
+    setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
+    setBusy(false);
+    void refresh();
+    box.current?.focus({ preventScroll: true });
+  }, [alone, busy, conv, ctx, model, refresh]);
+
+  const submit = () => { const t = text; setText(""); void send(t); };
+  const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
+  const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
+  const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };
+  const onReview = async (d: Draft) => { const r = await review(d); if (r) { setApplied(a => [...a, { d, r }]); void remove(d); } };
+
+  // A change from the person's own agent (MCP) has no conversation and waits here too.
+  const mine = proposals.filter(p => !p.conversation_id || p.conversation_id === conv) as Draft[];
+  const ordered = [...proposals].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) as Draft[];
+  const diffs = ordered.filter(p => p.app === "monitoring" && (p.before !== undefined || p.after !== undefined));
+  const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
+  const shown = tabs.some(t => t[0] === mode) ? mode : "chat";
+
+  async function rename(c: Conversation, title: string) {
+    setRenaming(null);
+    if (!title.trim() || title === c.title) return;
+    try { await patchJson(`/api/assistant/conversations/${encodeURIComponent(c.id)}`, { title: title.trim() }); } catch (e) { setLog(l => [...l, entry("error", failure(e))]); }
+    void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
+  }
+  async function drop(c: Conversation) {
+    if (!await ask({ title: `Delete "${c.title}"?`, text: "The conversation is removed for good. Prepared changes stay.", confirmLabel: "Delete", danger: true })) return;
+    try { await deleteEmpty(`/api/assistant/conversations/${encodeURIComponent(c.id)}`); } catch (e) { setLog(l => [...l, entry("error", failure(e))]); return; }
+    if (c.id === conv) fresh_();
+    void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
+  }
+  const current = convs.data?.find(c => c.id === conv);
+
+  return (
+    <div className={s.body}>
+      <div className={s.top}>
+        {tabs.length > 1 && <div role="tablist" aria-label="Window mode" className={s.tabs}>{tabs.map(([m, label]) =>
+          <button key={m} type="button" role="tab" id={`as-tab-${m}`} aria-selected={shown === m} aria-controls="as-panel" onClick={() => setMode(m)}>{label}</button>)}</div>}
+        <div className={s.conv}>
+          <select aria-label="Conversation" value={conv ?? ""} onChange={e => { if (!e.target.value) fresh_(); else { stop.current?.abort(); fresh.current = null; setBusy(false); setConv(e.target.value); } }}>
+            <option value="">New conversation</option>
+            {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>
+          {current && (renaming === current.id
+            ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={120} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
+            : <><button type="button" onClick={() => setRenaming(current.id)}>Rename</button><button type="button" onClick={() => void drop(current)}>Delete</button></>)}
+        </div>
+      </div>
+      <div id="as-panel" role="tabpanel" aria-labelledby={`as-tab-${shown}`} className={s.panel} tabIndex={-1}>
+        {shown === "chat" && <>
+          {!providers.isPending && !model && <p className={s.note}>No model is set up yet. <a href={settingsHash("assistant")}>Add one in the assistant settings.</a></p>}
+          {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
+          {log.length === 0 && model && <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>}
+          <ul className={s.log} aria-live="polite" aria-label="Conversation">
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" && !e.text ? <span className={s.dots} role="status">Thinking…</span> : e.text}</li>)}
+          </ul>
+          {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
+          {applied.map(a => <Done key={a.d.id} title={a.d.title} result={a.r} onReverse={() => void send(`Prepare the reverse of the change you prepared: ${a.d.title}.`)} />)}
+        </>}
+        {shown === "changes" && <ol className={s.seq} aria-label="Prepared changes, in order">{ordered.map(d => <li key={d.id}><Card draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} /></li>)}</ol>}
+        {shown === "diff" && diffs.map(d => {
+          const a = panels(d.before), b = panels(d.after);
+          return <section key={d.id} className={s.ba} aria-label={d.title}><h3>{d.title}</h3>
+            <div><h4>Before</h4><ul>{a.map((t, i) => <li key={i} data-gone={!b.includes(t) || undefined}>{t}</li>)}</ul></div>
+            <div><h4>After</h4><ul>{b.map((t, i) => <li key={i} data-new={!a.includes(t) || undefined}>{t}</li>)}</ul></div>
+          </section>;
+        })}
+      </div>
+      <form className={s.composer} onSubmit={e => { e.preventDefault(); submit(); }}>
+        {!can && <p className={s.note} role="status">{VIEW_ONLY}</p>}
+        <textarea ref={box} aria-label="Message the assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the assistant" : "Add a model in settings first"} disabled={!model} onChange={e => setText(e.target.value)} onKeyDown={key} />
+        <div className={s.row}>
+          <select aria-label="Model" value={model?.v ?? ""} onChange={e => { setChosen(e.target.value); localStorage.setItem(KEY_MODEL, e.target.value); }} disabled={options.length < 2}>
+            {options.map(o => <option key={o.v} value={o.v}>{o.p.name}: {o.v.slice(o.p.id.length + 1)}</option>)}
+          </select>
+          <label className={s.chk}><input type="checkbox" checked={alone} onChange={e => setAlone(e.target.checked)} />Ask without this page</label>
+          <span className={s.grow} />
+          {busy ? <button type="button" onClick={() => stop.current?.abort()}>Stop</button> : <button type="submit" className={s.go} disabled={!text.trim() || !model}>Send</button>}
+        </div>
+        {model && <p className={s.sub}>Sent to {model.p.name} ({model.p.local || model.p.on_network ? "on your network" : "remote"}){model.p.usage ? `. ${tokens(model.p.usage.used)} tokens used this month${model.p.usage.cap ? ` of ${tokens(model.p.usage.cap)}` : ""}.` : "."}</p>}
+      </form>
+      {sheet}{confirm}
+    </div>
+  );
 }

@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { deleteEmpty, failure, getJson, postJson } from "../api/http";
+import { CopyButton } from "../features/inspector/CopyButton";
+import { ago } from "../features/shell/NoticeBell";
+import { useConfirm } from "../features/shell/ReviewSheet";
+import h from "../features/settings/HubSettings.module.css";
+import v from "../features/settings/SettingsView.module.css";
+
+type Client = "claude-code" | "codex" | "vscode" | "other";
+const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
+interface Tok { id: string; name: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: { app: string }[] }
+
+/** The setup for one client with the address and token filled in, and the one line on where it goes. */
+export function setup(client: Client, url: string, token: string): { where: string; text: string } {
+  switch (client) {
+    case "claude-code": return { where: "Run this in a terminal on the computer where you use Claude Code.", text: `claude mcp add --transport http omnikrux ${url} --header "Authorization: Bearer ${token}"` };
+    case "codex": return { where: "Add the entry to ~/.codex/config.toml, and set the variable in the shell that starts Codex.", text: `[mcp_servers.omnikrux]\nurl = "${url}"\nbearer_token_env_var = "OMNIKRUX_TOKEN"\n\n# in your shell:\nexport OMNIKRUX_TOKEN=${token}` };
+    case "vscode": return { where: "Save this as .vscode/mcp.json in your project, then start the server in Copilot agent mode.", text: JSON.stringify({ servers: { omnikrux: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2) };
+    default: return { where: "Any MCP client that speaks streamable HTTP takes the address and this header.", text: `${url}\nAuthorization: Bearer ${token}` };
+  }
+}
+
+export function Connect() {
+  const qc = useQueryClient(), [ask, sheet] = useConfirm();
+  const list = useQuery({ queryKey: ["assistant", "agents"], queryFn: ({ signal }) => getJson<Tok[]>("/api/hub/tokens", signal), retry: false });
+  const [client, setClient] = useState<Client>("claude-code"), [name, setName] = useState(""), [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<{ client: Client; token: string } | null>(null), [problem, setProblem] = useState<string | null>(null);
+  const url = `${location.origin}/api/assistant/mcp`;
+  const mine = (list.data ?? []).filter(t => !t.revoked_at && new Date(t.expires_at).getTime() > Date.now() && t.grants.some(g => g.app === "assistant"));
+
+  async function make() {
+    setBusy(true); setProblem(null);
+    try {
+      // The token lives in this component's state only: it is not cached and cannot be read again.
+      const out = await postJson<{ token: string }>("/api/hub/tokens", { name: name.trim(), expires_in_days: 90, grants: [{ role: "operator", app: "assistant", scope: null }] });
+      setMade({ client, token: out.token }); setName("");
+      void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });
+    } catch (e) { setProblem(failure(e)); }
+    setBusy(false);
+  }
+  async function remove(t: Tok) {
+    if (!await ask({ title: `Remove ${t.name}?`, text: "The agent that uses it stops working at once.", confirmLabel: "Remove", danger: true })) return;
+    try { await deleteEmpty(`/api/hub/tokens/${encodeURIComponent(t.id)}`); } catch (e) { setProblem(failure(e)); }
+    void qc.invalidateQueries({ queryKey: ["assistant", "agents"] });
+  }
+  const guide = made && setup(made.client, url, made.token);
+
+  return <section className={v.section} aria-labelledby="as-connect">
+    <div className={v.sh}><h2 id="as-connect">Connect your own agent</h2></div>
+    <p className={v.lede}>Connect an AI agent you already use, such as Claude Code, Codex or VS Code with Copilot. It signs in to your own account on your own computer; OmniKrux never sees that sign-in. Check your AI provider's terms for how your plan may be used. What the agent prepares waits for you in the assistant window, and you review and apply it there.</p>
+    {guide ? <div className={h.status} role="status">
+      <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
+      <pre className={h.mono} aria-label="Setup">{guide.text}</pre>
+      <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
+    </div> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
+      <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" /></label>
+      <button type="submit" className={h.primary} disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>
+    </form>}
+    {problem && <p role="alert" className={h.err}>{problem}</p>}
+    {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
+      : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
+      : <ul className={v.group} aria-label="Connected agents">{mine.map(t => <li key={t.id} className={v.line}>
+        <div className={v.lab}>{t.name}<small>{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
+        <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button></li>)}</ul>}
+    {sheet}
+  </section>;
+}

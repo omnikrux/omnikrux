@@ -146,7 +146,8 @@ def draft_out(d: Draft) -> dict:
         "id": d.id, "app": d.app, "kind": d.kind, "title": d.title, "ref": d.ref,
         "target": plan.get("target"), "args": d.args, "diff": plan.get("diff"),
         "summary": plan.get("summary"), "warnings": plan.get("warnings"),
-        "destructive": d.destructive, "production": d.production, "confirm": d.confirm,
+        "before": plan.get("before"), "after": plan.get("after"), "changes": plan.get("changes"),
+        "base_version": plan.get("base_version"), "destructive": d.destructive, "production": d.production, "confirm": d.confirm,
         "prepared_after": d.prepared_after, "conversation_id": d.conversation_id,
         "created_at": iso(d.created_at), "expires_at": iso(d.expires_at),
     }  # fmt: skip

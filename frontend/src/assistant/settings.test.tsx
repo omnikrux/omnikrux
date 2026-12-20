@@ -1,0 +1,52 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AssistantSettings } from "./Settings";
+
+const put = vi.fn(), post = vi.fn();
+const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
+const tokenRows: unknown[] = [];
+vi.mock("../api/http", () => ({
+  getJson: vi.fn(async (url: string) => url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: vi.fn(),
+  failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
+}));
+vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
+vi.mock("../api/useCan", () => ({ canDo: () => true }));
+vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
+afterEach(() => { cleanup(); put.mockReset(); post.mockReset(); });
+const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
+
+it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
+  page();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  const dlg = await screen.findByRole("alertdialog");
+  expect(within(dlg).getByText(/api\.acme\.example/)).toBeTruthy();
+  expect(within(dlg).getByText(/mail and calendar items/)).toBeTruthy();
+  fireEvent.click(within(dlg).getByRole("button", { name: "Keep it off" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(put).not.toHaveBeenCalled();
+  expect((screen.getByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }) as HTMLInputElement).checked).toBe(false);
+});
+
+it("turns it on only after the person confirms", async () => {
+  page();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  const dlg = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Send mail and calendar data to Acme AI" }));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/providers/p1/consent", { given: true }));
+});
+
+it("shows the connection token once, with the setup filled in", async () => {
+  post.mockResolvedValue({ token: "okx_secret_value" });
+  page();
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Laptop Claude Code" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const setup = await screen.findByLabelText("Setup");
+  expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
+  expect(setup.textContent).toContain("Bearer okx_secret_value");
+  expect(post).toHaveBeenCalledWith("/api/hub/tokens", expect.objectContaining({ grants: [{ role: "operator", app: "assistant", scope: null }] }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(screen.queryByText(/okx_secret_value/)).toBeNull();
+  expect(screen.queryByLabelText("Setup")).toBeNull();
+});

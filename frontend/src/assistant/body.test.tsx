@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { put } from "../features/shell/assistant";
+import type { Draft, TurnEvent } from "./api";
+import Body from "./Body";
+
+let operator = true;
+let served: unknown[] = [];
+let stream: () => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
+const post = vi.fn();
+const provider = { id: "p1", kind: "openai_compatible", name: "Fake", base_url: "http://fake:1/v1", scope: "team", owner: null, roles: null, has_key: false, key_last4: "", local: true, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [{ id: "m", tools: "native", context: 8000, found_tools: "native", found_context: 8000, overridden: false }], usage: { used: 1200, cap: null, level: "ok" } };
+vi.mock("../api/http", () => ({
+  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [provider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: [] } : { proposals: served }),
+  postJson: (...a: unknown[]) => post(...a), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(async () => {}),
+  failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
+}));
+vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
+vi.mock("../api/useCan", () => ({ canDo: () => operator }));
+vi.mock("../features/shell/apps", async (orig) => ({ ...(await orig<typeof import("../features/shell/apps")>()), appName: (id: string) => id }));
+vi.mock("../features/actions/useActions", () => ({ useStartAction: () => null }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), streamTurn: () => stream() }));
+
+const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], ...extra });
+const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
+const body = () => render(<Body />, { wrapper: wrap });
+beforeEach(() => { operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
+afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
+
+it("starts with the cursor in the message box", async () => {
+  body();
+  const box = await screen.findByLabelText("Message the assistant");
+  await waitFor(() => expect(document.activeElement).toBe(box));
+});
+
+it("says a viewer can ask but not prepare changes", async () => {
+  operator = false;
+  body();
+  expect(await screen.findByText("You can view only, so I can explain but not prepare changes.")).toBeTruthy();
+});
+
+it("shows the Changes mode from two prepared changes, oldest first, and goes back to Chat", async () => {
+  put({ proposals: [draft("2"), draft("1")] });
+  body();
+  fireEvent.click(await screen.findByRole("tab", { name: /Changes \(2\)/ }));
+  const list = screen.getByRole("list", { name: "Prepared changes, in order" });
+  expect(list.querySelectorAll("article")[0].getAttribute("aria-label")).toBe("Change 1");
+  fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+  expect(screen.queryByRole("list", { name: "Prepared changes, in order" })).toBeNull();
+});
+
+it("offers Before and after for a Monitoring dashboard change", async () => {
+  put({ proposals: [draft("1", { before: { panels: [{ title: "CPU" }] }, after: { panels: [{ title: "CPU" }, { title: "Memory" }] } })] });
+  body();
+  fireEvent.click(await screen.findByRole("tab", { name: "Before and after" }));
+  expect(screen.getByText("Memory").hasAttribute("data-new")).toBe(true);
+});
+
+it("shows a card as 'Preparing a change' while it streams and as a card when it is ready", async () => {
+  served = [draft("1")]; // what the server lists once the turn is over
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  stream = async function* () {
+    yield { event: "id", data: "c1" };
+    yield { event: "tool", data: { name: "monitoring__prepare_dashboard_save", read_from: "x", at: "" } };
+    await gate;
+    yield { event: "proposal", data: draft("1") };
+    yield { event: "done", data: { conversation_id: "c1", tools: 1 } };
+  };
+  body();
+  const box = await screen.findByLabelText("Message the assistant");
+  fireEvent.change(box, { target: { value: "rename it" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Preparing a change…")).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
+  await act(async () => { release(); });
+  expect(await screen.findByRole("article", { name: "Change 1" })).toBeTruthy();
+  expect(screen.queryByText("Preparing a change…")).toBeNull();
+  expect(screen.getByText(/Prepared after reading/)).toBeTruthy();
+});
+
+it("says when the plan made now differs from the one that was prepared", async () => {
+  put({ proposals: [draft("1")] });
+  post.mockResolvedValue({ title: "Change 1", changes: [{ path: "title", before: "a", after: "OTHER" }] });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  expect(await screen.findByText(/This changed since it was prepared/)).toBeTruthy();
+  expect(post).toHaveBeenCalledWith("/api/monitoring/dashboards/d1/plan", { title: "x" });
+});
+
+it("does not say it changed when the plan is the same", async () => {
+  put({ proposals: [draft("1")] });
+  post.mockResolvedValue({ title: "Change 1", changes: [{ path: "title", before: "a", after: "b" }] });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  await waitFor(() => expect(screen.getByText("Why the assistant prepared it")).toBeTruthy());
+  expect(screen.queryByText(/This changed since it was prepared/)).toBeNull();
+});

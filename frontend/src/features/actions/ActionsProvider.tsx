@@ -14,13 +14,13 @@ const ActionDialog = lazy(() => import("./ActionDialog").then((m) => ({ default:
  */
 export function ActionsProvider({ children }: { children: ReactNode }) {
   const actions = useActions();
-  const [open, setOpen] = useState<{ req: PlanRequest; plan: Plan } | null>(null);
+  const [open, setOpen] = useState<{ req: PlanRequest; plan: Plan; origin?: (plan: Plan) => ReactNode } | null>(null);
   const latest = useRef(0);
   const settle = useRef<((outcome: ActionOutcome | null) => void) | null>(null);
   // The review on screen. One that is dropped, replaced or closed without an apply is closed on
   // the server too, so it never holds a place among the open delete reviews.
   const shown = useRef<string | null>(null);
-  const show = useCallback((next: { req: PlanRequest; plan: Plan } | null) => {
+  const show = useCallback((next: { req: PlanRequest; plan: Plan; origin?: (plan: Plan) => ReactNode } | null) => {
     if (shown.current !== null && shown.current !== next?.plan.plan_id) discardPlans([shown.current]);
     shown.current = next?.plan.plan_id ?? null;
     setOpen(next);
@@ -41,7 +41,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       settle.current?.(null);
       return new Promise<ActionOutcome | null>((resolve) => {
         settle.current = resolve;
-        show({ req, plan });
+        show({ req, plan, origin: opts?.origin });
       });
     },
     [actions, show],
@@ -53,7 +53,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       const req = params ? { ...open.req, params: { ...open.req.params, ...params } } : open.req;
       const seq = ++latest.current;
       const plan = await actions.plan(req);
-      if (seq === latest.current) show({ req, plan });
+      if (seq === latest.current) show({ req, plan, origin: open.origin });
       else discardPlans([plan.plan_id]);
     },
     [actions, open, show],
@@ -73,7 +73,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {children}
       {open && (
         <Suspense fallback={null}>
-          <ActionDialog plan={open.plan} onDone={done} onReview={review} />
+          <ActionDialog plan={open.plan} onDone={done} onReview={review} origin={open.origin?.(open.plan)} />
         </Suspense>
       )}
     </StartActionContext.Provider>
