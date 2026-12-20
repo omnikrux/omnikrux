@@ -1,4 +1,5 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useDiscovered } from "../../api/useCloud";
 import { useClusters } from "../../api/useClusters";
 import { useKinds } from "../../api/useKinds";
 import { useWatch } from "../../api/useWatch";
@@ -64,6 +65,7 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
   const discoveryHeading = useRef<HTMLHeadingElement>(null);
   const discoveryFocused = useRef(false);
   const discoveryId = useId();
+  const sees = (useDiscovered().error as { status?: number } | null)?.status !== 403; // the hub answers 403 to people with no hub role: no section then
   const section = nav.view.page === "home" ? nav.view.section : undefined;
   useEffect(() => {
     if (section !== "discovered") discoveryFocused.current = false;
@@ -140,10 +142,10 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
         : clusters.data.length === 0 ? <p className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a cluster in Settings</a>: paste a kubeconfig, or connect a cloud account to find yours. If you expected to see clusters, ask an administrator for access.</p>
         : <div className={s.cards}>{territories.map(territory => <ClusterCard key={territory.cluster.id} territory={territory} onOpen={() => open({ group: "Clusters", cluster: territory.cluster })}/>)}</div>}
     </section>
-    <section aria-labelledby={discoveryId}>
+    {sees && <section aria-labelledby={discoveryId}>
       <h2 id={discoveryId} ref={discoveryHeading} tabIndex={-1}>Discovered clusters</h2>
       <DiscoveryList />
-    </section>
+    </section>}
     {closed.length > 0 && <section aria-labelledby={`${listId}-recent`}><h2 id={`${listId}-recent`}>Recently closed</h2><div className={s.recent}>{closed.map((entry, index) => <button type="button" key={entry.tab.id} onClick={() => onReopen(index)}><span>{tabLabel(entry.tab.view, { kinds: kinds.data?.kinds, clusters: clusters.data })}</span><span className={s.when}>{closedTime(entry.closedAt, now)}</span></button>)}</div></section>}
   </div></div>;
 }

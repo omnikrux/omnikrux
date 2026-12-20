@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { CloudAccount } from "../../api/types";
+import { useCan } from "../../api/useCan";
 import { checkAccount, removeAccount, useCliLogins, useCloudAccounts } from "../../api/useCloud";
 import { useNow } from "../../hooks/useNow";
 import { CLOUD_NAME, ProviderBadge } from "../territories/ProviderBadge";
@@ -60,7 +61,8 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
 
 export function AccountsSection() {
   const client = useQueryClient();
-  const accounts = useCloudAccounts();
+  const allowed = useCan("omnikrux", "viewer");
+  const accounts = useCloudAccounts(allowed);
   const logins = useCliLogins();
   const heading = useRef<HTMLHeadingElement>(null);
   const now = useNow(30_000);
@@ -69,6 +71,7 @@ export function AccountsSection() {
   const [removing, setRemoving] = useState<CloudAccount | null>(null);
   const target = accounts.data?.find(account => account.id === removing?.id) ?? removing;
 
+  if (!allowed) return null; // the accounts are the hub Viewers'; nothing to say for others
   return <section className={settings.section} id="cloud-accounts" aria-labelledby="cloud-accounts-heading">
     <div className={s.sectionHead}>
       <h2 id="cloud-accounts-heading" ref={heading} tabIndex={-1}>Cloud accounts</h2>

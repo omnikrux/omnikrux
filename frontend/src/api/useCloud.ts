@@ -10,8 +10,9 @@ export const CLOUD_DISCOVERED_QUERY_KEY = ["cloud-discovered"] as const;
 const CLOUD_QUERY_KEYS = [ACCOUNTS_QUERY_KEY, LOGINS_QUERY_KEY, CLOUD_DISCOVERED_QUERY_KEY, CLUSTERS_QUERY_KEY];
 const REFRESH_MS = 30_000;
 
+// The hub serves cloud accounts to hub Viewers only and answers others 403: no retry, no polling, and a screen hides its cloud part on `error.status === 403`.
 export function useCloudAccounts(enabled = true) {
-  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled,
+  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled, retry: false,
     // A new account is checked in the background: look again soon, not in 30 s.
     refetchInterval: q => (q.state.data?.some(account => account.check?.state === "never") ? 2_000 : REFRESH_MS) });
 }
@@ -21,7 +22,7 @@ export function useCliLogins() {
 }
 
 export function useDiscovered() {
-  return useQuery({ queryKey: CLOUD_DISCOVERED_QUERY_KEY, queryFn: () => getJson<Discovered[]>("/api/cloud/discovered"), refetchInterval: REFRESH_MS });
+  return useQuery({ queryKey: CLOUD_DISCOVERED_QUERY_KEY, queryFn: () => getJson<Discovered[]>("/api/cloud/discovered"), retry: false, refetchInterval: REFRESH_MS });
 }
 
 export function useSettingsInfo() {

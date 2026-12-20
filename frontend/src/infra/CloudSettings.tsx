@@ -52,7 +52,7 @@ function AllSettings() {
   }
   const s = q.data;
   const none = useEnvironments().data?.environments.length === 0;
-  const accounts = useCloudAccounts(!!s?.watch_problems.length).data;
+  const accounts = useCloudAccounts(seesAccounts && !!s?.watch_problems.length).data;
   const nameOf = (id: string) => accounts?.find(a => a.id === id)?.name ?? id;
   return <>
   <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>

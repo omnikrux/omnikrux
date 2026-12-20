@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import { useMe } from "../../api/session";
-import { canDo } from "../../api/useCan";
+import { canDo, useCan } from "../../api/useCan";
 import { useClusters } from "../../api/useClusters";
 import { useCloudAccounts } from "../../api/useCloud";
 import type { AuditPage } from "../../api/types";
@@ -139,7 +139,8 @@ type Step = { id: string; title: string; text: string; done: boolean | null | "u
 function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] }) {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(HIDE_KEY) === "1"; } catch { return false; } });
   const clusters = useClusters(false);
-  const cloud = useCloudAccounts();
+  const sees = useCan("omnikrux", "viewer"); // cloud accounts are the hub Viewers'; others get no such step
+  const cloud = useCloudAccounts(sees);
   const mail = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
   const people = usePeople();
   const invites = useInvites();
@@ -148,7 +149,7 @@ function GetStarted({ attention }: { attention: Parameters<typeof setupOf>[0] })
   const monitoring = setupOf(attention, "monitoring");
   const steps: Step[] = [
     { id: "cluster", title: "Connect a cluster", text: "Add a kubeconfig or find clusters in a cloud account.", done: known(clusters, (d) => d.length > 0), href: "#/settings/clusters", action: "Add a cluster" },
-    { id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" },
+    ...(sees ? [{ id: "cloud", title: "Add a cloud account", text: "AWS, Azure, Google Cloud and others, for Cloud, Kubernetes and Security.", done: known(cloud, (d) => d.length > 0), href: "#/settings/cloud-accounts", action: "Add an account" }] : []),
     { id: "mail", title: "Connect mail and calendar", text: "Your own mail, invites and meetings in OmniKrux.", done: known(mail, (d) => d.length > 0), href: "#/settings/mail-accounts", action: "Connect" },
     { id: "invite", title: "Invite someone", text: "Invite people by email, or set up single sign-on.", done: people.isError || invites.isError ? "unknown" : people.data && invites.data ? people.data.users.filter((p) => p.kind !== "break_glass").length > 1 || invites.data.length > 0 : null, href: "#/settings/people", action: "Invite people" },
     ...(monitoring === "absent" ? [] : [{ id: "monitoring", title: "Set up Monitoring", text: "Connect Prometheus, Loki or another source.", done: monitoring === "unknown" ? (attention ? "unknown" as const : null) : monitoring === "done", href: "#/monitoring/sources", action: "Set up" }]),
