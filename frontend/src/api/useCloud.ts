@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "./clusterLifecycle";
+import { useCan } from "./useCan";
 import { deleteEmpty, getJson, patchJson, postEmpty, postJson, putJson } from "./http";
 import type { AccountIn, CliLogin, CloudAccount, Cluster, Discovered, SettingsInfo } from "./types";
 import { CLUSTERS_QUERY_KEY, evictClusters } from "./useClusters";
@@ -10,8 +11,9 @@ export const CLOUD_DISCOVERED_QUERY_KEY = ["cloud-discovered"] as const;
 const CLOUD_QUERY_KEYS = [ACCOUNTS_QUERY_KEY, LOGINS_QUERY_KEY, CLOUD_DISCOVERED_QUERY_KEY, CLUSTERS_QUERY_KEY];
 const REFRESH_MS = 30_000;
 
+// The hub serves the cloud accounts to hub Viewers only: others make no request and see no section.
 export function useCloudAccounts(enabled = true) {
-  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled,
+  return useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: () => getJson<CloudAccount[]>("/api/cloud/accounts"), enabled: useCan("omnikrux", "viewer") && enabled,
     // A new account is checked in the background: look again soon, not in 30 s.
     refetchInterval: q => (q.state.data?.some(account => account.check?.state === "never") ? 2_000 : REFRESH_MS) });
 }
@@ -21,7 +23,7 @@ export function useCliLogins() {
 }
 
 export function useDiscovered() {
-  return useQuery({ queryKey: CLOUD_DISCOVERED_QUERY_KEY, queryFn: () => getJson<Discovered[]>("/api/cloud/discovered"), refetchInterval: REFRESH_MS });
+  return useQuery({ queryKey: CLOUD_DISCOVERED_QUERY_KEY, queryFn: () => getJson<Discovered[]>("/api/cloud/discovered"), enabled: useCan("omnikrux", "viewer"), refetchInterval: REFRESH_MS });
 }
 
 export function useSettingsInfo() {
