@@ -8,7 +8,7 @@ const used = [{ provider_id: "p1", person: "u1", tokens: 100, estimated: false }
 vi.mock("../api/http", () => ({
   getJson: vi.fn(async (url: string) => url.includes("/usage/all") ? { month: "2026-12", usage: used } : url.includes("/usage") ? { month: "2026-12", usage: [] }
     : url.includes("/api/hub/people") ? { users: [{ id: "u1", name: "Ada Lovelace" }], grants: [] }
-    : url.includes("/connections") || url.includes("/api/hub/tokens") ? [] : url.includes("/providers") ? { personal_keys: false, providers: [provider] }
+    : url.includes("/connections") || url.includes("/api/hub/my-tokens") ? [] : url.includes("/providers") ? { personal_keys: false, providers: [provider] }
     : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
   postJson: vi.fn(), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
