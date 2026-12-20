@@ -200,6 +200,8 @@ ENTRYPOINT ["/sbin/tini", "--"]
 
 FROM python AS kubernetes
 COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+# The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
+COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/kubernetes /app/static
 LABEL org.opencontainers.image.title="omnikrux-kubernetes" \
       org.opencontainers.image.description="OmniKrux Kubernetes app"
@@ -213,6 +215,8 @@ CMD ["python", "-m", "omnikrux.kubernetes"]
 
 FROM python AS monitoring
 COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+# The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
+COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/monitoring /app/static
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
