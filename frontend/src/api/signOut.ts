@@ -5,7 +5,7 @@ import { put } from "../features/shell/assistant";
 
 /** What the last person left in this tab (cached answers, prepared changes, the open chat): the next one must not see it. */
 export function forgetUser(client: QueryClient): void {
-  client.removeQueries({ predicate: (q) => q.queryKey.join() !== ME_KEY.join() });
+  client.removeQueries({ predicate: (q) => String(q.queryKey) !== String(ME_KEY) });
   put({ proposals: [], detail: null, hold: false });
   try { localStorage.removeItem("omnikrux.assistant.conversation"); } catch { /* no storage */ }
 }

@@ -10,6 +10,7 @@ export const SEARCH_AFTER_MS = 250; // typing pauses this long before the apps a
 export const MIN_LETTERS = 2;
 
 export interface AcrossResult { commands: Command[]; missed: string[]; reading: boolean }
+const GAP: AcrossResult = { commands: [], missed: ["Other apps"], reading: false };
 const NONE: AcrossResult = { commands: [], missed: [], reading: false };
 
 /** A console link the browser opens in the same window, as the bell does. */
@@ -25,7 +26,7 @@ export function useAcrossSearch(query: string, enabled: boolean): AcrossResult {
     const ctl = new AbortController();
     const timer = setTimeout(() => {
       getJson<Across<SearchItem>>(`/api/hub/across/search?${new URLSearchParams({ q })}`, ctl.signal).then(
-        (r) => !ctl.signal.aborted && setGot({ q, result: !Array.isArray(r?.apps) ? { commands: [], missed: ["Other apps"], reading: false } : {
+        (r) => !ctl.signal.aborted && setGot({ q, result: !Array.isArray(r?.apps) ? GAP : {
           reading: false,
           missed: r.apps.filter((a) => a.state !== "answered" || a.partial.length > 0).map((a) => a.title),
           commands: r.apps.flatMap((a) => a.state !== "answered" ? [] : a.items.map((i): Command => ({
@@ -33,7 +34,7 @@ export function useAcrossSearch(query: string, enabled: boolean): AcrossResult {
           }))),
         } }),
         // The hub itself did not answer: every app is a gap, never "nothing found".
-        () => !ctl.signal.aborted && setGot({ q, result: { commands: [], missed: ["Other apps"], reading: false } }),
+        () => !ctl.signal.aborted && setGot({ q, result: GAP }),
       );
     }, SEARCH_AFTER_MS);
     return () => { clearTimeout(timer); ctl.abort(); };

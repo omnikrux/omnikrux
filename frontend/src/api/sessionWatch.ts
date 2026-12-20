@@ -19,9 +19,8 @@ export function installSessionWatch(client: QueryClient): void {
   }) as typeof window.fetch & { watched?: true };
   // A different person signed in on this tab (no sign-out in between): drop what the last one had.
   let who: string | undefined;
-  client.getQueryCache().subscribe((e) => {
-    if (e.type !== "updated" || e.query.queryKey.join() !== ME_KEY.join()) return;
-    const id = (e.query.state.data as Me | undefined)?.user?.id;
+  client.getQueryCache().subscribe(({ query: q }) => {
+    const id = String(q.queryKey) === String(ME_KEY) ? (q.state.data as Me | undefined)?.user?.id : undefined;
     if (id) { if (who && who !== id) forgetUser(client); who = id; }
   });
   wrapped.watched = true;
