@@ -556,3 +556,21 @@ def test_tag_fix_writes_gke_and_cloud_sql_labels_where_google_keeps_them(code, a
         assert text.index("user_labels") < text.index("shop") < text.rindex("  }\n}")
     else:
         assert find(new, address).items[0].name == "resource_labels"
+
+
+@pytest.mark.parametrize(
+    "risky",
+    [
+        'data /**/ "external" "x" {\n}\n',
+        'data"external" "x" {\n}\n',
+        "data/* c */external x {\n}\n",
+    ],
+)
+async def test_external_hidden_behind_comment_or_without_space_is_refused(written, risky):
+    version = version_of(await code_of(written))
+    refused = await written.client.post(
+        "/api/infra/environments/env1/code/plan",
+        json={"files": [{"name": "main.tf", "text": MAIN + risky},
+                        {"name": "variables.tf", "text": VARS}], "version": version},
+    )  # fmt: skip
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "not_allowed"

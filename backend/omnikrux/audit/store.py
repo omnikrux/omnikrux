@@ -172,6 +172,8 @@ Action = Literal[
     "infra_repo_remove",
     "infra_repo_test",
     "infra_git_commit",
+    "infra_spend_source_set",
+    "infra_spend_source_remove",
     "infra_git_pull",
     "infra_state_move",
     "infra_agent_install",

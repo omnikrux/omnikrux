@@ -372,3 +372,34 @@ async def test_code_is_never_written_again_into_a_state_in_a_bucket(places):
     state.codify._step = quiet
     with pytest.raises(TofuFailed, match="bucket"):
         await state.codify._write("r1", "missing", env["id"])
+
+
+HIDDEN = [
+    'data /**/ "external" "x" {\n  program = ["sh"]\n}\n',
+    'data"external" "x" {\n}\n',
+    'module /**/ "m" {\n  source = "x"\n}\n',
+    'locals {\n  a = file /**/ ("/data/omnikrux.db")\n}\n',
+    'data # c\n"external" "x" {\n}\n'.replace("# c\n", "/* c */"),
+]
+
+
+@pytest.mark.parametrize("main", HIDDEN)
+def test_pushed_code_with_comment_between_tokens_is_not_planned(main):
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+
+
+def test_strip_comments_keeps_strings_and_heredocs():
+    strip = places_module.strip_comments
+    assert strip('a = "x # y" # c\nb = 1') == 'a = "x # y" \nb = 1'
+    assert strip("a = <<EOF\n/* keep */\nEOF\n/* gone */b") == "a = <<EOF\n/* keep */\nEOF\n b"
+    assert strip("a /**/ b // c\nd") == "a   b \nd"
+
+
+def test_a_quote_inside_an_interpolation_cannot_hide_code_from_the_check():
+    main = (
+        'locals { a = "${"/*"}" }\nlocals { b = file("/etc/x") }\nlocals { c = "*/" }\n'
+        "data <<END-X\nEND\nEND-X\n"
+    )
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)
+    main = 'locals { a = <<END-X\n/*\nEND-X\n}\nlocals { b = file("/etc/x") }\n'
+    assert places_module.unsafe({**WRITTEN, "main.tf": main}, WRITTEN)

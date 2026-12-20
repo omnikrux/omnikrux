@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
+from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.cloud.http import CloudError
 from omnikrux.infra.cost import spend
 from omnikrux.infra.models import Spend, SpendSource
@@ -141,6 +142,15 @@ async def spend_refresh(request: Request) -> dict:
     return {"started": started}
 
 
+async def _begin(request: Request, action: str, account_id: str, bucket: str | None):
+    """The open audit record; 503 (nothing changes) without it. Details never hold a secret."""
+    try:
+        return await request.app.state.audit.begin_app(AppAuditEntry(
+            actor_of(request), "infra", action, "account", account_id, {"bucket": bucket}))  # fmt: skip
+    except AuditUnavailable as exc:
+        raise fail(503, "audit_unavailable", no_audit_message(exc)) from None
+
+
 @router.put("/spend/accounts/{account_id}/aws")
 async def spend_aws(account_id: str, body: AwsSource, request: Request, session: Session) -> dict:
     """Where this AWS account's cost export is. Saving it reads the export at once."""
@@ -165,6 +175,7 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
             "invalid_source",
             "Give a bucket name, a folder inside it (optional) and its AWS region, like eu-west-1.",
         )
+    record = await _begin(request, "infra_spend_source_set", account_id, body.bucket)
     source = await session.get(SpendSource, account_id) or SpendSource(account_id=account_id)
     session.add(source)
     source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
@@ -177,6 +188,7 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
     await session.commit()
     if running := state.spend_tasks.pop(account_id, None):
         running.cancel()  # it reads the old place
+    await state.audit.finish(record, "succeeded", None)
     spend.refresh(state, [account])
     return {"saved": True}
 
@@ -184,6 +196,10 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
 @router.delete("/spend/accounts/{account_id}/aws")
 async def spend_aws_remove(account_id: str, request: Request, session: Session) -> dict:
     """Forgets where the export is and what was read from it. Nothing in the cloud changes."""
+    source = await session.get(SpendSource, account_id)
+    record = await _begin(
+        request, "infra_spend_source_remove", account_id, source and source.bucket
+    )
     if running := request.app.state.spend_tasks.pop(account_id, None):
         running.cancel()
     # only an AWS source has a bucket: another cloud's spend is not removed here
@@ -195,4 +211,5 @@ async def spend_aws_remove(account_id: str, request: Request, session: Session) 
     if gone.rowcount:
         await session.execute(delete(Spend).where(Spend.account_id == account_id))
     await session.commit()
+    await request.app.state.audit.finish(record, "succeeded", None)
     return {"removed": True}

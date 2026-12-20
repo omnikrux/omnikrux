@@ -15,6 +15,17 @@ from pathlib import Path
 from typing import Self
 
 from omnikrux.cloud.endpoints import CloudEndpoints
+from omnikrux.infra.codegen import (
+    aws,
+    azure,
+    cloudflare,
+    digitalocean,
+    gcp,
+    hetzner,
+    oci,
+    proxmox,
+    vsphere,
+)
 
 PLAN_SECONDS = 20 * 60
 SHOW_SECONDS = 5 * 60
@@ -378,10 +389,59 @@ def encryption(passphrase: str, *, migrate: bool = False) -> str:
     )
 
 
+_HCL_HEREDOC = re.compile(r"<<-?\s*([^\W\d][\w-]*)")
+
+
+def strip_comments(text: str) -> str:
+    """The code without `#`, `//` and `/* */` comments (each becomes one space), keeping
+    double-quoted strings and heredocs whole: OpenTofu reads `data /**/ "x"` as `data "x"`."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i : j + 1])
+            i = j + 1
+        elif (m := _HCL_HEREDOC.match(text, i)) and c == "<":
+            end = re.compile(rf"(?m)^[ \t]*{m.group(1)}[ \t]*$").search(text, m.end())
+            j = end.end() if end else n
+            out.append(text[i:j])
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+        elif c == "#" or text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+# The only providers a plan may install (OpenTofu refuses every other, however the code is
+# written): the clouds the codegen writes, plus helpers that run no program and read no file.
+ALLOWED_PROVIDERS = [
+    f"registry.opentofu.org/{source}"
+    for source in (
+        *(m.SOURCE for m in (aws, azure, cloudflare, digitalocean, gcp, hetzner, oci, proxmox, vsphere)),
+        "hashicorp/random", "hashicorp/tls", "hashicorp/time",
+    )
+]  # fmt: skip
+
+
 def run_env(folder: Path, cache: Path) -> dict[str, str]:
     """A clean environment: HOME is the run folder, so no cloud login on this machine is used."""
     env = {name: os.environ[name] for name in KEEP_ENV if name in os.environ}
+    rc = folder / "omnikrux.tofurc"  # not a .tf name, so tofu never reads it as code
+    include = ", ".join(json.dumps(p) for p in ALLOWED_PROVIDERS)
+    # no OSError suppressed: a run without the limit must fail, not install any provider
+    rc.write_text(f"provider_installation {{\n  direct {{\n    include = [{include}]\n  }}\n}}\n")
     return env | {
+        "TF_CLI_CONFIG_FILE": str(rc),
         "HOME": str(folder),
         "APPDATA": str(folder),
         "TF_HOME_OVERRIDE": str(folder),  # the oci provider reads the OS home, not HOME
