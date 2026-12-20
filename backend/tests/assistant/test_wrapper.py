@@ -172,6 +172,15 @@ def test_mask_is_linear_on_long_word_runs():
 
     start = time.perf_counter()
     mask_text("A" * 200_000)
+    for run in (
+        "password" * 20_000,
+        "token." * 20_000,
+        "--password" * 20_000,
+        "a." * 20_000,
+        " " * 50_000,
+    ):
+        mask_text(run)
+        mask_text("- name: " + run)
     pods = {"items": [{"metadata": {"annotations": {"a": "x" * 300}}}] * 1500}
     mask(pods)
     assert time.perf_counter() - start < 1
@@ -216,3 +225,12 @@ def test_yaml_is_never_tailed_or_half_cut():
     assert "line0: v" in wrap("k", "now", {"yaml": yml})
     got = wrap("k", "now", {"yaml": "a: b\n" * 6000})
     assert "too large" in got and "a: b" not in got
+
+
+def test_value_on_the_next_line_and_plain_pass_are_masked():
+    out = mask_text(
+        "db:\n  password:\n    hunter2\n  pass: abc12345\nenv:\n  secretKeyRef:\n    name: db\n"
+    )
+    assert "hunter2" not in out and "abc12345" not in out
+    assert "secretKeyRef:\n    name: db" in out
+    assert "hunter2" not in mask_text("password: |\n  hunter2\n")

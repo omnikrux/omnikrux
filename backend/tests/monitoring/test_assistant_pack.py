@@ -153,3 +153,8 @@ async def test_rule_save_plan_keeps_unsent_fields(monitoring_app, linked_project
     assert [c["path"] for c in got.json()["changes"]] == ["condition.threshold"]
     after = got.json()["after"]
     assert after["message"] == "CPU is high" and after["severity"] == "critical"
+
+    # the plan carries the whole body, and the real PUT accepts it unchanged
+    put = await http.put(f"{API}/alerts/rules/{rule['id']}", json=got.json()["apply"])
+    assert put.status_code == 200, put.text
+    assert put.json()["rule"]["condition"]["threshold"] == 0.9

@@ -69,6 +69,7 @@ def _answer(
     *,
     base_version: int | None = None,
     affects: dict | None = None,
+    apply: dict | None = None,
 ) -> dict:
     return {
         "kind": kind,
@@ -79,6 +80,7 @@ def _answer(
         "after": after,
         "base_version": base_version,
         "affects": affects,
+        **({"apply": apply} if apply else {}),  # the body to send, when it differs from the draft
     }
 
 
@@ -153,7 +155,7 @@ def _rule_view(rule: Any, names: Any) -> dict:
         "message": rule.message,
         "channel": (
             {"receiver": rule.channel.receiver, "labels": dict(rule.channel.labels)}
-            if getattr(rule, "channel", None)
+            if rule.channel
             else None
         ),
         "contact_points": [
@@ -253,6 +255,7 @@ async def plan_rule_save(id: str, patch: RulePatchIn, request: Request) -> dict:
         _rule_view(rule, names),
         _rule_view(spec, names),
         base_version=rule.version,
+        apply=body.model_dump(mode="json", by_alias=True),
     )
 
 

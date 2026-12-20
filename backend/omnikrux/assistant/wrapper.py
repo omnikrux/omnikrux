@@ -40,22 +40,25 @@ _TEXT_SECRETS = [
     ),
 ]  # fmt: skip
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
-_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+@", re.IGNORECASE)
-# A secret-looking name in text: a secret word anywhere, or ending in `key` (`tls.key`, SSH_KEY).
-_NAMED = (r"[\w.-]*(?:(?:password|passwd|secret|token|api_?key|private_?key|credential"
-          r"|passphrase)[\w.-]*|[\w.-]key(?:[-_]?data)?|[_.-]pass\b|pwd\b)")  # fmt: skip
+_URL_PASSWORD = re.compile(
+    r"((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+@", re.IGNORECASE
+)
 # `password: x`, `"api_key": "x"`, `TOKEN=x` in a line of text (YAML, env, logs, JSON as text).
-# A name starts at a boundary (else the scan is quadratic on long word runs) and the value stays
-# on its line (else the next YAML line's first word is swallowed).
+# The name is one possessive word run starting at a boundary and `secret_key` decides, so the scan
+# stays linear on long word runs; the value stays on its line (else the next YAML line is swallowed).
 _SAID = re.compile(
-    rf"(?i)(?<![\w.-])([\"']?{_NAMED}[\"']?[ \t]*[:=][ \t]*)(\"[^\"]*\"|'[^']*'|[^\s,;}}\]]+)"
+    r"(?<![\w.-])([\"']?[\w.-]++[\"']?[ \t]*[:=][ \t]*)(\"[^\"]*\"|'[^']*'|[^\s,;}\]]+)"
+)
+# `password:` alone on its line, the value (or a `|` block's first line) on the next
+_SAID_BELOW = re.compile(
+    r"(?m)^([ \t]*[\"']?([\w.-]++)[\"']?[ \t]*:[ \t]*(?:[|>][+-]?)?[ \t]*\n[ \t]+)([^\s:\[{#][^:\n]*)$"
 )
 # an env entry written out as YAML: `- name: DB_PASSWORD` then `value: x`
 _ENV_PAIR = re.compile(
-    rf"(?im)^(\s*-?\s*name:\s*[\"']?(?<![\w.-]){_NAMED}[\"']?\s*\n\s*value:\s*)(\S.*)$"
+    r"(?m)^([ \t]*(?:-[ \t]*)?name:[ \t]*[\"']?)([\w.-]++)([\"']?[ \t]*\n[ \t]*value:[ \t]*)(\S.*)$"
 )
 # `--password hunter2` written as one string
-_FLAG_SAID = re.compile(rf"(?i)(?<![\w-])(--{_NAMED}\s+)(?!-)(\S+)")
+_FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")
 _SECRET_KIND = re.compile(r"(?m)^\s*kind:\s*[\"']?Secret[\"']?\s*$")
 _DATA_BLOCK = re.compile(r"^(\s*)(data|stringData):\s*$")
 
@@ -66,7 +69,7 @@ def _plain(key: str) -> str:
 
 def secret_key(key: str) -> bool:
     plain = _plain(key)
-    if re.search(r"(?i)[_.-]pass$|(?:^|[_.-])pwd$", key):  # db_pass, MYSQL_PWD; not bypass
+    if re.search(r"(?i)(?:^|[_.-])(?:pass|pwd)$", key):  # pass, db_pass, MYSQL_PWD; not bypass
         return True
     # a bare `key` is a field name (tolerations, selectors); `tls.key` or SSH_KEY is a secret
     keyed = plain.endswith("key") and plain not in NOT_SECRET
@@ -83,6 +86,19 @@ def _said(match: re.Match[str]) -> str:
         return match[0]
     quote = value[0] if value[:1] in "\"'" else ""
     return f"{match[1]}{quote}{HIDDEN}{quote}"
+
+
+def _env_pair(m: re.Match[str]) -> str:
+    if not secret_key(m[2]) or m[4].startswith("[hidden"):
+        return m[0]
+    return m[1] + m[2] + m[3] + HIDDEN
+
+
+def _said_below(m: re.Match[str]) -> str:
+    # shortcut: only the first line of a `|` block is masked, extend when a longer one shows up
+    if not secret_key(m[2]) or m[3].startswith("[hidden"):
+        return m[0]
+    return m[1] + HIDDEN
 
 
 def _secret_yaml(text: str) -> str:
@@ -108,9 +124,10 @@ def mask_text(text: str) -> str:
         text = pattern.sub(HIDDEN, text)
     text = _BEARER.sub(lambda m: f"{m[1]} {HIDDEN}", text)
     text = _URL_PASSWORD.sub(lambda m: f"{m[1]}{HIDDEN}@", text)
-    text = _ENV_PAIR.sub(lambda m: m[0] if m[2].startswith("[hidden") else m[1] + HIDDEN, text)
+    text = _ENV_PAIR.sub(_env_pair, text)
+    text = _SAID_BELOW.sub(_said_below, text)
     text = _SAID.sub(_said, text)
-    text = _FLAG_SAID.sub(lambda m: m[1] + HIDDEN if secret_key(m[1].strip(" -")) else m[0], text)
+    text = _FLAG_SAID.sub(lambda m: m[1] + HIDDEN if secret_key(m[2]) else m[0], text)
     if _SECRET_KIND.search(text):
         text = _secret_yaml(text)
     return text
@@ -251,7 +268,7 @@ def wrap(source: str, read_at: str, value: Any) -> str:
             k: value[k] for k in ("coverage", "shown") if isinstance(value, dict) and k in value
         }
         room = RESULT_CHARS - len(_dump(small)) - 100
-        body = _dump({"cut": body[:room], **small, "note": "The answer was cut to fit."})
+        body = _dump({"cut": body[: max(room, 0)], **small, "note": "The answer was cut to fit."})
     return _block(source, read_at, body)
 
 
