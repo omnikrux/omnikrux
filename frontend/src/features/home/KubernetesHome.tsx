@@ -1,5 +1,5 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useCan } from "../../api/useCan";
+import { useDiscovered } from "../../api/useCloud";
 import { useClusters } from "../../api/useClusters";
 import { useKinds } from "../../api/useKinds";
 import { useWatch } from "../../api/useWatch";
@@ -65,7 +65,7 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
   const discoveryHeading = useRef<HTMLHeadingElement>(null);
   const discoveryFocused = useRef(false);
   const discoveryId = useId();
-  const sees = useCan("omnikrux", "viewer"); // discovered clusters come from the hub's cloud accounts
+  const sees = (useDiscovered().error as { status?: number } | null)?.status !== 403; // the hub answers 403 to people with no hub role: no section then
   const section = nav.view.page === "home" ? nav.view.section : undefined;
   useEffect(() => {
     if (section !== "discovered") discoveryFocused.current = false;

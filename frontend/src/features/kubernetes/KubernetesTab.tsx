@@ -1,7 +1,6 @@
 import { lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { retryCluster, useClusters } from "../../api/useClusters";
-import { useCan } from "../../api/useCan";
 import { useCloudAccounts } from "../../api/useCloud";
 import { refreshKinds, useKinds } from "../../api/useKinds";
 import { useLiveMetrics } from "../../api/useMetrics";
@@ -100,8 +99,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
 
   const bridge = useContext(ShellBridge);
   const kindKey = tabNav.view.page === "kind" ? tabNav.view.kind : "pods";
-  const sees = useCan("omnikrux", "viewer");
-  const accounts = useCloudAccounts(kindKey === "pods" && sees);
+  const accounts = useCloudAccounts(kindKey === "pods");
   const found = kindKey === "pods" && !accounts.isError && Array.isArray(accounts.data)
     ? accounts.data.reduce((count, account) => count + (account.counts?.new ?? 0), 0) : 0;
   const kinds = useKinds();

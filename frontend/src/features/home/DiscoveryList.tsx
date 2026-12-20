@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
-import { useCan } from "../../api/useCan";
 import type { CloudAccount, Discovered } from "../../api/types";
 import { addDiscovered, dismissDiscovered, useCloudAccounts, useDiscovered } from "../../api/useCloud";
 import { useNow } from "../../hooks/useNow";
@@ -89,9 +88,8 @@ function DiscoveryGroup({ account, rows, checked, busy, toggle, now }: {
 
 export function DiscoveryList({ accountId }: { accountId?: string }) {
   const client = useQueryClient();
-  const sees = useCan("omnikrux", "viewer");
-  const accounts = useCloudAccounts(sees);
-  const discovered = useDiscovered(sees);
+  const accounts = useCloudAccounts();
+  const discovered = useDiscovered();
   const now = useNow(30_000);
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [working, setWorking] = useState<"add" | "dismiss" | null>(null);
