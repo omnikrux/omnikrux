@@ -22,6 +22,7 @@ internal = APIRouter(prefix="/internal")
 
 READ_SECONDS = 2.5
 MOST = 50
+PAGE, PAGES = 500, 10  # up to 5,000 pods a cluster
 RANK = {"critical": 0, "warning": 1}
 SHARE_SECONDS = 30
 # shortcut: 30 s per-process cache, move to the watch cache if one exists
@@ -29,14 +30,31 @@ _read_at: dict[str, tuple[float, list[dict] | Exception]] = {}
 _reading: dict[str, asyncio.Task] = {}
 
 
-async def _pods(request: Request, cluster_id: str) -> list[dict]:
+class Pods(list):
+    """The failing pods of one cluster; `capped` when the read stopped at PAGES pages."""
+
+    capped = False
+
+
+async def _pods(request: Request, cluster_id: str) -> Pods:
+    out, token = Pods(), None
     async with request.app.state.connections.api(cluster_id) as api:
-        found = await read_json(
-            CoreV1Api(api).list_pod_for_all_namespaces(
-                _preload_content=False, _request_timeout=READ_SECONDS
+        for page in range(PAGES):
+            found = await read_json(
+                CoreV1Api(api).list_pod_for_all_namespaces(
+                    limit=PAGE,
+                    _continue=token,
+                    _preload_content=False,
+                    _request_timeout=READ_SECONDS,
+                )
             )
-        )
-    return found.get("items") or []
+            # only the failing pods are kept, not the whole list
+            out += [p for p in found.get("items") or [] if pod_status(p)[1] == "bad"]
+            token = (found.get("metadata") or {}).get("continue")
+            if not token:
+                return out
+    out.capped = True
+    return out
 
 
 async def _read(request: Request, cluster_id: str) -> list[dict] | Exception:
@@ -93,6 +111,8 @@ async def attention(request: Request) -> dict:
                     }
                 )
             continue
+        if getattr(got, "capped", False):
+            partial.append({"name": name, "why": f"Only the first {PAGE * PAGES} pods were read."})
         for pod in got:
             meta = pod.get("metadata") or {}
             ns, pod_name = meta.get("namespace") or "", meta.get("name") or ""
@@ -116,6 +136,10 @@ async def attention(request: Request) -> dict:
             )
     items += sorted(pods, key=lambda i: (RANK[i["severity"]], i["title"]))
     items.sort(key=lambda i: RANK[i["severity"]])
+    if len(items) > MOST:
+        partial.append(
+            {"name": "Kubernetes", "why": f"Only the first {MOST} of {len(items)} are shown."}
+        )
     return {"items": items[:MOST], "partial": partial[:20]}
 
 

@@ -19,6 +19,7 @@ import aiohttp
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from omnikrux.audit.store import AppAuditEntry, AuditEntry, AuditUnavailable, Outcome
@@ -452,6 +453,20 @@ def secure_app(app: FastAPI, settings: Settings) -> None:
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/ready")
+    async def ready(request: Request) -> dict[str, str]:
+        """The Helm readiness probe: the app's database answers (liveness stays on /api/health)."""
+        sessionmaker = getattr(request.app.state, "sessionmaker", None)
+        if sessionmaker is not None:
+            try:
+                async with sessionmaker() as session:
+                    await session.execute(text("SELECT 1"))
+            except Exception:  # noqa: BLE001 (any failure means not ready)
+                raise HTTPException(
+                    status_code=503, detail="The database does not answer."
+                ) from None
         return {"status": "ok"}
 
 

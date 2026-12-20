@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 
 from omnikrux.email.cache import UNFLAGGED
 from omnikrux.email.models import FolderRow, HeaderRow
-from omnikrux.email.router import hidden, hub_accounts
+from omnikrux.email.router import gaps, hidden, hub_accounts
 from omnikrux.security.identity import can, identity_of
 
 internal = APIRouter(prefix="/internal")
@@ -60,4 +60,4 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
                     "group": "Mail",
                 }
             )
-    return {"items": items[:20], "partial": []}
+    return {"items": items[:20], "partial": list((await gaps(request, None)).values())[:20]}

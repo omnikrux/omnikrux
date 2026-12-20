@@ -121,3 +121,18 @@ async def test_unread_sources_are_counted(sec):
     assert (await read(sec))["unread"] == dict.fromkeys(
         ("repos", "clusters", "identity", "exposure", "detections"), 1
     )
+
+
+async def test_out_of_scope_and_archived_repos_are_not_unread(sec):
+    async with sec.state.sessionmaker() as session:
+        gone, old, bad = repo("r1", "k1", 1), repo("r2", "k1", 1), repo("r3", "k1", 1)
+        gone.state = old.state = bad.state = "not_checked"
+        old.archived = True
+        bad.state = "error"
+        session.add_all([
+            Connection(id="k1", kind="github", name="a", token=b"", mode="all", chosen=[],
+                       excluded=["o/r1"], created_by="u"),
+            gone, old, bad,
+        ])  # fmt: skip
+        await session.commit()
+    assert (await read(sec))["unread"]["repos"] == 1

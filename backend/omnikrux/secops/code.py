@@ -223,11 +223,14 @@ def _numbers(version: str) -> tuple[int, ...] | None:
 
 def _has_fix(version: tuple, fixes: list[tuple]) -> bool:
     """Whether a version carries a fix listed per branch ("3.2.13, 4.0.4")."""
-    major = [f for f in fixes if f[0] == version[0]]
-    if not major:
-        return version > max(fixes)
-    branches = [f for f in major if f[1] <= version[1]]
-    return bool(branches) and max(branches) <= version
+    if version in fixes:
+        return True
+    same = [f for f in fixes if f[:2] == version[:2]]  # its own major.minor branch has a fix
+    if same:
+        return min(same) <= version
+    return version > max(
+        [f for f in fixes if f[0] == version[0]] or fixes
+    )  # newer than every fix of its major
 
 
 def fix_version(installed: str, fixes: list[str]) -> str | None:
