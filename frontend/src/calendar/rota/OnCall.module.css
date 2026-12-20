@@ -69,7 +69,7 @@
 .bar.n { padding: 0 4px; gap: 4px; }
 .bar[aria-expanded="true"] { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .grey { position: absolute; height: 28px; box-sizing: border-box; border-radius: 9px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--okx-text-faint) 45%, transparent) 0 4px, color-mix(in srgb, var(--okx-surface-2) 92%, transparent) 4px 9px); pointer-events: none; z-index: 1; }
-.spill { position: absolute; height: 28px; line-height: 28px; font-size: 11.5px; color: var(--okx-text-muted); white-space: nowrap; pointer-events: none; }
+.spill { position: absolute; height: 28px; line-height: 28px; font-size: 11.5px; color: var(--okx-text-muted); white-space: nowrap; pointer-events: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .layer { position: absolute; top: 0; bottom: 0; left: var(--lab); right: 0; pointer-events: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px 14px; font-size: 12px; color: var(--okx-text-muted); border-top: 1px solid var(--okx-border); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
