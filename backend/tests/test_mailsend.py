@@ -151,3 +151,51 @@ async def test_smtp_unreachable():
         await send_mail(_password(1), _message())
     assert caught.value.code == "unreachable"
     assert caught.value.message == "Couldn't reach the mail server at 127.0.0.1:1."
+
+
+async def test_smtp_connects_to_the_address_that_was_checked(monkeypatch):
+    from omnikrux import blocked_hosts
+
+    calls = []
+
+    async def lookup(
+        host,
+    ):  # a second lookup through here would get metadata; a real one, the guard
+        calls.append(host)
+        return ["127.0.0.1"] if len(calls) == 1 else ["169.254.169.254"]
+
+    monkeypatch.setattr(blocked_hosts, "_addresses", lookup)
+    async with serve_fake_smtp() as smtp:
+        creds = _password(smtp.port)
+        creds["smtp"]["host"] = "smtp.rebind.test"  # the test network guard refuses a real lookup
+        await send_mail(creds, _message())
+    assert len(smtp.messages) == 1
+    assert calls == ["smtp.rebind.test"]
+
+
+async def test_smtp_refuses_a_host_that_now_resolves_to_a_blocked_address(monkeypatch):
+    from omnikrux import blocked_hosts
+
+    async def moved(host):
+        return ["169.254.169.254"]
+
+    monkeypatch.setattr(blocked_hosts, "_addresses", moved)
+    with pytest.raises(MailSendError) as caught:
+        await send_mail(_password(1), _message())
+    assert (caught.value.code, caught.value.message) == ("rejected", blocked_hosts.REFUSED)
+
+
+async def test_smtp_keeps_the_name_for_tls():
+    from omnikrux.mailsend import _SMTP
+
+    async with serve_fake_smtp() as smtp:
+
+        def opened():
+            conn = _SMTP(["::1", "127.0.0.1"], "smtp.rebind.test", smtp.port, timeout=5)
+            with conn:
+                return conn._host, conn.sock.getpeername()[0]
+
+        import asyncio
+
+        name, peer = await asyncio.to_thread(opened)
+    assert (name, peer) == ("smtp.rebind.test", "127.0.0.1")  # starttls checks `_host`

@@ -157,8 +157,17 @@ def keepalive(sock) -> None:
 
 
 class ImapConnection:
-    def __init__(self, host: str, port: int, security: str, pin: str | None = None) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        security: str,
+        pin: str | None = None,
+        *,
+        addresses: list[str] | None = None,  # where to connect, in turn; TLS checks `host`
+    ) -> None:
         self._host, self._port, self._security, self._pin = host, port, security, pin
+        self._addresses = addresses or [host]
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._n = 0
@@ -169,23 +178,24 @@ class ImapConnection:
 
     async def open(self, username: str, password: str) -> None:
         context = tlspin.context(self._pin)
-        try:
-            self._reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(
-                    self._host,
-                    self._port,
-                    ssl=context if self._security == "tls" else None,
-                    limit=2**22,
-                ),
-                TIMEOUT,
-            )
-        except (OSError, TimeoutError, ssl.SSLError):
-            raise ImapError("BYE", "connect") from None
+        tls = {"ssl": context, "server_hostname": self._host} if self._security == "tls" else {}
+        for address in self._addresses:
+            try:
+                self._reader, self._writer = await asyncio.wait_for(
+                    asyncio.open_connection(address, self._port, limit=2**22, **tls), TIMEOUT
+                )
+                break
+            except (OSError, TimeoutError, ssl.SSLError):
+                pass
+        else:
+            raise ImapError("BYE", "connect")
         keepalive(self._writer.get_extra_info("socket"))
         await self._read_greeting()
         if self._security == "starttls":
             await self.run("STARTTLS")
-            await asyncio.wait_for(self._writer.start_tls(context), TIMEOUT)
+            await asyncio.wait_for(
+                self._writer.start_tls(context, server_hostname=self._host), TIMEOUT
+            )
         if self._pin and self._security != "none":
             try:  # a changed pinned certificate is refused before the password goes out
                 tlspin.check(self._writer.get_extra_info("ssl_object"), self._pin)

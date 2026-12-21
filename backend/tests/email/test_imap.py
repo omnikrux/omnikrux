@@ -357,3 +357,48 @@ async def test_connect_refuses_host_that_now_resolves_to_blocked_address(imap):
     with patch.object(blocked_hosts, "_addresses", moved), pytest.raises(ProviderError) as got:
         await provider.folders()
     assert got.value.message == blocked_hosts.REFUSED
+
+
+def _rebinding():
+    """A name that answers the fake server first and metadata to a second lookup through here; a
+    real lookup of the `.test` name is refused by the test network guard."""
+    calls = []
+
+    async def lookup(host):
+        calls.append(host)
+        return ["127.0.0.1"] if len(calls) == 1 else ["169.254.169.254"]
+
+    return lookup, calls
+
+
+async def test_connect_goes_to_the_address_that_was_checked(imap, monkeypatch):
+    from omnikrux import blocked_hosts
+
+    lookup, calls = _rebinding()
+    monkeypatch.setattr(blocked_hosts, "_addresses", lookup)
+    creds = imap.creds()
+    creds["imap"]["host"] = "mail.rebind.test"  # the test network guard refuses a real lookup
+    provider = ImapProvider(creds, Endpoints(), None)
+    try:
+        assert "INBOX" in {f.folder_id for f in await provider.folders()}
+    finally:
+        await provider.close()
+    assert calls == ["mail.rebind.test"]  # looked up once, then never again
+
+
+async def test_implicit_tls_connects_to_the_address_and_checks_the_name(monkeypatch):
+    from omnikrux.email.providers import imapclient
+
+    seen = []
+
+    async def connect(host, port, **kwargs):
+        seen.append((host, kwargs["server_hostname"]))
+        raise OSError("stop here")
+
+    monkeypatch.setattr(imapclient.asyncio, "open_connection", connect)
+    pinned = ["2001:db8::5", "203.0.113.5"]
+    conn = imapclient.ImapConnection("mail.example.com", 993, "tls", addresses=pinned)
+    with pytest.raises(imapclient.ImapError):
+        await conn.open("ana", "pw")
+    # each checked address in turn, the name always the one TLS checks
+    assert seen == [("2001:db8::5", "mail.example.com"), ("203.0.113.5", "mail.example.com")]

@@ -757,3 +757,38 @@ async def test_connect_refuses_host_that_now_resolves_to_blocked_address(dav):
     with patch.object(blocked_hosts, "_addresses", moved), pytest.raises(ProviderError) as got:
         await dav.provider.calendars()
     assert got.value.message == blocked_hosts.REFUSED
+
+
+async def test_connect_goes_to_the_address_that_was_checked(cal, dav, monkeypatch):
+    from omnikrux import blocked_hosts
+
+    calls = []
+
+    async def lookup(
+        host,
+    ):  # a second lookup through here would get metadata; a real one, the guard
+        calls.append(host)
+        return ["127.0.0.1"] if len(calls) == 1 else ["169.254.169.254"]
+
+    monkeypatch.setattr(blocked_hosts, "_addresses", lookup)
+    named = dav.base.replace("127.0.0.1", "dav.rebind.test")  # the test guard refuses real DNS
+    (info,) = await _provider(cal, f"{named}/ana/").calendars()
+    assert info.name == "ops" and info.id.startswith(named)  # the name stayed in the URL
+    assert calls == ["dav.rebind.test"]
+
+
+def test_other_hosts_the_server_names_are_checked_too(monkeypatch):
+    import socket
+
+    from omnikrux import blocked_hosts
+    from omnikrux.calendar.providers.caldav import _Checked
+
+    checked = _Checked("Dav.Example.com", ["::1", "127.0.0.1"])
+    found = checked.getaddrinfo("dav.example.com", 443, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    assert [info[4][0] for info in found] == ["::1", "127.0.0.1"]  # each checked address, in turn
+    found = checked.getaddrinfo("dav.example.com", 443, socket.AF_INET, socket.SOCK_STREAM)
+    assert [info[4][0] for info in found] == ["127.0.0.1"]
+    metadata = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: metadata)
+    with pytest.raises(socket.gaierror, match=blocked_hosts.REFUSED):
+        checked.getaddrinfo("p01.rebind.test", 80, socket.AF_UNSPEC, socket.SOCK_STREAM)

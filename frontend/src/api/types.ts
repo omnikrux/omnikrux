@@ -650,7 +650,7 @@ export interface ForwardOut {
   local_port: number;
   /** "127.0.0.1:30001": the listener is IPv4 only. */
   address: string;
-  /** Bound on every address: the compose file publishes it to the host's loopback. */
+  /** Bound on every address: the compose file publishes it to the host's loopback (127.0.0.2). */
   published: boolean;
   /** The pod the latest connection went to. */
   pod: string | null;

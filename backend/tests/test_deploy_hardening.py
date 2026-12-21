@@ -221,6 +221,10 @@ def test_compose_hardens_every_service():
     for name in ("hub", "kubernetes", "monitoring"):
         assert services[name]["extra_hosts"] == ["host.docker.internal=host-gateway"], name
     assert services["kubernetes"]["stop_grace_period"] in ("40s", 40, "40")  # CA-40
+    # S-17: Docker Desktop's gateway (192.168.65.254) reaches only the host's 127.0.0.1, so the
+    # forwards are published on 127.0.0.2 and shown there.
+    assert {p["host_ip"] for p in services["kubernetes"]["ports"]} == {"127.0.0.2"}
+    assert services["kubernetes"]["environment"]["OMNIKRUX_PORT_FORWARD_HOST"] == "127.0.0.2"
     # SA-5: each app gets only its own key; the hub gets every key.
     for app in APPS:
         assert services[app]["environment"]["OMNIKRUX_JOIN_KEY"] == app[0] * 40, app

@@ -29,6 +29,13 @@ def is_blocked_ip(text: str) -> bool:
     return any(ip in net for net in _BLOCKED)
 
 
+class Blocked(Exception):
+    """The host is, or resolves to, a blocked address."""
+
+    def __init__(self) -> None:
+        super().__init__(REFUSED)
+
+
 async def _addresses(host: str) -> list[str]:
     infos = await asyncio.get_running_loop().getaddrinfo(host, None)
     return [str(info[4][0]) for info in infos]
@@ -38,10 +45,31 @@ async def is_blocked(host: str) -> bool:
     """True when `host` is, or resolves to, a blocked address.
 
     shortcut: checked before connecting, so a name that changes its answer between the check
-    and the connect (DNS rebinding) is not caught; pin the resolved address if that matters."""
+    and the connect (DNS rebinding) is not caught; use `pinned` where the caller can connect to
+    an address."""
     if is_blocked_ip(host):
         return True
     try:
         return any(is_blocked_ip(address) for address in await _addresses(host))
     except (OSError, UnicodeError, ValueError):
         return False  # an unknown name: the connection itself reports it
+
+
+async def pinned(host: str) -> list[str]:
+    """The addresses to connect to for `host`, in order: looked up once and checked, so the name
+    can't answer differently at connect time (DNS rebinding). Try them in turn (`localhost` gives
+    ::1 first while many local servers listen on 127.0.0.1 only) and keep `host` for TLS.
+
+    `Blocked` when any address is blocked; `OSError` when the name doesn't resolve (connecting
+    anyway would look it up a second time, which is the rebinding this prevents)."""
+    if is_blocked_ip(host):
+        raise Blocked
+    try:  # an address written out comes back as it is, with no DNS query
+        addresses = await _addresses(host)
+    except (UnicodeError, ValueError) as exc:
+        raise OSError(f"{host} is not a valid host name") from exc
+    if not addresses:
+        raise OSError(f"{host} does not resolve to an address")
+    if any(is_blocked_ip(address) for address in addresses):
+        raise Blocked
+    return addresses

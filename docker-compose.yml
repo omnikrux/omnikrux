@@ -24,15 +24,15 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
-# Only the hub, Kubernetes and Monitoring reach the host (kind clusters, port-forwards, host tools):
-# on Docker Desktop that name reaches the host's loopback, where the port-forwards listen.
+# Only the hub, Kubernetes and Monitoring reach the host (kind clusters, host tools): on Docker
+# Desktop that name reaches the host's 127.0.0.1.
 x-host: &host
   extra_hosts:
     - host.docker.internal:host-gateway
 
 # Every other app gets the name pointed at itself: Docker Desktop would otherwise resolve it to the
-# host. shortcut: Desktop's raw gateway IP (192.168.65.254) still reaches the host; a network
-# policy or firewall closes that, compose cannot.
+# host. Desktop's raw gateway IP (192.168.65.254) still reaches the host's 127.0.0.1, which is why
+# the port-forwards are published on 127.0.0.2.
 x-app: &app
   <<: *hardened
   restart: unless-stopped
@@ -90,8 +90,11 @@ services:
     # 8 s for open streams to end, then up to 30 s of cleanup (node shell pods).
     stop_grace_period: 40s
     ports:
-      # port-forwards, on this machine only; the range follows OMNIKRUX_PORT_FORWARD_PORTS
-      - 127.0.0.1:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
+      # port-forwards, on this machine only; the range follows OMNIKRUX_PORT_FORWARD_PORTS. On
+      # 127.0.0.2, which Docker Desktop's gateway does not reach, so other containers can't use them.
+      # macOS has no 127.0.0.2 until `sudo ifconfig lo0 alias 127.0.0.2`; or set
+      # OMNIKRUX_PORT_FORWARD_HOST=127.0.0.1 and accept that other containers reach the forwards.
+      - ${OMNIKRUX_PORT_FORWARD_HOST:-127.0.0.2}:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}:${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
     networks: [kubernetes]
     environment:
       OMNIKRUX_JOIN_KEY: *key-kubernetes
@@ -100,6 +103,7 @@ services:
       # Inside the container, so the published range reaches it; only the hub shares its network.
       OMNIKRUX_PORT_FORWARD_BIND: 0.0.0.0
       OMNIKRUX_PORT_FORWARD_PORTS: ${OMNIKRUX_PORT_FORWARD_PORTS:-30000-30019}
+      OMNIKRUX_PORT_FORWARD_HOST: ${OMNIKRUX_PORT_FORWARD_HOST:-127.0.0.2}
 
   monitoring:
     <<: [*host, *app]

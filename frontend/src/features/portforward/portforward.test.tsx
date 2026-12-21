@@ -68,13 +68,13 @@ async function openDialog() {
 }
 
 describe("port-forward dialog", () => {
-  it("start forward from a pod port shows localhost address", async () => {
+  it("start forward from a pod port shows the published address", async () => {
     const calls = serve((c) => {
       if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [
         container({ name: "web", ports: ["8080/TCP"] }),
         container({ name: "helper", ports: ["9090/TCP"] }),
       ] }) };
-      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: { ...FORWARD, published: true } };
+      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: { ...FORWARD, address: "127.0.0.2:30001", published: true } };
       if (c.url === "/api/port-forwards") return { body: [FORWARD] };
       if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
     });
@@ -92,7 +92,7 @@ describe("port-forward dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.body).toEqual({ cluster_id: "c1", namespace: "payments", kind: "pod", name: "payments-api-1", port: 9090 });
-    expect(await screen.findByText(/localhost:30001/)).toBeTruthy();
+    expect(await screen.findByText(/http:\/\/127\.0\.0\.2:30001 on this computer/)).toBeTruthy();
   });
 
   it("says where to open a forward the host does not publish", async () => {
@@ -256,7 +256,7 @@ describe("forwards menu", () => {
     const panel = await screen.findByRole("group", { name: "Port-forwards" });
     expect(within(panel).getByText("GKE")).toBeTruthy();
     expect(within(panel).getByText("prod-gke / payments / payments-api-1")).toBeTruthy();
-    expect(within(panel).getByText("localhost:30001 → 8080")).toBeTruthy();
+    expect(within(panel).getByText("127.0.0.1:30001 → 8080")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Copy address" })).toBeTruthy();
     expect(within(panel).getByText("Listening")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));

@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # OMNIKRUX_PORT_FORWARD_BIND: the address port-forwards listen on. 127.0.0.1 everywhere, also
     # in the container (safe with --network host); Docker's bridge publishing needs 0.0.0.0.
     port_forward_bind: str = "127.0.0.1"
+    # OMNIKRUX_PORT_FORWARD_HOST: the host address compose publishes port-forwards on (127.0.0.2),
+    # shown as their address when they listen on every address.
+    port_forward_host: str = ""
     azure_dir: Path | None = None
     aws_dir: Path | None = None
     gcloud_dir: Path | None = None

@@ -107,7 +107,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         audit = AuditLog(sessionmaker, registry)
         forwards = PortForwardManager(
-            connections, registry, audit, ports=forward_ports, bind=forward_bind
+            connections,
+            registry,
+            audit,
+            ports=forward_ports,
+            bind=forward_bind,
+            published_on=settings.port_forward_host,
         )
         streams = StreamSessions(registry)
         sweeper = NodeShellSweeper(
