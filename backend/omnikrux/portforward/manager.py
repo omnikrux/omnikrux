@@ -75,12 +75,12 @@ OwnerCheck = Callable[[list[str]], Awaitable[dict[str, list[dict] | None]]]
 IN_USE = {errno.EADDRINUSE, errno.EACCES, 10048, 10013}
 
 
-def forward_address(bind: str, port: int) -> str:
-    """A reachable address for the listener, using loopback for wildcard binds."""
+def forward_address(bind: str, port: int, published_on: str = "") -> str:
+    """A reachable address for the listener: for wildcard binds, where it is published, else loopback."""
     if bind == "0.0.0.0":
-        bind = "127.0.0.1"
+        bind = published_on or "127.0.0.1"
     elif bind == "::":
-        bind = "::1"
+        bind = published_on or "::1"
     host = f"[{bind}]" if ":" in bind else bind
     return f"{host}:{port}"
 
@@ -139,6 +139,7 @@ class Forward:
     local_port: int
     pod: str | None
     bind: str = "127.0.0.1"
+    published_on: str = ""  # the host address compose publishes a wildcard listener on
     audit_id: int = 0
     server: asyncio.Server | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -178,7 +179,7 @@ class Forward:
             name=req.name,
             remote_port=req.port,
             local_port=self.local_port,
-            address=forward_address(self.bind, self.local_port),
+            address=forward_address(self.bind, self.local_port, self.published_on),
             published=self.bind in ("0.0.0.0", "::"),
             pod=self.pod,
             state=self.state,
@@ -242,6 +243,7 @@ class PortForwardManager:
         *,
         ports: range,
         bind: str,
+        published_on: str = "",
         check_owners: OwnerCheck | None = None,
     ):
         self._connections = connections
@@ -249,6 +251,7 @@ class PortForwardManager:
         self._audit = audit
         self._ports = ports
         self._bind = bind
+        self._published_on = published_on
         self._forwards: dict[str, Forward] = {}
         self._pending: dict[str, Forward] = {}  # started but not yet audited and listed
         self._lock = asyncio.Lock()  # one start at a time picks a port
@@ -300,6 +303,7 @@ class PortForwardManager:
             local_port=0,
             pod=target.pod,
             bind=self._bind,
+            published_on=self._published_on,
             owner=identity,
         )
         # The lock only guards choosing the port and the final insert. The hub calls (cluster

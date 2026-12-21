@@ -254,13 +254,21 @@ class ImapProvider:
 
     async def _new(self) -> ImapConnection:
         setup = self._creds["imap"]
-        if await blocked_hosts.is_blocked(setup["host"]):  # checked again: the name may have moved
-            raise ProviderError("rejected", blocked_hosts.REFUSED)
+        try:  # checked again and pinned: the name may have moved since the hub checked it
+            addresses = await blocked_hosts.pinned(setup["host"])
+        except blocked_hosts.Blocked:
+            raise ProviderError("rejected", blocked_hosts.REFUSED) from None
+        except OSError:
+            raise ImapError("BYE", "connect") from None
         gate = self.gate
         async with gate.lock:
             gate.check()
             conn = ImapConnection(
-                setup["host"], int(setup["port"]), setup["security"], setup.get("fingerprint")
+                setup["host"],
+                int(setup["port"]),
+                setup["security"],
+                setup.get("fingerprint"),
+                addresses=addresses,
             )
             try:
                 await conn.open(self._creds["username"], self._creds["password"])

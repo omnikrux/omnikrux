@@ -27,7 +27,7 @@ function ForwardItem({
         <span className={s.target}>{`${forward.cluster_name} / ${forward.namespace} / ${forward.name}`}</span>
       </div>
       <div className={s.addr}>
-        <span className={s.ports}>{`localhost:${forward.local_port} → ${forward.remote_port}`}</span>
+        <span className={s.ports}>{`${forward.address} → ${forward.remote_port}`}</span>
         <CopyButton text={forward.address} label="Copy address" className={s.btn} />
         <button type="button" className={`${s.btn} ${s.stop}`} onClick={() => onStop(forward.id)} disabled={stopping}>
           Stop

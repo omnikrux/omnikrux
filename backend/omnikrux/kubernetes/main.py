@@ -296,6 +296,7 @@ def create_app(settings: Settings | None = None, *, port: int = PORT) -> FastAPI
             audit,
             ports=forward_ports,
             bind=forward_bind,
+            published_on=settings.port_forward_host,
             check_owners=check_owners,
         )
         streams = StreamSessions(clusters)

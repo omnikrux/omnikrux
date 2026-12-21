@@ -39,6 +39,11 @@ def test_forward_address_follows_bind(bind, address):
     assert manager.forward_address(bind, 30100) == address
 
 
+def test_forward_address_shows_where_a_wildcard_listener_is_published():
+    assert manager.forward_address("0.0.0.0", 30100, "127.0.0.2") == "127.0.0.2:30100"
+    assert manager.forward_address("127.0.0.1", 30100, "127.0.0.2") == "127.0.0.1:30100"
+
+
 async def test_forward_output_keeps_the_listener_bind(env):
     cluster = await env.app.state.registry.get(env.cluster_id)
     forward = manager.Forward(

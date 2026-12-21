@@ -324,7 +324,7 @@ export function useTools({
           forwardSeen.current = true;
           setForwardId(forward.id);
           setOutcome({
-            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://localhost:${forward.local_port} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
+            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://${forward.address} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
             tone: "ok",
           });
         }}

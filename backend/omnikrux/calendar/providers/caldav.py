@@ -24,6 +24,7 @@ import asyncio
 import copy
 import logging
 import re
+import socket
 import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -33,6 +34,7 @@ from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import icalendar
+import niquests
 from caldav import DAVClient
 from caldav.elements.base import ValuedBaseElement
 from caldav.elements.cdav import ScheduleOutboxURL
@@ -41,6 +43,7 @@ from caldav.elements.ical import CalendarColor
 from caldav.lib import error
 from caldav.search import filter_search_results
 from dateutil.rrule import rrulestr
+from niquests.packages.urllib3.contrib.resolver.system import SystemResolver
 
 from omnikrux import blocked_hosts
 from omnikrux.calendar.accounts import HubAccounts
@@ -144,6 +147,33 @@ def _mapped(exc: Exception) -> ProviderError:
     return ProviderError("rejected", "Calendar could not use the CalDAV server's answer.")
 
 
+class _Checked(SystemResolver):
+    """The only name lookups a CalDAV client makes: the account's host answers the addresses
+    checked before the call (never looked up again), and any other host the server names is
+    looked up once here and refused when blocked, so the connect uses exactly what was checked."""
+
+    def __init__(self, host: str, addresses: list[str]) -> None:
+        super().__init__()
+        self._host, self._addresses = host.lower(), addresses
+
+    def getaddrinfo(self, host, port, family, type, proto=0, flags=0, **_):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name.lower() == self._host:  # the client tries each record in turn
+            fits = [
+                a
+                for a in self._addresses
+                if family == socket.AF_UNSPEC or (":" in a) == (family == socket.AF_INET6)
+            ]
+            found = [
+                i for a in fits for i in super().getaddrinfo(a, port, family, type, proto, flags)
+            ]
+        else:
+            found = super().getaddrinfo(host, port, family, type, proto, flags)
+        if any(blocked_hosts.is_blocked_ip(str(info[4][0])) for info in found):
+            raise socket.gaierror(blocked_hosts.REFUSED)
+        return found
+
+
 class _Client(DAVClient):
     """No redirects (a server must not send us to another host) and no answer over 20 MB.
     shortcut: the size is checked from Content-Length, a chunked answer has none; stream it if seen."""
@@ -153,8 +183,10 @@ class _Client(DAVClient):
     def _follows_redirects(self, method: str) -> bool:
         return False
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, addresses: list[str], **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.session.close()  # the library's own session resolves names itself
+        self.session = niquests.Session(resolver=_Checked(self.url.hostname or "", addresses))
 
         def limit(response, *_args, **_kwargs):
             if int(response.headers.get("Content-Length") or 0) > MAX_ANSWER:
@@ -582,8 +614,12 @@ class CalDavCalendar:
     async def _run(self, work: Callable[[DAVClient], Any]) -> Any:
         creds = await self._accounts.creds(self._account_id)
         host = urlsplit(creds["caldav"]["url"]).hostname or ""
-        if await blocked_hosts.is_blocked(host):  # checked again: the name may have moved
-            raise ProviderError("unreachable", blocked_hosts.REFUSED)
+        try:  # checked again and pinned: the name may have moved since the hub checked it
+            addresses = await blocked_hosts.pinned(host)
+        except blocked_hosts.Blocked:
+            raise ProviderError("unreachable", blocked_hosts.REFUSED) from None
+        except OSError:
+            raise ProviderError("unreachable", "Could not reach the CalDAV server.") from None
 
         def job() -> Any:
             client = _Client(
@@ -592,6 +628,7 @@ class CalDavCalendar:
                 password=creds.get("password"),
                 timeout=PROVIDER_SECONDS,
                 enable_rfc6764=False,
+                addresses=addresses,
             )
             try:
                 return work(client)

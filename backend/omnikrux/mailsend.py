@@ -63,9 +63,16 @@ async def send_mail(
             if http is None:
                 await client.aclose()
     if creds.get("kind") == "password" and "smtp" in creds:
-        if await blocked_hosts.is_blocked(creds["smtp"]["host"]):  # checked again at send time
-            raise MailSendError("rejected", blocked_hosts.REFUSED)
-        return await asyncio.to_thread(_smtp, creds, message)
+        host, port = creds["smtp"]["host"], creds["smtp"]["port"]
+        try:  # checked again and pinned at send time: the name may have moved
+            addresses = await blocked_hosts.pinned(host)
+        except blocked_hosts.Blocked:
+            raise MailSendError("rejected", blocked_hosts.REFUSED) from None
+        except OSError:
+            raise MailSendError(
+                "unreachable", f"Couldn't reach the mail server at {host}:{port}."
+            ) from None
+        return await asyncio.to_thread(_smtp, creds, message, addresses)
     raise ValueError("these credentials can't send mail")
 
 
@@ -129,16 +136,40 @@ def refused(code: int, text: bytes | str) -> MailSendError:
     return MailSendError("rejected", f"The mail server refused the mail: {code} {scrubbed(text)}")
 
 
-def _smtp(creds: dict, message: EmailMessage) -> SentMail:
+class _Pinned:
+    """Connects to the addresses checked before the call, in turn; smtplib keeps the name for TLS."""
+
+    def __init__(self, addresses: list[str], *args, **kwargs) -> None:
+        self._addresses = addresses
+        super().__init__(*args, **kwargs)
+
+    def _get_socket(self, host, port, timeout):
+        for address in self._addresses[:-1]:
+            try:
+                return super()._get_socket(address, port, timeout)
+            except OSError:
+                pass
+        return super()._get_socket(self._addresses[-1], port, timeout)
+
+
+class _SMTP(_Pinned, smtplib.SMTP):
+    pass
+
+
+class _SMTPSSL(_Pinned, smtplib.SMTP_SSL):
+    pass
+
+
+def _smtp(creds: dict, message: EmailMessage, addresses: list[str]) -> SentMail:
     server = creds["smtp"]
     host, port, security = server["host"], server["port"], server["security"]
     pin = server.get("fingerprint")
     context = tlspin.context(pin)
     try:
         if security == "tls":
-            conn = smtplib.SMTP_SSL(host, port, timeout=SEND_SECONDS, context=context)
+            conn = _SMTPSSL(addresses, host, port, timeout=SEND_SECONDS, context=context)
         else:
-            conn = smtplib.SMTP(host, port, timeout=SEND_SECONDS)
+            conn = _SMTP(addresses, host, port, timeout=SEND_SECONDS)
         with conn:
             if security == "starttls":
                 conn.starttls(context=context)
