@@ -53,13 +53,12 @@ async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) ->
     count = sum(1 for _, address in getaddresses(heads) if address)
     if count == 0:
         raise NoRecipient
-    subject = str(message["Subject"] or "") or "(no subject)"
     record = await audit.record(
         state,
         actor,
         "mail_send",
         "mail",
-        subject[:200],
+        None,
         {"account": creds["address"], "recipients": count},
     )
     try:

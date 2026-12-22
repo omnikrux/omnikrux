@@ -83,11 +83,11 @@ async def job_in_reach(request: Request, job_id: int) -> tuple[JobRow | None, st
     return job, (await address_of(request, job.account_id) if job is not None else "")
 
 
-def mail_facts(address: str, subject: str, *recipients: str) -> tuple[str, dict]:
-    """What the audit log keeps of a mail: the mailbox, the subject and how many people, never
+def mail_facts(address: str, *recipients: str) -> dict:
+    """What the audit log keeps of a mail: the mailbox and how many people, never the subject,
     the text or the addresses."""
     count = sum(1 for _, a in getaddresses(list(recipients)) if a)
-    return (subject or "(no subject)")[:200], {"account": address, "recipients": count}
+    return {"account": address, "recipients": count}
 
 
 # Viewer reads mail, Operator changes it, Admin changes the app's settings (shared templates)
@@ -1244,12 +1244,10 @@ async def schedule(body: ScheduleIn, request: Request) -> dict:
         head = mail.parse(await state.sync.use(body.account_id, lambda p: p.draft(body.draft_id)))
     except (ProviderError, AccountProblem, mail.Unreadable):
         head = None  # the job below reports a draft that is gone
-    name, details = mail_facts(
-        address,
-        str(head["Subject"] or "") if head else "",
-        *(str(head[h] or "") for h in ("To", "Cc", "Bcc")) if head else (),
+    details = mail_facts(
+        address, *(str(head[h] or "") for h in ("To", "Cc", "Bcc")) if head else ()
     )
-    record = await audit.begin(request, "mail_schedule", "mail", name, details)
+    record = await audit.begin(request, "mail_schedule", "mail", None, details)
     try:
         job_id = await state.jobs.schedule(body.account_id, body.draft_id, body.due_at, body.tz)
     except BaseException as error:
@@ -1322,8 +1320,8 @@ async def change_time(job_id: int, body: RescheduleIn, request: Request) -> dict
     if job is None:
         return {"result": "gone"}
     note = json.loads(job.note or "{}")
-    name, details = mail_facts(address, note.get("subject", ""), note.get("to", ""))
-    record = await audit.begin(request, "mail_schedule_change", "mail", name, details)
+    details = mail_facts(address, note.get("to", ""))
+    record = await audit.begin(request, "mail_schedule_change", "mail", None, details)
     try:
         result = await request.app.state.jobs.reschedule(job_id, body.due_at, body.tz)
     except BaseException as error:
@@ -1362,19 +1360,20 @@ async def discard(job_id: int, request: Request, keep_draft: bool = False) -> di
     touched. `keep_draft` only takes it off the schedule, so it can be edited."""
     job, address = await job_in_reach(request, job_id)
     jobs = request.app.state.jobs
-    if keep_draft or job is None:
-        return {"result": await (jobs.unschedule if keep_draft else jobs.discard)(job_id)}
+    if job is None:
+        return {"result": await jobs.discard(job_id)}
     note = json.loads(job.note or "{}")
-    name, details = mail_facts(address, note.get("subject", ""), note.get("to", ""))
-    record = await audit.begin(request, "mail_schedule_discard", "mail", name, details)
+    details = mail_facts(address, note.get("to", ""))
+    if keep_draft:
+        details["draft_kept"] = True
+    record = await audit.begin(request, "mail_schedule_discard", "mail", None, details)
     try:
-        result = await jobs.discard(job_id)
+        result = await (jobs.unschedule if keep_draft else jobs.discard)(job_id)
     except BaseException as error:
         await audit.finish(request, record, False, getattr(error, "message", None))
         raise
-    await audit.finish(
-        request, record, result == "discarded", None if result == "discarded" else result
-    )
+    done = result in ("discarded", "unscheduled")
+    await audit.finish(request, record, done, None if done else result)
     return {"result": result}
 
 

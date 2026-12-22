@@ -441,12 +441,23 @@ async def test_scheduling_changing_and_discarding_are_audited_without_content(ap
         "mail_schedule_change",
         "mail_schedule_discard",
     ]
-    assert all(r["name"] == "Secret subject" and r["details"]["recipients"] >= 1 for r in records)
+    assert all(r["name"] is None and r["details"]["recipients"] >= 1 for r in records)
+    assert "Secret subject" not in str(records)  # the subject is never recorded
     assert all(r["details"]["account"] == ADDRESS for r in records)
     assert "a@example.com" not in str(records) and "b@example.com" not in str(
         [r["details"] for r in records]
     )
     assert all(o[1]["outcome"] == "succeeded" for o in fake_hub.audit_finishes[-3:])
+
+
+async def test_taking_a_mail_off_the_schedule_is_audited(app, fake_hub):
+    _, job = await schedule(app)
+    answer = await app.delete(f"/api/email/scheduled/{job}", params={"keep_draft": "true"})
+    assert answer.json() == {"result": "unscheduled"}
+    (record,) = [r for r in fake_hub.audits if r["action"] == "mail_schedule_discard"]
+    assert record["name"] is None and record["details"]["draft_kept"] is True
+    assert "Secret subject" not in str(record)
+    assert fake_hub.audit_finishes[-1][1]["outcome"] == "succeeded"
 
 
 async def force_state(app, job, state, note=None):
