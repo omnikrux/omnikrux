@@ -186,6 +186,7 @@ export function DashboardHeader(p: Props) {
   // the views (row 2). Viewing, they come last, after the views, as drawn. The views keep their
   // place in both, so switching modes never remounts them.
   const editing = p.editControls !== undefined;
+  useEffect(() => { if (!editing) setSheet(false); }, [editing]);
   const controls = (
     <div className={s.controls} onKeyDown={(e) => { if (e.key === "Escape" && sheet) { e.stopPropagation(); setSheet(false); sheetButton.current?.focus(); } }}>
       {p.timeControl}

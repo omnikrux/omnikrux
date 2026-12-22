@@ -77,8 +77,8 @@ function ReviewDialog({ version, saved, draft, base, saving, error, restoreFocus
         ? (
           <>
             <p className={s.reviewLine}>The other save changed:</p>
-            <ul className={s.reviewList}>{(other.length ? other : ["Nothing you can see here"]).map((w) => <li key={w}>{w}</li>)}</ul>
-            <p className={s.reviewLine}>{mine.length === 0 ? "Your draft matches the saved version." : "Saving yours changes it back:"}</p>
+            <ul className={s.reviewList}>{(other.length ? other : ["Nothing you can see here"]).map((w, i) => <li key={i}>{w}</li>)}</ul>
+            <p className={s.reviewLine}>{mine.length === 0 ? "Your draft matches the saved version." : "Saving yours changes:"}</p>
             <ChangedInWords before={theirs.spec} after={draft} beforeLabel={`Saved version ${n}`} afterLabel="Your draft" none="Nothing to save over." />
             <p className={s.reviewLine}>Saving yours keeps the other change in Versions.</p>
           </>

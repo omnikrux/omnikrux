@@ -16,7 +16,7 @@ export function ChangedInWords({ before, after, beforeLabel, afterLabel, none = 
   const words = changeWords(before, after);
   return (
     <div className={s.words}>
-      {words.length === 0 ? <p className={s.note}>{none}</p> : <ul className={s.wordList}>{words.map((w) => <li key={w}>{w}</li>)}</ul>}
+      {words.length === 0 ? <p className={s.note}>{none}</p> : <ul className={s.wordList}>{words.map((w, i) => <li key={i}>{w}</li>)}</ul>}
       <details onToggle={(e) => setJson(e.currentTarget.open)}>
         <summary className={s.showJson}>Show as JSON</summary>
         {json && <JsonDiff before={dashboardJson(before)} after={dashboardJson(after)} beforeLabel={beforeLabel} afterLabel={afterLabel} />}

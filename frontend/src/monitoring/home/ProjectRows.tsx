@@ -2,7 +2,7 @@ import { useId, useMemo, type CSSProperties, type MouseEvent } from "react";
 import { mayMixClusters, mixedLinkWords } from "../alerts/rules/clusterWarning";
 import { useMonitoringQuery } from "../api/query";
 import type { HealthOut, LinkOut, ProjectOut, QueryResponse, TreeOut } from "../api/types";
-import { unreachableCluster } from "../projects/ProjectPage";
+import { unreachableCluster } from "../projects/unreachable";
 import { sortLinks, stateWords } from "../sources/sourceLabels";
 import { ageNote, firingWords, kindLine, projectDot, stateOf, type Health } from "./ProjectCard";
 import s from "./MonitoringHome.module.css";
@@ -88,7 +88,7 @@ function Row({ project, health, healthDone, now, clusterName, clusterGone, dashb
   const src = healthDone ? sourcesWords(project.links, health) : { text: "checking", tone: "none" as const };
   const down = project.links.filter((l) => stateOf(health[l.source_id]) === "down");
   // Sources that all fail for one unreachable cluster say it once; others keep their own reason.
-  const clusterDown = healthDone ? unreachableCluster(project.links, health, () => clusterName) : null;
+  const clusterDown = healthDone ? unreachableCluster(project.links, health, (id) => (project.cluster_id === id ? clusterName : null)) : null;
   const stale = project.links.map((l) => ageNote(health[l.source_id]?.checked_at ?? null, now)).find(Boolean) ?? null;
   const upCount = project.links.filter((l) => stateOf(health[l.source_id]) === "up").length;
   const notRead = project.links.length - upCount;

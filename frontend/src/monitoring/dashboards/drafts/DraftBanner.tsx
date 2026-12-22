@@ -40,7 +40,8 @@ export function DraftBanner({ draft, current, version, onRestore, onDiscard, res
   asked?: boolean;
 }) {
   const askedId = useId();
-  const words = changeWords(current, draft.draft);
+  // A draft started on an older version would blame the other save on itself: no sentences then.
+  const words = draft.baseVersion < version ? [] : changeWords(current, draft.draft);
   return (
     <div role="region" aria-label="Unsaved draft" className={s.banner}>
       <div className={s.bannerText}>
