@@ -395,7 +395,7 @@ export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry
       }
       const lines = mergePanelResults(panel, run, results, "project").logs;
       setState((s) => ({
-        status: "done", shown: "done", at: Date.now(), lines, message: null, window, timeText, key: forKey, runId, request,
+        status: "done", shown: "done", at: Date.now(), lines, message: null, slow: false, window, timeText, key: forKey, runId, request,
         marks: window ? (s.marksFor === forKey ? s.marks : []) : lines,
         marksFor: window ? (s.marksFor === forKey ? forKey : null) : forKey,
       }));

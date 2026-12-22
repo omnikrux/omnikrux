@@ -662,7 +662,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     // A log query: no chart, no last good result. The Log lines section is the whole answer.
   } else if (state.shown === "done" && state.data && state.range) {
     const empty = state.data.state === "empty";
-    const started = empty || kind === "logs" ? null : dataStarts(state.data.series, state.range);
+    const started = empty ? null : dataStarts(state.data.series, state.range);
     result = empty ? (
       emptyReason
         ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{emptyReason}</p>
