@@ -63,7 +63,7 @@ describe("time", () => {
   });
 
   it("presets and refresh labels", () => {
-    expect(TIME_PRESETS).toHaveLength(9);
+    expect(TIME_PRESETS).toHaveLength(10);
     expect(TIME_PRESETS[0]).toEqual({
       from: "now-5m",
       label: "Last 5 minutes",
