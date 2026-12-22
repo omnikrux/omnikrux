@@ -648,6 +648,7 @@ it("Retry asks the hub to retry and says so when that fails", async () => {
 it.each([
   ["dial tcp: i/o timeout", "did not answer in time"],
   ["connection refused", "refused the connection"],
+  ["Can't reach this cluster at host.docker.internal:49603. Check that it is running and that the address is right.", "refused the connection"],
   ["no such host", "was not found by name"],
   ["x509: certificate signed by unknown authority", "did not present a certificate we accept"],
   ["401 Unauthorized", "refused the sign-in"],

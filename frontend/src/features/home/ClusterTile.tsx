@@ -12,7 +12,7 @@ const SHOWN = 3;
 
 const REASONS: [RegExp, string][] = [
   [/timed? ?out|deadline|did not respond|no response/i, "did not answer in time"],
-  [/refused/i, "refused the connection"],
+  [/refused|can.t reach this cluster at/i, "refused the connection"],
   [/no such host|not known|name resolution|getaddrinfo|not found|nodename/i, "was not found by name"],
   [/certificate|x509|ssl|tls/i, "did not present a certificate we accept"],
   [/unauthori[sz]ed|forbidden|\b40[13]\b|credentials|token/i, "refused the sign-in"],
