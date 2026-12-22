@@ -74,7 +74,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
       {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
       {cols.isError && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{failure(cols.error)}</p>}
       {editing && cols.data ? <ColumnsEdit columns={cols.data} tasks={tasks} onClose={() => setEditing(false)} /> : (
-      <div className={styles.board} style={{ gridTemplateColumns: `repeat(${Math.max(1, COLUMNS.length)}, minmax(200px, 1fr))`, ...(shifted ? { paddingRight: 500 } : {}) }}>
+      <div className={styles.board} style={{ gridTemplateColumns: `repeat(${Math.max(1, COLUMNS.length)}, minmax(200px, 1fr))` }}>
         {COLUMNS.map(([key, title], index) => {
           const cards = shown.filter(t => t.column === key).sort((a, b) => a.position - b.position);
           return (
