@@ -5,9 +5,9 @@ import { AssistantSettings } from "./Settings";
 
 const put = vi.fn(), post = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
-const tokenRows: unknown[] = [], del = vi.fn(), broken = { connections: false };
+const tokenRows: unknown[] = [], del = vi.fn(), broken = { connections: false, personal: false };
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: false, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
+  getJson: vi.fn(async (url: string) => url.includes("/connections") ? (broken.connections ? Promise.reject(new Error("down")) : [ { token_id: "t1", client: "Claude Code", groups: ["read:kubernetes", "changes"] }]) : url.includes("/providers") ? { personal_keys: broken.personal, providers: [provider] } : url.includes("/api/hub/my-tokens") ? tokenRows : url.includes("/usage") ? { month: "2026-12", usage: [] } : url.includes("/settings") ? { personal_keys: false, team_instructions: "", retention_days: 0 } : { instructions: "" }),
   postJson: (...a: unknown[]) => post(...a), putJson: (...a: unknown[]) => put(...a), patchJson: vi.fn(), deleteEmpty: (...a: unknown[]) => del(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
@@ -16,24 +16,24 @@ vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
 vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
-afterEach(() => { broken.connections = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
+afterEach(() => { broken.connections = false; broken.personal = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
 
 it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
   page();
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /May read mail and calendar for Acme AI/ }));
   const dlg = await screen.findByRole("alertdialog");
   expect(within(dlg).getByText(/api\.acme\.example/)).toBeTruthy();
   expect(within(dlg).getByText(/mail and calendar items/)).toBeTruthy();
   fireEvent.click(within(dlg).getByRole("button", { name: "Keep it off" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(put).not.toHaveBeenCalled();
-  expect((screen.getByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole("switch", { name: /May read mail and calendar for Acme AI/ }) as HTMLInputElement).checked).toBe(false);
 });
 
 it("turns it on only after the person confirms", async () => {
   page();
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /May read mail and calendar for Acme AI/ }));
   const dlg = await screen.findByRole("alertdialog");
   fireEvent.click(within(dlg).getByRole("button", { name: "Send mail and calendar data to Acme AI" }));
   await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/providers/p1/consent", { given: true }));
@@ -42,7 +42,7 @@ it("turns it on only after the person confirms", async () => {
 it("shows the connection token once, with the setup filled in", async () => {
   post.mockResolvedValue({ token: "okx_secret_value" });
   page();
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Laptop Claude Code" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Laptop Claude Code" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   const setup = await screen.findByLabelText("Setup");
   expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
@@ -69,7 +69,7 @@ it("lets a person who is not an administrator connect an agent, and shows the ca
   grants.splice(0, grants.length, { role: "operator", app: "assistant", scope: null });
   post.mockRejectedValue(new Error("You have 10 connected agents. Remove one first."));
   page();
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Desk" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Desk" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect((await screen.findByRole("alert")).textContent).toContain("You have 10 connected agents");
   expect(screen.queryByText(/administrator/)).toBeNull();
@@ -115,7 +115,76 @@ it("says where a provider runs from its address and asks for a missing name in w
   expect((await import("./Settings")).whereIs({ base_url: "http://x.example", local: false, on_network: false, reach: "network" })).toBe("Your own network");
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add and check" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /OpenAI compatible/ }));
+  const dlg = within(screen.getByRole("dialog"));
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Name/ }), { target: { value: "" } });
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
   expect(await screen.findByText(/Give it a name/)).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
+});
+
+it("own network sends on_network only", async () => {
+  post.mockResolvedValue({});
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /OpenAI compatible/ }));
+  expect(screen.getByRole("radio", { name: /A service on the internet/ })).toBeTruthy();
+  const dlg = within(screen.getByRole("dialog"));
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Name/ }), { target: { value: "Office" } });
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Address/ }), { target: { value: "http://10.0.0.5:11434" } });
+  fireEvent.click(dlg.getByRole("radio", { name: /On your own network/ }));
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: true, name: "Office" })));
+});
+
+const open = async (tile: RegExp) => {
+  fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: tile }));
+  return within(screen.getByRole("dialog"));
+};
+
+it("the default Ollama form is on this machine, at host.docker.internal, and sends local and on_network", async () => {
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Ollama/);
+  expect((dlg.getByRole("textbox", { name: /^Address/ }) as HTMLInputElement).value).toBe("http://host.docker.internal:11434");
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: true, on_network: true })));
+});
+
+it("a service on the internet sends both false", async () => {
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Anthropic/);
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Address/ }), { target: { value: "https://api.anthropic.com" } });
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: false })));
+});
+
+it("Choose another kind goes back to the tiles", async () => {
+  page();
+  const dlg = await open(/Ollama/);
+  fireEvent.click(dlg.getByRole("button", { name: "Choose another kind" }));
+  expect(await screen.findByRole("button", { name: /LM Studio/ })).toBeTruthy();
+});
+
+it("the subscription link closes the drawer first, then moves to Connect your own agent", async () => {
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Connect your own agent" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("someone who is not an administrator is told who to ask about the team's providers", async () => {
+  can.mockImplementation((_g, _a, role) => role !== "admin");
+  page();
+  expect(await screen.findByText(/Ask an administrator to change the team's providers/)).toBeTruthy();
+});
+
+it("someone who is not an administrator is told who can add a server on your own network", async () => {
+  can.mockImplementation((_g, _a, role) => role !== "admin");
+  broken.personal = true;
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
+  expect(await screen.findByText(/only an administrator can add one on your own network/)).toBeTruthy();
 });
