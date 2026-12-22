@@ -287,10 +287,10 @@ describe("metrics tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
     await screen.findByText("sidecar");
     expect(screen.getByText("payments-api")).toBeTruthy();
-    expect(screen.getByText("301 / 256 Mi")).toBeTruthy();
+    expect(screen.getByText("301 Mi")).toBeTruthy();
     expect(screen.getByLabelText("near its limit")).toBeTruthy();
     expect(screen.getByText("request 100m · limit 500m")).toBeTruthy();
-    expect(screen.getAllByText("no request or limit").length).toBe(2);
+    expect(screen.getAllByText("No limit set").length).toBe(2);
     expect(screen.getByText(/Measured (19|20|21)s ago over 15 s/)).toBeTruthy();
     expect(fetch.mock.calls.some(([u]) => u === "/api/clusters/c1/pods/payments/payments-api-1/metrics")).toBe(true);
   });
@@ -577,7 +577,8 @@ describe("resource inspector", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
     expect(await screen.findByText("950m")).toBeTruthy();
-    expect(screen.getByText("allocatable 1900m · capacity 2000m")).toBeTruthy();
+    expect(screen.getByText("allocatable 1900m")).toBeTruthy();
+    expect(screen.getByText("capacity 2000m")).toBeTruthy();
     expect(fetch.mock.calls.some(([u]) => u === "/api/clusters/c1/nodes/aks-np1-03/metrics")).toBe(true);
   });
 });

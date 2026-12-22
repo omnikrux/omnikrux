@@ -25,7 +25,7 @@
 .h {
   margin: 0 0 10px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 650;
   color: var(--ink);
 }
 
@@ -74,6 +74,17 @@
 .link:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* The node row: the value, and a small button at the right edge. */
+.nodeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nodeRow .ctrAct {
+  flex: none;
 }
 
 /* Resource conditions can supply a semantic tone. Pod chips use their raw status. */
@@ -293,7 +304,7 @@
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .envs,

@@ -82,7 +82,7 @@ function Volumes({ volumes, onLink }: { volumes: Volume[]; onLink?: (link: Link)
   );
 }
 
-function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: PodDescribe; now: Date } & Actions) {
+function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink, shellOff }: { data: PodDescribe; now: Date } & Actions) {
   const { pod } = data;
   const owner = pod.owner;
   const labels = Object.entries(data.labels);
@@ -94,10 +94,10 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: Pod
         <dt>Status</dt>
         <dd><Status label={pod.status} cls={pod.status_class} /></dd>
         <dt>Node</dt>
-        <dd title={pod.node ?? undefined}>
+        <dd title={pod.node ?? undefined} className={s.nodeRow}>
           {pod.node ? <Linked text={pod.node} link={pod.node_link} onLink={onLink} /> : <span>{UNKNOWN}</span>}
           {pod.node && onNodeShell && (
-            <button type="button" className={s.link} onClick={() => onNodeShell(pod.node!)}>Node shell</button>
+            <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} onClick={() => onNodeShell(pod.node!)}>Node shell</button>
           )}
         </dd>
         <dt>Pod IP</dt>
@@ -280,7 +280,7 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContain
   ];
   return (
     <div className={s.desc}>
-      <PodSection data={data} now={now} onNodeShell={onNodeShell} onOwnerLogs={onOwnerLogs} onLink={onLink} />
+      <PodSection data={data} now={now} onNodeShell={onNodeShell} onOwnerLogs={onOwnerLogs} onLink={onLink} shellOff={shellOff} />
       <section className={s.col} aria-label="Containers">
         <h5 className={s.h}>Containers</h5>
         {containers.length === 0 ? (
