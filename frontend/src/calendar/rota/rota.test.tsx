@@ -315,7 +315,8 @@ describe("People and PTO", () => {
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "2027" }));
-    expect(screen.getByText("January 2027")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    expect(await screen.findByText("January 2027")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Days off in 2027" })).toBeTruthy();
   });
 

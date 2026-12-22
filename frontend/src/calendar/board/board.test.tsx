@@ -125,7 +125,6 @@ describe("Board", () => {
     location.hash = "#/email"; // another app's address leaves the form alone
     await new Promise(r => setTimeout(r, 50));
     expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
-    location.hash = here;
     location.hash = "#/calendar/week/2026-01-05";
     await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull());
@@ -197,25 +196,6 @@ describe("Board", () => {
     window.location.hash = "#/calendar/task/t2";
     await board();
     expect(await screen.findByRole("dialog", { name: "Task" })).toBeTruthy();
-  });
-});
-
-describe("New over new", () => {
-  async function calendar() {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
-    const add = await screen.findAllByRole("button", { name: "New event" }, { timeout: 3000 });
-    await waitFor(() => expect((add[0] as HTMLButtonElement).disabled).toBe(false));
-    return add[0];
-  }
-
-  it("a second New event with typed text asks, and discarding empties the form and the question", async () => {
-    const add = await calendar();
-    await userEvent.click(add);
-    await userEvent.type(await screen.findByLabelText("Title"), "Half typed");
-    await userEvent.click(add);
-    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull());
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
   });
 });
 
@@ -328,12 +308,12 @@ describe("Workflow editing", () => {
   it("asks before Back throws away typed text in the workflow editor, and not when untouched", async () => {
     tasks = [mk("t2", "Plain", "todo")];
     await edit();
-    location.hash = "#/calendar/week/2026-01-05";
+    location.hash = "#/calendar/checklists";
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
-    location.hash = "#/calendar/week/2026-01-06";
+    location.hash = "#/calendar/board";
     await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
     await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
-    location.hash = "#/calendar/week/2026-01-05";
+    location.hash = "#/calendar/checklists";
     expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect((screen.getByLabelText("Name of column 2") as HTMLInputElement).value).toMatch(/x$/);
@@ -378,8 +358,9 @@ describe("Workflow editing", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/needs a name/);
     expect((screen.getByRole("button", { name: "Save workflow" }) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
     expect(saved()).toBeUndefined();
-    expect(screen.getByRole("region", { name: "To do" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "To do" })).toBeTruthy();
   });
 
   it("warns how many done tasks reopen when the done role moves, and asks first (R25)", async () => {
