@@ -14,7 +14,7 @@ it("lists the hub and each app with its state", () => {
   show();
   const rows = within(screen.getByRole("list", { name: "Hub and apps" })).getAllByRole("listitem");
   expect(rows).toHaveLength(3);
-  expect(within(rows[0]).getByText("OmniKrux 0.1.0")).toBeTruthy();
+  expect(within(rows[0]).getByText("Version 0.1.0")).toBeTruthy();
   expect(within(rows[2]).getByText("Not loaded")).toBeTruthy();
   expect(within(rows[2]).getByText("Needs OmniKrux 0.2.0 or newer")).toBeTruthy();
   expect(screen.getByText(/OmniKrux is 0.1.0. Update OmniKrux to load Monitoring/)).toBeTruthy();
@@ -44,7 +44,8 @@ it("removes a not responding app from the list only after a confirm that starts 
   vi.stubGlobal("fetch", fetch);
   show();
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Remove Monitoring from the list" }));
+  await user.click(screen.getByRole("button", { name: "More for Monitoring" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/Its data stays in its own volume/)).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
@@ -59,7 +60,8 @@ it("keeps the dialog open and says why when the hub refuses", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Monitoring is answering again." }), { status: 409, headers: { "content-type": "application/json" } })));
   show();
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Remove Monitoring from the list" }));
+  await user.click(screen.getByRole("button", { name: "More for Monitoring" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from list" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Monitoring is answering again.");
 });

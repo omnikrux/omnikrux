@@ -1455,7 +1455,7 @@ it("a Monitoring that is not responding shows the full page with Try again and t
   expect(screen.queryByRole("heading", { name: "Monitoring" })).toBeNull();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Open Settings, Apps" }));
-  expect(await screen.findByRole("heading", { name: "Apps" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Apps and versions" })).toBeTruthy();
 });
 it("a Monitoring that needs a newer hub shows that page and never loads its screens", async () => {
   hubFixture.current = hubWith({ state: "needs_newer_hub", version: "0.3.0", needs_hub: "0.2.0" });

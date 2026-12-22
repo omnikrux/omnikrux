@@ -32,6 +32,16 @@ export function DiffView({ before, after }: { before: string; after: string }) {
     };
   }, [before, after]);
 
+  // One side only (a delete, a create): the object itself, folded, with no empty pane beside it.
+  const one = before === "" ? after : after === "" ? before : null;
+  if (one !== null) {
+    return (
+      <details className={s.fold}>
+        <summary>Show the object</summary>
+        <pre className={`${s.single} mono`} tabIndex={0} aria-label="The object">{one}</pre>
+      </details>
+    );
+  }
   return (
     <figure className={s.diff} aria-label="Changes">
       <div className={s.heads} aria-hidden="true">

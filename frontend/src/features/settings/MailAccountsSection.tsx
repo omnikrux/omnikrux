@@ -16,7 +16,8 @@ import { NextcloudSignIn } from "./NextcloudSignIn";
 import { PasswordAccountForm, forgetTypedAddress } from "./PasswordAccountForm";
 import { ShareDrawer } from "./ShareDrawer";
 import { isSet, ProviderGuide } from "./ProviderGuide";
-import settings from "./SettingsView.module.css";
+import { RowMenu, SettingsCard, SettingsPage, pageStyles as ps } from "./page";
+import type { MenuItem } from "../chrome/ContextMenu";
 import s from "./HubSettings.module.css";
 
 /** Where the browser leaves for the provider's sign-in page (a seam for tests: jsdom cannot navigate). */
@@ -94,7 +95,7 @@ function RemoveDialog({ accounts, onClose, onRemoved, onChanged }: { accounts: A
 function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, onShare, focus }: {
   account: Account; also?: Account; now: Date; onSignIn: () => void; onEdit: () => void; onRemove: () => void; onRenamed: () => void; onShare: () => void; focus: boolean;
 }) {
-  const ref = useRef<HTMLLIElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(account.name);
   const [error, setError] = useState<string | null>(null);
@@ -113,36 +114,38 @@ function Card({ account, also, now, onSignIn, onEdit, onRemove, onRenamed, onSha
     e.preventDefault();
     try { for (const a of both) await renameAccount(a.id, name.trim()); setRenaming(false); setError(null); onRenamed(); } catch (err) { setError(words(err)); onRenamed(); }
   }
-  return <li className={s.card} ref={ref} tabIndex={-1} data-state={account.state} data-account={account.id} aria-label={`${account.name}, ${account.address}`}>
-    <div className={s.top}>
-      <span className={s.avatar} aria-hidden="true">{kind.letter}</span>
-      <div className={s.who}><strong>{account.name}</strong>{account.name !== account.address && <span>{account.address}</span>}</div>
+  const needsSignIn = account.mine && (shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud");
+  const menu: MenuItem[] = account.mine ? [
+    ...(password ? [{ id: "edit", label: "Edit connection", onSelect: onEdit }] : []),
+    { id: "rename", label: "Rename", onSelect: () => setRenaming(true) },
+    { id: "share", label: "Share", onSelect: onShare },
+    { id: "remove", label: "Remove", danger: true, divider: true, onSelect: onRemove },
+  ] : [];
+  return <div role="listitem" className={ps.row} ref={ref} tabIndex={-1} data-state={account.state} data-account={account.id} aria-label={`${account.name}, ${account.address}`}>
+    <div className={ps.who}>
+      <span className={ps.avatar} aria-hidden="true">{kind.letter}</span>
+      <div>
+        <b>{account.name}</b>
+        {account.name !== account.address && <small>{account.address}</small>}
+        <small>Email: {both.some(a => a.provider !== "caldav") ? (email ? "in use" : "available") : "not offered"}. Calendar: {both.some(a => a.provider !== "imap") ? (calendar ? "in use" : "available") : "not offered"}.</small>
+        <small>{kind.name}. {HOW[account.signin] ?? HOW.password}. {usedBy.length ? `Used by ${apps(usedBy)}. ` : ""}{lastUsed ? `Last used ${formatAgo(lastUsed, now)}.` : ""}</small>
+        <small>{account.mine ? (shared ? `Yours. Shared with ${shared === 1 ? "one person or group" : `${shared} people or groups`}.` : "Yours. Only you can use it.") : `Shared with you by ${account.owner || "its owner"}.`}</small>
+        {shown.last_error && shown.state !== "connected" && <small className={s.warnText}>{shown.last_error}</small>}
+        {missing.map(m => <small key={m.id} className={s.warnText}>{m.title} cannot use this account yet. Sign in again to allow it.</small>)}
+      </div>
     </div>
-    <div className={s.toggles}>
-      <span className={s.tg}><span>Email</span>{both.some(a => a.provider !== "caldav") ? <span className={s.sm}>{email ? "In use" : "Available"}</span> : <span className={s.sm}>Not offered</span>}</span>
-      <span className={s.tg}><span>Calendar</span>{both.some(a => a.provider !== "imap") ? <span className={s.sm}>{calendar ? "In use" : "Available"}</span> : <span className={s.sm}>Not offered</span>}</span>
-    </div>
-    <span className={s.sm}>{kind.name}. {HOW[account.signin] ?? HOW.password}. {usedBy.length ? `Used by ${apps(usedBy)}. ` : ""}{lastUsed ? `Last used ${formatAgo(lastUsed, now)}.` : ""}</span>
-    <span className={s.sm}>{account.mine ? (shared ? `Yours. Shared with ${shared === 1 ? "one person or group" : `${shared} people or groups`}.` : "Yours. Only you can use it.") : `Shared with you by ${account.owner || "its owner"}.`}</span>
-    {shown.last_error && shown.state !== "connected" && <p className={s.err}>{shown.last_error}</p>}
-    {missing.map(m => <p key={m.id} className={s.note}>{m.title} cannot use this account yet. Sign in again to allow it.</p>)}
-    {renaming && <form className={s.inline} onSubmit={rename}>
+    <span className={ps.control}>
+      <span className={`${s.chip} ${tone}`}>{stateText}</span>
+      {needsSignIn && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
+      <RowMenu name={account.name} items={menu} />
+    </span>
+    {renaming && <form className={`${s.inline} ${ps.full}`} onSubmit={rename}>
       <label className={s.field}>Account name<input value={name} maxLength={60} required onChange={e => setName(e.target.value)} autoFocus /></label>
       <button type="submit" className={s.primary}>Save name</button>
       <button type="button" className={s.btn} onClick={() => { setRenaming(false); setName(account.name); }}>Cancel</button>
     </form>}
-    {error && <p className={s.err} role="alert">{error}</p>}
-    <div className={s.foot}>
-      <span className={`${s.chip} ${tone}`}>{stateText}</span>
-      {account.mine && <>
-        {(shown.state === "sign_in_expired" || missing.length > 0 || account.signin === "nextcloud") && <button type="button" className={s.primary} onClick={onSignIn}>Sign in again</button>}
-        {password && <button type="button" className={s.btn} onClick={onEdit}>Edit connection</button>}
-        <button type="button" className={s.btn} onClick={() => setRenaming(true)}>Rename</button>
-        <button type="button" className={s.btn} aria-label={`Share ${account.address}`} onClick={onShare}>Share</button>
-        <button type="button" className={s.btn} aria-label={`Remove ${account.address}`} onClick={onRemove}>Remove</button>
-      </>}
-    </div>
-  </li>;
+    {error && <p className={`${s.err} ${ps.full}`} role="alert">{error}</p>}
+  </div>;
 }
 
 /** Add an account starts with the address: a known domain, or the host of a custom domain's mail, picks the provider. */
@@ -174,7 +177,6 @@ function StartWithAddress({ onSignIn, onProvider }: { onSignIn: (p: "microsoft" 
 
 /** Settings, Mail and calendar accounts: connect once, the apps listed on a card share it. */
 export function MailAccountsSection({ ret }: { ret?: { connected?: string; error?: string } }) {
-  const hid = useId();
   const client = useQueryClient();
   const now = useNow(30000);
   useEffect(() => forgetTypedAddress, []); // a typed address is kept only while this section is open
@@ -223,12 +225,9 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
 
   const list = accounts.data;
   const guideClient = panel?.kind === "guide" ? clientFor(panel.provider) : undefined;
-  return <section className={settings.section} id="mail-accounts" aria-labelledby={`${hid}-h`}>
-    <div className={settings.sh}>
-      <h2 id={`${hid}-h`}>Mail and calendar accounts</h2>
-      <HelpTip label="About accounts">Each account is connected once. The apps listed on it share it.</HelpTip>
-      <button type="button" className={`${s.primary} ${settings.push}`} onClick={() => show({ kind: "picker" })}>Add an account</button>
-    </div>
+  return <div id="mail-accounts">
+    <SettingsPage title="Mail and calendars" hint="Each account is connected once. The apps listed on it share it."
+      action={(list ? list.length > 0 : accounts.isError) ? <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button> : undefined}>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {ret?.connected && !problem && <p className={s.sm} role="status">Account connected.</p>}
     {outcome && <div className={s.status} role="status">
@@ -238,13 +237,16 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     </div>}
     {accounts.isPending && <p className={s.sm}>Loading accounts…</p>}
     {accounts.isError && <p className={s.err} role="alert">{words(accounts.error)} <button type="button" className={s.btn} onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
-    {list && list.length === 0 && <p className={s.empty}>No accounts yet. Connect a mailbox or calendar once, and Email and Calendar can both use it.</p>}
-    {list && list.length > 0 && <ul className={s.cards} aria-label="Mail and calendar accounts">
+    {list && <SettingsCard padded={false}>
+    {list.length === 0 && <div className={ps.empty}><p>No accounts yet. Connect a mailbox or calendar once, and Email and Calendar can both use it.</p>
+      <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button></div>}
+    {list.length > 0 && <div role="list" aria-label="Mail and calendar accounts">
       {grouped(list).map(([a, also]) => <Card key={a.id} account={a} also={also} now={now} focus={ret?.connected === a.id || ret?.connected === also?.id}
         onSignIn={() => a.provider === "microsoft" || a.provider === "google" ? void signIn(a.provider, a.id) : void reconnect(a, also)}
         onEdit={() => show(edit(a, also))}
         onRemove={() => setRemoving(also ? [a, also] : [a])} onRenamed={() => void refresh()} onShare={() => setSharing(also ? [a, also] : [a])} />)}
-    </ul>}
+    </div>}
+    </SettingsCard>}
 
     {panel?.kind === "picker" && <Drawer title="Connect an account" hint="Where does the mailbox or calendar live?" onClose={() => setPanel(null)}>
       <StartWithAddress onSignIn={p => void signIn(p)} onProvider={(provider, address) => show({ kind: "password", mode: "imap", provider, address })} />
@@ -281,5 +283,6 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
     </Drawer>}
     {sharing && <ShareDrawer accounts={sharing} onClose={() => setSharing(null)} onChanged={() => void refresh()} />}
     {removing && <RemoveDialog accounts={removing} onClose={() => setRemoving(null)} onChanged={() => void refresh()} onRemoved={r => { setOutcome(r); void refresh(); }} />}
-  </section>;
+    </SettingsPage>
+  </div>;
 }

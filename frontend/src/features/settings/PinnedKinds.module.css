@@ -1,0 +1,39 @@
+/* Kubernetes's page in Settings: the pinned kinds as one card, an add bar on top and one compact row per kind. */
+.bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 18px; border-bottom: 1px solid var(--okx-border); }
+.add { position: relative; flex: 1; min-width: 180px; max-width: 340px; }
+.add input { width: 100%; min-height: 36px; padding: 7px 12px; box-sizing: border-box; background: var(--okx-surface-1); color: var(--okx-text); border: 1px solid var(--okx-border-strong); border-radius: 10px; font: 400 13px var(--okx-font-ui); }
+.add input::placeholder { color: var(--okx-text-faint); }
+.add input:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
+.options { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; right: 0; max-height: 250px; overflow: auto; scroll-margin-top: 54px; padding: 5px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); box-shadow: var(--okx-shadow-md); }
+.options [role="option"] { padding: 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.options [aria-selected="true"], .options [role="option"]:hover { background: var(--okx-surface-3); color: var(--okx-text); }
+.options p { margin: 8px; font-size: 13px; color: var(--okx-text-muted); }
+.reset { margin-left: auto; }
+.reset:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.limit, .hidden { margin: 4px 0 0; color: var(--okx-text-muted); font-size: 12px; line-height: 1.4; }
+.limit { flex-basis: 100%; }
+.empty { margin: 0; padding: 16px 18px; color: var(--okx-text-muted); line-height: 1.5; }
+
+.list { position: relative; }
+.rows { position: relative; z-index: 1; margin: 0; padding: 0; list-style: none; }
+.row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--okx-border); transition: transform 150ms ease; }
+.row:last-child { border-bottom: 0; }
+/* Rows slide only while a drag opens the gap; a drop or cancel settles them at once. */
+.rows:not([data-pin-dragging]) .row { transition: none; }
+.row:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: -2px; border-radius: 8px; }
+.rows[data-pin-dragging] { cursor: grabbing; user-select: none; }
+.row[data-pin-lifted] { z-index: 2; border-radius: 8px; border-color: transparent; background: var(--okx-surface-3); box-shadow: var(--okx-shadow-md); outline: 1px solid var(--okx-focus); transition: none; }
+/* The landing spot: shown only while dragging, sized to the lifted row. */
+.gap { display: none; position: absolute; inset-inline: 0; border: 1.5px dashed color-mix(in srgb, var(--okx-focus) 40%, var(--okx-border)); border-radius: 8px; background: color-mix(in srgb, var(--okx-focus) 5%, transparent); pointer-events: none; transition: top 150ms ease; }
+.rows[data-pin-dragging] + .gap { display: block; }
+.grip { touch-action: none; display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--okx-text-faint); cursor: grab; }
+.grip:hover { background: var(--okx-surface-3); color: var(--okx-text); }
+.grip:active, .row[data-pin-lifted] .grip { cursor: grabbing; color: var(--okx-text); }
+.grip::before { content: ""; width: 10px; height: 15px; background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 5px 5px; pointer-events: none; }
+button.more.more { flex: none; width: 30px; height: 28px; min-height: 0; padding: 0; border-color: transparent; background: transparent; color: var(--okx-text-muted); font-size: 16px; line-height: 1; }
+button.more.more:hover:not(:disabled), button.more.more[aria-expanded="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
+@media (prefers-reduced-motion: reduce) { .row, .gap { transition: none; } }
+.name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.name strong { font-size: 13px; font-weight: 600; }
+.key { color: var(--okx-text-muted); font: 400 12px var(--okx-font-code); overflow-wrap: anywhere; }
+.announcement { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }

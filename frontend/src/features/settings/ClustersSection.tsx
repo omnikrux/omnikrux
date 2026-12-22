@@ -7,7 +7,8 @@ import { ProviderBadge } from "../territories/ProviderBadge";
 import { ImportKubeconfig } from "./ImportKubeconfig";
 import { RemoveClusterDialog } from "./RemoveClusterDialog";
 import s from "./CloudSettings.module.css";
-import settings from "./SettingsView.module.css";
+import h from "./HubSettings.module.css";
+import { RowMenu, SettingsCard, SettingsPage, pageStyles as ps } from "./page";
 
 function location(cluster: Cluster, confirmation = false): string {
   if (cluster.source === "cloud") return [cluster.cloud?.account_name ?? "Cloud account", cluster.region].filter(Boolean).join(" · ");
@@ -35,7 +36,7 @@ function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
     setSaving(false);
   }
   return <>
-    <label className={s.field}>Environment
+    <label className={h.envPick}>Environment
       <select aria-label={`Environment of ${cluster.name}`} value={cluster.environment} disabled={saving}
         onChange={e => void save(e.target.value as Environment)}>
         {ENVIRONMENTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -49,28 +50,38 @@ export function ClustersSection() {
   const clusters = useClusters();
   const heading = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<Cluster | null>(null);
+  const [importing, setImporting] = useState(false);
+  const toggle = <button type="button" className={h.primary} aria-expanded={importing} onClick={() => setImporting(v => !v)}>Add from a kubeconfig</button>;
 
-  return <section className={settings.section} id="clusters" aria-labelledby="settings-clusters-heading">
-    <h2 id="settings-clusters-heading" ref={heading} tabIndex={-1}>Clusters</h2>
+  return <div id="clusters" role="group" aria-label="Clusters" ref={heading} tabIndex={-1} className={ps.focus}>
+    <SettingsPage title="Clusters" hint="The clusters OmniKrux can reach. Production clusters ask you to type a name before a change." action={(clusters.data ? clusters.data.length > 0 : clusters.isError) ? toggle : undefined}>
     {clusters.isPending && <p className={s.muted}>Loading clusters…</p>}
     {clusters.isError && <p className={s.warning} role="alert">{failure(clusters.error)} <button type="button" data-reads onClick={() => void clusters.refetch()}>Retry clusters</button></p>}
-    {clusters.data?.length === 0 && <p className={s.muted}>No clusters in OmniKrux yet.</p>}
-    {!!clusters.data?.length && <ul className={s.items} aria-label="Clusters in OmniKrux">
-      {clusters.data.map(cluster => <li key={cluster.id} className={s.item}>
-        <div className={s.details}>
-          <div className={s.identity}><ProviderBadge provider={cluster.provider} /><strong>{cluster.name}</strong></div>
-          <p>{location(cluster)}</p>
-          {cluster.kubernetes_version && <p>Kubernetes {cluster.kubernetes_version}</p>}
-          {cluster.cloud_note && <p className={s.warning}>{cluster.cloud_note}</p>}
-          {cluster.state === "error" && cluster.message && <p className={s.warning}>{cluster.message}</p>}
-          <EnvironmentSelect cluster={cluster} />
+    {clusters.data?.length === 0 && <SettingsCard><div className={ps.empty}><p>No clusters in OmniKrux yet.</p><p className={ps.hint}>Add one from a kubeconfig, or connect a cloud account and the Kubernetes app finds its clusters.</p>{toggle}</div></SettingsCard>}
+    {!!clusters.data?.length && <SettingsCard padded={false}>
+      <div role="list" aria-label="Clusters in OmniKrux">
+      {clusters.data.map(cluster => <div role="listitem" key={cluster.id} className={ps.row}>
+        <div className={ps.who}>
+          <ProviderBadge provider={cluster.provider} />
+          <div>
+            <b>{cluster.name}</b>
+            <small>{location(cluster)}</small>
+            {cluster.kubernetes_version && <small>Kubernetes {cluster.kubernetes_version}</small>}
+            {cluster.cloud_note && <small className={h.warnText}>{cluster.cloud_note}</small>}
+            {cluster.state === "error" && cluster.message && <small className={h.warnText}>{cluster.message}</small>}
+          </div>
         </div>
-        <button type="button" aria-label={`Remove ${cluster.name}`} onClick={() => setRemoving(cluster)}>Remove</button>
-      </li>)}
-    </ul>}
-    <p className={s.muted}>Production clusters ask you to type a name before a change. Who may change things on a cluster is set under <a href="#/settings/people">People and roles</a>.</p>
-    <ImportKubeconfig />
+        <span className={ps.control}>
+          <EnvironmentSelect cluster={cluster} />
+          <RowMenu name={cluster.name} items={[{ id: "remove", label: "Remove", danger: true, onSelect: () => setRemoving(cluster) }]} />
+        </span>
+      </div>)}
+      </div>
+    </SettingsCard>}
+    <p className={ps.hint}>Who may change things on a cluster is set under <a href="#/settings/people">People and roles</a>.</p>
+    <ImportKubeconfig open={importing} />
     {removing && <RemoveClusterDialog cluster={removing} onClose={() => setRemoving(null)} focusAfterRemoval={heading}
       location={location(removing, true)} />}
-  </section>;
+    </SettingsPage>
+  </div>;
 }

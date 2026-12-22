@@ -626,6 +626,8 @@ export interface Revision {
   created_at: string | null;
   images: string[];
   current: boolean;
+  /** What sets it apart from the running revision ("image", "only a restart"); null for the running one. */
+  differs?: string | null;
 }
 
 /* Port-forwards — mirrors backend/omnikrux/portforward/manager.py ForwardIn / ForwardOut. */

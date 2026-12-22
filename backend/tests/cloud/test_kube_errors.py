@@ -56,7 +56,7 @@ async def test_cloud_drain_counts_a_replaced_pod_as_gone(cloud_cluster, fake_api
     )
 
     assert job.done == 1
-    assert "1 pods were already gone." in message
+    assert "1 pod was already gone." in message
     assert ("demo", "web-0") in fake_api.pods  # the replacement is never evicted
 
 

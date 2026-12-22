@@ -114,6 +114,27 @@ describe("port-forward dialog", () => {
     expect(within(await screen.findByRole("group", { name: "Port-forwards" })).getByText("127.0.0.1:30001 → 8080")).toBeTruthy();
   });
 
+  it("the line under the toolbar has Copy address and Stop, and says neutrally that it stopped", async () => {
+    let stopped = false;
+    serve((c) => {
+      if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [container({ name: "web", ports: ["8080/TCP"] })] }) };
+      if (c.method === "POST" && c.url === "/api/port-forwards") return { body: FORWARD };
+      if (c.method === "DELETE") { stopped = true; return { status: 204, body: null }; }
+      if (c.url === "/api/port-forwards") return { body: stopped ? [] : [FORWARD] };
+      if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
+    });
+    wrap(<ActionsProvider><Inspector row={row} provider="gke" kindKey="pods" verbs={[]} /></ActionsProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /^Port-forward/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Port-forward/ });
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /8080/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start forwarding" }));
+    expect(await screen.findByRole("button", { name: "Copy address" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    const said = await screen.findByText("That port-forward has stopped.");
+    expect(said.getAttribute("data-tone")).toBe("neutral");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
   it("says a forward has stopped even when it ended before any read listed it", async () => {
     serve((c) => {
       if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [container({ name: "web", ports: ["8080/TCP"] })] }) };

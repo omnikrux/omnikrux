@@ -1,3 +1,13 @@
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.label {
+  font-weight: 600;
+}
+
 .select {
   flex: 1;
   min-width: 0;

@@ -32,13 +32,13 @@
 .inline .field { flex: 1; min-width: 240px; }
 
 /* Audit retention: two choices, one with a short number field beside its words. */
-.keep { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: 13px; }
-.keep legend { margin-bottom: 4px; padding: 0; }
+.keep { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.keep legend { margin-bottom: 8px; padding: 0; font-weight: 600; }
 .keep label { display: flex; align-items: center; gap: 8px; }
 .keep input[type="number"] { width: 96px; box-sizing: border-box; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-variant-numeric: tabular-nums; }
 .keep input:disabled { opacity: .5; }
 .keep input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.keep small { color: var(--ink-2); }
+.keep small { color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.45; }
 
 .form { display: grid; gap: 14px; margin-top: 18px; }
 .field { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
@@ -102,3 +102,8 @@
 @media (max-width: 520px) { .btn, .primary { min-height: 40px; } }
 .toggles { display: grid; gap: 2px; padding-top: 8px; border-top: 1px solid var(--okx-border); }
 .tg { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 14px; }
+
+/* Settings lists: a label with its select on one line, a fixed width so rows line up. */
+.envPick { display: inline-flex; align-items: center; gap: 8px; color: var(--okx-text-muted); font-size: 12.5px; }
+.envPick select { width: 140px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-size: 13px; }
+.warnText { color: var(--okx-warning); }

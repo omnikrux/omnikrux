@@ -8,6 +8,8 @@ export const MENU: [string, [SettingsTab, string][]][] = [
   ["System", [["address", "Address and secret key"], ["audit", "Audit log"], ["compliance", "Compliance mode"], ["apps", "Apps and versions"]]],
   ["App settings", [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["email", "Email"], ["calendar", "Calendar"], ["infra", "Cloud"], ["assistant", "Assistant"]]],
 ];
+/** Old page titles that "Find a setting" still answers to. */
+export const FIND_ALSO: Partial<Record<SettingsTab, string>> = { "mail-accounts": "Mail and calendar accounts", apps: "Apps" };
 /** Pages that were joined into another: their old addresses open the page that holds them now. */
 export const JOINED: Partial<Record<SettingsTab, SettingsTab>> = { sessions: "sign-in", encryption: "address" };
 /** The pages the hub answers only to a Viewer on OmniKrux: nobody else sees them. */

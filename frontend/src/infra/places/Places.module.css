@@ -8,9 +8,8 @@
 .facts dt { color: var(--okx-text-faint); }
 .facts dd { margin: 0; }
 
-.wrapper { max-width: 70ch; line-height: 1.5; margin-top: 24px; }
-.wrapper > h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
-.account { padding: 14px 16px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.wrapper { display: grid; gap: 10px; min-width: 0; line-height: 1.5; }
+.account { padding: 14px 16px; overflow-wrap: anywhere; }
 .accountHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .accountHead h3 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .block { border-top: 1px solid var(--okx-border); margin-top: 12px; padding-top: 10px; }

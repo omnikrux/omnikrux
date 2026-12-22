@@ -53,7 +53,7 @@ async def test_delete_plan_effects_per_kind(env):
     body = r.json()
     assert body["title"] == "Delete Pod web-abc-1"
     assert body["summary"] == [
-        "Delete Pod demo/web-abc-1 on dev-a.",
+        "Deletes Pod web-abc-1.",
         "ReplicaSet web-abc starts a replacement pod.",
     ]
     assert body["apply_label"] == "Delete" and body["blocked"] == []
@@ -61,13 +61,12 @@ async def test_delete_plan_effects_per_kind(env):
 
     # A pod nothing replaces.
     r = await plan(env, "delete", kind_key="pods", name="bare")
-    assert r.json()["summary"] == ["Delete Pod demo/bare on dev-a."]
+    assert r.json()["summary"] == ["Deletes Pod bare."]
 
     # A workload: its pods, counted by its selector, go too.
     r = await plan(env, "delete")
     assert r.json()["summary"] == [
-        "Delete Deployment demo/web on dev-a.",
-        "Its 3 pods are deleted too.",
+        "Deletes Deployment web and its 3 pods.",
     ]
     lists = [q for m, p, q in fake.requests if (m, p) == ("GET", "/api/v1/namespaces/demo/pods")]
     assert lists == [{"labelSelector": "app=web"}]
@@ -75,7 +74,7 @@ async def test_delete_plan_effects_per_kind(env):
     # A namespace: everything in it.
     r = await plan(env, "delete", kind_key="namespaces", namespace=None, name="demo")
     assert r.json()["summary"] == [
-        "Delete Namespace demo on dev-a.",
+        "Deletes Namespace demo.",
         "Everything in namespace demo is deleted too.",
     ]
 
@@ -83,7 +82,7 @@ async def test_delete_plan_effects_per_kind(env):
     # so its pods can't be counted; they are still said to go.)
     r = await plan(env, "delete", cluster="dev-b")
     assert r.json()["summary"] == [
-        "Delete Deployment demo/web on dev-b.",
+        "Deletes Deployment web.",
         "Its pods are deleted too.",
     ]
 
@@ -96,7 +95,7 @@ async def test_delete_plan_effects_per_kind(env):
         "data": {"password": value},
     }
     r = await plan(env, "delete", kind_key="secrets", name="db")
-    assert r.status_code == 200 and r.json()["summary"] == ["Delete Secret demo/db on dev-a."]
+    assert r.status_code == 200 and r.json()["summary"] == ["Deletes Secret db."]
     assert value not in r.text and "s3cr3t" not in r.text
 
 
@@ -149,7 +148,7 @@ async def test_delete_plan_lists_every_cascade(env):
     r = await plan(env, "delete", kind_key="cronjobs.batch", name="nightly")
     assert r.status_code == 200, r.text
     assert r.json()["summary"] == [
-        "Delete CronJob demo/nightly on dev-a.",
+        "Deletes CronJob nightly.",
         "Its 2 Jobs and their 3 pods are deleted too.",
     ]
     selectors = sorted(
@@ -169,7 +168,7 @@ async def test_delete_plan_lists_every_cascade(env):
     env.fakes["dev-b"].forbidden_kinds.add("jobs.batch")
     r = await plan(env, "delete", cluster="dev-b", kind_key="cronjobs.batch", name="nightly")
     assert r.json()["summary"] == [
-        "Delete CronJob demo/nightly on dev-b.",
+        "Deletes CronJob nightly.",
         "Its Jobs and their pods are deleted too.",
     ]
     [warning] = r.json()["warnings"]
@@ -184,7 +183,7 @@ async def test_delete_plan_lists_every_cascade(env):
     )
     assert r.status_code == 200, r.text
     assert r.json()["summary"] == [
-        "Delete CustomResourceDefinition widgets.example.omnikrux.dev on dev-a.",
+        "Deletes CustomResourceDefinition widgets.example.omnikrux.dev.",
         "Every Widget object on dev-a is deleted too (3 now).",
     ]
     assert r.json()["confirm_text"] == "widgets.example.omnikrux.dev"
@@ -204,11 +203,11 @@ async def test_delete_plan_lists_every_cascade(env):
         }
     r = await plan(env, "delete", kind_key="persistentvolumeclaims", name="gone")
     assert r.json()["summary"] == [
-        "Delete PersistentVolumeClaim demo/gone on dev-a.",
+        "Deletes PersistentVolumeClaim gone.",
         "Its volume pv-gone is deleted too, and its data with it.",
     ]
     r = await plan(env, "delete", kind_key="persistentvolumeclaims", name="kept")
-    assert r.json()["summary"] == ["Delete PersistentVolumeClaim demo/kept on dev-a."]
+    assert r.json()["summary"] == ["Deletes PersistentVolumeClaim kept."]
 
     # A ReplicaSet its Deployment replaces.
     fake.objects["replicasets.apps"][("demo", "web-abc")] = {
@@ -230,7 +229,7 @@ async def test_delete_plan_lists_every_cascade(env):
     }
     r = await plan(env, "delete", kind_key="replicasets.apps", name="web-abc")
     assert r.json()["summary"] == [
-        "Delete ReplicaSet demo/web-abc on dev-a.",
+        "Deletes ReplicaSet web-abc.",
         "Deployment web creates a new ReplicaSet and pods.",
     ]
 
@@ -240,7 +239,7 @@ async def test_delete_plan_lists_every_cascade(env):
         fake.pods[("demo", name)] = pod(name) | {"spec": {"nodeName": node}}
     r = await plan(env, "delete", kind_key="nodes", namespace=None, name="worker")
     assert r.json()["summary"] == [
-        "Delete Node worker on dev-a.",
+        "Deletes Node worker.",
         "Its 2 pods are removed once the node is gone.",
     ]
     counted = [q for m, p, q in fake.requests if (m, p) == ("GET", "/api/v1/pods")]

@@ -60,7 +60,7 @@ async def test_edit_plan_diffs_dry_run_result(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Edit Deployment web"
-    assert body["summary"] == ["Save the edited YAML of Deployment demo/web."]
+    assert body["summary"] == ["Saves the edited YAML."]
     assert body["apply_label"] == "Save" and body["blocked"] == []
     assert "replicas: 2" in body["diff"]["before"] and "replicas: 4" in body["diff"]["after"]
     assert "resourceVersion" not in body["diff"]["after"]  # server fields aren't reviewed
@@ -106,10 +106,13 @@ async def test_edit_conflict_when_changed_since_opened(env):
     obj = await opened(env)
     live(env)["metadata"]["resourceVersion"] = "8"  # changed after the YAML was opened
 
+    # Changed on purpose (X111c F1): the first review plans against the object as it is now,
+    # with the amber note, instead of refusing; only an apply after the review is refused.
     r = await plan_edit(env, edited(obj, replicas=4))
-
-    assert r.status_code == 409 and r.json() == {"detail": CONFLICT}
-    assert puts(env) == []
+    assert r.status_code == 200 and any(
+        "changed while you were editing" in w for w in r.json()["warnings"]
+    )
+    assert all(w["query"] for w in puts(env))  # only the dry run was sent
 
     # Changed after the review: the PUT carries the reviewed resourceVersion and is refused.
     obj = await opened(env)
@@ -192,7 +195,7 @@ async def test_edit_apply_puts_with_resource_version_and_audits_diff(env):
     r = await apply(env, plan_id)
 
     assert r.status_code == 200, r.text
-    assert r.json()["message"] == "Saved Deployment demo/web."
+    assert r.json()["message"] == "Saved Deployment demo/web: changed spec.replicas."
     _, saved = puts(env)
     assert saved["path"] == PATH and saved["query"] == {}
     assert saved["body"]["metadata"]["resourceVersion"] == "7"
@@ -242,9 +245,7 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     live(env)["metadata"]["resourceVersion"] = "8"  # someone else changed it
     live(env)["metadata"]["labels"] = {"other": "x"}  # ... and added a label the YAML lacks
 
-    # Without `rebase` the stale YAML is still refused ...
-    assert (await plan_edit(env, text)).status_code == 409
-    # ... "Review again" asks for it: the plan is made against the live object, with a warning.
+    # The review is made against the live object, with a warning.
     r = await plan(env, "edit", params={"yaml": text, "rebase": True})
     assert r.status_code == 200, r.text
     body = r.json()
@@ -253,6 +254,27 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     assert (await apply(env, body["plan_id"])).status_code == 200
     assert live(env)["spec"]["replicas"] == 4
     assert puts(env)[-1]["body"]["metadata"]["resourceVersion"] == "8"
+
+
+async def test_edit_moved_meanwhile_names_the_same_field_only_when_it_is_the_same(env):
+    obj = await opened(env)
+    base = yaml.safe_dump(obj, sort_keys=False)
+    text = edited(obj, replicas=4)
+
+    # Someone changed another field: the amber note, no field named.
+    live(env)["metadata"]["resourceVersion"] = "8"
+    live(env)["metadata"]["labels"] = {"other": "x"}
+    r = await plan(env, "edit", params={"yaml": text, "base": base})
+    notes = r.json()["warnings"]
+    assert len(notes) == 1 and "changed while you were editing" in notes[0]
+
+    # Someone changed the same field: it is named, its values are not.
+    live(env)["metadata"]["resourceVersion"] = "9"
+    live(env)["spec"]["replicas"] = 7
+    r = await plan(env, "edit", params={"yaml": text, "base": base})
+    notes = r.json()["warnings"]
+    assert any("spec.replicas" in n for n in notes)
+    assert not any("7" in n or "4" in n for n in notes[1:])
 
 
 async def test_edit_refuses_aliases_before_they_grow(env):
@@ -289,3 +311,37 @@ def test_edit_size_cap_survives_half_a_character():
         _parse(chr(0xD800) + "x" * (2 * 1024 * 1024))
 
     assert refused.value.status == 413
+
+
+def test_a_rebased_save_keeps_the_live_last_applied_copy():
+    from omnikrux.actions.edit import _keep_live_last_applied
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    mine = {"annotations": {LAST_APPLIED: "old", "team": "a"}}
+    _keep_live_last_applied(mine, {"metadata": {"annotations": {LAST_APPLIED: "new"}}})
+    assert mine["annotations"] == {LAST_APPLIED: "new", "team": "a"}
+    only = {"annotations": {LAST_APPLIED: "old"}}
+    _keep_live_last_applied(only, {"metadata": {}})
+    assert "annotations" not in only
+
+
+async def test_a_save_never_replaces_the_live_last_applied_copy(env):
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    live(env)["metadata"]["annotations"] = {LAST_APPLIED: "live copy"}
+    obj = await opened(env)
+    obj["metadata"].setdefault("annotations", {})[LAST_APPLIED] = "typed by hand"
+
+    r = await plan_edit(env, edited(obj, replicas=4))
+
+    assert r.status_code == 200, r.text
+    assert "typed by hand" not in r.text
+    assert "annotation changes too" not in r.text
+
+
+def test_annotations_that_are_not_a_mapping_are_left_for_the_dry_run_to_refuse():
+    from omnikrux.actions.edit import _keep_live_last_applied
+
+    mine = {"annotations": "oops"}
+    _keep_live_last_applied(mine, {"metadata": {"annotations": {"a": "b"}}})
+    assert mine == {"annotations": "oops"}

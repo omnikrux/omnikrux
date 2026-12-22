@@ -15,10 +15,10 @@ it("lists channels as rows, marks the default and keeps the built in one fixed",
   fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" } });
   wrap();
   const builtin = await screen.findByText("OmniKrux (always on)");
-  const row = within(builtin.closest("li")!);
+  const row = within(builtin.closest<HTMLElement>("[role=listitem]")!);
   expect(row.getByText("Default")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Make #it-alerts the default" })).toBeTruthy();
-  expect(row.queryByRole("button", { name: /Remove|Edit/ })).toBeNull();
+  expect(row.queryByRole("button", { name: /More for|Remove|Edit/ })).toBeNull();
   expect(row.getByText("Never tested")).toBeTruthy();
 });
 
@@ -33,7 +33,7 @@ it("Send test shows the result with its time, and a failure with its reason", as
   fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "POST /channels/ch_slack/test": { ok: false, message: "Slack answered 404", sent_at: "2026-12-02T09:12:00Z" } });
   wrap();
   await userEvent.click(await screen.findByRole("button", { name: "Send test to #it-alerts" }));
-  const row = within((await screen.findByText("Failed")).closest("li")!);
+  const row = within((await screen.findByText("Failed")).closest<HTMLElement>("[role=listitem]")!);
   expect(row.getByText(/\d\d:\d\d.*Slack answered 404/)).toBeTruthy();
 });
 
@@ -73,7 +73,8 @@ it("a stored optional token can be removed, and an empty optional field is not s
   const f = fakeHub({ "GET /channels": { channels: [base[0], ntfy], default_id: "ch_omnikrux" }, "PATCH /channels/ch_ntfy": ntfy });
   wrap();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit phone" }));
+  await user.click(await screen.findByRole("button", { name: "More for phone" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
   const form = within(await screen.findByRole("dialog", { name: "Edit phone" }));
   await user.click(form.getByLabelText("Remove the stored value"));
   await user.click(form.getByRole("button", { name: "Save channel" }));
@@ -84,7 +85,8 @@ it("a stored optional token can be removed, and an empty optional field is not s
 it("remove asks first with focus on Cancel", async () => {
   const f = fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" }, "DELETE /channels/ch_slack": { status: 204 } });
   wrap();
-  await userEvent.click(await screen.findByRole("button", { name: "Remove #it-alerts" }));
+  await userEvent.click(await screen.findByRole("button", { name: "More for #it-alerts" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
   expect(calls(f, "DELETE /channels/ch_slack")).toHaveLength(0);
@@ -115,7 +117,7 @@ it("ntfy starts with the default server, not required, and switching kind clears
 it("gives focus back to the Remove button after Escape and after Cancel", async () => {
   fakeHub({ "GET /channels": { channels: base, default_id: "ch_omnikrux" } });
   wrap();
-  const open = async () => { const b = await screen.findByRole("button", { name: "Remove #it-alerts" }); await userEvent.click(b); return b; };
+  const open = async () => { const b = await screen.findByRole("button", { name: "More for #it-alerts" }); await userEvent.click(b); await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" })); return b; };
   let trigger = await open();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(trigger));
