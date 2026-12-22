@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import styles from "./Calendar.module.css";
 
 export interface FormError { field?: string; text: string }
@@ -64,7 +65,7 @@ export function useDiscardGuard(changed: boolean, onClose: () => void) {
     /** Close: asks first when there is typed text. */
     close: () => { if (changed) setAsking(true); else onClose(); },
     keep: () => { after.current = undefined; setAsking(false); },
-    discard: () => { const f = after.current; after.current = undefined; onClose(); f?.(); },
+    discard: () => { const f = after.current; after.current = undefined; flushSync(onClose); f?.(); }, // the old form must be gone before the next one opens under the same key
   };
 }
 

@@ -200,6 +200,25 @@ describe("Board", () => {
   });
 });
 
+describe("New over new", () => {
+  async function calendar() {
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
+    const add = await screen.findAllByRole("button", { name: "New event" }, { timeout: 3000 });
+    await waitFor(() => expect((add[0] as HTMLButtonElement).disabled).toBe(false));
+    return add[0];
+  }
+
+  it("a second New event with typed text asks, and discarding empties the form and the question", async () => {
+    const add = await calendar();
+    await userEvent.click(add);
+    await userEvent.type(await screen.findByLabelText("Title"), "Half typed");
+    await userEvent.click(add);
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull());
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+  });
+});
+
 describe("Task panel", () => {
   it("takes focus, closes on Escape and gives focus back", async () => {
     await board();
