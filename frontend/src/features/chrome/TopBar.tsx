@@ -99,6 +99,7 @@ export function TopBar({
         >
           <b className={s.prompt} aria-hidden="true">{prompt}</b>
           <span className={s.hint}>{hint}</span>
+          <span className={s.word} aria-hidden="true">Search</span>
           <span className={`${k.k} ${s.cap}`} aria-hidden="true">{capsOf("palette")[0]}</span>
         </button>
       ) : hint ? (

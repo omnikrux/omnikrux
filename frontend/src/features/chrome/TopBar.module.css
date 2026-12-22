@@ -130,6 +130,8 @@
   text-overflow: ellipsis;
 }
 
+.word { display: none; font-weight: 600; }
+
 .cap {
   margin-left: auto;
 }
@@ -141,8 +143,9 @@
   .scope { display: none; }
   .top button, .top a { min-width: 44px; min-height: 44px; flex-shrink: 0; }
   .cmd { display: none; }
-  .cmd.live { display: flex; flex: none; width: 44px; justify-content: center; padding: 0; }
+  .cmd.live { display: flex; flex: none; width: auto; justify-content: center; padding: 0 12px 0 14px; }
   .cmd.live .hint, .cmd.live .cap { display: none; }
+  .cmd.live .word { display: inline; }
   /* A long sign-in name must not push Sign out off the screen. */
   /* The buttons keep their width (Settings was cut under the bell); the title gives way first. */
   /* Where the title, search and help leave no room, the tools take a row of their own: nothing sits under another control. */

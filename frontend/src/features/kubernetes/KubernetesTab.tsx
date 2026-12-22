@@ -13,6 +13,7 @@ import { FilterBar } from "../../features/chrome/FilterBar";
 import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import type { Target } from "../navigation/navigation";
 import { KindTabs } from "../../features/chrome/KindTabs";
+import { chipLabel } from "../territories/columnFilters";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
 import {
   buildTerritories,
@@ -23,6 +24,7 @@ import {
   isNoFilter,
   kindCount,
   namespacesIn,
+  namespaceCounts,
   NO_FILTER,
 
   podsPerNode,
@@ -207,13 +209,14 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     [all, scoped, watch, effective, now, kind, discovered, metrics],
   );
   const otherCounts = useKindCounts(useMemo(() => scoped.filter((c) => c.state !== "error").map((c) => c.id), [scoped]), pinned.pinned, paneActive);
-  const counts = useMemo(() => countFilters(all, now, kind), [all, now, kind]);
+  const counts = useMemo(() => countFilters(all, now, kind, effective.namespace), [all, now, kind, effective.namespace]);
   // Other kinds (Helm releases) offer a status chip only while something has it; a "Failing 0" there is noise.
   const chips = useMemo(
     () => chipsFor(kind).filter((c) => kind.key === "pods" || counts[c.status] !== 0 || filters.status === c.status),
     [kind, counts, filters.status],
   );
   const namespaces = useMemo(() => (kind.namespaced ? namespacesIn(all) : null), [kind.namespaced, all]);
+  const nsCounts = useMemo(() => (kind.namespaced ? namespaceCounts(all) : undefined), [kind.namespaced, all]);
 
   const { openPod, openFollow, openPinned, openOwnerLogs, openWorkloadLogs, askNodeShell } = dock;
   // L: the one follow log, on this pod; p: the run before the last restart, in a tab of its own.
@@ -417,10 +420,10 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           onAllKinds={onAllKinds}
           onOpenKind={onOpenView && ((key, split) => onOpenView(kindView(HOME, key, view.clusters), split))}
         />
-        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} columns={kind.columns} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
-          <button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
+        <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} namespaceCounts={nsCounts} columns={kind.columns} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
+          <>{noNew && <span className={s.noNew} data-testid="no-new-why">{noNew}</span>}<button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
             aria-label={noNew ? `New. ${noNew}` : undefined}
-            onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button>
+            onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button></>
         )} />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}
@@ -428,6 +431,15 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           <ViewBoundary label="resources">
             <div ref={tableMount} style={{ display: "contents" }}>
               <TerritoryTable
+                emptyBy={isNoFilter({ ...filters, sort: null }) ? undefined : {
+                  text: [
+                    filters.status !== "all" && (chips.find(c => c.status === filters.status)?.label ?? filters.status),
+                    filters.text.trim() !== "" && `search "${filters.text.trim()}"`,
+                    filters.namespace !== null && `namespace ${filters.namespace}`,
+                    ...filters.columns.map(f => { const col = kind.columns.find(c => c.key === f.key); return col ? chipLabel(f, col) : f.key; }),
+                  ].filter(Boolean).join(", "),
+                  clear: () => onFilters({ ...NO_FILTER, sort: filters.sort }),
+                }}
                 initialScrollTop={initialScrollTop}
                 onScroll={tabNav.setScroll}
                 onMissingSelection={onMissingSelection}

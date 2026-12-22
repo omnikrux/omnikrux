@@ -1,25 +1,30 @@
 /* The key strip along the bottom of the console (Territories mockup). */
-@media (max-width: 720px) { .keys { display: none; } }
 .keys {
   flex: none;
   display: flex;
   align-items: center;
   border-top: 1px solid var(--rule);
   background: var(--surf);
-  color: var(--ink-3);
+  color: var(--okx-text-muted);
+  font-size: 12px;
+  /* The assistant pill floats over the bottom right corner: its room counts as taken, so "all shortcuts" never sits under it. */
+  padding-inline-end: 216px;
 }
+@media (max-width: 700px) { .keys { display: none; } }
 
+/* One row: an entry that does not fit wraps below and is clipped whole, so no word is ever cut. */
 .strip {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 16px;
   margin: 0;
   padding: 7px 16px;
+  height: 22px;
   list-style: none;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -125,8 +130,8 @@
 .groupTitle {
   margin: 0 0 8px;
   font-size: 13px;
-  font-weight: 700;
-  color: var(--ink);
+  font-weight: 650;
+  color: var(--okx-text);
 }
 
 .list {
