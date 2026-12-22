@@ -519,7 +519,7 @@ describe("Explore with Loki: one query, one result", () => {
     expect(meta().compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(add().getAttribute("aria-disabled")).toBeNull();
     // A run whose lines answered, left alone for two seconds, goes into the trail.
-    const trail = await screen.findByRole("toolbar", { name: "Recent queries" }, { timeout: 4000 });
+    const trail = await screen.findByRole("toolbar", { name: "Earlier queries" }, { timeout: 4000 });
     expect(within(trail).getByRole("button", { name: '{app="shop"}' }).getAttribute("aria-current")).toBe("true");
     // One line is one line.
     fireEvent.change(query(), { target: { value: '{app="one"}' } });

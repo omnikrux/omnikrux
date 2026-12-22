@@ -61,6 +61,9 @@ const ChartView = lazy(() => import("../charts"));
 
 /** A run that answered and whose text stayed this long goes into the trail. */
 const TRAIL_SETTLE_MS = 2000;
+/** The name, and the type only when the name does not already say it. */
+const sourceLabel = (name: string, type: keyof typeof SOURCE_WORDS) =>
+  name.toLowerCase().includes(type) ? name : `${name} · ${SOURCE_WORDS[type]}`;
 const SOURCE_WORDS = { prometheus: "Prometheus-compatible", loki: "Loki", alertmanager: "Alertmanager" } as const;
 /** Under this width the list folds away behind a button. */
 const NARROW_QUERY = "(max-width: 959px)";
@@ -744,7 +747,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 <select className={s.select} value={source?.source_id ?? ""} onChange={(e) => { setSourceId(e.target.value); setBuilder(EMPTY_BUILDER); setSwitched(null); }}>
                   {sourceGone && <option value="" disabled>Pick a source</option>}
                   {queryable.map((l) => (
-                    <option key={l.source_id} value={l.source_id}>{`${l.source_name} · ${SOURCE_WORDS[l.source_type]}`}</option>
+                    <option key={l.source_id} value={l.source_id}>{sourceLabel(l.source_name, l.source_type)}</option>
                   ))}
                 </select>
               </label>

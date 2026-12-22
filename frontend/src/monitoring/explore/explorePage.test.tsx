@@ -230,7 +230,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", expr: "rate(x[5m])" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     const current = within(trail).getByRole("button", { name: "rate(x[5m])" });
     expect(current.getAttribute("aria-current")).toBe("true");
     query().focus();
@@ -313,7 +313,7 @@ describe("Explore", () => {
     await waitFor(() => expect(query().value).toMatch(/^rate\(http_requests_total\[/));
     await waitFor(() => expect(batches(api)).toHaveLength(before + 1));
     expect(batches(api)[before].queries[0].query).toMatch(/^rate\(http_requests_total\[\d+[smh]\]\)$/);
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     expect(within(trail).getByRole("button", { name: "http_requests_total" })).toBeTruthy();
     expect(document.activeElement).toBe(query());
   });
@@ -647,7 +647,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="x"}' });
     await waitFor(() => expect(batches(api).length).toBeGreaterThan(0));
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     // The chip names where it came from, and that the project no longer links it.
     const named = within(trail).getByRole("button", { name: "rate(http_requests_total[5m]) · Old Prometheus (not linked)" });
     expect(named.getAttribute("title")).toBe("rate(http_requests_total[5m]) · Old Prometheus (not linked)");
@@ -677,7 +677,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "s1", expr: "up" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     await user.click(within(trail).getByRole("button", { name: "rate(x[5m]) · s3 name" }));
     const said = within(trail.parentElement as HTMLElement).getByRole("status");
     await waitFor(() => expect(said.textContent).toBe("Switched to s3 name."));
@@ -750,7 +750,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "s1", expr: "up" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     const mine = within(trail).getByRole("button", { name: "up" });
     expect(mine.getAttribute("title")).toBe("up · s1 name");
     expect(mine.textContent).toBe("up");
