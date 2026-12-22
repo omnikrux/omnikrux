@@ -51,7 +51,7 @@ describe("Briefing", () => {
   });
   it("a source that is partly read or not set up also shows beside the count", () => {
     render(<Briefing {...props} sources={{ total: 2, gaps: [{ name: "Images, prod", kind: "partly", href: "#/secops/images" }] }} setup={{ ...all, Identity: false }} />);
-    expect(tile("High").textContent).toContain("1 source partly read, 1 source not set up");
+    expect(tile("High").textContent).toContain("1 source partly read, 1 not set up");
     expect(screen.getByText(/Identity is not set up/)).toBeTruthy();
   });
   it("shows placeholders, never a zero, until the findings are read, and adds a plus when truncated", () => {

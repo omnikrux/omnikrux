@@ -24,7 +24,7 @@ export function sourceChips(setup: Setup, gaps: Gap[]): SourceChip[] {
 const note = (chips: SourceChip[]) => {
   const n = (st: SourceState) => chips.filter(c => c.state === st).length;
   return [[n("not read"), "not read"], [n("partly read"), "partly read"], [n("not set up"), "not set up"]]
-    .filter(([c]) => c).map(([c, w]) => `${c} ${c === 1 ? "source" : "sources"} ${w}`).join(", ");
+    .filter(([c]) => c).map(([c, w], i) => `${c}${i ? "" : c === 1 ? " source" : " sources"} ${w}`).join(", ");
 };
 
 const LABEL: Partial<Record<Severity, string>> = { critical: "Critical", high: "High", medium: "Medium" };

@@ -133,4 +133,4 @@ a.tile:focus-visible, .chip:focus-visible { outline: 2px solid var(--okx-focus, 
 .prompt { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 14px; }
 .prompt p { margin: 0; flex: 1 1 260px; font-size: 13px; color: var(--okx-text-muted); }
 @media (max-width: 900px) { .strip { grid-template-columns: repeat(3, minmax(0, 1fr)); } .strip > :last-child { grid-column: 1 / -1; } }
-@media (max-width: 520px) { .strip { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .strip { grid-template-columns: 1fr; gap: 8px; } .tile { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 10px 12px; } .tnote { flex-basis: 100%; } }

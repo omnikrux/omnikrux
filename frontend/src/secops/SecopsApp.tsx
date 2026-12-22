@@ -92,7 +92,7 @@ export default function SecopsApp() {
   const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, on the Connections page." : null);
   const readOf = sources && { total: sources.total, read: sources.total - sources.gaps.filter(g => g.kind !== "partly").reduce((n, g) => n + (g.n ?? 1), 0) };
   let body;
-  if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
+  if (loading) body = at.page === "overview" && !at.finding ? <Briefing admin={admin} scan={scanView} top={<FixFirstBlock operator={operator} />} /> : <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")

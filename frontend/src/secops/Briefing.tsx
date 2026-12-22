@@ -20,7 +20,7 @@ export function Briefing({ scan, admin, findings, truncated, top, sources, setup
   const chips = sources && setup ? sourceChips(setup, sources.gaps) : undefined;
   return (
     <>
-      <Head title="Security briefing">{sentence(scan)}</Head>
+      <Head title="Security briefing">{sources && sentence(scan)}</Head>
       <Strip findings={findings} truncated={truncated} chips={chips} />
       {sources && sources.gaps.length > 0 && <Coverage total={sources.total} noun="source" gaps={sources.gaps} when={scan.state === "idle" ? scan.last : null} />}
       {top}
