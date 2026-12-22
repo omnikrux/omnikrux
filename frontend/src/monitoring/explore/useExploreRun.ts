@@ -125,7 +125,7 @@ const failureOf = (code: string): ExploreRunState["failure"] =>
 
 const isAbort = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
 
-export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): void; state: ExploreRunState } {
+export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): void; cancel(): void; state: ExploreRunState } {
   const [state, setState] = useState<ExploreRunState>(INITIAL);
   const latest = useRef(input);
   latest.current = input;
@@ -266,7 +266,15 @@ export function useExploreRun(input: ExploreRunInput): { run(now?: boolean): voi
     setNonce(next);
   }, []);
 
-  return { run, state };
+  // Stops the read on its way and puts back what was shown before it: a cancelled run is not an error.
+  const cancel = useCallback(() => {
+    controller.current?.abort();
+    controller.current = null;
+    runIds.current++;
+    setState((s) => (s.status === "running" ? { ...s, status: s.shown } : s));
+  }, []);
+
+  return { run, cancel, state };
 }
 
 // --- the log lines under the chart (X3) ---------------------------------------------------------
@@ -318,7 +326,7 @@ export function linesKey(input: Pick<LinesRunInput, "project" | "source" | "quer
   return JSON.stringify([input.project?.id ?? null, input.source?.source_id ?? null, input.query, input.range.start, input.range.end]);
 }
 
-export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry(): void } {
+export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry(): void; cancel(): void } {
   const [state, setState] = useState<LinesRunState>(LINES_INITIAL);
   const latest = useRef(input);
   latest.current = input;
@@ -448,5 +456,11 @@ export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry
     firedBase.current = linesKey(latest.current);
     setNonce((n) => n + 1);
   }, []);
-  return { state, retry };
+  const cancel = useCallback(() => {
+    controller.current?.abort();
+    controller.current = null;
+    runIds.current++;
+    setState((s) => (s.status === "running" ? { ...s, status: s.shown } : s));
+  }, []);
+  return { state, retry, cancel };
 }

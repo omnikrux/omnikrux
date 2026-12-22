@@ -534,7 +534,7 @@ async function enterAwsCredentials(user: ReturnType<typeof userEvent.setup>, for
 const asAuditor = () => grantsFixture.current.push({ app: "omnikrux", role: "auditor", scope: {} });
 
 beforeEach(() => {
-  grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
+  grantsFixture.current.push({ app: "omnikrux", role: "admin", scope: {} }); // the hub cards: Security, cloud accounts, channels
   serve();
 });
 afterEach(() => {
@@ -629,6 +629,11 @@ it("entered secrets clear while checking, after refusal and success, and on clos
     expect(JSON.stringify(browserStorage())).not.toContain(secret);
     expect(JSON.stringify(writeStorage.mock.calls)).not.toContain(secret);
   };
+  const expectNotStored = (secret: string) => { // the field keeps its text while the check runs (ops-R10); nothing else may
+    expect(cacheSnapshot(client)).not.toContain(secret);
+    expect(JSON.stringify(browserStorage())).not.toContain(secret);
+    expect(JSON.stringify(writeStorage.mock.calls)).not.toContain(secret);
+  };
   expect(secretField.type).toBe("password");
   expect(secretField.autocomplete).toBe("off");
   expect(form.getByText("Stored encrypted with the console's key and never sent back to the browser.")).toBeTruthy();
@@ -637,18 +642,19 @@ it("entered secrets clear while checking, after refusal and success, and on clos
   expect(cacheSnapshot(client)).not.toContain(rejected);
   await submit();
   expect(await form.findByText("Checking the login…")).toBeTruthy();
-  expectAbsent(rejected);
+  expectNotStored(rejected);
   const refusal = "The selected account credentials were refused.";
   await act(async () => replies[0](json({ detail: refusal }, 422)));
   expect(await form.findByText(refusal)).toBeTruthy();
   const retryField = form.getByLabelText<HTMLInputElement>(/^Secret access key/i);
-  expect(retryField.value).toBe("");
-  expectAbsent(rejected);
+  expect(retryField.value).toBe(rejected); // a refusal keeps what was typed so it can be fixed (ops-R10), never in storage
+  expect(cacheSnapshot(client)).not.toContain(rejected);
+  expect(JSON.stringify(browserStorage())).not.toContain(rejected);
 
   fireEvent.change(retryField, { target: { value: accepted } });
   await submit();
   expect(await form.findByText("Checking the login…")).toBeTruthy();
-  expectAbsent(accepted);
+  expectNotStored(accepted);
   await act(async () => replies[1](json({ ...account, source: "entered", profile: null, has_secret: true }, 201)));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expectAbsent(rejected);
@@ -688,7 +694,7 @@ it("a Google Cloud key file is read without ever being shown, and is gone after 
   await user.click(form.getByRole("button", { name: "Connect" }));
   await act(async () => replies[0](json({ detail: "The key was refused." }, 422)));
   expect(await form.findByText("The key was refused.")).toBeTruthy();
-  expect(form.queryByText(/Key loaded from/)).toBeNull();
+  expect(form.queryByText(/Key loaded from/)).toBeTruthy(); // kept after a refusal (ops-R10)
   expect(readBody(post.mock.calls[0][1])).toEqual({
     provider: "gcp", source: "entered", project_id: "fixture-project", service_account_key: key,
   });
@@ -789,7 +795,7 @@ it.each(multilineCases)("connect preserves line breaks for $option", async ({ op
   fireEvent.change(input, { target: { value: secret } });
   await user.click(form.getByRole("button", { name: "Connect" }));
   expect(await form.findByText("Credentials refused.")).toBeTruthy();
-  expect(input.value).toBe("");
+  expect(input.value).toBe(secret);
   expect(post).toHaveBeenCalledTimes(1);
   expect(readBody(post.mock.calls[0][1])).toEqual(body);
 });
@@ -1214,7 +1220,7 @@ it("connects a Hetzner project with an API token, no CLI choice and no regions",
   await user.click(form.getByRole("button", { name: "Connect" }));
   expect(await form.findByText("Credentials refused.")).toBeTruthy();
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "hetzner", source: "entered", project: "shop", token: "t".repeat(64) });
-  expect(token.value).toBe("");
+  expect(token.value).toBe("t".repeat(64));
 });
 
 it("connects a DigitalOcean team with a token, and takes a Spaces key only whole", async () => {

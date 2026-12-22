@@ -117,10 +117,12 @@ function checksWords(rule: RuleOut): string {
   return `${head} · ${wait === 0 ? "right away" : `fires after ${durationWords(wait)}`}`;
 }
 
-function checkedWords(rule: RuleOut): string {
+export function checkedWords(rule: RuleOut): string {
   // The oldest check of the places it runs: never a newer time than every place was read at.
   // A place never checked makes the rule not checked yet: no other time hides it.
   const times = rule.targets.filter((t) => !t.leaving).map((t) => t.last_eval_at);
+  // A rule the tool itself evaluates has no OmniKrux check time: once it has a state, it was checked.
+  if (rule.engine === "tool" && !rule.paused && rule.state !== "waiting" && times.every((t) => t === null)) return "Checked by its own tool";
   if (times.length === 0 || times.some((t) => t === null)) return "Not checked yet";
   return clockTime((times as string[]).sort((a, b) => Date.parse(a) - Date.parse(b))[0]);
 }

@@ -13,7 +13,7 @@ import { HelpTip } from "../chrome/HelpTip";
 import { Drawer } from "./Drawer";
 import { domainOf, guessByDomain, guessByMx, PROVIDERS, type Guess, type MailProvider } from "./mailProviders";
 import { NextcloudSignIn } from "./NextcloudSignIn";
-import { PasswordAccountForm } from "./PasswordAccountForm";
+import { PasswordAccountForm, forgetTypedAddress } from "./PasswordAccountForm";
 import { ShareDrawer } from "./ShareDrawer";
 import { isSet, ProviderGuide } from "./ProviderGuide";
 import settings from "./SettingsView.module.css";
@@ -177,6 +177,7 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const hid = useId();
   const client = useQueryClient();
   const now = useNow(30000);
+  useEffect(() => forgetTypedAddress, []); // a typed address is kept only while this section is open
   const accounts = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false });
   const oauth = useQuery({ queryKey: ["hub", "oauth-clients"], queryFn: getOauthClients, retry: false });
   const [panel, setPanel] = useState<Panel | null>(null);

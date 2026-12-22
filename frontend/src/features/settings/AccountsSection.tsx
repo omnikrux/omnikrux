@@ -52,7 +52,7 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
     </div>
     <div className={s.controls}>
       {/* aria-disabled, not disabled: a disabled button drops the keyboard focus to the page. */}
-      <button type="button" aria-disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => { if (!checking) void checkNow(); }}>{checking ? "Checking…" : "Check now"}</button>
+      <button type="button" data-reads aria-disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => { if (!checking) void checkNow(); }}>{checking ? "Checking…" : "Check now"}</button>
       <button type="button" disabled={checking} aria-label={`Edit ${account.name}`} onClick={onEdit}>Edit</button>
       <button type="button" disabled={checking} aria-label={`Remove ${account.name}`} onClick={onRemove}>Remove</button>
     </div>
@@ -79,10 +79,10 @@ export function AccountsSection() {
     </div>
     {!!accounts.data?.length && <p className={s.muted}>The Kubernetes app finds each account's clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
     {logins.isPending && <p className={s.muted}>Checking for CLI logins…</p>}
-    {logins.isError && <p className={s.warning} role="alert">{failure(logins.error)} <button type="button" onClick={() => void logins.refetch()}>Retry CLI logins</button></p>}
+    {logins.isError && <p className={s.warning} role="alert">{failure(logins.error)} <button type="button" data-reads onClick={() => void logins.refetch()}>Retry CLI logins</button></p>}
     <LoginsSection logins={logins.data ?? []} />
     {accounts.isPending && <p className={s.muted}>Loading cloud accounts…</p>}
-    {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
+    {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" data-reads onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
     {accounts.data?.length === 0 && <p className={s.muted}>No cloud accounts yet. Connect one: the Kubernetes app finds its clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
     {!!accounts.data?.length && <ul className={s.items} aria-label="Connected accounts">
       {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}

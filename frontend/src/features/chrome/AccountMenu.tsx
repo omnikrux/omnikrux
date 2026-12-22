@@ -66,6 +66,7 @@ export function AccountMenu() {
             : <p className={s.sm}>You sign in with {provider ?? "single sign-on"}. Change your password there.</p>}
           <button type="button" onClick={() => show("sessions")}>Sessions{count ? <span className={s.sm}>{count} open</span> : null}</button>
           <a href="#/settings" onClick={() => setOpen(false)}>Settings</a>
+          <a href="https://omnikrux.com/docs/" target="_blank" rel="noopener noreferrer">Help and docs</a>
         </div>
         {problem && <p role="alert">{problem}</p>}
         <button type="button" className="okx-btn okx-btn--sm" onClick={() => signOut(client).catch((e: Error) => setProblem(e.message))}>Sign out</button>

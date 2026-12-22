@@ -427,7 +427,7 @@ async def test_missing_loki_labels_are_named(monitoring_app, fake_loki, linked_p
         "missing_labels",
         (
             'This Loki has no streams with the label "k8s_pod_name" for this project in the last '
-            "30 days, so nothing sends these logs to it now."
+            "30 days, so nothing sends these logs to it now. Labels here: cluster, namespace, pod."
         ),
     )
     [asked] = [q for q in fake_loki.requests if q.path == "/loki/api/v1/series"]
@@ -440,7 +440,8 @@ async def test_missing_loki_labels_are_named(monitoring_app, fake_loki, linked_p
     r = await http.post(WHY, json=loki_body(shop, selector))
     assert answer(r)[1] == (
         'This Loki has no streams with the labels "k8s_namespace_name" and "k8s_pod_name" for '
-        "this project in the last 30 days, so nothing sends these logs to it now."
+        "this project in the last 30 days, so nothing sends these logs to it now. "
+        "Labels here: cluster, namespace, pod."
     )
 
 

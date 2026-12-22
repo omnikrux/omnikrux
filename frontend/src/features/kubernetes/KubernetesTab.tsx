@@ -34,6 +34,7 @@ import {
 import { ViewBoundary } from "../shell/lazyView";
 import type { RowRequest } from "../../features/territories/TerritoryTable";
 import { useNow } from "../../hooks/useNow";
+import { useCanChangeAnywhere, useOperatorDenied } from "../actions/access";
 import { ShellBridge, takeNewYaml } from "../shell/ShellBridge";
 import { HOME, kindView, type ClosedTab, type KubeView } from "../shell/workspace";
 import type { TabNav } from "../shell/browserHistory";
@@ -369,11 +370,13 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
     return () => bridge.setPaletteTarget(null);
   }, [bridge.setPaletteTarget, paletteSelection, onSelectKind, onRowAction, onNewYaml, paneActive]);
   // Why "New" is off: no cluster in view lets this kind be created. The server checks again.
+  const mayChange = useCanChangeAnywhere(scoped);
+  const denyChange = useOperatorDenied();
   const listed = served?.find((x) => x.key === kindKey);
   const noNew = kindKey === "helm-releases" ? "Helm releases are read-only in OmniKrux. Use helm to change them."
     : listed && scoped.length > 0 && !scoped.some((c) => (listed.verbs_by_cluster?.[c.id] ?? listed.verbs).includes("create"))
       ? `${listed.plural_label} can't be created here: ${scoped.length === 1 ? "the cluster doesn't" : "these clusters don't"} allow it.`
-      : null;
+      : scoped.length > 0 && !mayChange ? denyChange(scoped[0].id) : null; // a namespace-scoped Operator may still create
   const onAllKinds = () => document.dispatchEvent(new KeyboardEvent("keydown",{key:":",bubbles:true}));
 
   let body;

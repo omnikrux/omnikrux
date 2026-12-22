@@ -82,7 +82,7 @@ it("offers restored row actions only after the table mounts and keeps focus in t
   const palette = screen.getByRole("button", { name: "Commands and kinds" });
   fireEvent.click(palette);
   expect(screen.queryByRole("group", { name: /Actions/ })).toBeNull();
-  fireEvent.keyDown(within(screen.getByRole("dialog", { name: "Commands" })).getByRole("combobox"), { key: "Escape" });
+  fireEvent.keyDown(within(await screen.findByRole("dialog", { name: "Commands" })).getByRole("combobox"), { key: "Escape" });
   fireEvent.contextMenu(screen.getByRole("tab", { name: "Home" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Split side by side" }));
   const peer = screen.getByRole("region", { name: "Home" });

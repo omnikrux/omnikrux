@@ -689,9 +689,9 @@ it("keyboard results move, open on Enter and clear on Escape", async () => {
   expect((search() as HTMLInputElement).value).toBe("");
   expect(screen.queryByRole("listbox")).toBeNull();
 });
-it("the palette returns focus to the home search", () => {
+it("the palette returns focus to the home search", async () => {
   show(); fireEvent.click(screen.getByRole("button", { name: "Commands and kinds" }));
-  const combo = within(screen.getByRole("dialog", { name: "Commands" })).getByRole("combobox");
+  const combo = within(await screen.findByRole("dialog", { name: "Commands" })).getByRole("combobox");
   fireEvent.keyDown(combo, { key: "Escape" });
   expect(document.activeElement).toBe(search());
 });

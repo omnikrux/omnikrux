@@ -74,6 +74,8 @@ export interface Shortcut {
   match?: string[];
   /** `KeyboardEvent.code` values that trigger it too (Ctrl \ on layouts where \ needs AltGr). */
   code?: string[];
+  /** Changes something: refused without Operator, so it is left off the bar for a person who only looks. */
+  operator?: true;
   /** Needs Ctrl (or Cmd) held; every other shortcut works only without them. */
   ctrl?: boolean;
   /** Needs Alt held exactly; Ctrl+Alt (AltGr) never matches an Alt-only shortcut. */
@@ -106,22 +108,22 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "detailTab", scope: "row", keys: ["1–4"], match: ["1", "2", "3", "4"], label: "While the details are open: Describe, YAML, Events or Metrics (y opens YAML too)" },
   { id: "edit", scope: "row", keys: ["e"], match: ["e"], label: "Edit the YAML" },
   { id: "reviewEdit", scope: "row", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "In the YAML editor: review the changes (Esc leaves the editor; ← → between Review changes and Discard)" },
-  { id: "delete", scope: "row", keys: ["Ctrl D"], match: ["d", "D"], ctrl: true, label: "Delete" },
+  { id: "delete", operator: true, scope: "row", keys: ["Ctrl D"], match: ["d", "D"], ctrl: true, label: "Delete" },
   // Rows: what each kind's keys mean.
   { id: "logs", scope: "row", kinds: ["pods"], keys: ["l"], match: ["l"], label: "Logs of the selected pod (they follow the row you select)", bar: "logs" },
   { id: "pinLogs", scope: "row", kinds: ["pods"], keys: ["Shift L"], match: ["L", "l"], shift: true, label: "Pin the selected pod's log as its own tab", bar: "pin a log" },
   // Not a row action: Shell moves the keyboard into the logs.
   { id: "enterLogs", scope: "row", keys: ["Alt ↓"], match: ["ArrowDown"], alt: true, label: "Move the keyboard into the logs", bar: "into the logs" },
   { id: "previousLogs", scope: "row", kinds: ["pods"], keys: ["p"], match: ["p"], label: "Previous logs (the run before the last restart)", bar: "previous logs" },
-  { id: "shell", scope: "row", kinds: ["pods"], keys: ["s"], match: ["s"], label: "Shell in the selected pod", bar: "shell" },
-  { id: "scale", scope: "row", kinds: SCALABLE, keys: ["s"], match: ["s"], label: "Scale", bar: "scale" },
-  { id: "restart", scope: "row", kinds: RESTARTABLE, keys: ["r"], match: ["r"], label: "Restart every pod", bar: "restart" },
+  { id: "shell", operator: true, scope: "row", kinds: ["pods"], keys: ["s"], match: ["s"], label: "Shell in the selected pod", bar: "shell" },
+  { id: "scale", operator: true, scope: "row", kinds: SCALABLE, keys: ["s"], match: ["s"], label: "Scale", bar: "scale" },
+  { id: "restart", operator: true, scope: "row", kinds: RESTARTABLE, keys: ["r"], match: ["r"], label: "Restart every pod", bar: "restart" },
   { id: "workloadLogs", scope: "row", kinds: RESTARTABLE, keys: ["l"], match: ["l"], label: "Logs of all its pods", bar: "logs" },
   { id: "portForward", scope: "row", kinds: ["pods", "services"], keys: ["f"], match: ["f"], label: "Port-forward", bar: "port-forward" },
-  { id: "cordon", scope: "row", kinds: ["nodes"], keys: ["c"], match: ["c"], label: "Cordon the node", bar: "cordon" },
-  { id: "uncordon", scope: "row", kinds: ["nodes"], keys: ["u"], match: ["u"], label: "Uncordon the node" },
-  { id: "drain", scope: "row", kinds: ["nodes"], keys: ["r"], match: ["r"], label: "Drain the node", bar: "drain" },
-  { id: "nodeShell", scope: "row", kinds: ["nodes"], keys: ["s"], match: ["s"], label: "Shell on the node", bar: "node shell" },
+  { id: "cordon", operator: true, scope: "row", kinds: ["nodes"], keys: ["c"], match: ["c"], label: "Cordon the node", bar: "cordon" },
+  { id: "uncordon", operator: true, scope: "row", kinds: ["nodes"], keys: ["u"], match: ["u"], label: "Uncordon the node" },
+  { id: "drain", operator: true, scope: "row", kinds: ["nodes"], keys: ["r"], match: ["r"], label: "Drain the node", bar: "drain" },
+  { id: "nodeShell", operator: true, scope: "row", kinds: ["nodes"], keys: ["s"], match: ["s"], label: "Shell on the node", bar: "node shell" },
   // Ruling R38: on a secret's row, x opens the Describe tab on its first key; on a key, x reveals it.
   { id: "reveal", scope: "row", kinds: ["secrets"], keys: ["x"], match: ["x"], label: "Go to the secret's keys, then reveal the focused one", bar: "reveal" },
   // Anywhere outside a field, the editor or a terminal.
@@ -130,7 +132,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "filter", scope: "global", keys: ["/"], match: ["/"], label: "Filter rows", bar: "filter" },
   { id: "newYaml", scope: "global", keys: ["n"], match: ["n"], label: "New from YAML, on a resource list" },
   { id: "help", scope: "global", keys: ["?"], match: ["?"], label: "Show all shortcuts" },
-  { id: "deleteFocused", scope: "global", keys: ["Ctrl Del"], macKeys: ["⌘ ⌫"], label: "Delete what has the focus: a resource row (reviewed first) or a dock tab" },
+  { id: "deleteFocused", operator: true, scope: "global", keys: ["Ctrl Del"], macKeys: ["⌘ ⌫"], label: "Delete what has the focus: a resource row (reviewed first) or a dock tab" },
   // In an open review (a change, a bulk delete, a debug container or node shell ask).
   { id: "confirmReview", scope: "global", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "Confirm the open review (Enter on its focused button too)" },
   // In the logs zone: a log pane, or anything else in the dock.
@@ -238,7 +240,7 @@ const item = (id: ShortcutId, mac: boolean, text: string, keys?: readonly string
  * then the page's own. Logs: what works inside the dock. Shell: only the way out, since every
  * other key (Esc too) is the terminal's.
  */
-export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boolean = isMac()): BarItem[] {
+export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boolean = isMac(), readOnly = false): BarItem[] {
   if (zone === "shell") return [item("leaveLogs", mac, "back to the table")];
   if (zone === "logs") {
     return [
@@ -251,11 +253,12 @@ export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boo
       item("backToTable", mac, "back to the table", ["Esc", "Alt \u2191"]),
     ];
   }
-  const rows = kindKey === undefined ? [] : shortcutsFor(kindKey).filter((s) => s.scope === "row" && s.bar !== undefined && s.id !== "enterLogs");
+  // Someone without Operator is not shown the keys that would be refused.
+  const rows = kindKey === undefined ? [] : shortcutsFor(kindKey).filter((s) => s.scope === "row" && s.bar !== undefined && s.id !== "enterLogs" && !(readOnly && s.operator));
   return [
     ...rows.map((s) => item(s.id, mac, s.bar!)),
     item("enterLogs", mac, "into the logs"),
-    item("deleteFocused", mac, "delete"),
+    ...(readOnly ? [] : [item("deleteFocused", mac, "delete")]),
     item("kinds", mac, "kinds"),
     item("palette", mac, "commands"),
     item("filter", mac, "filter"),
@@ -280,7 +283,7 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
   const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
-    ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help"
+    ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
     : !monitoring || !["moveKind", "kinds", "palette", "filter", "newYaml", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
   const label = (s: Shortcut) => s.id === "apps" && installed

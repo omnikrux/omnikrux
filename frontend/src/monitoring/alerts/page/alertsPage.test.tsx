@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Plan } from "../../../api/types";
-import { AllShortcuts } from "../../../features/chrome/ShortcutBar";
+import { AllShortcuts } from "../../../features/chrome/AllShortcuts";
 import { allGroups } from "../../../features/chrome/shortcuts";
 import type { LinkOut } from "../../api/types";
 import { installFakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";

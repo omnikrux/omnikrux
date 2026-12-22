@@ -6,7 +6,7 @@
 import {
   useMutation, useQuery, useQueryClient, type QueryClient, type UseMutationResult, type UseQueryResult,
 } from "@tanstack/react-query";
-import { NETWORK_MESSAGE, UNREADABLE_ANSWER } from "../api/query";
+import { noAnswerWords, UNREADABLE_ANSWER, withLimit } from "../api/query";
 import type { QueryErrorCode, QueryRequest, QueryResponse } from "../api/types";
 import type { AlertChangeOut } from "../alerts/api";
 import type { DashboardSpec, OwnerKind, Problem } from "./schema";
@@ -221,11 +221,11 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     res = await fetch(`${BASE}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      ...(signal ? { signal } : {}),
+      signal: method === "GET" ? withLimit(signal) : signal, // a write may still be running on the server: never cut it short
     });
   } catch (err) {
     if (isAbort(err)) throw err;
-    throw new DashboardRequestError(0, "network", NETWORK_MESSAGE);
+    throw new DashboardRequestError(0, "network", noAnswerWords(err));
   }
   if (!res.ok) throw await failureOf(res);
   if (res.status === 204) return undefined as T;
@@ -233,6 +233,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     return (await res.json()) as T;
   } catch (err) {
     if (isAbort(err)) throw err;
+    if (err instanceof DOMException && err.name === "TimeoutError") throw new DashboardRequestError(0, "network", noAnswerWords(err));
     throw new DashboardRequestError(res.status, "bad_request", UNREADABLE_ANSWER);
   }
 }

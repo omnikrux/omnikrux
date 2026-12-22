@@ -56,6 +56,12 @@ describe("territories model", () => {
     const flat = flatten(buildTerritories([cl], state(), { columns: [] as [], sort: null, status: "all", text: "", namespace: null }, now));
     expect(flat.map(x => x.type)).toEqual(["band", "row", "row", "row"]);
   });
+  it("flatten lists a cluster that cannot be reached before the others", () => {
+    const [ok] = buildTerritories([cl], state(), { columns: [] as [], sort: null, status: "all", text: "", namespace: null }, now);
+    const down = { ...ok, cluster: { ...ok.cluster, id: "c2", name: "down" }, state: "error" as const, rows: [] };
+    const bands = flatten([ok, down]).flatMap((x) => (x.type === "band" ? [x.t.cluster.id] : []));
+    expect(bands).toEqual(["c2", "c1"]);
+  });
   it("flatten puts the inspector right after the inspected row, in its own cluster only", () => {
     const ts = buildTerritories([cl], state(), { columns: [] as [], sort: null, status: "all", text: "", namespace: null }, now);
     const flat = flatten(ts, { clusterId: "c1", uid: "wait" });

@@ -111,3 +111,9 @@
   animation: gone 0s 8s forwards;
 }
 @keyframes gone { to { visibility: hidden; height: 0; padding: 0; } }
+
+.skip { position: absolute; left: 8px; top: -48px; z-index: 100; padding: 8px 12px; border-radius: var(--okx-radius-sm); background: var(--surf-2); color: var(--ink); border: 1px solid var(--okx-border-strong); font: inherit; }
+.skip:focus { top: 8px; outline: 2px solid var(--focus); }
+.overlayFailed { position: fixed; inset-block-start: 56px; inset-inline: 0; margin: 0 auto; width: fit-content; max-width: calc(100vw - 24px); z-index: 60; padding: 8px 12px; border-radius: 8px; font-size: 13px; background: var(--surf); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+.overlayFailed button { margin-inline-start: 8px; padding: 3px 8px; border: 1px solid var(--rule); border-radius: 5px; background: var(--surf-2); color: var(--ink); font: inherit; cursor: pointer; }
+.overlayFailed button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

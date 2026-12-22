@@ -108,6 +108,12 @@ async def finding_for(session, d: Detection, now: datetime) -> str:
     return f.id
 
 
+class Notice(str):
+    """A bell notice text that also says whether its finding is critical."""
+
+    critical = False
+
+
 async def record(state: Any, session, m: R.Match, source: str, event_id: str, when: datetime,
                  on: set[str]) -> str | None:  # fmt: skip
     """Save one match; the notice text when a new bell notice is due, else None."""
@@ -125,7 +131,9 @@ async def record(state: Any, session, m: R.Match, source: str, event_id: str, wh
         return None
     d.finding_id = await finding_for(session, d, now)
     if await notice_due(session, m.rule_id, m.place_key, now):
-        return f"{R.RULES[m.rule_id].title}: {safe_place(source, m.place)}"
+        note = Notice(f"{R.RULES[m.rule_id].title}: {safe_place(source, m.place)}")
+        note.critical = m.severity == "critical"
+        return note
     return None
 
 
@@ -133,7 +141,7 @@ async def notify_all(state: Any, titles: list[str]) -> None:
     from omnikrux.secops.scanner import notify
 
     for title in titles:
-        await notify(state, title)
+        await notify(state, title, "critical" if getattr(title, "critical", False) else "warning")
 
 
 async def prune(session, now: datetime) -> None:

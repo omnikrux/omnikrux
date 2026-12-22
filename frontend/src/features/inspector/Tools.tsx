@@ -158,7 +158,12 @@ export function useTools({
   }, [outcome, open]);
 
   const run = (tool: ToolId) => {
-    if (!paneActive || busy !== null || denied !== null || !tools.includes(tool)) return;
+    if (!paneActive || busy !== null || !tools.includes(tool)) return;
+    // A key the person may not use says why, instead of doing nothing.
+    if (denied !== null) {
+      setOutcome({ message: denied, tone: "warn" });
+      return;
+    }
     // Every other tool would replace the editor and its unsaved text: say why not (Ruling R41).
     if (open === "edit" && unsaved.current && tool !== "edit" && tool !== "nodeShell") {
       setUnsavedNote(true);

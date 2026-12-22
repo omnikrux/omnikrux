@@ -99,14 +99,19 @@ describe("port-forward dialog", () => {
     serve((c) => {
       if (c.url === DESCRIBE_URL) return { body: describeBody({ containers: [container({ name: "web", ports: ["8080/TCP"] })] }) };
       if (c.method === "POST" && c.url === "/api/port-forwards") return { body: FORWARD };
-      if (c.url === "/api/port-forwards") return { body: [] };
+      if (c.url === "/api/port-forwards") return { body: [FORWARD] };
       if (c.url.startsWith("/api/audit")) return { body: { records: [], next_before: null } };
     });
-    const dialog = await openDialog();
+    wrap(<ActionsProvider><ForwardsMenu /><Inspector row={row} provider="gke" kindKey="pods" verbs={[]} /></ActionsProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Port-forward/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Port-forward/ });
     fireEvent.click(await within(dialog).findByRole("radio", { name: /8080/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Start forwarding" }));
     expect(await screen.findByText(/on the machine running OmniKrux, at 127\.0\.0\.1:30001/)).toBeTruthy();
     expect(screen.queryByText(/on this computer/)).toBeNull();
+    // The menu shows the very address the line above gave: no other one is invented.
+    fireEvent.click(await screen.findByRole("button", { name: "1 port-forward" }));
+    expect(within(await screen.findByRole("group", { name: "Port-forwards" })).getByText("127.0.0.1:30001 → 8080")).toBeTruthy();
   });
 
   it("says a forward has stopped even when it ended before any read listed it", async () => {

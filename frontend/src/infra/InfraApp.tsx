@@ -86,6 +86,7 @@ export default function InfraApp() {
   const [hash, setHash] = useState(() => (canvasOf(location.hash) ? "#/infra" : location.hash));
   const client = useQueryClient();
   const overview = useOverview();
+  const held = useEnvironments().data?.environments.length;
   // A person with only environment grants has no account-wide views.
   const viewer = useCan("infra", "viewer");
   const pending = useDecisions().data?.total ?? 0;
@@ -211,7 +212,8 @@ export default function InfraApp() {
     observer.observe(nav);
     return () => observer.disconnect();
   }, [hash, pending]);
-  if (o && !o.has_logins && !building && !drifting) return <div className={styles.app}><EmptyState /></div>;
+  // One rule for every tab: no account, no tabs. Build stays reachable while environments are still held (EmptyState links there).
+  if (o && !o.has_logins && (!building || held === 0)) return <div className={styles.app}><EmptyState /></div>;
 
   const view = viewOf(hash);
   const here = spending ? "spend" : grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";

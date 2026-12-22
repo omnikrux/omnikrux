@@ -68,6 +68,13 @@ def test_is_night_wraps_midnight():
     assert R.is_night(NOW, "22:00", "06:00") and not R.is_night(DAY, "22:00", "06:00")
 
 
+async def test_record_says_whether_the_notice_is_critical(sec):
+    m = R.omnikrux(rec("compliance_off"), R.Ctx())
+    async with sec.state.sessionmaker() as session:
+        note = await store.record(sec.state, session, m, "omnikrux", "c1", NOW, set(R.RULES))
+    assert note.critical is (m.severity == "critical")
+
+
 async def test_record_dedupes_makes_one_finding_and_one_notice(sec):
     state = sec.state
     m = R.omnikrux(rec("compliance_off"), R.Ctx())

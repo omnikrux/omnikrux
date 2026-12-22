@@ -1,6 +1,6 @@
 import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { requestSelectedRowFocus } from "../chrome/tableFocus";
-import { AllShortcuts } from "../chrome/ShortcutBar";
+import { AllShortcuts } from "../chrome/AllShortcuts";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 // frontend/src/features/territories/selection.test.tsx
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ import { resourceDescribe, secretDescribe } from "../../test/describe";
 import { DEPLOYMENTS, NODES, PODS, SERVICES } from "../../test/kinds";
 import { Table } from "../../test/table";
 import { ActionsProvider } from "../actions/ActionsProvider";
+import { SignedIn, SignedInGrants } from "../../api/session";
+import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 
 vi.mock("../actions/lazyCodeMirror", () => ({
   loadCodeMirror: async () => ({
@@ -945,5 +947,27 @@ describe("pending dock returns", () => {
     t.update({ territories: [territory(t.data, "syncing")] });
     expect(requestSelectedRowFocus(t.grid)).toBe(false);
     expect(t.onSelection).not.toHaveBeenCalled();
+  });
+});
+
+describe("a key only Operator may use", () => {
+  it("says why nothing happened, for a Viewer, and clears when the selection moves", () => {
+    const user = { id: "u1", kind: "user" as const, name: "Pat", email: null, method: "sso" as const, actor: "pat" };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(CLUSTERS_QUERY_KEY, [{ id: "c1", name: "c1", environment: "production" }]);
+    render(
+      <QueryClientProvider client={client}>
+        <SignedIn.Provider value={user}>
+          <SignedInGrants.Provider value={[{ role: "viewer", app: "kubernetes", scope: null }]}>
+            <div style={{ height: 600 }}><Table territories={[territory(rows(3))]} kind={PODS} onRetry={() => {}} onOpenShell={() => {}} /></div>
+          </SignedInGrants.Provider>
+        </SignedIn.Provider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(podRow("pod-0"));
+    fireEvent.keyDown(podRow("pod-0"), { key: "s" });
+    expect(screen.getByText("You have Viewer on n in c1. This needs Operator.")).toBeTruthy();
+    fireEvent.keyDown(podRow("pod-0"), { key: "ArrowDown" });
+    expect(screen.queryByText(/This needs Operator/)).toBeNull();
   });
 });

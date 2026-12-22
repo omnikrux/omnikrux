@@ -97,6 +97,17 @@ describe("Cloud", () => {
     expect(await screen.findByText(/login removed/)).toBeTruthy();
   });
 
+  it("shows the same empty state on Drift, and on Build with no environments (ops-R13)", async () => {
+    ov = overview({ has_logins: false, accounts: [] });
+    envs = [];
+    location.hash = "#/infra/drift";
+    show();
+    expect(await screen.findByText("No cloud accounts yet")).toBeTruthy();
+    location.hash = "#/infra/build";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("No cloud accounts yet")).toBeTruthy();
+  });
+
   it("scrolls the view bar, not the page, to the current view, on load and on change", async () => {
     // A bar 100 px wide at the left edge; the links sit further right, as on a narrow screen.
     const right: Record<string, number> = { Build: 340, Grade: 460 };

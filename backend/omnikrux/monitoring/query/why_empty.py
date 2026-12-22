@@ -102,6 +102,8 @@ MISSING_LABELS = (
     "This Loki has no streams with {labels} for this project in the last 30 days, so nothing "
     "sends these logs to it now."
 )
+LABELS_HERE = " Labels here: {names}."
+MAX_LABELS_SHOWN = 15
 NO_STREAMS = "No log streams in this Loki match {selector} for this project in the last 30 days."
 OLDER_LINES = (
     "No lines in this time range. The newest matching line is {age} old: try a longer range."
@@ -390,9 +392,10 @@ async def _loki(
         labels = set(await connector.label_names(t, matchers=matchers, start=since, end=now))
         missing = [name for name in needed if name not in labels]
         if missing:
-            return WhyEmptyOut(
-                reason="missing_labels", message=MISSING_LABELS.format(labels=labels_words(missing))
-            )
+            message = MISSING_LABELS.format(labels=labels_words(missing))
+            if labels:
+                message += LABELS_HERE.format(names=", ".join(sorted(labels)[:MAX_LABELS_SHOWN]))
+            return WhyEmptyOut(reason="missing_labels", message=message)
     streams = await connector.stream_count(t, selector, matchers=matchers, start=since, end=now)
     if streams == 0:
         return WhyEmptyOut(reason="no_streams", message=NO_STREAMS.format(selector=selector))

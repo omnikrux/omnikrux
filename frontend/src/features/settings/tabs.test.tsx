@@ -37,16 +37,25 @@ it("groups the pages, with one page per installed app in rail order", async () =
 it("each page has its own address, and Back returns to the earlier one", async () => {
   hub(); view();
   await waitFor(() => expect(appNames()).toHaveLength(4));
-  fireEvent.click(link("Security"));
+  fireEvent.click(link("Secret key"));
   expect(location.hash).toBe("#/settings/encryption");
-  expect(screen.getByRole("heading", { name: "Security" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Secret key" })).toBeTruthy();
   fireEvent.click(link("Kubernetes"));
   expect(current()).toBe("Kubernetes");
   expect(location.hash).toBe("#/settings/kubernetes");
-  expect(screen.queryByRole("heading", { name: "Security" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Secret key" })).toBeNull();
   history.replaceState(null, "", "/#/settings/encryption");
   fireEvent(window, new PopStateEvent("popstate"));
-  await waitFor(() => expect(current()).toBe("Security"));
+  await waitFor(() => expect(current()).toBe("Secret key"));
+});
+
+it("a link to Cloud accounts opens it even from another page (ops-R11)", async () => {
+  hub(); view();
+  await waitFor(() => expect(appNames()).toHaveLength(4));
+  fireEvent.click(link("Kubernetes"));
+  history.replaceState(null, "", "/#/settings/cloud-accounts");
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  await waitFor(() => expect(current()).toBe("Cloud accounts"));
 });
 
 it("a stopped app keeps its page with a note and no settings", async () => {

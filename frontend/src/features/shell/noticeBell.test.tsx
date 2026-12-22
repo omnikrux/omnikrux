@@ -33,7 +33,7 @@ it("counts unread in the badge and lists newest first with app, title and link",
   const items = screen.getAllByRole("listitem");
   expect(items[0].textContent).toContain("Task 2");
   expect(items[0].textContent).toContain("Calendar");
-  expect(items[0].querySelector("a")!.getAttribute("href")).toBe("/#/calendar/task/2");
+  expect(items[0].querySelector("a")!.getAttribute("href")).toBe("#/calendar/task/2");
   expect(items[1].textContent).toContain("Task 1");
 });
 
@@ -49,14 +49,14 @@ it("names the Cloud app, never its internal id", async () => {
 });
 
 it("says how serious each notice is", async () => {
-  list = [notice(1, { level: "warning" }), notice(2, { level: "info" })];
+  list = [notice(1, { level: "warning" }), notice(2, { level: "info" }), notice(3, { level: "critical" })];
   fakeHub({ "GET /notices": () => ({ notices: list }) });
   stubBrowser("default");
   render(<NoticeBell />);
-  await screen.findByRole("button", { name: "Notices, 2 unread" });
+  await screen.findByRole("button", { name: "Notices, 3 unread" });
   await open();
   const words = screen.getAllByRole("listitem").map((li) => li.querySelector("[data-level]")!.textContent);
-  expect(words.sort()).toEqual(["Info", "Warning"]);
+  expect(words.sort()).toEqual(["Critical", "Info", "Warning"]);
 });
 
 it("a new notice after a poll shows on top, and Mark all read clears the badge", async () => {

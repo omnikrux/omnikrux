@@ -113,6 +113,7 @@ describe("command palette", () => {
       row.dispatchEvent(event);
     });
     expect(event.defaultPrevented).toBe(true); // the browser's own Ctrl K doesn't fire
+    await waitFor(() => expect(palette()).not.toBeNull());
     expect(palette()!.getAttribute("aria-label")).toBe("Commands");
     expect(document.activeElement).toBe(input());
     fireEvent.keyDown(input(), { key: "Escape" });
@@ -332,6 +333,14 @@ describe("search across the apps", () => {
     expect(f).not.toHaveBeenCalled();
     fireEvent.change(input(), { target: { value: "zzzz" } });
     expect(await within(palette()!).findByText("Not read: Other apps.")).toBeTruthy();
+  });
+  it("shows what this console knows at once, without waiting for the other apps", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<CommandPalette mode="all" kinds={[]} selection={null} placesOnly places={[{ id: "person:1", group: "People", label: "Zelda Fitz", keywords: ["Zelda Fitz"], run: () => {} }]} onKind={() => {}} onRowAction={() => {}} onAudit={() => {}} onClose={() => {}} />);
+    fireEvent.change(input(), { target: { value: "zelda" } });
+    expect(within(palette()!).getByText("Zelda Fitz")).toBeTruthy();
+    expect(await within(palette()!).findByText("Asking the other apps…")).toBeTruthy();
+    expect(within(palette()!).getByText("Zelda Fitz")).toBeTruthy();
   });
   it("does not say 'Nothing matches' while the other apps are still asked", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));

@@ -61,6 +61,14 @@ describe("shortcut registry", () => {
     expect(barFor("pods", "shell", false).map((b) => [b.keys.join(" "), b.text])).toEqual([["Alt ↑", "back to the table"]]);
   });
 
+  it("the bar keeps back the keys a person without Operator cannot use", () => {
+    const ids = (readOnly: boolean) => barFor("pods", "table", false, readOnly).map((b) => b.id);
+    expect(ids(false)).toContain("shell");
+    expect(ids(false)).toContain("deleteFocused");
+    expect(ids(true)).not.toContain("shell");
+    expect(ids(true)).not.toContain("deleteFocused");
+    expect(ids(true)).toContain("enterLogs");
+  });
   it("the pods table bar reads short words", () => {
     const texts = barFor("pods", "table", false).map((b) => b.text);
     const order = ["logs", "pin a log", "previous logs", "into the logs", "delete"];

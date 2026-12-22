@@ -1,3 +1,4 @@
+import { markRow } from "./markRow";
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "../../api/clusterLifecycle";
@@ -8,13 +9,13 @@ import { ActionsProvider } from "../actions/ActionsProvider";
 import { ViewBoundary } from "./lazyView";
 import { focusTableRow } from "../chrome/pageKeys";
 import { useKeyboardZone } from "../chrome/useKeyboardZone";
-import { AllShortcuts, ShortcutBar } from "../chrome/ShortcutBar";
+import { ShortcutBar } from "../chrome/ShortcutBar";
 import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
 import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
-import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
+import { usePaletteKeys, type PaletteMode } from "../palette/usePaletteKeys";
 import { parseHash, settingsHash, type SettingsTab } from "../../route";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
@@ -85,6 +86,10 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
+const loadPalette = () => import("../palette/CommandPalette");
+// Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
+const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
+const AllShortcuts = lazy(() => import("../chrome/AllShortcuts").then(m => ({ default: m.AllShortcuts })));
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 // The pill and the window load after the first paint: the startup bundle holds only the stores, the hook and the key.
@@ -152,6 +157,9 @@ export function Shell() {
   const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
   const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
   const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : ws.app === "today" || ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
+  // The tab says where you are, so several OmniKrux tabs can be told apart.
+  const pageTitle = APPS.find((a) => a.id === current)?.title;
+  useEffect(() => { document.title = (pageTitle ? pageTitle + " · " : "") + "OmniKrux"; }, [pageTitle]);
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
   const email = current === "email";
@@ -187,6 +195,7 @@ export function Shell() {
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
   // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s, Kubernetes only: elsewhere the list is read again
   // when a view mounts) and removals made here; the server closes the removed cluster's sockets itself.
+  useEffect(() => { loadPalette().catch(() => undefined); }, []);
   useEffect(() => clusterLifecycle(client).subscribe(id => void forgetClusterForwards(client, id)), [client]);
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
@@ -324,7 +333,7 @@ export function Shell() {
       .filter(([tab]) => (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
       .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
     ...(appById("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
-    ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); } })),
+    ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); markRow(p.name); } })),
     ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
       run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),
@@ -383,13 +392,15 @@ export function Shell() {
   return (
     <ActionsProvider>
       <div className={s.shell}>
-        <Rail app={current} apps={hubApps} onSelect={switchApp} />
+        {/* A button, not a link: the address is the router's. */}
+        <button type="button" className={s.skip} onClick={() => main.current?.focus()}>Skip to main content</button>
+        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={!grants || canDo(grants, "omnikrux", "auditor")} />
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
-            onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…" })} />
+            onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
           {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
@@ -444,14 +455,14 @@ export function Shell() {
         </div>
       </div>
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
-      {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
+      {help && <Suspense fallback={null}><AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} /></Suspense>}
+      {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
-        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}
+        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></ViewBoundary>}
     </ActionsProvider>
   );
 }

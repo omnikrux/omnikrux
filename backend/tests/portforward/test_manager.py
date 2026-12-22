@@ -216,7 +216,8 @@ async def test_bind_address_defaults_to_loopback(env):
         everywhere = await manager.start(env.request(), "local")
         assert manager.bound_addresses(everywhere.id) == [("0.0.0.0", everywhere.local_port)]
         assert everywhere.address == f"127.0.0.1:{everywhere.local_port}"  # as published
-        assert everywhere.published is True
+        assert everywhere.published is False  # no published host configured: no promise
+        assert manager.list()[0].address == everywhere.address  # banner and menu read one string
     finally:
         await manager.close()
 
