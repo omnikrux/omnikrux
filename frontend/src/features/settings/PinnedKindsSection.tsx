@@ -239,7 +239,7 @@ export function PinnedKindsSection({ kinds }: { kinds: readonly KindInfo[] | und
           }
           if (e.key === "Enter" && open && at >= 0) { e.preventDefault(); add(options[at].key); }
         }}/>
-      {open && <div id={`${id}-options`} role="listbox" aria-label="Add a kind" className={s.options}>
+      {open && <div ref={el => el?.scrollIntoView?.({ block: "nearest" })} id={`${id}-options`} role="listbox" aria-label="Add a kind" className={s.options}>
         {options.length === 0 ? <p>No kind matches</p> : options.map((k, i) => <div key={k.key} id={`${id}-option-${i}`}
           role="option" aria-selected={i === at} onMouseDown={e => e.preventDefault()} onClick={() => add(k.key)}>{kindTitle(k)}{options.some(o => o !== k && kindTitle(o) === kindTitle(k)) && <small> {k.key}</small>}</div>)}
       </div>}
