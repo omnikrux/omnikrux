@@ -1,6 +1,8 @@
 // The draft a dashboard left behind, offered back when it opens; and, in edit mode, the line that
 // says this browser isn't keeping drafts.
 import { useId, type RefObject } from "react";
+import { changeWords } from "../changeWords";
+import type { DashboardSpec } from "../schema";
 import type { StoredDraft } from "./draftStore";
 import s from "./Drafts.module.css";
 
@@ -16,11 +18,19 @@ export function draftTime(ms: number, now = Date.now()): string {
   return sameDay ? time : `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
 }
 
+/** D Mon HH:MM (local time), the day always included. */
+export function dateTime(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
 /** Said under the banner once Edit was pressed while the draft is still offered. */
 export const CHOOSE_DRAFT = "Restore the draft or discard it before editing.";
 
-export function DraftBanner({ draft, version, onRestore, onDiscard, restoreRef, asked = false }: {
+export function DraftBanner({ draft, current, version, onRestore, onDiscard, restoreRef, asked = false }: {
   draft: StoredDraft;
+  /** The dashboard as saved now: the draft is described against it. */
+  current: DashboardSpec;
   /** The dashboard's current saved version. */
   version: number;
   onRestore(): void;
@@ -30,10 +40,12 @@ export function DraftBanner({ draft, version, onRestore, onDiscard, restoreRef, 
   asked?: boolean;
 }) {
   const askedId = useId();
+  const words = changeWords(current, draft.draft);
   return (
     <div role="region" aria-label="Unsaved draft" className={s.banner}>
       <div className={s.bannerText}>
         <p className={s.line}>You have unsaved changes from {draftTime(draft.savedAt)}.</p>
+        {words.length > 0 && <p className={s.line}>{words.slice(0, 3).join(". ")}{words.length > 3 ? `. ${words.length - 3} more.` : "."}</p>}
         {draft.baseVersion < version && <p className={s.line}>The dashboard was saved again since then (version {version}).</p>}
         {asked && <p id={askedId} className={s.line}>{CHOOSE_DRAFT}</p>}
       </div>

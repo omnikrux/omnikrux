@@ -7,9 +7,8 @@ import { useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { getVersion, useVersions, versionsKey, type DashboardOut, type DashboardRequestError, type VersionDetailOut, type VersionOut } from "../api";
-import { draftTime } from "../drafts/DraftBanner";
-import { JsonDiff } from "../JsonDiff";
-import { dashboardJson } from "../schema";
+import { dateTime } from "../drafts/DraftBanner";
+import { ChangedInWords } from "../ChangedInWords";
 import { RestoreDialog } from "./RestoreDialog";
 import s from "./VersionsTab.module.css";
 
@@ -26,7 +25,7 @@ const origin = (v: VersionOut): string => {
   }
 };
 const panelsText = (n: number) => (n === 1 ? "1 panel" : `${n} panels`);
-const savedTime = (iso: string) => { const ms = Date.parse(iso); return Number.isNaN(ms) ? iso : draftTime(ms); };
+const savedTime = (iso: string) => { const ms = Date.parse(iso); return Number.isNaN(ms) ? iso : dateTime(ms); };
 
 /** One version's document; the current one is the dashboard's own. */
 function useVersionDoc(dashboard: DashboardOut, n: number) {
@@ -53,7 +52,7 @@ function Comparison({ dashboard, a, b, onClose }: { dashboard: DashboardOut; a: 
           <button type="button" className={s.btn} onClick={() => { older.retry(); newer.retry(); }}>Try again</button>
         </div>
       ) : older.spec && newer.spec ? (
-        <JsonDiff before={dashboardJson(older.spec)} after={dashboardJson(newer.spec)} beforeLabel={`Version ${a}`} afterLabel={`Version ${b}`} />
+        <ChangedInWords before={older.spec} after={newer.spec} beforeLabel={`Version ${a}`} afterLabel={`Version ${b}`} none="These two versions are the same." />
       ) : (
         <p className={s.note} role="status">Loading the versions…</p>
       )}

@@ -483,7 +483,7 @@ describe("The JSON tab", () => {
     await user.click(viewTab("JSON"));
     expect((await editorField()).value).toBe(bad);
   });
-  it("the conflict review's Save over it refuses JSON text that doesn't apply", async () => {
+  it("the conflict review's Save mine over it refuses JSON text that doesn't apply", async () => {
     const { user, area, api } = await editingJson();
     // Saved somewhere else meanwhile: this save is refused (409) and reviewed.
     api.state.dashboards.d1.out = { ...api.state.dashboards.d1.out, version: 2 };
@@ -492,13 +492,13 @@ describe("The JSON tab", () => {
     await user.keyboard("{Control>}s{/Control}");
     const review = await screen.findByRole("button", { name: "Review differences" });
     expect(puts(api)).toHaveLength(1);
-    // Then the JSON goes invalid, and Save over it is confirmed.
+    // Then the JSON goes invalid, and Save mine over it is confirmed.
     const bad = changed((d) => { d.panels[1].title = "Failures"; d.panels[0].layout.w = 1; });
     type(area, bad);
     await waitFor(() => expect(statusLine().textContent).toMatch(/^✗/));
     await user.click(review);
     const dialog = await screen.findByRole("dialog", { name: "Saved version 2 and your draft" });
-    const over = within(dialog).getByRole("button", { name: "Save over it" });
+    const over = within(dialog).getByRole("button", { name: "Save mine over it" });
     await waitFor(() => expect(over.getAttribute("aria-disabled")).toBeNull());
     await user.click(over);
     // Nothing is sent, the text stays, and the edit bar says why.

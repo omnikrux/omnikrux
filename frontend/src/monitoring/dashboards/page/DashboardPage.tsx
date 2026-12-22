@@ -563,6 +563,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   useLayoutEffect(() => {
     if (wasEditing.current && !isEditing) {
       setAskDiscard(null);
+      if (conflictSeen.current) {
+        conflictSeen.current = false;
+        void refreshAfterDashboardChange(client);
+      }
       setSearching(false);
       setRailFocus(null);
       editButton.current?.focus();
@@ -676,6 +680,9 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   // The conflict review closed because the draft itself was refused (422): the keyboard goes to
   // Show in JSON, or Save dashboard.
   const conflictShown = editor.conflict !== null;
+  // A conflict means the saved dashboard moved on: when this edit ends, the tree and this page read it again.
+  const conflictSeen = useRef(false);
+  if (conflictShown) conflictSeen.current = true;
   const hadConflict = useRef(conflictShown);
   const showInJson = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -965,7 +972,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
         afterTitle={offer.draft && !editing
-          ? <DraftBanner draft={offer.draft} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}
+          ? <DraftBanner draft={offer.draft} current={dashboard.spec} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}
               restoreRef={restoreButton} asked={askedDraft} />
           : undefined}
         editControls={editing
@@ -997,7 +1004,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       <p className={s.transferDone} role="status">{updatedText ?? ""}</p>
       {showRefusal && <p className={s.copyProblem} role="alert">{UPDATE_REFUSED}</p>}
       {editing && conflict !== null && (
-        <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} saving={editor.saving} error={otherError}
+        <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} base={editing.base} saving={editor.saving} error={otherError}
           onSaveOver={(version, base) => { void editor.saveOver(version, base); }} />
       )}
       {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED)
