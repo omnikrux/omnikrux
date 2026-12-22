@@ -23,10 +23,10 @@ export function SettingsCard({ children, footer, padded = true }: { children: Re
 }
 
 /** The footer of a card that saves: status text left, one primary Save right. Save is on only when something changed. */
-export function SaveFooter({ label, dirty, busy, done, problem }: { label: string; dirty: boolean; busy?: boolean; done?: boolean; problem?: string | null }) {
+export function SaveFooter({ label, name, dirty, busy, done, problem }: { label: string; name?: string; dirty: boolean; busy?: boolean; done?: boolean; problem?: string | null }) {
   return <>
     {problem ? <span className={s.status} data-problem role="alert">{problem}</span> : done && !dirty ? <span className={s.status} role="status">Saved.</span> : <span className={s.status} />}
-    <button type="submit" className={s.save} disabled={!dirty || busy}>{busy ? "Saving…" : label}</button>
+    <button type="submit" className={s.save} aria-label={name} disabled={!dirty || busy}>{busy ? "Saving…" : label}</button>
   </>;
 }
 

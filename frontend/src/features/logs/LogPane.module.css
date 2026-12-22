@@ -1,6 +1,7 @@
 /* The log pane, after the dock in the Territories mockup: quiet chrome, mono lines, one warm
    accent for search hits, and the match rail as the thing the eye finds first. */
 .pane {
+  container: logpane / inline-size;
   --log-bg: #05070c;
   --log-ink: #b8c0d4;
   --hit: rgba(242, 193, 78, 0.28);
@@ -16,13 +17,13 @@
   font-size: 13px;
 }
 
-/* Identity and toolbar: two rows, or one row from 1280 wide (path and container, search, buttons). */
+/* Identity and toolbar: two rows, or one row from 900 wide (the pane, not the window: side by side panes are narrow) (path and container, search, buttons). */
 .top {
   flex: none;
   min-width: 0;
 }
 
-@media (min-width: 1280px) {
+@container logpane (min-width: 900px) {
   .top {
     display: flex;
     align-items: center;
@@ -142,7 +143,7 @@
 /* In a narrow pane the toggles wrap under a full-width search box. */
 .search {
   flex: 1 1 260px;
-  min-width: 0;
+  min-width: 140px;
   height: 28px;
   box-sizing: border-box;
   display: flex;

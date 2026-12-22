@@ -370,6 +370,8 @@ function Frame({
   onClose?: () => void;
   children: ReactNode;
 }) {
+  // Said in plain sight: a greyed button only carries its reason in a tooltip.
+  const denied = useOperatorDenied()(row.cluster_id, row.namespace);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const id = useId();
   const sectionRef = useRef<HTMLElement>(null);
@@ -471,6 +473,7 @@ function Frame({
           )}
         </div>
       </div>
+      {denied && row.kind !== "Event" && <p className={s.roleNote} role="note">{denied}</p>}
       {strip}
       <div
         role="tabpanel"

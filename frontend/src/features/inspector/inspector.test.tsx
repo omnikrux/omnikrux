@@ -466,6 +466,31 @@ const deployment = resourceDescribe({
 });
 
 describe("resource inspector", () => {
+  it("does not show a used volume claim as failing, and keeps a file's line breaks", () => {
+    const { container: root } = render(<ResourceDescribeView clusterId="c1" data={resourceDescribe({
+      kind_key: "persistentvolumeclaims", kind: "PersistentVolumeClaim",
+      conditions: [{ type: "Unused", status: "False", reason: "PodUsingPVC", message: null }],
+      sections: [{ title: "Data", columns: ["Key", "Value"], rows: [[{ text: "app.conf", link: null, cls: null }, { text: "a=1\nb=2", link: null, cls: null }]], note: null }],
+    })} />);
+    expect(root.querySelector('li[data-tone="ok"]')).not.toBeNull();
+    expect(root.querySelector('li[data-tone="bad"]')).toBeNull();
+    expect(screen.getByText(/a=1/).tagName).toBe("SPAN");
+  });
+
+  it("shows a failed Job as bad, a completed one as ok, and leaves Events out of an Event", () => {
+    const job = (type: string, status: string, kind_key = "jobs.batch") => resourceDescribe({
+      kind_key, kind: "Job", conditions: [{ type, status, reason: null, message: null }],
+    });
+    const { container: root, rerender } = render(<ResourceDescribeView clusterId="c1" data={job("Failed", "True")} />);
+    expect(root.querySelector('li[data-tone="bad"]')).not.toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Complete", "True")} />);
+    expect(root.querySelector('li[data-tone="bad"]')).toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Suspended", "True")} />);
+    expect(root.querySelector('li[data-tone="warn"]')).not.toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Complete", "True", "events")} />);
+    expect(screen.queryByText("ScalingReplicaSet")).toBeNull();
+  });
+
   it("shows clear, active, and unknown Node pressure conditions", () => {
     const { rerender } = render(<ResourceDescribeView clusterId="c1" data={resourceDescribe({
       kind_key: "nodes", kind: "Node", namespace: null,

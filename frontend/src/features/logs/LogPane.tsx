@@ -17,7 +17,7 @@ import k from "../chrome/key.module.css";
 import { LOG_CAPACITY, isMarker, type LogItem } from "./logBuffer";
 import { splitMatches, stepMatch, useLogSearch } from "./logSearch";
 import { formatTs } from "./logTime";
-import { useLogStream, type LogStreamStatus } from "./useLogStream";
+import { TAIL_LINES, useLogStream, type LogStreamStatus } from "./useLogStream";
 import s from "./LogPane.module.css";
 
 /** Row heights; keep in step with `.line` and `.sep` in LogPane.module.css. */
@@ -217,7 +217,7 @@ function targetOf(session: LogSession): string {
  * `note`: why the follow log still shows its last pod, announced under the header.
  *
  * Retargeted in place (the follow log moving to another pod), it reads the new pod's container
- * from the start, following, and keeps the reader's search, wrap and timestamps (and the focus).
+ * from the start, following, clears the search, and keeps wrap and timestamps (and the focus).
  */
 export function LogPane({ session, active = true, visible = true, note = null }: {
   session: LogSession;
@@ -243,9 +243,10 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     setPrevious(session.previous ?? false);
     setFollow(true);
     setCurrentSeq(null);
+    setQuery(""); // the old pod's search would show 0 of 0 on the new pod
   }
 
-  const { buffer, status, message, retry } = useLogStream({
+  const { buffer, status, message, retry, tailFull } = useLogStream({
     cluster: session.clusterId,
     namespace: session.namespace,
     pod: session.pod,
@@ -494,7 +495,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
             <span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("searchLogs")[0]}</span>
           ) : (
             <>
-              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}`}</span>
+              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}${tailFull ? " in the lines shown" : ""}`}</span>
               <button
                 type="button"
                 className={s.case}
@@ -529,6 +530,12 @@ export function LogPane({ session, active = true, visible = true, note = null }:
       </div>
       {/* Always there (empty, it takes no room), so a new note is announced. */}
       <p className={s.note} role="status">{note}</p>
+
+      {tailFull && buffer.evicted === 0 && (
+        <div className={s.notice}>
+          {`This log opened at ${session.selector ? "the" : "its"} last ${count(TAIL_LINES)} lines${session.selector ? " of each pod" : ""}. Older lines are not shown.`}
+        </div>
+      )}
 
       {buffer.evicted > 0 && (
         <div className={s.notice}>

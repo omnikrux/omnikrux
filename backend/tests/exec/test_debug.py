@@ -165,7 +165,18 @@ async def test_debug_container_that_stops_fails_without_waiting(api, fake_api):
         await add_debug_container(api, "demo", "web-a", target=None, image="scratch:1")
 
     assert e.value.message == "The debug container stopped before it started (StartError)."
-    assert reads_of(fake_api, "/api/v1/namespaces/demo/pods/web-a") == 1
+    assert reads_of(fake_api, "/api/v1/namespaces/demo/pods/web-a") == 2  # the first read, one poll
+
+
+async def test_debug_container_on_a_finished_pod_says_why(api, fake_api):
+    done = pod("web-a")
+    done["status"]["phase"] = "Failed"
+    fake_api.pods[("demo", "web-a")] = done
+
+    with pytest.raises(DebugError) as e:
+        await add_debug_container(api, "demo", "web-a", target=None, image="busybox:1.36")
+
+    assert e.value.message == "This pod has finished, a debug container needs a running pod."
 
 
 def test_a_full_node_says_so_with_its_real_limit():
