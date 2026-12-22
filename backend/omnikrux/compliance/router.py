@@ -156,6 +156,13 @@ async def process(request: Request) -> dict:
     }  # fmt: skip
 
 
+@router.get("/scans/running")
+async def running(request: Request) -> dict | None:
+    """What a scan in progress is reading, or null when none runs."""
+    progress = getattr(request.app.state, "progress", None)
+    return progress.out() if progress else None
+
+
 @router.get("/scans/{scan_id}")
 async def evidence(scan_id: str, request: Request) -> dict:
     """One scan as it was kept: what the hub said and every result."""

@@ -430,3 +430,24 @@ async def test_a_hub_failure_reaches_the_browser_as_bad_gateway(comp, app_for):
         comp.hub.on_refused = (status, {"code": "x"})
         answer = await admin.post("/api/compliance/on")
         assert answer.status_code == 502, status
+
+
+async def test_a_running_scan_says_what_it_is_reading_and_clears_after(comp, app_for):
+    admin = await app_for()
+    assert (await admin.get("/api/compliance/scans/running")).json() is None
+    seen = []
+    real = scan.security.read
+
+    async def peek(state, clusters):
+        seen.append((await admin.get("/api/compliance/scans/running")).json())
+        return await real(state, clusters)
+
+    scan.security.read = peek
+    try:
+        assert (await admin.post("/api/compliance/scans")).status_code == 200
+    finally:
+        scan.security.read = real
+    mid = seen[0]
+    assert mid["total"] == 8 and mid["done"] >= 2  # the hub facts and the clusters are read first
+    assert "Security settings" in mid["reading"]
+    assert (await admin.get("/api/compliance/scans/running")).json() is None

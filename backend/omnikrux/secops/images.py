@@ -94,7 +94,7 @@ async def read_clusters(state: Any) -> tuple[list[dict], list[tuple[str, str, st
                 (
                     "cluster:hub",
                     "cluster",
-                    "The hub can't be reached, so running images were not read.",
+                    "OmniKrux did not answer the request for running images, so they were not read. The next scan tries again.",
                 )
             ],
             False,

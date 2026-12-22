@@ -195,11 +195,12 @@ async def test_pto_belongs_to_me_and_blocks_removing_me(cal):
     assert len(audits) == 3 and all("SECRET" not in str(a) for a in audits)
 
 
-async def test_settings_have_defaults_and_are_checked(cal):
+async def test_settings_start_empty_and_are_checked(cal):
+    # No invented allowance (work-R7): empty until the person sets it.
     assert (await cal.client.get(f"{API}/oncall-settings")).json() == {
         "handover": "09:00",
-        "pto_days": 25,
-        "national_days": 10,
+        "pto_days": None,
+        "national_days": None,
     }
     saved = await cal.client.put(
         f"{API}/oncall-settings", json={"handover": "08:30", "pto_days": 21, "national_days": 12}
@@ -245,7 +246,7 @@ def test_old_shifts_are_kept_and_linked_to_people(tmp_path):
     assert set(contact) == {("", "", "", 0)}
 
 
-def test_national_days_setting_is_added_and_old_data_kept(tmp_path):
+def test_national_days_setting_is_not_invented_and_old_data_kept(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     with engine.begin() as conn:
         upgrade_chain(conn, CALENDAR_CHAIN, "c0005")
@@ -259,7 +260,7 @@ def test_national_days_setting_is_added_and_old_data_kept(tmp_path):
         upgrade_chain(conn, CALENDAR_CHAIN)
         settings = dict(conn.execute(text("SELECT key, value FROM calendar_settings")).all())
         kinds = conn.execute(text("SELECT kind FROM calendar_pto")).all()
-    assert settings == {"pto_days": "21", "national_days": "10"}
+    assert settings == {"pto_days": "21"}
     assert [tuple(k) for k in kinds] == [("sick",)]
 
 

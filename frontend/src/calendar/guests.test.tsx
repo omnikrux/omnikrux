@@ -32,7 +32,7 @@ function show(event: EventOut | null, calendar = cal(), refuse = false) {
   }));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <EventPanel calendars={[calendar]} event={event} day="2026-12-09" zone="UTC" channels={undefined} onOpenChannels={vi.fn()} onClose={vi.fn()} onChanged={vi.fn()} />
+      <EventPanel calendars={[calendar]} event={event} day="2026-12-09" zone="UTC" channels={undefined} onOpenChannels={vi.fn()} onOpenSettings={vi.fn()} onClose={vi.fn()} onChanged={vi.fn()} />
     </QueryClientProvider>,
   );
 }

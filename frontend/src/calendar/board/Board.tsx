@@ -95,6 +95,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                         <div className={styles.cardMoves}>
                           <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
                           <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
+                          {index < COLUMNS.length - 2 && lastKey && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Move ${t.title} to ${name(lastKey)}`} title={`Move to ${name(lastKey)}`} onClick={() => void move(t, lastKey, "next")}>✓</button>}
                         </div>
                       </div>
                       {(t.label || t.due_date) && (
@@ -127,7 +128,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
       </div>
       )}
       {/* Always in the page, so a screen reader announces the text when it changes. */}
-      <div role="status" className={toast ? styles.notice : undefined}>{toast}</div>
+      <div role="status" className={toast ? `${styles.notice} ${styles.noticeCorner}` : undefined}>{toast}</div>
     </div>
   );
 }

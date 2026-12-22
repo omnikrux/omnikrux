@@ -68,6 +68,9 @@ export interface SecurityRead { clusters: Record<string, ClusterRead>; cloud: { 
 const PROCESS = ["compliance", "process"];
 // The library ships with the app: it changes only with a new version.
 export const useLibrary = () => useQuery({ queryKey: ["compliance", "controls"], queryFn: () => getJson<Library>("/api/compliance/controls"), staleTime: Infinity });
+export interface ScanRunning { started_at: string; done: number; total: number; reading: string[] }
+/** What a scan in progress is reading; asked every second while `on`. */
+export const useScanRunning = (on: boolean) => useQuery({ queryKey: [...PROCESS, "running"], enabled: on, refetchInterval: 1000, queryFn: () => getJson<ScanRunning | null>("/api/compliance/scans/running") });
 export const useProcess = () => useQuery({ queryKey: PROCESS, queryFn: () => getJson<Process>("/api/compliance/process") });
 export const useEvidence = (id: string | undefined) => useQuery({ queryKey: ["compliance", "scan", id], queryFn: () => getJson<Evidence>(`/api/compliance/scans/${encodeURIComponent(id!)}`), staleTime: Infinity, enabled: !!id });
 

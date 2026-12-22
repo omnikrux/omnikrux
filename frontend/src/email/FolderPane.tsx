@@ -84,7 +84,7 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
   const labels = accounts.filter((a) => a.provider === "google").flatMap((a) => a.folders.filter((f) => f.role === "label").map((f) => ({ a, f })));
   return (
     <nav className={s.folders} aria-label="Folders">
-            <button type="button" className={s.primary} onClick={onCompose} disabled={accounts.length === 0} title={accounts.length === 0 ? "Connect an account first" : undefined}>Write</button>
+      {accounts.length > 0 && <button type="button" className={s.primary} onClick={onCompose}>Write</button>}
       {item("All inboxes", { kind: "inbox" }, unread)}
       {item("Flagged", { kind: "flagged" })}
       {item("Snoozed", { kind: "snoozed" })}

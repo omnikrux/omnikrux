@@ -464,7 +464,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const empty = () => {
     if (accountsQ.isSuccess && accounts.length === 0) return (
       <div className={s.empty}><h2>No mail accounts yet</h2><p>Connect an account in Settings to read your mail here.</p>
-        <button type="button" className={s.primary} onClick={() => onOpenSettings("mail-accounts")}>Manage accounts in Settings</button></div>
+        <button type="button" className={s.primary} onClick={() => onOpenSettings("mail-accounts")}>Connect an account</button></div>
     );
     if (loading) return (
       <div className={s.empty} role="status"><h2>Fetching mail from {fetching.length} {fetching.length === 1 ? "account" : "accounts"}</h2>
