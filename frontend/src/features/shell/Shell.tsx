@@ -407,7 +407,7 @@ export function Shell() {
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
-          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-dock={dock.state.sessions.length > 0 || undefined}>
+          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={dock.state.sessions.length > 0 || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
             {kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
