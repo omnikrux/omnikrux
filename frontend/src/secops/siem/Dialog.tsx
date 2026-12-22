@@ -16,7 +16,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1]?.focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0]?.focus(); }
   };
   return (
-    <div className={c.scrim} onKeyDown={trap}>
+    <div className={`okx-scrim ${c.scrim}`} onKeyDown={trap}>
       <div ref={box} className={c.dlg} style={wide ? { width: "min(720px, 100%)" } : undefined} role="dialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
         {children}

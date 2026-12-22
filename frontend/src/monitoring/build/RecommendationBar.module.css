@@ -1,5 +1,5 @@
 /* The recommendation bar (D1): a soft lilac strip with the suggestion, Apply and a dismiss. It
-   rises in once, over half a second, and not at all under reduced motion. Territories tokens only. */
+   appears at once. Territories tokens only. */
 
 .wrap {
   margin: 10px 14px 0;
@@ -15,7 +15,6 @@
   background: color-mix(in srgb, var(--focus) 7%, transparent);
   color: var(--ink-2);
   font-size: 13px;
-  animation: rise 0.5s ease;
 }
 
 .icon {
@@ -79,20 +78,3 @@
   margin-top: 6px;
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rec {
-    animation: none;
-  }
-}

@@ -132,7 +132,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
       <SettingsRow title="Monthly limit" hint="Empty means no limit.">
         <span className={pg.unit}><input type="number" min={1} className={x.num} aria-label={`Monthly limit in tokens for ${p.name}`} value={cap} onChange={e => { setCap(e.target.value); setCapSaved(false); }} />tokens</span>
         <select className={x.sel} aria-label={`Counted for ${p.name}`} value={per} onChange={e => { setPer(e.target.value as Prov["cap_per"]); setCapSaved(false); }}><option value="everyone">For everyone together</option><option value="person">Per person</option></select>
-        <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={pg.status} role="status">Saved.</span>}</SettingsRow></form>}
+        <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={`${pg.status} okx-saved`} role="status">Saved.</span>}</SettingsRow></form>}
     {note && <div className={x.note}>{note}</div>}
     {menu && <ContextMenu anchor={menu} label={`More for ${p.name}`} onClose={() => setMenu(null)} items={[
       { id: "toggle", label: p.enabled ? "Turn off" : "Turn on", onSelect: () => void run(() => patchJson(api, { enabled: !p.enabled })) },

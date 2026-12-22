@@ -27,7 +27,7 @@ export function AllShortcuts({ kind, app, installed, onClose }: { kind?: string;
     if (e.key === "Tab") e.preventDefault(); // one button: focus stays on it
   };
   return (
-    <div className={s.backdrop} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`okx-scrim ${s.backdrop}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="All shortcuts" tabIndex={-1} className={s.sheet} onKeyDown={onKey}>
         <div className={s.sheetHead}>
           <h2 className={s.title}>Keyboard shortcuts</h2>

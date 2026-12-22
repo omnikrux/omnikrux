@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import type { ApplyResult, Plan } from "../../api/types";
 import { useActions, useJob } from "../../features/actions/useActions";
+import { Swap } from "../../design/Swap";
 import s from "../Secops.module.css";
 import c from "../clusters/Clusters.module.css";
 import d from "./Detections.module.css";
@@ -18,7 +19,7 @@ function Shell({ title, id, onClose, children }: { title: string; id: string; on
     if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1]?.focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0]?.focus(); }
   };
   return (
-    <div className={c.scrim} onKeyDown={trap} ref={box}>
+    <div className={`okx-scrim ${c.scrim}`} onKeyDown={trap} ref={box}>
       <div className={`${c.dlg} ${d.wide}`} role="dialog" aria-modal="true" aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</div>
     </div>
   );
@@ -105,7 +106,7 @@ export function AuditSetup({ row, onClose, onInstall, onCheck }: { row: SourceRo
         : steps.map(([t, p, id, text], n) => (
           <div key={id} className={d.step}><span>{n + 1}</span><div><h4>{t}</h4><p>{p}</p>
             <pre className={d.pre}>{text ?? ""}</pre>
-            <div className={d.acts} style={{ marginTop: 6 }}><button className="okx-btn okx-btn--sm" onClick={() => copy(id, text ?? "")}>Copy</button>{copied === id && <span role="status" className={s.tiny}>Copied</span>}{copied === "failed:" + id && <span role="status" className={s.tiny}>Could not copy. Select the text and copy it.</span>}</div></div></div>
+            <div className={d.acts} style={{ marginTop: 6 }}><button className="okx-btn okx-btn--sm" onClick={() => copy(id, text ?? "")}><Swap face={copied === id ? "on" : "off"} faces={{ off: "Copy", on: "Copied" }} /></button>{copied === id && <span role="status" className={s.tiny}>Copied</span>}{copied === "failed:" + id && <span role="status" className={s.tiny}>Could not copy. Select the text and copy it.</span>}</div></div></div>
         ))}
       <div className={d.acts}><span>State</span><Pill row={row} /><span className={d.sub}>{k?.last_event_at ? `Last event ${when(k.last_event_at)}` : "Press Check now after the last step."}</span></div>
       <div className={s.chips}>

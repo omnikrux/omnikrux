@@ -51,20 +51,10 @@
   font-weight: 400;
   line-height: 1.45;
   text-align: left;
-  animation: fade 120ms ease-out;
 }
 
 .bubble[hidden] {
   display: none;
-}
-
-@keyframes fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bubble { animation: none; }
 }
 
 /* Bridges the gap to the button, so the pointer can move onto the bubble without closing it. */
