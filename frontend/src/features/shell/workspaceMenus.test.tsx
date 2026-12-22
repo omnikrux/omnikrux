@@ -63,6 +63,8 @@ it("opens a kind in a fresh tab in the current scope and middle-click closes onl
   expect(tabs.getByRole("tab", { name: "Home", selected: true })).toBeTruthy();
 });
 
+const kubeTabs = () => within(screen.getByRole("tablist", { name: "Kubernetes tabs" })); // the tab strip is gone while Settings is open
+
 it("shares a socket between visible same-kind panes and releases all Kubernetes watches in Settings", async () => {
   renderShell(true, "pods");
   const tabs = within(screen.getByRole("tablist", { name: "Kubernetes tabs" }));
@@ -76,9 +78,9 @@ it("shares a socket between visible same-kind panes and releases all Kubernetes 
   await waitFor(() => expect(openKinds()).toEqual([]));
   fireEvent.click(screen.getByRole("button", { name: "Kubernetes" }));
   await waitFor(() => expect(openKinds()).toEqual(["pods"]));
-  fireEvent.click(tabs.getByRole("tab", { name: "Nodes · East" }));
+  fireEvent.click(kubeTabs().getByRole("tab", { name: "Nodes · East" }));
   await waitFor(() => expect(openKinds().sort()).toEqual(["nodes", "pods"]));
-  fireEvent(tabs.getByRole("tab", { name: "Nodes · East" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  fireEvent(kubeTabs().getByRole("tab", { name: "Nodes · East" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
   await waitFor(() => expect(openKinds()).toEqual(["pods"]));
   expect(screen.getAllByRole("grid", { name: "Pods by cluster" })).toHaveLength(1);
 });
@@ -137,7 +139,7 @@ it("splits workspace tabs, routes focus and history, and keeps the peer when a t
   expect(await screen.findByRole("region", { name: "Pods · East" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close split" }));
   expect(screen.queryByRole("region", { name: "Pods · East" })).toBeNull();
-  expect(tabs.getByRole("tab", { name: "Nodes · East", selected: true })).toBeTruthy();
+  expect(kubeTabs().getByRole("tab", { name: "Nodes · East", selected: true })).toBeTruthy();
 });
 
 it("offers Edit pinned kinds only on actual tabs", async () => {

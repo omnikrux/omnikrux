@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { failure, postJson, putJson } from "../../../api/http";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
+import { SettingsCard, SettingsRow, SettingsSection } from "../page";
 import { clock } from "../ChannelsSection";
 import { Drawer } from "../Drawer";
 import { useConfirm } from "../../shell/ReviewSheet";
@@ -28,10 +29,11 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  if (dir.isError) return <p role="alert" className={h.err}>The directory settings could not be read. {failure(dir.error)}</p>;
+  const wrap = (x: ReactNode) => <SettingsSection title="Directory" hint="Who OmniKrux counts as your people, read from your sign-in provider. Read only.">{x}</SettingsSection>;
+  if (dir.isError) return wrap(<p role="alert" className={h.err}>The directory settings could not be read. {failure(dir.error)}</p>);
   const d = dir.data;
   if (!d?.provider) return null; // no single sign-on: nothing to read
-  if (!d.supported) return <p className={`${a.card} ${a.sso} ${h.sm}`}>This sign-in provider has no directory OmniKrux reads, so the Compliance app counts the people who have signed in.</p>;
+  if (!d.supported) return wrap(<p className={h.sm}>This sign-in provider has no directory OmniKrux reads, so the Compliance app counts the people who have signed in.</p>);
   const needs = NEEDS[d.provider];
   const old = d.read_at !== null && Date.now() - Date.parse(d.read_at) > OLD_MS;
   const failed = d.error !== null;
@@ -45,27 +47,23 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
     setBusy(false);
   }
 
-  return <div className={`${a.card} ${a.sso}`}>
-    <div className={a.who}>
-      <span className={a.avatar} data-kind="group">{needs.name[0]}</span>
-      <div><b>Directory</b><small>{d.read_at ? `${needs.name}, read ${clock(d.read_at)}` : `Reads ${needs.name}'s people and groups, never changes them.`}</small></div>
-      <span className={`${h.chip} ${tone}`}>{chip}</span>
-    </div>
-    {d.read_at && <dl className={a.facts}>
-      <div><dt>People</dt><dd>{d.people}</dd></div>
-      <div><dt>Who counts</dt><dd>{d.counted}{group ? ` in ${group}` : " active"}</dd></div>
-      <div><dt>Signed in</dt><dd>{d.signed_in} of {d.counted}</dd></div>
-    </dl>}
-    {admin && d.settings && <div className={a.actions}>
-      <button type="button" disabled={busy || d.reading} onClick={() => void readNow()}>{busy || d.reading ? "Reading…" : "Read now"}</button>
-      <button type="button" onClick={() => setOpen(true)}>Edit</button>
-    </div>}
-    {admin && !d.settings && <div className={a.actions}><button type="button" onClick={() => setOpen(true)}>Set up directory read</button></div>}
-    {failed && <p role="alert" className={`${h.err} ${a.full}`}>The read at {clock(d.failed_at!)} failed: {d.error} {d.read_at ? `The list read ${clock(d.read_at)} is kept.` : "Until a read works, the Compliance app counts the people who have signed in."}</p>}
-    {!failed && old && <p role="status" className={`${h.sm} ${a.full}`}>The last read is more than two days old. The Compliance app says so where it counts these people.</p>}
-    {problem && <p role="alert" className={`${h.err} ${a.full}`}>{problem}</p>}
+  return wrap(<>
+    <SettingsCard padded={false}>
+      <SettingsRow title={needs.name} hint={d.read_at ? `Read ${clock(d.read_at)}` : `Reads its people and groups, never changes them.`}>
+        <span className={`${h.chip} ${tone}`}>{chip}</span>
+        {admin && d.settings && <button type="button" disabled={busy || d.reading} onClick={() => void readNow()}>{busy || d.reading ? "Reading…" : "Read now"}</button>}
+        {admin && d.settings && <button type="button" onClick={() => setOpen(true)}>Edit</button>}
+        {admin && !d.settings && <button type="button" onClick={() => setOpen(true)}>Set up directory read</button>}
+      </SettingsRow>
+      {d.read_at && <SettingsRow title="People">{d.people}</SettingsRow>}
+      {d.read_at && <SettingsRow title="Who counts">{d.counted}{group ? ` in ${group}` : " active"}</SettingsRow>}
+      {d.read_at && <SettingsRow title="Signed in">{d.signed_in} of {d.counted}</SettingsRow>}
+      {failed && <SettingsRow title={<span role="alert" className={h.err}>The read at {clock(d.failed_at!)} failed: {d.error} {d.read_at ? `The list read ${clock(d.read_at)} is kept.` : "Until a read works, the Compliance app counts the people who have signed in."}</span>} />}
+      {!failed && old && <SettingsRow title={<span role="status" className={h.sm}>The last read is more than two days old. The Compliance app says so where it counts these people.</span>} />}
+      {problem && <SettingsRow title={<span role="alert" className={h.err}>{problem}</span>} />}
+    </SettingsCard>
     {open && <DirectoryForm dir={d} onClose={() => setOpen(false)} />}
-  </div>;
+  </>);
 }
 
 function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {

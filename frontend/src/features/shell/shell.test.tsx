@@ -1164,15 +1164,16 @@ it("existing settings route shows global cloud sections and retains pinned kinds
   expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
   expect(location.hash).toBe("#/settings/kubernetes");
   const menu = within(screen.getByRole("navigation", { name: "Settings sections" }));
-  expect(menu.getByRole("link", { current: "page" }).textContent).toBe("Kubernetes");
+  expect(menu.getAllByRole("link", { current: "page" }).at(-1)?.textContent).toMatch(/Kubernetes|App settings/); // the group is the page when one app is installed
   const pins = screen.getByRole("region", { name: "Pinned kinds" });
   expect(pins.id).toBe("pinned-kinds");
   expect(within(pins).getByRole("button", { name: "Actions for Pods" })).toBeTruthy();
+  fireEvent.click(menu.getByRole("link", { name: "Connections" }));
   fireEvent.click(menu.getByRole("link", { name: "Cloud accounts" }));
   expect(screen.getByRole("heading", { name: "Cloud accounts" })).toBeTruthy();
   fireEvent.click(menu.getByRole("link", { name: "Clusters" }));
   expect(await screen.findByText("West")).toBeTruthy();
-  fireEvent.click(menu.getByRole("link", { name: "Look" }));
+  fireEvent.click(menu.getByRole("link", { name: "You" }));
   expect(location.hash).toBe("#/settings/look");
   const browser = screen.getByRole("region", { name: "This browser" });
   expect(browser.id).toBe("this-browser");

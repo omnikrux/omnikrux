@@ -84,8 +84,8 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 }
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
-/** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
-const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
+/** Apps that draw their own islands on the floor. The shell gives every other app one island (Settings, Email, Calendar, Cloud, Compliance and Security all do now). */
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops", "settings"]);
 const loadPalette = () => import("../palette/CommandPalette");
 // Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
 const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
@@ -403,7 +403,7 @@ export function Shell() {
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !email && !calendar && !infra && current !== "settings" && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
