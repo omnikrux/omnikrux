@@ -142,7 +142,9 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 @container (max-width: 720px) {
   .body { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .side h3 { margin: 0 6px; }
+  .side { flex-wrap: nowrap; overflow-x: auto; }
+  .side a { flex: none; white-space: nowrap; }
+  .side h3 { display: none; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .row { grid-template-columns: 64px minmax(0, 1fr); }
   .row .maps { grid-column: 2; justify-content: flex-start; }
@@ -160,3 +162,5 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .draft { max-height: 240px; overflow: auto; margin: 12px 0 0; }
 .sheetField { display: grid; gap: 6px; margin-top: 16px; font-weight: 600; }
 .sheetField input { height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
+
+@container (max-width: 480px) { .top { padding-left: 44px; } }

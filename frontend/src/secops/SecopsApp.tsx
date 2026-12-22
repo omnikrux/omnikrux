@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
+import { useNeeds } from "../api/useNeeds";
 import { Briefing, FindingsTable } from "./Briefing";
 import { Connections } from "./Connections";
 import { ConnectForm } from "./ConnectForm";
@@ -78,6 +79,9 @@ export default function SecopsApp() {
   const sources = repos.data && open.data && [cl, identity, exposure, images].every(q => q.data || q.error)
     ? overviewSources(repos.data, connections, cl.data?.clusters ?? [], { places: identity.data?.places, exposure: exposure.data?.sources, images: images.data?.not_checked, down }) : undefined;
 
+  const needs = useNeeds("secops", "operator", "Security");
+  const noScan = needs ?? (connections.length === 0 ? "Add a connection first, on the Connections page." : null);
+  const readOf = sources && { total: sources.total, read: sources.total - sources.gaps.filter(g => g.kind !== "partly").reduce((n, g) => n + (g.n ?? 1), 0) };
   let body;
   if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
@@ -101,10 +105,10 @@ export default function SecopsApp() {
   else if (at.page === "detections") body = <DetectionsScreen operator={operator} admin={admin} />;
 
   return (
-    <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} admin={admin}
+    <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} why={noScan} read={readOf} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
         // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
-        clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>
+        clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0 || clf.data.findings.some(shown)) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>
       {scan.error && <p className={s.err} role="alert">{failure(scan.error)}</p>}
       {body}
     </Layout>

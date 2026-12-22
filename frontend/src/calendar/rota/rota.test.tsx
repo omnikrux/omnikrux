@@ -22,6 +22,7 @@ let people: object[];
 let pto: object[];
 let ptoRefusal = "";
 let oncallFails = false;
+let days: { pto_days: number | null; national_days: number | null } = { pto_days: 25, national_days: 10 };
 let oncallCut = false;
 let postHangs = false;
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   pto = [];
   ptoRefusal = "";
   oncallFails = oncallCut = postHangs = false;
+  days = { pto_days: 25, national_days: 10 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -54,7 +56,7 @@ beforeEach(() => {
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
-    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25, national_days: 10 });
+    if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", ...days });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
     if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
@@ -326,6 +328,15 @@ describe("People and PTO", () => {
     await user.click(screen.getByRole("button", { name: "Change days per year" }));
     await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toEqual({ handover: "09:00", pto_days: 24, national_days: 10 }));
+  });
+
+  it("invents no days per year: empty until the person sets them (work-R7)", async () => {
+    days = { pto_days: null, national_days: null };
+    await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    expect(screen.getByText("Not set yet. Enter your days per year.")).toBeTruthy();
+    expect(screen.getByText("Not set yet. Enter your national days per year.")).toBeTruthy();
+    expect(screen.queryByText(/days left/)).toBeNull();
   });
 
   it("refuses a days per year outside 0 to 366 right under the field", async () => {

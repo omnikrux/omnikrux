@@ -63,8 +63,9 @@ async def run(
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except TimeoutError:
         raise ToolError(
-            "timeout", f"The {os.path.basename(argv[0])} scanner ran for {int(timeout) // 60} minutes without finishing "
-            "and was stopped. The next scan tries again."
+            "timeout",
+            f"The {os.path.basename(argv[0])} scanner ran for {int(timeout) // 60} minutes without finishing "
+            "and was stopped. The next scan tries again.",
         ) from None
     finally:
         # Also when the caller is cancelled: no child may outlive its login.

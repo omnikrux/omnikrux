@@ -93,7 +93,9 @@ def _add(out: list[Hit], cid: str, why: str, evidence: str, steps: str, place: s
 def check_omnikrux(people: Mapping, now: datetime) -> list[Hit]:
     """`people` is the hub's people read: users, grants and tokens, never a secret."""
     out: list[Hit] = []
-    users = {str(u.get("id")): u for u in people.get("users") or []}
+    users = {
+        str(u.get("id")): u for u in people.get("users") or [] if u.get("kind") != "removed"
+    }  # a removed person is gone
     label = lambda u: str(u.get("name") or u.get("email") or u.get("id"))
     place = "OmniKrux people"
     nototp = [label(u) for u in users.values() if u.get("kind") == "break_glass" and u.get("totp") is False]  # fmt: skip

@@ -8,7 +8,7 @@ export type Why = "internet_facing" | "may_be_reachable" | "known_exploited" | "
 export interface ExploitData { loaded_at: string | null; kev_date: string | null; epss_date: string | null; error: string | null }
 export interface FixItem {
   id: string; check?: string; severity: Severity; title: string; repo: { full_name: string } | null; place?: string; path: string; line: number | null;
-  fixable: boolean; rank: number; why: Why[]; epss: number | null;
+  fixable: boolean; rank: number; why: Why[]; epss: number | null; reason?: string;
 }
 export interface FixFirstApi { items: FixItem[]; exploit_data: ExploitData }
 export interface EntryPoint {

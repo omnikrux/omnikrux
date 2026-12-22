@@ -217,3 +217,12 @@ async def test_after_an_outage_old_matches_are_kept_and_gone_cloud_rows_removed(
     assert len((await admin.get("/api/secops/detections")).json()["items"]) == 1
     keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}
     assert "cloud:a1" in keys and "cloud:gone" not in keys
+
+
+def test_place_text_is_readable_for_a_workload_and_for_the_cluster_itself():
+    assert (
+        store.place_text({"cluster": "prod", "namespace": "demo", "resource": "logger"})
+        == "prod, demo / logger"
+    )
+    assert store.place_text({"cluster": "prod"}) == "prod, the cluster itself"
+    assert store.place_text({"account": "acme"}) == "acme"

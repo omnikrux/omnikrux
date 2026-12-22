@@ -7,10 +7,10 @@ const MAIN: [Page, string][] = [["overview", "Overview"], ["findings", "Findings
 
 type Props = {
   page: Page; onPage: (p: Page) => void; scan: ScanView; counts: { findings: number | null; repos: number | null; clusters: string | null };
-  canScan: boolean; onScan: () => void; admin: boolean; children: ReactNode;
+  read?: { read: number; total: number }; canScan: boolean; why?: string | null; onScan: () => void; admin: boolean; children: ReactNode;
 };
 
-export function Layout({ page, onPage, scan, counts, canScan, onScan, admin, children }: Props) {
+export function Layout({ page, onPage, scan, counts, read, canScan, why, onScan, admin, children }: Props) {
   const running = scan.state === "running";
   const item = (p: Page, label: string, extra?: ReactNode) => (
     <button key={p} className={s.nav} aria-current={page === p || (p === "images" && page === "image") ? "page" : undefined} onClick={() => onPage(p)}>{label}{extra}</button>
@@ -20,12 +20,13 @@ export function Layout({ page, onPage, scan, counts, canScan, onScan, admin, chi
       <header className={s.top}><h1>Security</h1><button className="okx-btn okx-btn--sm" style={{ marginLeft: "auto" }} aria-current={page === "where" ? "page" : undefined} onClick={() => onPage("where")}>Where is it running?</button></header>
       <div className={s.body}>
         <nav className={`${s.island} ${s.menu}`} aria-label="Security areas">
-          <button className={`okx-btn okx-btn--primary ${s.scanbtn}`} disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
+          <button className={`okx-btn okx-btn--primary ${s.scanbtn}`} disabled={!canScan || running} title={!canScan && why ? why : undefined} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
           {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b>{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b>{counts.repos}</b> : p === "clusters" ? <b>{counts.clusters ?? "Not set up"}</b> : undefined))}
+          {!canScan && !running && why && <small className={s.tiny} role="note">{why}</small>}
           {admin && item("settings", "Settings")}
           <div className={s.scanline}>
             {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} style={{ width: "100%" }} /></>
-              : <><b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>Scans every day. {scan.repos} {scan.repos === 1 ? "repo" : "repos"} read.</>}
+              : <><b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : read && read.read > 0 ? "No repository scan yet" : "Not scanned yet"}</b>Scans every day.{read ? ` ${read.read} of ${read.total} ${read.total === 1 ? "source" : "sources"} read.` : ""}</>}
           </div>
         </nav>
         <main className={`${s.island} ${s.main}`}>{children}</main>

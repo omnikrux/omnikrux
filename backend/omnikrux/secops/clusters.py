@@ -501,7 +501,11 @@ async def run_live(state: Any, scan_id: str) -> int:
                 )
     except (HubUnreachable, HubAnswered):
         gaps.append(
-            (GAP + "hub", "clusters", "OmniKrux did not answer the request for the cluster list, so clusters were not read. The next scan tries again.")
+            (
+                GAP + "hub",
+                "clusters",
+                "OmniKrux did not answer the request for the cluster list, so clusters were not read. The next scan tries again.",
+            )
         )
     async with state.sessionmaker() as session:
         if ids is not None:  # the hub answered: a cluster no longer listed is gone

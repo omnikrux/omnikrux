@@ -241,3 +241,16 @@ def test_gcp_owner_rows_and_unknown_key_use() -> None:
         "idn.cloud-owners"
     ].evidence
     assert ev.startswith("4 owners") and "(projA)" in ev
+
+
+def test_removed_people_are_left_out_of_the_omnikrux_checks():
+    gone = {"id": "u9", "kind": "removed", "email": "root@acme.test", "name": "Old", "totp": False,
+            "created_at": OLD, "last_seen_at": OLD}  # fmt: skip
+    users = [u for u in people()["users"] if u["id"] != "u2"] + [{**gone, "kind": "break_glass"}]
+    assert "idn.break-glass-no-totp" in {
+        h.check for h in idn.check_omnikrux(people(users=users), NOW)
+    }
+    users[-1]["kind"] = "removed"
+    assert "idn.break-glass-no-totp" not in {
+        h.check for h in idn.check_omnikrux(people(users=users), NOW)
+    }

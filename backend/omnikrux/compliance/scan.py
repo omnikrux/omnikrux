@@ -144,7 +144,13 @@ class Progress:
     """What the running scan is reading, for the page to show: done of total and what is open now."""
 
     def __init__(self, state: Any, started: datetime) -> None:
-        self.state, self.started, self.total, self.running, self.done = state, started, len(READS) + 1, [], 0
+        self.state, self.started, self.total, self.running, self.done = (
+            state,
+            started,
+            len(READS) + 1,
+            [],
+            0,
+        )
         state.progress = self
 
     async def read(self, label: str, work):

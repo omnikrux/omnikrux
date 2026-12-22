@@ -307,3 +307,15 @@ def test_day_names_name_each_month_and_keep_gaps() -> None:
     assert day_names([date(2026, 12, 10), date(2026, 12, 11)]) == "Thu 10 and Fri 11 Dec"
     assert day_names([date(2026, 11, 30), date(2026, 12, 1)]) == "Mon 30 Nov and Tue 1 Dec"
     assert day_names([date(2026, 12, d) for d in range(7, 12)]) == "Mon 7 Dec to Fri 11 Dec"
+
+
+def test_a_stored_national_days_number_survives_the_empty_migration(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'had.db'}")
+    with engine.begin() as conn:
+        upgrade_chain(conn, CALENDAR_CHAIN, "c0005")
+        conn.execute(
+            text("INSERT INTO calendar_settings (key, value) VALUES ('national_days', '10')")
+        )
+        upgrade_chain(conn, CALENDAR_CHAIN)
+        settings = dict(conn.execute(text("SELECT key, value FROM calendar_settings")).all())
+    assert settings == {"national_days": "10"}
