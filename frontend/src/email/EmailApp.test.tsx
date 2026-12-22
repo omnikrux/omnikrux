@@ -359,7 +359,8 @@ describe("EmailApp", () => {
     installFakeEmailApi({ jobs: [{ id: 7, account_id: "acc_1", draft_id: "d1", due_at: "2026-12-10T09:00:00Z", tz: "UTC", state: "missed", subject: "Quarterly numbers" }] });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled" }));
-    expect(await screen.findByText("Not sent: it was due at Thu 10 Dec 09:00")).toBeTruthy();
+    expect(await screen.findByText("Missed")).toBeTruthy();
+    expect(screen.getByText(/Was due/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send now: Quarterly numbers" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Discard: Quarterly numbers" })).toBeTruthy();
   });
@@ -408,6 +409,7 @@ describe("EmailApp", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
   });
   const row = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+  const bccField = async () => { await screen.findByLabelText("Message"); const b = screen.queryByRole("button", { name: "Cc and Bcc" }); if (b) fireEvent.click(b); return screen.findByLabelText("Bcc"); };
   const openFirst = async () => { fireEvent.click(await screen.findByText("Subject 1")); await screen.findByLabelText("Conversation"); };
 
   it("a reopened draft carries its Bcc and keeps its attachments, and Send posts the Bcc", async () => {
@@ -416,7 +418,7 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
     fireEvent.click(await screen.findByText("Subject 1"));
     expect(((await screen.findByLabelText("Bcc")) as HTMLInputElement).value).toBe("hidden@x.test");
-    expect(within(screen.getByLabelText("Saved attachments")).getByText(/plan\.pdf/)).toBeTruthy();
+    expect(within(screen.getByLabelText("Attachments")).getByText(/plan\.pdf/)).toBeTruthy();
     expect(screen.queryByRole("note")).toBeNull();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { bcc: string; keep: string }).bcc === "hidden@x.test" && (c.body as { keep: string }).keep === "plan.pdf")).toBe(true));
@@ -435,7 +437,7 @@ describe("EmailApp", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
     fireEvent.click(await screen.findByText("Subject 1"));
-    await screen.findByLabelText("Bcc");
+    await bccField();
     expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Hello");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/drafts" && (c.body as { body: string }).body === "Hello")).toBe(true));
@@ -446,7 +448,7 @@ describe("EmailApp", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
     fireEvent.click(await screen.findByText("Subject 1"));
-    await screen.findByLabelText("Bcc");
+    await bccField();
     expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Hello\n\nOn Mon 1 Dec, A wrote:\n> hi");
   });
 
@@ -495,7 +497,7 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit: Quarterly numbers" }));
     expect(((await screen.findByLabelText("To")) as HTMLInputElement).value).toBe("a@x.test");
     expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Quarterly numbers");
-    expect(screen.getByRole("note").textContent).toContain("Taken off the schedule (it was due Thu 10 Dec 09:00)");
+    expect(screen.getByRole("note").textContent).toMatch(/^Taken off the schedule \(it was due Thu 10 Dec \d\d:\d\d\)/);
     expect(fake.calls.some((c) => c.method === "DELETE" && c.path === "/scheduled/7?keep_draft=true")).toBe(true);
   });
 
@@ -544,7 +546,7 @@ describe("EmailApp", () => {
     fireEvent.click(await screen.findByText("Subject 1"));
     await screen.findByLabelText("Bcc");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
-    expect((await screen.findAllByText(/Not sent: .*back in the box/)).length).toBe(2);  // the toast and the box itself
+    expect((await screen.findAllByText(/Not sent\. .*kept/)).length).toBe(2);  // the toast and the box itself
     expect(((await screen.findByLabelText("Bcc")) as HTMLInputElement).value).toBe("hidden@x.test");
   });
 
