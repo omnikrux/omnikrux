@@ -230,7 +230,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
         <Loaded q={describe}>
           {(d) => (
             <div className={s.events}>
-              <EventsTable events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
+              <EventsTable wide events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
             </div>
           )}
         </Loaded>
@@ -320,7 +320,7 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
         <Loaded q={describe}>
           {(d) => (
             <div className={s.events}>
-              <EventsTable events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
+              <EventsTable wide events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
             </div>
           )}
         </Loaded>
