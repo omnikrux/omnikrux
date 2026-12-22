@@ -6,7 +6,7 @@ import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import cd from "../dock/ConfirmDialog.module.css";
 import { DiffView } from "./DiffView";
 import { ReasonField } from "./ReasonField";
-import { DrainOptions, type DrainFlags } from "./forms";
+import type { DrainFlags } from "./forms";
 import { DrainProgress } from "./DrainProgress";
 import { useActions, type ActionOutcome } from "./useActions";
 import s from "./ActionDialog.module.css";
@@ -20,12 +20,25 @@ const DESTRUCTIVE = new Set(["delete", "drain", "evict", "uninstall"]);
 
 /**
  * Where a review's focus starts: never on the button that writes to the cluster, so an Enter
- * pressed as it opens cancels. The name field where the name must be typed (it applies nothing on
- * its own), Cancel otherwise, and always for what takes something away or can't be applied.
+ * pressed as it opens cancels. The name field wherever a name must be typed (it applies nothing
+ * until the name matches exactly), Cancel otherwise and when the change can't be applied. A
+ * Monitoring uninstall keeps its own rule: it opens on Cancel.
  */
 export function reviewFocus(plan: Pick<Plan, "action" | "blocked" | "confirm_text">): "cancel" | "typed" {
-  return plan.confirm_text !== null && !DESTRUCTIVE.has(plan.action) && plan.blocked.length === 0 ? "typed" : "cancel";
+  return plan.confirm_text !== null && plan.action !== "uninstall" && plan.blocked.length === 0 ? "typed" : "cancel";
 }
+
+/** The line under the typed field: why the button is off, in words. */
+export function typedHint(label: string, name: string, typed: string): string {
+  if (typed !== name && typed.toLowerCase() === name.toLowerCase()) return "Capitals must match too.";
+  return `${label} stays off until you type ${name} exactly.`;
+}
+
+/** The drain risks the plan words in one block: its count, the names after the first line, and the option that accepts it. */
+const RISKS = [
+  { re: /^\d+ pods? (aren't|isn't) managed by a controller/, flag: "force", label: "Evict pods without a controller" },
+  { re: /^\d+ pods? keeps? data in emptyDir/, flag: "delete_emptydir_data", label: "Delete emptyDir data" },
+] as const;
 
 type Failure = { message: string; review: boolean };
 
@@ -70,6 +83,7 @@ export function ActionDialog({
   /** An apply on its way: a second confirm in the same moment never sends it twice. */
   const applying = useRef(false);
   const [typed, setTyped] = useState("");
+  const [flags, setFlags] = useState<DrainFlags>({ force: false, delete_emptydir_data: false });
   const [reason, setReason] = useState("");
   const [asked, setAsked] = useState(false); // the switch went on after this review
   const [phase, setPhase] = useState<"idle" | "applying" | "reviewing">("idle");
@@ -127,11 +141,19 @@ export function ActionDialog({
       await onReview(params);
       return true;
     } catch (err) {
-      setError({ message: failure(err), review: params === undefined || params.rebase === true });
+      setError({ message: failure(err), review: params === undefined });
       return false;
     } finally {
       setPhase("idle");
     }
+  };
+
+  /** A drain option: planned again with it; a failed review puts the box back. */
+  const toggleFlag = async (key: keyof DrainFlags, on: boolean) => {
+    const before = flags;
+    const next = { ...flags, [key]: on };
+    setFlags(next);
+    if (!(await review({ ...next }))) setFlags(before);
   };
 
   // Closing a started job's progress, however: say how it ended, or that it was started and carries on.
@@ -147,40 +169,30 @@ export function ActionDialog({
   } else {
     body = (
       <>
-        {plan.summary.length > 0 && (
-          <ul className={s.summary} id={`${id}-b`}>
-            {plan.summary.map((line, i) => (
-              <li key={i} className={i === 0 ? s.lead : s.item}>
-                {line}
-              </li>
-            ))}
-          </ul>
-        )}
+        {plan.summary.length > 0 && <Summary plan={plan} id={`${id}-b`} />}
         {(warnings.length > 0 || plan.blocked.length > 0) && (
           <ul className={s.notes}>
-            {plan.blocked.map((line) => (
-              <li key={`b:${line}`} className={s.note} data-tone="bad">
-                <span className={s.shape} aria-hidden="true" />
-                {line}
-              </li>
-            ))}
-            {warnings.map((line) => (
-              <li key={`w:${line}`} className={s.note} data-tone="warn">
-                <span className={s.shape} aria-hidden="true" />
-                {line}
-              </li>
+            {noteRows(plan, warnings).map((n) => (
+              <Note key={n.key} line={n.line} tone={n.tone} plan={plan} flags={flags} busy={busy} onFlag={toggleFlag} />
             ))}
           </ul>
         )}
-        {options ? options({ busy, review }) : plan.action === "drain" && (
-          <DrainOptions disabled={busy} onChange={(flags: DrainFlags) => review({ ...flags })} />
-        )}
+        {options?.({ busy, review })}
         {plan.diff && <DiffView before={plan.diff.before} after={plan.diff.after} />}
+      </>
+    );
+  }
+
+  // The name and the reason stay under the scrolling body, next to the buttons.
+  const pinned = started === null && (
+    <>
         {plan.confirm_text !== null && (
+          <div className={s.typedBox}>
           <label className={s.typed}>
             <span>{typeToConfirm(plan.confirm_text)}</span>
             <input
               ref={typedRef}
+              aria-describedby={`${id}-h`}
               className={s.input}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
@@ -197,13 +209,14 @@ export function ActionDialog({
               disabled={busy}
             />
           </label>
+          <span id={`${id}-h`} className={s.hint}>{typedOk ? "" : typedHint(plan.apply_label, plan.confirm_text, typed)}</span>
+          </div>
         )}
         {asks && plan.blocked.length === 0 && (
           <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={busy} />
         )}
-      </>
-    );
-  }
+    </>
+  );
 
   return (
     <ReviewSheet
@@ -212,11 +225,12 @@ export function ActionDialog({
       origin={origin}
       provider={cluster.provider}
       busy={busy}
+      pinned={pinned}
       onCancel={close}
       onConfirm={started === null ? () => void apply() : undefined}
       first={focus === "typed" ? typedRef : undefined}
-      describedBy={plan.summary.length > 0 ? `${id}-b` : undefined}
-      wide={!!plan.diff}
+      describedBy={plan.summary.length > 0 && !(repeatsTitle(plan) && plan.summary.length === 1) ? `${id}-b` : undefined}
+      wide={!!plan.diff && plan.diff.before !== "" && plan.diff.after !== ""}
       title={plan.title}
       where={
         <div className={cd.where}>
@@ -230,15 +244,15 @@ export function ActionDialog({
                 <span className={s.sep}> / </span>
               </>
             )}
-            <span className={s.kind}>{plan.kind}</span> <span className={s.name}>{target.name}</span>
+            <span className={s.kind}>{plan.kind}</span>
           </span>
-          {production && <span className={`${s.env} ${s.prod}`}>Production</span>}
           {cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
         </div>
       }
       warning={
         production && (
           <p className={s.production} data-tone="warn">
+            <span className={`${s.env} ${s.prod}`}>Production</span>
             {PRODUCTION}
           </p>
         )
@@ -250,7 +264,7 @@ export function ActionDialog({
       disabled={!canApply}
       extra={
         error?.review && (
-          <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review(plan.action === "edit" ? { rebase: true } : undefined)} disabled={busy}>
+          <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review()} disabled={busy}>
             {phase === "reviewing" ? "Reviewing…" : "Review again"}
           </button>
         )
@@ -258,5 +272,96 @@ export function ActionDialog({
     >
       {body}
     </ReviewSheet>
+  );
+}
+
+/** "Deletes Pod web-1." under the title "Delete Pod web-1" says nothing more. */
+function repeatsTitle(plan: Plan): boolean {
+  return plan.action === "delete" && plan.summary[0]?.replace(/^Deletes /, "Delete ").replace(/\.$/, "") === plan.title;
+}
+
+/** The sentence of the change; a drain's pods and a delete's effects get the shape each needs. */
+function Summary({ plan, id }: { plan: Plan; id: string }) {
+  const [lead, ...rest] = plan.summary;
+  const pods = plan.action === "drain" ? rest : [];
+  const lines = plan.action === "drain" ? [] : rest;
+  const alsoGoes = plan.action === "delete";
+  // "Deletes Pod web-1." under the title "Delete Pod web-1" says nothing more: left out.
+  const repeats = repeatsTitle(plan);
+  if (repeats && lines.length === 0) return null;
+  return (
+    <div className={s.summary} id={id}>
+      {!repeats && <p className={alsoGoes && / and its /.test(lead) ? s.alsoGoes : s.lead}>{lead}</p>}
+      {pods.length > 0 && (
+        <details className={s.fold}>
+          <summary>Show all {pods.length}</summary>
+          <ul className={s.names}>
+            {pods.map((p, i) => (
+              <li key={i}>{p}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {lines.map((line, i) => (
+        <p key={i} className={alsoGoes ? s.alsoGoes : s.item}>
+          {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The notes in one stable order with one key each: a drain risk keeps its place and its key when
+ * ticking its box moves it from the blocks to the warnings, so the row isn't rebuilt (its names
+ * stay open and focus stays on the box).
+ */
+function noteRows(plan: Plan, warnings: string[]) {
+  const rows = [
+    ...plan.blocked.map((line) => ({ line, tone: "bad" as const })),
+    ...warnings.map((line) => ({ line, tone: "warn" as const })),
+  ].map((n, i) => {
+    const at = plan.action === "drain" ? RISKS.findIndex((r) => r.re.test(n.line)) : -1;
+    return { ...n, key: at >= 0 ? `r:${at}` : `n:${i}:${n.tone}`, order: at >= 0 ? at : RISKS.length + i };
+  });
+  return rows.sort((x, y) => x.order - y.order);
+}
+
+/** A warning or a block. A drain risk is one row: its count, its names behind a click, the option that accepts it. */
+function Note({
+  line, tone, plan, flags, busy, onFlag,
+}: {
+  line: string;
+  tone: "bad" | "warn";
+  plan: Plan;
+  flags: DrainFlags;
+  busy: boolean;
+  onFlag: (key: keyof DrainFlags, on: boolean) => void;
+}) {
+  const risk = plan.action === "drain" ? RISKS.find((r) => r.re.test(line)) : undefined;
+  const [head, ...names] = line.split("\n");
+  return (
+    <li className={s.note} data-tone={tone}>
+      <span className={s.shape} aria-hidden="true" />
+      {risk ? (
+        <div>
+          <p className={s.riskHead}>{head.replace(/:$/, "")}</p>
+          <details className={s.fold}>
+            <summary>Show names</summary>
+            <ul className={s.names}>
+              {names.join("\n").replace(/\.$/, "").split("\n").map((n, i) => (
+                <li key={i}>{n}</li>
+              ))}
+            </ul>
+          </details>
+          <label className={s.check}>
+            <input type="checkbox" checked={flags[risk.flag]} aria-disabled={busy || undefined} onChange={(e) => { if (!busy) onFlag(risk.flag, e.target.checked); }} />
+            {risk.label}
+          </label>
+        </div>
+      ) : (
+        line
+      )}
+    </li>
   );
 }

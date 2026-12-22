@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { allGroups, barFor, isDeleteKey, keysFor, pressed, rowShortcut, SHORTCUTS } from "./shortcuts";
+import { barFor, isDeleteKey, keysFor, pressed, rowShortcut, SHORTCUTS } from "./shortcuts";
+import { allGroups } from "./shortcutGroups";
+
+const labelOf = (id: string) => allGroups().flatMap(([, rows]) => rows).find((r) => r.id === id)?.label;
 
 const base = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
 
@@ -61,6 +64,13 @@ describe("shortcut registry", () => {
     expect(barFor("pods", "shell", false).map((b) => [b.keys.join(" "), b.text])).toEqual([["Alt ↑", "back to the table"]]);
   });
 
+  it("a Viewer on a Secret is not shown reveal or delete (X111c)", () => {
+    const secret = (readOnly: boolean) => barFor("secrets", "table", false, readOnly).map((b) => b.id);
+    expect(secret(false)).toEqual(expect.arrayContaining(["reveal", "delete"]));
+    expect(secret(true)).not.toContain("reveal");
+    expect(secret(true)).not.toContain("delete");
+  });
+
   it("the bar keeps back the keys a person without Operator cannot use", () => {
     const ids = (readOnly: boolean) => barFor("pods", "table", false, readOnly).map((b) => b.id);
     expect(ids(false)).toContain("shell");
@@ -85,8 +95,8 @@ describe("shortcut registry", () => {
   });
 
   it("the help sheet keeps the full sentences", () => {
-    expect(SHORTCUTS.find((e) => e.id === "logs")?.label).toBe("Logs of the selected pod (they follow the row you select)");
-    expect(SHORTCUTS.find((e) => e.id === "deleteFocused")?.label).toBe("Delete what has the focus: a resource row (reviewed first) or a dock tab");
+    expect(labelOf("logs")).toBe("Logs of the selected pod (they follow the row you select)");
+    expect(labelOf("deleteFocused")).toBe("Delete what has the focus: a resource row (reviewed first) or a dock tab");
   });
 
   it("the bar names one delete key, Ctrl D, as the button does", () => {
@@ -118,11 +128,11 @@ describe("shortcut registry", () => {
     expect(ids("Table")).toEqual(expect.arrayContaining(["pinLogs", "enterLogs"]));
     expect(ids("Logs")).toEqual(expect.arrayContaining(["backToTable", "leaveLogs", "pinFollow"]));
     expect(SHORTCUTS.some((s) => (s.id as string) === "closeLog")).toBe(false);
-    expect(SHORTCUTS.some((s) => s.label.includes("Close the focused log"))).toBe(false);
+    expect(allGroups().flatMap(([, rows]) => rows).some((s) => s.label.includes("Close the focused log"))).toBe(false);
   });
 
   it("the apps label lists Monitoring, Email and Calendar", () => {
-    expect(SHORTCUTS.find((s) => s.id === "apps")?.label).toBe("Switch app (Today 0, Kubernetes 1, Monitoring 2, Email 3, Calendar 4, Cloud 5, Compliance 6, Security 7, Audit 8, Settings 9)");
+    expect(labelOf("apps")).toBe("Switch app (Today 0, Kubernetes 1, Monitoring 2, Email 3, Calendar 4, Cloud 5, Compliance 6, Security 7, Audit 8, Settings 9)");
   });
 
   it("help shows the Monitoring group only in Monitoring", () => {
@@ -142,7 +152,7 @@ describe("shortcut registry", () => {
     expect(pressed("monitoringImport", { ...base, key: "I", shiftKey: true })).toBe(true);
     expect(pressed("monitoringImport", { ...base, key: "i", ctrlKey: true })).toBe(false);
     expect(pressed("monitoringImport", { ...base, key: "n" })).toBe(false);
-    expect(SHORTCUTS.find((s) => s.id === "monitoringImport")).toMatchObject({ scope: "monitoring", keys: ["I"], label: "Import dashboards" });
+    expect(SHORTCUTS.find((s) => s.id === "monitoringImport")).toMatchObject({ scope: "monitoring", keys: ["I"] });
     expect(allGroups(undefined, "kubernetes").flatMap(([, list]) => list.map((s) => s.id))).not.toContain("monitoringImport");
     expect(allGroups(undefined, "monitoring").find(([t]) => t === "Monitoring")![1].map((s) => s.label)).toContain("Import dashboards");
   });
@@ -320,11 +330,12 @@ describe("shortcut registry", () => {
     // Outside Monitoring the sheet is exactly what it was.
     const kube = (kindKey?: string) => (["shell", "row", "logs", "global", "dock"] as const).map((scope) => [
       { shell: "Apps and tabs", row: "Table", logs: "Logs", global: "Anywhere", dock: "Dock" }[scope],
-      SHORTCUTS.filter((s) => s.scope === scope && (kindKey === undefined || s.kinds === undefined || s.kinds.includes(kindKey))),
+      SHORTCUTS.filter((s) => s.scope === scope && (kindKey === undefined || s.kinds === undefined || s.kinds.includes(kindKey))).map((s) => s.id),
     ]);
-    expect(allGroups()).toEqual(kube());
-    expect(allGroups(undefined, "kubernetes")).toEqual(kube());
-    expect(allGroups("pods", "kubernetes")).toEqual(kube("pods"));
+    const idsOf = (groups: ReturnType<typeof allGroups>) => groups.map(([title, rows]) => [title, rows.map((s) => s.id)]);
+    expect(idsOf(allGroups())).toEqual(kube());
+    expect(idsOf(allGroups(undefined, "kubernetes"))).toEqual(kube());
+    expect(idsOf(allGroups("pods", "kubernetes"))).toEqual(kube("pods"));
     expect(allGroups().find(([t]) => t === "Anywhere")![1].map((s) => s.id)).toEqual(
       ["kinds", "palette", "filter", "newYaml", "help", "deleteFocused", "confirmReview"],
     );

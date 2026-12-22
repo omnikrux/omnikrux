@@ -56,3 +56,29 @@
     display: none;
   }
 }
+
+.fold {
+  margin: 12px 0 0;
+}
+
+.fold > summary {
+  width: fit-content;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Long values stay whole: the box scrolls sideways instead. */
+.single {
+  max-height: min(40vh, 320px);
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}

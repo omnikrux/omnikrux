@@ -13,6 +13,7 @@ import json
 import re
 from typing import Literal
 
+import yaml
 from fastapi import HTTPException, Request
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -37,7 +38,7 @@ from omnikrux.kube.connections import _status_message, kube_error_message
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import HELM_RELEASES, KindSpec, object_name_problem
-from omnikrux.resources.yaml_out import is_secret_resource
+from omnikrux.resources.yaml_out import dump_yaml, is_secret_resource
 from omnikrux.security.identity import identity_of, scopes
 
 MAX_DOCUMENTS = 20
@@ -106,7 +107,7 @@ class CreateAction:
             after, warnings = body, [NOT_CHECKED.format(namespace=target.namespace)]
         return Planned(
             title=f"Create {spec.kind} {target.name}",
-            summary=[f"Create {spec.kind} {where}."],
+            summary=[f"Creates this {spec.kind}."],
             warnings=warnings,
             after=after,
             apply_label="Create",
@@ -154,6 +155,8 @@ class Row(BaseModel):
     message: str | None = None
     plan_id: str | None = None
     needs_reason: bool = False  # as on the plan
+    number: int = 0  # its place among the pasted documents, from 1
+    document: str | None = None  # the document as pasted (a Secret masked), to fold under the row
 
 
 class ReviewOut(BaseModel):
@@ -172,10 +175,15 @@ def _documents(text: str) -> list:
     except ActionError as exc:
         code = "too_large" if exc.status == 413 else "yaml"
         raise _refuse(exc.status, code, exc.message) from None
-    documents = []
-    for doc in loaded:
+    documents: list = []
+    pending = list(reversed(loaded))
+    while pending:  # a List inside a List is expanded too, or its Secret would show its values
+        doc = pending.pop()
         items = doc.get("items") if isinstance(doc, dict) and doc.get("kind") == "List" else None
-        documents += items if isinstance(items, list) else [doc]
+        if isinstance(items, list):
+            pending += reversed(items)
+        else:
+            documents.append(doc)
     if not documents:
         raise _refuse(422, "empty", EMPTY)
     if len(documents) > MAX_DOCUMENTS:
@@ -229,14 +237,20 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
     rows: list[Row] = []
     wanted: list[tuple[Row, Target, dict]] = []
     seen = set()
-    for doc in documents:
+    for number, doc in enumerate(documents, 1):
         if not isinstance(doc, dict):
-            rows.append(Row(kind="Document", name="", message=NOT_AN_OBJECT))
+            rows.append(Row(kind="Document", name="", message=NOT_AN_OBJECT, number=number))
             continue
         kind, api_version = _text(doc.get("kind")), _text(doc.get("apiVersion"))
         metadata = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
         name = _text(metadata.get("name"))
-        row = Row(kind=kind or "Document", name=name)
+        try:
+            shown = dump_yaml(doc, secret=kind == "Secret")  # masked even when apiVersion is wrong
+        except yaml.YAMLError:  # a value YAML cannot hold: the row says so below
+            shown = None
+        if kind.endswith("List"):  # a list in a shape we don't expand may hold a Secret: not shown
+            shown = None
+        row = Row(kind=kind or "Document", name=name, number=number, document=shown)
         rows.append(row)
         group, _, version = api_version.rpartition("/")
         if not kind or not _VERSION.fullmatch(version):

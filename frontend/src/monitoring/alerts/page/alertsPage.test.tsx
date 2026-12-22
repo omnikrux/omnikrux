@@ -3,7 +3,6 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { Plan } from "../../../api/types";
 import { AllShortcuts } from "../../../features/chrome/AllShortcuts";
-import { allGroups } from "../../../features/chrome/shortcuts";
 import type { LinkOut } from "../../api/types";
 import { installFakeMonitoringApi, type FakeMonitoringState } from "../../test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "../../test/renderMonitoringApp";
@@ -452,7 +451,7 @@ describe("the Alerts page", () => {
   });
 
   it("the Alerts group is in the ? sheet", () => {
-    render(<AllShortcuts groups={allGroups(undefined, "monitoring")} onClose={() => {}} />);
+    render(<AllShortcuts app="monitoring" onClose={() => {}} />);
     const group = screen.getByRole("region", { name: "Alerts" });
     expect(group.textContent).toContain("Rules, Silences or Contact points");
     expect(group.textContent).toContain("In the rule list: move and show the rule");

@@ -22,6 +22,8 @@ interface Row {
   message: string | null;
   plan_id: string | null;
   needs_reason?: boolean;
+  number?: number;
+  document?: string | null;
 }
 
 // waiting: asked, not created yet (a production change waits for a second person).
@@ -32,7 +34,6 @@ type Outcome = "created" | "waiting" | "failed" | "notCreated";
 let draft: string | null = null;
 
 const TAG = { ready: "will be created", exists: "refused", problem: "problem", created: "created", waiting: "waiting for approval", failed: "failed", notCreated: "not created" };
-const SKIPPED = { exists: "already exists", problem: "has a problem" };
 const nameOf = (row: Row) => `${row.kind} ${row.name}`.trim();
 const createLabel = (n: number) => (n === 0 ? "Nothing to create" : `Create ${n} ${n === 1 ? "resource" : "resources"}`);
 
@@ -202,7 +203,6 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
     if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) e.stopPropagation();
   };
 
-  const skipped = rows?.filter((r) => r.state !== "ready") ?? [];
   const created = outcomes?.filter((o) => o.state === "created").length ?? 0;
   const waiting = outcomes?.filter((o) => o.state === "waiting").length ?? 0;
   const failedAt = outcomes?.findIndex((o) => o.state === "failed") ?? -1;
@@ -215,11 +215,11 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       {chosen && <div className={cd.where}>
         <ProviderBadge provider={knownProvider(chosen.provider)} />
         <span className={ad.path}>{chosen.name}{writing && ns.trim() && <><span className={ad.sep}> / </span>{ns.trim()}</>}</span>
-        <span className={`${ad.env} ${chosen.environment === "production" ? ad.prod : ad.dev}`}>{chosen.environment}</span>
       </div>}
       <h2 id={`${id}-title`} className={cd.title}>{title}</h2>
-      {chosen?.environment === "production" && !outcomes && <p className={ad.production}>This is a production cluster.</p>}
+      {chosen?.environment === "production" && !outcomes && <p className={ad.production}><span className={`${ad.env} ${ad.prod}`}>Production</span> This is a production cluster.</p>}
 
+      <div className={ad.scroll}>
       {writing ? <>
         <div className={s.fields}>
           {clusters.length > 1 && <label>Cluster
@@ -249,7 +249,6 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
             {failedAt >= 0 && ` Creating stopped at ${nameOf(rows[failedAt])}. Nothing is rolled back: what was created stays.`}
           </> : creating ? "Creating…" : <>
             <strong>{ready.length} of {rows.length}</strong> can be created.
-            {skipped.length > 0 && ` Skipped: ${skipped.map((r) => `${nameOf(r)} (${SKIPPED[r.state as "exists" | "problem"]})`).join(", ")}.`}
           </>}
         </p>
         <ul className={s.rows}>
@@ -258,9 +257,12 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
             const message = outcomes ? outcomes[i].message : row.message;
             return <li key={i} className={s.row} data-state={state}>
               <span className={s.shape} aria-hidden="true" />
-              <span className={s.name}><b>{row.kind}</b> {row.name}<small>{row.namespace ?? (row.kind_key ? "cluster-wide" : "")}</small></span>
+              <span className={s.name}>
+                {row.state === "problem" && row.number ? `Document ${row.number}: ` : ""}<b>{row.kind}</b> {row.name}<small>{row.namespace ?? (row.kind_key ? "cluster-wide" : "")}</small>
+              </span>
               <span className={s.tag}>{TAG[state]}</span>
               {message && state !== "created" && <p>{message}</p>}
+              {row.document && <details className={s.doc}><summary>Show the document</summary><pre aria-label={`Document ${row.number ?? i + 1}`}>{row.document}</pre></details>}
               {row.state === "exists" && <p><button type="button" className={s.link} disabled={creating} onClick={() => follow(row, row.kind_key !== "secrets")}>
                 {row.kind_key === "secrets" ? `Open ${nameOf(row)}` : `Open the Edit YAML of ${nameOf(row)}`}
               </button></p>}
@@ -270,6 +272,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         </ul>
         {asks && !outcomes && <ReasonField value={reason} onChange={setReason} onEnter={() => void create()} disabled={creating} />}
       </>}
+      </div>
 
       <div className={`${ad.actions} ${s.footer}`}>
         {!writing && (outcomes === null || failedAt >= 0) && <button type="button" className={`${ad.btn} ${ad.again}`} onClick={back} disabled={creating}>Back to the YAML</button>}

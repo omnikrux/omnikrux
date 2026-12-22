@@ -17,8 +17,10 @@ export type ReviewSheetProps = {
   origin?: ReactNode;
   /** "What changes", "Who it reaches", "Can it be undone": only what is really known. */
   facts?: readonly (readonly [label: string, content: ReactNode])[];
-  /** Diff, options, typed name, reason. */
+  /** Diff and options: the part that scrolls when the sheet is too tall. */
   children?: ReactNode;
+  /** The typed name and the reason: kept under the scrolling part, beside the buttons. */
+  pinned?: ReactNode;
   error?: ReactNode;
   /** Without it there is no footer: the children carry their own way out. */
   confirmLabel?: string;
@@ -41,7 +43,7 @@ export type ReviewSheetProps = {
 
 /** The one review before a change: what it does, who it reaches, then Cancel or go. */
 export function ReviewSheet({
-  title, provider = "hub", role = "dialog", where, warning, origin, facts, children, error,
+  title, provider = "hub", role = "dialog", where, warning, origin, facts, children, pinned, error,
   confirmLabel, onConfirm, cancelLabel = "Cancel", onCancel, extra, danger, busy = false, disabled,
   wide, describedBy, first, restoreFocusTo, portal = true,
 }: ReviewSheetProps) {
@@ -77,7 +79,8 @@ export function ReviewSheet({
           ))}
         </dl>
       )}
-      {children}
+      <div className={s.scroll}>{children}</div>
+      {pinned}
       {!!error && (
         <div className={cd.error} role="alert">
           {error}

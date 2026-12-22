@@ -151,19 +151,30 @@ async def test_scale_plan_summary_and_zero_warning(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Scale Deployment web"
-    assert body["summary"] == ["Scale Deployment demo/web from 3 to 0 replicas."]
+    assert body["summary"] == ["Scales from 3 to 0 replicas."]
     assert body["warnings"] == ["Scaling to 0 stops every pod of web."]
     assert body["blocked"] == [] and body["apply_label"] == "Scale"
     assert "replicas: 3" in body["diff"]["before"] and "replicas: 0" in body["diff"]["after"]
     assert patches(env) == []  # planning changes nothing
 
     r = await plan(env, "scale", params={"replicas": 5})
-    assert r.json()["summary"] == ["Scale Deployment demo/web from 3 to 5 replicas."]
+    assert r.json()["summary"] == ["Scales from 3 to 5 replicas."]
     assert r.json()["warnings"] == []
 
     seed(env, key="statefulsets.apps", kind="StatefulSet", replicas=1)
     r = await plan(env, "scale", kind_key="statefulsets.apps", params={"replicas": 2})
-    assert r.json()["summary"] == ["Scale StatefulSet demo/web from 1 to 2 replicas."]
+    assert r.json()["summary"] == ["Scales from 1 to 2 replicas."]
+
+
+async def test_scale_of_a_deployments_replicaset_says_the_deployment_puts_it_back(env):
+    seed(env, key="replicasets.apps", kind="ReplicaSet")
+    rs = env.fakes["dev-a"].objects["replicasets.apps"][("demo", "web")]
+    rs["metadata"]["ownerReferences"] = [{"kind": "Deployment", "name": "web-dep", "uid": "u-dep"}]
+
+    r = await plan(env, "scale", kind_key="replicasets.apps", params={"replicas": 5})
+
+    assert r.status_code == 200, r.text
+    assert any("Deployment web-dep owns this ReplicaSet" in w for w in r.json()["warnings"])
 
 
 async def test_scale_to_the_current_count_is_blocked(env):
@@ -278,9 +289,7 @@ async def test_restart_sets_restarted_at_annotation(env, monkeypatch):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Restart Deployment web"
-    assert body["summary"] == [
-        "Restart every pod of Deployment demo/web, following its update strategy (RollingUpdate)."
-    ]
+    assert body["summary"] == ["Restarts every pod, following its update strategy (RollingUpdate)."]
     assert body["warnings"] == [] and body["apply_label"] == "Restart"
     assert RESTARTED_AT not in body["diff"]["before"] and RESTARTED_AT in body["diff"]["after"]
 
@@ -320,9 +329,7 @@ async def test_restart_sets_restarted_at_annotation(env, monkeypatch):
     obj["spec"]["template"]["metadata"]["annotations"] = {"team": "web", RESTARTED_AT: "old"}
     env.fakes["dev-a"].objects["statefulsets.apps"][("demo", "web")] = obj
     r = await plan(env, "restart", kind_key="statefulsets.apps")
-    assert r.json()["summary"] == [
-        "Restart every pod of StatefulSet demo/web, following its update strategy (OnDelete)."
-    ]
+    assert r.json()["summary"] == ["Restarts every pod, following its update strategy (OnDelete)."]
     assert r.json()["warnings"] == [
         "With the OnDelete update strategy, pods restart only when you delete them."
     ]
@@ -367,6 +374,35 @@ async def test_restart_conflict_when_annotations_appeared(env):
 # --- rollback ---------------------------------------------------------------------------
 
 
+def test_differs_names_the_parts_and_a_restart_alone():
+    from omnikrux.actions.workloads import RESTARTED_AT, _differs
+
+    def template(image="a:1", env=None, restarted=None, label="x"):
+        container = {"name": "c", "image": image, **({"env": env} if env else {})}
+        ann = {RESTARTED_AT: restarted} if restarted else {}
+        return {
+            "metadata": {"labels": {"app": label, "pod-template-hash": "h"}, "annotations": ann},
+            "spec": {"containers": [container]},
+        }
+
+    running = template(restarted="t1")
+    assert _differs(running, template(restarted="t0")) == "only a restart"
+    assert _differs(running, template()) == "only a restart"
+    assert _differs(running, template(image="a:2")) == "image"
+    assert (
+        _differs(running, template(image="a:2", env=[{"name": "A", "value": "1"}]))
+        == "image, environment"
+    )
+    assert _differs(running, template(label="y")) == "labels"
+    bare = {
+        "metadata": {"labels": {"app": "x"}},
+        "spec": {"containers": [{"name": "c", "image": "a:1"}]},
+    }
+    assert _differs(running, bare) == "only a restart"  # no annotations key at all
+    noted = {**bare, "metadata": {**bare["metadata"], "annotations": {"a": "b"}}}
+    assert _differs(bare, noted) == "annotations"
+
+
 async def test_revisions_listed_newest_first(env):
     seed(env)
     seed_revisions(env)
@@ -381,18 +417,21 @@ async def test_revisions_listed_newest_first(env):
             "created_at": "2026-11-03T10:00:00Z",
             "images": ["nginx:1.27"],
             "current": True,
+            "differs": None,
         },
         {
             "revision": 2,
             "created_at": "2026-11-02T10:00:00Z",
             "images": ["nginx:1.26"],
             "current": False,
+            "differs": "image",
         },
         {
             "revision": 1,
             "created_at": "2026-11-01T10:00:00Z",
             "images": ["nginx:1.25"],
             "current": False,
+            "differs": "image",
         },
     ]
     requests = env.fakes["dev-a"].requests
@@ -415,7 +454,7 @@ async def test_rollback_plan_diffs_templates(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Roll back Deployment web"
-    assert body["summary"] == ["Roll back Deployment demo/web from revision 3 to revision 2."]
+    assert body["summary"] == ["Rolls back from revision 3 to revision 2."]
     assert body["apply_label"] == "Roll back" and body["blocked"] == []
     diff = body["diff"]
     assert "image: nginx:1.27" in diff["before"] and "image: nginx:1.26" in diff["after"]
@@ -423,7 +462,7 @@ async def test_rollback_plan_diffs_templates(env):
     assert "replicas" not in diff["before"]  # only the pod template is compared
 
     r = await plan(env, "rollback", params={"revision": 1})
-    assert r.json()["summary"] == ["Roll back Deployment demo/web from revision 3 to revision 1."]
+    assert r.json()["summary"] == ["Rolls back from revision 3 to revision 1."]
     assert "image: nginx:1.25" in r.json()["diff"]["after"]
     r = await plan(env, "rollback")  # no params: the previous revision
     assert "image: nginx:1.26" in r.json()["diff"]["after"]
