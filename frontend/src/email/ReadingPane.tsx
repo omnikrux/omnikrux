@@ -7,8 +7,12 @@ import { Confirm } from "./Confirm";
 import { InviteCard } from "./InviteCard";
 import { MessageBody } from "./MessageBody";
 import { whenText } from "./when";
+import { useNeeds } from "../api/useNeeds";
+import { plainKey } from "./keys";
 import s from "./EmailApp.module.css";
 
+/** The first words of a mail, for its folded line. */
+const firstWords = (m: MailMessage) => (m.text ?? (m.html ?? "").replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 120);
 export type ReplyMode = "reply" | "reply_all" | "forward";
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
@@ -22,6 +26,10 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const [images, setImages] = useState<ReadonlySet<string>>(new Set());  // every message whose images were asked for
   const [asking, setAsking] = useState(false);
   const first = useRef(true); // only the first read marks the mail read, so "Mark unread" sticks
+  const needs = useNeeds("email", "operator", "Email");
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());  // older read mail shows as one line until it is opened
+  const [titleOpen, setTitleOpen] = useState(false);
+  const [more, setMore] = useState(false);  // small screens: the less used buttons sit behind More
   const readOnly = account.missing.includes("mail.send");
   const why = "This account is read only. Sign in again in Settings to let Email send from it.";
   // the ids stay out of the key: a reply that arrives refetches below and the reader keeps what it shows meanwhile
@@ -48,7 +56,14 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const title = useRef<HTMLHeadingElement>(null);
   const focused = useRef(false);
   // opening a conversation moves focus into the reader, once, when it has loaded
-  useEffect(() => { if (thread.data && !focused.current) { focused.current = true; title.current?.focus(); } }, [thread.data]);
+  useEffect(() => { if (thread.data && !focused.current) { focused.current = true; title.current?.focus({ preventScroll: true }); } }, [thread.data]);
+  // r, a, e, # and s do what their buttons do, under the same rules (a Viewer, an unsynced mail, a read only account)
+  const keyRun = useRef<((e: KeyboardEvent) => void) | undefined>(undefined);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (plainKey(e)) keyRun.current?.(e); };
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, []);
   const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
   if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
   const { subject } = thread.data;
@@ -59,36 +74,60 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   // a sent mail the provider has not listed yet has no provider id: nothing can be done to it until it syncs
   const unsynced = conversation.message_ids.some((id) => id.startsWith("omnikrux-sent:"));
   const wait = unsynced ? "This mail has just been sent. It can be changed once it has synced." : undefined;
+  const noSend = readOnly || !!needs, offWhy = needs ?? why;  // a Viewer or a read only account: off before the click, with the reason
+  const noChange = unsynced || !!needs, offChange = needs ?? wait;
   const del = () => {
     if (inTrash) setAsking(true);
     else onAct("trash", "Moved to Trash");
   };
+  keyRun.current = (e) => {
+    const k = e.key;
+    if (k === "r" || k === "a") { if (noSend) return; e.preventDefault(); onReply(k === "r" ? "reply" : "reply_all", last, subject); return; }
+    if (noChange) return;
+    if (k === "e") { e.preventDefault(); onAct("archive", "Archived"); }
+    else if (k === "#") { if (inTrash && account.provider === "google") return; e.preventDefault(); del(); }
+    else if (k === "s") { e.preventDefault(); onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed from the conversation" : "Conversation flagged"); }
+  };
   return (
     <article className={s.reading} aria-label="Conversation">
-      <div className={s.toolbar} role="group" aria-label="Actions"><div className={s.toolbarIn}>
+      <div className={s.toolbar} role="group" aria-label="Actions"><div className={s.toolbarIn} data-more={more ? "" : undefined}>
         <button type="button" className={`${s.ghost} ${s.back}`} onClick={onBack}>Back</button>
-        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply", last, subject)}>Reply</button>
-        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
-        <button type="button" className={s.ghost} disabled={readOnly} title={readOnly ? why : undefined} onClick={() => onReply("forward", last, subject)}>Forward</button>
-        <span style={{ flex: 1 }} />
-        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct("archive", "Archived")}>Archive</button>
-        {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={del}>Delete</button>}
-        <select aria-label="Move" value="" disabled={unsynced} title={wait} onChange={(e) => { if (e.target.value) onAct("move", `Moved to ${others.find((f) => f.folder_id === e.target.value)?.name ?? "the folder"}`, e.target.value); }}>
-          <option value="">Move</option>
-          {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
-        </select>
-        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed" : "Flagged")}>{conversation.flagged ? "Unflag" : "Flag"}</button>
-        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={onSnooze}>Snooze</button>
-        <button type="button" className={s.ghost} disabled={unsynced} title={wait} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
-      </div></div>
+        <div className={s.group}>
+          <button type="button" className={s.ghost} disabled={noSend} title={noSend ? offWhy : "Reply (r)"} onClick={() => onReply("reply", last, subject)}>Reply</button>
+          <button type="button" className={s.ghost} data-rest="" disabled={noSend} title={noSend ? offWhy : "Reply all (a)"} onClick={() => onReply("reply_all", last, subject)}>Reply all</button>
+          <button type="button" className={s.ghost} data-rest="" disabled={noSend} title={noSend ? offWhy : undefined} onClick={() => onReply("forward", last, subject)}>Forward</button>
+        </div>
+        <div className={s.group}>
+          <button type="button" className={s.ghost} disabled={noChange} title={noChange ? offChange : "Archive (e)"} onClick={() => onAct("archive", "Archived")}>Archive</button>
+          {!(inTrash && account.provider === "google") && <button type="button" className={s.ghost} disabled={noChange} title={noChange ? offChange : "Delete (#)"} onClick={del}>Delete</button>}
+          <select aria-label="Move" data-rest="" value="" disabled={noChange} title={offChange} onChange={(e) => { if (e.target.value) onAct("move", `Moved to ${others.find((f) => f.folder_id === e.target.value)?.name ?? "the folder"}`, e.target.value); }}>
+            <option value="">Move</option>
+            {others.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
+          </select>
+          <button type="button" className={s.ghost} data-rest="" disabled={noChange} title={offChange} onClick={onSnooze}>Snooze</button>
+        </div>
+        <div className={s.group}>
+          <button type="button" className={s.ghost} data-rest="" disabled={noChange} title={noChange ? offChange : "Flag (s)"} onClick={() => onAct(conversation.flagged ? "unflag" : "flag", conversation.flagged ? "Flag removed from the conversation" : "Conversation flagged")}>{conversation.flagged ? "Unflag" : "Flag"}</button>
+          <button type="button" className={s.ghost} data-rest="" disabled={noChange} title={offChange} onClick={() => onAct(conversation.unread ? "read" : "unread", conversation.unread ? "Marked read" : "Marked unread")}>{conversation.unread ? "Mark read" : "Mark unread"}</button>
+        </div>
+        <button type="button" className={`${s.ghost} ${s.moreBtn}`} aria-expanded={more} onClick={() => setMore((m) => !m)} onKeyDown={(e) => { if (e.key === "Escape") setMore(false); }}>More</button>
+      </div>{needs && <p className={`${s.answered} ${s.needs}`}>{needs}</p>}</div>
       {conversation.wake_at && (
         <p className={`${s.answered} ${s.snoozedBar}`}>Snoozed until {whenText(new Date(conversation.wake_at))}.{" "}
           <button type="button" className={s.link} onClick={onUnsnooze}>Unsnooze</button></p>
       )}
       {readOnly && <p className={s.answered}><span className={s.badge} data-tone="neutral">Read only</span> {why}</p>}
-      <h2 ref={title} tabIndex={-1} className={s.threadTitle}>{subject || "(no subject)"}</h2>
+      <h2 ref={title} tabIndex={-1} className={s.threadTitle} data-open={titleOpen ? "" : undefined}>{subject || "(no subject)"}</h2>
+      {(subject?.length ?? 0) > 120 && <button type="button" className={`${s.link} ${s.titleMore}`} aria-expanded={titleOpen} onClick={() => setTitleOpen((o) => !o)}>{titleOpen ? "Show less" : "Show all"}</button>}
       <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>
-      {messages.map((m) => (
+      {messages.map((m, i) => (
+        i < messages.length - 1 && m.unread === false && !unfolded.has(m.message_id) ? (
+          <button key={m.message_id} type="button" className={s.folded} aria-expanded="false" aria-label={`Show the message from ${m.from_name || m.from_addr}`} onClick={() => setUnfolded((cur) => new Set(cur).add(m.message_id))}>
+            <strong>{m.from_name || m.from_addr}</strong>
+            {m.sent_at && <span className={s.dim}>{whenText(new Date(m.sent_at))}</span>}
+            <span className={s.dim}>{firstWords(m)}</span>
+          </button>
+        ) :
         <section key={m.message_id} className={s.message} aria-label={`Message from ${m.from_name || m.from_addr}`}>
           <header className={s.messageHead}>
             <strong>{m.from_name || m.from_addr}</strong> <span className={s.dim}>{m.from_addr}</span>

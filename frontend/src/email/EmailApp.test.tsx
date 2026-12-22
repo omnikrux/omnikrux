@@ -24,7 +24,7 @@ describe("EmailApp", () => {
     show();
     expect(await screen.findByText("Subject 1")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
-    expect(screen.getByText(/Updated 4\d s ago/)).toBeTruthy();
+    expect(screen.getByText("Updated just now")).toBeTruthy();
     expect(screen.getByText("Select a conversation to read it here.")).toBeTruthy();
   });
 

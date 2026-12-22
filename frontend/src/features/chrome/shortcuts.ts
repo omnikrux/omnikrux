@@ -48,7 +48,7 @@ export type ShortcutId =
   | "panelFocus" | "panelMove" | "panelResize" | "panelSettings" | "panelAdd" | "panelRemove" | "panelDuplicate" | "panelLeave"
   | "queryRun" | "chartCrosshair" | "tableSort" | "logLabels" | "addPanelPick" | "suggestionsFocus"
   | "exploreQuery" | "exploreBrowse" | "exploreLogs" | "exploreTime" | "exploreRun" | "exploreEnter" | "exploreAdd" | "exploreWindow" | "exploreShowAll"
-  | "emailSearch" | "emailUndo" | "emailSend"
+  | "emailSearch" | "emailUndo" | "emailSend" | "emailStep" | "emailReply" | "emailArchive" | "emailDelete" | "emailFlag"
   | "calendarViews" | "calendarToday" | "calendarStep" | "calendarNew"
   | "alertsViews" | "alertsMove" | "alertSilence" | "alertsDetails" | "alertsList" | "alertsSave";
 
@@ -191,6 +191,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "emailSearch", scope: "email", keys: ["/"] },
   { id: "emailUndo", scope: "email", keys: ["z"] },
   { id: "emailSend", scope: "email", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"] },
+  { id: "emailStep", scope: "email", keys: ["j", "k"] },
+  { id: "emailReply", scope: "email", keys: ["r", "a"] },
+  { id: "emailArchive", scope: "email", keys: ["e"] },
+  { id: "emailDelete", scope: "email", keys: ["#"] },
+  { id: "emailFlag", scope: "email", keys: ["s"] },
   { id: "calendarViews", scope: "calendar", keys: ["w", "m", "d", "a"] },
   { id: "calendarToday", scope: "calendar", keys: ["t"] },
   { id: "calendarStep", scope: "calendar", keys: ["p", "n"] },

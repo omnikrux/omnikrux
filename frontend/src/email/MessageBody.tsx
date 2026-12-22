@@ -10,7 +10,10 @@ import s from "./EmailApp.module.css";
 export function bodyDocument(html: string, origin: string, images: boolean): string {
   const img = `img-src data: ${origin}/api/email/${images ? " https: http:" : ""}`;
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; ${img}">`
-    + `<base target="_blank"><style>html{overflow-y:hidden}body{display:flow-root;margin:0;padding:12px;font:14px/1.5 system-ui,sans-serif;color:#1b1b24;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>${html}`;
+    // a mail that sets its own background fills the frame: no white rim of our own around it
+    + `<base target="_blank"><style>html{overflow-y:hidden}body{display:flow-root;margin:0;padding:${/bgcolor\s*=|background(-color)?\s*:/i.test(html) ? 0 : 12}px;font:14px/1.5 system-ui,sans-serif;color:#1b1b24;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}`
+    // a picture the server held back (it has no source) keeps its place: its own words, or a short label
+    + `img:not([src]){display:inline-block;box-sizing:border-box;min-width:72px;min-height:28px;padding:4px 8px;border:1px dashed #9a9aa5;color:#55556a;font-size:12px}img:not([src]):not([alt]),img:not([src])[alt=""]{font-size:0}img:not([src]):not([alt])::before,img:not([src])[alt=""]::before{content:"Picture blocked";font-size:12px}</style>${html}`;
 }
 
 const Frame = memo(function Frame({ message, images }: { message: MailMessage; images: boolean }) {
