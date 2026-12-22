@@ -51,11 +51,11 @@ POLL_SECONDS = 1.0  # between checks that an evicted pod is gone
 DEFAULT_TIMEOUT = 300
 MAX_TIMEOUT = 3600
 
-CORDON = "Stop scheduling new pods on {node}."
-UNCORDON = "Allow new pods on {node} again."
+CORDON = "Stops scheduling new pods on this node."
+UNCORDON = "Allows new pods on this node again."
 ALREADY_CORDONED = "Nothing changes: {node} is already cordoned."
 ALREADY_SCHEDULABLE = "Nothing changes: {node} already allows new pods."
-DRAIN = "Cordon {node}, then evict {n} pods. {d} DaemonSet pods stay."
+DRAIN = "Cordons this node, then evicts {n} pods. {d} DaemonSet pods stay."
 UNMANAGED = "{n} pods aren't managed by a controller and won't be recreated:\n{names}."
 EMPTYDIR = "{n} pods keep data in emptyDir volumes, which is lost:\n{names}."
 PDB_TIMEOUT = (

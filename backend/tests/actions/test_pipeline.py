@@ -837,3 +837,19 @@ def test_a_full_store_still_lets_an_actor_at_its_own_cap_in(monkeypatch):
     first = store.put(plan("a"))
     store.put(plan("a"))
     assert store.put(plan("a")) is not None and store.take(first) is None
+
+
+def test_shown_diff_leaves_out_last_applied_but_the_audit_copy_keeps_it():
+    from omnikrux.actions.pipeline import LAST_APPLIED, Planned, render_diff
+    from omnikrux.resources.kinds import KINDS
+
+    spec = KINDS["configmaps"]
+    obj = {
+        "kind": "ConfigMap",
+        "metadata": {"name": "a", "annotations": {LAST_APPLIED: "{}", "keep": "1"}},
+    }
+    shown = render_diff(spec, Planned(title="t", before=obj, after=obj))
+    assert LAST_APPLIED not in shown.before and "keep" in shown.before
+    assert LAST_APPLIED in obj["metadata"]["annotations"]  # the plan's own object is untouched
+    kept = render_diff(spec, Planned(title="t", before=obj, after=obj), audit=True)
+    assert LAST_APPLIED in kept.before

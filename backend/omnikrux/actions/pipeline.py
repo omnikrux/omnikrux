@@ -372,6 +372,21 @@ class PlanStore:
 # --- diffs --------------------------------------------------------------------------------
 
 
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
+def _without_last_applied(obj: dict) -> dict:
+    """What the review shows leaves out the kubectl bookkeeping copy of the whole object; what is
+    sent to the cluster and what the audit keeps are untouched (this copy is for display only)."""
+    notes = (obj.get("metadata") or {}).get("annotations")
+    if not isinstance(notes, dict) or LAST_APPLIED not in notes:
+        return obj
+    out = {**obj, "metadata": {**obj["metadata"], "annotations": {k: v for k, v in notes.items() if k != LAST_APPLIED}}}
+    if not out["metadata"]["annotations"]:
+        del out["metadata"]["annotations"]
+    return out
+
+
 def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Diff | None:
     """Both sides of the change as the user reviews them; a Secret's values masked because the
     kind's resource is secrets, even when the handler's dicts don't say they are Secrets.
@@ -384,6 +399,8 @@ def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Dif
         before, after = mask_env_values(before, after, configmap=spec.key == "configmaps")
 
     def side(obj: dict | None) -> str:
+        if obj is not None and not audit:
+            obj = _without_last_applied(obj)
         return "" if obj is None else to_yaml(obj, secret=secret)
 
     return Diff(before=side(before), after=side(after))

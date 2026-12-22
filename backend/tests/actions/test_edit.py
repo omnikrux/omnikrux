@@ -60,7 +60,7 @@ async def test_edit_plan_diffs_dry_run_result(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Edit Deployment web"
-    assert body["summary"] == ["Save the edited YAML of Deployment demo/web."]
+    assert body["summary"] == ["Saves the edited YAML."]
     assert body["apply_label"] == "Save" and body["blocked"] == []
     assert "replicas: 2" in body["diff"]["before"] and "replicas: 4" in body["diff"]["after"]
     assert "resourceVersion" not in body["diff"]["after"]  # server fields aren't reviewed

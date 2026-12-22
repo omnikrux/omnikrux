@@ -152,7 +152,7 @@ async def test_cordon_uncordon_patch(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Cordon worker"
-    assert body["summary"] == ["Stop scheduling new pods on worker."]
+    assert body["summary"] == ["Stops scheduling new pods on this node."]
     assert (body["apply_label"], body["confirm_text"], body["blocked"]) == ("Cordon", None, [])
     assert "unschedulable" not in body["diff"]["before"]
     assert "unschedulable: true" in body["diff"]["after"]
@@ -175,7 +175,7 @@ async def test_cordon_uncordon_patch(env):
     r = await plan_node(env, "uncordon")
     body = r.json()
     assert body["title"] == "Uncordon worker"
-    assert body["summary"] == ["Allow new pods on worker again."]
+    assert body["summary"] == ["Allows new pods on this node again."]
     assert body["apply_label"] == "Uncordon"
     assert "unschedulable: true" in body["diff"]["before"]
     assert "unschedulable" not in body["diff"]["after"]
@@ -259,7 +259,7 @@ async def test_drain_plan_classifies_pods(env):
     assert body["apply_label"] == "Drain"
     assert body["confirm_text"] == "worker"  # nodes are typed
     assert body["summary"] == [
-        "Cordon worker, then evict 3 pods. 2 DaemonSet pods stay.",
+        "Cordons this node, then evicts 3 pods. 2 DaemonSet pods stay.",
         "demo/bare",
         "demo/cache-1",
         "demo/web-1",
@@ -273,7 +273,7 @@ async def test_drain_plan_classifies_pods(env):
     r = await plan_node(env, "drain", {"force": True, "delete_emptydir_data": True})
     body = r.json()
     assert body["blocked"] == [] and body["warnings"] == [UNMANAGED, EMPTYDIR]
-    assert body["summary"][0] == "Cordon worker, then evict 3 pods. 2 DaemonSet pods stay."
+    assert body["summary"][0] == "Cordons this node, then evicts 3 pods. 2 DaemonSet pods stay."
 
     r = await plan_node(env, "drain", {"force": True})
     assert r.json()["blocked"] == [EMPTYDIR] and r.json()["warnings"] == [UNMANAGED]

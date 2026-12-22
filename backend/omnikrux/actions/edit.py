@@ -155,7 +155,7 @@ class EditAction:
         where = f"{target.namespace}/{target.name}" if target.namespace else target.name
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
-            summary=[f"Save the edited YAML of {spec.kind} {where}."],
+            summary=["Saves the edited YAML."],
             warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
             if rebased
             else [],

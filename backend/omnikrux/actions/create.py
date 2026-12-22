@@ -106,7 +106,7 @@ class CreateAction:
             after, warnings = body, [NOT_CHECKED.format(namespace=target.namespace)]
         return Planned(
             title=f"Create {spec.kind} {target.name}",
-            summary=[f"Create {spec.kind} {where}."],
+            summary=[f"Creates this {spec.kind}."],
             warnings=warnings,
             after=after,
             apply_label="Create",

@@ -125,7 +125,7 @@ class ScaleAction:
         warnings += await _hpa_warnings(api, spec, target)
         return Planned(
             title=f"Scale {spec.kind} {target.name}",
-            summary=[f"Scale {spec.kind} {_where(target)} from {current} to {replicas} replicas."],
+            summary=[f"Scales from {current} to {replicas} replicas."],
             warnings=warnings,
             blocked=[SAME_COUNT.format(name=target.name, n=current)] if replicas == current else [],
             before=live,
@@ -195,10 +195,7 @@ class RestartAction:
         return Planned(
             title=f"Restart {spec.kind} {target.name}",
             summary=[
-                (
-                    f"Restart every pod of {spec.kind} {_where(target)}, following its update "
-                    f"strategy ({strategy})."
-                )
+                f"Restarts every pod, following its update strategy ({strategy})."
             ],
             warnings=[w for w, on in ((PAUSED, paused), (ON_DELETE, strategy == "OnDelete")) if on],
             before=live,
@@ -320,10 +317,7 @@ class RollbackAction:
         return Planned(
             title=title,
             summary=[
-                (
-                    f"Roll back {spec.kind} {_where(target)} from revision {current} to "
-                    f"revision {wanted}."
-                )
+                f"Rolls back from revision {current} to revision {wanted}."
             ],
             before=template,
             after=rolled_back,

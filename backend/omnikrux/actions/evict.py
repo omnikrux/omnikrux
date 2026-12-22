@@ -45,7 +45,7 @@ class EvictAction:
                 409, f"{spec.kind} {where(target)} was replaced. Select it again to evict it."
             )
         summary = [
-            f"Evict pod {where(target)} on {cluster.name}.",
+            "Evicts this pod.",
             "Kubernetes checks any PodDisruptionBudget before terminating this pod.",
         ]
         if owner := controller_of(live):
