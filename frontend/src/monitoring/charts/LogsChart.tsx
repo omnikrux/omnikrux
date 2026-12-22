@@ -63,6 +63,13 @@ export interface LogsChartProps {
   onLabel?: (key: string, value: string, mode: "only" | "not") => void;
 }
 
+/** A line that is one JSON object or array, indented; any other line as it is. */
+function indented(line: string): string {
+  const t = line.trim();
+  if (t[0] !== "{" && t[0] !== "[") return line;
+  try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return line; }
+}
+
 export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
@@ -281,7 +288,7 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
         {openLine ? (
           <>
             <div className={styles.logFull}>
-              <p className={styles.logFullText}>{openLine.line}</p>
+              <p className={styles.logFullText}>{indented(openLine.line)}</p>
               <CopyButton text={openLine.line} label="Copy line" className={styles.logCopy} />
             </div>
             <div className={styles.logLabels}>

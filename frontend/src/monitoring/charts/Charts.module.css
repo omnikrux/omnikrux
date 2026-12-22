@@ -695,7 +695,12 @@
 }
 
 .logWrap .logText {
-  overflow: visible;
+  /* A wrapped line shows three rows at most; opening it shows all of it. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }
 
 .logProject {
