@@ -184,3 +184,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .cpSaid { transition: opacity .15s; }
 }
+
+/* The name stays in view while a wide people table scrolls in its own frame. */
+.table td:first-child, .table th:first-child { position: sticky; left: 0; background: var(--okx-surface-1); z-index: 1; }
+.table tr[aria-current="true"] td:first-child { background: var(--okx-selected); }
