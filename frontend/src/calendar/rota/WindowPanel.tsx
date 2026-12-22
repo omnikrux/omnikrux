@@ -23,6 +23,11 @@ const utc = (value: string, zone: string) => {
 // A time the person did not touch keeps the exact instant it had: the wall clock alone cannot tell the two hours of a clock change apart.
 const instant = (value: string, original: string | undefined, zone: string) => (original && value === local(original, zone) ? original : utc(value, zone));
 
+// A value the form hands over may be half typed or a day that does not exist (30 February): never throw on it, and never let it roll into March.
+export const readable = (value: string, original: string | undefined, zone: string) => {
+  try { return realDay(value.slice(0, 10)) && !Number.isNaN(Date.parse(instant(value, original, zone))); } catch { return false; }
+};
+
 interface Props {
   window: WindowOut | null;
   kind: WindowKind;
@@ -65,7 +70,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
 
-  const startAt = freeze ? null : start ? utc(start, zone) : null;
+  const startAt = freeze || !start || !readable(start, m?.starts_at, zone) ? null : utc(start, zone);
   // A freeze is a run of days: whoever is on call at noon of the first day typed in the form.
   const then = startAt ? onCallAt(rota, new Date(startAt)) : freeze && /^\d{4}-\d\d-\d\d$/.test(start) ? onCallAt(rota, fromZoned(...(start.split("-").map(Number) as [number, number, number]), 12, 0, zone)) : null;
   const setSystem = (i: number, patch: Partial<{ name: string; impact: string }>) => setSystems(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -88,7 +93,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
     if (!title.trim()) return problem("w-title", "Give it a title.");
     if (!start) return problem("w-start", "Pick when it starts.");
     if (!end) return problem("w-end", "Pick when it ends.");
-    const [from, to] = freeze ? [realDay(start), realDay(end)] : [!Number.isNaN(Date.parse(instant(start, m?.starts_at, zone))), !Number.isNaN(Date.parse(instant(end, m?.ends_at, zone)))];
+    const [from, to] = freeze ? [realDay(start), realDay(end)] : [readable(start, m?.starts_at, zone), readable(end, m?.ends_at, zone)];
     if (!from) return problem("w-start", freeze ? "Start is not a real day. Pick the first day of the freeze." : "Start is not a valid time. Pick a date and a time.");
     if (!to) return problem("w-end", freeze ? "End is not a real day. Pick the last day of the freeze." : "End is not a valid time. Pick a date and a time.");
     if (freeze ? end < start : Date.parse(instant(end, m?.ends_at, zone)) <= Date.parse(instant(start, m?.starts_at, zone))) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");

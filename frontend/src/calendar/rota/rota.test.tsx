@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOUR_COLUMNS } from "../testColumns";
 import CalendarApp from "../CalendarApp";
 import { instant } from "./bits";
+import { readable } from "./WindowPanel";
 import { grantsFixture } from "../../test/grants";
 
 const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
@@ -368,6 +369,16 @@ describe("People and PTO", () => {
     await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
     await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
     await waitFor(() => expect(calls.some(c => c.method === "DELETE" && c.url === "/api/calendar/people/p_andrei")).toBe(true));
+  });
+});
+
+describe("Window times", () => {
+  it("reads a good time, refuses 30 February and never throws on an unreadable one", () => {
+    expect(readable("2026-12-10T10:00", undefined, "UTC")).toBe(true);
+    expect(readable("2026-02-30T10:00", undefined, "UTC")).toBe(false);
+    expect(readable("", undefined, "UTC")).toBe(false);
+    expect(readable("2026-12-10T", undefined, "UTC")).toBe(false);
+    expect(readable("soon", undefined, "UTC")).toBe(false);
   });
 });
 
