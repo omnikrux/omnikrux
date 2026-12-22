@@ -208,12 +208,12 @@ function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell
         <div className={s.ctrBody}>
           {(onContainerLogs || onContainerShell) && (
             <div className={`${s.wide} ${s.ctrActs}`}>
-              {onContainerLogs && <button type="button" className={s.ctrAct} onClick={() => onContainerLogs(c.name)}>Logs</button>}
+              {onContainerLogs && <button type="button" className={s.ctrAct} aria-label={`Logs of ${c.name}`} onClick={() => onContainerLogs(c.name)}>Logs</button>}
               {onContainerLogs && c.restarts > 0 && (
-                <button type="button" className={s.ctrAct} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
+                <button type="button" className={s.ctrAct} aria-label={`Previous logs of ${c.name}`} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
               )}
               {onContainerShell && c.state === "Running" && (
-                <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} onClick={() => onContainerShell(c.name)}>Shell</button>
+                <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} aria-label={`Shell of ${c.name}`} onClick={() => onContainerShell(c.name)}>Shell</button>
               )}
             </div>
           )}

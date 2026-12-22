@@ -126,13 +126,13 @@ describe("describe view", () => {
     const fresh = container({ name: "side", state: "Running", state_class: "bad", restarts: 0 });
     render(<DescribeView data={describeBody({ containers: [crashed, fresh] })} onContainerLogs={logs} onContainerShell={shell} />);
     const web = within(screen.getByRole("article", { name: "Container web" }));
-    fireEvent.click(web.getByRole("button", { name: "Previous logs" }));
+    fireEvent.click(web.getByRole("button", { name: "Previous logs of web" }));
     expect(logs).toHaveBeenLastCalledWith("web", true);
-    fireEvent.click(web.getByRole("button", { name: "Logs" }));
+    fireEvent.click(web.getByRole("button", { name: "Logs of web" }));
     expect(logs).toHaveBeenLastCalledWith("web");
-    fireEvent.click(web.getByRole("button", { name: "Shell" }));
+    fireEvent.click(web.getByRole("button", { name: "Shell of web" }));
     expect(shell).toHaveBeenCalledWith("web");
-    expect(within(screen.getByRole("article", { name: "Container side" })).queryByRole("button", { name: "Previous logs" })).toBeNull();
+    expect(within(screen.getByRole("article", { name: "Container side" })).queryByRole("button", { name: "Previous logs of side" })).toBeNull();
   });
 
   it("marks init and ephemeral containers and shows their own environment", () => {
