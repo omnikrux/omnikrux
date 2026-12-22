@@ -184,8 +184,6 @@ def _documents(text: str) -> list:
             pending += reversed(items)
         else:
             documents.append(doc)
-        if len(documents) + len(pending) > MAX_DOCUMENTS * 50:
-            raise _refuse(422, "too_many", TOO_MANY)
     if not documents:
         raise _refuse(422, "empty", EMPTY)
     if len(documents) > MAX_DOCUMENTS:
@@ -249,6 +247,8 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
         try:
             shown = dump_yaml(doc, secret=kind == "Secret")  # masked even when apiVersion is wrong
         except yaml.YAMLError:  # a value YAML cannot hold: the row says so below
+            shown = None
+        if kind.endswith("List"):  # a list in a shape we don't expand may hold a Secret: not shown
             shown = None
         row = Row(kind=kind or "Document", name=name, number=number, document=shown)
         rows.append(row)

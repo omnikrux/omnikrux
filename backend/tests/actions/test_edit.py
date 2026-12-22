@@ -337,3 +337,11 @@ async def test_a_save_never_replaces_the_live_last_applied_copy(env):
     assert r.status_code == 200, r.text
     assert "typed by hand" not in r.text
     assert "annotation changes too" not in r.text
+
+
+def test_annotations_that_are_not_a_mapping_are_left_for_the_dry_run_to_refuse():
+    from omnikrux.actions.edit import _keep_live_last_applied
+
+    mine = {"annotations": "oops"}
+    _keep_live_last_applied(mine, {"metadata": {"annotations": {"a": "b"}}})
+    assert mine == {"annotations": "oops"}

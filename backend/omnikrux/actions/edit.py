@@ -165,6 +165,8 @@ def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live:
 def _keep_live_last_applied(metadata: dict, live: dict) -> None:
     """The review hides kubectl's last-applied copy, so a rebased save must not replace the live
     one with the copy the YAML was opened with: it keeps what the cluster has now."""
+    if not isinstance(metadata.get("annotations") or {}, dict):
+        return  # not a mapping: the API server's dry run says so
     notes = dict(metadata.get("annotations") or {})
     now = ((live.get("metadata") or {}).get("annotations") or {}).get(LAST_APPLIED)
     if now is None:

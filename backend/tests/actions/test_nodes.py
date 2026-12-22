@@ -468,7 +468,7 @@ async def test_drain_gone_by_uid_when_name_reused(env):
     assert current["state"] == "succeeded" and current["done"] == 1
     assert current["message"] == (
         "Drained worker: 1 pod evicted. "
-        "1 pod on worker weren't in the review and stay: demo/web-1. worker stays cordoned."
+        "1 pod on worker wasn't in the review and stays: demo/web-1. worker stays cordoned."
     )
 
 

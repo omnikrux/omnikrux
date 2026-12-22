@@ -79,7 +79,7 @@ UNCHECKED = (
 CANCELLED = "Drain cancelled. {node} stays cordoned; uncordon it to schedule pods there again."
 DRAINED = "Drained {node}: {pods} evicted."
 ALREADY_GONE = "{pods} {were} already gone."
-NOT_REVIEWED = "{pods} on {node} weren't in the review and stay: {names}."
+NOT_REVIEWED = "{pods} on {node} {were}n't in the review and {stay}: {names}."
 UNCHECKED_ARRIVALS = "OmniKrux couldn't check for pods that arrived since the review: {reason}"
 STAYS_CORDONED = "{node} stays cordoned."
 PDB_NONE = (
@@ -470,7 +470,13 @@ async def _left_alone(api: ApiClient, node: str, reviewed: set[str]) -> str | No
     arrived = [p for p in classify_pods(listed.get("items") or []).evict if _uid(p) not in reviewed]
     if not arrived:
         return None
-    return NOT_REVIEWED.format(pods=_pods(len(arrived)), node=node, names=_names(arrived))
+    return NOT_REVIEWED.format(
+        pods=_pods(len(arrived)),
+        were="was" if len(arrived) == 1 else "were",
+        stay="stays" if len(arrived) == 1 else "stay",
+        node=node,
+        names=_names(arrived),
+    )
 
 
 async def drain_pods(

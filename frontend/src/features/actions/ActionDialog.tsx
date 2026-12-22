@@ -229,7 +229,7 @@ export function ActionDialog({
       onCancel={close}
       onConfirm={started === null ? () => void apply() : undefined}
       first={focus === "typed" ? typedRef : undefined}
-      describedBy={plan.summary.length > 0 ? `${id}-b` : undefined}
+      describedBy={plan.summary.length > 0 && !(repeatsTitle(plan) && plan.summary.length === 1) ? `${id}-b` : undefined}
       wide={!!plan.diff && plan.diff.before !== "" && plan.diff.after !== ""}
       title={plan.title}
       where={
@@ -275,6 +275,11 @@ export function ActionDialog({
   );
 }
 
+/** "Deletes Pod web-1." under the title "Delete Pod web-1" says nothing more. */
+function repeatsTitle(plan: Plan): boolean {
+  return plan.action === "delete" && plan.summary[0]?.replace(/^Deletes /, "Delete ").replace(/\.$/, "") === plan.title;
+}
+
 /** The sentence of the change; a drain's pods and a delete's effects get the shape each needs. */
 function Summary({ plan, id }: { plan: Plan; id: string }) {
   const [lead, ...rest] = plan.summary;
@@ -282,7 +287,7 @@ function Summary({ plan, id }: { plan: Plan; id: string }) {
   const lines = plan.action === "drain" ? [] : rest;
   const alsoGoes = plan.action === "delete";
   // "Deletes Pod web-1." under the title "Delete Pod web-1" says nothing more: left out.
-  const repeats = alsoGoes && lead.replace(/^Deletes /, "Delete ").replace(/\.$/, "") === plan.title;
+  const repeats = repeatsTitle(plan);
   if (repeats && lines.length === 0) return null;
   return (
     <div className={s.summary} id={id}>

@@ -224,3 +224,12 @@ async def test_a_secret_in_a_list_inside_a_list_is_masked_too(env):
     response = await review(env, text)
     assert "hunter2" not in response.text
     assert [r["kind"] for r in response.json()["rows"]] == ["Secret"]
+
+
+async def test_a_list_in_a_shape_that_is_not_expanded_shows_no_document(env):
+    text = (
+        "apiVersion: v1\nkind: List\nitems: {apiVersion: v1, kind: Secret,"
+        " metadata: {name: s}, stringData: {password: hunter2}}\n"
+    )
+    response = await review(env, text)
+    assert "hunter2" not in response.text
