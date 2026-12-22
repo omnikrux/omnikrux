@@ -20,11 +20,17 @@ const DESTRUCTIVE = new Set(["delete", "drain", "evict", "uninstall"]);
 
 /**
  * Where a review's focus starts: never on the button that writes to the cluster, so an Enter
- * pressed as it opens cancels. The name field where the name must be typed (it applies nothing on
- * its own), Cancel otherwise, and always for what takes something away or can't be applied.
+ * pressed as it opens cancels. The name field wherever a name must be typed (it applies nothing
+ * until the name matches exactly), Cancel otherwise and when the change can't be applied.
  */
-export function reviewFocus(plan: Pick<Plan, "action" | "blocked" | "confirm_text">): "cancel" | "typed" {
-  return plan.confirm_text !== null && !DESTRUCTIVE.has(plan.action) && plan.blocked.length === 0 ? "typed" : "cancel";
+export function reviewFocus(plan: Pick<Plan, "blocked" | "confirm_text">): "cancel" | "typed" {
+  return plan.confirm_text !== null && plan.blocked.length === 0 ? "typed" : "cancel";
+}
+
+/** The line under the typed field: why the button is off, in words. */
+export function typedHint(label: string, name: string, typed: string): string {
+  if (typed !== name && typed.toLowerCase() === name.toLowerCase()) return "Capitals must match too.";
+  return `${label} stays off until you type ${name} exactly.`;
 }
 
 type Failure = { message: string; review: boolean };
@@ -177,10 +183,12 @@ export function ActionDialog({
         )}
         {plan.diff && <DiffView before={plan.diff.before} after={plan.diff.after} />}
         {plan.confirm_text !== null && (
+          <div className={s.typedBox}>
           <label className={s.typed}>
             <span>{typeToConfirm(plan.confirm_text)}</span>
             <input
               ref={typedRef}
+              aria-describedby={`${id}-h`}
               className={s.input}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
@@ -197,6 +205,8 @@ export function ActionDialog({
               disabled={busy}
             />
           </label>
+          <span id={`${id}-h`} className={s.hint}>{typedOk ? "" : typedHint(plan.apply_label, plan.confirm_text, typed)}</span>
+          </div>
         )}
         {asks && plan.blocked.length === 0 && (
           <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={busy} />

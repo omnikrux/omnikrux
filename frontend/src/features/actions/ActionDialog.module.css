@@ -163,10 +163,21 @@
   transform: translateY(-1px) rotate(45deg);
 }
 
+.typedBox {
+  margin-top: 16px;
+}
+
+.hint {
+  display: block;
+  min-height: 18px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
 .typed {
   display: grid;
   gap: 6px;
-  margin-top: 16px;
   color: var(--ink-2);
   font-weight: 600;
 }

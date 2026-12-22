@@ -363,14 +363,31 @@ describe("action dialog", () => {
     expect(applies(calls)).toEqual([{ url: "/api/actions/p1/apply", method: "POST", body: {} }]);
   });
 
-  it("delete, drain and evict reviews keep focus on cancel", () => {
+  it("delete, drain and evict reviews without a name to type keep focus on cancel", () => {
     for (const [action, label] of [["delete", "Delete"], ["drain", "Drain"], ["evict", "Evict"]] as const) {
       wrap(<ActionDialog plan={plan({ action, apply_label: label })} onDone={vi.fn()} onReview={vi.fn()} />);
       expect(document.activeElement).toBe(button("Cancel", dialog()));
       expect(button(label, dialog()).disabled).toBe(false);
       cleanup();
     }
-    expect(reviewFocus({ action: "delete", blocked: [], confirm_text: "web" })).toBe("cancel");
+  });
+
+  // Changed on purpose (X111c): a name that must be typed is where focus starts, also for delete and
+  // drain. The field applies nothing until the name matches exactly, so an Enter as it opens is safe.
+  it("a delete that asks for its name starts in the field; Enter applies nothing until it matches", async () => {
+    const calls = serve({ "POST /api/actions/p1/apply": [ok(applied)] });
+    const onDone = vi.fn();
+    wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", confirm_text: "web" })} onDone={onDone} onReview={vi.fn()} />);
+    const field = screen.getByLabelText("Type web to confirm");
+    expect(reviewFocus({ blocked: [], confirm_text: "web" })).toBe("typed");
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toBe("Delete stays off until you type web exactly.");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.type(field, "Web{Enter}");
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toBe("Capitals must match too.");
+    expect(applies(calls)).toEqual([]);
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("a blocked review opens on cancel and a typed one on its name field", () => {
@@ -2123,10 +2140,9 @@ describe("install and uninstall reviews", () => {
   });
 
   it("an uninstall review opens on Cancel", () => {
-    expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: null })).toBe("cancel");
-    expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: "monitoring" })).toBe("cancel");
-    expect(reviewFocus({ action: "install", blocked: [], confirm_text: null })).toBe("cancel");
-    expect(reviewFocus({ action: "install", blocked: [], confirm_text: "monitoring" })).toBe("typed");
+    expect(reviewFocus({ blocked: [], confirm_text: null })).toBe("cancel");
+    // Changed on purpose (X111c): where a name must be typed, focus starts in that field for every action.
+    expect(reviewFocus({ blocked: [], confirm_text: "monitoring" })).toBe("typed");
     wrap(<ActionDialog plan={install({ action: "uninstall", apply_label: "Uninstall", title: "Uninstall monitoring tools" })} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(document.activeElement).toBe(button("Cancel", dialog()));
     expect(button("Uninstall", dialog()).className).toMatch(/danger/);
