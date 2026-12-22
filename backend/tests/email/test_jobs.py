@@ -491,8 +491,31 @@ async def test_a_mail_that_may_have_gone_out_can_be_cleared_but_never_sent(app, 
     assert answer.json() == {"result": "running"}
     assert (await change_time(app, job, NINE + timedelta(hours=1))).json() == {"result": "running"}
     assert not app.graph.sent
-    assert (await app.delete(f"/api/email/scheduled/{job}?keep_draft=true")).json() == {"result": "unscheduled"}
+    assert (await app.delete(f"/api/email/scheduled/{job}?keep_draft=true")).json() == {
+        "result": "unscheduled"
+    }
     _, other = await schedule(app)
     await force_state(app, other, "unsure")
     assert (await app.delete(f"/api/email/scheduled/{other}")).json() == {"result": "discarded"}
     assert not await listed(app) and not app.graph.sent
+
+
+async def test_a_busy_job_that_frees_up_during_send_now_ends_pending(app, clock, monkeypatch):
+    from omnikrux.email.send import SendBusy
+
+    _, job = await schedule(app)
+    jobs = app.email.state.jobs
+    await force_state(app, job, "running")  # the tick holds it when send_now looks
+    claim = jobs._claim
+
+    async def freed(job_id, *args, **kwargs):
+        await force_state(app, job, "pending")  # the tick failed and put it back before the claim
+        return await claim(job_id, *args, **kwargs)
+
+    async def busy(*args, **kwargs):
+        raise SendBusy
+
+    monkeypatch.setattr(jobs, "_claim", freed)
+    monkeypatch.setattr("omnikrux.email.jobs.send_draft", busy)
+    assert await jobs.send_now(job) == "running"
+    assert (await listed(app))[0]["state"] == "pending"

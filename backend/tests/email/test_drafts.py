@@ -163,7 +163,9 @@ async def test_a_draft_of_a_mailbox_the_person_cannot_use_is_still_refused(graph
     assert answer.status_code == 404
 
 
-async def test_a_second_tab_saving_over_a_replaced_draft_is_told_and_leaves_no_second_draft(graph_app):
+async def test_a_second_tab_saving_over_a_replaced_draft_is_told_and_leaves_no_second_draft(
+    graph_app,
+):
     did = await draft(graph_app)
     await draft(graph_app, draft_id=did, body="First tab")  # replaces it
     late = await graph_app.post(

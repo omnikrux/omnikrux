@@ -25,7 +25,8 @@ SCHEDULED_LINK = "/#/email/scheduled"
 MOVED = "moved"  # a snooze job whose mail is already back in the Inbox
 GIVE_UP = ("sign_in_expired", "need_not_granted", "account_not_found")
 TRIES = 5  # unexpected failures in a row before a job is given up
-BUSY = ("running", "sending", "unsure")  # sending: may be out already; unsure: it was at a restart
+# sending: may be out already; unsure: it was at a restart
+BUSY = ("running", "sending", "unsure")
 
 
 class TimeInPast(Exception):
@@ -139,7 +140,8 @@ class Jobs:
             if row is None:
                 return
             row.state = state
-            if row.kind == "send_later":  # a reason belongs to one miss: the next state never shows an old one
+            # a reason belongs to one miss: the next state never shows an old one
+            if row.kind == "send_later":
                 note = {k: v for k, v in json.loads(row.note or "{}").items() if k != "reason"}
                 row.note = json.dumps({**note, "reason": reason} if reason else note)
 
@@ -294,7 +296,12 @@ class Jobs:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
         async with self.sessions() as session:
             before = await session.get(JobRow, job_id)
-        was = before.state if before is not None else "pending"  # `_claim` hands the row back as running
+        # `_claim` hands the row back as running; only a state a person could see is put back
+        was = (
+            before.state
+            if before is not None and before.state in ("missed", "failed")
+            else "pending"
+        )
         job = await self._claim(job_id, ("pending", "missed", "failed"))
         if job is None:
             async with self.sessions() as session:
@@ -313,7 +320,9 @@ class Jobs:
             raise  # the mail may be out already: it stays `sending`
         except BaseException:
             late = self._late(job) > LATE_LIMIT
-            await self._set(job_id, "failed" if was == "failed" else "missed" if late else "pending")
+            await self._set(
+                job_id, "failed" if was == "failed" else "missed" if late else "pending"
+            )
             raise
         await self._sent(job_id)
         return "sent"
@@ -333,19 +342,14 @@ class Jobs:
                 .values(due_at=due, tz=tz, state="pending")
             )
             changed = result.rowcount == 1
-            row = None if changed else await session.get(JobRow, job_id)
+            row = await session.get(JobRow, job_id)
+            if changed and row is not None:  # a reason belongs to one miss
+                kept = {k: v for k, v in json.loads(row.note or "{}").items() if k != "reason"}
+                row.note = json.dumps(kept)
         if changed:
             self._fails.pop(job_id, None)
-            await self._set_reason_off(job_id)
             return "changed"
         return "running" if row is not None and row.kind == "send_later" else "gone"
-
-    async def _set_reason_off(self, job_id: int) -> None:
-        async with self.sessions() as session, session.begin():
-            row = await session.get(JobRow, job_id)
-            if row is not None and row.kind == "send_later":
-                note = {k: v for k, v in json.loads(row.note or "{}").items() if k != "reason"}
-                row.note = json.dumps(note)
 
     async def discard(self, job_id: int) -> str:
         """`discarded`, `gone` (no such job) or `running` (being sent: not discarded)."""
@@ -353,7 +357,8 @@ class Jobs:
             job = await session.get(JobRow, job_id)
         if job is None or job.kind != "send_later":
             return "gone"
-        if job.state in ("running", "sending"):  # `unsure` may be cleared: discarding sends nothing
+        # `unsure` may be cleared: discarding sends nothing
+        if job.state in ("running", "sending"):
             return "running"
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))

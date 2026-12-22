@@ -1003,7 +1003,9 @@ async def save_draft(
                     thread = (str(head["In-Reply-To"]), str(head["References"] or ""))
             except ProviderError as problem:
                 if problem.code == "not_found":  # another tab already replaced or removed it
-                    raise fail(409, "draft_changed", "This draft was changed in another tab.") from None
+                    raise fail(
+                        409, "draft_changed", "This draft was changed in another tab."
+                    ) from None
             except mail.Unreadable:
                 pass  # an unreadable old draft has no thread to keep
         original = None
