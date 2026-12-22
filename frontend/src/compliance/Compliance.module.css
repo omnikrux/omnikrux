@@ -148,3 +148,28 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .sheetField { display: grid; gap: 6px; margin-top: 16px; font-weight: 600; }
 .sheetField input { height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
 
+
+/* The home: a card per framework, then what to do next */
+.top { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 12px; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 6px; }
+.fwcard { display: flex; align-items: center; gap: 16px; padding: 16px 18px; min-height: 96px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); background: var(--okx-surface-1); line-height: 1.5; }
+.fwcard[data-fw="iso"] { --c: var(--okx-violet); }
+.fwcard[data-fw="soc2"] { --c: var(--okx-cyan); }
+.fwname { font: 600 15px var(--okx-font-brand); letter-spacing: -0.01em; }
+.ring { position: relative; flex: none; width: 68px; height: 68px; border-radius: 50%; background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--okx-surface-3) 0); display: grid; place-items: center; }
+.ring::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--okx-surface-1); }
+.ring span { position: relative; font: 650 17px var(--okx-font-brand); font-variant-numeric: tabular-nums; }
+.next { padding: 14px 18px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); background: var(--okx-surface-1); }
+.nexthead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.nexthead a { font-size: 12.5px; color: var(--okx-text-muted); }
+.h3 { margin: 0; font: 600 14px var(--okx-font-brand); }
+.nextrow { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--okx-border); line-height: 1.4; overflow-wrap: anywhere; }
+.nexthead + .nextrow { border-top: 0; }
+@container (max-width: 720px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .nextrow { grid-template-columns: auto minmax(0, 1fr); }
+  .nextrow .btn { grid-column: 2; justify-self: start; }
+}
+
+.nextrow .badge { font-size: 12px; }
+.nextrow .badge:not([data-g]) { box-shadow: inset 0 0 0 1px var(--okx-border-strong); }

@@ -1,0 +1,94 @@
+import { usePolicies, useLibrary, type Library, type Process } from "./api";
+import { day } from "./Process";
+import s from "./Compliance.module.css";
+
+/** Met: a scan check covers the control and every check that covers it passed (an accepted risk is still a failed check). */
+export function readiness(view: Process, lib: Library) {
+  const bad = new Set(view.issues.flatMap(i => i.controls));
+  const seen = new Set([...bad, ...view.passed.flatMap(p => p.controls)]);
+  const score = (ids: string[], by: (c: Library["controls"][number]) => string[]) => {
+    let met = 0, unchecked = 0;
+    for (const id of ids) {
+      const cover = lib.controls.filter(c => by(c).includes(id) && seen.has(c.id));
+      if (cover.length === 0) unchecked++;
+      else if (cover.every(c => !bad.has(c.id))) met++;
+    }
+    return { met, total: ids.length, unchecked, pct: ids.length ? Math.floor((met / ids.length) * 100) : 0 };
+  };
+  return {
+    iso: score(Object.keys(lib.frameworks.iso27001.items), c => c.iso),
+    soc2: score(Object.keys(lib.frameworks.soc2.items), c => c.soc2),
+  };
+}
+
+function Card({ fw, name, noun, r, why }: { fw: "iso" | "soc2"; name: string; noun: string; r?: ReturnType<typeof readiness>["iso"]; why?: string }) {
+  return (
+    <div className={s.fwcard} data-fw={fw} role="group" aria-label={name}>
+      {r && !why && <div className={s.ring} style={{ "--p": r.pct } as React.CSSProperties}><span>{r.pct}%</span></div>}
+      <div>
+        <div className={s.fwname}>{name}</div>
+        {r && !why ? <>
+          <div>{r.met} of {r.total} {noun} met</div>
+          {r.unchecked > 0 && <div className={s.hint}>{r.unchecked} not covered by a scan check yet</div>}
+        </> : <div className={s.hint}>{why ?? "Not scanned yet"}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Cards({ view, error }: { view?: Process; error: boolean }) {
+  const lib = useLibrary();
+  const names = [lib.data?.frameworks.iso27001.title ?? "ISO 27001", lib.data?.frameworks.soc2.title ?? "SOC 2"];
+  const why = error || lib.isError ? "Could not be read" : !view || !lib.data ? "Reading…" : view.scan?.unread ? "The scan could not read the facts" : undefined;
+  const r = view?.scan && lib.data && !why ? readiness(view, lib.data) : undefined;
+  return (
+    <section aria-label="Readiness" aria-busy={!why && !view ? true : undefined}>
+      <div className={s.cards}>
+        <Card fw="iso" name={names[0]} noun="Annex A controls" r={r?.iso} why={r ? undefined : why ?? (view?.scan ? undefined : "Not scanned yet")} />
+        <Card fw="soc2" name={names[1]} noun="criteria" r={r?.soc2} why={r ? undefined : why ?? (view?.scan ? undefined : "Not scanned yet")} />
+      </div>
+      <p className={s.hint}>Met means a scan check covers the control and every check that covers it passed. {r ? "Something nobody checked is not counted as met." : ""}</p>
+    </section>
+  );
+}
+
+type Next = { key: string; chip: string; tone: "blocks" | "warn" | undefined; text: string; label: string; href?: string; issue?: string };
+export const issueId = (check: string, target: string | null) => `cmp-issue-${check}:${target ?? ""}`;
+const soon = (due: string) => {
+  const d = new Date(`${due}T00:00:00`), n = Math.round((d.getTime() - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  return n < 0 ? { chip: "Overdue", tone: "blocks" as const } : { chip: `Due ${d.toLocaleDateString(undefined, n < 7 ? { weekday: "short" } : { day: "numeric", month: "short" })}`, tone: "warn" as const };
+};
+
+export function DoNext({ view }: { view?: Process }) {
+  const policies = usePolicies();
+  const open = (id: string) => {
+    const el = document.getElementById(id) as HTMLDetailsElement | null;
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ block: "center" });
+    el.querySelector("summary")?.focus();
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const list: Next[] = [
+    ...(view?.issues ?? []).filter(i => !i.risk && i.severity === "blocker" && i.fix.kind !== "switch").map(i => ({ key: `f:${i.check}:${i.target}`, chip: i.status === "unread" ? "Check" : "Fix", tone: "blocks" as const, text: i.title, label: "Steps", issue: issueId(i.check, i.target) })),
+    ...(view?.tasks ?? []).filter(t => !t.done_at && t.due).sort((a, b) => a.due!.localeCompare(b.due!)).map(t => ({ key: `t:${t.id}`, ...soon(t.due!), text: `${t.title}${t.owner ? ` (${t.owner})` : ""}`, label: "Open", ...(view?.issues.some(i => i.check === t.check && i.target === t.target) ? { issue: issueId(t.check, t.target) } : { href: "#/compliance/mine" }) })),
+    ...(policies.data?.policies ?? []).filter(p => p.review_due && p.review_due < today).sort((a, b) => a.review_due!.localeCompare(b.review_due!)).map(p => ({ key: `p:${p.id}`, chip: "Policy", tone: undefined, text: `${p.title}: review was due ${day(p.review_due!)}`, label: "Review", href: `#/compliance/policies/${encodeURIComponent(p.id)}` })),
+  ];
+  const shown = list.slice(0, 3);
+  const loading = !view || policies.isPending;
+  return (
+    <section className={s.next} aria-labelledby="cmp-next">
+      <div className={s.nexthead}><h2 id="cmp-next" className={s.h3}>Do next</h2><a href="#/compliance/mine">Show all</a></div>
+      {shown.map(n => (
+        <div key={n.key} className={s.nextrow}>
+          <span className={s.badge} data-g={n.tone}>{n.chip}</span>
+          <span>{n.text}</span>
+          {n.issue ? <button type="button" className={s.btn} aria-label={`${n.label}: ${n.text}`} onClick={() => open(n.issue!)}>{n.label}</button>
+            : <a className={s.btn} aria-label={`${n.label}: ${n.text}`} href={n.href}>{n.label}</a>}
+        </div>
+      ))}
+      {shown.length === 0 && <p className={s.hint} role="status">{loading ? "Reading what is due…" : view?.scan ? "Nothing to do next. No issue blocks compliance mode and no task or review is due." : "Nothing is due. Run the scan to find what needs fixing."}</p>}
+      {policies.isError && <p className={s.hint}>Policy reviews could not be read just now.</p>}
+    </section>
+  );
+}

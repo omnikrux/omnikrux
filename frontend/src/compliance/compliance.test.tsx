@@ -7,6 +7,7 @@ import ComplianceApp from "./ComplianceApp";
 import { useScanRunning } from "./api";
 import { countedOver, RecordForm } from "./Isms";
 import { when } from "./Process";
+import { readiness } from "./Readiness";
 
 const library = {
   frameworks: {
@@ -124,22 +125,29 @@ describe("Controls", () => {
 
 const sent = (method: string, url: string) => calls.filter(c => c.method === method && c.url === url);
 const go = (hash: string) => { location.hash = hash; };
+// A title shows in Do next and again in the results below it: the results come last.
+const last = async (title: string) => (await screen.findAllByText(title)).at(-1)!;
+const runScan = async (opener = "Run the scan") => { fireEvent.click(await screen.findByRole("button", { name: opener })); fireEvent.click(await screen.findByRole("button", { name: "Start the scan" })); };
 
 describe("The process", () => {
-  it("says what it checks, what it changes, what stays the company's work, and who certifies", async () => {
+  it("says what it checks, what it changes, what stays the company's work, and who certifies, in the scan window", async () => {
     go("#/compliance");
     show();
-    expect(screen.getByRole("heading", { name: "Get ready for ISO 27001 and SOC 2" })).toBeTruthy();
-    for (const h of ["What it checks", "What it changes", "What stays your company’s work"]) expect(screen.getByRole("heading", { name: h })).toBeTruthy();
-    expect(screen.getByText(/Only an accredited auditor certifies a company/)).toBeTruthy();
     expect(await screen.findByText("Nothing has been checked yet.")).toBeTruthy();
+    expect(screen.queryByText("What it checks")).toBeNull(); // the explaining text is in the window, not on the page
+    fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
+    for (const h of ["What it checks", "What it changes", "What stays your company’s work"]) expect(screen.getByText(h)).toBeTruthy();
+    expect(screen.getByText(/Only an accredited auditor certifies a company/)).toBeTruthy();
+    expect(sent("POST", "/api/compliance/scans")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("What it changes")).toBeNull();
   });
 
   it("runs the scan for an admin and groups what it found", async () => {
     go("#/compliance");
     show();
     view = scanned;
-    fireEvent.click(await screen.findByRole("button", { name: "Run the scan" }));
+    await runScan();
     expect(await screen.findByRole("heading", { name: "2 issues block compliance mode." })).toBeTruthy();
     expect(sent("POST", "/api/compliance/scans")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: /Blocks compliance mode/ })).toBeTruthy();
@@ -147,6 +155,38 @@ describe("The process", () => {
     expect(screen.getByText("Task due " + new Date("2026-12-27T00:00:00").toLocaleDateString(undefined, { dateStyle: "medium" }))).toBeTruthy();
     expect(screen.getByRole("heading", { name: /Passed/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: /No issues|2 issues/ }).getAttribute("href")).toBe("#/compliance/scans/s-1");
+  });
+
+  it("counts a framework item as met only when a scan check covers it and all such checks passed", () => {
+    // GOV-1 passed (5.1 met); OPS-3 fails (8.13, A1.2 not met); CC6.1 has no check, so it is unchecked and never met.
+    const r = readiness(scanned as never, library as never);
+    expect(r.iso).toEqual({ met: 1, total: 2, unchecked: 0, pct: 50 });
+    expect(r.soc2).toEqual({ met: 0, total: 2, unchecked: 1, pct: 0 });
+    const all = readiness({ ...scanned, issues: [], passed: [{ check: "H9", title: "x", found: "", controls: ["GOV-1", "OPS-3"] }] } as never, library as never);
+    expect(all.iso.pct).toBe(100);
+    expect(all.soc2).toMatchObject({ met: 1, unchecked: 1, pct: 50 });
+  });
+
+  it("shows Not scanned yet with no ring and no number before any scan", async () => {
+    go("#/compliance");
+    show();
+    expect(await screen.findAllByText("Not scanned yet")).toHaveLength(2);
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.getByText(/Nothing is due/)).toBeTruthy();
+  });
+
+  it("shows readiness cards and the next actions after a scan, urgent findings first", async () => {
+    view = scanned;
+    go("#/compliance");
+    show();
+    await screen.findByText("50%");
+    const iso = screen.getByRole("group", { name: /ISO/ });
+    expect(iso.textContent).toMatch(/1 of 2 Annex A controls met/);
+    expect(screen.getByRole("group", { name: /SOC 2/ }).textContent).toMatch(/1 not covered by a scan check yet/);
+    const steps = screen.getAllByRole("button", { name: /^Steps/ });
+    expect(steps.length).toBeLessThanOrEqual(3);
+    expect(steps[0].getAttribute("aria-label")).toMatch(/Audit records kept long enough/);
+    expect(screen.getByRole("link", { name: "Show all" }).getAttribute("href")).toBe("#/compliance/mine");
   });
 
   it("hides the scan from a person who is not an admin", async () => {
@@ -161,7 +201,7 @@ describe("The process", () => {
     view = scanned;
     go("#/compliance");
     show();
-    fireEvent.click(await screen.findByText("Audit records kept long enough"));
+    fireEvent.click(await last("Audit records kept long enough"));
     fireEvent.click(screen.getByRole("button", { name: "Keep audit records 400 days…" }));
     expect(sent("PUT", "/api/audit/keep")).toHaveLength(0); // shown first, applied on the second click
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -173,7 +213,7 @@ describe("The process", () => {
     view = scanned;
     go("#/compliance");
     show();
-    fireEvent.click(await screen.findByText("Audit records kept long enough"));
+    fireEvent.click(await last("Audit records kept long enough"));
     fireEvent.click(screen.getAllByRole("button", { name: "Accept as a risk" })[0]);
     const form = screen.getByRole("form", { name: "Accept as a risk" });
     fireEvent.change(form.querySelector("textarea")!, { target: { value: "Legal keeps a copy." } });
@@ -187,7 +227,7 @@ describe("The process", () => {
     view = scanned;
     go("#/compliance");
     show();
-    fireEvent.click(await screen.findByText("MFA at the identity provider"));
+    fireEvent.click(await last("MFA at the identity provider"));
     const form = screen.getByRole("form", { name: "Attest" });
     fireEvent.change(form.querySelector("textarea")!, { target: { value: "IdP policy screenshot in the wiki." } });
     fireEvent.submit(form);
@@ -217,7 +257,7 @@ describe("The process", () => {
     view = scanned;
     go("#/compliance/controls/OPS-3");
     show();
-    expect(await screen.findByText("Audit records kept long enough")).toBeTruthy();
+    expect(await last("Audit records kept long enough")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /Scan of/ })[0].getAttribute("href")).toBe("#/compliance/scans/s-1");
   });
 
@@ -236,7 +276,7 @@ describe("The process", () => {
     view = scanned;
     go("#/compliance");
     show();
-    await screen.findByText("Audit records kept long enough");
+    await last("Audit records kept long enough");
     expect(screen.queryByRole("button", { name: "Turn compliance mode on" })).toBeNull();
     cleanup();
     grantsFixture.current = [{ app: "compliance", role: "operator", scope: {} }];
@@ -250,7 +290,7 @@ describe("The process", () => {
     show();
     await screen.findByText("Nothing has been checked yet.");
     status = 403;
-    fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
+    await runScan();
     expect((await screen.findAllByRole("alert"))[0].textContent).toContain("down");
   });
 });
