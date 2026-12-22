@@ -702,7 +702,7 @@ describe("keys per kind", () => {
     const ui = (rs: ResourceRow[], modal = false) => (
       <QueryClientProvider client={client}>
         <Table territories={[territory(rs)]} kind={PODS} onRetry={() => {}} />
-        {modal && <AllShortcuts groups={[]} onClose={() => {}} />}
+        {modal && <AllShortcuts onClose={() => {}} />}
       </QueryClientProvider>
     );
     const all = rows(3);
@@ -732,7 +732,7 @@ describe("keys per kind", () => {
         {!removed && (reason === "other grid inspector"
           ? <div role="grid"><div data-inspector-key="c1/1"><button>Outside</button></div></div>
           : <button>Outside</button>)}
-        {modal && <AllShortcuts groups={[]} onClose={() => {}} />}
+        {modal && <AllShortcuts onClose={() => {}} />}
       </QueryClientProvider>;
     }
     const { rerender } = render(ui(false, false));

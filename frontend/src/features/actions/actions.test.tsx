@@ -1553,7 +1553,7 @@ describe("tool keys on rows", () => {
     const worker = deployment({ name: "worker", uid: "worker" });
     function view(rows: ResourceRow[], active = true, mounted = true, help = false) {
       return <ActionsProvider><button>Elsewhere</button>{mounted && <Table territories={[{ ...territory, rows }]}
-        kind={{ ...DEPLOYMENTS, verbs: VERBS }} paneActive={active} onRetry={() => {}} />}{help && <AllShortcuts groups={[]} onClose={() => {}} />}</ActionsProvider>;
+        kind={{ ...DEPLOYMENTS, verbs: VERBS }} paneActive={active} onRetry={() => {}} />}{help && <AllShortcuts onClose={() => {}} />}</ActionsProvider>;
     }
     const app = wrap(view([deployment(), worker]));
     const opener = document.querySelector<HTMLElement>("[data-row-key]")!;
