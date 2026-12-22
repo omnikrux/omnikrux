@@ -166,6 +166,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, [accountsQ.data]);
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
+  const has = accounts.length > 0 || !accountsQ.isSuccess;  // no accounts is only said once the answer is in
   accountsRef.current = accounts;
   // the address names a folder: find it once the accounts are known, and fall back with a notice when it is not there
   useEffect(() => {
@@ -546,7 +547,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
               <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
               {syncing && rows.length > 0 && <small className={s.refreshing} role="status">Refreshing</small>}
             </div>
-            {accounts.length > 0 && <div className={s.bar}>
+            {has && <div className={s.bar}>
               <div role="group" aria-label="Filter" className={s.tabs}>
                 {(["all", "unread", "flagged"] as const).filter((t) => view.kind !== "flagged" || t === "all").map((t) => {
                   const n = t === "unread" ? unreadTotal : 0;
@@ -576,14 +577,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
           </>
         )}
       </section>
-      {accounts.length > 0 ? <ListResizer list={middle} width={listWidth} onWidth={setListWidth} /> : <span />}
+      {has ? <ListResizer list={middle} width={listWidth} onWidth={setListWidth} /> : <span />}
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
           <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : view.kind === "inbox" ? selectedAccount.folders.find((f) => f.role === "inbox")?.folder_id : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onUnsnooze={() => void unsnooze(current)} onError={(t) => say(t, true)}
             onOpened={(ok) => readDone(current, ok)} markRead={() => queue(() => api.markRead(current.account_id, current.thread_id))} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
-        ) : <p className={`${s.empty} ${s.emptyPane}`}>{accounts.length > 0 ? "Select a conversation to read it here." : "Your mail shows here once an account is connected."}</p>}
+        ) : <p className={`${s.empty} ${s.emptyPane}`}>{has ? "Select a conversation to read it here." : "Your mail shows here once an account is connected."}</p>}
       </section>
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
