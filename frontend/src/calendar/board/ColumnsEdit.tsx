@@ -96,7 +96,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
           <span>Close without saving? Your changes to the workflow will be lost.</span>
           <div className={styles.row}>
             <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
-            <button type="button" className={styles.btn} autoFocus onClick={guard.keep}>Keep editing</button>
+            <button type="button" className={styles.btn} autoFocus onClick={() => { guard.keep(); root.current?.querySelector<HTMLElement>("[data-name]")?.focus(); }}>Keep editing</button>
           </div>
         </div>
       )}

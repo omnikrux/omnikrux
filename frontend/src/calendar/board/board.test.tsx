@@ -213,6 +213,18 @@ describe("Task panel", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("asks before another task replaces typed text, then the new task wins", async () => {
+    tasks = [mk("t2", "Plain", "todo"), mk("t3", "Other", "todo")];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    await userEvent.type(await screen.findByLabelText("Title"), " more");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Plain more");
+    await userEvent.click(screen.getByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Other"));
+  });
+
   it("asks before closing with unsaved changes", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "Plain" }));

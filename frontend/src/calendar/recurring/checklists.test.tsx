@@ -70,6 +70,19 @@ describe("Recurring checklists", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true"));
   });
 
+  it("asks before another checklist or New replaces typed text, then the new form wins", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Half typed");
+    await userEvent.click(screen.getByRole("button", { name: /Patch Tuesday/ }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Checklist name")));
+    await userEvent.click(screen.getByRole("button", { name: /Patch Tuesday/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Patch Tuesday"));
+  });
+
   it("puts the cursor in the step that Add step adds (R12)", async () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));

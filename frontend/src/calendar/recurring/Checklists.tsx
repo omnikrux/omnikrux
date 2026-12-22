@@ -4,7 +4,7 @@ import { useNeeds } from "../../api/useNeeds";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { focusField, invalidProps, useDiscardGuard, type FormError } from "../Panel";
+import { focusField, invalidProps, orAsk, useDiscardGuard, type FormError } from "../Panel";
 import { longDay } from "../time";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -29,11 +29,11 @@ export default function Checklists({ checklists, onChanged }: Props) {
   const current = checklists.find(c => c.id === selected) ?? null;
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
-      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setSelected("")}>New</button></div>
+      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { if (selected !== "") orAsk(() => setSelected("")); }}>New</button></div>
       <div className={styles.split}>
         <div className={styles.stack}>
           {checklists.map(c => (
-            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}, ${c.steps.length} ${c.steps.length === 1 ? "step" : "steps"}${dueText(c) ? `, ${dueText(c)}` : ""}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
+            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}, ${c.steps.length} ${c.steps.length === 1 ? "step" : "steps"}${dueText(c) ? `, ${dueText(c)}` : ""}`} aria-current={selected === c.id} onClick={() => { if (selected !== c.id) orAsk(() => setSelected(c.id)); }}>
               <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}, {c.steps.length} {c.steps.length === 1 ? "step" : "steps"}</span>{dueText(c) && <span className={styles.hint}>{dueText(c)}</span>}
             </button>
           ))}
@@ -159,7 +159,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
           <span>Close without saving? Your changes will be lost.</span>
           <div className={styles.row}>
             <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
-            <button type="button" className={styles.btn} autoFocus onClick={guard.keep}>Keep editing</button>
+            <button type="button" className={styles.btn} autoFocus onClick={() => { guard.keep(); top.current?.querySelector<HTMLElement>("input")?.focus(); }}>Keep editing</button>
           </div>
         </div>
       )}

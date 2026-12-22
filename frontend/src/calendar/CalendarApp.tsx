@@ -19,7 +19,7 @@ import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { distinctColours } from "./colours";
 import { parseCalendarHash, parseCalendarPlace, placeHash } from "./route";
-import { askToDiscard } from "./Panel";
+import { askToDiscard, orAsk } from "./Panel";
 import MiniMonth from "./side/MiniMonth";
 import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, threeDays, weekStart, type Resize } from "./time";
 import { useNarrow } from "./useNarrow";
@@ -116,7 +116,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   useAssistantContext({ app: "calendar", page: tab, filters: { view } });
   const setTab = (t: (typeof TABS)[number]) => { keep("omnikrux.calendar.tab", t); setTabState(t); };
   // The phone bar's On call asks for its tab, also when Calendar is already open.
-  useEffect(() => { const on = (e: Event) => { if ((e as CustomEvent).detail === "On call") setTab("On call"); }; window.addEventListener("omnikrux:calendar-tab", on); return () => window.removeEventListener("omnikrux:calendar-tab", on); }, []);
+  useEffect(() => { const on = (e: Event) => { if ((e as CustomEvent).detail === "On call") orAsk(() => setTab("On call")); }; window.addEventListener("omnikrux:calendar-tab", on); return () => window.removeEventListener("omnikrux:calendar-tab", on); }, []);
   const setView = (v: View) => { keep("omnikrux.calendar.view", v); setViewState(v); };
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
@@ -161,6 +161,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
+  // Opening another form replaces the open one: ask first when it holds typed text, and do nothing for the one already open.
+  const swap = (same: boolean, go: () => void) => { if (!same) orAsk(go); };
 
   const phone = useNarrow();
   const { days, month } = rangeOf(view, anchor, widen && options.query.trim() !== "", phone);
@@ -339,7 +341,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
     zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
-    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => setPanel({ event: null, slot: { day, time } }),
+    onEvent: e => swap(panel?.event?.key === e.key, () => setPanel({ event: e })), onTask: t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column })), onWindow: w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind })), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => swap(false, () => setPanel({ event: null, slot: { day, time } })),
   };
   const search = options.query.trim();
   const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
@@ -387,7 +389,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       <div className={styles.top}>
         <div className={styles.views} role="tablist" aria-label="Calendar sections">
           {TABS.map(t => (
-            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => { if (t !== tab && !askToDiscard(() => setTab(t))) setTab(t); }}>
+            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => { if (t !== tab) orAsk(() => setTab(t)); }}>
               {t}{t === "Board" && overdue > 0 && <span className={styles.badge}>{overdue} overdue</span>}
             </button>
           ))}
@@ -397,7 +399,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         <div className={styles.body}>
           <aside className={`${styles.island} ${styles.side}`} data-open={sideOpen} aria-label="Calendars and dates">
             <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
-            <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); }}>New event</button>
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => swap(false, () => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); })}>New event</button>
             <MiniMonth anchor={anchor} today={today} onMonth={by => setAnchor(a => shiftMonth(a, by))} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
             <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} onRetry={() => void events.refetch()} />
           </aside>
@@ -429,7 +431,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             <div className={styles.toolbar}>
               <button type="button" className={`${styles.btn} ${styles.sideToggle}`} aria-expanded={sideOpen} onClick={() => setSideOpen(o => !o)}>Calendars</button>
               <button type="button" className={styles.btn} onClick={() => setAnchor(today)}>Today</button>
-              <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newNarrow}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => setPanel({ event: null, slot: newSlot() })}>Add event</button>
+              <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newNarrow}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => swap(false, () => setPanel({ event: null, slot: newSlot() }))}>Add event</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
               <h2 className={styles.range}>{heading(view, days, month)}</h2>
@@ -460,7 +462,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
-            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => setTaskPanel({ task: t, column: t.column })} onNew={column => setTaskPanel({ task: null, column: column ?? "" })} onMoved={() => void refresh()} />
+            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column }))} onNew={column => swap(false, () => setTaskPanel({ task: null, column: column ?? "" }))} onMoved={() => void refresh()} />
           )}
         </div>
       )}
@@ -468,7 +470,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {tab === "On call" && (
         <div className={`${styles.island} ${styles.main}`}>
           {rotaProblems.length > 0 ? <div className={styles.alerts}>{rotaProblems}</div> : <OnCall rota={data.rota ?? []} windows={allWindows.data ?? []} people={people.data ?? []} pto={myPto} settings={oncallSettings.data} today={today} now={now} zone={zone}
-            onWindow={w => setWinPanel({ window: w, kind: w.kind })} onNewWindow={kind => setWinPanel({ window: null, kind })} onPeople={() => setTab("People and PTO")} onChanged={() => void refresh()} truncated={oncall.data?.truncated} />}
+            onWindow={w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind }))} onNewWindow={kind => swap(false, () => setWinPanel({ window: null, kind }))} onPeople={() => orAsk(() => setTab("People and PTO"))} onChanged={() => void refresh()} truncated={oncall.data?.truncated} />}
         </div>
       )}
       {tab === "People and PTO" && (

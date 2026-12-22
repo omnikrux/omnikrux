@@ -42,9 +42,11 @@ interface Props {
   children: ReactNode;
 }
 
-let asker: ((after?: () => void) => boolean) | null = null;
-/** Back and links ask the open form whether it holds typed text: true means it now shows its "discard?" question and the page must stay; `after` runs only when the person then discards. */
-export const askToDiscard = (after?: () => void) => asker?.(after) ?? false;
+const askers: ((after?: () => void) => boolean)[] = [];
+/** Back and links ask the open forms whether one holds typed text, newest first: true means it now shows its "discard?" question and the page must stay; `after` runs only when the person then discards. */
+export const askToDiscard = (after?: () => void) => [...askers].reverse().some(ask => ask(after));
+/** Run `go` now, or after the person agrees to throw away typed text. */
+export const orAsk = (go: () => void) => { if (!askToDiscard(go)) go(); };
 
 /** Every form that can hold typed text registers here, so Back and tab clicks ask before it is lost. */
 export function useDiscardGuard(changed: boolean, onClose: () => void) {
@@ -54,8 +56,8 @@ export function useDiscardGuard(changed: boolean, onClose: () => void) {
   const after = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     const ask = (then?: () => void) => { if (!live.current) return false; after.current = then; setAsking(true); return true; };
-    asker = ask;
-    return () => { if (asker === ask) asker = null; };
+    askers.push(ask);
+    return () => { const i = askers.indexOf(ask); if (i >= 0) askers.splice(i, 1); };
   }, []);
   return {
     asking,
