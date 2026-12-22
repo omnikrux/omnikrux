@@ -86,7 +86,7 @@ def check_address(address: str, *, on_network: bool) -> None:
     if not ip.is_global and not on_network:
         raise EgressRefused(
             "That server runs on this machine or your own network. An admin allows it by choosing "
-            '"On your own network" under Where it runs in the provider form; "On this machine" alone does not.'
+            "where it runs in the provider form."
         )
 
 

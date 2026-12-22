@@ -14,22 +14,22 @@
 .switchRow > div { flex: 1; min-width: 0; }
 .switchRow b { display: block; font-size: 13px; font-weight: 600; }
 .switchRow small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--okx-text-muted); line-height: 1.45; }
-.switchRow .okx-switch { flex: none; }
+.switchRow :global(.okx-switch) { flex: none; }
 
 /* Empty state: two groups of tiles. */
 .pick { display: grid; gap: 22px; }
 .group { margin: 0 0 10px; font-size: 13px; font-weight: 650; }
 .group span { margin-left: 6px; font-weight: 400; font-size: 12.5px; color: var(--okx-text-muted); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
-.tile { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; text-align: left; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-md); background: var(--okx-surface-1); color: var(--okx-text); font: inherit; cursor: pointer; }
-.tile:hover { background: var(--okx-hover); border-color: var(--okx-accent); }
-.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.tiles button.tile { display: flex; min-height: 64px; line-height: 1.3; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; text-align: left; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-md); background: var(--okx-surface-1); color: var(--okx-text); font: inherit; cursor: pointer; }
+.tiles button.tile:hover:not(:disabled) { background: var(--okx-hover); border-color: var(--okx-accent); }
+.tiles button.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 .tile b { display: block; font-size: 13px; font-weight: 600; }
 .tile small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--okx-text-muted); line-height: 1.4; }
-.av { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--okx-surface-3); color: var(--okx-text-muted); font: 600 12px var(--okx-font-ui); }
+.av { border: 1px solid var(--okx-border-strong); flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--okx-surface-3); color: var(--okx-text-muted); font: 600 12px var(--okx-font-ui); }
 .sub { margin: 12px 0 0; font-size: 12.5px; color: var(--okx-text-muted); line-height: 1.5; max-width: 72ch; }
-.link { padding: 0; border: 0; background: none; color: var(--okx-accent); font: inherit; cursor: pointer; text-decoration: underline; }
-.link:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; border-radius: 3px; }
+.sub button.link { padding: 0; border: 0; background: none; color: var(--okx-accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.sub button.link:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; border-radius: 3px; }
 
 /* The add drawer. */
 .drawerForm { display: grid; gap: 16px; margin-top: 14px; }
@@ -58,3 +58,8 @@
 .agents > li + li { border-top: 1px solid var(--okx-border); }
 /* A provider row keeps its text at a readable width and drops its buttons below it on a phone. */
 .prov > div > div:first-child { flex: 1 1 260px; }
+
+/* The monthly limit sits in its own form, so the card's row line is drawn here. */
+.prov > form { border-top: 1px solid var(--okx-border); }
+.drawerForm button.back { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--okx-accent); font: inherit; font-size: 12.5px; cursor: pointer; text-decoration: underline; }
+.drawerForm button.back:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; border-radius: 3px; }

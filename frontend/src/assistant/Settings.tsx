@@ -42,7 +42,7 @@ export function AssistantSettings() {
       {prov.isError ? <p role="alert" className={h.err}>The providers could not be read. {failure(prov.error)}</p> : null}
       {prov.isPending ? <p className={h.sm} role="status">Reading providers…</p>
         : empty ? <SettingsSection title="Turn the assistant on" hint="Pick what answers its questions. OmniKrux checks it and lists the models it finds.">
-          {mayAdd ? <SettingsCard><Pick onPick={setAdding} /></SettingsCard>
+          {mayAdd ? <SettingsCard><Pick onPick={setAdding} admin={admin} /></SettingsCard>
             : <SettingsCard><p className={h.sm}>No provider is set up yet. Ask an administrator to add one.</p></SettingsCard>}
         </SettingsSection>
         : prov.isSuccess ? <SettingsSection title="Providers" hint="What answers the assistant's questions."><SettingsCard padded={false}>{list.map(q => <ProviderRows key={q.id} p={q} admin={admin} />)}</SettingsCard></SettingsSection> : null}
@@ -52,18 +52,18 @@ export function AssistantSettings() {
     <h2 className={x.part}>Only for you</h2>
     <Mine />
     <Connect />
-    {adding !== null && <Drawer title={adding ? `Add ${NAME_OF[adding] ?? "a provider"}` : "Add a provider"} onClose={() => setAdding(null)}>{adding ? <AddProvider key={adding} admin={admin} personalKeys={personalKeys} first={adding} onDone={() => setAdding(null)} /> : <Pick onPick={setAdding} />}</Drawer>}
+    {adding !== null && <Drawer title={adding ? `Add ${NAME_OF[adding] ?? "a provider"}` : "Add a provider"} onClose={() => setAdding(null)}>{adding ? <AddProvider key={adding} admin={admin} personalKeys={personalKeys} first={adding} onBack={() => setAdding("")} onDone={() => setAdding(null)} /> : <Pick onPick={setAdding} onLeave={() => setAdding(null)} admin={admin} />}</Drawer>}
   </>;
 }
 
 /** The two groups of tiles, and where a person with a subscription is sent. */
-function Pick({ onPick }: { onPick: (kind: string) => void }) {
+function Pick({ onPick, onLeave, admin }: { onPick: (kind: string) => void; onLeave?: () => void; admin: boolean }) {
   const tiles = (rows: typeof WEB) => <div className={x.tiles}>{rows.map(([k, l, s, a]) => <button key={k} type="button" className={x.tile} onClick={() => onPick(k)}><span className={x.av} aria-hidden>{a}</span><span><b>{l}</b><small>{s}</small></span></button>)}</div>;
-  const toConnect = () => { const at = document.getElementById("as-connect"); at?.scrollIntoView({ block: "start" }); at?.querySelector<HTMLElement>("input[type=radio]:checked, input[type=radio]")?.focus(); };
+  const toConnect = () => { onLeave?.(); setTimeout(() => { const at = document.getElementById("as-connect"); at?.scrollIntoView?.({ block: "start" }); at?.querySelector<HTMLElement>("input[type=radio]:checked, input[type=radio]")?.focus(); }, 60); };
   return <div className={x.pick}>
     <div><h4 className={x.group}>A service on the internet <span>needs a key from that service</span></h4>{tiles(WEB)}
       <p className={x.sub}>Have a Claude subscription? Anthropic lets it sign in only to its own tools, such as Claude Code. Connect that tool to OmniKrux instead. <button type="button" className={x.link} onClick={toConnect}>Connect your own agent</button></p></div>
-    <div><h4 className={x.group}>A model you run yourself <span>questions stay on your network</span></h4>{tiles(SELF)}</div>
+    <div><h4 className={x.group}>A model you run yourself <span>{admin ? "questions stay on your network" : "only an administrator can add one on your own network"}</span></h4>{tiles(SELF)}</div>
   </div>;
 }
 
@@ -73,11 +73,11 @@ function useDo() {
   return { run, problem, note: problem && <p role="alert" className={h.err}>{problem}</p> };
 }
 
-const LOCAL: Record<string, string> = { ollama: "http://localhost:11434", lmstudio: "http://localhost:1234/v1", llamacpp: "http://localhost:8080/v1" };
+const LOCAL: Record<string, string> = { ollama: "http://host.docker.internal:11434", lmstudio: "http://host.docker.internal:1234/v1", llamacpp: "http://host.docker.internal:8080/v1" };
 const NAME_OF = Object.fromEntries(KINDS) as Record<string, string>;
 type Reach = "machine" | "network" | "internet";
 
-function AddProvider({ admin, personalKeys, first, onDone }: { admin: boolean; personalKeys: boolean; first: string; onDone: () => void }) {
+function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: boolean; personalKeys: boolean; first: string; onBack: () => void; onDone: () => void }) {
   const { run, note } = useDo();
   const [f, setF] = useState({ kind: first, name: NAME_OF[first] ?? "", base_url: LOCAL[first] ?? "", key: "", scope: admin ? "team" : "personal", reach: (first in LOCAL ? "machine" : "internet") as Reach });
   const set = (k: string, val: unknown) => setF(o => ({ ...o, [k]: val }));
@@ -88,13 +88,14 @@ function AddProvider({ admin, personalKeys, first, onDone }: { admin: boolean; p
     setTried(true); if (miss.name || miss.base_url) return;
     const team = admin && f.scope === "team", { reach, ...rest } = f;
     setBusy(true);
-    const ok = await run(() => postJson("/api/assistant/providers", { ...rest, key: f.key || undefined, cap_per: "everyone", local: team && reach === "machine", on_network: team && reach === "network" }));
+    const ok = await run(() => postJson("/api/assistant/providers", { ...rest, key: f.key || undefined, cap_per: "everyone", local: team && reach === "machine", on_network: team && reach !== "internet" }));
     setBusy(false); if (ok) onDone();
   };
   const where: [Reach, string, string][] = [["machine", "On this machine", "The computer where OmniKrux runs."], ["network", "On your own network", "Another computer you control, on a network you trust."], ...(web ? [["internet", "A service on the internet", "Run by another company. Questions leave your network."] as [Reach, string, string]] : [])];
   return <form className={x.drawerForm} noValidate onSubmit={e => { e.preventDefault(); void submit(); }} aria-label="Add a provider">
+    <button type="button" className={x.back} onClick={onBack}>Choose another kind</button>
     <label className={h.field}>Name<input required aria-describedby="as-name-help" aria-invalid={tried && miss.name} maxLength={80} value={f.name} onChange={e => set("name", e.target.value)} /><small id="as-name-help" className={tried && miss.name ? x.bad : undefined}>{tried && miss.name ? "Give it a name, so you can tell providers apart." : "What people see when they choose a model."}</small></label>
-    <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} />{tried && miss.base_url && <small id="as-url-help" className={x.bad}>Type the address of the server, for example {LOCAL[f.kind] ?? "https://api.example.com/v1"}.</small>}</label>
+    <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} /><small id="as-url-help" className={tried && miss.base_url ? x.bad : undefined}>{tried && miss.base_url ? `Type the address of the server, for example ${LOCAL[f.kind] ?? "https://api.example.com/v1"}.` : web ? "Where the service answers." : "host.docker.internal is the computer OmniKrux runs on, seen from Docker."}</small></label>
     <label className={h.field}>Key<input type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Leave it empty if the model needs none. Stored encrypted.</small></label>
     {admin && personalKeys && <label className={h.field}>For<select value={f.scope} onChange={e => set("scope", e.target.value)}><option value="team">Everyone on the team</option><option value="personal">Only me</option></select></label>}
     {admin && f.scope === "team" && <fieldset className={x.where}><legend>Where it runs</legend>
@@ -110,6 +111,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
   const owner = p.owner && p.owner === me?.id ? "Only you" : `Personal, ${people.data?.users?.find(u => u.id === p.owner)?.name || "another person"}`;
   const mayEdit = p.scope === "team" ? admin : true;
   const [cap, setCap] = useState(p.cap_tokens?.toString() ?? ""), [per, setPer] = useState(p.cap_per);
+  const [capSaved, setCapSaved] = useState(false), capDirty = cap !== (p.cap_tokens?.toString() ?? "") || per !== p.cap_per;
   const bad = p.check_error, api = `/api/assistant/providers/${encodeURIComponent(p.id)}`;
   async function consent(on: boolean) {
     if (on && !await ask({ title: `Send mail and calendar data to ${p.name}?`, text: `${p.name} at ${host(p.base_url)} would receive the text of mail and calendar items the assistant reads for you: subjects, senders, times and the parts it quotes. ${p.local || p.on_network ? "It runs on your own machine or network." : "It is a remote service, so that data leaves your network."} You can turn this off again at any time.`, confirmLabel: `Send mail and calendar data to ${p.name}`, cancelLabel: "Keep it off" })) return;
@@ -124,13 +126,13 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
     {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} />)}
-    {!bad && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
+    {(!bad || p.mail_consent) && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
       <input type="checkbox" role="switch" className="okx-switch" aria-label={`May read mail and calendar for ${p.name}`} checked={p.mail_consent !== null} disabled={!mayEdit} onChange={e => void consent(e.target.checked)} /></SettingsRow>}
-    {mayEdit && p.scope === "team" && <form onSubmit={e => { e.preventDefault(); void run(() => patchJson(api, cap ? { cap_tokens: Number(cap), cap_per: per } : { clear_cap: true, cap_per: per })); }}>
+    {mayEdit && p.scope === "team" && <form onSubmit={e => { e.preventDefault(); void run(() => patchJson(api, cap ? { cap_tokens: Number(cap), cap_per: per } : { clear_cap: true, cap_per: per })).then(ok => setCapSaved(ok)); }}>
       <SettingsRow title="Monthly limit" hint="Empty means no limit.">
-        <span className={pg.unit}><input type="number" min={1} className={x.num} aria-label={`Monthly limit in tokens for ${p.name}`} value={cap} onChange={e => setCap(e.target.value)} />tokens</span>
-        <select className={x.sel} aria-label={`Counted for ${p.name}`} value={per} onChange={e => setPer(e.target.value as Prov["cap_per"])}><option value="everyone">For everyone together</option><option value="person">Per person</option></select>
-        <button type="submit" className={h.btn}>Save limit</button></SettingsRow></form>}
+        <span className={pg.unit}><input type="number" min={1} className={x.num} aria-label={`Monthly limit in tokens for ${p.name}`} value={cap} onChange={e => { setCap(e.target.value); setCapSaved(false); }} />tokens</span>
+        <select className={x.sel} aria-label={`Counted for ${p.name}`} value={per} onChange={e => { setPer(e.target.value as Prov["cap_per"]); setCapSaved(false); }}><option value="everyone">For everyone together</option><option value="person">Per person</option></select>
+        <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={pg.status} role="status">Saved.</span>}</SettingsRow></form>}
     {note && <div className={x.note}>{note}</div>}
     {menu && <ContextMenu anchor={menu} label={`More for ${p.name}`} onClose={() => setMenu(null)} items={[
       { id: "toggle", label: p.enabled ? "Turn off" : "Turn on", onSelect: () => void run(() => patchJson(api, { enabled: !p.enabled })) },
