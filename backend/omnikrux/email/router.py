@@ -1266,7 +1266,8 @@ def row_state(row: JobRow) -> dict:
         why = "OmniKrux restarted while sending it, so it may have gone out. Check Sent first."
     else:
         why = stored or "It was more than an hour late, so it was held back."
-    return {"state": "failed" if row.state == "failed" else "missed", "reason": why}
+    out = {"state": "failed" if row.state == "failed" else "missed", "reason": why}
+    return {**out, "unsure": True} if row.state == "unsure" else out
 
 
 @router.get("/scheduled")

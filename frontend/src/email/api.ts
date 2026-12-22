@@ -27,7 +27,7 @@ export interface MailMessage {
   unread?: boolean; // not read yet on the server: the reader keeps it open
 }
 export interface Template { id: number; name: string; shortcut: string; body: string }
-export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed" | "failed"; reason?: string; subject?: string; to?: string }
+export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed" | "failed"; reason?: string; unsure?: boolean; subject?: string; to?: string }
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
 
 export class EmailError extends Error {

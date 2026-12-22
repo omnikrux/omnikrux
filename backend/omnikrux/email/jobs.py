@@ -139,8 +139,9 @@ class Jobs:
             if row is None:
                 return
             row.state = state
-            if reason:  # shown under a Missed or Failed row
-                row.note = json.dumps({**json.loads(row.note or "{}"), "reason": reason})
+            if row.kind == "send_later":  # a reason belongs to one miss: the next state never shows an old one
+                note = {k: v for k, v in json.loads(row.note or "{}").items() if k != "reason"}
+                row.note = json.dumps({**note, "reason": reason} if reason else note)
 
     async def _drop(self, job_id: int) -> None:
         async with self.sessions() as session, session.begin():
@@ -291,24 +292,28 @@ class Jobs:
 
     async def send_now(self, job_id: int) -> str:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
+        async with self.sessions() as session:
+            before = await session.get(JobRow, job_id)
+        was = before.state if before is not None else "pending"  # `_claim` hands the row back as running
         job = await self._claim(job_id, ("pending", "missed", "failed"))
         if job is None:
             async with self.sessions() as session:
                 row = await session.get(JobRow, job_id)
             return "running" if row is not None and row.state in BUSY else "gone"
         if job.kind != "send_later":
-            await self._set(job_id, "missed" if job.state == "missed" else "pending")
+            await self._set(job_id, was)
             return "gone"
         await self._set(job_id, "sending")
         try:
             await send_draft(self.state, job.account_id, job.message_id, actor=LOCAL_ACTOR)
         except SendBusy:
-            await self._set(job_id, "pending")
+            await self._set(job_id, was)
             return "running"
         except asyncio.CancelledError:
             raise  # the mail may be out already: it stays `sending`
         except BaseException:
-            await self._set(job_id, "failed" if job.state == "failed" else "missed" if self._late(job) > LATE_LIMIT else "pending")
+            late = self._late(job) > LATE_LIMIT
+            await self._set(job_id, "failed" if was == "failed" else "missed" if late else "pending")
             raise
         await self._sent(job_id)
         return "sent"
@@ -331,8 +336,16 @@ class Jobs:
             row = None if changed else await session.get(JobRow, job_id)
         if changed:
             self._fails.pop(job_id, None)
+            await self._set_reason_off(job_id)
             return "changed"
         return "running" if row is not None and row.kind == "send_later" else "gone"
+
+    async def _set_reason_off(self, job_id: int) -> None:
+        async with self.sessions() as session, session.begin():
+            row = await session.get(JobRow, job_id)
+            if row is not None and row.kind == "send_later":
+                note = {k: v for k, v in json.loads(row.note or "{}").items() if k != "reason"}
+                row.note = json.dumps(note)
 
     async def discard(self, job_id: int) -> str:
         """`discarded`, `gone` (no such job) or `running` (being sent: not discarded)."""
@@ -340,7 +353,7 @@ class Jobs:
             job = await session.get(JobRow, job_id)
         if job is None or job.kind != "send_later":
             return "gone"
-        if job.state in BUSY:
+        if job.state in ("running", "sending"):  # `unsure` may be cleared: discarding sends nothing
             return "running"
         try:
             await self.state.sync.use(job.account_id, lambda p: p.delete_draft(job.message_id))
@@ -357,7 +370,7 @@ class Jobs:
         if job is None or job.kind != "send_later":
             return "gone"
         # claimed first, so a tick that is about to send it and this never both win
-        if await self._claim(job_id, ("pending", "missed", "failed")) is None:
+        if await self._claim(job_id, ("pending", "missed", "failed", "unsure")) is None:
             return "running"
         await self._drop(job_id)
         return "unscheduled"

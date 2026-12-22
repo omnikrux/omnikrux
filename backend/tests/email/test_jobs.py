@@ -447,3 +447,52 @@ async def test_scheduling_changing_and_discarding_are_audited_without_content(ap
         [r["details"] for r in records]
     )
     assert all(o[1]["outcome"] == "succeeded" for o in fake_hub.audit_finishes[-3:])
+
+
+async def force_state(app, job, state, note=None):
+    from omnikrux.email.models import JobRow
+
+    async with app.email.state.jobs.sessions() as session, session.begin():
+        row = await session.get(JobRow, job)
+        row.state = state
+        if note is not None:
+            row.note = note
+
+
+async def test_a_failed_mail_stays_failed_when_try_again_fails(app, clock, monkeypatch):
+    _, job = await schedule(app)
+    await force_state(app, job, "failed")
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("no server")
+
+    monkeypatch.setattr("omnikrux.email.jobs.send_draft", boom)
+    with pytest.raises(RuntimeError):
+        await app.email.state.jobs.send_now(job)
+    assert (await listed(app))[0]["state"] == "failed"
+
+
+async def test_an_old_reason_never_shows_again_after_a_new_time_or_a_later_miss(app, clock):
+    _, job = await schedule(app)
+    jobs = app.email.state.jobs
+    await jobs._set(job, "missed", "It has no recipient.")
+    assert (await listed(app))[0]["reason"] == "It has no recipient."
+    assert (await change_time(app, job, NINE + timedelta(hours=1))).json() == {"result": "changed"}
+    await jobs._set(job, "missed")
+    assert "more than an hour late" in (await listed(app))[0]["reason"]
+
+
+async def test_a_mail_that_may_have_gone_out_can_be_cleared_but_never_sent(app, clock):
+    _, job = await schedule(app)
+    await force_state(app, job, "unsure")
+    row = (await listed(app))[0]
+    assert row["state"] == "missed" and row["unsure"] is True
+    answer = await app.post(f"/api/email/scheduled/{job}/send-now")
+    assert answer.json() == {"result": "running"}
+    assert (await change_time(app, job, NINE + timedelta(hours=1))).json() == {"result": "running"}
+    assert not app.graph.sent
+    assert (await app.delete(f"/api/email/scheduled/{job}?keep_draft=true")).json() == {"result": "unscheduled"}
+    _, other = await schedule(app)
+    await force_state(app, other, "unsure")
+    assert (await app.delete(f"/api/email/scheduled/{other}")).json() == {"result": "discarded"}
+    assert not await listed(app) and not app.graph.sent

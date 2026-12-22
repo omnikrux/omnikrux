@@ -29,6 +29,8 @@ export function ScheduledList({ jobs, accounts, busy, editing, needs, onRead, on
           const [label, tone] = BADGE[j.state];
           const name = j.subject || "(no subject)";
           const off = Boolean(needs) || busy.includes(j.id);
+          const unsure = Boolean(j.unsure);  // it may have gone out: only Edit and Discard are safe
+          const why = needs ?? (unsure ? "It may already have been sent. Check Sent first." : undefined);
           const from = many ? accounts.find((a) => a.id === j.account_id)?.address : undefined;
           return (
             <li key={j.id} className={s.job}>
@@ -39,10 +41,10 @@ export function ScheduledList({ jobs, accounts, busy, editing, needs, onRead, on
                 {from && <span>from {from}</span>}
                 <span>{j.state === "pending" ? "Sends" : "Was due"} {dueIn(j)}</span>
               </div>
-              {j.state !== "pending" && j.reason && <p className={s.jobReason}>{j.reason}</p>}
+              {j.state !== "pending" && j.reason && <p className={s.jobReason} id={`job-why-${j.id}`}>{j.reason}</p>}
               <div className={s.jobButtons}>
-                <button type="button" className={s.ghost} disabled={off} title={needs ?? undefined} aria-label={`${j.state === "failed" ? "Try again" : "Send now"}: ${name}`} onClick={() => onSendNow(j)}>{j.state === "failed" ? "Try again" : "Send now"}</button>
-                <button type="button" className={s.ghost} disabled={off} title={needs ?? undefined} aria-label={`Change time: ${name}`} onClick={() => onChange(j)}>Change time</button>
+                <button type="button" className={s.ghost} disabled={off || unsure} title={why} aria-describedby={unsure ? `job-why-${j.id}` : undefined} aria-label={`${j.state === "failed" ? "Try again" : "Send now"}: ${name}`} onClick={() => onSendNow(j)}>{j.state === "failed" ? "Try again" : "Send now"}</button>
+                <button type="button" className={s.ghost} disabled={off || unsure} title={why} aria-describedby={unsure ? `job-why-${j.id}` : undefined} aria-label={`Change time: ${name}`} onClick={() => onChange(j)}>Change time</button>
                 <button type="button" className={s.ghost} disabled={off || editing} title={needs ?? undefined} aria-label={`Edit: ${name}`} onClick={() => onEdit(j)}>Edit</button>
                 <button type="button" className={s.discard} disabled={off} title={needs ?? undefined} aria-label={`Discard: ${name}`} onClick={() => onDiscard(j)}>Discard</button>
               </div>

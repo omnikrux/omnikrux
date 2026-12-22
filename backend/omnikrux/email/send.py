@@ -73,7 +73,8 @@ async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) ->
                     state.accounts.reject(account_id)
                     continue
                 log.warning("A mail could not be sent from %s: %s", creds["address"], error.message)
-                raise MailSendError(error.code, for_people(error.message, creds["address"])) from None
+                message = for_people(error.message, creds["address"])
+                raise MailSendError(error.code, message) from None
     except BaseException as error:
         await audit.finish_state(state, record, False, getattr(error, "message", None))
         raise
