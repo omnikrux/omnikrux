@@ -545,7 +545,7 @@ async def assistant(app_id: str, path: str, request: Request) -> Response:
         named = None
     if named is None or not named.ref:
         raise _relay_error(400, "bad_identity", "The caller's identity can't be read.")
-    who = await request.app.state.people.by_ref(named.ref)
+    who = await request.app.state.people.for_agent(named.ref)
     if who is None or who.id != named.id:
         raise _relay_error(401, "signed_out", "Sign in to continue.")
     acting = replace(

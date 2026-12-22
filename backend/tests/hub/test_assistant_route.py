@@ -262,6 +262,79 @@ async def test_a_token_acts_for_its_maker_with_no_more_than_they_hold(tmp_path):
         assert (status, body["detail"]["code"]) == (401, "signed_out")
 
 
+async def test_a_personal_agent_reads_each_app_as_its_maker_at_the_tokens_role(tmp_path):
+    """X101 ai-R2: a token made for the Assistant alone reads in every app its maker holds now,
+    never above the token's role; a role the maker loses is gone at once, and it never writes."""
+    apps = ("kubernetes", "monitoring", "email", "calendar")
+    seen: list = []
+    api = FastAPI()
+
+    @api.get("/api/{app}/{rest:path}")
+    async def read(app: str, rest: str, request: Request):
+        seen.append((app, Identity.decode(request.headers[IDENTITY_HEADER]).grants))
+        return {"read": rest}
+
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        base = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        for app in apps:
+            beat = heartbeat(app, base)
+            headers = {HEADER: KEYS[app]}
+            url = f"{s.internal}/internal/apps/heartbeat"
+            assert (await call("POST", url, json=beat, headers=headers))[0] == 200
+        people = s.hub.state.people
+        _, _, user_id = await signed_in(
+            s,
+            Grant("admin", "kubernetes", cluster="c1"),
+            Grant("auditor", "monitoring"),
+            Grant("operator", "email"),
+            Grant("member", "calendar"),
+            Grant("operator", "assistant"),
+        )
+        _, made = await people.create_token(
+            "laptop agent",
+            Identity("user", user_id, "Ana", "Ana", "sso"),
+            datetime.now(UTC) + timedelta(days=1),
+            [Grant("viewer", "assistant")],
+        )
+        token = await people.token_by_id(made["id"])
+        assert token.grants == (Grant("viewer", "assistant"),)  # on its own it reaches no app
+        told = replace(token.for_app("assistant"), ref=people.ref_of(("token", made["id"])))
+        for app in apps:
+            assert await ask(s, "GET", f"{app}/{app}/things", told) == (200, {"read": "things"})
+        assert dict(seen) == {
+            "kubernetes": (Grant("viewer", "kubernetes", cluster="c1"),),
+            "monitoring": (Grant("viewer", "monitoring"),),
+            "email": (Grant("viewer", "email"),),
+            "calendar": (Grant("member", "calendar"),),
+        }
+        # an Operator token: each grant cut to operator, an auditor reads as a viewer
+        _, made = await people.create_token(
+            "desk agent",
+            Identity("user", user_id, "Ana", "Ana", "sso"),
+            datetime.now(UTC) + timedelta(days=1),
+            [Grant("operator", "assistant")],
+        )
+        token = await people.token_by_id(made["id"])
+        operator = replace(token.for_app("assistant"), ref=people.ref_of(("token", made["id"])))
+        seen.clear()
+        for app in apps:
+            assert (await ask(s, "GET", f"{app}/{app}/things", operator))[0] == 200
+        assert dict(seen) == {
+            "kubernetes": (Grant("operator", "kubernetes", cluster="c1"),),
+            "monitoring": (Grant("viewer", "monitoring"),),
+            "email": (Grant("operator", "email"),),
+            "calendar": (Grant("member", "calendar"),),
+        }
+        (grant,) = [g for g in await people.grants() if g["app"] == "email"]
+        await people.remove_grant(grant["id"])
+        seen.clear()
+        assert (await ask(s, "GET", "email/email/things", told))[0] == 200
+        assert seen == [("email", ())]  # the maker lost it: the app sees no grant
+        status, body = await ask(s, "POST", "email/email/send", told, json={})
+        assert (status, body["detail"]["code"]) == (403, "assistant_not_allowed")
+
+
 async def test_app_500_text_is_an_error_not_unreachable(tmp_path):
     api, _ = fake_kubernetes()
     sock = bind()
