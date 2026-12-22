@@ -281,17 +281,18 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen, false, resize ? "Resized" : "Moved");
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
     zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
-    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
+    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const search = options.query.trim();
   const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
   const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextSlot(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
-  const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading });
-  latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot, loading };
+  const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs });
+  latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs };
   // Calendar's own keys: w m d a for the views, t today, p and n for previous and next, c for a new event.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -304,7 +305,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       else if (e.key === "t") c.setAnchor(c.today);
       else if (e.key === "p") c.step(-1);
       else if (e.key === "n") c.step(1);
-      else if (e.key === "c") { if (!c.loading) setPanel({ event: null, slot: c.newSlot() }); }
+      else if (e.key === "c") { if (!c.loading && !c.needs) setPanel({ event: null, slot: c.newSlot() }); }
       else return;
       e.preventDefault();
     };
@@ -312,7 +313,6 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const settings = () => onOpenSettings("mail-accounts");
-  const needs = useNeeds("calendar", "operator", "Calendar");
   // A list that failed to load is said so, never drawn as an empty one ("Nobody on call").
   const loadProblems = (lists: [string, { isError: boolean; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError).map(([name, q]) => (
     <div key={name} className={styles.alert} data-tone="bad" role="alert"><div><b>{name} could not be loaded</b>{failure(q.error)}</div><button type="button" className={styles.btn} onClick={() => void q.refetch()}>Try again</button></div>
@@ -342,7 +342,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         <div className={styles.body}>
           <aside className={`${styles.island} ${styles.side}`} data-open={sideOpen} aria-label="Calendars and dates">
             <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
-            <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} disabled={events.isPending} title={needs ?? undefined} onClick={() => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); }}>New event</button>
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); }}>New event</button>
             <MiniMonth anchor={anchor} today={today} onMonth={by => setAnchor(a => shiftMonth(a, by))} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
             <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} />
           </aside>
@@ -374,7 +374,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             <div className={styles.toolbar}>
               <button type="button" className={`${styles.btn} ${styles.sideToggle}`} aria-expanded={sideOpen} onClick={() => setSideOpen(o => !o)}>Calendars</button>
               <button type="button" className={styles.btn} onClick={() => setAnchor(today)}>Today</button>
-              <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newNarrow}`} disabled={events.isPending} onClick={() => setPanel({ event: null, slot: newSlot() })}>Add event</button>
+              <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newNarrow}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => setPanel({ event: null, slot: newSlot() })}>Add event</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
               <h2 className={styles.range}>{heading(view, days, month)}</h2>

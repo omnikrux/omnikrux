@@ -313,12 +313,13 @@ describe("search across the apps", () => {
     vi.stubGlobal("fetch", vi.fn(() => json(apps([
       { id: "email", title: "Email", state: "answered", why: null, partial: [], items: [{ id: "m1", title: "Quarterly invoice", detail: "From Dana", link: "#/email/m1", group: "Mail" }] },
       { id: "secops", title: "Security", state: "not_answered", why: "Security is not responding.", partial: [], items: [] },
+      { id: "kubernetes", title: "Kubernetes", state: "answered", why: null, partial: [{ name: "kind", why: null }], items: [] },
     ]))));
     open();
     fireEvent.change(input(), { target: { value: "invoice" } });
     const mail = await within(palette()!).findByRole("option", { name: /Quarterly invoice/ });
     expect(within(palette()!).getByText("Mail")).toBeTruthy();
-    expect(within(palette()!).getByText("Not read: Security.")).toBeTruthy();
+    expect(within(palette()!).getByText("Not read: Security. Partly read: Kubernetes.")).toBeTruthy();
     fireEvent.click(mail);
     expect(location.hash).toBe("#/email/m1");
     expect(String((fetch as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])).toBe("/api/hub/across/search?q=invoice");

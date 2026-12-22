@@ -67,6 +67,7 @@ describe("shortcut registry", () => {
     expect(ids(false)).toContain("deleteFocused");
     expect(ids(true)).not.toContain("shell");
     expect(ids(true)).not.toContain("deleteFocused");
+    expect(ids(true)).not.toContain("portForward"); // the server asks Operator for it
     expect(ids(true)).toContain("enterLogs");
   });
   it("the pods table bar reads short words", () => {

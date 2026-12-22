@@ -64,6 +64,13 @@ def actor_label(kind: str) -> str:
     return "a service" if kind in ("service", "role") else "a user"
 
 
+def title_of(d: Detection, rule) -> str:
+    """The catch-all Falco rule shows the alert's own rule name, so rows tell apart."""
+    if d.rule_id == "det.falco-other" and (d.fields or {}).get("falco_rule"):
+        return str(d.fields["falco_rule"])
+    return rule.title if rule else d.rule_id
+
+
 def out(d: Detection, hide: bool) -> dict:
     """The list shape. Viewers get "a user" or "a service" and no resource name of a cloud account."""
     rule = R.RULES.get(d.rule_id)
@@ -71,7 +78,7 @@ def out(d: Detection, hide: bool) -> dict:
     if hide and d.source == "cloud":
         place["resource"] = None
     return {"id": d.id, "time": utc(d.time).isoformat(), "rule_id": d.rule_id,
-            "rule_title": rule.title if rule else d.rule_id, "severity": d.severity, "source": d.source,
+            "rule_title": title_of(d, rule), "severity": d.severity, "source": d.source,
             "actor": actor_label(d.actor_kind) if hide else d.actor, "actor_kind": d.actor_kind,
             "place": place, "state": d.state, "finding_id": d.finding_id}  # fmt: skip
 
@@ -103,7 +110,7 @@ async def finding_for(session, d: Detection, now: datetime) -> str:
     elif f.status not in LIVE:
         f.status, f.closed_at, f.note = "open", None, "Detected again after it was closed."
         f.due = due_for(d.severity, now.date())
-    f.severity, f.title, f.why, f.steps = d.severity, rule.title, rule.why, rule.check
+    f.severity, f.title, f.why, f.steps = d.severity, title_of(d, rule), rule.why, rule.check
     f.place, f.last_seen, f.target = where, now, {"place": where, "detection_id": d.id}
     return f.id
 
@@ -131,7 +138,7 @@ async def record(state: Any, session, m: R.Match, source: str, event_id: str, wh
         return None
     d.finding_id = await finding_for(session, d, now)
     if await notice_due(session, m.rule_id, m.place_key, now):
-        note = Notice(f"{R.RULES[m.rule_id].title}: {safe_place(source, m.place)}")
+        note = Notice(f"{title_of(d, R.RULES[m.rule_id])}: {safe_place(source, m.place)}")
         note.critical = m.severity == "critical"
         return note
     return None
