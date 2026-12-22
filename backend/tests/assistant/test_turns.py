@@ -503,6 +503,7 @@ async def test_a_closed_window_still_saves_the_answer_and_counts_tokens(asst, as
         saved = (await s.execute(select(Message).where(
             Message.conversation_id == talk, Message.role == "assistant"))).scalar_one()  # fmt: skip
         assert saved.text and "A long answer".startswith(saved.text.strip()[:5])
+        assert saved.meta["stopped"] is True  # X101 ai-R25: kept as a stopped answer
         month = usage.month_of(asst.state.clock())
         assert await usage.used(s, await s.get(Provider, pid), "u-ada", month) > 0
 
