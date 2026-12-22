@@ -1039,7 +1039,7 @@
 .linkSaid {
   position: fixed;
   z-index: 20;
-  bottom: 16px;
+  bottom: 76px; /* above the phone’s bottom bar */
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
