@@ -70,7 +70,7 @@ function HomeSearch({ index, mayFocus, onOpen }: { index: SearchEntry[]; mayFocu
         aria-controls={`${id}-hits`}
         aria-autocomplete="list"
         aria-activedescendant={showing && hits.length ? `${id}-hit-${current}` : undefined}
-        placeholder="Find a project, group, dashboard or source"
+        placeholder={window.matchMedia?.("(max-width: 719px)").matches ? "Find a project or dashboard" : "Find a project, group, dashboard or source"}
         autoComplete="off"
         spellCheck={false}
         value={text}
