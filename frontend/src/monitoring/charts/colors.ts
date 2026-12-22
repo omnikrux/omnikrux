@@ -1,16 +1,17 @@
-// Series and threshold colours. A panel's series take Territories tokens in turn, so no two share
-// one until all eight are used; the canvas reads the token's value at draw time (`resolveToken`),
+// Series and threshold colours. A panel's series take the chart series tokens in turn, so no two
+// share one until all eight are used; the canvas reads the token's value at draw time (`resolveToken`),
 // never a hard-coded colour.
 
 import type { ChartSeries } from "../dashboards/runPanel";
 import type { Threshold, ThresholdColor } from "../dashboards/schema";
 
 /**
- * In the order series take them: neighbours far apart in hue (lavender, orange, green, blue, rose,
- * sky, orchid, lime). Never `--ok`, `--warn` or `--bad`: stat, gauge, bar and threshold lines use
- * them for Good, Warning and a breached threshold, so a series never looks like one.
+ * In the order series take them (blue, orange, violet, olive, pink, lime, magenta, green; light
+ * theme has its own values): neighbours far apart, all eight apart, and none near `--ok`, `--warn`
+ * or `--bad`, which stat, gauge, bar and threshold lines use for Good, Warning and a breached
+ * threshold. The test in `colors.test.ts` measures it from `tokens.css`.
  */
-export const SERIES_COLORS = ["--focus", "--eks", "--gke", "--aks", "--series-5", "--kind", "--series-7", "--series-8"] as const;
+export const SERIES_COLORS = ["--series-a", "--series-b", "--series-c", "--series-d", "--series-e", "--series-f", "--series-g", "--series-h"] as const;
 
 type Colored = Pick<ChartSeries, "key" | "labels" | "queryRef" | "projectName">;
 
