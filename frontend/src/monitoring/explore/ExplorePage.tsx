@@ -862,6 +862,13 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
             )}
+            {/* The labels of a metric the catalog did not list were asked for and did not come: say so, and let them be asked again. */}
+            {unlisted !== null && asked.isError && (
+              <p className={s.note} role="status">
+                {`Couldn't read the labels of ${builder.metric ?? "this metric"}. `}
+                <button type="button" className={s.retry} onClick={() => { void asked.refetch(); }}>Try again</button>
+              </p>
+            )}
             {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
             <div className={waiting ? s.held : undefined} data-explore-broad="">
               <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
