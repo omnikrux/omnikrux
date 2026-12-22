@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { grantsFixture } from "../test/grants";
 import { browserZone } from "./api/hooks";
 import CalendarApp from "./CalendarApp";
 import { label, readValue } from "./picker/when";
@@ -27,6 +28,7 @@ function serve(world: World) {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
+    if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url.startsWith("/api/calendar/events?")) return answer(world.events);
     if (url.startsWith("/api/calendar/events")) return answer(method === "PUT" ? { ...(world.events as { events: object[] }).events[0] } : {});
     if (url === "/api/calendar/columns") return answer(FOUR_COLUMNS);
@@ -116,6 +118,18 @@ describe("Calendar defaults, filters and moving", () => {
     expect((await screen.findByLabelText("Starts") as HTMLInputElement).value).toBe(label(readValue(`${today}T12:00`)!, "datetime"));
     expect((screen.getByLabelText("Ends") as HTMLInputElement).value).toBe(label(readValue(`${today}T13:00`)!, "datetime"));
     vi.useRealTimers();
+  });
+
+  it("a Viewer cannot start a new event, by button or by the c key, and is told why", async () => {
+    grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
+    serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const button = await screen.findByRole("button", { name: "New event" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(button.title).toContain("This needs Operator");
+    fireEvent.keyDown(document.body, { key: "c" });
+    expect(screen.queryByLabelText("Starts")).toBeNull();
+    grantsFixture.current = [{ app: "calendar", role: "admin", scope: {} }];
   });
 
   it("hides declined events and searches by title, and remembers both", async () => {

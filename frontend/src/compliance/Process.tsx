@@ -42,6 +42,7 @@ export function Overview() {
   const admin = useCan("compliance", "admin");
   const scan = useChange(runScan);
   const running = useScanRunning(scan.isPending).data;
+  const secs = running ? Math.max(0, Math.round((Date.now() - Date.parse(running.started_at)) / 1000)) : 0;
   return (
     <>
       <section className={`${s.island} ${s.hero}`} aria-labelledby="cmp-process">
@@ -54,7 +55,7 @@ export function Overview() {
         <p className={s.note}>OmniKrux helps you meet ISO 27001 and SOC 2 controls and keeps each scan as dated evidence. Only an accredited auditor certifies a company.</p>
         <div className={s.act}>
           {admin && <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>}
-          {scan.isPending ? <span className={s.hint} role="status">{running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${Math.max(0, Math.round((Date.now() - Date.parse(running.started_at)) / 1000))} seconds so far.` : "Starting the scan."}</span>
+          {scan.isPending ? <span className={s.hint} role="status">{running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${secs} ${secs === 1 ? "second" : "seconds"} so far.` : "Starting the scan."}</span>
             : q.data?.scan ? <span className={s.hint}>Last scan {when(q.data.scan.finished_at)} by {q.data.scan.started_by}. OmniKrux scans again every day.</span>
             : q.data && <span className={s.hint}>{admin ? "Nothing has been checked yet." : "Nothing has been checked yet. An admin of Compliance runs the first scan."}</span>}
         </div>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../api/http";
 import { appName } from "../features/shell/apps";
@@ -47,8 +47,13 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   // Alt+A and the palette entry (Shell) arrive as an event; until a provider exists an admin goes to its setup and others get nothing.
   const ready = useRef(0);
   ready.current = configured ? 1 : admin ? 2 : 0;
+  // A person who cannot set it up is told once, where they look for it (the key or the search entry), not by a pill that stays.
+  const [told, setTold] = useState(false);
+  const answered = useRef(false);
+  answered.current = status.isSuccess;
+  useEffect(() => { if (!told) return; const t = setTimeout(() => setTold(false), 8000); return () => clearTimeout(t); }, [told]);
   useEffect(() => {
-    const on = (e: Event) => { if (ready.current === 2) location.hash = settingsHash("assistant"); else if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
+    const on = (e: Event) => { if (ready.current === 0 && answered.current) setTold(true); else if (ready.current === 2) location.hash = settingsHash("assistant"); else if (ready.current) (e as CustomEvent).detail === "toggle" ? toggleAssistant() : setWin({ mode: get("win").mode === "full" ? "full" : "normal" }); };
     window.addEventListener("omnikrux:assistant", on);
     return () => window.removeEventListener("omnikrux:assistant", on);
   }, []);
@@ -81,7 +86,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   const framed = configured && win.mode !== "min";
   // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
   // A person with the grant but no provider and no admin role can only be told to ask one.
-  if (!configured && !admin) return <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
+  if (!configured && !admin) return !told ? null : <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
   const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
   return (<>
     {frame}

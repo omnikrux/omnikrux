@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
+import { useScanRunning } from "./api";
 import { countedOver, RecordForm } from "./Isms";
 import { when } from "./Process";
 
@@ -250,6 +252,18 @@ describe("The process", () => {
     status = 403;
     fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
     expect((await screen.findAllByRole("alert"))[0].textContent).toContain("down");
+  });
+});
+
+describe("scan progress", () => {
+  it("does not show an earlier run's progress while the new scan starts", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {}))); // the new run's first answer has not come
+    const client = new QueryClient();
+    client.setQueryData(["compliance", "process", "running"], { started_at: "2026-12-13T08:00:00Z", done: 3, total: 4, reading: ["x"] });
+    const wrap = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, rerender } = renderHook(({ on }) => useScanRunning(on), { wrapper: wrap, initialProps: { on: false } });
+    rerender({ on: true });
+    expect(result.current.data).toBeUndefined();
   });
 });
 

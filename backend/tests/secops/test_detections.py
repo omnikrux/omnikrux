@@ -226,6 +226,44 @@ async def test_after_an_outage_old_matches_are_kept_and_gone_cloud_rows_removed(
     assert "cloud:a1" in keys and "cloud:gone" not in keys
 
 
+async def test_a_failed_cloud_read_leaves_no_row_once_a_later_read_works(sec, app_for):
+    state = sec.state
+    state.clock = lambda: NOW
+    routes = {"/internal/clusters": [], "/internal/secops/audit": {"items": [], "next_after": 0},
+              "/internal/relay/infra/identity": {"accounts": []}}  # fmt: skip
+    state.hub = Hub({**routes, "/internal/relay/infra/audit-events": HubUnreachable("down")})
+    await sources.poll(state)
+    admin = await app_for("admin")
+    keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}
+    assert "cloud" in keys
+    state.hub = Hub(
+        {
+            **routes,
+            "/internal/relay/infra/audit-events": {"events": [], "cursors": {}, "errors": []},
+        }
+    )
+    state.clock = lambda: NOW + dt.timedelta(days=1)  # the cloud read is due again
+    await sources.poll(state)
+    keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}
+    assert "cloud" not in keys
+
+
+async def test_a_catch_all_falco_row_carries_the_alerts_own_rule_name(sec, app_for):
+    state = sec.state
+    state.clock = lambda: NOW
+    other = {**ALERT, "rule": "Contact K8S API Server From Container", "priority": "Warning"}
+    state.hub = Hub({"/internal/clusters": [{"id": "c1", "name": "k", "environment": "dev"}],
+                     "/internal/secops/audit": {"items": [], "next_after": 0},
+                     "/internal/relay/kubernetes/events/c1": {"events": [], "cursor": "t|1"},
+                     "/internal/relay/kubernetes/falco/c1/state": FALCO,
+                     "/internal/relay/kubernetes/falco/c1/alerts": {"alerts": [other], "cursor": "t|2"},
+                     "/internal/relay/infra/audit-events": HubUnreachable("down")})  # fmt: skip
+    await sources.poll(state)
+    admin = await app_for("admin")
+    items = (await admin.get("/api/secops/detections?source=falco")).json()["items"]
+    assert [i["rule_title"] for i in items] == ["Contact K8S API Server From Container"]
+
+
 def test_place_text_is_readable_for_a_workload_and_for_the_cluster_itself():
     assert (
         store.place_text({"cluster": "prod", "namespace": "demo", "resource": "logger"})
