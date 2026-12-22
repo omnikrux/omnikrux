@@ -4,7 +4,22 @@
 .dialog {
   width: min(560px, 100%);
   max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog > * {
+  flex: none;
+}
+
+/* The body scrolls on its own: the header, the typed name and the buttons stay in view. */
+.dialog > .scroll {
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: auto;
+  margin: 0 -6px;
+  padding: 0 6px;
 }
 
 .wide {
@@ -88,9 +103,63 @@
 }
 
 .production {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 10px 0 0;
   color: var(--warn);
   font-weight: 600;
+}
+
+.production .env {
+  margin-left: 0;
+}
+
+/* What goes with the object (its pods): the amber note look. */
+.alsoGoes {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+  color: color-mix(in srgb, var(--warn) 55%, var(--ink));
+}
+
+.fold {
+  margin: 4px 0 0;
+}
+
+.fold > summary {
+  width: fit-content;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.names {
+  display: grid;
+  gap: 1px;
+  max-height: 160px;
+  margin: 6px 0 0;
+  padding: 0 0 0 14px;
+  overflow: auto;
+  color: var(--ink-2);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.riskHead {
+  margin: 0;
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--ink);
+  font-weight: 400;
 }
 
 .summary {
@@ -98,10 +167,12 @@
   gap: 2px;
   margin: 0;
   padding: 0;
-  max-height: 180px;
-  overflow: auto;
   list-style: none;
   line-height: 1.5;
+}
+
+.summary p {
+  margin: 0;
 }
 
 .lead {

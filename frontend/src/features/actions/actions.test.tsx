@@ -176,7 +176,7 @@ describe("action dialog", () => {
       </ActionsProvider>,
     );
     const where = within(dialog()).getByTestId("action-where");
-    expect(where.textContent).toBe("aks-prod-east / demo / Deployment web");
+    expect(where.textContent).toBe("aks-prod-east / demo / Deployment");
     expect(dialog().getAttribute("data-provider")).toBe("aks");
 
     fireEvent.click(button("Restart", dialog()));
@@ -218,6 +218,34 @@ describe("action dialog", () => {
     }
     fireEvent.change(input, { target: { value: "web" } });
     expect(apply.disabled).toBe(false);
+  });
+
+  it("a drain lists its pods behind one count and puts each risk's option in the risk's row (X111c D14)", async () => {
+    const onReview = vi.fn().mockResolvedValue(undefined);
+    const pods = Array.from({ length: 102 }, (_, i) => `demo/web-${i}`);
+    const risk = "2 pods aren't managed by a controller and won't be recreated:\ndemo/bare-1\ndemo/bare-2.";
+    wrap(
+      <ActionDialog
+        plan={plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node, then evicts 102 pods. 0 DaemonSet pods stay.", ...pods], blocked: [risk], confirm_text: "w1", apply_label: "Drain" })}
+        onDone={vi.fn()}
+        onReview={onReview}
+      />,
+    );
+    const d = dialog();
+    expect(within(d).getByText("Show all 102")).toBeTruthy();
+    expect(within(d).getByText("demo/web-101")).toBeTruthy(); // no name is lost, only folded
+    const row = within(d).getByText("2 pods aren't managed by a controller and won't be recreated").closest("li") as HTMLElement;
+    expect(within(row).getByText("demo/bare-2")).toBeTruthy();
+    fireEvent.click(within(row).getByLabelText("Evict pods without a controller"));
+    await waitFor(() => expect(onReview).toHaveBeenCalledWith({ force: true, delete_emptydir_data: false }));
+  });
+
+  it("a delete shows its object folded, with one pane and no empty one (X111c D5)", () => {
+    wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", diff: { before: "kind: Deployment\n", after: "" } })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    expect(within(d).getByText("Show the object")).toBeTruthy();
+    expect(within(d).getByLabelText("The object").textContent).toBe("kind: Deployment\n");
+    expect(within(d).queryByText("After the change")).toBeNull();
   });
 
   it("production plan shows production warning", () => {
@@ -521,7 +549,7 @@ describe("changes from the details", () => {
     expect(calls.find((c) => c.url === "/api/actions/plan")?.body).toEqual({
       action: "edit",
       target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" },
-      params: { yaml: edited },
+      params: { yaml: edited, base: before },
     });
     expect((await within(dialog()).findByTestId("diff-after")).textContent).toBe("spec:\n  replicas: 4\n");
     expect(within(dialog()).getByTestId("diff-before").textContent).toBe("spec:\n  replicas: 3\n");
@@ -824,7 +852,7 @@ describe("changes from the details", () => {
     fireEvent.click(button("Drain", tools()));
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
     expect(within(dialog()).getByText(unmanaged).closest("[data-tone]")?.getAttribute("data-tone")).toBe("bad");
-    expect(within(dialog()).getByTestId("action-where").textContent).toBe("kind-omnikrux-dev / Node kind-worker");
+    expect(within(dialog()).getByTestId("action-where").textContent).toBe("kind-omnikrux-dev / Node");
     fireEvent.change(within(dialog()).getByLabelText("Type kind-worker to confirm"), { target: { value: "kind-worker" } });
     expect(button("Drain", dialog()).disabled).toBe(true);
 
@@ -1077,7 +1105,7 @@ describe("yaml editor keys", () => {
     expect(fireEvent.keyDown(area, { key: "Enter", ...mod })).toBe(false);
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
     expect(plans(calls).map((c) => c.body)).toEqual([
-      { action: "edit", target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, params: { yaml: EDITED } },
+      { action: "edit", target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, params: { yaml: EDITED, base: BEFORE } },
     ]);
     // The normal review, opened on Cancel: nothing is applied from the editor.
     await waitFor(() => expect(document.activeElement).toBe(button("Cancel", dialog())));
@@ -2149,7 +2177,7 @@ describe("install and uninstall reviews", () => {
     cleanup();
     wrap(<ActionDialog plan={install()} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(button("Install", dialog()).className).not.toMatch(/danger/);
-    expect(within(dialog()).getByTestId("action-where").textContent).toBe("aks-prod-east / Namespace monitoring");
+    expect(within(dialog()).getByTestId("action-where").textContent).toBe("aks-prod-east / Namespace");
   });
 });
 

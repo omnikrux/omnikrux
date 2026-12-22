@@ -68,7 +68,7 @@ export function buildKit(): CodeMirrorKit {
         background: "var(--surf-2)",
         color: "var(--ink-2)",
         fontFamily: "inherit",
-        fontSize: "11px",
+        fontSize: "12px",
         cursor: "pointer",
       },
       ".cm-collapsedLines:before, .cm-collapsedLines:after": { display: "none" },
@@ -87,7 +87,7 @@ export function buildKit(): CodeMirrorKit {
     ]),
   );
 
-  const base = [theme, highlight, yaml(), lineNumbers(), EditorView.lineWrapping];
+  const base = [theme, highlight, yaml(), lineNumbers()];
 
   return {
     mergeView(parent, before, after) {
@@ -114,6 +114,7 @@ export function buildKit(): CodeMirrorKit {
           doc,
           extensions: [
             ...base,
+            EditorView.lineWrapping,
             highlightActiveLine(),
             highlightActiveLineGutter(),
             drawSelection(),
