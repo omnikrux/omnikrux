@@ -28,7 +28,7 @@
 .tile small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--okx-text-muted); line-height: 1.4; }
 .av { border: 1px solid var(--okx-border-strong); flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--okx-surface-3); color: var(--okx-text-muted); font: 600 12px var(--okx-font-ui); }
 .sub { margin: 12px 0 0; font-size: 12.5px; color: var(--okx-text-muted); line-height: 1.5; max-width: 72ch; }
-.sub button.link { padding: 0; border: 0; background: none; color: var(--okx-accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.sub button.link { padding: 0; border: 0; background: none; color: var(--okx-accent-text); font: inherit; cursor: pointer; text-decoration: underline; }
 .sub button.link:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; border-radius: 3px; }
 
 /* The add drawer. */
