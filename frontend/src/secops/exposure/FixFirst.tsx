@@ -29,25 +29,23 @@ export function whyChips(f: FixItem, loaded: boolean) {
   ];
 }
 
-/** Equal findings in one cluster (same check and title, on many pods) make one row; every member stays reachable from it. */
-export function group(items: FixItem[]): FixItem[][] {
-  const by = new Map<string, FixItem[]>();
-  for (const f of items) {
-    const k = f.check && f.place ? `${f.check}|${f.title}|${f.severity}|${f.place.split("/")[0]}` : f.id;
-    by.set(k, [...(by.get(k) ?? []), f]);
-  }
-  return [...by.values()];
-}
+/** What a grouped row says under its title: the cluster, then its namespaces. */
+const groupLine = (g: FixItem[], names?: Map<string, string>) => {
+  const spots = g.map(f => f.place ?? "");
+  const detection = spots[0].includes(", ");
+  const cl = detection ? spots[0].split(", ")[0] : spots[0].split("/")[0];
+  const ns = [...new Set(spots.map(p => (detection ? p.split(", ")[1]?.split(" / ")[0] : p.split("/")[1]) ?? ""))].filter(Boolean);
+  return `${(!detection && names?.get(cl)) || cl}${ns.length ? `, ${ns.length === 1 ? ns[0] : `${ns.length} namespaces`}` : ""}`;
+};
 const noun = (g: FixItem[]) => (g.every(f => f.place?.split("/")[2] === "Pod") ? "pods" : "places");
 
-const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, string>, title = f.title, cluster = true) => {
-  const place = f.place && placeName(f.place, names ?? new Map());
-  const cl = f.place && (names?.get(f.place.split("/")[0]) ?? f.place.split("/")[0]);
+const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, string>, title = f.title, line?: string) => {
+  const place = line ?? (f.place && placeName(f.place, names ?? new Map()));
   return (
   <>
     <Sev v={f.severity} />
-    <span><span className={e.t}>{title}</span><span className={`${e.sub} ${e.mono}`}>{place ?? f.repo?.full_name ?? ""}{f.path && !f.check?.startsWith("det.") ? `${place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
-    <span className={e.chips}>{cluster && cl && <span className={e.cl} title={cl}>{cl}</span>}{whyChips(f, loaded)}{f.reason && !f.why.length && <span className={e.sub}>{f.reason}</span>}</span>
+    <span><span className={e.t}>{title}</span><span className={`${e.sub} ${e.mono}`}>{place ?? f.repo?.full_name ?? ""}{f.path && !line && !f.check?.startsWith("det.") ? `${place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
+    <span className={e.chips}>{whyChips(f, loaded)}{f.reason && !f.why.length && <span className={e.rs}>{f.reason}</span>}</span>
     <span className={c.fx}>{fx}</span>
   </>
   );
@@ -66,11 +64,11 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
       {data.items.length > 0 && (
         <div role="list">
           <div className={e.fcols} aria-hidden="true"><span>Severity</span><span>What and where</span><span>Why first</span><span style={{ textAlign: "right" }}>Fix</span></div>
-          {group(data.items).map(g => {
-            const f = g[0];
+          {data.items.map(f => {
+            const g = f.members ?? [f];
             const one = (m: FixItem, nested = false) => (
               <div className={nested ? e.member : e.item} role="listitem" key={m.id}>
-                {m.check?.startsWith("cloud.") ? <a className={e.frow} href="#/infra">{row(m, line.ok, "In Cloud", names)}</a> : <button className={e.frow} aria-expanded={open === m.id} aria-controls={open === m.id ? `d-${m.id}` : undefined} onClick={() => toggle(m.id)}>{row(m, line.ok, "Steps", names, m.title, !nested)}</button>}
+                {m.check?.startsWith("cloud.") ? <a className={e.frow} href="#/infra">{row(m, line.ok, "In Cloud", names)}</a> : <button className={e.frow} aria-expanded={open === m.id} aria-controls={open === m.id ? `d-${m.id}` : undefined} onClick={() => toggle(m.id)}>{row(m, line.ok, "Steps", names, m.title)}</button>}
                 {open === m.id && <FixDetail id={m.id} d={detail(m.id)} fixable={m.fixable} canFix={canFix} busy={busy} onOpenFix={onOpenFix} />}
               </div>
             );
@@ -78,7 +76,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
             const all = openGroup === f.id;
             return (
               <div className={e.item} role="listitem" key={f.id}>
-                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row({ ...f, place: f.place?.split("/")[0], path: "" }, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, ${g.length} ${noun(g)}`)}</button>
+                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row(f, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, ${g.length} ${noun(g)}`, groupLine(g, names))}</button>
                 {all && <div role="list" aria-label={`${f.title}, every one`}>{g.map(m => one(m, true))}</div>}
               </div>
             );

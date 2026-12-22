@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
 from omnikrux.secops.detections.rules import RULES
-from omnikrux.secops.exposureapi import _open_findings, fix_first
+from omnikrux.secops.exposureapi import _open_findings, fix_first_plain
 from omnikrux.secops.models import (
     ClusterSummary,
     Connection,
@@ -221,7 +221,7 @@ async def hub_attention(request: Request) -> dict:
             else f"#/secops/finding/{f['id']}",
             "at": f["first_seen"],
         }
-        for f in (await fix_first(request))["items"]
+        for f in (await fix_first_plain(request))["items"]
     ]
     rank = ("critical", "warning", "info")
     items.sort(

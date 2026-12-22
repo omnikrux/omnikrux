@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Coverage, type Gap } from "../design/Coverage";
-import { SetupPrompt, Strip, sourceChips, type Setup } from "./Home";
+import type { Gap } from "../design/Coverage";
+import { Reasons, SetupPrompt, Strip, sourceChips, type Setup } from "./Home";
 import { SEVERITIES, type Finding, type ScanView } from "./model";
 import { Head, Sev, where } from "./parts";
 import s from "./Secops.module.css";
@@ -12,17 +12,17 @@ type Props = {
   sources?: { total: number; gaps: Gap[] }; setup?: Setup; // undefined until every source answered
 };
 
-const sentence = (scan: ScanView) =>
-  scan.state === "running" ? "A scan is running." : scan.failed ? `The last scan failed. ${scan.failed} Press Scan now to try again.` : scan.last ? `Last scan ${scan.last}.` : "Not scanned yet.";
+/** Only what the top right cannot hold: why the last scan failed. Its state and time are said there, once. */
+const sentence = (scan: ScanView) => (scan.state === "idle" && scan.failed ? `${scan.failed} Press Scan now to try again.` : "");
 
 /** The home page: the counts and the sources they rest on, what to fix first, at most one setup prompt. */
 export function Briefing({ scan, admin, findings, truncated, top, sources, setup }: Props) {
   const chips = sources && setup ? sourceChips(setup, sources.gaps) : undefined;
   return (
     <>
-      <Head title="Security briefing">{sources && sentence(scan)}</Head>
+      <Head title="Security briefing">{setup?.Code && sentence(scan)}</Head>
       <Strip findings={findings} truncated={truncated} chips={chips} />
-      {sources && sources.gaps.length > 0 && <Coverage total={sources.total} noun="source" gaps={sources.gaps} when={scan.state === "idle" ? scan.last : null} />}
+      {sources && <Reasons gaps={sources.gaps} />}
       {top}
       {findings && findings.length > 0 && <p className={s.tiny}><a href="#/secops/findings">All {findings.length}{truncated ? "+" : ""} open findings</a></p>}
       {chips && <SetupPrompt chips={chips} admin={admin} />}

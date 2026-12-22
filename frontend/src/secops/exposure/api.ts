@@ -9,6 +9,7 @@ export interface ExploitData { loaded_at: string | null; kev_date: string | null
 export interface FixItem {
   id: string; check?: string; severity: Severity; title: string; repo: { full_name: string } | null; place?: string; path: string; line: number | null;
   fixable: boolean; rank: number; why: Why[]; epss: number | null; reason?: string;
+  members?: FixItem[]; // equal findings of one cluster, grouped by the server: this row stands for all of them
 }
 export interface FixFirstApi { items: FixItem[]; exploit_data: ExploitData }
 export interface EntryPoint {

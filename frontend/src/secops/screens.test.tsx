@@ -51,8 +51,27 @@ describe("Briefing", () => {
   });
   it("a source that is partly read or not set up also shows beside the count", () => {
     render(<Briefing {...props} sources={{ total: 2, gaps: [{ name: "Images, prod", kind: "partly", href: "#/secops/images" }] }} setup={{ ...all, Identity: false }} />);
-    expect(tile("High").textContent).toContain("1 source partly read, 1 not set up");
+    expect(tile("High").textContent).toContain("1 source partly read");
+    expect(tile("High").textContent).not.toContain("not set up"); // that stands in the chips and the prompt
     expect(screen.getByText(/Identity is not set up/)).toBeTruthy();
+  });
+  it("names one place once, with its reason and every source it touches, and counts no second sum", () => {
+    const gaps: Gap[] = [
+      { name: "kind-b", why: "Couldn't read the cluster.", href: "#/secops/clusters", kind: "unreachable" },
+      { name: "Exposure, kind-b", why: "Couldn't read the cluster.", href: "#/secops/exposure", kind: "failed" },
+      { name: "Images, kind-b", why: "No vulnerability reports.", href: "#/secops/images", kind: "partly" },
+    ];
+    render(<Briefing {...props} sources={{ total: 3, gaps }} setup={all} />);
+    expect(screen.getByText(/: Couldn't read the cluster \(Clusters, Exposure\)/)).toBeTruthy();
+    expect(screen.getByText(/: No vulnerability reports \(Images\)/)).toBeTruthy();
+    expect(screen.getAllByText("kind-b")).toHaveLength(2); // one line per reason
+    expect(screen.queryByText(/of 3 sources read/)).toBeNull();
+  });
+  it("shows no sentence about scanning without a code platform, and only the reason a scan failed with one", () => {
+    const { rerender } = render(<Briefing {...props} scan={{ state: "idle", last: null, failed: null } as never} sources={{ total: 1, gaps: [] }} setup={{ ...all, Code: false }} />);
+    expect(screen.queryByText(/Not scanned yet/)).toBeNull();
+    rerender(<Briefing {...props} scan={{ state: "idle", last: null, failed: "Token expired." } as never} sources={{ total: 1, gaps: [] }} setup={all} />);
+    expect(screen.getByText(/Token expired. Press Scan now/)).toBeTruthy();
   });
   it("shows placeholders, never a zero, until the findings are read, and adds a plus when truncated", () => {
     const { rerender } = render(<Briefing {...props} findings={undefined} sources={undefined} setup={undefined} />);

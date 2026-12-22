@@ -20,10 +20,10 @@ export function sourceChips(setup: Setup, gaps: Gap[]): SourceChip[] {
   });
 }
 
-/** The words next to a count: a number is never alone when a source was not read. */
+/** The words next to a count: only what makes it unsure. "Not set up" stands in the chips and in the prompt. */
 const note = (chips: SourceChip[]) => {
   const n = (st: SourceState) => chips.filter(c => c.state === st).length;
-  return [[n("not read"), "not read"], [n("partly read"), "partly read"], [n("not set up"), "not set up"]]
+  return [[n("not read"), "not read"], [n("partly read"), "partly read"]]
     .filter(([c]) => c).map(([c, w], i) => `${c}${i ? "" : c === 1 ? " source" : " sources"} ${w}`).join(", ");
 };
 
@@ -53,6 +53,31 @@ export function Strip({ findings, truncated, chips }: { findings?: { severity: S
           </span>
         ) : <span className={s.tnote} role="status">Reading sources...</span>}
       </div>
+    </div>
+  );
+}
+
+const SHOWN = 4;
+const KINDS: Record<string, string> = { unreachable: "unreachable", failed: "could not be read", never: "not read yet", partly: "partly read" };
+
+/** Why a source is not whole, one line per place and reason, naming the sources it touches. The chips above are the count. */
+export function Reasons({ gaps }: { gaps: Gap[] }) {
+  const rows = new Map<string, { place: string; why: string; href?: string; areas: Source[] }>();
+  for (const g of gaps.filter(x => !x.unlisted)) {
+    const place = /^(?:Identity|Exposure|Images), (.*)$/.exec(g.name)?.[1] ?? g.name, why = g.why || KINDS[g.kind], key = `${place}|${why}`;
+    const r = rows.get(key) ?? { place, why: why.replace(/\.$/, ""), href: g.href, areas: [] };
+    const a = sourceOf(g);
+    if (!r.areas.includes(a)) r.areas.push(a);
+    rows.set(key, r);
+  }
+  const list = [...rows.values()], line = (r: (typeof list)[number], i: number) => (
+    <li key={i}>{r.href ? <a href={r.href}>{r.place}</a> : <b>{r.place}</b>}<span>: {r.why} ({r.areas.join(", ")})</span></li>
+  );
+  if (!list.length) return null;
+  return (
+    <div className={s.reasons}>
+      <ul>{list.slice(0, SHOWN).map(line)}</ul>
+      {list.length > SHOWN && <details><summary>{list.length - SHOWN} more</summary><ul>{list.slice(SHOWN).map(line)}</ul></details>}
     </div>
   );
 }

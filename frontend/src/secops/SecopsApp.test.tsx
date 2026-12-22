@@ -48,13 +48,15 @@ describe("SecopsApp", () => {
     await screen.findByText("Scan now");
     expect(screen.queryByText("Add a connection first, on the Connections page.")).toBeNull();
   });
-  it("puts the reason Scan now is off under the rows, readable, and offers no Connect button to a Viewer", async () => {
+  it("says why Scan now is off beside it, readable, and offers no Connect button to a Viewer", async () => {
     connections = [];
     grantsFixture.current = [{ app: "secops", role: "viewer", scope: {} }];
     show();
-    const note = await screen.findByRole("note");
-    expect(note.textContent).toMatch(/Add a connection first/); // written out under the rows, not in a tooltip
-    expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
+    const note = await screen.findByText(/Add a connection first/); // written out beside the button, which points to it
+    expect(note.closest("[role=status]")?.id).toBe("scan-state");
+    const scan = screen.getByText("Scan now") as HTMLButtonElement;
+    expect(scan.disabled).toBe(true);
+    expect(scan.getAttribute("aria-describedby")).toBe("scan-state");
     expect(screen.queryByText("Connect a platform")).toBeNull();
     expect(screen.getByText(/An admin connects the platforms/)).toBeTruthy();
   });

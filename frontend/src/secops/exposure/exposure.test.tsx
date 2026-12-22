@@ -49,9 +49,10 @@ describe("FixFirst", () => {
   });
   it("makes one row of equal findings on many pods, and every pod stays reachable", () => {
     const pod = (n: string) => ({ ...fixFirst.items[0], id: `p-${n}`, check: "det.falco", title: "Falco: Warning and up", place: `kind-id/app/Pod/${n}`, why: [], fixable: false });
-    const p = show({ ...fixFirst, items: [pod("a"), pod("b"), { ...fixFirst.items[1], place: "kind-id/app/Pod/c" }] });
+    const p = show({ ...fixFirst, items: [{ ...pod("a"), members: [pod("a"), pod("b")] }, { ...fixFirst.items[1], place: "kind-id/app/Pod/c" }] });
     expect(screen.getAllByRole("button", { name: /Falco: Warning and up, 2 pods/ })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /Pod\/a/ })).toBeNull();
+    expect(screen.getByText("kind-id, app")).toBeTruthy(); // the cluster once, then its namespace
     fireEvent.click(screen.getByRole("button", { name: /Falco: Warning and up, 2 pods/ }));
     const members = screen.getByRole("list", { name: /every one/ });
     expect(members.textContent).toContain("kind-id/app/Pod/a");

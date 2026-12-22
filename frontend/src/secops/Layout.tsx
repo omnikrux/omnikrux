@@ -7,10 +7,10 @@ export type Page = "overview" | "findings" | "images" | "image" | "code" | "wher
 
 type Props = {
   page: Page; scan: ScanView; counts: { findings: number | null; repos: number | null; clusters: string | null };
-  read?: { read: number; total: number }; canScan: boolean; why?: string | null; onScan: () => void; admin: boolean; children: ReactNode;
+  canScan: boolean; why?: string | null; onScan: () => void; admin: boolean; children: ReactNode;
 };
 
-export function Layout({ page, scan, counts, read, canScan, why, onScan, admin, children }: Props) {
+export function Layout({ page, scan, counts, canScan, why, onScan, admin, children }: Props) {
   const running = scan.state === "running";
   const link = (id: Page, label: string, count?: ReactNode): TabPage => ({ id, label, href: `#/secops/${id}`, count });
   const groups: TabGroup[] = [
@@ -21,18 +21,17 @@ export function Layout({ page, scan, counts, read, canScan, why, onScan, admin, 
     { name: "Setup", pages: [link("connections", "Connections"), ...(admin ? [link("settings", "Settings")] : [])] },
   ];
   const tools = <>
-    <div className={s.scanline} role="status">
+    <div className={s.scanline} id="scan-state" role="status">
       {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} /></>
-        : <><b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : read && read.read > 0 ? "No repository scan yet" : "Not scanned yet"}</b>{read ? `${read.read} of ${read.total} ${read.total === 1 ? "source" : "sources"} read` : ""}</>}
+        : <b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : !canScan && why ? why : "Not scanned yet"}</b>}
     </div>
-    <button className="okx-btn okx-btn--primary" disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
+    <button className="okx-btn okx-btn--primary" aria-describedby="scan-state" title={!canScan && why ? why : undefined} disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
   </>;
   return (
     <div className={s.app}>
       <h1 className={s.sr}>Security</h1>
       <div className={s.body}>
         <PageTabs label="Security areas" current={page === "image" ? "images" : page} groups={groups} tools={tools} />
-        {!canScan && !running && why && <p className={s.tiny} role="note">{why}</p>}
         <main className={`${s.island} ${s.main}`}>{children}</main>
       </div>
     </div>
