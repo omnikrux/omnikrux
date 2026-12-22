@@ -208,7 +208,7 @@ describe("TopBar", () => {
     const onPalette = vi.fn();
     render(<TopBar clusters={[]} onPalette={onPalette} />);
     const box = screen.getByRole("button", { name: "Commands and kinds" });
-    expect(box.textContent).toBe(":pods, deploy, svc, helm…Ctrl K");
+    expect(box.textContent).toBe(":pods, deploy, svc, helm…SearchCtrl K");
     expect(box.getAttribute("aria-keyshortcuts")).toBe("Control+K :");
     fireEvent.click(box);
     expect(onPalette).toHaveBeenCalled();
