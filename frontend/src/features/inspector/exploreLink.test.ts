@@ -4,7 +4,7 @@ import { podExploreHash } from "./exploreLink";
 
 it("a pod's link opens Explore with its CPU query, and the address reads back as that query", () => {
   const target = parseHash(podExploreHash("payments", "web-1"));
-  expect(target).toEqual({ app: "monitoring", tab: "explore", query: { expr: 'sum by (container) (rate(container_cpu_usage_seconds_total{namespace="payments",pod="web-1",container!=""}[5m]))' } });
+  expect(target).toEqual({ app: "monitoring", tab: "explore", query: { expr: 'sum by (cluster, container) (rate(container_cpu_usage_seconds_total{namespace="payments",pod="web-1",container!=""}[5m]))' } });
 });
 
 it("escapes quotes, backslashes and line breaks in the label values", () => {

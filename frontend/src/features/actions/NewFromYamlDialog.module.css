@@ -1,4 +1,4 @@
-﻿/* New from YAML, in two steps: the text, then one row per object with what will happen to it. */
+/* New from YAML, in two steps: the text, then one row per object with what will happen to it. */
 .dialog.dialog {
   width: min(720px, 100%);
 }

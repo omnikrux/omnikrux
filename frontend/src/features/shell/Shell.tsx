@@ -446,13 +446,13 @@ export function Shell() {
       </div>
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <Suspense fallback={null}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
+      {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
-        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></Suspense>}
+        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></ViewBoundary>}
     </ActionsProvider>
   );
 }

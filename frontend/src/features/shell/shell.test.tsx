@@ -174,6 +174,20 @@ it("Alt+2 opens Monitoring and Alt+1 returns to the same Kubernetes tab", async 
   await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   expect(document.activeElement).not.toBeNull();
 });
+it("an Explore address hands its query to Explore, also over a Monitoring tab open on another page", async () => {
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  await screen.findByRole("heading", { name: "Monitoring" });
+  fireEvent.click(screen.getByRole("button", { name: "Open sources" }));
+  await waitFor(() => expect(monitoringView().page).toBe("sources"));
+  const open = async (expr: string) => {
+    location.hash = `#/monitoring/explore?expr=${encodeURIComponent(expr)}`;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(monitoringView()).toEqual({ page: "explore", expr }));
+  };
+  await open("up{job=\"a\"}");
+  await open("rate(x[5m])"); // a second link replaces the query
+});
 it("the empty dock keeps the Kubernetes hint outside Monitoring", async () => {
   renderShell();
   expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();

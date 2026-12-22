@@ -16,7 +16,6 @@
   white-space: nowrap;
 }
 
-/* Its own row under the table, so it never covers the last rows. */
 .refusal {
   flex: none;
   margin: 0;
@@ -26,6 +25,7 @@
   color: color-mix(in srgb, var(--warn) 60%, var(--ink));
 }
 
+/* Its own row under the table, so it never covers the last rows. */
 .bulkBar {
   position: relative;
   z-index: 3;
