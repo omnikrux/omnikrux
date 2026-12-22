@@ -159,7 +159,9 @@ async def add_person(body: PersonIn, request: Request, session: Session) -> dict
 
     async with _names:
         await fill_person(session, p, body)
-        return await run_audited(request, session, "calendar_person_add", "person", p.name, None, work)
+        return await run_audited(
+            request, session, "calendar_person_add", "person", p.name, None, work
+        )
 
 
 @router.put("/people/{person_id}")
