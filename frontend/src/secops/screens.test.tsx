@@ -2,63 +2,106 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overviewSources } from "./api";
 import { Briefing } from "./Briefing";
+import type { Gap } from "../design/Coverage";
+import { sourceChips, type Setup } from "./Home";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
 import { FindingPage } from "./FindingPage";
 import { Layout } from "./Layout";
-import type { Finding, FindingDetail, RepoScore } from "./model";
+import type { Finding, FindingDetail } from "./model";
 
 afterEach(cleanup);
 const idle = { state: "idle" as const, last: "today at 06:02", repos: 2 };
 const f = (id: string, severity: Finding["severity"], title: string): Finding => ({ id, severity, title, repo: "payments-api", path: "Dockerfile", line: 22, status: "open", openFor: "3 days" });
-const none = { critical: 0, high: 0, medium: 0, low: 0 };
-const repos: RepoScore[] = [
-  { id: "r1", name: "web", platform: "GitHub", score: 90, partly: false, counts: none },
-  { id: "r2", name: "api", platform: "GitLab", score: 40, partly: true, counts: { ...none, high: 1 } },
-  { id: "r3", name: "big", platform: "GitLab", score: null, partly: true, counts: none },
-];
-const props = { connected: true, scan: idle, findings: [], repos, onOpen: vi.fn(), onConnect: vi.fn(), onSeeAreas: vi.fn() };
+const all: Setup = { Code: true, Clusters: true, Identity: true, Exposure: true, Images: true };
+const props = { admin: true, scan: idle, findings: [] as Finding[], sources: { total: 3, gaps: [] as Gap[] }, setup: all };
+const tile = (name: string) => screen.getByRole("link", { name: new RegExp(name) });
 
 describe("Briefing", () => {
-  it("asks to connect a platform and shows no table when nothing is connected", () => {
-    render(<Briefing {...props} connected={false} />);
-    expect(screen.getByText("No platform connected")).toBeTruthy();
+  it("says Not set up, never zero, when nothing is connected, and offers one setup prompt", () => {
+    render(<Briefing {...props} sources={{ total: 0, gaps: [] }} setup={{ Code: false, Clusters: false, Identity: false, Exposure: false, Images: false }} />);
+    expect(tile("Critical").textContent).toContain("Not set up");
+    expect(tile("Critical").textContent).not.toMatch(/\b0\b/);
+    expect(screen.getByText(/No code platform connected/)).toBeTruthy();
+    expect(screen.getAllByText("Connect")).toHaveLength(1);
     expect(screen.queryByRole("table")).toBeNull();
   });
-  it("lists the worst finding first and opens it from the row", () => {
-    const onOpen = vi.fn();
-    render(<Briefing {...props} onOpen={onOpen} findings={[f("a", "low", "Low one"), f("b", "critical", "Critical one")]} />);
-    const rows = screen.getAllByRole("row");
-    expect(rows[1].textContent).toContain("Critical one");
-    fireEvent.click(rows[1]);
-    expect(onOpen).toHaveBeenCalledWith("b");
+  it("counts each severity and each count opens Findings with that severity", () => {
+    render(<Briefing {...props} findings={[f("a", "low", "Low one"), f("b", "critical", "Critical one"), f("c", "critical", "Another")]} />);
+    expect(tile("Critical").textContent).toContain("2");
+    expect(tile("Critical").getAttribute("href")).toBe("#/secops/findings?severity=critical");
+    expect(tile("High").getAttribute("href")).toBe("#/secops/findings?severity=high");
+    expect(tile("Medium").getAttribute("href")).toBe("#/secops/findings?severity=medium");
+    expect(screen.getByRole("link", { name: "All 3 open findings" }).getAttribute("href")).toBe("#/secops/findings");
   });
-  it("shows a clean state, never fake rows, and says partly checked and not scored", () => {
-    render(<Briefing {...props} sources={{ total: 3, gaps: [] }} />);
-    expect(screen.getByText("Nothing open")).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.getAllByText("Partly checked").length).toBe(2);
-    expect(screen.getByText("Not scored")).toBeTruthy();
+  it("a clean install shows zeros with no warning, and every source as read", () => {
+    render(<Briefing {...props} />);
+    expect(tile("Critical").textContent).toBe("Critical0");
+    expect(screen.getByRole("group", { name: "Sources" }).textContent).toBe("SourcesCode readClusters readIdentity readExposure readImages read");
+    expect(screen.queryByText(/not read|not set up/)).toBeNull();
   });
-  it("with one source down says what was read, never Nothing open (X69)", () => {
+  it("with a source not read, the zero says so beside it (X69)", () => {
     const sources = overviewSources(
       [{ id: "r1", connection_id: "c1", full_name: "web", state: "checked", note: null, score: 90, open: null }],
       [], [{ id: "k", name: "prod", read_at: null, error: "The API did not answer.", cis: null as never, notes: [] }]);
     render(<Briefing {...props} sources={sources} />);
-    expect(screen.getByRole("status").textContent).toContain("1 of 2 sources read, 1 unreachable");
+    expect(tile("Critical").textContent).toBe("Critical01 source not read");
+    expect(screen.getByRole("link", { name: "Clusters not read" }).getAttribute("href")).toBe("#/secops/clusters");
     expect(screen.getByRole("link", { name: "prod" }).getAttribute("href")).toBe("#/secops/clusters");
-    expect(screen.getByText("Nothing found in what was read")).toBeTruthy();
-    expect(screen.queryByText("Nothing open")).toBeNull();
+  });
+  it("a source that is partly read or not set up also shows beside the count", () => {
+    render(<Briefing {...props} sources={{ total: 2, gaps: [{ name: "Images, prod", kind: "partly", href: "#/secops/images" }] }} setup={{ ...all, Identity: false }} />);
+    expect(tile("High").textContent).toContain("1 source partly read");
+    expect(tile("High").textContent).not.toContain("not set up"); // that stands in the chips and the prompt
+    expect(screen.getByText(/Identity is not set up/)).toBeTruthy();
+  });
+  it("names one place once, with its reason and every source it touches, and counts no second sum", () => {
+    const gaps: Gap[] = [
+      { name: "kind-b", why: "Couldn't read the cluster.", href: "#/secops/clusters", kind: "unreachable" },
+      { name: "Exposure, kind-b", why: "Couldn't read the cluster.", href: "#/secops/exposure", kind: "failed" },
+      { name: "Images, kind-b", why: "No vulnerability reports.", href: "#/secops/images", kind: "partly" },
+    ];
+    render(<Briefing {...props} sources={{ total: 3, gaps }} setup={all} />);
+    expect(screen.getByText(/: Couldn't read the cluster \(Clusters, Exposure\)/)).toBeTruthy();
+    expect(screen.getByText(/: No vulnerability reports \(Images\)/)).toBeTruthy();
+    expect(screen.getAllByText("kind-b")).toHaveLength(2); // one line per reason
+    expect(screen.queryByText(/of 3 sources read/)).toBeNull();
+  });
+  it("one of two clusters down is partly read, both down is not read; the same place is not named twice in a line (X140)", () => {
+    const down = { id: "k2", name: "kind-b", read_at: null, error: "kind-b: Cannot reach the cluster.", cis: null as never, notes: [] };
+    const up = { id: "k1", name: "kind-a", read_at: "2026-12-22T10:00:00Z", error: null, cis: null as never, notes: [] };
+    const repo = { id: "r", connection_id: "c1", full_name: "web", state: "checked" as const, note: null, score: 90, open: null };
+    const one = overviewSources([repo], [], [up, down], { exposure: { repos: { read: 0, not_checked: [] }, clusters: [{ id: "k1", name: "kind-a", read: true, reason: null }, { id: "k2", name: "kind-b", read: false, reason: "Cannot reach" }], clouds: [] } });
+    expect(one.read).toEqual(expect.arrayContaining(["Clusters", "Exposure"]));
+    expect(sourceChips(all, one.gaps, one.read).filter(c => c.state === "partly read").map(c => c.name)).toEqual(["Clusters", "Exposure"]);
+    const both = overviewSources([repo], [], [{ ...up, read_at: null, error: "x" }, down], { exposure: { repos: { read: 0, not_checked: [] }, clusters: [{ id: "k1", name: "kind-a", read: false, reason: "x" }, { id: "k2", name: "kind-b", read: false, reason: "y" }], clouds: [] } });
+    expect(sourceChips(all, both.gaps, both.read).filter(c => c.state === "not read").map(c => c.name)).toEqual(["Clusters", "Exposure"]);
+    render(<Briefing {...props} sources={one} setup={all} />);
+    expect(screen.getByText(/^: Cannot reach the cluster/)).toBeTruthy(); // not "kind-b: kind-b: ..."
+  });
+  it("shows no sentence about scanning without a code platform, and only the reason a scan failed with one", () => {
+    const { rerender } = render(<Briefing {...props} scan={{ state: "idle", last: null, failed: null } as never} sources={{ total: 1, gaps: [] }} setup={{ ...all, Code: false }} />);
+    expect(screen.queryByText(/Not scanned yet/)).toBeNull();
+    rerender(<Briefing {...props} scan={{ state: "idle", last: null, failed: "Token expired." } as never} sources={{ total: 1, gaps: [] }} setup={all} />);
+    expect(screen.getByText(/Token expired. Press Scan now/)).toBeTruthy();
+  });
+  it("shows placeholders, never a zero, until the findings are read, and adds a plus when truncated", () => {
+    const { rerender } = render(<Briefing {...props} findings={undefined} sources={undefined} setup={undefined} />);
+    expect(tile("Critical").textContent).toContain("...");
+    expect(screen.getByRole("status").textContent).toBe("Reading sources...");
+    rerender(<Briefing {...props} findings={[f("a", "high", "One")]} truncated />);
+    expect(tile("High").textContent).toContain("1+");
+  });
+  it("shows no Connect button to a Viewer", () => {
+    render(<Briefing {...props} admin={false} setup={{ ...all, Code: false }} />);
+    expect(screen.queryByText("Connect")).toBeNull();
+    expect(screen.getByText("An admin connects the platforms.")).toBeTruthy();
   });
   it("counts an unread cloud account and a partly read cluster (X69)", () => {
     const sources = overviewSources([], [], [{ id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: ["Secrets were not read."] }],
       { places: [{ id: "p", kind: "aws", name: "aws-main", read: false, read_at: null, reason: "Sign in again.", not_checked: [] }] });
     expect(sources.total).toBe(2);
     expect(sources.gaps.map(g => [g.name, g.kind])).toEqual([["prod", "partly"], ["Identity, aws-main", "failed"]]);
-  });
-  it("says findings fill in while a scan runs", () => {
-    render(<Briefing {...props} scan={{ state: "running", done: 1, total: 3 }} />);
-    expect(screen.getByText("Reading your repos")).toBeTruthy();
   });
 });
 
@@ -71,7 +114,7 @@ const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, er
 describe("overviewSources names and limits", () => {
   it("is not held back by checks OmniKrux never does, and names each cluster", () => {
     const place = (check: string) => ({ kind: "omnikrux", id: "o", name: "OmniKrux", read: true, read_at: null, reason: null, not_checked: [{ check, reason: "why" }] });
-    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [] });
+    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [], read: ["Identity"] });
     expect(overviewSources([], [], [], { places: [place("mfa")] }).gaps).toHaveLength(1);
     const prod = { id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: [] };
     const img = (need: string) => overviewSources([], [], [prod], { images: [{ connection_id: "x", field: "cluster", need }] }).gaps[0].name;
@@ -79,10 +122,6 @@ describe("overviewSources names and limits", () => {
     expect(img("Vulnerability report pending for 4 running images: not counted.")).toBe("Images, running images");
   });
 
-  it("shows what was not read before any platform is connected", () => {
-    render(<Briefing connected={false} scan={{ state: "idle", last: null, repos: 0, failed: null }} findings={[]} repos={[]} sources={{ total: 2, gaps: [{ name: "prod", kind: "unreachable" }] }} onOpen={vi.fn()} onConnect={vi.fn()} onSeeAreas={vi.fn()} />);
-    expect(screen.getByRole("status").textContent).toBe("1 of 2 sources read, 1 unreachable");
-  });
 });
 
 describe("FindingPage", () => {

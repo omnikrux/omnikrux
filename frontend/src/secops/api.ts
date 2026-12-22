@@ -108,7 +108,9 @@ export function overviewSources(repos: RepoApi[], conns: ConnApi[], clusters: Cl
   // Every unread place above is in the total; places read in full count once.
   const read = places.filter(full).length + entries.filter(e => e.read).length;
   const listed = repos.filter(r => r.state === "checked").length + clusters.filter(c => c.read_at && !c.error && !c.notes?.length).length;
-  return { total: gaps.length + read + listed, gaps };
+  // Sources with at least one place read: a gap in one of them is "partly read", not "not read".
+  const readIn = [repos.some(r => r.state === "checked" || r.state === "partly") && "Code", clusters.some(c => c.read_at && !c.error) && "Clusters", places.some(p => p.read) && "Identity", entries.some(e => e.read) && "Exposure"].filter(Boolean) as string[];
+  return { total: gaps.length + read + listed, gaps, read: readIn };
 }
 export const toConnection = (c: ConnApi, repos: RepoApi[]): ConnectionView => ({
   id: c.id, platform: PLATFORM[c.kind], label: c.name, mode: c.mode, excludes: c.excluded,

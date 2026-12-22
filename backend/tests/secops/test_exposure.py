@@ -211,3 +211,48 @@ async def test_a_viewer_cannot_mark_public_and_a_removed_ingress_closes_the_find
     await idle(sec)
     listed = (await client.get("/api/secops/findings", params={"area": "exposure"})).json()
     assert listed["findings"] == []
+
+
+async def test_fix_first_counts_equal_findings_as_one_row_and_keeps_every_one(
+    sec, app_for, monkeypatch
+):
+    from omnikrux.secops import exposureapi
+
+    def one(n, ns="app", title="Falco: Warning and up", cl="kind-a", why=()):
+        return {"id": f"f{n}", "check": "det.falco", "title": title, "severity": "high", "why": list(why),
+                "place": f"{cl}, {ns} / pod-{n}", "rank": 6, "epss": None}  # fmt: skip
+
+    equal = [one(n, ns=f"ns{n % 3}") for n in range(12)]
+    others = [one(20, title="Other"), one(21, cl="kind-b"), one(22, why=["internet_facing"])]
+    other_rows = [{"id": "img", "check": "img.vulnerable", "title": "Image", "severity": "high", "why": [],
+                   "place": "docker.io/library/nginx", "rank": 4, "epss": None}]  # fmt: skip
+
+    async def fake(request):
+        return [*equal, *others, *other_rows], {}
+
+    monkeypatch.setattr(exposureapi, "ranked", fake)
+    client = await app_for("admin")
+    viewer = await app_for("viewer", "u-vi")
+    for who in (client, viewer):
+        items = (await who.get("/api/secops/fix-first")).json()["items"]
+        assert len(items) == 5 and len(items[0]["members"]) == 12  # 12 equal + 3 + 1 image = 5 rows
+        assert all("members" not in i for i in items[1:])
+        assert {m["id"] for m in items[0]["members"]} == {f"f{n}" for n in range(12)}
+
+
+def test_grouping_leaves_images_and_cloud_alone():
+    from omnikrux.secops.exposureapi import grouped
+
+    img = lambda n: {"id": f"i{n}", "check": "img.vulnerable", "title": "Same", "severity": "high", "why": [], "place": "ghcr.io/org/team/app" + str(n)}  # fmt: skip
+    assert len(grouped([img(1), img(2)])) == 2
+
+
+def test_grouping_by_cluster_for_cluster_checks():
+    from omnikrux.secops.exposureapi import grouped
+
+    def pod(n, cl="kind-a"):
+        return {"id": f"p{n}", "check": "clusters.workloads.host-path", "title": "Mounts the host", "severity": "high", "why": [], "place": f"{cl}/ns{n % 3}/Pod/web-{n}"}  # fmt: skip
+
+    rows = grouped([*(pod(n) for n in range(12)), pod(20, cl="kind-b")])
+    assert [len(r.get("members", [])) for r in rows] == [12, 0]  # another cluster id is another row
+    assert {m["id"] for m in rows[0]["members"]} == {f"p{n}" for n in range(12)}

@@ -1,10 +1,10 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, useScanRunning, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import { Across } from "../design/Across";
-import { Cards, DoNext, issueId } from "./Readiness";
+import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
 import s from "./Compliance.module.css";
 
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
@@ -13,6 +13,15 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { d
 export const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 // Local calendar dates for date inputs (toISOString would shift them); the server checks the limits.
 export const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+/** Where a task stands against its due date: overdue, due within a week, later, or without a date. */
+export const dueGroup = (due: string | null, today = inDays(0)): "overdue" | "soon" | "later" | "none" => !due ? "none" : due < today ? "overdue" : due <= inDays(7) ? "soon" : "later";
+export const since = (due: string) => `Overdue since ${new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+export const NEEDS: Record<"operator" | "admin", string> = { operator: "Needs Operator on Compliance.", admin: "Needs Admin on Compliance." };
+/** A button the role may not press: it stays, says why in text, and can be reached with the keyboard. */
+export function Denied({ label, need, primary }: { label: string; need: keyof typeof NEEDS; primary?: boolean }) {
+  const id = useId();
+  return <><button type="button" className={`${s.btn}${primary ? ` ${s.primary}` : ""}`} aria-disabled="true" aria-describedby={id} data-denied="">{label}</button><span id={id} className={s.hint}>{NEEDS[need]}</span></>;
+}
 export const field = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
 
 type Group = "blocks" | "switch" | "warn" | "risk";
@@ -43,20 +52,25 @@ export function Overview() {
   const scan = useChange(runScan);
   const [asking, setAsking] = useState(false);
   const running = useScanRunning(scan.isPending).data;
+  // A link such as the one from a control page asks for one issue to be opened.
+  const want = new URLSearchParams(location.hash.split("?")[1] ?? "").get("issue");
+  const opened = useRef<string | null>(null); // once per link, so a later refresh does not reopen a row the person closed
+  useEffect(() => { if (want && q.data && opened.current !== want) { opened.current = want; openIssue(want); } }, [want, q.data]);
   const secs = running ? Math.max(0, Math.round((Date.now() - Date.parse(running.started_at)) / 1000)) : 0;
   return (
     <>
       <div className={s.top}>
-        {scan.isPending && <span className={s.hint} role="status">{running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${secs} ${secs === 1 ? "second" : "seconds"} so far.` : "Starting the scan."}</span>}
-        {admin && <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => setAsking(true)}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>}
+        <p className={s.hint} role={scan.isPending ? "status" : undefined}>
+          {scan.isPending ? (running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${secs} ${secs === 1 ? "second" : "seconds"} so far.` : "Starting the scan.")
+            : q.data?.scan ? `Last scan ${when(q.data.scan.finished_at)} by ${q.data.scan.started_by}. OmniKrux scans again every day and keeps each scan as evidence.`
+            : q.data ? "Nothing has been checked yet." : ""}
+        </p>
+        {admin ? <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => setAsking(true)}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>
+          : q.data && <Denied label={q.data.scan ? "Scan again" : "Run the scan"} need="admin" primary />}
       </div>
       <Failed error={scan.error} />
       <Cards view={q.data} error={q.isError} />
       <DoNext view={q.data} />
-      <p className={s.hint}>
-        {q.data?.scan ? `Last scan ${when(q.data.scan.finished_at)} by ${q.data.scan.started_by}. OmniKrux scans again every day. Each scan is kept as evidence for the auditor.`
-          : q.data ? (admin ? "Nothing has been checked yet." : "Nothing has been checked yet. An admin of Compliance runs the first scan.") : ""}
-      </p>
       {asking && <ReviewSheet title="Run the scan" confirmLabel="Start the scan" onConfirm={() => { setAsking(false); scan.mutate(); }} onCancel={() => setAsking(false)}
         facts={[
           ["What it checks", "How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections. In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are."],
@@ -70,6 +84,8 @@ export function Overview() {
   );
 }
 
+const nextShown = (view: ProcessView) => Math.min(3, nextBlockers(view).length);
+
 function Results({ view }: { view: ProcessView }) {
   if (!view.scan) return null;
   const by = (g: Group) => view.issues.filter(i => groupOf(i) === g);
@@ -77,10 +93,10 @@ function Results({ view }: { view: ProcessView }) {
     <>
       {view.scan.unread && <div className={s.alert} role="alert"><div><b>Most checks could not run</b>{view.scan.unread} The results below say what could not be read.</div></div>}
       <section className={s.island} aria-labelledby="cmp-state">
-        <h2 id="cmp-state" className={s.state} data-open={view.open_blockers > 0}>
+        <h2 id="cmp-state" tabIndex={-1} className={s.state} data-open={view.open_blockers > 0}>
           {view.open_blockers === 0 ? "Nothing blocks compliance mode." : `${view.open_blockers} ${view.open_blockers === 1 ? "issue blocks" : "issues block"} compliance mode.`}
         </h2>
-        <p className={s.lede}>Compliance mode is {view.on ? "on" : view.on === false ? "off" : "in an unknown state"}. {view.issues.length} of {view.issues.length + view.passed.length} checks need something.</p>
+        <p className={s.lede}>Compliance mode is {view.on ? "on" : view.on === false ? "off" : "in an unknown state"}. {view.issues.length} of {view.issues.length + view.passed.length} checks need something. {nextShown(view) > 0 && `${nextShown(view)} of them ${nextShown(view) === 1 ? "is" : "are"} already in Do next above.`}</p>
         {view.on === false && view.open_blockers === 0 && <TurnOn />}
         {GROUPS.map(g => { const list = by(g.id); return list.length > 0 && (
           <div key={g.id} className={s.group}>
@@ -130,15 +146,18 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
   const fix = i.fix;
   const [asked, setAsked] = useState<"task" | "risk">();
   const [shown, setShown] = useState(false); // ask the other apps only for a check someone opened
-  const canTask = operator && fix.kind !== "switch" && i.check !== "HUB" && !i.task && !i.risk;
-  const canRisk = admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
+  const taskable = fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
+  const canTask = operator && taskable && !i.task;
+  const canRisk = admin && taskable;
+  const deniedTask = !operator && taskable && !i.task;
+  const deniedRisk = !admin && taskable;
   return (
     <li>
       <details id={issueId(i.check, i.target)} className={s.issue} onToggle={e => setShown(e.currentTarget.open)}>
         <summary>
-          <span className={s.badge} data-g={group}>{i.status === "unread" ? "Not checked" : BADGE[group]}</span>
+          <span className={s.badge} data-g={group}>{i.status === "unread" && !i.risk ? "Not checked" : BADGE[group]}</span>
           <b>{i.title}</b>
-          <span className={s.r}>{i.task ? (i.task.due ? `Task due ${day(i.task.due)}` : "Task open") : ""}</span>
+          <span className={s.r}>{i.risk ? `Until ${day(i.risk.expires)}` : i.task ? (i.task.due ? `Task due ${day(i.task.due)}` : "Task open") : ""}</span>
         </summary>
         <div className={s.fix}>
           <p>{i.found}</p>
@@ -149,11 +168,15 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
           {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} found={i.found} />}
+          {fix.kind === "apply" && !admin && !i.risk && <div className={s.act}><Denied label={`${fix.label}…`} need="admin" primary /></div>}
           {operator && i.task?.owner && <AskOwner task={i.task} />}
+          {!operator && i.task?.owner && <div className={s.act}><Denied label="Request from owner" need="operator" /></div>}
           {admin && i.attest && i.task && <AttestForm id={i.task.id} />}
-          {(canTask || canRisk) && <div className={s.act}>
+          {(canTask || canRisk || deniedTask || deniedRisk) && <div className={s.act}>
             {canTask && <button type="button" className={s.btn} aria-expanded={asked === "task"} onClick={() => setAsked(asked === "task" ? undefined : "task")}>Make a task</button>}
             {canRisk && <button type="button" className={s.btn} aria-expanded={asked === "risk"} onClick={() => setAsked(asked === "risk" ? undefined : "risk")}>Accept as a risk</button>}
+            {deniedTask && <Denied label="Make a task" need="operator" />}
+            {deniedRisk && <Denied label="Accept as a risk" need="admin" />}
           </div>}
           {canTask && asked === "task" && <TaskForm issue={i} />}
           {canRisk && asked === "risk" && <RiskForm issue={i} />}
@@ -276,5 +299,8 @@ export function ControlEvidence({ id }: { id: string }) {
   const rows = v ? [...v.issues.map(i => ({ ...i, ok: false })), ...v.passed.map(p => ({ ...p, target: null, ok: true }))].filter(r => r.controls.includes(id)) : [];
   if (!v?.scan) return <p className={s.hint}>No scan has run yet. <a href="#/compliance">Run the process</a> to keep evidence.</p>;
   if (rows.length === 0) return <p className={s.hint}>No OmniKrux check covers this control. Its evidence is your company’s own work.</p>;
-  return <ul className={s.plain}>{rows.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.ok ? "done" : "blocks"}>{r.ok ? "Passed" : "Open"}</span><span>{r.title}</span><a className={s.r} href={scanHash(v.scan!.id)}>Scan of {when(v.scan!.finished_at)}</a></li>)}</ul>;
+  return <>
+    <p className={s.hint}>From the <a href={scanHash(v.scan.id)}>scan of {when(v.scan.finished_at)}</a>.</p>
+    <ul className={`${s.plain} ${s.chipcol}`}>{rows.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.ok ? "done" : "warn"}>{r.ok ? "Passed" : "Open"}</span>{r.ok ? <span>{r.title}</span> : <a href={issueLink(r.check, r.target)}>{r.title}</a>}</li>)}</ul>
+  </>;
 }
