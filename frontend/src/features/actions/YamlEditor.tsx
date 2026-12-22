@@ -170,6 +170,7 @@ export function YamlEditor({
           {busy ? "Reviewing…" : "Review changes"}
         </button>
       </div>
+      {busy && <p className={s.note} role="status">Checking the change against the cluster. This can take several seconds.</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
       {notice && changed && <p className={s.note} role="status">{notice}</p>}
       {state === "loading" && <p className={s.note} role="status">Loading the editor…</p>}

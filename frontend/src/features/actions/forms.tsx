@@ -81,6 +81,7 @@ export function ScaleForm({
       <button type="submit" className={`${s.btn} ${s.go}`} disabled={busy || replicas === null}>
         {busy ? "Reviewing…" : "Review"}
       </button>
+      {busy && <p className={s.wait} role="status">Checking the change against the cluster. This can take several seconds.</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
     </form>
   );
@@ -173,6 +174,7 @@ export function RollbackForm({
           {busy ? "Reviewing…" : "Review"}
         </button>
       </div>
+      {busy && <p className={s.wait} role="status">Checking the change against the cluster. This can take several seconds.</p>}
       {error && <p className={s.error} role="alert">{error}</p>}
     </form>
   );

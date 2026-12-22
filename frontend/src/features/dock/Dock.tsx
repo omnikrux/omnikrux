@@ -341,7 +341,8 @@ export const Dock = memo(function Dock({
 
   const visible = visibleSessions(state);
   const split = visible.length === 2;
-  const max = Math.max(MIN_HEIGHT, Math.floor(viewport.height * (viewport.width <= STACK_AT ? NARROW_SHARE : MAX_SHARE)));
+  // The work area above keeps about 260 px, whatever the share says.
+  const max = Math.max(MIN_HEIGHT, Math.min(Math.floor(viewport.height * (viewport.width <= STACK_AT ? NARROW_SHARE : MAX_SHARE)), viewport.height - 410));
   const paneRows = split && viewport.width <= STACK_AT ? 2 : 1;
   const paneMin = split && paneRows === 1 && viewport.width <= 1000 ? NARROW_SPLIT_PANE_MIN : PANE_MIN;
   const minimum = Math.min(max, STRIP_MIN + paneMin * paneRows);

@@ -104,7 +104,8 @@
 
 .btn:disabled, .btn[aria-disabled="true"] {
   color: var(--ink-3);
-  cursor: default;
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .quiet {

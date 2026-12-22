@@ -26,15 +26,15 @@ describe("useOperatorDenied", () => {
 
   it("says where Operator is missing, as the backend does", () => {
     const viewer = denied([{ role: "viewer", app: "kubernetes", scope: { cluster: "c-stage" } }]);
-    expect(viewer("c-stage", "demo")).toBe("You need Operator on demo in staging-eu.");
-    expect(viewer("c-prod", null)).toBe("You need Operator on prod-eu.");
+    expect(viewer("c-stage", "demo")).toBe("You have Viewer on demo in staging-eu. This needs Operator.");
+    expect(viewer("c-prod", null)).toBe("You have no role on prod-eu. This needs Operator.");
   });
 
   it("an Operator on a namespace acts there only, never on the whole cluster", () => {
     const op = denied([{ role: "operator", app: "kubernetes", scope: { cluster: "c-stage", namespace: "demo" } }]);
     expect(op("c-stage", "demo")).toBeNull();
-    expect(op("c-stage", "web")).toBe("You need Operator on web in staging-eu.");
-    expect(op("c-stage", null)).toBe("You need Operator on staging-eu.");
+    expect(op("c-stage", "web")).toBe("Your Operator role doesn't cover web in staging-eu.");
+    expect(op("c-stage", null)).toBe("Your Operator role doesn't cover staging-eu.");
     expect(denied([{ role: "admin", app: "kubernetes", scope: null }])("c-prod", null)).toBeNull();
     expect(denied([{ role: "operator", app: "monitoring", scope: null }])("c-prod", "demo")).not.toBeNull();
   });

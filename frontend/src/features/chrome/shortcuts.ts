@@ -231,6 +231,7 @@ export function keysFor(s: Shortcut | ShortcutId, mac: boolean = isMac()): reado
   return mac && sc.macKeys ? sc.macKeys : sc.keys;
 }
 
+const NEEDS_OPERATOR: readonly string[] = ["shell", "scale", "restart", "cordon", "drain", "nodeShell"];
 const item = (id: ShortcutId, mac: boolean, text: string, keys?: readonly string[]): BarItem => ({ id, keys: keys ?? keysFor(id, mac), text });
 
 /**
@@ -238,7 +239,7 @@ const item = (id: ShortcutId, mac: boolean, text: string, keys?: readonly string
  * then the page's own. Logs: what works inside the dock. Shell: only the way out, since every
  * other key (Esc too) is the terminal's.
  */
-export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boolean = isMac()): BarItem[] {
+export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boolean = isMac(), readOnly = false): BarItem[] {
   if (zone === "shell") return [item("leaveLogs", mac, "back to the table")];
   if (zone === "logs") {
     return [
@@ -251,11 +252,12 @@ export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boo
       item("backToTable", mac, "back to the table", ["Esc", "Alt \u2191"]),
     ];
   }
-  const rows = kindKey === undefined ? [] : shortcutsFor(kindKey).filter((s) => s.scope === "row" && s.bar !== undefined && s.id !== "enterLogs");
+  // Someone without Operator is not shown the keys that would be refused.
+  const rows = kindKey === undefined ? [] : shortcutsFor(kindKey).filter((s) => s.scope === "row" && s.bar !== undefined && s.id !== "enterLogs" && !(readOnly && NEEDS_OPERATOR.includes(s.id)));
   return [
     ...rows.map((s) => item(s.id, mac, s.bar!)),
     item("enterLogs", mac, "into the logs"),
-    item("deleteFocused", mac, "delete"),
+    ...(readOnly ? [] : [item("deleteFocused", mac, "delete")]),
     item("kinds", mac, "kinds"),
     item("palette", mac, "commands"),
     item("filter", mac, "filter"),

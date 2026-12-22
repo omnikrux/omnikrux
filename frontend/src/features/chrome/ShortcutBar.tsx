@@ -1,5 +1,6 @@
 import { registerDialogRoot } from "./dialogLifecycle";
-import { Fragment, useEffect, useRef, type KeyboardEvent } from "react";
+import { Fragment, useContext, useEffect, useRef, type KeyboardEvent } from "react";
+import { SignedIn, SignedInGrants } from "../../api/session";
 import { barFor, capsOf, keysFor, pressed, type KeyboardZone, type ShortcutGroup } from "./shortcuts";
 import k from "./key.module.css";
 import s from "./ShortcutBar.module.css";
@@ -68,10 +69,13 @@ export function AllShortcuts({ groups, onClose }: { groups: readonly ShortcutGro
  * on pods and "scale" on deployments, as the registry says.
  */
 export function ShortcutBar({ kind, zone = "table", onOpen }: { kind?: string; zone?: KeyboardZone; onOpen: () => void }) {
+  const user = useContext(SignedIn);
+  const grants = useContext(SignedInGrants);
+  const readOnly = user !== null && !grants.some((g) => g.app === "kubernetes" && (g.role === "operator" || g.role === "admin"));
   return (
     <nav className={s.keys} aria-label={`Keyboard shortcuts: ${zone}`} data-page-keys>
       <ul className={s.strip}>
-        {barFor(kind, zone).map((x) => (
+        {barFor(kind, zone, undefined, readOnly).map((x) => (
           <li key={x.id} className={s.item}>
             <Keys keys={x.keys} /> {x.text}
           </li>
