@@ -1,3 +1,4 @@
+import { unreachableCluster } from "./unreachable";
 import { useCan } from "../../api/useCan";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -54,21 +55,6 @@ const addsLine = (project: ProjectOut, type: string | undefined): string | null 
 export const nothingVisibleWords = (source: string) => `Nothing in ${source} is visible to this project. Check the filter.`;
 const UNDO_AFTER_MS = 10_000;
 const SAVED_FOR_MS = 5_000;
-
-/**
- * The cluster every failing source fails for, when each says it can't reach that very cluster
- * (the server's words, `Can't reach {cluster}, so …`); any other reason keeps its own line.
- */
-export function unreachableCluster(links: LinkOut[], health: Record<string, HealthOut>, nameOf: (id: string) => string | null): string | null {
-  const failing = links.filter((l) => stateOf(health[l.source_id]) === "down");
-  // One link that answers (or has not been checked) is enough to keep each link's own reason.
-  if (failing.length === 0 || failing.length < links.length) return null;
-  const ids = new Set(failing.map((l) => l.source_cluster_id ?? null));
-  const id = ids.size === 1 ? [...ids][0] : null;
-  const name = id === null ? null : nameOf(id);
-  if (name === null) return null;
-  return failing.every((l) => (health[l.source_id]?.message ?? "").startsWith(`Can't reach ${name}, so `)) ? name : null;
-}
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -194,7 +180,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             <i className={s.pip} aria-hidden="true" />{stateWords(health, link.source_type)}{age ? ` · ${age}` : ""}
           </span>
         </div>
-        {!admin ? <p className={s.muted}>{link.filter ? `Filter: ${link.filter}` : "No filter"}</p> : <div className={s.filterLine} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save(); }}>
+        {!admin ? (link.filter ? <p className={s.muted}>{`Filter: ${link.filter}`}</p> : null) : <div className={s.filterLine} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save(); }}>
           <FilterField value={value} origin={draft === null ? link.filter_origin : "user"} reason={null} forName={link.source_name}
             check={isQueryable(link.source_type) ? { sourceId: link.source_id, sourceName: link.source_name } : undefined} onNothing={setNothing}
             onChange={(v) => { setDraft(v); setSaved(false); forgetCheck(); }} />
@@ -560,7 +546,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
       )}
 
       {downCluster !== null && (
-        <p className={s.bad} role="status">{`${downCluster} can't be reached, so this project's data can't be read now.`}</p>
+        <p className={s.bad} role="status">{`${downCluster} can't be reached, so this project's data can't be read now. Check that the cluster is running.`}</p>
       )}
 
       {pageError && <p className={s.bad} role="alert">{pageError}</p>}
@@ -608,7 +594,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
       </section>
 
       {project.kind === "kubernetes" && project.cluster_id !== null && !clusterGone && (
-        <ProjectTools clusterId={project.cluster_id} clusterName={clusterName ?? project.cluster_id} nav={nav} openInNewTab={openInNewTab} />
+        <ProjectTools clusterId={project.cluster_id} clusterName={clusterName ?? project.cluster_id} nav={nav} openInNewTab={openInNewTab} clusterDown={downCluster !== null} />
       )}
 
       {admin && (project.kind === "docker" || project.kind === "servers") && <ProjectGenerate project={project} />}
@@ -617,7 +603,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
         <div className={s.headRow}>
           <h2 id="monitoring-project-dashboards" className={s.heading}>Dashboards</h2>
           <ExportButton kind="project" id={project.id} label="Export project" name={project.name} />
-          {operator && <ImportButton onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />}
+          <ImportButton off={!operator} onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />
         </div>
         <ProjectDashboardsSlot project={project} tabId={tabId} nav={nav} openInNewTab={openInNewTab} downCluster={downCluster} />
       </section>

@@ -257,7 +257,7 @@ describe("Edit mode", () => {
     const d = api.state.dashboards.d1;
     d.out = { ...d.out, version: 2, spec: theirs };
     await user.keyboard("{Control>}s{/Control}");
-    expect(await screen.findByText("This dashboard was saved somewhere else since you started (version 2). Review the differences before saving.")).toBeTruthy();
+    expect(await screen.findByText(/Someone saved this dashboard .*after you started\. Review what changed before saving yours\./)).toBeTruthy();
     // The draft survives the refusal.
     expect(screen.getByText("Editing")).toBeTruthy();
     expect(tile("Requests").getAttribute("aria-label")).toBe("Requests, 8 by 8, column 2, row 1");
@@ -267,6 +267,10 @@ describe("Edit mode", () => {
     const dialog = screen.getByRole("dialog", { name: "Saved version 2 and your draft" });
     // The keyboard starts on Keep editing: Enter there never overwrites the other save (R14).
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep editing" }));
+    // In words first: what the other save changed, and what mine changes back; the JSON is folded.
+    expect(within(dialog).getByText("The other save changed:")).toBeTruthy();
+    expect(within(dialog).getByText(/Panel Errors: renamed to Errors \(theirs\)/)).toBeTruthy();
+    await user.click(within(dialog).getByText("Show as JSON"));
     expect(within(dialog).getByText("Saved version 2")).toBeTruthy();
     expect(within(dialog).getByText("Your draft")).toBeTruthy();
     expect((await within(dialog).findByTestId("diff-before")).textContent).toContain("Errors (theirs)");
@@ -330,7 +334,7 @@ describe("Edit mode", () => {
     notBody();
     await user.click(review);
     const dialog = screen.getByRole("dialog", { name: "Saved version 2 and your draft" });
-    expect(await within(dialog).findByTestId("diff-before")).toBeTruthy();
+    expect(await within(dialog).findByText("The other save changed:")).toBeTruthy();
   });
 
   it("a save the server refuses as invalid shows its problems with Show in JSON", async () => {
@@ -441,13 +445,13 @@ describe("Edit mode", () => {
     expect(puts(api)).toHaveLength(0);
   });
 
-  it("Save over it refused as invalid shows the problems with Show in JSON", async () => {
+  it("Save mine over it refused as invalid shows the problems with Show in JSON", async () => {
     const { user, api } = await editing();
     await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
     const d = api.state.dashboards.d1;
     d.out = { ...d.out, version: 2 };
     await user.keyboard("{Control>}s{/Control}");
-    await screen.findByText(/saved somewhere else since you started \(version 2\)/);
+    await screen.findByText(/Someone saved this dashboard/);
     // The next save is refused as invalid.
     const inner = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (init?.method === "PUT"
@@ -456,12 +460,12 @@ describe("Edit mode", () => {
       } }), { status: 422, headers: { "content-type": "application/json" } }))
       : inner(input, init))));
     await user.click(screen.getByRole("button", { name: "Review differences" }));
-    await within(screen.getByRole("dialog")).findByTestId("diff-before");
+    await within(screen.getByRole("dialog")).findByText("The other save changed:");
     await user.keyboard("{Control>}{Enter}{/Control}");
     const problems = await screen.findByRole("alert");
     expect(problems.textContent).toContain("panels[0].title");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByText(/saved somewhere else/)).toBeNull();
+    expect(screen.queryByText(/Someone saved this dashboard/)).toBeNull();
     const show = within(problems).getByRole("button", { name: "Show in JSON" });
     await waitFor(() => expect(document.activeElement).toBe(show));
     expect(screen.getByText("Editing")).toBeTruthy();

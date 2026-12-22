@@ -63,3 +63,24 @@
     border-top: 1px solid var(--rule);
   }
 }
+
+.words {
+  display: grid;
+  gap: 10px;
+}
+
+.wordList {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.showJson {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 13px;
+  padding: 6px 0;
+}

@@ -52,6 +52,13 @@ function lokiLabel(catalog: OwnerCatalog) {
   return writable.find((s) => s.name === label) ?? writable[0] ?? null;
 }
 
+/** Names the tool when the histogram is its own ("Alertmanager latency, p95"), so it isn't read as the app's. */
+const TOOLS = ["alertmanager", "prometheus", "loki", "promtail", "grafana", "etcd", "coredns"];
+function latencyTitle(metric: string): string {
+  const tool = TOOLS.find((t) => metric.startsWith(`${t}_`));
+  return tool ? `${tool[0].toUpperCase()}${tool.slice(1)} latency, p95` : "Latency, p95";
+}
+
 const PROMETHEUS_RULES: Make[] = [
   // requestRate
   (_by, all) => {
@@ -89,7 +96,7 @@ const PROMETHEUS_RULES: Make[] = [
       )[0];
     if (!hist) return null;
     return named({
-      key: "latencyP95", title: "p95 latency", subtitle: `${hist.name} · histogram`, panelType: "timeseries",
+      key: "latencyP95", title: latencyTitle(hist.name), subtitle: `${hist.name} · histogram`, panelType: "timeseries",
       expr: writeMetricQuery(hist, null, {}, 0.95), ...prom, sourceId: hist.sourceId, unit: "s", legend: "",
     });
   },
@@ -98,7 +105,7 @@ const PROMETHEUS_RULES: Make[] = [
     const m = by.get("kube_pod_container_status_restarts_total");
     if (!m) return null;
     return named({
-      key: "podRestarts", title: "Pod restarts", subtitle: m.name, panelType: "timeseries",
+      key: "podRestarts", title: "Pod restarts, top 5", subtitle: m.name, panelType: "timeseries",
       expr: `topk(5, sum by (namespace, pod) (increase(${selectorText(m.name, {})}[1h])))`,
       ...prom, sourceId: m.sourceId, unit: "short", legend: "{{namespace}}/{{pod}}",
     });
@@ -109,7 +116,7 @@ const PROMETHEUS_RULES: Make[] = [
     if (!m || !m.labels.includes("pod")) return null;
     const sel = selectorText(m.name, {}, [{ label: "container", op: "!=", value: "" }]);
     return named({
-      key: "cpuByPod", title: "CPU by pod", subtitle: m.name, panelType: "timeseries",
+      key: "cpuByPod", title: "CPU by pod, top 10", subtitle: m.name, panelType: "timeseries",
       expr: `topk(10, sum by (namespace, pod) (rate(${sel}[$__rate_interval])))`,
       ...prom, sourceId: m.sourceId, unit: "cores", legend: "{{namespace}}/{{pod}}",
     });
@@ -120,7 +127,7 @@ const PROMETHEUS_RULES: Make[] = [
     if (!m || !m.labels.includes("pod")) return null;
     const sel = selectorText(m.name, {}, [{ label: "container", op: "!=", value: "" }]);
     return named({
-      key: "memoryByPod", title: "Memory by pod", subtitle: m.name, panelType: "timeseries",
+      key: "memoryByPod", title: "Memory by pod, top 10", subtitle: m.name, panelType: "timeseries",
       expr: `topk(10, sum by (namespace, pod) (${sel}))`,
       ...prom, sourceId: m.sourceId, unit: "bytes", legend: "{{namespace}}/{{pod}}",
     });

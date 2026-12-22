@@ -147,17 +147,20 @@ describe("The Versions tab", () => {
     await user.click(pick(1));
     expect(compare.getAttribute("aria-disabled")).toBeNull();
     await user.click(compare);
+    const toggle = await screen.findByText("Show as JSON");
+    expect(document.activeElement).toBe(compare);
+    await user.click(toggle);
     const diff = await screen.findByRole("figure", { name: "Version 1 and Version 3" });
     await waitFor(() => expect(within(diff).getByTestId("diff-before")).toBeTruthy());
     expect(JSON.parse(within(diff).getByTestId("diff-before").textContent ?? "")).toEqual(v1());
     expect(JSON.parse(within(diff).getByTestId("diff-after").textContent ?? "")).toEqual(v3());
-    expect(document.activeElement).toBe(compare);
     // A third pick lets go of the lowest version.
     await user.click(pick(2));
     expect([pick(1).checked, pick(2).checked, pick(3).checked]).toEqual([false, true, true]);
     // Compare with current: that version on the left, the current one on the right.
     const two = await row(2);
     await user.click(within(two).getByRole("button", { name: /^Compare with current, version \d+$/ }));
+    await user.click(await screen.findByText("Show as JSON"));
     const withCurrent = await screen.findByRole("figure", { name: "Version 2 and Version 3" });
     await waitFor(() => expect(JSON.parse(within(withCurrent).getByTestId("diff-before").textContent ?? "")).toEqual(v2()));
     // Closing the comparison gives the keyboard back to what opened it.

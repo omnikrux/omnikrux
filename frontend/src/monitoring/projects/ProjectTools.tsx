@@ -43,8 +43,10 @@ function toolsTone(status: InstallStatusOut): "ok" | "bad" | "warn" | "plain" {
   return words === "Running" ? "ok" : words === "Not healthy" ? "bad" : "warn";
 }
 
-export function ProjectTools({ clusterId, clusterName, nav, openInNewTab }: {
+export function ProjectTools({ clusterId, clusterName, nav, openInNewTab, clusterDown = false }: {
   clusterId: string;
+  /** The project page already said the cluster can't be reached: this card doesn't say it again. */
+  clusterDown?: boolean;
   clusterName: string;
   nav: MonitoringPageProps["nav"];
   openInNewTab: MonitoringPageProps["openInNewTab"];
@@ -78,7 +80,7 @@ export function ProjectTools({ clusterId, clusterName, nav, openInNewTab }: {
       )}
       {status?.problem && (
         <div className={s.toolsLine}>
-          <p className={s.toolsText}>{status.problem}</p>
+          <p className={s.toolsText}>{clusterDown ? "Not read while the cluster can't be reached." : status.problem}</p>
           <button type="button" className={s.secondary} onClick={openTools}>Open Monitoring tools</button>
         </div>
       )}

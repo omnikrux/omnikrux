@@ -121,7 +121,7 @@ describe("Dashboard page", () => {
 
     await user.keyboard("t");
     const menu = screen.getByRole("menu", { name: "Time range" });
-    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(9);
+    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(10);
     const checked = within(menu).getByRole("menuitemradio", { name: "Last 6 hours" });
     expect(checked.getAttribute("aria-checked")).toBe("true");
     expect(menu.contains(document.activeElement)).toBe(true);
@@ -305,7 +305,7 @@ describe("Dashboard page", () => {
     const broken = await region("Broken");
     expect(await broken.findByRole("heading", { name: "Query error" })).toBeTruthy();
     expect(broken.getByText("parse error: unexpected end of input")).toBeTruthy();
-    expect(screen.getByText(/^Updated \d\d:\d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/^Read \d\d:\d\d:\d\d$/)).toBeTruthy();
   });
 
   it("a failed refresh replaces the chart with the reason", async () => {
@@ -404,13 +404,13 @@ describe("Dashboard page", () => {
     shop();
     renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
     expect(await screen.findByText("chart 1")).toBeTruthy();
-    expect(screen.getByText(/^Updated \d\d:\d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/^Read \d\d:\d\d:\d\d$/)).toBeTruthy();
     const held = gate();
     intercept((url, pass) => (url.endsWith("/query/batch") ? held.opened.then(pass) : null));
     await user.click(screen.getByRole("button", { name: "Refresh now" }));
     expect(await screen.findByText("Updating…")).toBeTruthy();
     held.open();
-    expect(await screen.findByText(/^Updated \d\d:\d\d:\d\d$/)).toBeTruthy();
+    expect(await screen.findByText(/^Read \d\d:\d\d:\d\d$/)).toBeTruthy();
   });
 
   it("a project that can't be read says why, and Try again reads it", async () => {
@@ -738,7 +738,7 @@ describe("Updated, refreshing and saving", () => {
   const two = (n: number) => String(n).padStart(2, "0");
   const clock = (ms: number) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
 
-  it("Updated moves after a variable change", async () => {
+  it("Read moves after a variable change", async () => {
     const user = userEvent.setup();
     let now = new Date(2026, 10, 25, 10, 0, 0).getTime();
     vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -750,11 +750,11 @@ describe("Updated, refreshing and saving", () => {
       queryAnswers: { 'up{namespace="api"}': ok, 'up{namespace="web"}': ok },
     }, fallback);
     renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
-    expect(await screen.findByText(`Updated ${clock(now)}`)).toBeTruthy();
+    expect(await screen.findByText(`Read ${clock(now)}`)).toBeTruthy();
     now += 5000;
     await user.click(screen.getByRole("button", { name: "Namespace: api" }));
     await user.click(within(screen.getByRole("group", { name: "Namespace" })).getByRole("radio", { name: "web" }));
-    expect(await screen.findByText(`Updated ${clock(now)}`)).toBeTruthy();
+    expect(await screen.findByText(`Read ${clock(now)}`)).toBeTruthy();
   });
 
   it("a fixed range can't auto refresh", async () => {

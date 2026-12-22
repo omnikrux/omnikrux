@@ -49,7 +49,7 @@ export function EditControls({ saving, unreadable, onDiscard, onSave, discardRef
         onClick={() => { if (!saving) onDiscard(); }}>
         Discard
       </button>
-      <button ref={saveRef} type="button" className={s.save} aria-keyshortcuts="Control+S" aria-disabled={saving || unreadable || undefined}
+      <button ref={saveRef} type="button" className={s.save} data-keep="" aria-keyshortcuts="Control+S" aria-disabled={saving || unreadable || undefined}
         title={unreadable ? "The JSON doesn't read yet. Fix it on the JSON tab first." : undefined} aria-busy={saving || undefined} onClick={() => { if (!saving) onSave(); }}>
         Save dashboard
       </button>
