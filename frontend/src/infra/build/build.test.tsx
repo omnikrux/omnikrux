@@ -330,7 +330,7 @@ describe("cloud settings", () => {
     expect(screen.getByText("1 of 2 accounts read, 1 could not be read")).toBeTruthy(); // never "all read" with a gap (X69)
     expect(await screen.findByText("Shop")).toBeTruthy();
     expect(screen.getByText("Grant cloudtrail:LookupEvents to this AWS login.")).toBeTruthy();
-    const box = screen.getByRole("checkbox", { name: "Watch the activity log for changes" }) as HTMLInputElement;
+    const box = screen.getByRole("switch", { name: "Watch the activity log for changes" }) as HTMLInputElement;
     expect(box.checked).toBe(true);
     fireEvent.click(box);
     await waitFor(() => expect(box.checked).toBe(false));
