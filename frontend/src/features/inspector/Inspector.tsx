@@ -376,6 +376,22 @@ function Frame({
   /** The element inside the details that last had focus, until focus moves elsewhere on the page. */
   const lastInside = useRef<Element | null>(null);
 
+  // When the table gets shorter (the dock opens or is dragged), the open row goes to the top so the details keep the room.
+  // shortcut: reads the first scrolling ancestor, a table that scrolls on its own would need its own hook.
+  useEffect(() => {
+    const row = sectionRef.current?.closest<HTMLElement>('[role="row"]');
+    let box = row?.parentElement ?? null;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!row || !box || typeof ResizeObserver === "undefined") return;
+    let height = box.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (box.clientHeight < height) row.scrollIntoView?.({ block: "start" });
+      height = box.clientHeight;
+    });
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+
   // Every render, two reads: focus that went with an element inside the details is put back.
   useLayoutEffect(() => {
     const last = lastInside.current;
