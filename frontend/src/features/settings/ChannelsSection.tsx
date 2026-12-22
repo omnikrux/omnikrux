@@ -76,7 +76,7 @@ export function ChannelsSection() {
     </div>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {q.isPending && <p className={s.sm}>Loading channels…</p>}
-    {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} onClick={() => void q.refetch()}>Retry channels</button></p>}
+    {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} data-reads onClick={() => void q.refetch()}>Retry channels</button></p>}
     {q.data && <ul className={`${settings.group} ${settings.list}`} aria-label="Channels">{q.data.channels.map(ch => <li key={ch.id} className={settings.line}>
       <span className={settings.lab}>{channelName(ch)}
         <small>{KIND_NAMES[ch.kind]}{ch.kind === "ntfy" && ch.settings.topic ? ` · ${ch.settings.server}/${ch.settings.topic}` : ""}</small>

@@ -109,6 +109,15 @@ def test_payload_per_kind(hub):
     assert "secret" not in json.dumps(sends)
 
 
+def test_critical_level_reaches_the_bell_and_ntfy_as_urgent(hub):
+    nid = _channel(hub, kind="ntfy", name="N", settings={"topic": "omni"})
+    hub.outside.on("POST", "https://ntfy.sh/omni", _ok)
+    _notify(hub, channels=[nid, "ch_omnikrux"], level="critical")
+    (ntfy,) = hub.outside.to("https://ntfy.sh/omni")
+    assert ntfy.headers["priority"] == "high"
+    assert _bell(hub)[0]["level"] == "critical"
+
+
 def test_non_ascii_ntfy_title(hub):
     nid = _channel(hub, kind="ntfy", name="N", settings={"topic": "omni"})
     hub.outside.on("POST", "https://ntfy.sh/omni", _ok)

@@ -1,6 +1,6 @@
 import { registerDialogRoot } from "../chrome/dialogLifecycle";
 import { requestSelectedRowFocus } from "../chrome/tableFocus";
-import { AllShortcuts } from "../chrome/ShortcutBar";
+import { AllShortcuts } from "../chrome/AllShortcuts";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 // frontend/src/features/territories/selection.test.tsx
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

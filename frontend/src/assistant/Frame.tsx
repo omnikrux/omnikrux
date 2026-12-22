@@ -9,14 +9,14 @@ import { useContext_ } from "./ctx";
 import s from "./Frame.module.css";
 
 const Body = lazy(() => import("./Body"));
-export const MIN_W = 340, MIN_H = 360, KEEP = 96;
+export const MIN_W = 340, MIN_H = 360, KEEP = 96, HEADER = 72; // HEADER: a new window starts below the page's top buttons
 interface Geo { x: number; y: number; w: number; h: number }
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
 /** Inside the browser window, never fully off screen: at least the title bar stays visible. */
 export function fit(g: Partial<Geo>, vw = innerWidth, vh = innerHeight): Geo {
-  const w = clamp(g.w ?? 420, MIN_W, vw), h = clamp(g.h ?? 620, MIN_H, vh);
-  return { w, h, x: clamp(g.x ?? vw - w - 20, KEEP - w, vw - KEEP), y: clamp(g.y ?? vh - h - 20, 0, vh - 40) };
+  const w = clamp(g.w ?? 420, MIN_W, vw), h = clamp(g.h ?? 620, MIN_H, g.y === undefined ? vh - HEADER - 20 : vh);
+  return { w, h, x: clamp(g.x ?? vw - w - 20, KEEP - w, vw - KEEP), y: clamp(g.y ?? vh - h - 20, g.y === undefined ? HEADER : 0, vh - 40) };
 }
 type Dir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 const DIRS: Dir[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];

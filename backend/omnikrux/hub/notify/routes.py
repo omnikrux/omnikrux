@@ -237,7 +237,7 @@ class NotifyIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     when: datetime | None = None
     link: str | None = Field(default=None, max_length=500, pattern=r"^/#/")
-    level: Literal["info", "warning"] = "info"
+    level: Literal["info", "warning", "critical"] = "info"
     channels: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=20)
     late: bool = False
     bell_only: bool = False

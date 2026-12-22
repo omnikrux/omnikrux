@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { failure, getJson } from "../../api/http";
+import { failure, getJson, HttpError } from "../../api/http";
+import { useMe } from "../../api/session";
+import { canDo } from "../../api/useCan";
 import type { AuditRecord } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
 import { useNow } from "../../hooks/useNow";
@@ -11,6 +13,7 @@ import { MAX_COLUMN_WIDTH, useColumnWidths } from "../tables/columnWidths";
 import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
 import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
+import { refusal } from "../settings/access/model";
 import { ACTION_GROUPS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
 import { auditExportUrl, auditQueryKey, useAudit, useAuditChain, type AuditFilters, type ExportFormat } from "./useAudit";
 import pc from "../territories/provider.module.css";
@@ -239,7 +242,18 @@ function ExportPanel({ id }: { id: string }) {
  * thousands of records stay smooth; older ones come a page at a time. A row opens to show what
  * changed (a diff) and its details, exactly as the server recorded them.
  */
-export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFilters: (f: AuditFilters) => void }) {
+export function AuditView(props: { filters: AuditFilters; onFilters: (f: AuditFilters) => void }) {
+  const asked = useMe();
+  const me = asked.data;
+  if (asked.isPending) return null; // the shell has it already; waiting keeps a refused person from reading
+  // A failed answer about the person lets the log's own read speak; a known refusal reads nothing.
+  if (me?.grants && !canDo(me.grants, "omnikrux", "auditor")) return (
+    <div className={s.state} role="alert">{refusal(me.grants, "omnikrux", "auditor")} Ask an administrator for Auditor on OmniKrux.</div>
+  );
+  return <AuditLog {...props} />;
+}
+
+function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f: AuditFilters) => void }) {
   const clusters = useClusters();
   // Clusters named only by old records (removed ones) belong in the filter too, under their recorded name.
   const recorded = useQuery({ queryKey: ["audit", "clusters"], queryFn: () => getJson<{ id: string; name: string }[]>("/api/audit/clusters") });
@@ -369,9 +383,10 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
     body = (
       <div className={s.state} role="alert">
         <span className={s.err}>{failed}</span>
-        <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
+        {/* A refusal for lack of a role: retrying cannot help. */}
+        {query.error instanceof HttpError && query.error.status === 403 ? <span>Ask an administrator for the Auditor role.</span> : <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
           Try again
-        </button>
+        </button>}
       </div>
     );
   } else if (records.length === 0) {

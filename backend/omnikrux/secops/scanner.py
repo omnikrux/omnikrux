@@ -98,11 +98,11 @@ def in_scope(conn: Connection, full_name: str) -> bool:
     return full_name not in conn.excluded
 
 
-async def notify(state: Any, title: str) -> None:
+async def notify(state: Any, title: str, level: str = "warning") -> None:
     """The bell, and the default notification channel the hub has set up."""
     try:
         await state.hub.call("POST", "/internal/notify", {"title": title, "link": "/#/secops",
-                                                         "level": "warning"})  # fmt: skip
+                                                         "level": level})  # fmt: skip
     except (HubUnreachable, HubAnswered) as exc:
         log.warning("Could not raise the Security notice (%s)", type(exc).__name__)
 
@@ -151,7 +151,7 @@ async def run(state: Any, scan_id: str) -> None:
     finally:
         if critical:
             plural = "" if critical == 1 else "s"
-            await notify(state, f"Security: {critical} new critical finding{plural}")
+            await notify(state, f"Security: {critical} new critical finding{plural}", "critical")
 
 
 async def _run(state: Any, scan_id: str) -> int:

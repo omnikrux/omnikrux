@@ -965,7 +965,7 @@ it("ctrl+delete never acts from a field, a kind tab or a dialog", async () => {
   // The "?" sheet's Close button.
   first.focus();
   fireEvent.keyDown(first, { key: "?" });
-  const sheet = screen.getByRole("dialog", { name: "All shortcuts" });
+  const sheet = await screen.findByRole("dialog", { name: "All shortcuts" });
   const close = within(sheet).getByRole("button", { name: /Close/ });
   expect(document.activeElement).toBe(close);
   press(close);
@@ -998,10 +998,10 @@ it("ctrl+delete never acts from a field, a kind tab or a dialog", async () => {
   expect(editor.isConnected).toBe(true);
 });
 
-it("lists the dock's close and return shortcuts in help", () => {
+it("lists the dock's close and return shortcuts in help", async () => {
   renderShell();
   fireEvent.keyDown(document.body, { key: "?" });
-  const help = within(screen.getByRole("dialog", { name: "All shortcuts" }));
+  const help = within(await screen.findByRole("dialog", { name: "All shortcuts" }));
   expect(help.getByText("Back to the table, same row (never closes a log)")).toBeTruthy();
   expect(help.getByText("Back to the table, from a log or a shell")).toBeTruthy();
   expect(help.getByText("Delete what has the focus: a resource row (reviewed first) or a dock tab")).toBeTruthy();

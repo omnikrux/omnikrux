@@ -130,7 +130,7 @@ def ntfy_request(
     headers = {"Title": _header(out.title)}
     if out.link:
         headers["Click"] = out.link
-    if out.level == "warning":
+    if out.level in ("warning", "critical"):
         headers["Priority"] = "high"
     if token:
         headers["Authorization"] = f"Bearer {token}"

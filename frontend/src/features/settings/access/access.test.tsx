@@ -85,6 +85,32 @@ describe("People and roles", () => {
     ]));
   });
 
+  it("removes a person after a confirmation that says what goes and what stays, never yourself", async () => {
+    const users = [
+      { id: "bg", kind: "break_glass", name: "bg-admin", username: "bg-admin", email: null, groups: [], last_seen_at: null },
+      { id: "a1", kind: "sso", name: "Ana", email: "ana@example.test", groups: [], last_seen_at: null },
+      { id: "u", kind: "sso", name: "Me", email: "me@example.test", groups: [], last_seen_at: null },
+    ];
+    const sent = serve("admin", false, { id: "u", kind: "user", name: "Me", email: null, method: "sso", actor: "me" }, { "/api/hub/people": { users, grants: ["a1", "u"].map(id => ({ id: `g-${id}`, subject_kind: "user", subject: id, role: "viewer", app: "monitoring", scope: null })) } });
+    fireEvent.click(await screen.findByRole("button", { name: "More for Me" }));
+    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More for bg-admin" }));
+    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More for Ana" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove person" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Remove Ana from OmniKrux?" });
+    expect(dialog.textContent).toMatch(/Goes: .*sessions.*tokens.*invites and reset links \(also the ones they made\).*grant.*accounts only they use\. A shared account goes to someone who already uses it and can open Accounts, or else goes too\. Stays: the audit history.*alert channels/);
+    expect(sent).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove person" }));
+    await screen.findByText("Ana was removed.");
+    expect(sent).toEqual([["DELETE", "/api/hub/people/a1", null]]);
+  });
+
+  it("tells someone who is not an admin which role they have and who to ask", async () => {
+    serve("viewer");
+    expect((await screen.findAllByRole("note")).map(n => n.textContent)).toContain("You have Viewer on OmniKrux. Changes here need Admin. Ask an administrator.");
+  });
+
   it("ends a person's sessions after a confirmation", async () => {
     const sent = serve("admin");
     fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));

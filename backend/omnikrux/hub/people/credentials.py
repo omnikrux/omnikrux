@@ -54,7 +54,7 @@ def password_problem(password: str, username: str) -> str | None:
     if len(password) < MIN_PASSWORD:
         return f"Use at least {MIN_PASSWORD} characters."
     if username and username.lower() in password.lower():
-        return "Don't put the username in the password."
+        return "The password can't contain your username or the part of your email before the @."
     return None
 
 

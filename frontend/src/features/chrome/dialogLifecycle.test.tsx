@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { AllShortcuts } from "./ShortcutBar";
+import { AllShortcuts } from "./AllShortcuts";
 import { CommandPalette } from "../palette/CommandPalette";
 import { onDialogOpened, onLastDialogClosed, registerDialogRoot } from "./dialogLifecycle";
 
