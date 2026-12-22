@@ -106,10 +106,11 @@ async def test_edit_conflict_when_changed_since_opened(env):
     obj = await opened(env)
     live(env)["metadata"]["resourceVersion"] = "8"  # changed after the YAML was opened
 
+    # Changed on purpose (X111c F1): the first review plans against the object as it is now,
+    # with the amber note, instead of refusing; only an apply after the review is refused.
     r = await plan_edit(env, edited(obj, replicas=4))
-
-    assert r.status_code == 409 and r.json() == {"detail": CONFLICT}
-    assert puts(env) == []
+    assert r.status_code == 200 and any("changed while you were editing" in w for w in r.json()["warnings"])
+    assert all(w["query"] for w in puts(env))  # only the dry run was sent
 
     # Changed after the review: the PUT carries the reviewed resourceVersion and is refused.
     obj = await opened(env)
@@ -242,9 +243,7 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     live(env)["metadata"]["resourceVersion"] = "8"  # someone else changed it
     live(env)["metadata"]["labels"] = {"other": "x"}  # ... and added a label the YAML lacks
 
-    # Without `rebase` the stale YAML is still refused ...
-    assert (await plan_edit(env, text)).status_code == 409
-    # ... "Review again" asks for it: the plan is made against the live object, with a warning.
+    # The review is made against the live object, with a warning.
     r = await plan(env, "edit", params={"yaml": text, "rebase": True})
     assert r.status_code == 200, r.text
     body = r.json()
@@ -253,6 +252,27 @@ async def test_edit_review_again_rebases_onto_the_live_version(env):
     assert (await apply(env, body["plan_id"])).status_code == 200
     assert live(env)["spec"]["replicas"] == 4
     assert puts(env)[-1]["body"]["metadata"]["resourceVersion"] == "8"
+
+
+async def test_edit_moved_meanwhile_names_the_same_field_only_when_it_is_the_same(env):
+    obj = await opened(env)
+    base = yaml.safe_dump(obj, sort_keys=False)
+    text = edited(obj, replicas=4)
+
+    # Someone changed another field: the amber note, no field named.
+    live(env)["metadata"]["resourceVersion"] = "8"
+    live(env)["metadata"]["labels"] = {"other": "x"}
+    r = await plan(env, "edit", params={"yaml": text, "base": base})
+    notes = r.json()["warnings"]
+    assert len(notes) == 1 and "changed while you were editing" in notes[0]
+
+    # Someone changed the same field: it is named, its values are not.
+    live(env)["metadata"]["resourceVersion"] = "9"
+    live(env)["spec"]["replicas"] = 7
+    r = await plan(env, "edit", params={"yaml": text, "base": base})
+    notes = r.json()["warnings"]
+    assert any("spec.replicas" in n for n in notes)
+    assert not any("7" in n or "4" in n for n in notes[1:])
 
 
 async def test_edit_refuses_aliases_before_they_grow(env):

@@ -34,6 +34,9 @@ CHANGED_IN_BETWEEN = (
     "{kind} {name} changed while you were editing. Your YAML is shown against the current"
     " object: anything changed elsewhere that your YAML does not have is undone on Save."
 )
+SAME_FIELD = (
+    "Someone also changed {fields} on the cluster. Saving replaces it with what your YAML says."
+)
 IDENTITY = (
     "An edit can't change the kind, name or namespace. Create a new object with kubectl instead."
 )
@@ -114,6 +117,36 @@ def _reviewed(obj: dict) -> dict:
     return out
 
 
+def _leaves(node: object, path: str = "") -> dict[str, object]:
+    """Every value of an object by its dotted path; a list is one value."""
+    if isinstance(node, dict):
+        out: dict[str, object] = {}
+        for key, value in node.items():
+            out.update(_leaves(value, f"{path}.{key}" if path else str(key)))
+        return out
+    return {path: node}
+
+
+def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live: dict) -> list[str]:
+    """The amber notes of an edit whose object changed meanwhile; the same fields are named when
+    the YAML the user opened (`base`) is sent too. Names only, never values."""
+    notes = [CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
+    try:
+        base = _parse(params["base"]) if isinstance(params.get("base"), str) else None
+    except ActionError:
+        base = None
+    if base is not None:
+        old, mine, now = (_leaves(_reviewed(o)) for o in (base, body, live))
+        same = sorted(
+            f for f in old.keys() | mine.keys() | now.keys()
+            if mine.get(f) != old.get(f) and now.get(f) != old.get(f) and mine.get(f) != now.get(f)
+            and f != "metadata.resourceVersion"
+        )
+        if same:
+            notes.append(SAME_FIELD.format(fields=", ".join(same[:5]) + (" and more" if len(same) > 5 else "")))
+    return notes
+
+
 class EditAction:
     kinds = None  # any kind the cluster lets us update, but never a Secret
 
@@ -141,9 +174,10 @@ class EditAction:
         live_version = (live.get("metadata") or {}).get("resourceVersion")
         rebased = False
         if str(version) != live_version:
-            # "Review again" after a conflict: keep the user's YAML on the live version. The diff
-            # shows the live object against it, so nothing lands that was not reviewed.
-            if params.get("rebase") is not True or not live_version:
+            # The object moved on since the YAML was opened: plan against the object as it is
+            # now, so the first review already shows the real difference and nothing lands that
+            # was not reviewed. The apply carries the live version and keeps its 409 check.
+            if not live_version:
                 raise ActionError(
                     CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name)
                 )
@@ -156,9 +190,7 @@ class EditAction:
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
             summary=["Saves the edited YAML."],
-            warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
-            if rebased
-            else [],
+            warnings=_moved_notes(spec, target, params, body, live) if rebased else [],
             blocked=[NOTHING_CHANGES] if _reviewed(live) == _reviewed(dry_run) else [],
             before=live,
             after=dry_run,

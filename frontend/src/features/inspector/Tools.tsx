@@ -87,6 +87,7 @@ export function useTools({
   const unsaved = useRef(false);
   const editMoved = useRef(false); // the object changed while editing: the next review plans against the live one
   const shownYaml = useRef<string | undefined>(undefined);
+  const baseYaml = useRef<string | undefined>(undefined); // the YAML as it was when the editor opened
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
   const [unsavedNote, setUnsavedNote] = useState(false);
 
@@ -339,8 +340,11 @@ export function useTools({
   /** The YAML tab while editing; null otherwise. */
   const editor = (live: string | undefined): ReactNode => {
     // A refetch that fails must not unmount the editor and throw the typing away: keep the last text.
-    if (open !== "edit") shownYaml.current = undefined;
-    else if (live !== undefined) shownYaml.current = live;
+    if (open !== "edit") shownYaml.current = baseYaml.current = undefined;
+    else if (live !== undefined) {
+      shownYaml.current = live;
+      baseYaml.current ??= live;
+    }
     const yaml = shownYaml.current;
     return open === "edit" && yaml !== undefined ? (
       <YamlEditor
@@ -355,7 +359,7 @@ export function useTools({
         onDiscard={close}
         onReview={(text) => {
           setUnsavedNote(false);
-          void request("edit", "edit", editMoved.current ? { yaml: text, rebase: true } : { yaml: text }).then((applied) => applied && close());
+          void request("edit", "edit", { yaml: text, base: baseYaml.current, ...(editMoved.current ? { rebase: true } : {}) }).then((applied) => applied && close());
         }}
       />
     ) : null;
