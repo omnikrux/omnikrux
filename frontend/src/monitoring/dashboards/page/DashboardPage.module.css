@@ -1029,6 +1029,30 @@
   .header:not([data-editing]) .controls > .edit {
     display: none;
   }
+
+  .readyNote {
+    margin-inline: 12px;
+  }
+}
+
+/* The phone menu’s Copy link: a short line at the bottom, only while it has words. */
+.linkSaid {
+  position: fixed;
+  z-index: 20;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--surf);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.linkSaid:empty {
+  display: none;
 }
 
 /* What Undo did, said to screen readers only (the page shows the change itself). */
