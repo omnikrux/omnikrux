@@ -379,13 +379,16 @@ function Frame({
   // When the table gets shorter (the dock opens or is dragged), the open row goes to the top so the details keep the room.
   // shortcut: reads the first scrolling ancestor, a table that scrolls on its own would need its own hook.
   useEffect(() => {
-    const row = sectionRef.current?.closest<HTMLElement>('[role="row"]');
-    let box = row?.parentElement ?? null;
+    const open = sectionRef.current?.closest<HTMLElement>('[role="row"]');
+    let box = open?.parentElement ?? null;
     while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-    if (!row || !box || typeof ResizeObserver === "undefined") return;
+    if (!open || !box || typeof ResizeObserver === "undefined") return;
     let height = box.clientHeight;
     const watch = new ResizeObserver(() => {
-      if (box.clientHeight < height) row.scrollIntoView?.({ block: "start" });
+      // The details sit in the row after the object's own row; the sticky column heads take the first rows of the box.
+      const row = open.previousElementSibling ?? open;
+      const heads = box.querySelector<HTMLElement>('[role="rowgroup"]')?.offsetHeight ?? 0;
+      if (box.clientHeight < height) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - heads;
       height = box.clientHeight;
     });
     watch.observe(box);
