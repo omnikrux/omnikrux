@@ -1,24 +1,16 @@
 /* Compliance in the Territories layout: a title row, then the left menu island beside the page islands. Colours come from the okx tokens; ISO is violet, SOC 2 is cyan, everywhere. */
-.app { container-type: inline-size; position: relative; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: auto; }
+.app { container-type: inline-size; position: relative; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: hidden; }
 .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; min-height: 36px; }
 .top h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
-.body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 10px; align-items: start; }
-.main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.main { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); padding: 14px 16px; }
 .hint { font-size: 12px; color: var(--okx-text-faint); }
 p.hint { margin: 6px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .plain { list-style: none; margin: 0; padding: 0; }
-.app a { color: inherit; }
+.app a:not(:global(.okx-pages__group)):not(:global(.okx-pages__pill)) { color: inherit; }
 .app a:focus-visible, .app button:focus-visible, .app input:focus-visible, .app select:focus-visible, .app textarea:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
-
-/* The left menu */
-.side { position: sticky; top: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
-.side h3 { margin: 6px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); }
-.side a { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--okx-radius-md); color: var(--okx-text-muted); text-decoration: none; font-weight: 550; }
-.side a:hover { background: var(--okx-surface-2); color: var(--okx-text); }
-.side a[aria-current] { background: var(--okx-surface-2); color: var(--okx-text); box-shadow: inset 2px 0 0 var(--okx-accent); }
-.side a b { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
 
 .btn { font: 500 13px var(--okx-font-ui); height: 32px; padding: 0 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: pointer; flex: none; }
 .btn:hover { background: var(--okx-surface-3); }
@@ -140,11 +132,6 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .li > span:nth-child(2) .hint { font-size: 12px; }
 
 @container (max-width: 720px) {
-  .body { grid-template-columns: minmax(0, 1fr); }
-  .side { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .side { flex-wrap: nowrap; overflow-x: auto; }
-  .side a { flex: none; white-space: nowrap; }
-  .side h3 { display: none; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .row { grid-template-columns: 64px minmax(0, 1fr); }
   .row .maps { grid-column: 2; justify-content: flex-start; }

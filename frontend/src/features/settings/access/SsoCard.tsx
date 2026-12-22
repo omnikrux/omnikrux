@@ -2,6 +2,7 @@ import { useState } from "react";
 import { failure, putJson } from "../../../api/http";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
+import { SettingsCard, SettingsRow } from "../page";
 import { clock } from "../ChannelsSection";
 import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
@@ -23,23 +24,19 @@ export function SsoCard({ admin }: { admin: boolean }) {
   const latest = members.filter(u => u.last_seen_at).sort((x, y) => y.last_seen_at!.localeCompare(x.last_seen_at!))[0];
   const breakGlass = users.find(u => u.kind === "break_glass");
   const name = (provider === "oidc" ? label : PROVIDERS.find(p => p[0] === provider)?.[1]) || "Single sign-on";
-  return <div className={`${a.card} ${a.sso}`}>
-    <div className={a.who}>
-      <span className={a.avatar} data-kind="group">{configured ? name[0] : "?"}</span>
-      <div><b>{configured ? name : "Single sign-on is off"}</b><small>{configured ? settings?.issuer ?? "" : "Only the local account can sign in."}</small></div>
-      {configured && <span className={`${h.chip} ${h.ok}`}>Connected</span>}
-    </div>
-    <dl className={a.facts}>
-      {configured && <><div><dt>Last sign-in</dt><dd>{latest ? `${clock(latest.last_seen_at!)}, ${latest.name}` : "None yet"}</dd></div>
-        <div><dt>Groups seen</dt><dd>{new Set(members.flatMap(u => u.groups)).size}</dd></div></>}
-      {breakGlass && <div><dt>Local administrator</dt><dd>{breakGlass.username ?? breakGlass.name}, {breakGlass.totp ? "authenticator on" : "password only"}</dd></div>}
-    </dl>
-    {admin && <div className={a.actions}>
-      {configured && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener">Test connection</a>}
-      <button type="button" onClick={() => setOpen(true)}>{configured ? "Edit" : "Set up single sign-on"}</button>
-    </div>}
+  return <>
+    <SettingsCard padded={false}>
+      <SettingsRow title={configured ? name : "Single sign-on is off"} hint={configured ? settings?.issuer ?? "" : "Only the local account can sign in."}>
+        {configured && <span className={`${h.chip} ${h.ok}`}>Connected</span>}
+        {admin && configured && <a className={h.btn} href={TEST_URL} target="_blank" rel="noopener">Test connection</a>}
+        {admin && <button type="button" onClick={() => setOpen(true)}>{configured ? "Edit" : "Set up single sign-on"}</button>}
+      </SettingsRow>
+      {configured && <SettingsRow title="Last sign-in">{latest ? `${clock(latest.last_seen_at!)}, ${latest.name}` : "None yet"}</SettingsRow>}
+      {configured && <SettingsRow title="Groups seen">{new Set(members.flatMap(u => u.groups)).size}</SettingsRow>}
+      {breakGlass && <SettingsRow title="Local administrator" hint="Signs in without single sign-on, for when the provider is down.">{breakGlass.username ?? breakGlass.name}, {breakGlass.totp ? "authenticator on" : "password only"}</SettingsRow>}
+    </SettingsCard>
     {open && <SsoForm sso={sso.data} onClose={() => setOpen(false)} />}
-  </div>;
+  </>;
 }
 
 function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {

@@ -391,7 +391,7 @@ it("empty pins explain the row and unmatched add searches explain the result", (
   localStorage.setItem("omnikrux.pinnedKinds",JSON.stringify({version:1,kinds:[]}));
   render(<SettingsView tab="kubernetes" kinds={KINDS.kinds}/>);
   expect(screen.getByText("No pinned kinds: only the kind you open gets a tab.")).toBeTruthy();
-  const add=screen.getByRole("combobox"); fireEvent.change(add,{target:{value:"nothing matches"}});
+  const add=screen.getByRole("combobox",{name:"Add a kind"}); fireEvent.change(add,{target:{value:"nothing matches"}});
   expect(screen.getByText("No kind matches")).toBeTruthy();
 });
 it("a save problem is said in this browser and clears after a successful save", () => {
@@ -453,7 +453,7 @@ it("the picker scrolls the keyboard active option into view", () => {
   try {
     const kinds=Array.from({length:30},(_,i)=>({...KINDS.kinds[0],key:`item-${i}`,plural_label:`Kind ${String(i).padStart(2,"0")}`}));
     render(<SettingsView tab="kubernetes" kinds={kinds}/>);
-    const add=screen.getByRole("combobox"); fireEvent.focus(add);
+    const add=screen.getByRole("combobox",{name:"Add a kind"}); fireEvent.focus(add);
     for(let i=0;i<20;i++) fireEvent.keyDown(add,{key:"ArrowDown"});
     expect(scrolled.at(-1)).toBe(document.getElementById(add.getAttribute("aria-activedescendant")!));
   } finally { delete (HTMLElement.prototype as {scrollIntoView?: unknown}).scrollIntoView; }

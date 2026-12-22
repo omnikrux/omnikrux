@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
 import { useSignedIn } from "../../api/session";
 import { useAnyGrant, useCan } from "../../api/useCan";
-import { MENU, HUB_ONLY } from "./menu";
+import { MENU, HUB_ONLY, JOINED } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -19,6 +19,9 @@ import { ChannelsSection } from "./ChannelsSection";
 import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
+import { SettingsPage } from "./page";
+import { PageTabs } from "../../design/PageTabs";
+import { SettingsFind } from "./SettingsFind";
 import { useConfirm } from "../shell/ReviewSheet";
 import s from "./SettingsView.module.css";
 
@@ -29,8 +32,10 @@ type Section = "pinned-kinds" | "this-browser" | HubSection;
 type AppPage = (typeof SETTINGS_TABS)[number];
 
 const isAppPage = (p: SettingsTab): p is AppPage => (SETTINGS_TABS as readonly string[]).includes(p);
+/** A joined page's old address opens the page that holds it now. */
+const canon = (p?: SettingsTab) => p && (JOINED[p] ?? p);
 /** The page that holds a section: its own, unless listed. */
-export const tabOf = (section?: Section): SettingsTab | undefined => section === "pinned-kinds" ? "kubernetes" : section === "this-browser" ? "look" : section;
+export const tabOf = (section?: Section): SettingsTab | undefined => canon(section === "pinned-kinds" ? "kubernetes" : section === "this-browser" ? "look" : section);
 const LEAVE = { title: "Leave without saving?", text: "What you typed in the open form will be lost.", confirmLabel: "Leave", cancelLabel: "Stay", danger: true };
 
 function Look({ saveProblem }: { saveProblem: string | null }) {
@@ -64,7 +69,7 @@ function AppSettings({ id, onOpen }: { id: Exclude<AppPage, "kubernetes">; onOpe
 }
 
 /** Pages whose changes the server allows to an Admin only. */
-const ADMIN_PAGES: SettingsTab[] = ["clusters", "cloud-accounts", "channels", "address", "encryption", "apps"];
+const ADMIN_PAGES: SettingsTab[] = ["clusters", "cloud-accounts", "channels", "address", "apps"];
 
 export function SettingsView({ kinds, saveProblem = null, section, tab, mailReturn }: {
   kinds: readonly KindInfo[] | undefined;
@@ -76,6 +81,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   mailReturn?: { connected?: string; error?: string };
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const hub = useHubApps();
   const user = useSignedIn();
   const access = useCan("omnikrux", "viewer");
@@ -83,7 +89,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const admin = useCan("omnikrux", "admin");
   const emails = useCan("email", "viewer");
   const calendars = useCan("calendar", "viewer");
-  const [asked, setAsked] = useState<SettingsTab | undefined>(tab ?? tabOf(section));
+  const [asked, setAsked] = useState<SettingsTab | undefined>(canon(tab) ?? tabOf(section));
   const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
   const shown = (p: SettingsTab) => {
@@ -123,17 +129,13 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
   }, [installed, current, asked]);
   useEffect(() => {
-    if (root.current) root.current.scrollTop = 0;
-    // On a phone the menu is a strip: centre the current page in it only, scrollIntoView would also slide the whole shell.
-    const item = root.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    const strip = item?.closest("nav");
-    if (item && strip) { const t = item.getBoundingClientRect(), r = strip.getBoundingClientRect(); strip.scrollLeft += t.left - r.left - (r.width - t.width) / 2; }
+    if (scroller.current) scroller.current.scrollTop = 0;
   }, [current]);
-  useEffect(() => { if (tab) setAsked(tab); }, [tab]);
+  useEffect(() => { if (tab) setAsked(canon(tab)); }, [tab]);
   useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
   // Back, Forward and links between pages: the address is the truth.
   useEffect(() => {
-    const onPop = () => { const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(t.settingsTab ?? tabOf(t.section)); };
+    const onPop = () => { const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(canon(t.settingsTab) ?? tabOf(t.section)); };
     // hashchange too: a link to the section already asked for changes no prop, so only the address says so.
     window.addEventListener("popstate", onPop);
     window.addEventListener("hashchange", onPop);
@@ -155,24 +157,18 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     try { history.pushState(history.state, "", settingsHash(to)); } catch { /* throttled: the page still switches */ }
     setAsked(to);
   }
-  function onClick(e: MouseEvent, to: SettingsTab) {
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // open in a new tab, as any link
-    e.preventDefault();
-    void go(to);
-  }
 
-  return <div className={s.viewport} ref={root}><div className={s.page}>
+  return <div className={s.app}>
     <h1 className={s.sr}>Settings</h1>
-    <button type="button" className={s.skipForm} onClick={e => e.currentTarget.nextElementSibling?.nextElementSibling?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
-    <nav className={s.menu} aria-label="Settings sections">
-      {menu.map(([group, items]) => <div key={group} role="group" aria-label={group} className={s.menuGroup}>
-        <p aria-hidden="true">{group}</p>
-        {items.map(([id, label]) => <a key={id} href={settingsHash(id)} aria-current={id === current ? "page" : undefined} onClick={e => onClick(e, id)}>{label}</a>)}
-      </div>)}
-    </nav>
+    <div className={s.body} ref={root}>
+    <button type="button" className={s.skipForm} onClick={() => scroller.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
+    <PageTabs label="Settings sections" current={current} onGo={(id, e) => { e.preventDefault(); void go(id as SettingsTab); }}
+      groups={menu.map(([name, items]) => ({ name, pages: items.map(([id, label]) => ({ id, label, href: settingsHash(id) })) }))}
+      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group })))} onOpen={id => void go(id as SettingsTab)} />} />
+    <div className={`${s.island} ${s.panelIsland}`} ref={scroller}><div className={s.page}>
     <div className={s.panel}>
       {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}
-      {(current === "account" || current === "people" || current === "tokens" || current === "sessions" || current === "sign-in" || current === "compliance")
+      {(current === "account" || current === "people" || current === "tokens" || current === "sign-in" || current === "compliance")
         && <Suspense fallback={null}><AccessSettings page={current} /></Suspense>}
       {current === "look" && <Look saveProblem={saveProblem} />}
       {locked && <p className={s.notice} role="status">You can look at this page. Changing it needs Admin on OmniKrux: ask an administrator.</p>}
@@ -181,14 +177,15 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {current === "cloud-accounts" && <AccountsSection />}
       {current === "mail-accounts" && <MailAccountsSection ret={mailReturn} />}
       {current === "channels" && <ChannelsSection />}
-      {current === "address" && <AddressSection />}
-      {current === "encryption" && <EncryptionSection />}
+      {current === "address" && <SettingsPage title="Address and secret key" hint="Where this OmniKrux lives and what protects its stored credentials."><AddressSection /><EncryptionSection /></SettingsPage>}
       {current === "audit" && <AuditLogSection />}
       {current === "apps" && <AppsSection />}
       </div>
       {current === "kubernetes" && <PinnedKindsSection kinds={kinds}/>}
       {isAppPage(current) && current !== "kubernetes" && <AppSettings id={current} onOpen={go} />}
     </div>
+    </div></div>
+    </div>
     {sheet}
-  </div></div>;
+  </div>;
 }
