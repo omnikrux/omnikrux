@@ -257,13 +257,13 @@ export function KeyField({ provider, value, loaded, onKey }: {
   </div>;
 }
 
-export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; onClose: () => void }) {
+export function ConnectAccountDialog({ logins, onClose, onConnected, initial = "azure" }: { logins: CliLogin[]; onClose: () => void; onConnected?: () => void; initial?: CloudProvider }) {
   const client = useQueryClient();
   const title = useId();
   const loginHint = useId();
   const first = useRef<HTMLSelectElement>(null);
-  const [provider, setProvider] = useState<CloudProvider>("azure");
-  const [pickedSource, setSource] = useState<Source>(() => logins.some(login => login.provider === "azure" && login.state === "found") ? "cli" : "entered");
+  const [provider, setProvider] = useState<CloudProvider>(initial);
+  const [pickedSource, setSource] = useState<Source>(() => logins.some(login => login.provider === initial && login.state === "found") ? "cli" : "entered");
   const [secret, setSecret] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [loadedKey, setLoadedKey] = useState<LoadedKey | null>(null);
@@ -296,6 +296,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
     setError(null);
     try {
       await connectAccount(client, body);
+      onConnected?.();
       close();
     } catch (err) {
       // A refusal (4xx) is the server saying what to fix: the typed secret stays in the form (in state only) so it is fixed, not retyped.

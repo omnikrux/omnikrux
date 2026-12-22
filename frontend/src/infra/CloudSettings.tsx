@@ -127,11 +127,11 @@ function ExpectedChanges() {
       {q.isPending && <p className={a.note} role="status" style={{ padding: "14px 18px" }}>Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert" style={{ margin: 12 }}><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
       {rules && rules.length === 0 && <p className={a.note} style={{ padding: "14px 18px" }}>No rules. Add one from a card on the Drift page.</p>}
-      {rules && rules.length > 0 && <div className={`${shared.scrollX} ${a.flush}`}><table className={shared.table}>
+      {rules && rules.length > 0 && <div className={`${shared.scrollX} ${a.flush}`}><table className={`${shared.table} ${a.stackRows}`}>
         <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th>{operator && <th scope="col"><span className={shared.sr}>Remove</span></th>}</tr></thead>
         <tbody>{rules.map(r => <tr key={r.id}>
-          <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
-          <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
+          <td data-label="Cloud">{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td data-label="Resource type" className={shared.wrap}>{r.resource_type}</td><td data-label="Field" className={shared.wrap}>{r.field}</td>
+          <td data-label="Added">{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
           {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r)}>Remove</button></td>}
         </tr>)}</tbody>
       </table></div>}

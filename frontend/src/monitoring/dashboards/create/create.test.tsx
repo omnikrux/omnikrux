@@ -46,7 +46,7 @@ function shop(extra: Parameters<typeof installFakeMonitoringApi>[0] = {}): FakeM
 
 const posts = (api: FakeMonitoringApi, url: string) => api.requests.filter((r) => r.method === "POST" && r.url === url);
 const note = () => screen.getByRole("navigation", { name: "Monitoring" }).querySelector<HTMLElement>("[data-new-dashboard-note]")!;
-const newButton = () => screen.getByRole("button", { name: "New dashboard" });
+const newButton = () => within(screen.getByRole("navigation", { name: "Monitoring" })).getByRole("button", { name: "New dashboard" });
 const notBody = () => expect(document.activeElement).not.toBe(document.body);
 
 describe("New dashboard", () => {
@@ -202,7 +202,7 @@ describe("New dashboard", () => {
     // A change: the panel moves one step.
     await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
     await screen.findByText('Moved "Requests" to column 2, row 1.');
-    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    fireEvent.click(newButton());
     const dialog = await screen.findByRole("dialog", { name: "New dashboard" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create dashboard" }));
     await waitFor(() => expect(within(screen.getByRole("tablist", { name: "Monitoring tabs" })).getAllByRole("tab")).toHaveLength(2));

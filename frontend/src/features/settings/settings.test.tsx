@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { askToConnect, connectAsked } from "./cloudProviders";
 import type { AccountIn, CliLogin, CloudAccount, Cluster, SettingsInfo } from "../../api/types";
 import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -546,6 +547,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
 });
 
 it("logins show found, missing and notes, and Windows Azure offers entered credentials", async () => {
@@ -1204,6 +1206,42 @@ it("asks for a region before sending a blank list, and keeps the key pair togeth
   await user.click(form.getByRole("button", { name: "Connect" }));
   expect(await form.findByText("Add at least one region, e.g. us-east-1.")).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
+});
+
+it("opens the connect dialog with the provider Cloud's first page chose, and forgets the choice on close", async () => {
+  askToConnect("hetzner");
+  serve({});
+  show();
+  const user = userEvent.setup();
+  const form = within(await screen.findByRole("dialog"));
+  expect((form.getByRole("combobox", { name: "Provider" }) as HTMLSelectElement).value).toBe("hetzner");
+  await user.click(form.getByRole("button", { name: "Cancel" }));
+  expect(connectAsked()).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("ignores a stored choice that is not a provider, and a real choice is used once", async () => {
+  sessionStorage.setItem("omnikrux.connect", "constructor");
+  expect(connectAsked()).toBeNull();
+  askToConnect("hetzner");
+  serve({});
+  show();
+  await screen.findByRole("dialog");
+  expect(connectAsked()).toBeNull();
+});
+
+it("after connecting from Cloud's first page, offers the way back to Cloud", async () => {
+  askToConnect("hetzner");
+  const post = vi.fn((_path: string, _init: RequestInit) => json({ ...account, provider: "hetzner" }, 201));
+  serve({ write: post });
+  show();
+  const user = userEvent.setup();
+  const form = within(await screen.findByRole("dialog"));
+  fireEvent.change(form.getByLabelText("Project name", { exact: false }), { target: { value: "shop" } });
+  fireEvent.change(form.getByLabelText("API token", { exact: false }), { target: { value: "t".repeat(64) } });
+  await user.click(form.getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("link", { name: "Back to Cloud" }).getAttribute("href")).toBe("#/infra");
 });
 
 it("connects a Hetzner project with an API token, no CLI choice and no regions", async () => {
