@@ -49,6 +49,9 @@ export default function BarChart({ panel, series, alert = null }: BarChartProps)
   const vertical = o.orientation === "vertical";
   const line = limit === null || limit < min ? null : frac(limit) * 100;
   const nameless = rows.every((r) => r.s.name === rows[0].s.name);
+  // Every row carries the same single label (phase=Pending, phase=Running): show only its value.
+  const labelKeys = new Set(rows.map((r) => /^([^=,{}\s]+)=[^,]*$/.exec(r.s.name)?.[1]));
+  const valueOnly = rows.length > 0 && labelKeys.size === 1 && !labelKeys.has(undefined);
   return (
     <ul className={vertical ? styles.barsV : styles.barsH} aria-label={panel.title} data-nameless={nameless || undefined}>
       {rows.map(({ s, value }) => {
@@ -60,7 +63,7 @@ export default function BarChart({ panel, series, alert = null }: BarChartProps)
         const text = formatValue(value, o.unit, o.decimals);
         return (
           <li key={s.key} className={styles.barItem} data-tone={tone ?? "none"} style={{ color: tone ? `var(--${tone})` : `var(${colors.get(s.key)})` }}>
-            <span className={styles.barName} title={s.name}>{s.name}</span>
+            <span className={styles.barName} title={s.name}>{valueOnly ? s.name.slice(s.name.indexOf("=") + 1) : s.name}</span>
             <svg className={styles.bar} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <rect className={styles.barTrack} x="0" y="0" width="100" height="100" />
               {vertical

@@ -14,6 +14,7 @@
 // name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
 import { useCan } from "../../../api/useCan";
 import { clockText } from "../../clockText";
+import { copyAddress } from "./DashboardHeader";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -63,6 +64,20 @@ import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewSt
 import { VariablesBar } from "./VariablesBar";
 import s from "./DashboardPage.module.css";
 
+/** A phone-wide window (the header's menu then carries Refresh, Copy link and Edit). */
+function usePhone(): boolean {
+  const query = "(max-width: 719px)";
+  const [on, setOn] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(query);
+    const change = () => setOn(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, []);
+  return on;
+}
+
 /** The keyboard is nowhere: on <body>, or on something that just went away. */
 const focusLost = () => { const a = document.activeElement; return a === null || a === document.body || !a.isConnected; };
 
@@ -70,7 +85,7 @@ const focusLost = () => { const a = document.activeElement; return a === null ||
 function UpdatedLine({ status }: { status: PanelStatusStore }) {
   const { updatedAt, updating } = usePanelStatus(status);
   const text = updating ? "Updating…" : updatedAt !== null ? `Read ${clockText(updatedAt)}` : null;
-  return <p className={s.updated} data-updating={updating || undefined}>{text}</p>;
+  return <span className={s.updated} data-updating={updating || undefined}>{text}</span>;
 }
 
 /**
@@ -923,15 +938,22 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (out.alert_changes.length > 0) reviews.enqueue(out.alert_changes, { focus: dashboardTab });
   };
   const copyAction: MenuAction = { label: "Copy dashboard…", onSelect: () => setAsking("copy") };
+  // On a phone the header keeps tabs, the time range and this menu; the rest of the row waits here.
+  const phone = usePhone();
+  const phoneActions: MenuAction[] = !phone ? [] : [
+    { label: "Refresh now", onSelect: refreshNow },
+    { label: "Copy link", onSelect: () => { void copyAddress(); } },
+    { label: ready ? "Copy to edit" : "Edit", onSelect: operator && !copyToEdit.busy ? edit : undefined },
+  ];
   const exportAction: MenuAction = { label: "Export as JSON", onSelect: () => { setUpdatedText(null); exporter.run("dashboard", dashboard.id, dashboard.title); } };
-  const actions: MenuAction[] = !operator ? [exportAction] : ready ? [copyAction, exportAction] : [
+  const actions: MenuAction[] = [...phoneActions, ...(!operator ? [exportAction] : ready ? [copyAction, exportAction] : [
     { label: "Rename…", onSelect: rename },
     copyAction,
     exportAction,
     ...(ownerName ? [{ label: `Import a dashboard into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
     ...(origin ? [{ label: "Update from source…", onSelect: askUpdate }] : []),
     { label: "Delete dashboard…", danger: true, onSelect: () => setAsking("delete") },
-  ];
+  ])];
   const client = useQueryClient();
   // Gone: its draft (whoever wrote it: the reader asked for it to go) and every edit session on
   // it, then the tab shows its owner, with the keyboard on the owner's heading.
@@ -962,12 +984,12 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
         timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
           note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />}
-        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
+        refreshControl={<><RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => {
             replace({ refresh: r });
             // In edit mode the interval is part of the draft, so Save keeps it with the dashboard.
             if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
-          }} />}
+          }} /><UpdatedLine status={ctx.status} /></>}
         editRef={editButton} canEdit={operator} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
@@ -1036,7 +1058,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         <DiscardDialog title={editing.base.title || dashboard.title} restoreFocusTo={askDiscard}
           onCancel={() => setAskDiscard(null)} onDiscard={() => editor.discard()} />
       )}
-      <UpdatedLine status={ctx.status} />
       {!ready && <OriginLine dashboardId={dashboard.id} />}
       {ready && <ReadyNote dashboard={dashboard} quiet={ctx.sourcesDown !== null} />}
       <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} className={s.content}>

@@ -27,20 +27,24 @@ export function headerWords(name: string, isLabel: boolean): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+const FRONT = ["label_", "app_kubernetes_io_", "kubernetes_io_", "k8s_io_", "helm_sh_"];
+
 /**
- * What a column's header shows: a long label is cut to its end ("component", not "Label app
- * kubernetes io component"), and keeps more of it while another label would read the same.
+ * What a column's header shows: the known front parts are dropped (label_app_kubernetes_io_managed_by
+ * is "Managed by"). When two headers would then read the same, those keep more (only label_ dropped).
+ * The full label stays as the cell's title.
  */
 export function headerShort(names: string[], i: number): string {
-  const parts = (n: string) => n.split(/[_.]+/).filter(Boolean);
-  const mine = parts(names[i]);
-  if (names[i].length <= 14 || mine.length < 2) return headerWords(names[i], true);
-  const tail = (n: string[], k: number) => n.slice(-k).join(" ");
-  let k = 1;
-  const clash = (k2: number) => names.some((o, j) => j !== i && tail(parts(o), k2) === tail(mine, k2));
-  while (k < mine.length && clash(k)) k++;
-  const text = tail(mine, k);
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  const at = (n: string, all: boolean) => {
+    let x = n;
+    for (let again = true; again;) {
+      again = false;
+      for (const p of all ? FRONT : FRONT.slice(0, 1)) if (x.startsWith(p) && x.length > p.length) { x = x.slice(p.length); again = true; }
+    }
+    return headerWords(x, true);
+  };
+  const mine = at(names[i], true);
+  return names.some((o, j) => j !== i && at(o, true).toLowerCase() === mine.toLowerCase()) ? at(names[i], false) : mine;
 }
 
 const blank = (v: string | number | null) => v === null || v === "";

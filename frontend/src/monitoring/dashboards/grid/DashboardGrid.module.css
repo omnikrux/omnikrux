@@ -425,7 +425,8 @@
 }
 
 .failure {
-  flex: 1;
+  /* The red edge is as tall as its text, not the panel. */
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -440,6 +441,7 @@
 /* No source of the dashboard answers and the page says why once: each panel only names its state,
    quietly (the banner carries the red), centred in the room the chart would take. */
 .failureCompact {
+  flex: 1;
   align-items: center;
   justify-content: center;
   overflow: hidden;

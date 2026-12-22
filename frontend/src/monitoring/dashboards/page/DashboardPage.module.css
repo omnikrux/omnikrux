@@ -614,12 +614,12 @@
 /* --- Under the header --------------------------------------------------------------------- */
 
 .updated {
-  min-height: 1.5em;
-  margin: 0;
-  padding: 7px 16px 0;
+  /* As wide as the longer of its two words, so Updating… and Read hh:mm:ss never move the row. */
+  min-width: 13ch;
   color: var(--ink-3);
   font: 11px/1.5 var(--okx-font-code);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .updated[data-updating] {
@@ -1021,8 +1021,13 @@
     padding: 10px 12px 28px;
   }
 
-  .updated {
-    padding: 7px 12px 0;
+  /* View mode: tabs, then the time range, the read time and More actions; refresh, Copy link and
+     Edit are in that menu. */
+  .header:not([data-editing]) .refresh,
+  .header:not([data-editing]) .copyLink,
+  .header:not([data-editing]) .copyNote,
+  .header:not([data-editing]) .controls > .edit {
+    display: none;
   }
 }
 

@@ -145,10 +145,10 @@ describe("the value column", () => {
 describe("header words for long labels", () => {
   it("shows the end of a long label and more of it while two would read the same", async () => {
     const { headerShort } = await import("./TableChart");
-    expect(headerShort(["pod_name", "label_app_kubernetes_io_component"], 0)).toBe("Pod name");
-    expect(headerShort(["pod_name", "label_app_kubernetes_io_component"], 1)).toBe("Component");
-    const two = ["label_app_kubernetes_io_name", "label_helm_sh_name"];
-    expect(headerShort(two, 0)).toBe("Io name");
-    expect(headerShort(two, 1)).toBe("Sh name");
+    const seven = ["label_app_kubernetes_io_component", "label_app_kubernetes_io_instance", "label_app_kubernetes_io_managed_by", "label_app_kubernetes_io_name", "label_app_kubernetes_io_part_of", "label_helm_sh_chart", "pod_name"];
+    expect(seven.map((_, i) => headerShort(seven, i))).toEqual(["Component", "Instance", "Managed by", "Name", "Part of", "Chart", "Pod name"]);
+    const same = ["instance", "label_app_kubernetes_io_instance"];
+    expect(headerShort(same, 0)).toBe("Instance");
+    expect(headerShort(same, 1)).toBe("App kubernetes io instance");
   });
 });

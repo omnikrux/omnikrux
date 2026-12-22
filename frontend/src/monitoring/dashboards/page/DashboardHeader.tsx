@@ -137,7 +137,14 @@ function copyByCommand(text: string): boolean {
   try { return document.execCommand("copy"); } catch { return false; } finally { field.remove(); }
 }
 
-/** Copies the address of the dashboard as it is now (range, refresh and variables included); the clipboard only, never a download. */
+/** Copies the address of the dashboard as it is now to the clipboard (never a download); true when it worked. */
+export async function copyAddress(): Promise<boolean> {
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clipboard) return copyByCommand(location.href);
+  try { await clipboard.writeText(location.href); return true; } catch { return copyByCommand(location.href); }
+}
+
+/** The Copy link button: the address of the dashboard as it is now (range, refresh and variables included). */
 function CopyLink() {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,11 +154,7 @@ function CopyLink() {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), next === "failed" ? 6000 : 1500);
   };
-  const copy = () => {
-    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-    if (!clipboard) return say(copyByCommand(location.href) ? "copied" : "failed");
-    clipboard.writeText(location.href).then(() => say("copied"), () => say(copyByCommand(location.href) ? "copied" : "failed"));
-  };
+  const copy = () => { void copyAddress().then((ok) => say(ok ? "copied" : "failed")); };
   return (
     <>
       <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}

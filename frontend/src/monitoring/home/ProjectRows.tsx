@@ -46,7 +46,7 @@ function Spark({ source, project, health, now }: { source: LinkOut | undefined; 
   const first = points[0][1];
   const last = points[points.length - 1][1];
   const t0 = end - HOURS * 3600;
-  const path = points.map(([t, v]) => `${(((t - t0) / (HOURS * 3600)) * 100).toFixed(1)},${(15 - Math.min(1, Math.max(0, v)) * 14).toFixed(1)}`).join(" ");
+  const path = points.map(([t, v]) => `${(((t - t0) / (HOURS * 3600)) * 100).toFixed(1)},${(8 + (1 - Math.min(1, Math.max(0, v))) * 7).toFixed(1)}`).join(" ");
   const tone = last >= 0.999 ? "var(--ok)" : last >= 0.5 ? "var(--warn)" : "var(--bad)";
   const words = `Scrape targets up, from the source ${source.source_name}, 0 to 100%, last ${HOURS} hours, from ${percent(first)} to ${percent(last)} now`;
   return (
