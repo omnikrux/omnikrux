@@ -672,7 +672,7 @@ async def share_account(account_id: str, body: SharesIn, request: Request) -> di
     """Replaces who the account is shared with. People must exist; groups are SSO names."""
     service = _service(request)
     account = await _account(request, account_id)
-    users = {u["id"] for u in await service.people.users()}
+    users = {u["id"] for u in await service.people.users() if u["kind"] != "removed"}
     shares = list({(s.kind, s.id): s.model_dump() for s in body.shared_with}.values())
     unknown = [s["id"] for s in shares if s["kind"] == "user" and s["id"] not in users]
     if unknown:

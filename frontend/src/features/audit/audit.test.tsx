@@ -49,6 +49,7 @@ function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: numbe
     if (url === "/api/clusters") return json(CLUSTERS);
     if (url === "/api/audit/chain") return json(chain);
     if (url === "/api/audit/clusters") return json([]);
+    if (url === "/api/hub/me") return json({ setup: false, user: { id: "u", name: "Ann" }, grants: [{ role: "auditor", app: "omnikrux" }], sso: false });
     const u = new URL(url, "http://x");
     urls.push(u);
     return json(pages(u));
@@ -351,6 +352,21 @@ describe("audit view", () => {
     expect(screen.getByText("+++ after").getAttribute("data-line")).toBe("meta");
     expect(screen.getByText("--- yaml").getAttribute("data-line")).toBe("remove");
     expect(screen.getByText("+++ added").getAttribute("data-line")).toBe("add");
+  });
+
+  it("tells a person without Auditor who to ask, reads nothing and offers no Try again", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      asked.push(url);
+      return url === "/api/hub/me"
+        ? json({ setup: false, user: { id: "u", name: "Ann" }, grants: [{ role: "viewer", app: "omnikrux" }], sso: false })
+        : json({ records: [], next_before: null });
+    }));
+    show();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You have Viewer on OmniKrux. This needs Auditor. Ask an administrator for Auditor on OmniKrux.");
+    expect(asked.some((u) => u.startsWith("/api/audit"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("load older pages with before cursor", async () => {
