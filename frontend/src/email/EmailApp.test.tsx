@@ -24,7 +24,7 @@ describe("EmailApp", () => {
     show();
     expect(await screen.findByText("Subject 1")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
-    expect(screen.getByText(/Updated 4\d s ago/)).toBeTruthy();
+    expect(screen.getByText("Updated just now")).toBeTruthy();
     expect(screen.getByText("Select a conversation to read it here.")).toBeTruthy();
   });
 
@@ -642,6 +642,31 @@ describe("EmailApp", () => {
     fireEvent.keyDown(document.body, { key: "z" });
     expect(await screen.findByText("Subject 1")).toBeTruthy();
     expect(fake.calls.some((c) => c.path === "/messages/actions")).toBe(false);
+  });
+
+  it("older read mails of a long conversation fold to one line, the newest and unread stay open", async () => {
+    installFakeEmailApi({ messages: [
+      message("m1", { from_name: "Old Ann", from_addr: "p1@x.test", unread: false, text: "first words" }),
+      message("m2", { from_name: "Mid Bob", from_addr: "p2@x.test", unread: true }),
+      message("m3", { from_name: "New Cy", from_addr: "p3@x.test", unread: false }),
+    ] });
+    show();
+    await openFirst();
+    const fold = await screen.findByRole("button", { name: "Show the message from Old Ann" });
+    expect(screen.getByLabelText("Message from Mid Bob")).toBeTruthy();
+    expect(screen.getByLabelText("Message from New Cy")).toBeTruthy();
+    fireEvent.click(fold);
+    expect(await screen.findByLabelText("Message from Old Ann")).toBeTruthy();
+  });
+
+  it("a mail the list does not hold opens from its address, and an unknown one says so and keeps the address", async () => {
+    window.location.hash = "#/email/inbox?open=acc_1%7Ct9";
+    try {
+      installFakeEmailApi({ conversations: [conversation(1)] });
+      show();
+      expect(await screen.findByLabelText("Conversation")).toBeTruthy();
+      expect(window.location.hash).toContain("open=");
+    } finally { window.location.hash = ""; }
   });
 
   it("closing the tab inside the Undo window still sends the Archive", async () => {

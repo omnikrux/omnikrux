@@ -9,6 +9,7 @@ from omnikrux.email.models import HeaderRow
 from omnikrux.email.providers import Endpoints
 from tests.email.fakegraph import FakeGraph
 from tests.email.fakehub import account, oauth_creds
+from tests.signin import as_person
 
 ADDRESS = "ops@northwind.example.com"
 
@@ -237,3 +238,31 @@ def test_text_of_a_crlf_mail_keeps_the_signature_line():
     raw = b"From: a@example.com\r\nContent-Type: text/plain\r\n\r\nHi\r\n\r\n-- \r\nSig\r\n"
     shown = mail.read_message(raw, account_id="acc_1", message_id="m", allow_images=False)
     assert shown["text"] == "Hi\n\n-- \nSig\n"
+
+
+async def test_a_viewer_opening_a_shared_mailbox_marks_nothing_read(graph_app, fake_hub):
+    graph_app.graph.add(subject="Shared")
+    (row,) = await synced(graph_app)
+    body = {"account_id": "acc_1", "thread_id": row["thread_id"]}
+    viewer = as_person("email", "viewer")
+    fake_hub.accounts[0]["mine"] = False  # shared with this person by its owner
+    assert (await graph_app.post("/api/email/threads-read", json=body, headers=viewer)).json() == {
+        "done": 0
+    }
+    assert (await cached(graph_app))[0].unread
+    fake_hub.accounts[0]["mine"] = True  # their own mailbox still marks read
+    assert (await graph_app.post("/api/email/threads-read", json=body, headers=viewer)).json() == {
+        "done": 1
+    }
+
+
+async def test_an_operator_on_a_shared_mailbox_still_marks_read(graph_app, fake_hub):
+    graph_app.graph.add(subject="Shared")
+    (row,) = await synced(graph_app)
+    body = {"account_id": "acc_1", "thread_id": row["thread_id"]}
+    fake_hub.accounts[0]["mine"] = False
+    assert (
+        await graph_app.post(
+            "/api/email/threads-read", json=body, headers=as_person("email", "operator")
+        )
+    ).json() == {"done": 1}

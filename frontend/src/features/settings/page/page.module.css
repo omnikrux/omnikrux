@@ -6,13 +6,13 @@
 
 .section { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px 32px; padding: 22px 0; border-top: 1px solid var(--okx-border); }
 .section > div:first-child h3 { margin: 0; font-size: 14px; font-weight: 650; }
-.section > div:first-child p { margin: 5px 0 0; color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.5; }
+.section > div:first-child p { margin: 5px 0 0; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }
 .body { min-width: 0; display: grid; gap: 12px; align-content: start; }
 
 .card { background: var(--okx-surface-2); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); min-width: 0; }
 .pad { padding: 16px 18px; display: grid; gap: 16px; }
 .footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--okx-border); }
-.status { margin-right: auto; color: var(--okx-text-muted); font-size: 12.5px; }
+.status { margin-right: auto; color: var(--okx-text-muted); font-size: 13px; }
 .status[data-problem] { color: var(--okx-danger); }
 .card .footer button.save { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); font-weight: 600; min-height: 32px; padding: 0 13px; border-radius: 10px; }
 .card .footer button.save:disabled { opacity: 1; background: var(--okx-surface-3); border-color: var(--okx-border); color: var(--okx-text-muted); cursor: default; }
@@ -21,12 +21,12 @@
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-height: 58px; padding: 10px 18px; }
 .row + .row, .card > .pad + .row { border-top: 1px solid var(--okx-border); }
 .label { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
-.label small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
+.label small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
 .control { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 /* A field inside a card pad: label above, hint below, in the same sizes everywhere. */
 .field { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
-.field > small, .hint { font-size: 12.5px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
+.field > small, .hint { font-size: 13px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
 .field :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; max-width: 420px; min-height: 36px; padding: 7px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: 400 13px var(--okx-font-ui); box-sizing: border-box; }
 .field :is(input, select, textarea):focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .field textarea { max-width: none; min-height: 84px; resize: vertical; }
@@ -40,13 +40,13 @@
 /* Lists: one card of rows. The identity (avatar, name, a muted line) on the left, a status chip, the main control and the "…" menu on the right. */
 .who { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 260px; }
 .who > div { min-width: 0; }
-.who b { display: block; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
-.who small { display: block; margin-top: 2px; color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.who b { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.who small { display: block; margin-top: 2px; color: var(--okx-text-muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .avatar { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--okx-surface-3); font-size: 13px; font-weight: 700; }
 button.more { display: inline-flex; align-items: center; justify-content: center; width: 30px; min-height: 28px; padding: 0; flex: none; }
 .empty { display: grid; justify-items: start; gap: 12px; padding: 20px 18px; color: var(--okx-text-muted); line-height: 1.5; }
 .empty p { margin: 0; max-width: 72ch; }
-.subhead { padding: 8px 18px; background: var(--okx-surface-1); border-bottom: 1px solid var(--okx-border); color: var(--okx-text-faint); font-size: 12.5px; }
+.subhead { padding: 8px 18px; background: var(--okx-surface-1); border-bottom: 1px solid var(--okx-border); color: var(--okx-text-faint); font-size: 13px; }
 .card > .subhead:first-child { border-radius: var(--okx-radius-lg) var(--okx-radius-lg) 0 0; }
 .row + .subhead { border-top: 1px solid var(--okx-border); }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

@@ -24,6 +24,7 @@ export interface MailMessage {
   message_id: string; from_name: string; from_addr: string; to: string[]; cc: string[]; bcc: string[]; sent_at: string | null;
   html: string | null; text: string | null; blocked_images: number; attachments: Attachment[]; invite: Invite | null;
   error: string | null; // set when Email can't read this message safely; the rest is empty
+  unread?: boolean; // not read yet on the server: the reader keeps it open
 }
 export interface Template { id: number; name: string; shortcut: string; body: string }
 export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject?: string; to?: string }

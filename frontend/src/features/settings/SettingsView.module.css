@@ -7,7 +7,7 @@
 .page { max-width: 1280px; padding: 22px 28px 56px; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 .section { position: relative; scroll-margin-top: 24px; margin-bottom: 36px; min-width: 0; }
-.section h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.section h2 { margin: 0; font-size: 20px; font-weight: 650; }
 .section > h2 { margin-bottom: 14px; }
 /* Section head: title, an optional "?" and, pushed right, one action. */
 .sh { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; min-height: 36px; }
@@ -18,8 +18,8 @@ ul.group { margin: 0; list-style: none; }
 .line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-height: 56px; padding: 6px 0; border-bottom: 1px solid var(--okx-border); font-size: 14px; }
 .line:last-child { border-bottom: 0; }
 .lab { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.lab small { display: block; margin-top: 2px; color: var(--okx-text-muted); font-size: 12.5px; font-weight: 400; }
-.val { color: var(--okx-text-muted); font-size: 13.5px; }
+.lab small { display: block; margin-top: 2px; color: var(--okx-text-muted); font-size: 13px; font-weight: 400; }
+.val { color: var(--okx-text-muted); font-size: 14px; }
 .acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .page .formCard { max-width: none; padding: 16px 18px; }
 .notice { margin: 0; padding: 14px 18px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); color: var(--okx-text-muted); line-height: 1.5; }
@@ -91,7 +91,7 @@ ul.group { margin: 0; list-style: none; }
   border-color: transparent;
   background: transparent;
   color: var(--ink-3);
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
 }
 .page .more[aria-expanded="true"] { background: var(--surf-2); color: var(--focus); border-color: var(--rule); }

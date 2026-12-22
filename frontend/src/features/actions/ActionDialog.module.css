@@ -319,6 +319,13 @@
 .go:disabled,
 .danger:disabled {
   opacity: 0.45;
+}
+
+.go:disabled {
+  color: var(--okx-text-on-accent);
+}
+
+.danger:disabled {
   color: var(--bg);
 }
 
