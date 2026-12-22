@@ -848,8 +848,8 @@ def test_shown_diff_leaves_out_last_applied_but_the_audit_copy_keeps_it():
         "kind": "ConfigMap",
         "metadata": {"name": "a", "annotations": {LAST_APPLIED: "{}", "keep": "1"}},
     }
-    shown = render_diff(spec, Planned(title="t", before=obj, after=obj))
+    shown = render_diff(spec, Planned(title="t", before=obj, after=obj, apply_label="Save"))
     assert LAST_APPLIED not in shown.before and "keep" in shown.before
     assert LAST_APPLIED in obj["metadata"]["annotations"]  # the plan's own object is untouched
-    kept = render_diff(spec, Planned(title="t", before=obj, after=obj), audit=True)
+    kept = render_diff(spec, Planned(title="t", before=obj, after=obj, apply_label="Save"), audit=True)
     assert LAST_APPLIED in kept.before
