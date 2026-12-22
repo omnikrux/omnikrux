@@ -987,6 +987,14 @@ async def save_draft(
                     )
             if sum(len(u.data) for u in carried + uploads) > compose.LIMIT:
                 raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+        thread = None
+        if draft_id and not (reply_to and mode != "new"):  # keep the old draft's thread headers
+            try:
+                head = await asyncio.to_thread(mail.parse, await provider.draft(draft_id))
+                if head["In-Reply-To"]:
+                    thread = (str(head["In-Reply-To"]), str(head["References"] or ""))
+            except (ProviderError, mail.Unreadable):
+                pass  # an old draft that is gone or unreadable has no thread to keep
         original = None
         if reply_to and mode != "new":
             try:
@@ -1002,6 +1010,7 @@ async def save_draft(
             uploads=carried + uploads,
             now=state.now(),
             tz=tz,
+            thread=thread,
         )
         return await provider.save_draft(message, draft_id)
 
@@ -1214,6 +1223,20 @@ async def schedule(body: ScheduleIn, request: Request) -> dict:
     return {"id": job_id}
 
 
+def row_state(row: JobRow) -> dict:
+    """`pending`, `missed` or `failed`, and for the last two the sentence that says why."""
+    if row.state not in ("missed", "unsure", "failed"):
+        return {"state": "pending"}
+    stored = json.loads(row.note or "{}").get("reason")
+    if row.state == "failed":
+        why = "OmniKrux tried several times and could not send it."
+    elif row.state == "unsure":
+        why = "OmniKrux restarted while sending it, so it may have gone out. Check Sent first."
+    else:
+        why = stored or "It was more than an hour late, so it was held back."
+    return {"state": "failed" if row.state == "failed" else "missed", "reason": why}
+
+
 @router.get("/scheduled")
 async def scheduled(request: Request) -> dict:
     mine = [a["id"] for a in await hub_accounts(request)]
@@ -1239,12 +1262,29 @@ async def scheduled(request: Request) -> dict:
                 "draft_id": r.message_id,
                 "due_at": iso(r.due_at.replace(tzinfo=UTC)),
                 "tz": r.tz,
-                "state": "missed" if r.state in ("missed", "unsure", "failed") else "pending",
-                **json.loads(r.note or "{}"),
+                **row_state(r),
+                **{k: v for k, v in json.loads(r.note or "{}").items() if k != "reason"},
             }
             for r in rows
         ]
     }
+
+
+class RescheduleIn(BaseModel):
+    due_at: datetime
+    tz: str
+
+
+@router.put("/scheduled/{job_id}")
+async def change_time(job_id: int, body: RescheduleIn, request: Request) -> dict:
+    """`{"result": "changed" | "gone" | "running"}`; the job stays one job, never passing through
+    Drafts, and a mail being sent is not touched."""
+    await job_in_reach(request, job_id)
+    try:
+        result = await request.app.state.jobs.reschedule(job_id, body.due_at, body.tz)
+    except TimeInPast:
+        raise in_past() from None
+    return {"result": result}
 
 
 @router.post("/scheduled/{job_id}/send-now")

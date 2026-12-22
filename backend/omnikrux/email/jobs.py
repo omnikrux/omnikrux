@@ -120,20 +120,27 @@ class Jobs:
             session.add(row)
         return row.id
 
-    async def _claim(self, job_id: int, states=("pending", "missed")) -> JobRow | None:
+    async def _claim(
+        self, job_id: int, states=("pending", "missed"), *, due_by: datetime | None = None
+    ) -> JobRow | None:
+        """`due_by` makes the claim fail when the job's time was moved after the caller looked."""
         async with self.sessions() as session, session.begin():
-            result = await session.execute(
-                update(JobRow)
-                .where(JobRow.id == job_id, JobRow.state.in_(states))
-                .values(state="running")
-            )
+            query = update(JobRow).where(JobRow.id == job_id, JobRow.state.in_(states))
+            if due_by is not None:
+                query = query.where(JobRow.due_at <= due_by)
+            result = await session.execute(query.values(state="running"))
             if result.rowcount != 1:
                 return None
             return await session.get(JobRow, job_id)
 
-    async def _set(self, job_id: int, state: str) -> None:
+    async def _set(self, job_id: int, state: str, reason: str | None = None) -> None:
         async with self.sessions() as session, session.begin():
-            await session.execute(update(JobRow).where(JobRow.id == job_id).values(state=state))
+            row = await session.get(JobRow, job_id)
+            if row is None:
+                return
+            row.state = state
+            if reason:  # shown under a Missed or Failed row
+                row.note = json.dumps({**json.loads(row.note or "{}"), "reason": reason})
 
     async def _drop(self, job_id: int) -> None:
         async with self.sessions() as session, session.begin():
@@ -306,6 +313,27 @@ class Jobs:
         await self._sent(job_id)
         return "sent"
 
+    async def reschedule(self, job_id: int, due_at: datetime, tz: str) -> str:
+        """Moves a waiting, missed or failed mail to a new time: `changed`, `gone` or `running`.
+        One conditional update, so a tick that claims the job first and this never both win."""
+        due = self._due(due_at, tz)
+        async with self.sessions() as session, session.begin():
+            result = await session.execute(
+                update(JobRow)
+                .where(
+                    JobRow.id == job_id,
+                    JobRow.kind == "send_later",
+                    JobRow.state.in_(("pending", "missed", "failed")),
+                )
+                .values(due_at=due, tz=tz, state="pending")
+            )
+            changed = result.rowcount == 1
+            row = None if changed else await session.get(JobRow, job_id)
+        if changed:
+            self._fails.pop(job_id, None)
+            return "changed"
+        return "running" if row is not None and row.kind == "send_later" else "gone"
+
     async def discard(self, job_id: int) -> str:
         """`discarded`, `gone` (no such job) or `running` (being sent: not discarded)."""
         async with self.sessions() as session:
@@ -351,7 +379,7 @@ class Jobs:
             )
             ids = [(row.id, row.kind, row.account_id) for row in rows]
         for job_id, kind, account in ids:
-            job = await self._claim(job_id, ("pending",))
+            job = await self._claim(job_id, ("pending",), due_by=self.state.now())
             if job is None:
                 continue
             try:
@@ -393,7 +421,7 @@ class Jobs:
             await self._set(job.id, "pending")
             return
         except NoRecipient:
-            await self._set(job.id, "missed")
+            await self._set(job.id, "missed", "It has no recipient.")
             await self._say(
                 f"Not sent: the mail due at {at} has no recipient",
                 level="warning",
@@ -411,7 +439,9 @@ class Jobs:
                     account=job.account_id,
                 )
             elif getattr(error, "code", "") in ("auth_failed", "rejected", *GIVE_UP):
-                await self._set(job.id, "missed")
+                await self._set(
+                    job.id, "missed", "The mail server refused it, or the sign-in has expired."
+                )
                 await self._say(
                     f"Not sent: it was due at {at}",
                     level="warning",

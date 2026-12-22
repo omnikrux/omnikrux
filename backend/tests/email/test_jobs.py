@@ -370,3 +370,60 @@ async def test_unsnoozing_by_hand_does_not_mark_the_mail_as_new(app, clock):
     assert (await app.delete(f"/api/email/snooze/{job}")).status_code == 204
     inbox = [m for m in app.graph.messages.values() if m["_folder"] == "f-inbox"]
     assert len(inbox) == 2 and all(m["isRead"] for m in inbox)
+
+
+async def change_time(client, job, at, tz="UTC"):
+    return await client.put(f"/api/email/scheduled/{job}", json={"due_at": at.isoformat(), "tz": tz})
+
+
+async def test_change_time_moves_the_job_and_sends_once_at_the_new_time(app, clock):
+    did, job = await schedule(app)
+    later = NINE + timedelta(hours=3)
+    assert (await change_time(app, job, later)).json() == {"result": "changed"}
+    (row,) = await listed(app)
+    assert row["id"] == job and row["draft_id"] == did and row["due_at"].startswith("2026-12-10T12")
+    clock.t = NINE
+    await app.email.state.jobs.run_due()
+    assert not app.graph.sent
+    clock.t = later
+    await app.email.state.jobs.run_due()
+    await app.email.state.jobs.run_due()
+    assert len(app.graph.sent) == 1 and not await listed(app)
+
+
+async def test_change_time_brings_a_missed_mail_back_to_waiting(app, clock):
+    _, job = await schedule(app)
+    clock.t = NINE + timedelta(hours=2)
+    await app.email.state.jobs.run_due()
+    (row,) = await listed(app)
+    assert row["state"] == "missed" and row["reason"]
+    assert (await change_time(app, job, clock.t + timedelta(hours=1))).status_code == 200
+    (row,) = await listed(app)
+    assert row["state"] == "pending" and "reason" not in row
+
+
+async def test_change_time_refuses_the_past_and_a_mail_being_sent(app, clock):
+    _, job = await schedule(app)
+    refused = await change_time(app, job, NINE - timedelta(hours=2))
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "time_in_past"
+    await app.email.state.jobs._set(job, "sending")
+    answer = await change_time(app, job, NINE + timedelta(hours=1))
+    assert answer.json() == {"result": "running"}
+    assert (await change_time(app, 9999, NINE + timedelta(hours=1))).json() == {"result": "gone"}
+
+
+async def test_change_time_at_the_moment_it_is_due_never_gives_two_mails(app, clock):
+    for _ in range(5):
+        _, job = await schedule(app)
+    clock.t = NINE
+    later = NINE + timedelta(hours=2)
+    jobs = app.email.state.jobs
+    await asyncio.gather(
+        jobs.run_due(),
+        *[change_time(app, j["id"], later) for j in await listed(app)],
+        jobs.run_due(),
+    )
+    clock.t = later
+    await jobs.run_due()
+    await jobs.run_due()
+    assert len(app.graph.sent) == 5 and not await listed(app)  # one mail for each job
