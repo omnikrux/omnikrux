@@ -45,7 +45,7 @@ export function AssistantSettings() {
           {mayAdd ? <SettingsCard><Pick onPick={setAdding} admin={admin} /></SettingsCard>
             : <SettingsCard><p className={h.sm}>No provider is set up yet. Ask an administrator to add one.</p></SettingsCard>}
         </SettingsSection>
-        : prov.isSuccess ? <SettingsSection title="Providers" hint="What answers the assistant's questions."><SettingsCard padded={false}>{list.map(q => <ProviderRows key={q.id} p={q} admin={admin} />)}</SettingsCard></SettingsSection> : null}
+        : prov.isSuccess ? <SettingsSection title="Providers" hint={admin ? "What answers the assistant's questions." : "What answers the assistant's questions. Ask an administrator to change the team's providers."}><SettingsCard padded={false}>{list.map(q => <ProviderRows key={q.id} p={q} admin={admin} />)}</SettingsCard></SettingsSection> : null}
       {!empty && !prov.isPending && <Usage admin={admin} list={list} />}
       {admin && <Rules />}
     </SettingsPage>

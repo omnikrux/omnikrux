@@ -175,6 +175,12 @@ it("the subscription link closes the drawer first, then moves to Connect your ow
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+it("someone who is not an administrator is told who to ask about the team's providers", async () => {
+  can.mockImplementation((_g, _a, role) => role !== "admin");
+  page();
+  expect(await screen.findByText(/Ask an administrator to change the team's providers/)).toBeTruthy();
+});
+
 it("someone who is not an administrator is told who can add a server on your own network", async () => {
   can.mockImplementation((_g, _a, role) => role !== "admin");
   broken.personal = true;
