@@ -17,9 +17,11 @@ import styles from "./Calendar.module.css";
 import EventPanel from "./events/EventPanel";
 import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
+import { distinctColours } from "./colours";
 import { parseCalendarHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
-import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, weekStart, type Resize } from "./time";
+import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, threeDays, weekStart, type Resize } from "./time";
+import { useNarrow } from "./useNarrow";
 import AgendaView from "./views/AgendaView";
 import { dayItems, type ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
@@ -35,6 +37,8 @@ const AGENDA_DAYS = 14;
 const WIDE_DAYS = 60;
 /** How long a move may wait for the calendar before it is taken back. */
 const MOVE_TIMEOUT = 30_000;
+/** How long an Undo notice stays; it waits while the pointer or the keyboard is on it. */
+const UNDO_MS = 20_000;
 
 function stored<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : fallback; } catch { return fallback; }
@@ -45,11 +49,14 @@ function keep(key: string, value: unknown): void {
 
 // A phone is too narrow for seven day columns, so it opens on the agenda unless a view was chosen before.
 const narrow = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
-const KIT = ["var(--okx-green)", "var(--okx-blue)", "var(--okx-cyan)", "var(--okx-violet)", "var(--okx-warning)"];
-
-/** Each calendar gets the next colour of the kit, so events can be told apart whatever the provider reports. */
-function distinctColours(calendars: CalendarOut[]): Record<string, string | null | undefined> {
-  return Object.fromEntries(calendars.map((c, i) => [c.key, KIT[i % KIT.length]]));
+/** "23 Dec" for the day an event starts on. */
+const shortDay = (start: string, allDay: boolean, zone: string) => (allDay ? new Date(`${start.slice(0, 10)}T00:00:00Z`) : new Date(start)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: allDay ? "UTC" : zone });
+/** Where a move put an event: "Wed 23 Dec, 11:00 to 11:30". */
+function whenText(t: Times, e: EventOut, zone: string): string {
+  if (e.all_day) { const f = (v: string) => new Date(`${v.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }); return f(t.start); }
+  const o = (x: Intl.DateTimeFormatOptions) => new Date(t.start).toLocaleString("en-GB", { ...x, timeZone: zone });
+  const clock = (v: string) => new Date(v).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
+  return `${o({ weekday: "short", day: "numeric", month: "short" })}, ${clock(t.start)} to ${clock(t.end)}`;
 }
 
 const startOf = (day: string, zone: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 0, 0, zone).toISOString(); };
@@ -60,9 +67,10 @@ function shiftMonth(day: string, by: number): string {
   return d.toISOString().slice(0, 8) + "01";
 }
 
-function rangeOf(view: View, anchor: string, wide = false): { days: string[]; month: string } {
+function rangeOf(view: View, anchor: string, wide = false, phone = false): { days: string[]; month: string } {
   const month = anchor.slice(0, 7);
   if (view === "day") return { days: [anchor], month };
+  if (view === "week" && phone) return { days: threeDays(anchor), month };
   if (view === "week") { const s = weekStart(anchor); return { days: Array.from({ length: 7 }, (_, i) => addDays(s, i)), month }; }
   if (view === "month") return { days: monthGrid(month), month };
   return { days: Array.from({ length: wide ? WIDE_DAYS : AGENDA_DAYS }, (_, i) => addDays(anchor, i)), month };
@@ -122,6 +130,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   // The agenda looks further ahead only when a search found nothing in the days shown, and only while that search lasts.
   const [widen, setWiden] = useState(false);
   const setOptions = (o: Options) => { keep("omnikrux.calendar.options", o); if (o.query !== options.query) setWiden(false); setOptionsState(o); };
+  const [hold, setHold] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone?: "bad"; undo?: () => void } | null>(null);
   const [pick, setPick] = useState<{ event: EventOut; days: number; minutes: number; resize: Resize; keyboard?: boolean } | null>(null);
   // The chip that opened the "Which events?" question gets the focus back when it closes.
@@ -141,26 +150,29 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   });
   // A move notice is only worth an Undo for a while: later the event may have changed again.
   useEffect(() => {
-    if (!notice || notice.tone === "bad") return;
-    const id = window.setTimeout(() => setNotice(null), 8_000);
+    if (!notice || notice.tone === "bad" || hold) return;
+    const id = window.setTimeout(() => setNotice(null), UNDO_MS);
     return () => window.clearTimeout(id);
-  }, [notice]);
-  useEffect(() => setNotice(n => (n?.tone === "bad" ? n : null)), [tab]);
+  }, [notice, hold]);
+  useEffect(() => { if (!notice) setHold(false); }, [notice]);
+  // The notice stays across tabs: its Undo is still what the person may want.
   const [panel, setPanel] = useState<{ event: EventOut | null; slot?: { day: string; time: string } } | null>(null);
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
 
-  const { days, month } = rangeOf(view, anchor, widen && options.query.trim() !== "");
+  const phone = useNarrow();
+  const { days, month } = rangeOf(view, anchor, widen && options.query.trim() !== "", phone);
+  const span = (v: View) => (v === "week" ? (phone ? 3 : 7) : v === "day" ? 1 : AGENDA_DAYS);
   const first = days[0], last = days[days.length - 1];
   const events = useEvents(startOf(first, zone), startOf(addDays(last, 1), zone));
   // The pages either side are fetched ahead, so Previous and Next show at once.
   useEffect(() => {
     for (const dir of [-1, 1] as const) {
-      const near = view === "month" ? shiftMonth(anchor, dir) : addDays(anchor, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS));
-      const r = rangeOf(view, near).days;
+      const near = view === "month" ? shiftMonth(anchor, dir) : addDays(anchor, dir * span(view));
+      const r = rangeOf(view, near, false, phone).days;
       void client.prefetchQuery(eventsQuery(startOf(r[0], zone), startOf(addDays(r[r.length - 1], 1), zone)));
     }
-  }, [client, view, anchor, zone]);
+  }, [client, view, anchor, zone, phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const tasks = useTasks();
   const windows = useWindows(first, last);
   const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
@@ -204,10 +216,15 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   // Tasks, checklists, rota and windows are Calendar's own: their changes never wait on a calendar server.
   const refresh = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => q.queryKey[1] !== "events" });
   // An event save changes the events, its reminder and the notices, nothing else: the other lists are not asked again.
-  const refreshEvents = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status", "event-rule"].includes(q.queryKey[1] as string) });
+  // The open event's own rule is marked old but not asked again: after "this and following" its key no longer exists.
+  const refreshEvents = () => { void client.invalidateQueries({ queryKey: ["calendar", "event-rule"], refetchType: "none" }); return client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status"].includes(q.queryKey[1] as string) }); };
   // shortcut: the undo recreates title, time and text only (not the reminder or notes), and a series is not undoable; upgrade when delete moves to the server as a trash.
-  const deleted = (e: EventOut) => {
-    if (e.series_id) { setNotice({ text: `Deleted "${e.title}". A repeating event can't be put back from here.` }); return; }
+  const deleted = (e: EventOut, scope: Scope) => {
+    if (e.series_id) {
+      const what = scope === "this" ? `the ${shortDay(e.start, e.all_day, zone)} occurrence of "${e.title}"` : scope === "following" ? `"${e.title}" from ${shortDay(e.start, e.all_day, zone)} on` : `all of "${e.title}"`;
+      setNotice({ text: `Deleted ${what}. A repeating event can't be put back from here.` });
+      return;
+    }
     const at = e.calendar.indexOf("/");
     const back = () => createEvent(e.calendar.slice(0, at), e.calendar.slice(at + 1), { title: e.title, all_day: e.all_day, start: e.start, end: e.end, description: e.description, location: e.location, repeat: null, zone })
       .then(() => { setNotice({ text: `Put "${e.title}" back as a new event. Its guests, reminder and note are not restored.` }); return refreshEvents(); })
@@ -234,7 +251,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const write = (e: EventOut, scope: Scope, next: Times, seen: Times, back?: Times, undoing = false, verb = "Moved") => {
     const job = ++jobs.current.last;
     setMove(e.key, { ...next, job });
-    setNotice({ text: undoing ? `Put "${e.title}" back.` : `${verb} "${e.title}".`, undo: back ? () => write(e, scope, back, next, undefined, true, verb) : undefined });
+    setNotice({ text: undoing ? `Put "${e.title}" back to ${whenText(next, e, zone)}.` : `${verb} "${e.title}" to ${whenText(next, e, zone)}.`, undo: back ? () => write(e, scope, back, next, undefined, true, verb) : undefined });
     const at = e.calendar.indexOf("/");
     jobs.current.pending += 1;
     jobs.current.chain = jobs.current.chain.then(async () => {
@@ -280,7 +297,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     const seen = { start: e.start, end: e.end };
     write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen, false, resize ? "Resized" : "Moved");
   };
-  const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
+  const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * span(view))));
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
     zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
@@ -344,7 +361,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
             <button type="button" className={`${styles.btn} ${styles.sideToggle}`} onClick={() => { setSideOpen(false); document.querySelector<HTMLElement>(`.${styles.sideToggle}[aria-expanded]`)?.focus(); }}>Close calendars</button>
             <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.newBtn}`} disabled={events.isPending || !!needs} title={needs ?? undefined} onClick={() => { setSideOpen(false); setPanel({ event: null, slot: newSlot() }); }}>New event</button>
             <MiniMonth anchor={anchor} today={today} onMonth={by => setAnchor(a => shiftMonth(a, by))} onPick={(day, keyboard) => { setAnchor(day); if (!keyboard) setSideOpen(false); }} />
-            <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} />
+            <CalendarList loading={events.isPending} colours={colours} calendars={calendars} hidden={hidden} now={now} kept={kept} options={options} onToggle={toggle} onKept={toggleKept} onOptions={setOptions} onOpenSettings={settings} onRetry={() => void events.refetch()} />
           </aside>
           <div className={`${styles.island} ${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
             <div className={styles.alerts}>
@@ -378,7 +395,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Previous" onClick={() => step(-1)}>‹</button>
               <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Next" onClick={() => step(1)}>›</button>
               <h2 className={styles.range}>{heading(view, days, month)}</h2>
-              {(events.isPlaceholderData || events.data?.syncing) && <span className={styles.updating} role="status">Updating</span>}
+              {(events.isPlaceholderData || (events.data?.syncing && events.data.events.length === 0)) && <span className={styles.updating} role="status">Updating</span>}
               <div className={`${styles.seg} ${styles.push}`} role="group" aria-label="View">
                 {VIEWS.map(([v, label]) => <button key={v} type="button" aria-pressed={view === v} title={`${label} (${v[0]})`} onClick={() => setView(v)}>{label}</button>)}
               </div>
@@ -430,7 +447,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         </div>
       )}
       {/* The status region is always in the page, so a screen reader announces the text when it changes. */}
-      <div role="status" className={notice && !pick && notice.tone !== "bad" ? styles.notice : undefined} style={notice && !pick && notice.tone !== "bad" ? undefined : { position: "absolute" }} data-tone={notice?.tone}>{notice && !pick && notice.tone !== "bad" && noticeBody}</div>
+      <div role="status" onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)} className={notice && !pick && notice.tone !== "bad" ? styles.notice : undefined} style={notice && !pick && notice.tone !== "bad" ? undefined : { position: "absolute" }} data-tone={notice?.tone}>{notice && !pick && notice.tone !== "bad" && noticeBody}</div>
       {notice && !pick && notice.tone === "bad" && (
         <div className={styles.notice} role="alert" data-tone="bad">
           {noticeBody}

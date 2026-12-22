@@ -158,6 +158,7 @@ def test_accounts_for_lists_missing(hub):
         "state": "connected",
         "needs": ["mail.send"],
         "missing": ["calendar"],
+        "mine": False,
     }
     for_email = hub.internal("GET", "/internal/accounts?app=email").json()["accounts"]
     assert [a["id"] for a in for_email] == [google]

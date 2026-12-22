@@ -811,3 +811,61 @@ def test_other_hosts_the_server_names_are_checked_too(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: metadata)
     with pytest.raises(socket.gaierror, match=blocked_hosts.REFUSED):
         checked.getaddrinfo("p01.rebind.test", 80, socket.AF_UNSPEC, socket.SOCK_STREAM)
+
+
+async def test_a_save_says_it_is_newer_in_the_stored_file(dav):
+    """X128 F10: DTSTAMP moves to now and SEQUENCE goes up on every save, invited or not."""
+    made = await dav.provider.create(dav.ops, timed(1, 14, "Retro"))
+    path = made.id.partition("|")[0]
+
+    def text() -> str:
+        return httpx.get(path, auth=("ana", "x")).text.replace("\r\n ", "")
+
+    first = await asyncio.to_thread(text)
+    await dav.provider.update(dav.ops, made.id, timed(1, 15, "Retro moved"), "this")
+    second = await asyncio.to_thread(text)
+    seq = lambda t: int(
+        next((l for l in t.splitlines() if l.startswith("SEQUENCE:")), "SEQUENCE:0")[9:]
+    )
+    stamp = lambda t: next(l for l in t.splitlines() if l.startswith("DTSTAMP"))
+    assert seq(second) == seq(first) + 1
+    assert stamp(second) != "DTSTAMP:20261201T000000Z"
+    assert stamp(second) != stamp(first)
+
+
+def test_a_calendar_is_writable_only_when_the_server_says_so():
+    """X128 F2: read from the privilege set; a server that does not say keeps it usable."""
+    from caldav.elements.dav import CurrentUserPrivilegeSet
+
+    from omnikrux.calendar.providers.caldav import _can_write
+
+    tag = CurrentUserPrivilegeSet.tag
+
+    class Cal:
+        def __init__(self, got):
+            self.got = got
+
+        def get_properties(self, _):
+            if isinstance(self.got, Exception):
+                raise self.got
+            return self.got
+
+    assert _can_write(Cal({tag: ["{DAV:}read", "{DAV:}write"]}))
+    assert _can_write(Cal({tag: ["{DAV:}all"]}))
+    assert not _can_write(
+        Cal({tag: ["{DAV:}read", "{urn:ietf:params:xml:ns:caldav}read-free-busy"]})
+    )
+    assert _can_write(Cal({}))
+    assert _can_write(Cal(OSError("no answer")))
+
+
+def test_a_403_is_not_the_password():
+    """X128 F2: 403 means the account may not do it; only 401 means sign in again."""
+    from caldav.lib import error
+
+    from omnikrux.calendar.providers.caldav import _mapped
+
+    denied, wrong = error.AuthorizationError(), error.AuthorizationError()
+    denied.status, wrong.status = 403, 401
+    assert _mapped(denied).code == "rejected" and "password" not in _mapped(denied).message
+    assert _mapped(wrong).code == "sign_in_expired"

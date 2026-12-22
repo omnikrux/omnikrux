@@ -235,6 +235,31 @@
   .header[data-editing] > .controls > button {
     padding-inline: 8px;
   }
+
+  /* Viewing: the same two rows, so the views keep their place when Edit is pressed. */
+  .header:not([data-editing]) {
+    display: grid;
+    grid-template-columns: minmax(min(14rem, 100%), 1fr) auto;
+  }
+
+  .header:not([data-editing]) > * {
+    grid-column: 1 / -1;
+  }
+
+  .header:not([data-editing]) > .heading {
+    grid-column: 1;
+  }
+
+  .header:not([data-editing]) > .controls {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    justify-content: flex-end;
+  }
+
+  .header:not([data-editing]) > .tabs {
+    justify-self: start;
+  }
 }
 
 /* Edit mode: the owner gives way first (cut with an ellipsis; its title has all of it), so the
@@ -415,8 +440,11 @@
 }
 
 .edit[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 1;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
 }
 
 .edit[aria-disabled="true"]:hover {
@@ -586,12 +614,12 @@
 /* --- Under the header --------------------------------------------------------------------- */
 
 .updated {
-  min-height: 1.5em;
-  margin: 0;
-  padding: 7px 16px 0;
+  /* As wide as the longer of its two words, so Updating… and Read hh:mm:ss never move the row. */
+  min-width: 13ch;
   color: var(--ink-3);
   font: 11px/1.5 var(--okx-font-code);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .updated[data-updating] {
@@ -993,8 +1021,13 @@
     padding: 10px 12px 28px;
   }
 
-  .updated {
-    padding: 7px 12px 0;
+  /* View mode: tabs, then the time range, the read time and More actions; refresh, Copy link and
+     Edit are in that menu. */
+  .header:not([data-editing]) .refresh,
+  .header:not([data-editing]) .copyLink,
+  .header:not([data-editing]) .copyNote,
+  .header:not([data-editing]) .controls > .edit {
+    display: none;
   }
 }
 
@@ -1054,4 +1087,62 @@
   color: var(--warn);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.menuNote {
+  margin: 4px 0 0;
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--rule);
+  max-width: 260px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* More controls: only on a phone, in edit mode. */
+.sheetButton {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  .header button,
+  .header .chip {
+    min-height: 44px;
+  }
+
+  .tab {
+    min-height: 44px;
+  }
+
+  /* Edit mode on a phone: one row with Save dashboard and More; Undo, Variables, Suggestions,
+     Discard, the time range, refresh and the views wait in the sheet More opens. */
+  .header[data-editing] > .controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .header[data-editing] > .controls > [data-keep] {
+    margin-right: auto;
+  }
+
+  .header[data-editing] > .controls > .sheetButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--surf);
+    color: var(--ink);
+    font: inherit;
+  }
+
+  .header[data-editing]:not([data-sheet]) > .controls > :not([data-keep], .sheetButton),
+  .header[data-editing]:not([data-sheet]) > .tabs {
+    display: none;
+  }
+
+  .header[data-editing] .title {
+    white-space: nowrap;
+  }
 }

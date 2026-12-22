@@ -108,7 +108,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
           )}
         </div>
         {side}
-        {error && <p id="panel-error" className={styles.err} role="alert" style={{ margin: "0 16px" }}>{error.text}</p>}
+        {error && <p id="panel-error" className={styles.err} role="alert" style={{ margin: "12px 16px 0" }}>{error.text}</p>}
         {footer && <div className={styles.panelFoot}>{footer}</div>}
       </form>
     </aside>

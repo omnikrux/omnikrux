@@ -340,8 +340,23 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
       await waitFor(() => expect(calls.find(c => c.method === "POST" && c.url === "/api/calendar/events")?.body).toMatchObject({ account_id: "acc_g", calendar_id: "ops", event: { title: "Standup", start: ev().start, end: ev().end, location: "Room 4" } }));
       expect(await screen.findByText(/Put "Standup" back/)).toBeTruthy();
-      act(() => { vi.advanceTimersByTime(8_100); });
+      act(() => { vi.advanceTimersByTime(20_100); });
       expect(screen.queryByText(/Put "Standup" back/)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps the Undo notice while the pointer is on it (F4)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      await deleteOne();
+      await userEvent.click(await screen.findByRole("button", { name: "Yes, delete event" }));
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      fireEvent.mouseEnter(undo.closest("[role=status]")!);
+      act(() => { vi.advanceTimersByTime(40_000); });
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeNull();
+      fireEvent.mouseLeave(undo.closest("[role=status]")!);
+      act(() => { vi.advanceTimersByTime(20_100); });
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     } finally { vi.useRealTimers(); }
   });
 
@@ -377,7 +392,7 @@ describe("Calendar C13: requests, remembered tab, delete toast", () => {
   it("offers no Undo after deleting one occurrence of a series", async () => {
     await deleteOne({ series_id: "s1" });
     await userEvent.click(await screen.findByRole("button", { name: "Delete this event" }));
-    expect(await screen.findByText(/Deleted "Standup". A repeating event can't be put back/)).toBeTruthy();
+    expect(await screen.findByText(/Deleted the .+ occurrence of "Standup". A repeating event can't be put back/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 

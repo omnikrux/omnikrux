@@ -53,7 +53,7 @@ export default function WeekStrip({ d, days, items }: { d: ViewData; days: strin
       })}
       {hidden > 0 && (
         <button type="button" className={styles.stripMore} style={{ gridColumn: 1, gridRow: LINES }} aria-expanded={more} onClick={() => setMore(m => !m)}>
-          {more ? "Fewer" : `+${hidden}`}<span className={styles.sr}>{more ? " rows" : " more freezes, maintenance or on-call"}</span>
+          {more ? "Fewer" : `${hidden} more`}<span className={styles.sr}>{more ? " rows" : " of freezes, maintenance or on-call"}</span>
         </button>
       )}
     </div>

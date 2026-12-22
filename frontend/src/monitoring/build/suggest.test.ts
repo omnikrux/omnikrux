@@ -235,7 +235,7 @@ describe("suggestion legends", () => {
     ], [streamOf("level", ["error"]), streamOf("app", ["a"])]), levelField: "level" }).map((c) => [c.key, c]));
     expect(s.requestRate.legend).toBe("{{route}}");
     expect(s.errorRate.legend).toBe("Error rate");
-    expect(s.latencyP95.legend).toBe("p95 latency");
+    expect(s.latencyP95.legend).toBe("Latency, p95");
     expect(s.memoryByPod.legend).toBe("{{namespace}} {{pod}}");
     expect(s.logVolume.legend).toBe("{{level}}");
     for (const c of Object.values(s)) expect(c.legend).not.toMatch(/rate\(|\{app/);

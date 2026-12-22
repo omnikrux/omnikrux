@@ -11,6 +11,7 @@ export const PANEL_COPY = {
   empty: "No data in this time range.",
   unreachable: "Source unreachable",
   error: "Query error",
+  notRead: "Can't read this panel",
   big: "Too much data",
 } as const;
 
@@ -55,9 +56,11 @@ export function PanelFailure({ kind, reason, onRetry, compact = false }: {
       </div>
     );
   }
+  // The service itself didn't answer (the hub's "… is not responding"): the query isn't wrong.
+  const title = kind === "error" && reason !== undefined && /is not responding\.?$/.test(reason) ? PANEL_COPY.notRead : PANEL_COPY[kind];
   return (
     <div className={s.failure} data-kind={kind}>
-      <h3 className={s.failureTitle}>{PANEL_COPY[kind]}</h3>
+      <h3 className={s.failureTitle}>{title}</h3>
       {reason && <p className={s.failureReason}>{reason}</p>}
       {onRetry && <button type="button" className={s.retry} onClick={onRetry}>Try again</button>}
     </div>

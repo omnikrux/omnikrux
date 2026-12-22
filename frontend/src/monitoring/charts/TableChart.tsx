@@ -27,6 +27,26 @@ export function headerWords(name: string, isLabel: boolean): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+const FRONT = ["label_", "app_kubernetes_io_", "kubernetes_io_", "k8s_io_", "helm_sh_"];
+
+/**
+ * What a column's header shows: the known front parts are dropped (label_app_kubernetes_io_managed_by
+ * is "Managed by"). When two headers would then read the same, those keep more (only label_ dropped).
+ * The full label stays as the cell's title.
+ */
+export function headerShort(names: string[], i: number): string {
+  const at = (n: string, all: boolean) => {
+    let x = n;
+    for (let again = true; again;) {
+      again = false;
+      for (const p of all ? FRONT : FRONT.slice(0, 1)) if (x.startsWith(p) && x.length > p.length) { x = x.slice(p.length); again = true; }
+    }
+    return headerWords(x, true);
+  };
+  const mine = at(names[i], true);
+  return names.some((o, j) => j !== i && at(o, true).toLowerCase() === mine.toLowerCase()) ? at(names[i], false) : mine;
+}
+
 const blank = (v: string | number | null) => v === null || v === "";
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -110,7 +130,7 @@ function TableList({ panel, table }: { panel: TablePanel; table: TableData }) {
               onClick={() => toggle(i)}
               onKeyDown={onKey(i)}
             >
-              <span className={styles.thText} title={headerWords(name, i < valueFrom)}>{headerWords(name, i < valueFrom)}</span>
+              <span className={styles.thText} title={headerWords(name, i < valueFrom)}>{i < valueFrom ? headerShort(table.columns.slice(0, valueFrom), i) : headerWords(name, false)}</span>
               <span className={styles.sortMark} aria-hidden="true">
                 {sort && sort.column === i ? (sort.descending ? "▾" : "▴") : ""}
               </span>

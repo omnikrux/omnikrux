@@ -903,3 +903,45 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* The last value column stays in view when label columns push the table wider than its panel. */
+.th.num:last-child,
+.td.num:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--surf);
+}
+
+/* One series: the panel is the box, so the tile draws none of its own. */
+.statTile:only-child,
+.gaugeTile:only-child {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* The gauge fills its panel; the number sits inside the arc. */
+.gaugeTile {
+  position: relative;
+}
+
+.gauge {
+  max-width: none;
+}
+
+.gaugeText {
+  position: absolute;
+  bottom: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Every bar has the same name: the panel title says it, each row shows only its value. */
+.barsH[data-nameless] .barItem {
+  grid-template-columns: 1fr auto;
+}
+
+.barsH[data-nameless] .barName,
+.barsV[data-nameless] .barName {
+  display: none;
+}
