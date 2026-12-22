@@ -146,6 +146,10 @@ async def test_rows_carry_their_document_number_and_text_with_a_secret_masked(en
     assert [r["number"] for r in found] == [1, 2]
     assert "name: c" in found[0]["document"]
     assert "hunter2" not in found[1]["document"]
+    odd = await rows(
+        env, "apiVersion: v2\nkind: Secret\nmetadata: {name: s}\nstringData: {password: hunter2}"
+    )
+    assert "hunter2" not in (odd[0]["document"] or "")
 
 
 async def test_a_secret_is_created_without_its_value_reaching_the_audit(env):

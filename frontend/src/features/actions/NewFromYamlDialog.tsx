@@ -219,6 +219,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       <h2 id={`${id}-title`} className={cd.title}>{title}</h2>
       {chosen?.environment === "production" && !outcomes && <p className={ad.production}><span className={`${ad.env} ${ad.prod}`}>Production</span> This is a production cluster.</p>}
 
+      <div className={ad.scroll}>
       {writing ? <>
         <div className={s.fields}>
           {clusters.length > 1 && <label>Cluster
@@ -271,6 +272,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
         </ul>
         {asks && !outcomes && <ReasonField value={reason} onChange={setReason} onEnter={() => void create()} disabled={creating} />}
       </>}
+      </div>
 
       <div className={`${ad.actions} ${s.footer}`}>
         {!writing && (outcomes === null || failedAt >= 0) && <button type="button" className={`${ad.btn} ${ad.again}`} onClick={back} disabled={creating}>Back to the YAML</button>}

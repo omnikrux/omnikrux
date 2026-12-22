@@ -994,6 +994,6 @@ describe("a key only Operator may use", () => {
     for (const label of ["Edit", "Scale", "Restart", "Delete"]) {
       expect((screen.getByRole("menuitem", { name: new RegExp(`^${label}`) }) as HTMLButtonElement).disabled).toBe(true);
     }
-    expect(screen.getAllByText("You have Viewer here. Changing needs Operator.")).toHaveLength(1);
+    expect(screen.getAllByText(/This needs Operator/)).toHaveLength(1);
   });
 });

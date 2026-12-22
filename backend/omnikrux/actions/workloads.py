@@ -194,9 +194,7 @@ class RestartAction:
         strategy = _strategy(spec, live)
         return Planned(
             title=f"Restart {spec.kind} {target.name}",
-            summary=[
-                f"Restarts every pod, following its update strategy ({strategy})."
-            ],
+            summary=[f"Restarts every pod, following its update strategy ({strategy})."],
             warnings=[w for w, on in ((PAUSED, paused), (ON_DELETE, strategy == "OnDelete")) if on],
             before=live,
             after=after,
@@ -298,26 +296,33 @@ def _differs(running: dict, other: dict) -> str:
         ann = (t.get("metadata") or {}).get("annotations")
         if isinstance(ann, dict):
             ann.pop(RESTARTED_AT, None)
+            if not ann:  # an empty map and a missing one are the same template
+                del t["metadata"]["annotations"]
     if a == b:
         return "only a restart"
     parts: list[str] = []
     ca = (a.get("spec") or {}).get("containers") or []
     cb = (b.get("spec") or {}).get("containers") or []
     for label, keys in _CONTAINER_PARTS:
-        if len(ca) != len(cb) or any(
-            x.get(k) != y.get(k) for x, y in zip(ca, cb) for k in keys
-        ):
+        if len(ca) != len(cb) or any(x.get(k) != y.get(k) for x, y in zip(ca, cb) for k in keys):
             parts.append(label)
     covered = {k for _, keys in _CONTAINER_PARTS for k in keys}
-    if len(ca) != len(cb) or any(
-        {k: v for k, v in x.items() if k not in covered} != {k: v for k, v in y.items() if k not in covered}
-        for x, y in zip(ca, cb)
-    ) or {k: v for k, v in (a.get("spec") or {}).items() if k != "containers"} != {
-        k: v for k, v in (b.get("spec") or {}).items() if k != "containers"
-    }:
+    if (
+        len(ca) != len(cb)
+        or any(
+            {k: v for k, v in x.items() if k not in covered}
+            != {k: v for k, v in y.items() if k not in covered}
+            for x, y in zip(ca, cb)
+        )
+        or {k: v for k, v in (a.get("spec") or {}).items() if k != "containers"}
+        != {k: v for k, v in (b.get("spec") or {}).items() if k != "containers"}
+    ):
         parts.append("settings")
-    if (a.get("metadata") or {}) != (b.get("metadata") or {}):
-        parts.append("labels")
+    for label in ("labels", "annotations"):
+        if ((a.get("metadata") or {}).get(label) or {}) != (
+            (b.get("metadata") or {}).get(label) or {}
+        ):
+            parts.append(label)
     return ", ".join(parts) or "settings"
 
 
@@ -362,9 +367,7 @@ class RollbackAction:
         rolled_back = _without_hash((sets[wanted].get("spec") or {}).get("template") or {})
         return Planned(
             title=title,
-            summary=[
-                f"Rolls back from revision {current} to revision {wanted}."
-            ],
+            summary=[f"Rolls back from revision {current} to revision {wanted}."],
             before=template,
             after=rolled_back,
             apply_label="Roll back",

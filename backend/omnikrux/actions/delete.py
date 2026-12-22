@@ -311,7 +311,9 @@ class DeleteAction:
         counted = re.fullmatch(r"Its (\d+) pods? (?:are|is) deleted too\.", line or "")
         if counted:  # one sentence for the object and its pods
             n = int(counted[1])
-            summary = [f"Deletes {spec.kind} {target.name} and its {n} {'pod' if n == 1 else 'pods'}."]
+            summary = [
+                f"Deletes {spec.kind} {target.name} and its {n} {'pod' if n == 1 else 'pods'}."
+            ]
         else:
             summary = [f"Deletes {spec.kind} {target.name}.", *([line] if line else [])]
         warnings = [warning] if warning else []

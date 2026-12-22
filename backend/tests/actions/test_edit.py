@@ -109,7 +109,9 @@ async def test_edit_conflict_when_changed_since_opened(env):
     # Changed on purpose (X111c F1): the first review plans against the object as it is now,
     # with the amber note, instead of refusing; only an apply after the review is refused.
     r = await plan_edit(env, edited(obj, replicas=4))
-    assert r.status_code == 200 and any("changed while you were editing" in w for w in r.json()["warnings"])
+    assert r.status_code == 200 and any(
+        "changed while you were editing" in w for w in r.json()["warnings"]
+    )
     assert all(w["query"] for w in puts(env))  # only the dry run was sent
 
     # Changed after the review: the PUT carries the reviewed resourceVersion and is refused.
@@ -309,3 +311,15 @@ def test_edit_size_cap_survives_half_a_character():
         _parse(chr(0xD800) + "x" * (2 * 1024 * 1024))
 
     assert refused.value.status == 413
+
+
+def test_a_rebased_save_keeps_the_live_last_applied_copy():
+    from omnikrux.actions.edit import _keep_live_last_applied
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    mine = {"annotations": {LAST_APPLIED: "old", "team": "a"}}
+    _keep_live_last_applied(mine, {"metadata": {"annotations": {LAST_APPLIED: "new"}}})
+    assert mine["annotations"] == {LAST_APPLIED: "new", "team": "a"}
+    only = {"annotations": {LAST_APPLIED: "old"}}
+    _keep_live_last_applied(only, {"metadata": {}})
+    assert "annotations" not in only

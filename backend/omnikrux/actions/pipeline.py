@@ -52,6 +52,7 @@ from omnikrux.resources.kinds import (
     target_problem,
 )
 from omnikrux.resources.yaml_out import (
+    LAST_APPLIED,
     diff_text,
     is_secret_resource,
     mask_env_values,
@@ -372,16 +373,19 @@ class PlanStore:
 # --- diffs --------------------------------------------------------------------------------
 
 
-LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
-
-
 def _without_last_applied(obj: dict) -> dict:
     """What the review shows leaves out the kubectl bookkeeping copy of the whole object; what is
     sent to the cluster and what the audit keeps are untouched (this copy is for display only)."""
     notes = (obj.get("metadata") or {}).get("annotations")
     if not isinstance(notes, dict) or LAST_APPLIED not in notes:
         return obj
-    out = {**obj, "metadata": {**obj["metadata"], "annotations": {k: v for k, v in notes.items() if k != LAST_APPLIED}}}
+    out = {
+        **obj,
+        "metadata": {
+            **obj["metadata"],
+            "annotations": {k: v for k, v in notes.items() if k != LAST_APPLIED},
+        },
+    }
     if not out["metadata"]["annotations"]:
         del out["metadata"]["annotations"]
     return out

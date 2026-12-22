@@ -30,4 +30,7 @@ describe("readOnlyRuns", () => {
   it("finds nothing in a plain document", () => {
     expect(readOnlyRuns("kind: ConfigMap\nmetadata:\n  name: c\n")).toEqual([]);
   });
+  it("leaves a ConfigMap's own data keys alone", () => {
+    expect(readOnlyRuns("kind: ConfigMap\nmetadata:\n  name: c\ndata:\n  generation: \"3\"\n  uid: x\n")).toEqual([]);
+  });
 });

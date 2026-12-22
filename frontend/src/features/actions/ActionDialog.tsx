@@ -21,10 +21,11 @@ const DESTRUCTIVE = new Set(["delete", "drain", "evict", "uninstall"]);
 /**
  * Where a review's focus starts: never on the button that writes to the cluster, so an Enter
  * pressed as it opens cancels. The name field wherever a name must be typed (it applies nothing
- * until the name matches exactly), Cancel otherwise and when the change can't be applied.
+ * until the name matches exactly), Cancel otherwise and when the change can't be applied. A
+ * Monitoring uninstall keeps its own rule: it opens on Cancel.
  */
-export function reviewFocus(plan: Pick<Plan, "blocked" | "confirm_text">): "cancel" | "typed" {
-  return plan.confirm_text !== null && plan.blocked.length === 0 ? "typed" : "cancel";
+export function reviewFocus(plan: Pick<Plan, "action" | "blocked" | "confirm_text">): "cancel" | "typed" {
+  return plan.confirm_text !== null && plan.action !== "uninstall" && plan.blocked.length === 0 ? "typed" : "cancel";
 }
 
 /** The line under the typed field: why the button is off, in words. */
@@ -140,7 +141,7 @@ export function ActionDialog({
       await onReview(params);
       return true;
     } catch (err) {
-      setError({ message: failure(err), review: params === undefined || params.rebase === true });
+      setError({ message: failure(err), review: params === undefined });
       return false;
     } finally {
       setPhase("idle");
@@ -266,7 +267,7 @@ export function ActionDialog({
       disabled={!canApply}
       extra={
         error?.review && (
-          <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review(plan.action === "edit" ? { rebase: true } : undefined)} disabled={busy}>
+          <button type="button" className={`${s.btn} ${s.again}`} onClick={() => void review()} disabled={busy}>
             {phase === "reviewing" ? "Reviewing…" : "Review again"}
           </button>
         )

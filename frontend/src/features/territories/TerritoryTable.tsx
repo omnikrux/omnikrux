@@ -404,7 +404,7 @@ export const TerritoryTable = memo(function TerritoryTable({
         id: action,
         heading: first && group < 2 ? (group === 0 ? "Look" : "Change") : undefined,
         divider: first && group > 0 ? true : undefined,
-        note: action === noteAt && reason !== null ? "You have Viewer here. Changing needs Operator." : undefined,
+        note: action === noteAt ? reason ?? undefined : undefined,
       };
       if (action === "open-split") {
         menuItems.push({

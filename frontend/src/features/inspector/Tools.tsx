@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { failure, HttpError } from "../../api/http";
+import { failure } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
@@ -77,7 +77,7 @@ export function useTools({
   const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
   // Why a button is off, said once in a visible line under the toolbar and tied to each off button.
   const whyId = useId();
-  const why = denied ?? (noEarlier && tools.includes("rollback") ? "No earlier revision to roll back to." : null);
+  const why = tools.length === 0 ? null : denied ?? (noEarlier && tools.includes("rollback") ? "No earlier revision to roll back to." : null);
   const [open, setOpen] = useState<"edit" | "scale" | "rollback" | "forward" | null>(null);
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
@@ -88,7 +88,6 @@ export function useTools({
   const opener = useRef<Element | null>(null);
   /** The editor's text differs from the YAML editing began with. */
   const unsaved = useRef(false);
-  const editMoved = useRef(false); // the object changed while editing: the next review plans against the live one
   const shownYaml = useRef<string | undefined>(undefined);
   const baseYaml = useRef<string | undefined>(undefined); // the YAML as it was when the editor opened
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
@@ -125,7 +124,6 @@ export function useTools({
     setOutcome(null);
     setForwardId(null);
     setUnsavedNote(false);
-    editMoved.current = false;
   }
 
   /** Plans a change on this object; true when it was applied (and what it did is shown). */
@@ -143,7 +141,6 @@ export function useTools({
       setOutcome(done);
       return true;
     } catch (err) {
-      if (action === "edit" && err instanceof HttpError && err.status === 409) editMoved.current = true;
       if (current()) setError(failure(err));
       return false;
     } finally {
@@ -377,7 +374,7 @@ export function useTools({
         onDiscard={close}
         onReview={(text) => {
           setUnsavedNote(false);
-          void request("edit", "edit", { yaml: text, base: baseYaml.current, ...(editMoved.current ? { rebase: true } : {}) }).then((applied) => applied && close());
+          void request("edit", "edit", { yaml: text, base: baseYaml.current }).then((applied) => applied && close());
         }}
       />
     ) : null;
@@ -394,8 +391,6 @@ export function useTools({
     ),
     editor,
     onKey,
-    canEdit: denied === null && tools.includes("edit"),
-    edit: () => run("edit"),
     /**
      * The YAML editor is open: nothing may switch away from the YAML tab by key (it is shown only
      * there, so the unsaved text would go with it). Ruling R36.

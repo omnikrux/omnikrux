@@ -301,16 +301,6 @@ describe("action dialog", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 
-  it("review again of an edit asks to rebase onto the live object", async () => {
-    serve({ "POST /api/actions/p1/apply": [{ status: 409, body: { detail: "Deployment web changed since you reviewed this change. Review it again." } }] });
-    const onReview = vi.fn(() => Promise.resolve());
-    wrap(<ActionDialog plan={plan({ action: "edit", apply_label: "Save" })} onDone={vi.fn()} onReview={onReview} />);
-    fireEvent.click(button("Save", dialog()));
-    await waitFor(() => expect(button("Review again", dialog())).toBeTruthy());
-    fireEvent.click(button("Review again", dialog()));
-    expect(onReview).toHaveBeenCalledWith({ rebase: true });
-  });
-
   it("an expired plan offers review again too", async () => {
     const expired = "This change expired or was already applied. Review it again.";
     serve({ "POST /api/actions/p1/apply": [{ status: 404, body: { detail: expired } }] });
@@ -407,7 +397,7 @@ describe("action dialog", () => {
     const onDone = vi.fn();
     wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", confirm_text: "web" })} onDone={onDone} onReview={vi.fn()} />);
     const field = screen.getByLabelText("Type web to confirm");
-    expect(reviewFocus({ blocked: [], confirm_text: "web" })).toBe("typed");
+    expect(reviewFocus({ action: "delete", blocked: [], confirm_text: "web" })).toBe("typed");
     expect(document.activeElement).toBe(field);
     expect(field.getAttribute("aria-describedby")).toBeTruthy();
     expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toBe("Delete stays off until you type web exactly.");
@@ -2195,9 +2185,9 @@ describe("install and uninstall reviews", () => {
   });
 
   it("an uninstall review opens on Cancel", () => {
-    expect(reviewFocus({ blocked: [], confirm_text: null })).toBe("cancel");
-    // Changed on purpose (X111c): where a name must be typed, focus starts in that field for every action.
-    expect(reviewFocus({ blocked: [], confirm_text: "monitoring" })).toBe("typed");
+    expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: null })).toBe("cancel");
+    expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: "monitoring" })).toBe("cancel");
+    expect(reviewFocus({ action: "install", blocked: [], confirm_text: "monitoring" })).toBe("typed");
     wrap(<ActionDialog plan={install({ action: "uninstall", apply_label: "Uninstall", title: "Uninstall monitoring tools" })} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(document.activeElement).toBe(button("Cancel", dialog()));
     expect(button("Uninstall", dialog()).className).toMatch(/danger/);

@@ -13,6 +13,7 @@ import json
 import re
 from typing import Literal
 
+import yaml
 from fastapi import HTTPException, Request
 from kubernetes_asyncio.client import ApiClient
 from kubernetes_asyncio.client.exceptions import ApiException
@@ -239,8 +240,8 @@ async def review_create(body: ReviewIn, request: Request) -> ReviewOut:
         metadata = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
         name = _text(metadata.get("name"))
         try:
-            shown = dump_yaml(doc)
-        except Exception:  # a value YAML cannot hold: the row says so below
+            shown = dump_yaml(doc, secret=kind == "Secret")  # masked even when apiVersion is wrong
+        except yaml.YAMLError:  # a value YAML cannot hold: the row says so below
             shown = None
         row = Row(kind=kind or "Document", name=name, number=number, document=shown)
         rows.append(row)

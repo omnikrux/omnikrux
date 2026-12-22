@@ -46,7 +46,11 @@ const LAST_APPLIED = /^ {4}kubectl\.kubernetes\.io\/last-applied-configuration:/
 export function readOnlyRuns(text: string): { from: number; to: number }[] {
   const lines = text.split("\n");
   const runs: { from: number; to: number }[] = [];
+  // Only inside the top-level metadata block: a ConfigMap's own `uid` or `generation` key is data.
+  let inMetadata = false;
   for (let i = 0; i < lines.length; i++) {
+    if (/^\S/.test(lines[i])) inMetadata = /^metadata:/.test(lines[i]);
+    if (!inMetadata) continue;
     const server = SERVER_KEYS.test(lines[i]);
     if (!server && !LAST_APPLIED.test(lines[i])) continue;
     let end = i;

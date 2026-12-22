@@ -278,9 +278,7 @@ async def test_restart_sets_restarted_at_annotation(env, monkeypatch):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["title"] == "Restart Deployment web"
-    assert body["summary"] == [
-        "Restarts every pod, following its update strategy (RollingUpdate)."
-    ]
+    assert body["summary"] == ["Restarts every pod, following its update strategy (RollingUpdate)."]
     assert body["warnings"] == [] and body["apply_label"] == "Restart"
     assert RESTARTED_AT not in body["diff"]["before"] and RESTARTED_AT in body["diff"]["after"]
 
@@ -320,9 +318,7 @@ async def test_restart_sets_restarted_at_annotation(env, monkeypatch):
     obj["spec"]["template"]["metadata"]["annotations"] = {"team": "web", RESTARTED_AT: "old"}
     env.fakes["dev-a"].objects["statefulsets.apps"][("demo", "web")] = obj
     r = await plan(env, "restart", kind_key="statefulsets.apps")
-    assert r.json()["summary"] == [
-        "Restarts every pod, following its update strategy (OnDelete)."
-    ]
+    assert r.json()["summary"] == ["Restarts every pod, following its update strategy (OnDelete)."]
     assert r.json()["warnings"] == [
         "With the OnDelete update strategy, pods restart only when you delete them."
     ]
@@ -382,8 +378,18 @@ def test_differs_names_the_parts_and_a_restart_alone():
     assert _differs(running, template(restarted="t0")) == "only a restart"
     assert _differs(running, template()) == "only a restart"
     assert _differs(running, template(image="a:2")) == "image"
-    assert _differs(running, template(image="a:2", env=[{"name": "A", "value": "1"}])) == "image, environment"
+    assert (
+        _differs(running, template(image="a:2", env=[{"name": "A", "value": "1"}]))
+        == "image, environment"
+    )
     assert _differs(running, template(label="y")) == "labels"
+    bare = {
+        "metadata": {"labels": {"app": "x"}},
+        "spec": {"containers": [{"name": "c", "image": "a:1"}]},
+    }
+    assert _differs(running, bare) == "only a restart"  # no annotations key at all
+    noted = {**bare, "metadata": {**bare["metadata"], "annotations": {"a": "b"}}}
+    assert _differs(bare, noted) == "annotations"
 
 
 async def test_revisions_listed_newest_first(env):

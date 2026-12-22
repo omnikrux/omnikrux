@@ -27,7 +27,7 @@ from omnikrux.actions.pipeline import (
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import KindSpec
-from omnikrux.resources.yaml_out import SERVER_FIELDS, is_secret_resource
+from omnikrux.resources.yaml_out import LAST_APPLIED, SERVER_FIELDS, is_secret_resource
 from omnikrux.yaml_aliases import AliasFound, NoAliases
 
 CHANGED_IN_BETWEEN = (
@@ -130,7 +130,9 @@ def _leaves(node: object, path: str = "") -> dict[str, object]:
 def _changed_fields(before: dict, after: dict) -> list[str]:
     """The paths that differ between two versions of an object, names only, never values."""
     a, b = _leaves(_reviewed(before)), _leaves(_reviewed(after))
-    return sorted(f for f in a.keys() | b.keys() if a.get(f) != b.get(f) and f != "metadata.resourceVersion")
+    return sorted(
+        f for f in a.keys() | b.keys() if a.get(f) != b.get(f) and f != "metadata.resourceVersion"
+    )
 
 
 def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live: dict) -> list[str]:
@@ -144,13 +146,35 @@ def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live:
     if base is not None:
         old, mine, now = (_leaves(_reviewed(o)) for o in (base, body, live))
         same = sorted(
-            f for f in old.keys() | mine.keys() | now.keys()
-            if mine.get(f) != old.get(f) and now.get(f) != old.get(f) and mine.get(f) != now.get(f)
+            f
+            for f in old.keys() | mine.keys() | now.keys()
+            if mine.get(f) != old.get(f)
+            and now.get(f) != old.get(f)
+            and mine.get(f) != now.get(f)
             and f != "metadata.resourceVersion"
         )
         if same:
-            notes.append(SAME_FIELD.format(fields=", ".join(same[:5]) + (" and more" if len(same) > 5 else "")))
+            notes.append(
+                SAME_FIELD.format(
+                    fields=", ".join(same[:5]) + (" and more" if len(same) > 5 else "")
+                )
+            )
     return notes
+
+
+def _keep_live_last_applied(metadata: dict, live: dict) -> None:
+    """The review hides kubectl's last-applied copy, so a rebased save must not replace the live
+    one with the copy the YAML was opened with: it keeps what the cluster has now."""
+    notes = dict(metadata.get("annotations") or {})
+    now = ((live.get("metadata") or {}).get("annotations") or {}).get(LAST_APPLIED)
+    if now is None:
+        notes.pop(LAST_APPLIED, None)
+    else:
+        notes[LAST_APPLIED] = now
+    if notes:
+        metadata["annotations"] = notes
+    else:
+        metadata.pop("annotations", None)
 
 
 class EditAction:
@@ -188,15 +212,17 @@ class EditAction:
                     CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name)
                 )
             version, rebased = live_version, True
+            _keep_live_last_applied(metadata, live)
         metadata["resourceVersion"] = str(version)  # typed unquoted, YAML reads a number
         dry_run = await call_json(
             api, "PUT", path, timeout=REQUEST_TIMEOUT, query=(("dryRun", "All"),), body=body
         )
-        where = f"{target.namespace}/{target.name}" if target.namespace else target.name
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
             summary=["Saves the edited YAML."],
-            warnings=_moved_notes(spec, target, params, body, live) if rebased else [],
+            warnings=await asyncio.to_thread(_moved_notes, spec, target, params, body, live)
+            if rebased
+            else [],
             blocked=[NOTHING_CHANGES] if _reviewed(live) == _reviewed(dry_run) else [],
             before=live,
             after=dry_run,
