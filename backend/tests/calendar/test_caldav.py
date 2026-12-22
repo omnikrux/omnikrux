@@ -10,6 +10,7 @@ from caldav import DAVClient
 
 from omnikrux.calendar.providers import EventIn, ProviderError
 from omnikrux.calendar.providers.caldav import CalDavCalendar, costly
+from omnikrux.config import Settings
 from tests.calendar.radicale_server import radicale
 
 T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
@@ -188,6 +189,24 @@ async def test_unreachable_server_is_plain(cal):
     with pytest.raises(ProviderError) as err:
         await CalDavCalendar("acc_x", cal.app.state.accounts).calendars()
     assert err.value.code == "unreachable"
+
+
+async def test_loopback_in_a_container_says_what_to_type(cal, monkeypatch):
+    # X101 work-R3: the same words in Calendar as in the hub's Test
+    monkeypatch.setattr("omnikrux.config.get_settings", lambda: Settings(in_container=True))
+    cal.hub.creds["acc_x"] = {
+        "kind": "password",
+        "provider": "caldav",
+        "username": "a",
+        "password": "b",
+        "caldav": {"url": "http://127.0.0.1:9/ana/"},
+    }
+    with pytest.raises(ProviderError) as err:
+        await CalDavCalendar("acc_x", cal.app.state.accounts).calendars()
+    assert (
+        err.value.message
+        == "Could not reach the CalDAV server. 127.0.0.1 is OmniKrux's own container, not this computer: to reach this computer, use host.docker.internal."
+    )
 
 
 async def test_moved_occurrence_can_be_found_and_moved_again(dav):

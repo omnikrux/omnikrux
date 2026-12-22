@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import httpx
 from sqlalchemy import select
 
+from omnikrux.config import Settings
 from omnikrux.hub.models import AccountRecord
 from tests.monitoring.fake_receivers import serve_fake_smtp
 from tests.monitoring.fakes import _server_ssl, make_tls_material
@@ -148,6 +149,16 @@ def test_unreachable_server(hub):
         "message": f"Couldn't connect to 127.0.0.1:{port}. Check the address and the port.",
     }
     assert _rows(hub) == []
+
+
+def test_unreachable_loopback_in_a_container_says_what_to_type(hub, monkeypatch):
+    # X101 work-R3: in a container 127.0.0.1 is OmniKrux itself, not the person's computer
+    monkeypatch.setattr("omnikrux.config.get_settings", lambda: Settings(in_container=True))
+    port = _closed_port()
+    answer = hub.post("/api/hub/accounts/password/test", json=_imap_body(port, port))
+    assert answer.json()["receiving"]["message"] == (
+        f"Couldn't connect to 127.0.0.1:{port}. Check the address and the port. 127.0.0.1 is OmniKrux's own container, not this computer: to reach this computer, use host.docker.internal."
+    )
 
 
 def test_caldav_checked(hub):

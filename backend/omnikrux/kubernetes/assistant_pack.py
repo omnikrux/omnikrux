@@ -2,18 +2,24 @@
 over the app's own GET routes, and the changes it may prepare. Every change points at the shared
 action pipeline's plan step, which only plans; the person applies from the review sheet."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
+from kubernetes_asyncio.client import ApiClient
 
+from omnikrux.actions import authz
 from omnikrux.appkit_assistant import pack_path, validate_pack
 from omnikrux.kubernetes import KUBERNETES_VERSION
+from omnikrux.resources.api import _call, _get_json, _kind_spec
+from omnikrux.resources.kinds import target_problem
+from omnikrux.security.identity import identity_of, scopes
 
 router = APIRouter()
 
 NS = {"type": "string", "description": "The namespace; leave out for a cluster-scoped kind."}
-CLUSTER = {"type": "string", "description": "The cluster id, from the page or the clusters list."}
+CLUSTER = {"type": "string", "description": "The cluster id, from the page or list_clusters."}
 KIND = {"type": "string", "description": "The kind key, like deployments.apps, pods or nodes."}
 NAME = {"type": "string", "description": "The object name."}
 MY = "/api/clusters/{cluster_id}"
+LISTED = 200  # objects read per list: the pack keeps 100, `more` says there are others
 
 
 def _read(name, description, path, props, required, keep, items=None):
@@ -82,6 +88,24 @@ PACK = {
         " applies them."
     ),
     "tools": [
+        _read(
+            "list_clusters",
+            "The clusters this person can read: id, name, environment, provider and state.",
+            "/api/kubernetes/assistant/clusters",
+            {},
+            [],
+            ["id", "name", "environment", "provider", "state", "message"],
+        ),
+        _read(
+            "list_resources",
+            "Objects of one kind in a namespace (or the whole cluster when left out), each with"
+            " its status columns: what runs in a namespace, which pods are not ready.",
+            f"{MY}/assistant/resources/{{kind_key}}",
+            {"cluster_id": CLUSTER, "kind_key": KIND, "namespace": NS},
+            ["cluster_id", "kind_key"],
+            ["items", "more"],
+            items="items",
+        ),
         _read(
             "describe_resource",
             "One object of any kind: its fields, conditions, labels, owner and events.",
@@ -176,6 +200,44 @@ PACK = {
 @router.get(pack_path("kubernetes"))
 async def assistant_pack() -> dict:
     return PACK
+
+
+@router.get("/api/kubernetes/assistant/clusters")
+async def assistant_clusters(request: Request) -> list[dict]:
+    """The clusters the caller reads anywhere in, so the assistant finds a cluster id (X101)."""
+    identity, state = identity_of(request), request.app.state
+    seen = scopes(identity, "kubernetes")
+    return [
+        {"id": c.id, "name": c.name, "environment": c.environment.value,
+         "provider": c.provider.value, **dict(zip(("state", "message"), state.hub.status(c.id)))}
+        for c in await state.registry.list()
+        if identity is None or seen.sees_cluster(c.id)
+    ]  # fmt: skip
+
+
+@router.get(f"{MY}/assistant/resources/{{kind_key}}")
+async def assistant_resources(
+    cluster_id: str, kind_key: str, request: Request, namespace: str = ""
+) -> dict:
+    """Up to `LISTED` objects of one kind as the console's rows (X101); cluster-wide needs the
+    whole cluster."""
+    ns = namespace or None
+    await authz.require_read(request, cluster_id, ns)
+    spec = await _kind_spec(request, cluster_id, kind_key)
+    if ns and (problem := target_problem(spec, spec.plural, ns)):  # a node has no namespace
+        raise HTTPException(status_code=422, detail=problem)
+    query = (("limit", str(LISTED)),)
+    if spec.label_selector:  # Helm releases are the Secrets labelled for Helm
+        query += (("labelSelector", spec.label_selector),)
+
+    async def run(api: ApiClient) -> dict:
+        body = await _get_json(api, spec.list_path(ns), query)
+        rows = [spec.to_row(o, cluster_id) for o in body.get("items") or []]
+        items = [{"kind": r.kind, "namespace": r.namespace, "name": r.name, **r.columns}
+                 for r in rows]  # fmt: skip
+        return {"items": items, "more": bool((body.get("metadata") or {}).get("continue"))}
+
+    return await _call(request, cluster_id, f"list {spec.plural}", run)
 
 
 validate_pack(PACK)  # a pack outside the contract fails at import, never at the first ask
