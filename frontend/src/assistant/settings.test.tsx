@@ -21,19 +21,19 @@ const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <Q
 
 it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
   page();
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /May read mail and calendar for Acme AI/ }));
   const dlg = await screen.findByRole("alertdialog");
   expect(within(dlg).getByText(/api\.acme\.example/)).toBeTruthy();
   expect(within(dlg).getByText(/mail and calendar items/)).toBeTruthy();
   fireEvent.click(within(dlg).getByRole("button", { name: "Keep it off" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(put).not.toHaveBeenCalled();
-  expect((screen.getByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole("switch", { name: /May read mail and calendar for Acme AI/ }) as HTMLInputElement).checked).toBe(false);
 });
 
 it("turns it on only after the person confirms", async () => {
   page();
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Send mail and calendar data to Acme AI/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /May read mail and calendar for Acme AI/ }));
   const dlg = await screen.findByRole("alertdialog");
   fireEvent.click(within(dlg).getByRole("button", { name: "Send mail and calendar data to Acme AI" }));
   await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/providers/p1/consent", { given: true }));
@@ -42,7 +42,7 @@ it("turns it on only after the person confirms", async () => {
 it("shows the connection token once, with the setup filled in", async () => {
   post.mockResolvedValue({ token: "okx_secret_value" });
   page();
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Laptop Claude Code" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Laptop Claude Code" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   const setup = await screen.findByLabelText("Setup");
   expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
@@ -69,7 +69,7 @@ it("lets a person who is not an administrator connect an agent, and shows the ca
   grants.splice(0, grants.length, { role: "operator", app: "assistant", scope: null });
   post.mockRejectedValue(new Error("You have 10 connected agents. Remove one first."));
   page();
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Desk" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Desk" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect((await screen.findByRole("alert")).textContent).toContain("You have 10 connected agents");
   expect(screen.queryByText(/administrator/)).toBeNull();
@@ -115,7 +115,24 @@ it("says where a provider runs from its address and asks for a missing name in w
   expect((await import("./Settings")).whereIs({ base_url: "http://x.example", local: false, on_network: false, reach: "network" })).toBe("Your own network");
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add and check" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /OpenAI compatible/ }));
+  const dlg = within(screen.getByRole("dialog"));
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Name/ }), { target: { value: "" } });
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
   expect(await screen.findByText(/Give it a name/)).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
+});
+
+it("sends what the two old boxes sent: where it runs maps to local and on_network", async () => {
+  post.mockResolvedValue({});
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /OpenAI compatible/ }));
+  expect(screen.getByRole("radio", { name: /A service on the internet/ })).toBeTruthy();
+  const dlg = within(screen.getByRole("dialog"));
+  fireEvent.change(dlg.getByRole("textbox", { name: /^Name/ }), { target: { value: "Office" } });
+  fireEvent.change(dlg.getByLabelText("Address"), { target: { value: "http://10.0.0.5:11434" } });
+  fireEvent.click(dlg.getByRole("radio", { name: /On your own network/ }));
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: true, name: "Office" })));
 });

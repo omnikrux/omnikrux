@@ -368,9 +368,7 @@ async def test_nothing_listening_is_a_sentence_that_says_what_to_type():
 
 def test_private_refusal_names_the_forms_own_box():
     # X101 ai-R3: the words of the checkbox in Settings
-    with pytest.raises(
-        EgressRefused, match='ticking "Runs on your own network" in the provider form'
-    ):
+    with pytest.raises(EgressRefused, match='choosing "On your own network" under Where it runs'):
         check_address("127.0.0.1", on_network=False)
 
 
