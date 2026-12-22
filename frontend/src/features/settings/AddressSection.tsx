@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAddress, putAddress, words } from "./api/hubAccounts";
 import { SaveFooter, SettingsCard, SettingsField, SettingsSection } from "./page";
@@ -9,7 +9,6 @@ export const HTTPS_WORDS = "Use https:// for any address other than localhost.";
 
 /** Settings, Public address: where sign-in providers send people back to, so it must be reachable from their browser. */
 export function AddressSection() {
-  const id = useId();
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["hub", "address"], queryFn: getAddress, retry: false });
   const [typed, setValue] = useState<string | null>(null);
