@@ -7,6 +7,7 @@
 .muted { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
 .big { margin:8px 0 0; color:var(--ink-2); font-size:13px; }
 .big b { font-size:26px; line-height:1; margin-right:6px; color:var(--ink); }
+.big b.bad { color:var(--bad); }
 .bad { color:var(--bad); }
 .bar { display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--surf-2); }
 .bar i { flex-basis:0; min-width:0; }

@@ -648,7 +648,7 @@ it("Retry asks the hub to retry and says so when that fails", async () => {
 it.each([
   ["dial tcp: i/o timeout", "did not answer in time"],
   ["connection refused", "refused the connection"],
-  ["Can't reach this cluster at host.docker.internal:49603. Check that it is running and that the address is right.", "refused the connection"],
+  ["Can't reach this cluster at host.docker.internal:49603. Check that it is running and that the address is right.", "could not be reached"],
   ["no such host", "was not found by name"],
   ["x509: certificate signed by unknown authority", "did not present a certificate we accept"],
   ["401 Unauthorized", "refused the sign-in"],
@@ -785,7 +785,7 @@ it.each(["Pending", "ContainerCreating", "Not ready", "Unknown"])("a %s pod need
     FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [pod, warning] });
     FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null });
   });
-  expect(await screen.findByText("1 more need attention.")).toBeTruthy();
+  expect(await screen.findByText("1 more needs attention.")).toBeTruthy();
   expect(screen.getByText(/failing of 2 pods/)).toBeTruthy();
 });
 it("failing pods take precedence over warnings on a card", async () => {
@@ -974,4 +974,14 @@ it("shows an approved drain's progress to its approver, read only, and a break-g
   fireEvent.click(screen.getByRole("button", { name: "Close drain progress" }));
   expect(screen.queryByText("2 of 5 pods evicted")).toBeNull();
   expect(base).toEqual([]);
+});
+it("Nodes and Events name their cluster, and the failing number is red", async () => {
+  show();
+  act(() => {
+    FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [{ ...pod, columns: { status: "CrashLoopBackOff", status_class: "bad" } }] });
+    FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null });
+  });
+  expect(await screen.findByRole("button", { name: /^Nodes.* in prod-east$/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Events.* in prod-east$/ })).toBeTruthy();
+  expect(screen.getByText(/failing of 1 pods/).querySelector("b")?.className).toMatch(/bad/);
 });

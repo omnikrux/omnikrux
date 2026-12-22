@@ -37,7 +37,7 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
   const loadingCount = territories.length - ready.length - unavailable.length;
   const summary = [
     count > 0 ? `${count} failing ${count === 1 ? "Pod" : "Pods"} in ${tilesFailing(territories)} ${tilesFailing(territories) === 1 ? "cluster" : "clusters"}.` : !partial ? "No failing Pods." : !ready.length && unavailable.length === territories.length ? "Pod status unavailable." : "Waiting for live pod status.",
-    unavailable.length > 0 && ready.length > 0 && `${unavailable.length} of ${territories.length} clusters can't be reached, so their Pods are not counted.`,
+    unavailable.length > 0 && ready.length > 0 && `${unavailable.length} of ${territories.length} clusters can't be reached, so ${unavailable.length === 1 ? "its" : "their"} Pods are not counted.`,
     loadingCount > 0 && ready.length > 0 && `Still loading ${loadingCount} of ${territories.length} clusters.`,
   ].filter(Boolean).join(" ");
   const returning = useRef(false);

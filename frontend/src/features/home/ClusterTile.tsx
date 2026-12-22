@@ -12,10 +12,11 @@ const SHOWN = 3;
 
 const REASONS: [RegExp, string][] = [
   [/timed? ?out|deadline|did not respond|no response/i, "did not answer in time"],
-  [/refused|can.t reach this cluster at/i, "refused the connection"],
+  [/refused/i, "refused the connection"],
   [/no such host|not known|name resolution|getaddrinfo|not found|nodename/i, "was not found by name"],
   [/certificate|x509|ssl|tls/i, "did not present a certificate we accept"],
   [/unauthori[sz]ed|forbidden|\b40[13]\b|credentials|token/i, "refused the sign-in"],
+  [/can.t reach this cluster at/i, "could not be reached"],
 ];
 
 /** One plain sentence for a kubeconfig cluster that does not answer; the raw text stays behind Details. */
@@ -51,18 +52,18 @@ function Vitals({ t, now, go, nodes, events }: { t: Territory; now: Date; go: Ti
   return <>
     <p className={s.big}><b className={t.failing > 0 ? s.bad : undefined}>{t.failing}</b> failing of {t.total} pods</p>
     <div className={s.bar} aria-hidden="true"><i className={s.okBar} style={{ flexGrow: t.total - t.failing - warnings }} /><i className={s.warnBar} style={{ flexGrow: warnings }} /><i className={s.badBar} style={{ flexGrow: t.failing }} /></div>
-    {warnings > 0 && <p className={s.muted}>{warnings} more need attention.</p>}
+    {warnings > 0 && <p className={s.muted}>{warnings} more {warnings === 1 ? "needs" : "need"} attention.</p>}
     {pods.length > 0 && <div className={s.pods}>
       {pods.map(row => <button type="button" key={row.uid} className={s.pod} data-attention-target={rowKey(cluster.id, row.uid)} onClick={() => go.openPod(row)}>
         <b>{row.name}</b><small>{row.namespace ?? "No namespace"}</small><span className={s.bad}>{textColumn(row, "status") ?? "Failing"}</span>
       </button>)}
       {t.failing > pods.length && <button type="button" className={s.all} data-attention-target={`all:${cluster.id}`} aria-label={`View all ${t.failing} failing Pods in ${cluster.name}`} onClick={() => go.openFailing(t)}>View all {t.failing} failing Pods</button>}
     </div>}
-    <p className={s.muted}>{restarted > 0 ? `${restarted} Pods restarted today` : "No Pod restarted today"}</p>
+    <p className={s.muted}>{restarted > 0 ? `${restarted} ${restarted === 1 ? "Pod" : "Pods"} restarted today` : "No Pod restarted today"}</p>
     <div className={s.actions}>
       <button type="button" className={s.primary} data-attention-target={`cluster:${cluster.id}`} aria-label={`Open ${cluster.name}`} onClick={() => go.open(t)}>Open</button>
-      <button type="button" onClick={() => go.open(t, "nodes")}>Nodes{nodes !== null && ` ${nodes}`}</button>
-      <button type="button" onClick={() => go.open(t, "events")}>Events{events !== null && ` ${events}`}</button>
+      <button type="button" aria-label={`Nodes${nodes !== null ? ` ${nodes}` : ""} in ${cluster.name}`} onClick={() => go.open(t, "nodes")}>Nodes{nodes !== null && ` ${nodes}`}</button>
+      <button type="button" aria-label={`Events${events !== null ? ` ${events}` : ""} in ${cluster.name}`} onClick={() => go.open(t, "events")}>Events{events !== null && ` ${events}`}</button>
     </div>
   </>;
 }
