@@ -113,6 +113,7 @@ describe("command palette", () => {
       row.dispatchEvent(event);
     });
     expect(event.defaultPrevented).toBe(true); // the browser's own Ctrl K doesn't fire
+    await waitFor(() => expect(palette()).not.toBeNull());
     expect(palette()!.getAttribute("aria-label")).toBe("Commands");
     expect(document.activeElement).toBe(input());
     fireEvent.keyDown(input(), { key: "Escape" });

@@ -139,3 +139,10 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+.wait {
+  margin-block: 0;
+  margin-inline-end: auto;
+  color: var(--ink-2);
+  align-self: center;
+}

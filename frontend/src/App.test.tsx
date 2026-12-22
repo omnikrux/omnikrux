@@ -377,7 +377,7 @@ describe("Console dock wiring", () => {
     const button = screen.getByRole("button", { name: "Commands and kinds" });
     button.focus();
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("dialog", { name: "Commands" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Commands" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Details for crasher-1" })).toBeNull();
   });
 

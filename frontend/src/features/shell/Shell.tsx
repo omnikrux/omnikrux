@@ -15,7 +15,7 @@ import { TopBar, type ScopeCluster } from "../chrome/TopBar";
 import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
-import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
+import { usePaletteKeys, type PaletteMode } from "../palette/usePaletteKeys";
 import { parseHash, settingsHash, type SettingsTab } from "../../route";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
@@ -86,6 +86,9 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
+const loadPalette = () => import("../palette/CommandPalette");
+// Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
+const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
 const AllShortcuts = lazy(() => import("../chrome/AllShortcuts").then(m => ({ default: m.AllShortcuts })));
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
@@ -192,6 +195,7 @@ export function Shell() {
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
   // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s, Kubernetes only: elsewhere the list is read again
   // when a view mounts) and removals made here; the server closes the removed cluster's sockets itself.
+  useEffect(() => { loadPalette().catch(() => undefined); }, []);
   useEffect(() => clusterLifecycle(client).subscribe(id => void forgetClusterForwards(client, id)), [client]);
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
@@ -452,13 +456,13 @@ export function Shell() {
       </div>
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <Suspense fallback={null}><AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} /></Suspense>}
-      {palette && <CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
+      {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
-        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}
+        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></ViewBoundary>}
     </ActionsProvider>
   );
 }

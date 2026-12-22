@@ -174,6 +174,20 @@ it("Alt+2 opens Monitoring and Alt+1 returns to the same Kubernetes tab", async 
   await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   expect(document.activeElement).not.toBeNull();
 });
+it("an Explore address hands its query to Explore, also over a Monitoring tab open on another page", async () => {
+  renderShell();
+  fireEvent.keyDown(document.body, { key: "2", code: "Digit2", altKey: true });
+  await screen.findByRole("heading", { name: "Monitoring" });
+  fireEvent.click(screen.getByRole("button", { name: "Open sources" }));
+  await waitFor(() => expect(monitoringView().page).toBe("sources"));
+  const open = async (expr: string) => {
+    location.hash = `#/monitoring/explore?expr=${encodeURIComponent(expr)}`;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(monitoringView()).toEqual({ page: "explore", expr }));
+  };
+  await open("up{job=\"a\"}");
+  await open("rate(x[5m])"); // a second link replaces the query
+});
 it("the empty dock keeps the Kubernetes hint outside Monitoring", async () => {
   renderShell();
   expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();
@@ -393,12 +407,12 @@ it("ignores AltGr app shortcuts",()=>{
  expect(screen.getByRole("tablist",{name:"Kubernetes tabs"})).toBeTruthy();
 });
 
-it.each(["Audit log", "Settings"])("does not offer Close tab in %s", (app)=>{
+it.each(["Audit log", "Settings"])("does not offer Close tab in %s", async (app)=>{
  renderShell();
  fireEvent.click(screen.getByRole("button",{name:"New tab"}));
  fireEvent.click(screen.getByRole("button",{name:app}));
  fireEvent.click(screen.getByRole("button",{name:"Commands and kinds"}));
- expect(within(screen.getByRole("dialog",{name:"Commands"})).queryByRole("option",{name:"Close tab"})).toBeNull();
+ expect(within(await screen.findByRole("dialog",{name:"Commands"})).queryByRole("option",{name:"Close tab"})).toBeNull();
  fireEvent.keyDown(within(screen.getByRole("dialog",{name:"Commands"})).getByRole("combobox"),{key:"Escape"});
  fireEvent.click(screen.getByRole("button",{name:"Kubernetes"}));
  expect(within(screen.getByRole("tablist",{name:"Kubernetes tabs"})).getAllByRole("tab")).toHaveLength(2);

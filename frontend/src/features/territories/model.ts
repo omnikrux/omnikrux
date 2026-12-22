@@ -492,7 +492,8 @@ export function podsPerNode(w: WatchState): Map<string, Map<string, number>> {
 /** Bands and rows in display order, with the inspector right after the `inspect` row when it's shown. */
 export function flatten(ts: Territory[], inspect: RowRef | null = null): FlatItem[] {
   const out: FlatItem[] = [];
-  for (const t of ts) {
+  // A cluster that cannot be reached comes first: its message is the news, not a footnote under the rows.
+  for (const t of [...ts.filter((x) => x.state === "error"), ...ts.filter((x) => x.state !== "error")]) {
     const provider = t.cluster.provider;
     out.push({ type: "band", t });
     const here = inspect !== null && inspect.clusterId === t.cluster.id;

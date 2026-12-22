@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { isMac, keysFor, pressed } from "../chrome/shortcuts";
+import { ReviewWait } from "./ReviewWait";
 import { EDITOR_UNAVAILABLE, loadCodeMirror, type EditorKeys, type MountedEditor } from "./lazyCodeMirror";
 import k from "../chrome/key.module.css";
 import s from "./YamlEditor.module.css";
@@ -170,6 +171,7 @@ export function YamlEditor({
           {busy ? "Reviewing…" : "Review changes"}
         </button>
       </div>
+      {busy && <ReviewWait className={s.note} />}
       {error && <p className={s.error} role="alert">{error}</p>}
       {notice && changed && <p className={s.note} role="status">{notice}</p>}
       {state === "loading" && <p className={s.note} role="status">Loading the editor…</p>}

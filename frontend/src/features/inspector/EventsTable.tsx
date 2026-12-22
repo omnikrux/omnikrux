@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { EventInfo } from "../../api/types";
 import { useNow } from "../../hooks/useNow";
 import { formatAge } from "../territories/model";
@@ -9,6 +10,18 @@ const COLUMNS = [
   { key: "event", label: "Event" },
   { key: "age", label: "Age", defaultWidth: 64 },
 ];
+
+/** A long message (a raw token, a mount path) shows three lines and the rest on request. */
+function EventMessage({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > 160;
+  return (
+    <>
+      <div className={`${s.ms}${long && !all ? ` ${s.clamp}` : ""}`} title={long && !all ? text : undefined}>{text}</div>
+      {long && <button type="button" className={s.more} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
+    </>
+  );
+}
 
 /**
  * Events as the backend grouped them: Warnings first, then newest first.
@@ -35,7 +48,7 @@ export function EventsTable({ events, error, view }: { events: EventInfo[]; erro
                   {e.reason || "No reason given"}
                   {e.count > 1 && <> <span className={s.x}>×{e.count}</span></>}
                 </div>
-                {e.message && <div className={s.ms}>{e.message}</div>}
+                {e.message && <EventMessage text={e.message} />}
               </td>
               <td className={s.ag} title={e.last_seen ?? "Time not reported"}>
                 {formatAge(e.last_seen, now)}

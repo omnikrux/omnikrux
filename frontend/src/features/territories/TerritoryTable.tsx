@@ -182,6 +182,8 @@ export const TerritoryTable = memo(function TerritoryTable({
   const [rowMenu, setRowMenu] = useState<{ key: string; anchor: MenuAnchor; view: unknown; kind: string } | null>(null);
   const intentDone = useCallback(() => setIntent(null), []);
   const denied = useOperatorDenied();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useEffect(() => setRefusal(null), [selectedKey]);
   const rowCan = (row: ResourceRow) => ({ ...can, operator: denied(row.cluster_id, row.namespace) === null });
   const can = {
     change: useStartAction() !== null,
@@ -446,7 +448,16 @@ export const TerritoryTable = memo(function TerritoryTable({
     // The key means what this kind gives it (`s`: a pod's shell, a deployment's scale, a node's
     // shell), among what this row offers (a node has the one of cordon and uncordon that applies).
     const id = rowShortcut(e, kind.key, rowActions(kind.key, verbsFor(kind, it.row), it.row, rowCan(it.row)));
-    if (id === undefined) return;
+    if (id === undefined) {
+      // A key only Operator may use says why it did nothing, instead of staying silent.
+      const why = denied(it.row.cluster_id, it.row.namespace);
+      if (why !== null && !e.repeat && rowShortcut(e, kind.key, rowActions(kind.key, verbsFor(kind, it.row), it.row, { ...can, operator: true })) !== undefined) {
+        e.preventDefault();
+        setRefusal(why);
+      }
+      return;
+    }
+    setRefusal(null);
     // The delete key in a field, the editor or a terminal edits there (Ctrl+Backspace a word).
     if (id === "delete" && (isEditable(e.target) || isEditable(document.activeElement))) return;
     e.preventDefault();
@@ -905,6 +916,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   return (
     <div className={s.frame}>
       {table}
+      {refusal !== null && <p className={s.refusal} role="status">{refusal}</p>}
       <span className={s.selectionStatus} role="status" aria-atomic="true">
         {checked.length > 0 ? `${checked.length} selected${atLimit ? ` (limit of ${MAX_DELETE_SELECTION})` : ""}` : ""}
       </span>
