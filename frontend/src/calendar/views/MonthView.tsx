@@ -83,11 +83,12 @@ function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[
           const dots = [...x.allDay, ...x.timed.map(t => t.event)].slice(0, 3);
           const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length;
           return (
-            <button key={day} type="button" role="gridcell" className={styles.dotCell} data-out={!day.startsWith(month)} data-today={day === d.today} aria-selected={day === sel} aria-label={`${longDay(day)}, ${x.allDay.length + x.timed.length} events`} onClick={() => onSel(day)}>
+            <button key={day} type="button" role="gridcell" className={styles.dotCell} data-out={!day.startsWith(month)} data-today={day === d.today} aria-selected={day === sel} aria-label={`${longDay(day)}, ${x.allDay.length + x.timed.length} events${x.freezes.length ? ", a code freeze" : ""}${x.maint.length ? ", maintenance" : ""}`} onClick={() => onSel(day)}>
               <span className={styles.dotNum}>{Number(day.slice(8))}</span>
               <span className={styles.dots} aria-hidden="true">
                 {dots.map(e => <i key={e.key} style={{ background: d.colours[e.calendar] ?? "var(--okx-green)" }} />)}
                 {rest > 0 && <i className={styles.dotMore} />}
+                {x.freezes.length + x.maint.length > 0 && <i className={styles.dotWin} data-freeze={x.freezes.length > 0} />}
               </span>
             </button>
           );

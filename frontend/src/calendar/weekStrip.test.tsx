@@ -51,6 +51,15 @@ describe("week strip", () => {
     expect(within(strip).getByText("Release freeze")).toBeTruthy();
   });
 
+  it("marks a phone month day that has a freeze and names it", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    localStorage.setItem("omnikrux.calendar.view", JSON.stringify("month"));
+    serve([freeze("f1", "Change freeze")]);
+    show();
+    const cell = await screen.findByRole("gridcell", { name: /a code freeze/ });
+    expect(cell.querySelector("[data-freeze='true']")).not.toBeNull();
+  });
+
   it("says when freezes and maintenance could not be read", async () => {
     serve("fail");
     show();

@@ -98,6 +98,12 @@ describe("layoutLanes", () => {
   it("shows one lane when the column is narrow", () => {
     expect(layoutLanes([{ top: 0, height: 60 }, { top: 0, height: 60 }], 1).map(x => x.hidden)).toEqual([false, true]);
   });
+  it("a group that ends exactly when the next event begins stays a group of its own", () => {
+    const l = layoutLanes([{ top: 0, height: 60 }, { top: 0, height: 60 }, { top: 0, height: 60 }, { top: 60, height: 60 }]);
+    expect(l.map(x => x.group)).toEqual([0, 0, 0, 1]);
+    expect(l.map(x => x.hidden)).toEqual([false, false, true, false]);
+    expect(l[3].lanes).toBe(1);
+  });
 });
 
 describe("threeDays", () => {

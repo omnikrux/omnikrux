@@ -7,7 +7,9 @@ import WeekStrip from "./WeekStrip";
 import { useNarrow } from "../useNarrow";
 
 /** The narrowest a block may be drawn: a column that cannot give two lanes this wide shows one. */
-const LANE_MIN = 64;
+const LANE_MIN = 48;
+/** Width kept at the right edge of a group for its "more" button. */
+const MORE_W = 30;
 
 const HOUR = 52;
 const LINE = 15;
@@ -28,6 +30,8 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const suppress = useRef(false);
+  // A press that began on an event never makes a new one, even when it ends on the empty grid (a read-only event cannot be dragged).
+  const pressOnGrid = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
   const hoursEl = useRef<HTMLDivElement>(null);
   const phone = useNarrow();
@@ -45,7 +49,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   // The day starts at 08:00 on screen; the hours before it are a scroll up.
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR - 10; }, []);
   const slot = (day: string, e: { target: EventTarget; currentTarget: HTMLElement; clientY: number }) => {
-    if (e.target !== e.currentTarget || !d.onSlot) return;
+    if (e.target !== e.currentTarget || !pressOnGrid.current || !d.onSlot) return;
     const minutes = Math.min(23 * 60 + 30, Math.floor(((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR) * 2) * 30);
     d.onSlot(day, `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`);
   };
@@ -119,10 +123,10 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
             const blocks: Block[] = items[i].timed;
             const lanes = layoutLanes(blocks.map(b => b.part), laneMax);
             // Events past the lanes are one chip under their group; it opens the day.
-            const more = new Map<number, { n: number; end: number }>();
-            lanes.forEach((l, k) => { const m = more.get(l.group) ?? { n: 0, end: 0 }; m.end = Math.max(m.end, blocks[k].part.top + Math.max(blocks[k].part.height, MIN_BLOCK)); if (l.hidden) m.n += 1; more.set(l.group, m); });
+            const more = new Map<number, { n: number; top: number }>();
+            lanes.forEach((l, k) => { const m = more.get(l.group) ?? { n: 0, top: Infinity }; m.top = Math.min(m.top, blocks[k].part.top); if (l.hidden) m.n += 1; more.set(l.group, m); });
             return (
-              <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
+              <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onPointerDown={e => { pressOnGrid.current = e.target === e.currentTarget; }} onClick={e => slot(day, e)}>
                 {blocks.map((b, k) => {
                   if (lanes[k].hidden) return null;
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;
@@ -132,10 +136,11 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   const dy = moving?.resize === "start" ? (moving.minutes / 60) * HOUR : 0;
                   const height = moving?.resize === "start" ? Math.max(px - dy, (MIN_MINUTES / 60) * HOUR) : moving?.resize ? Math.max(px + (moving.minutes / 60) * HOUR, (MIN_MINUTES / 60) * HOUR) : px;
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
+                  const room = more.get(lanes[k].group)!.n > 0 ? MORE_W : 0;
                   const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true && !b.event.guests?.length;
                   return (
                     <div key={b.event.key} className={styles.lane} data-dragging={moving ? true : undefined}
-                      style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
+                      style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc((100% - ${room}px) * ${lanes[k].lane / lanes[k].lanes} + 2px)`, width: `calc((100% - ${room}px) / ${lanes[k].lanes} - 4px)` } as CSSProperties}
                       onPointerDown={e => down(e, b.event, i, false)} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}
                       onPointerLeave={e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); }}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
@@ -146,7 +151,7 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   );
                 })}
                 {[...more].filter(([, m]) => m.n > 0).map(([g, m]) => (
-                  <button key={`more-${g}`} type="button" className={styles.laneMore} style={{ top: (m.end / 60) * HOUR + 1 }} onClick={() => d.onPickDay?.(day)} aria-label={`${m.n} more ${m.n === 1 ? "event" : "events"} at this time on ${dayName(day)}. Open the day.`}>+{m.n} more</button>
+                  <button key={`more-${g}`} type="button" className={styles.laneMore} style={{ top: (m.top / 60) * HOUR + 1, width: MORE_W - 4 }} onClick={() => d.onPickDay?.(day)} title={`${m.n} more at this time. Open the day.`} aria-label={`${m.n} more ${m.n === 1 ? "event" : "events"} at this time on ${dayName(day)}. Open the day.`}>+{m.n}</button>
                 ))}
                 {day === d.today && <div className={styles.now} style={{ top: ((now.h * 60 + now.min) / 60) * HOUR }} aria-hidden="true" />}
               </div>
