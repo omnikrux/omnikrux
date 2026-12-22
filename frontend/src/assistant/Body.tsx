@@ -146,7 +146,7 @@ export default function Body() {
         <div className={s.conv}>
           <select aria-label="Conversation" value={conv ?? ""} onChange={e => { if (!e.target.value) fresh_(); else { stop.current?.abort(); fresh.current = null; setBusy(false); setConv(e.target.value); } }}>
             <option value="">New conversation</option>
-            {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title} ({when(c.updated_at)})</option>)}
+            {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title} ({when(c.updated_at)}{c.answered === false ? ", no answer" : ""})</option>)}
           </select>
           {current && (renaming === current.id
             ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={120} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />

@@ -15,8 +15,9 @@ import x from "./Settings.module.css";
 const KINDS: [string, string][] = [["openai_compatible", "OpenAI compatible"], ["anthropic", "Anthropic"], ["ollama", "Ollama"], ["lmstudio", "LM Studio"], ["llamacpp", "llama.cpp"]];
 interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number }
 interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean }[] }
-/** Where it runs, from the address first: a loopback address is this machine whatever the boxes say. */
-export const whereIs = (p: { base_url: string; local: boolean; on_network: boolean }) => {
+/** Where it runs: the server's `reach` (machine, network or remote) when it sends one, else from the address: a loopback address is this machine whatever the boxes say. */
+export const whereIs = (p: { base_url: string; local: boolean; on_network: boolean; reach?: string }) => {
+  if (p.reach) return p.reach === "machine" ? "This machine" : p.reach === "network" ? "Your own network" : "Remote service";
   const h = host(p.base_url).replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
   return p.local || h === "localhost" || h === "::1" || h.startsWith("127.") ? "This machine" : p.on_network ? "Your own network" : "Remote service";
 };

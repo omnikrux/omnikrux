@@ -112,6 +112,7 @@ it("shows no switches and offers a retry when the connections could not be read"
 it("says where a provider runs from its address and asks for a missing name in words", async () => {
   expect((await import("./Settings")).whereIs({ base_url: "http://127.0.0.1:11434", local: false, on_network: false })).toBe("This machine");
   expect((await import("./Settings")).whereIs({ base_url: "http://10.0.0.5:11434", local: false, on_network: true })).toBe("Your own network");
+  expect((await import("./Settings")).whereIs({ base_url: "http://x.example", local: false, on_network: false, reach: "network" })).toBe("Your own network");
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
   fireEvent.click(screen.getByRole("button", { name: "Add and check" }));

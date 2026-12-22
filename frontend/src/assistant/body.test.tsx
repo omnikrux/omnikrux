@@ -82,16 +82,17 @@ it("shows a card as 'Preparing a change' while it streams and as a card when it 
 
 it("says when the plan made now differs from the one that was prepared", async () => {
   put({ proposals: [draft("1")] });
-  post.mockResolvedValue({ title: "Change 1", changes: [{ path: "title", before: "a", after: "OTHER" }] });
+  post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: ["title"] } : { title: "Change 1", changes: [{ path: "title", before: "a", after: "OTHER" }] });
   body();
   fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
   expect(await screen.findByText(/This changed since it was prepared/)).toBeTruthy();
   expect(post).toHaveBeenCalledWith("/api/monitoring/dashboards/d1/plan", { title: "x" });
+  expect(post).toHaveBeenCalledWith("/api/assistant/proposals/1/changed", { changes: [{ path: "title", before: "a", after: "OTHER" }] });
 });
 
 it("does not say it changed when the plan is the same", async () => {
   put({ proposals: [draft("1")] });
-  post.mockResolvedValue({ title: "Change 1", changes: [{ path: "title", before: "a", after: "b" }] });
+  post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Change 1", changes: [{ path: "title", before: "a", after: "b" }] });
   body();
   fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
   await waitFor(() => expect(screen.getByText("Why the assistant prepared it")).toBeTruthy());
