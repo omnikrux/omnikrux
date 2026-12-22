@@ -41,7 +41,7 @@ from omnikrux.secops.detections import api as detections_api
 from omnikrux.secops.models import Fix
 from omnikrux.secops.platforms import make_platform
 from omnikrux.secops.registries import make_registry
-from omnikrux.secops.router import fail
+from omnikrux.secops.router import fail, hide_names_for_viewers
 from omnikrux.secops.router import router as secops_router
 from omnikrux.secops.siem import api as siem_api
 from omnikrux.secops.siem import sending, sending_api
@@ -114,6 +114,7 @@ def create_app(
     app = FastAPI(title="OmniKrux Security", lifespan=lifespan)
     app.state.settings = settings
     secure_app(app, settings)
+    app.middleware("http")(hide_names_for_viewers)
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(secops_router)
     app.include_router(assistant_pack.router)

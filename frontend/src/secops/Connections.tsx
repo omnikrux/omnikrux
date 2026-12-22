@@ -49,7 +49,7 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
           </div>
           {canEdit && (
             <form className={s.excl} style={{ marginTop: 8 }} onSubmit={e => { e.preventDefault(); add(); }}>
-              <input className="okx-input" placeholder="owner/name, like acme/api" aria-label="Exclude a repo, as owner/name" value={draft} onChange={e => setDraft(e.target.value)} />
+              <input className="okx-input" title="owner/name, like acme/api" placeholder="owner/name, like acme/api" aria-label="Exclude a repo, as owner/name" value={draft} onChange={e => setDraft(e.target.value)} />
               <button type="submit" className="okx-btn okx-btn--sm" disabled={!draft.trim() || bad}>+ Add exclude</button>
               {bad && <span className={s.tiny} role="status" style={{ margin: 0 }}>Write it as owner/name.</span>}
             </form>
@@ -58,7 +58,8 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
       ) : (
         <div>
           <p className={s.lbl}>Read these repos</p>
-          {c.repos.length === 0 && <span className={s.tiny}>No repos listed yet. They appear here once a scan has listed them.</span>}
+          {c.repos.length === 0 && <span className={s.tiny}>No repo listed yet. They appear here once a scan has listed them.</span>}
+          {c.repos.length > 0 && !c.repos.some(r => r.chosen) && <p className={s.tiny} role="status">No repo is chosen, so nothing is read.</p>}
           {c.repos.map(r => <label className={s.chk} key={r.name}><input type="checkbox" disabled={!canEdit} checked={r.chosen} onChange={e => onChoose(c.id, r.name, e.target.checked)} />{r.name}</label>)}
         </div>
       )}
@@ -90,7 +91,7 @@ export function Connections({ connections, canEdit, busy, onConnect, ...card }: 
   return (
     <>
       <Head title="Connections" action={canEdit && <button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>}>
-        Choose what OmniKrux reads. It only reads pipeline files and Dockerfiles, never other code.
+        Choose what OmniKrux reads. It reads pipeline files, Dockerfiles, Kubernetes files, dependency lists and settings files such as .env and Terraform, never other source code.
       </Head>
       {connections.length === 0 && <Empty title="No platform connected">{canEdit ? "Connect GitHub, GitLab or Azure DevOps to start." : "An admin connects the platforms."}</Empty>}
       <div className={s.cards3}>{connections.map(c => <Card key={c.id} c={c} canEdit={canEdit} busy={busy} {...card} />)}</div>
