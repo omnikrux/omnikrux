@@ -1,5 +1,5 @@
 """X102: an administrator removes a person. Their sign-in, sessions, tokens, invites, grants and
-personal accounts go; the audit history and what they shared stay under their name."""
+personal accounts go; what they shared moves to the administrator; the audit history stays."""
 
 import httpx
 
@@ -24,7 +24,7 @@ def _listed(hub) -> list[dict]:
     return hub.get("/api/hub/people").json()["users"]
 
 
-def test_removing_a_person_takes_everything_but_the_history_and_what_they_shared(hub):
+def test_removing_a_person_takes_everything_and_hands_over_what_they_shared(hub):
     hub.register("email", ["mail.read", "mail.send", "calendar"])
     admin = hub.cookies.get(SESSION_COOKIE)
     grants = [{"role": "admin", "app": "omnikrux"}, {"role": "operator", "app": "email"}]
@@ -56,15 +56,18 @@ def test_removing_a_person_takes_everything_but_the_history_and_what_they_shared
     assert sign_in_with_password(hub, "lena@example.com", key).status_code == 401
     gone = hub.post("/api/hub/signin/invite/check", json={"token": token_of(reset.json()["link"])})
     assert gone.status_code == 410
-    # Their own account is gone; the shared one stays, still under their name.
+    # Their own account is gone; the shared one moves to the administrator who removed them
+    # (here the break-glass one, recorded as no owner), who can still reconnect or unshare it.
     store = hub.app.state.accounts.store
     assert hub.run(store.get(personal)) is None
     kept = hub.run(store.get(shared))
-    assert kept is not None and kept.owner_id == lena_id
+    assert kept is not None and kept.owner_id is None
     hub.cookies.set(SESSION_COOKIE, hub.run(people.start_session(bo.id, "sso")))
     [seen] = hub.get("/api/hub/accounts").json()["accounts"]
-    assert (seen["id"], seen["owner"]) == (shared, "Lena")
+    assert seen["id"] == shared and seen["owner"] != "Lena"
     use(hub, admin)
+    unshare = hub.put(f"/api/hub/accounts/{shared}/shares", json={"shared_with": []})
+    assert unshare.status_code == 200
     assert ("person_remove", "succeeded") in audited(hub)
     assert ("invite_accept", "succeeded") in audited(hub)  # the history stays
     # The same email can be invited again, as a new person with only the new grants.
@@ -108,7 +111,10 @@ def test_no_one_removes_themselves_the_break_glass_or_the_last_admin(hub):
 
 
 def test_only_an_administrator_removes_people_or_sees_emails(hub):
+    invite(hub, email="pat@example.com")  # an open invite
     accept(hub, token_of(invite(hub)["link"]))  # Lena, a Viewer, signed in now
+    [open_invite] = hub.get("/api/hub/invites").json()
+    assert (open_invite["email"], open_invite["created_by"]) == (None, None)
     lena = next(u for u in _listed(hub) if u["kind"] == "local")
     assert lena["email"] is None
     assert hub.delete(f"/api/hub/people/{lena['id']}").status_code == 403

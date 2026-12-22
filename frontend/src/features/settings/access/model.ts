@@ -7,7 +7,7 @@ export type SubjectKind = "user" | "group";
 export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: string };
 export type Person = { id: string; kind: "sso" | "local" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
 export type People = { users: Person[]; grants: GrantRow[] };
-export type Invite = { id: string; email: string | null; name: string; grants: Held[]; reset: boolean; created_by: string; created_at: string; expires_at: string };
+export type Invite = { id: string; email: string | null; name: string; grants: Held[]; reset: boolean; created_by: string | null; created_at: string; expires_at: string };
 /** What the hub answers for a new invite or a reset: the link is shown once. */
 export type MadeInvite = { invite: Invite; link: string };
 

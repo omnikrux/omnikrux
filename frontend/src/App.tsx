@@ -6,7 +6,6 @@ import { SignedIn, SignedInGrants, useMe } from "./api/session";
 const Screens = lazy(() => import("./features/signin/Screens"));
 
 const isInvite = () => location.hash.startsWith("#/invite/");
-const EVENTS = ["popstate", "hashchange"];
 
 /** Decides what to show from who the hub says you are; the app itself is untouched. */
 export function Gate() {
@@ -14,12 +13,13 @@ export function Gate() {
   const d = me.data;
   // True while the address is an invite link, also one pasted into an open tab. A layout effect listens
   // before the shell's own listeners: on a typed address the shell's popstate handler writes the app's
-  // address back, so an invite stops it there and keeps its address.
+  // address back, so an invite stops it there and keeps its address. A hash change fires popstate too;
+  // hashchange is left to the sign-in screen.
   const [invite, setInvite] = useState(isInvite);
   useLayoutEffect(() => {
     const check = (e: Event) => { const on = isInvite(); if (on) e.stopImmediatePropagation(); setInvite(on); };
-    for (const t of EVENTS) addEventListener(t, check);
-    return () => { for (const t of EVENTS) removeEventListener(t, check); };
+    addEventListener("popstate", check);
+    return () => removeEventListener("popstate", check);
   }, []);
   // Not answered yet: wait. The hub can't be reached: the Shell already explains that itself.
   if (!d) return me.isPending ? null : <Shell />;

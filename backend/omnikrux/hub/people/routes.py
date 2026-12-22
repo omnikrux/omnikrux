@@ -872,8 +872,9 @@ def _admins(users: list[dict[str, Any]], grants: list[dict[str, Any]]) -> set[st
 @router.delete("/api/hub/people/{user_id}", status_code=204)
 async def remove_person(user_id: str, request: Request) -> Response:
     """Takes a person out of OmniKrux: they can't sign in, and their sessions, tokens, invites,
-    grants, sign-in secrets and personal accounts go. The audit history and what they shared
-    stay under their name."""
+    grants, sign-in secrets and personal accounts go. The accounts they shared move to the
+    administrator who removes them, so someone can still reconnect or stop sharing them. The audit
+    history keeps their name."""
     people = _people(request)
     async with people.switching:  # two administrators can't remove each other at once
         users = await people.users()
@@ -891,15 +892,25 @@ async def remove_person(user_id: str, request: Request) -> Response:
                 409, "last_admin", "They are the last administrator. Make someone else Admin first."
             )
         accounts = request.app.state.accounts
-        personal = [
-            a for a in await accounts.store.list() if a.owner_id == user_id and not a.shared_with
-        ]
-        details = {"user": user_id, "accounts": [a.address for a in personal]}
+        theirs = [a for a in await accounts.store.list() if a.owner_id == user_id]
+        personal = [a for a in theirs if not a.shared_with]
+        shared = [a for a in theirs if a.shared_with]
+        details = {
+            "user": user_id,
+            "accounts": [a.address for a in personal],
+            "handed_over": [a.address for a in shared],
+        }
+        heir = getattr(
+            await people.person_of(who), "owner_key", None
+        )  # the break-glass admin: None
         async with audited_change(request, "person_remove", "Person", user["name"], details):
-            await people.remove_person(user_id)
+            # Accounts first: a failure leaves the person in place, so a retry finishes the job.
             for account in personal:
                 await accounts.store.remove(account.id)
                 accounts.drop(account.id)
+            for account in shared:
+                await accounts.store.set_people(account.id, owner_id=heir)
+            await people.remove_person(user_id)
     request.app.state.streams.check_soon()  # their open streams close too
     await _forget_accounts(accounts.directory, [a.id for a in personal])
     return Response(status_code=204)
@@ -1157,7 +1168,8 @@ async def list_invites(request: Request) -> list[dict[str, Any]]:
     invites = await _people(request).invites()
     if can(identity_of(request), HUB_APP, "admin"):
         return invites
-    return [i | {"email": None} for i in invites]  # only an administrator sees emails
+    # Only an administrator sees emails; who made an invite is an email for invited people too.
+    return [i | {"email": None, "created_by": None} for i in invites]
 
 
 @router.post("/api/hub/invites", status_code=201)

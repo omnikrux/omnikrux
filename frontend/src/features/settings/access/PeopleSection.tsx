@@ -33,7 +33,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
-    sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"} by ${i.created_by}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
+    sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"}${i.created_by ? ` by ${i.created_by}` : ""}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
   const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }
@@ -73,7 +73,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
 
   async function removeAll(row: Row) {
     closeMore(row);
-    if (!await ask({ title: `Remove every grant of ${row.name}?`, text: "Access through groups stays.", confirmLabel: "Remove all grants", danger: true })) return;
+    if (!await ask({ title: `Remove every grant of ${row.name}?`, text: `Access through groups stays.${row.kind === "user" && !row.local ? " To take them out of OmniKrux, use Remove person." : ""}`, confirmLabel: "Remove all grants", danger: true })) return;
     setProblem(null);
     try { for (const id of removalOrder(row.grants.map(g => g.id), row.grants)) await removeGrant(id); }
     catch (e) { setProblem(failure(e)); }
@@ -83,7 +83,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   async function removePerson(row: Row) {
     closeMore(row);
     if (!await ask({ title: `Remove ${row.name} from OmniKrux?`, confirmLabel: "Remove person", danger: true,
-      text: "Goes: their sign-in and sessions, the service tokens they made, open invites and reset links, every grant of their own, and the mail and calendar accounts only they use. Stays: the audit history and the accounts they shared, still under their name. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
+      text: "Goes: their sign-in and sessions, the service tokens they made, open invites and reset links, every grant of their own, and the mail and calendar accounts only they use. Moves to you: the accounts they shared. Stays: the audit history, under their name. Email alert channels they set up stop sending until someone picks another account. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
     setProblem(null);
     setEnded(null);
     try {

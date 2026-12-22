@@ -99,7 +99,7 @@ describe("People and roles", () => {
     fireEvent.click(screen.getByRole("button", { name: "More for Ana" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove person" }));
     const dialog = screen.getByRole("alertdialog", { name: "Remove Ana from OmniKrux?" });
-    expect(dialog.textContent).toMatch(/Goes: .*sessions.*tokens.*invites and reset links.*grant.*accounts only they use\. Stays: the audit history and the accounts they shared/);
+    expect(dialog.textContent).toMatch(/Goes: .*sessions.*tokens.*invites and reset links.*grant.*accounts only they use\. Moves to you: the accounts they shared\. Stays: the audit history.*alert channels/);
     expect(sent).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove person" }));
     await screen.findByText("Ana was removed.");
