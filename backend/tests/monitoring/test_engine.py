@@ -479,3 +479,15 @@ async def test_series_that_differ_only_in_a_reserved_label_stay_apart(engine_env
     assert {i.labels["severity"] for i in instances} == {"warning"}
     [body] = env.webhook.bodies()
     assert len(body["alerts"]) == 2
+
+
+def test_a_broken_check_says_what_kind_of_fault_it_was():
+    from omnikrux.monitoring.alerts.engine import check_failed_words
+
+    assert "connection to its source broke" in check_failed_words(ConnectionResetError("x"))
+    assert "not in a shape" in check_failed_words(KeyError("x"))
+    assert "AttributeError" in check_failed_words(
+        AttributeError("x")
+    )  # our own bug, not the source's
+    unexpected = check_failed_words(RuntimeError("secret detail"))
+    assert "RuntimeError" in unexpected and "secret detail" not in unexpected

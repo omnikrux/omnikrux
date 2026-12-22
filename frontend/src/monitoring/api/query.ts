@@ -4,6 +4,17 @@ import type { QueryErrorCode, QueryRequest, QueryResponse } from "./types";
 export const NETWORK_MESSAGE = "OmniKrux didn't answer. Check that it's running, then try again.";
 export const UNREADABLE_ANSWER = "OmniKrux's answer couldn't be read. Check that nothing between you and it changes its answers, then try again.";
 
+export const READ_LIMIT_MS = 45_000;
+export const SLOW_MESSAGE = "Monitoring is not answering. Check that it's running, then try again.";
+
+/** The caller's signal plus a limit, so a request the hub never answers ends in an error with Try again.
+ * 45 s sits above the longest read a tool is given (30 s), so a slow query ends with the tool's own words. */
+export const withLimit = (signal?: AbortSignal, ms = READ_LIMIT_MS): AbortSignal =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+
+/** What a failed fetch says: a limit that ran out is "not answering", anything else the network words. */
+export const noAnswerWords = (err: unknown): string => (err instanceof DOMException && err.name === "TimeoutError" ? SLOW_MESSAGE : NETWORK_MESSAGE);
+
 const CODES: readonly QueryErrorCode[] = [
   "not_found", "not_linked", "bad_request", "bad_query", "unreachable", "timeout", "unauthorized", "too_large", "tool_error",
 ];
@@ -55,17 +66,18 @@ export async function runQuery(req: QueryRequest, signal?: AbortSignal): Promise
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(req),
-      ...(signal ? { signal } : {}),
+      signal: withLimit(signal),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new QueryFailure(0, "network", NETWORK_MESSAGE);
+    throw new QueryFailure(0, "network", noAnswerWords(err));
   }
   if (!res.ok) throw await failureOf(res);
   try {
     return (await res.json()) as QueryResponse;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof DOMException && err.name === "TimeoutError") throw new QueryFailure(0, "network", noAnswerWords(err));
     throw new QueryFailure(res.status, "bad_request", UNREADABLE_ANSWER);
   }
 }

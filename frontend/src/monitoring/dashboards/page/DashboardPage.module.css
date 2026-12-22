@@ -979,7 +979,9 @@
 }
 
 @media (max-width: 719px) {
+  /* Not sticky on a phone: the bar would keep a fifth of the screen. */
   .header {
+    position: static;
     padding: 9px 12px;
   }
 

@@ -6,6 +6,8 @@ import { defaultWorkspace } from "../features/shell/workspace";
 import { KINDS } from "../test/kinds";
 import { installFakeMonitoringApi } from "./test/fakeMonitoringApi";
 import { renderMonitoringApp, seedProject, tabsWith } from "./test/renderMonitoringApp";
+import { seedDashboard, spec } from "./test/dashboardSeeds";
+import { get as assistantState } from "../features/shell/assistant";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -13,6 +15,13 @@ const tablist = () => screen.getByRole("tablist", { name: "Monitoring tabs" });
 const tabs = () => within(tablist()).getAllByRole("tab");
 
 describe("Monitoring app shell", () => {
+  it("the assistant context carries the open dashboard's name (ai-R9)", async () => {
+    const shop = seedProject("p1", "Shop");
+    installFakeMonitoringApi({ projects: [shop], dashboards: { d1: seedDashboard("d1", { kind: "project", id: "p1", name: "Shop" }, spec("API latency", [])) } });
+    renderMonitoringApp({ tabs: tabsWith({ page: "dashboard", id: "d1" }) });
+    await waitFor(() => expect(assistantState("detail")?.ref).toEqual({ kind: "dashboard", id: "d1", name: "API latency" }));
+  });
+
   it("the New dashboard bar is live; with no project it asks for one first", async () => {
     installFakeMonitoringApi();
     renderMonitoringApp();

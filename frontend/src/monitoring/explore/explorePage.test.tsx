@@ -345,6 +345,33 @@ describe("Explore", () => {
     watch.disconnect();
   });
 
+  it("Cancel after a text change says so and dims the old answer; Run it runs the query and the note goes", async () => {
+    shop({ up2: one });
+    const hold = holdBatches();
+    await openExplore();
+    await waitFor(() => expect(meta().textContent).toContain("✓ 3 series"));
+    const stopped = () => document.querySelector("[data-explore-stopped] p")?.textContent ?? "";
+    hold.on = true;
+    fireEvent.change(query(), { target: { value: "up2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(stopped()).toContain("Stopped. The result below is from the query before."));
+    expect(document.querySelector("[data-explore-chart]")?.getAttribute("data-dim")).toBe("true");
+    hold.on = false;
+    fireEvent.click(within(document.querySelector("[data-explore-stopped]") as HTMLElement).getByRole("button", { name: "Run it" }));
+    await waitFor(() => expect(meta().textContent).toContain("✓ 1 series"));
+    expect(stopped()).toBe("");
+    expect(document.querySelector("[data-explore-chart]")?.getAttribute("data-dim")).toBe("false");
+  });
+
+  it("Cancel with nothing answered before says it stopped before it answered", async () => {
+    shop();
+    const hold = holdBatches();
+    hold.on = true;
+    await openExplore();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.querySelector("[data-explore-stopped] p")?.textContent).toBe("Stopped before it answered."));
+  });
+
   it("a project switch never shows the old project's chart, last good included", async () => {
     twoProjects({ "p1|up": three, "p2|up": one });
     await openExplore({ page: "explore", project: "p1", expr: "up" });

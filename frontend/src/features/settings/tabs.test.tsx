@@ -49,6 +49,15 @@ it("each page has its own address, and Back returns to the earlier one", async (
   await waitFor(() => expect(current()).toBe("Secret key"));
 });
 
+it("a link to Cloud accounts opens it even from another page (ops-R11)", async () => {
+  hub(); view();
+  await waitFor(() => expect(appNames()).toHaveLength(4));
+  fireEvent.click(link("Kubernetes"));
+  history.replaceState(null, "", "/#/settings/cloud-accounts");
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  await waitFor(() => expect(current()).toBe("Cloud accounts"));
+});
+
 it("a stopped app keeps its page with a note and no settings", async () => {
   apps = [app("kubernetes"), app("monitoring", "not_responding")];
   hub(); view();
