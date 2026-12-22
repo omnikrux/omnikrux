@@ -940,9 +940,18 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   const copyAction: MenuAction = { label: "Copy dashboard…", onSelect: () => setAsking("copy") };
   // On a phone the header keeps tabs, the time range and this menu; the rest of the row waits here.
   const phone = usePhone();
+  // The phone menu has no button to say the result beside, so it shows a short line and reads it out.
+  const [linkSaid, setLinkSaid] = useState("");
+  const linkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (linkTimer.current !== null) clearTimeout(linkTimer.current); }, []);
+  const sayLink = (text: string) => {
+    setLinkSaid(text);
+    if (linkTimer.current !== null) clearTimeout(linkTimer.current);
+    linkTimer.current = setTimeout(() => setLinkSaid(""), 2500);
+  };
   const phoneActions: MenuAction[] = !phone ? [] : [
     { label: "Refresh now", onSelect: refreshNow },
-    { label: "Copy link", onSelect: () => { void copyAddress(); } },
+    { label: "Copy link", onSelect: () => { void copyAddress().then((ok) => sayLink(ok ? "Link copied" : "Couldn't copy")); } },
     { label: ready ? "Copy to edit" : "Edit", onSelect: operator && !copyToEdit.busy ? edit : undefined },
   ];
   const exportAction: MenuAction = { label: "Export as JSON", onSelect: () => { setUpdatedText(null); exporter.run("dashboard", dashboard.id, dashboard.title); } };
@@ -989,7 +998,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
             replace({ refresh: r });
             // In edit mode the interval is part of the draft, so Save keeps it with the dashboard.
             if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
-          }} /><UpdatedLine status={ctx.status} /></>}
+          }} />{!editing && <UpdatedLine status={ctx.status} />}</>}
         editRef={editButton} canEdit={operator} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
@@ -1020,6 +1029,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
           <p className={e.noticeLine}>{JSON_FIRST}</p>
         </div>
       )}
+      <p className={s.linkSaid} role="status" aria-live="polite">{linkSaid}</p>
       <p className={s.said} role="status" aria-live="polite"><span key={said.seq}>{editing ? said.text : ""}</span></p>
       {copyToEdit.error && <p className={s.copyProblem} role="alert">{copyToEdit.error.text}</p>}
       <div className={s.transferLines}><ExportLine result={exporter.result} /></div>

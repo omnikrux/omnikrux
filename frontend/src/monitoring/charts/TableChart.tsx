@@ -114,11 +114,12 @@ function TableList({ panel, table }: { panel: TablePanel; table: TableData }) {
     }
   };
   const columns = `repeat(${table.columns.length}, minmax(96px, 1fr))`;
+  const minWidth = table.columns.length * 96; // same floor for head and body so columns line up
 
   return (
     <div className={styles.table} role="table" aria-label={panel.title} aria-rowcount={rows.length + 1}>
       <div ref={scrollRef} className={styles.tableScroll} tabIndex={0} aria-label={`${panel.title} rows`}>
-        <div className={styles.tableHead} role="row" style={{ gridTemplateColumns: columns }}>
+        <div className={styles.tableHead} role="row" style={{ gridTemplateColumns: columns, minWidth }}>
           {table.columns.map((name, i) => (
             <div
               key={i}
@@ -137,7 +138,7 @@ function TableList({ panel, table }: { panel: TablePanel; table: TableData }) {
             </div>
           ))}
         </div>
-        <div className={styles.tableBody} role="rowgroup" style={{ height: virtualizer.getTotalSize() }}>
+        <div className={styles.tableBody} role="rowgroup" style={{ height: virtualizer.getTotalSize(), minWidth }}>
           {virtualizer.getVirtualItems().map((v) => {
             const row = rows[v.index];
             return (
