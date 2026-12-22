@@ -100,7 +100,7 @@ export function KindTabs({
   const tabCount = tabs.length;
   useLayoutEffect(() => {
     refs.current.get(shown)?.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [shown, tabCount]);
+  }, [shown, tabCount, count, counts]);
 
   const openMenu = (key: string, anchor: MenuAnchor) => {
     stop(); setMoving(null); run.current = false;

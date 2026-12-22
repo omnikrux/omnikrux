@@ -355,7 +355,7 @@ function Note({
             </ul>
           </details>
           <label className={s.check}>
-            <input type="checkbox" checked={flags[risk.flag]} disabled={busy} onChange={(e) => onFlag(risk.flag, e.target.checked)} />
+            <input type="checkbox" checked={flags[risk.flag]} aria-disabled={busy || undefined} onChange={(e) => { if (!busy) onFlag(risk.flag, e.target.checked); }} />
             {risk.label}
           </label>
         </div>
