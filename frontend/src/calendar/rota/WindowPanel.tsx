@@ -10,6 +10,7 @@ import { DateField } from "../picker/DateField";
 import { readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
+import { realDay } from "../route";
 import { addDays, fromZoned, zonedParts } from "../time";
 import { onCallAt } from "./oncall";
 
@@ -87,6 +88,9 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
     if (!title.trim()) return problem("w-title", "Give it a title.");
     if (!start) return problem("w-start", "Pick when it starts.");
     if (!end) return problem("w-end", "Pick when it ends.");
+    const [from, to] = freeze ? [realDay(start), realDay(end)] : [!Number.isNaN(Date.parse(instant(start, m?.starts_at, zone))), !Number.isNaN(Date.parse(instant(end, m?.ends_at, zone)))];
+    if (!from) return problem("w-start", freeze ? "Start is not a real day. Pick the first day of the freeze." : "Start is not a valid time. Pick a date and a time.");
+    if (!to) return problem("w-end", freeze ? "End is not a real day. Pick the last day of the freeze." : "End is not a valid time. Pick a date and a time.");
     if (freeze ? end < start : Date.parse(instant(end, m?.ends_at, zone)) <= Date.parse(instant(start, m?.starts_at, zone))) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");
     const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
@@ -111,14 +115,14 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
           {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete {noun}</button>}
         </>
       )}>
-        {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
+        {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as an orange striped band on every calendar view and the rota keeps running.</p>}
         <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} />{near("w-title")}</div>
         <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} />{near("w-start")}</div>
         <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} />{near("w-end")}</div>
         {freeze ? (
           <>
-            <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /></div>
-            <div className={styles.field}><label htmlFor="w-exc">Exceptions</label><input id="w-exc" maxLength={300} value={exceptions} onChange={e => setExceptions(e.target.value)} /></div>
+            <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} placeholder="Production deploys" aria-describedby="w-applies-hint" value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /><span id="w-applies-hint" className={styles.hint}>What is frozen, for example production deploys or the payments service.</span></div>
+            <div className={styles.field}><label htmlFor="w-exc">Exceptions</label><input id="w-exc" maxLength={300} placeholder="Security fixes with approval" aria-describedby="w-exc-hint" value={exceptions} onChange={e => setExceptions(e.target.value)} /><span id="w-exc-hint" className={styles.hint}>What may still go ahead, and who approves it.</span></div>
           </>
         ) : (
           <>

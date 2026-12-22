@@ -191,7 +191,7 @@
 .dots .dotMore { background: var(--okx-text-faint); }
 /* A freeze or maintenance is a bar, an event is a dot: the shape tells them apart, not the colour. */
 .dots .dotWin { width: 12px; height: 4px; margin-top: 1px; border-radius: 1px; background: var(--okx-amber, #b7791f); }
-.dots .dotWin[data-freeze="true"] { background: var(--okx-red, #c0392b); }
+.dots .dotWin[data-freeze="true"] { background: var(--okx-warning); } /* one colour for a freeze in every view */
 .dayList { display: grid; gap: 6px; align-content: start; }
 .dayList h3 { margin: 0; font-size: 14px; }
 .agendaDay { display: grid; gap: 4px; }
