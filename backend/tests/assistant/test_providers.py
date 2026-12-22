@@ -97,7 +97,7 @@ async def test_personal_provider_is_private_and_can_be_switched_off(asst, as_rol
     made = await bob.post(
         "/api/assistant/providers", json=body(asst, scope="personal", on_network=False)
     )
-    assert made.status_code == 201 and "private network" in made.json()["check_error"]
+    assert made.status_code == 201 and "your own network" in made.json()["check_error"]
     pid = made.json()["id"]
     assert [p["id"] for p in (await bob.get("/api/assistant/providers")).json()["providers"]] == [
         pid
@@ -368,7 +368,9 @@ async def test_nothing_listening_is_a_sentence_that_says_what_to_type():
 
 def test_private_refusal_names_the_forms_own_box():
     # X101 ai-R3: the words of the checkbox in Settings
-    with pytest.raises(EgressRefused, match='Tick "Runs on your own network"'):
+    with pytest.raises(
+        EgressRefused, match='ticking "Runs on your own network" in the provider form'
+    ):
         check_address("127.0.0.1", on_network=False)
 
 
