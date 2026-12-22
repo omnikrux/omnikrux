@@ -46,13 +46,15 @@ function Gauge({
 }) {
   const frac = fraction(used, limit);
   const hot = frac !== null && frac >= HOT_AT;
-  const mark = request && limit ? Math.min(100, Math.round((request / limit) * 100)) : null;
+  const mark = request && limit ? Math.min(97, Math.round((request / limit) * 100)) : null;
   const named = [request ? `request ${fmt(request)}` : null, limit ? `${limitWord} ${fmt(limit)}` : null].filter(Boolean).join(" · ");
   return (
     <div className={`${k.gauge}${hot ? ` ${k.hot}` : ""}${stale ? ` ${k.stale}` : ""}`} title={title}>
       <div className={k.gaugeRow}>
         <span className={k.num}>{fmt(used)}</span>
-        {frac !== null && (
+        {frac === null ? (
+          <span className={k.none}>{none}</span>
+        ) : (
           <i
             className={k.bar}
             style={{ "--v": `${Math.min(100, Math.round(frac * 100))}%`, "--m": mark === null ? undefined : `${mark}%` } as CSSProperties}
@@ -62,7 +64,7 @@ function Gauge({
           />
         )}
       </div>
-      <div className={k.ctx}>{limit ? named : [request ? `request ${fmt(request)}` : null, none].filter(Boolean).join(" · ")}</div>
+      {named && <div className={k.ctx}>{named}</div>}
     </div>
   );
 }

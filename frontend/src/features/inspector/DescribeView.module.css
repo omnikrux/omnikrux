@@ -200,35 +200,42 @@
 }
 
 .ctrHead {
-  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  background: var(--surf);
+}
+
+/* The fold button is the name and the image; the buttons and the state stand beside it, not inside it. */
+.ctrFold {
+  flex: 1 1 160px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 3px 0;
   border: 0;
-  background: var(--surf);
+  background: none;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.ctrHead:hover {
-  background: color-mix(in srgb, var(--surf-2) 60%, var(--surf));
+.ctrFold:hover .ctrName {
+  text-decoration: underline;
 }
 
-.ctrHead:focus-visible {
+.ctrFold:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 /* Folded: header only, on the inspector's own background. */
 .mini .ctrHead {
   background: transparent;
-}
-
-.mini .ctrHead:hover {
-  background: color-mix(in srgb, var(--surf) 60%, transparent);
 }
 
 .ctrName {
@@ -268,7 +275,8 @@
 }
 
 .ctrKv {
-  grid-template-columns: 88px minmax(0, 1fr);
+  align-content: start;
+  grid-template-columns: 104px minmax(0, 1fr);
   padding: 10px 12px;
 }
 
@@ -383,7 +391,7 @@
   font-size: 12px;
 }
 
-/* Logs, Previous logs and Shell for one container, the first thing in its card. */
+/* Logs, Previous logs and Shell for one container, in its head, folded or open. */
 .ctrActs {
   display: flex;
   flex-wrap: wrap;

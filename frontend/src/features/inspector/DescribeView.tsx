@@ -143,7 +143,7 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink, shellOff }: {
   );
 }
 
-const RESOURCE_LABEL: Record<string, string> = { cpu: "CPU req/lim", memory: "Mem req/lim" };
+const RESOURCE_LABEL: Record<string, string> = { cpu: "CPU", memory: "Memory" };
 
 function resourceKeys(c: ContainerInfo): string[] {
   const rest = new Set([...Object.keys(c.requests), ...Object.keys(c.limits)]);
@@ -154,14 +154,15 @@ function resourceKeys(c: ContainerInfo): string[] {
 
 function Resource({ c, k }: { c: ContainerInfo; k: string }) {
   const hit = c.limit_hit.includes(k);
+  const name = RESOURCE_LABEL[k] ?? k;
   return (
     <>
-      <dt>{RESOURCE_LABEL[k] ?? `${k} req/lim`}</dt>
+      <dt>{name} request</dt>
+      <dd className={s.num}>{c.requests[k] ?? "Not set"}</dd>
+      <dt>{name} limit</dt>
       <dd className={s.num}>
-        <span>{c.requests[k] ?? "none"}</span>
-        {" / "}
         <span className={hit ? s.over : undefined} data-tone={hit ? "bad" : undefined} title={hit ? "This container ran into this limit" : undefined}>
-          {c.limits[k] ?? "none"}
+          {c.limits[k] ?? "Not set"}
         </span>
       </dd>
     </>
@@ -198,25 +199,27 @@ function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell
   const probes = Object.entries(c.probes);
   return (
     <article className={`${s.ctr}${open ? "" : ` ${s.mini}`}`} data-testid={`ctr-${c.name}`} aria-label={`Container ${c.name}`}>
-      <button type="button" className={s.ctrHead} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <b className={s.ctrName}>{c.name}</b>
-        {kind && <span className={s.kindTag}>{KIND_TAG[kind]}</span>}
-        <span className={`${s.img} mono`} title={c.image}>{c.image}</span>
+      <div className={s.ctrHead}>
+        <button type="button" className={s.ctrFold} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <b className={s.ctrName}>{c.name}</b>
+          {kind && <span className={s.kindTag}>{KIND_TAG[kind]}</span>}
+          <span className={`${s.img} mono`} title={c.image}>{c.image}</span>
+        </button>
+        {(onContainerLogs || onContainerShell) && (
+          <div className={s.ctrActs}>
+            {onContainerLogs && <button type="button" className={s.ctrAct} aria-label={`Logs of ${c.name}`} onClick={() => onContainerLogs(c.name)}>Logs</button>}
+            {onContainerLogs && c.restarts > 0 && (
+              <button type="button" className={s.ctrAct} aria-label={`Previous logs of ${c.name}`} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
+            )}
+            {onContainerShell && c.state === "Running" && (
+              <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} aria-label={`Shell of ${c.name}`} onClick={() => onContainerShell(c.name)}>Shell</button>
+            )}
+          </div>
+        )}
         <span className={s.ctrState}><Status label={c.state} cls={c.state_class} /></span>
-      </button>
+      </div>
       {open && (
         <div className={s.ctrBody}>
-          {(onContainerLogs || onContainerShell) && (
-            <div className={`${s.wide} ${s.ctrActs}`}>
-              {onContainerLogs && <button type="button" className={s.ctrAct} aria-label={`Logs of ${c.name}`} onClick={() => onContainerLogs(c.name)}>Logs</button>}
-              {onContainerLogs && c.restarts > 0 && (
-                <button type="button" className={s.ctrAct} aria-label={`Previous logs of ${c.name}`} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
-              )}
-              {onContainerShell && c.state === "Running" && (
-                <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} aria-label={`Shell of ${c.name}`} onClick={() => onContainerShell(c.name)}>Shell</button>
-              )}
-            </div>
-          )}
           <dl className={`${s.kv} ${s.ctrKv}`}>
             <dt>Last state</dt>
             <dd title={c.last_state ?? undefined}>

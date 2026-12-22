@@ -68,7 +68,12 @@
 
 .num {
   min-width: 84px;
-  text-align: right;
+}
+
+/* No limit: the words stand where the bar would. */
+.none {
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
 .bar {

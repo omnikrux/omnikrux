@@ -76,15 +76,29 @@ function Highlighted({ text, query, caseSensitive }: { text: string; query: stri
   return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
-/** The level word, only where a level stands in a line: first, after one leading token (a time), or as level=error. */
-const LEVEL = /^((?:\S+\s+)?(?:\[|level=)?)(ERROR|WARN|WARNING|error|warn|warning)(?=\]|\s|$)/;
-function splitLevel(text: string): { head: string; word: string; rest: string } | null {
-  const m = LEVEL.exec(text);
-  if (!m) return null;
-  const upper = m[2] === m[2].toUpperCase();
-  // A bare word in lower case is not a level unless it is written level=...
-  if (!upper && !m[1].endsWith("level=")) return null;
-  return { head: m[1], word: m[2], rest: text.slice(m[1].length + m[2].length) };
+/** The level word, only where a level stands in a line: after up to two date or time tokens, in brackets in any case, or as level=error. */
+const TIME_TOKEN = /^\[?\d[\d:./,TZ+-]*\]?$/;
+const LEVEL_WORD = /^(\[)?(ERROR|WARN|WARNING|error|warn|warning)(?=\]|\s|$)/;
+const LEVEL_EQ = /(^|\s)(level=)(error|warn|warning)(?=\s|$)/i;
+export function splitLevel(text: string): { head: string; word: string; rest: string } | null {
+  let at = 0;
+  for (let n = 0; n <= 2; n++) {
+    const m = LEVEL_WORD.exec(text.slice(at));
+    if (m) {
+      const upper = m[2] === m[2].toUpperCase();
+      if (m[1] || upper) {
+        const head = text.slice(0, at) + (m[1] ?? "");
+        return { head, word: m[2], rest: text.slice(head.length + m[2].length) };
+      }
+    }
+    const token = /^(\S+)\s+/.exec(text.slice(at));
+    if (!token || !TIME_TOKEN.test(token[1])) break;
+    at += token[0].length;
+  }
+  const eq = LEVEL_EQ.exec(text);
+  if (!eq) return null;
+  const head = text.slice(0, eq.index + eq[1].length + eq[2].length);
+  return { head, word: eq[3], rest: text.slice(head.length + eq[3].length) };
 }
 
 const Row = memo(function Row({
@@ -101,7 +115,8 @@ const Row = memo(function Row({
   caseSensitive: boolean;
 }) {
   if (isMarker(item)) return <span className={s.sepText}>{item.marker}</span>;
-  const level = splitLevel(item.text);
+  // While a search is on the line is drawn whole, so a match that crosses the level word still shows.
+  const level = query === "" ? splitLevel(item.text) : null;
   return (
     <>
       {timestamps && (
@@ -442,6 +457,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
 
   return (
     <section className={s.pane} aria-label={`Logs for ${target}`} onKeyDown={onPaneKey}>
+      <div className={s.top}>
       <header className={s.head}>
         <ProviderBadge provider={session.provider} />
         <span className={s.where}>
@@ -461,8 +477,6 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           )}
         </span>
       </header>
-      {/* Always there (empty, it takes no room), so a new note is announced. */}
-      <p className={s.note} role="status">{note}</p>
 
       <div className={s.bar}>
         <div className={`${s.search}${query ? ` ${s.searching}` : ""}`}>
@@ -512,6 +526,9 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           </a>
         )}
       </div>
+      </div>
+      {/* Always there (empty, it takes no room), so a new note is announced. */}
+      <p className={s.note} role="status">{note}</p>
 
       {buffer.evicted > 0 && (
         <div className={s.notice}>
