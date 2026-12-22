@@ -1,6 +1,7 @@
 import { lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { retryCluster, useClusters } from "../../api/useClusters";
+import { useCan } from "../../api/useCan";
 import { useCloudAccounts } from "../../api/useCloud";
 import { refreshKinds, useKinds } from "../../api/useKinds";
 import { useLiveMetrics } from "../../api/useMetrics";
@@ -100,7 +101,9 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
 
   const bridge = useContext(ShellBridge);
   const kindKey = tabNav.view.page === "kind" ? tabNav.view.kind : "pods";
-  const accounts = useCloudAccounts(kindKey === "pods");
+  // Cloud accounts are the hub Viewers'; for anyone else the call only answers 403.
+  const hubViewer = useCan("omnikrux", "viewer");
+  const accounts = useCloudAccounts(kindKey === "pods" && hubViewer);
   const found = kindKey === "pods" && !accounts.isError && Array.isArray(accounts.data)
     ? accounts.data.reduce((count, account) => count + (account.counts?.new ?? 0), 0) : 0;
   const kinds = useKinds();
@@ -215,10 +218,11 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
   const { openPod, openFollow, openPinned, openOwnerLogs, openWorkloadLogs, askNodeShell } = dock;
   // L: the one follow log, on this pod; p: the run before the last restart, in a tab of its own.
   const onOpenLogs = useCallback(
-    (row: ResourceRow, previous?: boolean) => (previous ? openPod(row, "logs", { previous: true }) : openFollow(row)),
+    (row: ResourceRow, previous?: boolean, container?: string) =>
+      previous || container ? openPod(row, "logs", { previous, container }) : openFollow(row),
     [openPod, openFollow],
   );
-  const onOpenShell = useCallback((row: ResourceRow) => openPod(row, "shell"), [openPod]);
+  const onOpenShell = useCallback((row: ResourceRow, container?: string) => openPod(row, "shell", { container }), [openPod]);
   const onNodeShell = useCallback((row: ResourceRow, node: string) => askNodeShell(row.cluster_id, node), [askNodeShell]);
   const onOwnerLogs = useCallback((row: ResourceRow, owner: OwnerRef) => openOwnerLogs(row, owner), [openOwnerLogs]);
   const onWorkloadLogs = useCallback(

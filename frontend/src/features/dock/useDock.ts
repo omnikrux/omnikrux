@@ -58,7 +58,7 @@ export interface DockApi {
   /** A focus choice or closing the focused tab cancels pending opens' focus. */
   dispatch: Dispatch<DockAction>;
   /** Logs (optionally the previous run) or a shell for a pod row. */
-  openPod: (row: ResourceRow, kind: SessionKind, opts?: { previous?: boolean }) => void;
+  openPod: (row: ResourceRow, kind: SessionKind, opts?: { previous?: boolean; container?: string }) => void;
   /** L, the row menu's "Logs" and the palette: open the one follow log on this pod, or retarget it. */
   openFollow: (row: ResourceRow) => void;
   /** The settled selection: retarget the follow log, if one is open, without taking focus. */
@@ -184,7 +184,7 @@ export function useDock(clusters: Cluster[]): DockApi {
     [queryClient],
   );
 
-  const openPodShell = useCallback((row: ResourceRow, cluster: Cluster) => {
+  const openPodShell = useCallback((row: ResourceRow, cluster: Cluster, chosen?: string) => {
     const namespace = row.namespace ?? "";
     const where = `${cluster.name} / ${namespace} / ${row.name}`;
     const load = () => {
@@ -204,8 +204,13 @@ export function useDock(clusters: Cluster[]): DockApi {
       void containersOf(row).then(
         (d) => {
           if (!current()) return;
-          const selected = defaultContainer(d);
           const containers = allContainers(d);
+          // A container card's own Shell button names its container: no question to ask.
+          if (chosen && containers.includes(chosen)) {
+            open(chosen, containers);
+            return;
+          }
+          const selected = defaultContainer(d);
           if (!selected || d.containers.length < 2) {
             open(selected, containers);
             return;
@@ -242,7 +247,7 @@ export function useDock(clusters: Cluster[]): DockApi {
 
   /** A log tab of its own for a pod row: the previous run (p), or pinned (Shift+L). */
   const openLogs = useCallback(
-    (row: ResourceRow, opts: { previous?: boolean; pinned?: boolean }) => {
+    (row: ResourceRow, opts: { previous?: boolean; pinned?: boolean; container?: string }) => {
       const cluster = clustersRef.current.find((c) => c.id === row.cluster_id);
       if (!cluster || lifecycle.isRemoved(cluster.id)) return;
       const request = nextOpen();
@@ -255,7 +260,7 @@ export function useDock(clusters: Cluster[]): DockApi {
           cluster,
           namespace: row.namespace ?? "",
           pod: row.name,
-          container: d ? logsContainer(d) : null,
+          container: opts.container ?? (d ? logsContainer(d) : null),
           containers: d ? allContainers(d) : [],
         };
         if (opts.previous) session.previous = true;
@@ -268,13 +273,13 @@ export function useDock(clusters: Cluster[]): DockApi {
   );
 
   const openPod = useCallback(
-    (row: ResourceRow, kind: SessionKind, opts: { previous?: boolean } = {}) => {
+    (row: ResourceRow, kind: SessionKind, opts: { previous?: boolean; container?: string } = {}) => {
       if (kind === "shell") {
         const cluster = clustersRef.current.find((c) => c.id === row.cluster_id);
-        if (cluster && !lifecycle.isRemoved(cluster.id)) openPodShell(row, cluster);
+        if (cluster && !lifecycle.isRemoved(cluster.id)) openPodShell(row, cluster, opts.container);
         return;
       }
-      openLogs(row, { previous: opts.previous });
+      openLogs(row, { previous: opts.previous, container: opts.container });
     },
     [lifecycle, openLogs, openPodShell],
   );

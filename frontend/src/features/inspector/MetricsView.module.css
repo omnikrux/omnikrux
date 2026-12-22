@@ -33,19 +33,10 @@
   font-weight: 600;
 }
 
-/* At narrow widths the meter's bar and usage can occupy separate lines. */
-.t td > span {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.t td > span > i {
-  max-inline-size: 100%;
-}
-
 /* Request and limit sit under the meter, quieter than the usage itself. */
 .ctx {
   margin-top: 3px;
+  padding-left: 94px;
   color: var(--ink-3);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -54,6 +45,74 @@
 .foot {
   color: var(--ink-3);
   font-size: 12px;
+}
+
+.hd {
+  margin-right: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* The number sits right aligned in a fixed width so the bars line up row under row. */
+.gauge {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.gaugeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.num {
+  min-width: 84px;
+}
+
+/* No limit: the words stand where the bar would. */
+.none {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.bar {
+  flex: none;
+  position: relative;
+  width: 160px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surf-2);
+}
+
+.bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--v);
+  background: var(--ink-3);
+}
+
+/* The tick where the request sits on the way to the limit. */
+.bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--m, -10px);
+  width: 2px;
+  background: var(--ink);
+}
+
+.hot .bar::before {
+  background: var(--bad);
+}
+
+.hot .num {
+  color: var(--bad);
+}
+
+.gauge.stale {
+  opacity: 0.7;
 }
 
 .stale {

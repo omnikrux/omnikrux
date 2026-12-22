@@ -188,10 +188,10 @@ it("an Explore address hands its query to Explore, also over a Monitoring tab op
   await open("up{job=\"a\"}");
   await open("rate(x[5m])"); // a second link replaces the query
 });
-it("the empty dock keeps the Kubernetes hint outside Monitoring", async () => {
+it("the empty dock shows no hint line", async () => {
   renderShell();
-  expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();
-  expect(screen.queryByText("Press ? to see all keys.")).toBeNull();
+  await screen.findByRole("main");
+  expect(screen.queryByText("Open logs (l) or a shell (s) from a pod")).toBeNull();
 });
 it("the dock is hidden outside Kubernetes and back, with its stream, in Kubernetes", async () => {
   await renderPods();
@@ -199,9 +199,13 @@ it("the dock is hidden outside Kubernetes and back, with its stream, in Kubernet
   await logTab(pods[0].name);
   const slot = () => screen.getByTestId("dock-slot");
   expect(slot().style.display).toBe("contents");
+  // The page gives up its bottom gap only where the dock is really shown.
+  const gap = () => screen.getAllByRole("main").some((m) => m.hasAttribute("data-docked"));
+  expect(gap()).toBe(true);
   for (const key of ["2", "3", "4"]) {
     fireEvent.keyDown(document.body, { key, code: `Digit${key}`, altKey: true });
     await waitFor(() => expect(slot().style.display).toBe("none"));
+    expect(gap()).toBe(false);
   }
   fireEvent.keyDown(document.body, { key: "1", code: "Digit1", altKey: true });
   await waitFor(() => expect(slot().style.display).toBe("contents"));
@@ -1120,7 +1124,7 @@ it("moving to a deployment keeps the last pod and says so", async () => {
   await new Promise((resolve) => setTimeout(resolve, FOLLOW_SETTLE_MS));
   const pane = screen.getByRole("region", { name: `Logs for ${pods[0].name}` });
   await waitFor(() => expect(within(pane).getByRole("status").textContent)
-    .toBe(`Still showing ${pods[0].name}: the selected row isn't a pod.`));
+    .toBe(`Still showing ${pods[0].name}. Press l to open the logs of this deployment.`));
   expect(logStream(pods[0].name).closedByClient).toBe(false);
 });
 

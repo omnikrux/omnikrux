@@ -1439,7 +1439,7 @@ it.each([
   grip.focus();
   expect(fireEvent.keyDown(grip, init)).toBe(false);
   expect(grip.getAttribute("aria-valuenow")).toBe(height);
-  expect(dock.state.height).toBe(Number(height));
+  expect(dock.state.height).toBe(0); // still not chosen
   expect(document.activeElement).toBe(row);
   // The grip's own keys still resize, and only without a modifier.
   grip.focus();
@@ -1552,8 +1552,8 @@ describe("one row of tabs and the open menu", () => {
     // About ten letters of a pod beside its badge (not a three-letter stub); the follow tab also
     // keeps its marker, and grows further to keep its name while it is selected.
     expect(getComputedStyle(wrapper(plain)).minWidth).toBe("148px");
-    // 10ch, which jsdom computes at 8px a ch.
-    expect(getComputedStyle(plain.querySelector(`.${tabStyles.pod}`)!).minWidth).toBe("80px");
+    // 10ch, which jsdom computes at half the 13px tab font a ch.
+    expect(getComputedStyle(plain.querySelector(`.${tabStyles.pod}`)!).minWidth).toBe("65px");
     expect(getComputedStyle(wrapper(follow)).minWidth).toBe("232px");
     expect(getComputedStyle(wrapper(follow)).maxWidth).toBe("280px");
     expect(screen.getByRole("button", { name: "All 21 open logs and shells" }).textContent).toBe("21 open");

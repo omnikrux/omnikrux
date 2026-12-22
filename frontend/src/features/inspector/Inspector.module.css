@@ -118,7 +118,7 @@
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .panel {
@@ -140,7 +140,6 @@
 }
 
 .events {
-  max-width: 760px;
   padding: 12px 16px 14px 18px;
 }
 

@@ -7,6 +7,7 @@ deleted when its shell session ends (see `exec.api`), and stops by itself after 
 
 import asyncio
 import logging
+import re
 import secrets
 import string
 
@@ -65,6 +66,37 @@ def is_node_shell(pod: dict) -> bool:
     return ((pod.get("metadata") or {}).get("labels") or {}).get(NODE_SHELL_LABEL) == "true"
 
 
+# What the kubelet writes in a pod's status.reason when it refuses the pod, in plain words.
+_REFUSED = {
+    "OutOfcpu": "This node has no free CPU, so the {what} can't start. Free some on it or use another node.",
+    "OutOfmemory": "This node has no free memory, so the {what} can't start. Free some on it or use another node.",
+    "Evicted": "The node evicted the {what} to free resources. Try again or use another node.",
+    "NodeAffinity": "The pod can't run on this node, so the {what} can't start.",
+}
+
+
+def stopped_words(what: str, pod: dict, state: dict) -> str:
+    """Why a finished pod or container never ran, for a person. The kubelet's own word stays in the
+    log (and in brackets when there is no plain version). `what` reads "shell" for a node shell."""
+    status = pod.get("status") or {}
+    raw = status.get("reason") or ((state.get("terminated") or {}).get("reason") if state else None)
+    noun = "shell" if what == "node shell" else what
+    if raw == "OutOfpods":
+        # The kubelet's message names the node's pod limit: "... used: 110, capacity: 110".
+        limit = re.search(r"capacity: (\d+)", status.get("message") or "")
+        size = f" ({limit.group(1)} pods is its limit)" if limit else ""
+        log.info("%s refused by the node: %s", what, raw)
+        return (
+            f"This node is full{size}, so the {noun} can't start. "
+            "Free a pod on it or use another node."
+        )
+    if raw in _REFUSED:
+        log.info("%s refused by the node: %s", what, raw)
+        return _REFUSED[raw].format(what=noun)
+    words = state_words(state) if state else (raw or status.get("phase"))
+    return f"The {what} stopped before it started ({words})."
+
+
 async def _wait_running(
     api: ApiClient, namespace: str, pod: str, container: str, what: str, timeout: float
 ) -> None:
@@ -78,8 +110,7 @@ async def _wait_running(
             return
         phase = (found.get("status") or {}).get("phase")
         if "terminated" in state or phase in FINISHED_PHASES:
-            words = state_words(state) if state else (found["status"].get("reason") or phase)
-            raise DebugError(f"The {what} stopped before it started ({words}).")
+            raise DebugError(stopped_words(what, found, state))
         left = deadline - loop.time()
         if left <= 0:
             raise DebugError(

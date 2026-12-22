@@ -23,7 +23,8 @@ describe("followUpdate", () => {
     const ref = { clusterId: "c1", uid: row.uid };
     expect(FOLLOW_SETTLE_MS).toBe(250);
     expect(followUpdate("pods", ref, row)).toEqual({ row });
-    expect(followUpdate("deployments.apps", ref, row)).toEqual({ hold: "notPod" });
+    expect(followUpdate("deployments.apps", ref, row)).toEqual({ hold: "workload:deployment" });
+    expect(followUpdate("services", ref, row)).toEqual({ hold: "notPod" });
     expect(followUpdate("pods", null, undefined)).toEqual({ hold: "noSelection" });
     expect(followUpdate("deployments.apps", null, undefined)).toEqual({ hold: "noSelection" });
     expect(followUpdate("pods", ref, undefined)).toEqual({ hold: "noSelection" });

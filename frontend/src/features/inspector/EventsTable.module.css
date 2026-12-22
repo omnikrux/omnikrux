@@ -96,3 +96,8 @@
 .error {
   color: color-mix(in srgb, var(--warn) 70%, var(--ink));
 }
+
+/* The wide layout (Events tab): the reason on its own, the message takes the rest. */
+.wideEv td.x {
+  white-space: nowrap;
+}

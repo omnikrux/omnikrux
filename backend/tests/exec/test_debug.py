@@ -168,6 +168,25 @@ async def test_debug_container_that_stops_fails_without_waiting(api, fake_api):
     assert reads_of(fake_api, "/api/v1/namespaces/demo/pods/web-a") == 1
 
 
+def test_a_full_node_says_so_with_its_real_limit():
+    refused = {
+        "status": {
+            "phase": "Failed",
+            "reason": "OutOfpods",
+            "message": "Node didn't have enough resource: pods, requested: 1, used: 110, capacity: 110",
+        }
+    }
+    assert debug.stopped_words("node shell", refused, {}) == (
+        "This node is full (110 pods is its limit), so the shell can't start. "
+        "Free a pod on it or use another node."
+    )
+    no_number = {"status": {"phase": "Failed", "reason": "OutOfpods"}}
+    assert "(" not in debug.stopped_words("node shell", no_number, {})
+    assert debug.stopped_words(
+        "debug container", {"status": {"reason": "OutOfmemory"}}, {}
+    ).startswith("This node has no free memory")
+
+
 # --- node shells ----------------------------------------------------------------------------
 
 
