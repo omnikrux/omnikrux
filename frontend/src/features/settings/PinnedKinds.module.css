@@ -4,7 +4,7 @@
 .add input { width: 100%; min-height: 36px; padding: 7px 12px; box-sizing: border-box; background: var(--okx-surface-1); color: var(--okx-text); border: 1px solid var(--okx-border-strong); border-radius: 10px; font: 400 13px var(--okx-font-ui); }
 .add input::placeholder { color: var(--okx-text-faint); }
 .add input:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
-.options { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; right: 0; max-height: 250px; overflow: auto; padding: 5px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); box-shadow: var(--okx-shadow-md); }
+.options { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; right: 0; max-height: 250px; overflow: auto; scroll-margin-top: 54px; padding: 5px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); box-shadow: var(--okx-shadow-md); }
 .options [role="option"] { padding: 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .options [aria-selected="true"], .options [role="option"]:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .options p { margin: 8px; font-size: 13px; color: var(--okx-text-muted); }
