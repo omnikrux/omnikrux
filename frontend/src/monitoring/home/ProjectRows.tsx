@@ -2,6 +2,7 @@ import { useId, useMemo, type CSSProperties, type MouseEvent } from "react";
 import { mayMixClusters, mixedLinkWords } from "../alerts/rules/clusterWarning";
 import { useMonitoringQuery } from "../api/query";
 import type { HealthOut, LinkOut, ProjectOut, QueryResponse, TreeOut } from "../api/types";
+import { unreachableCluster } from "../projects/ProjectPage";
 import { sortLinks, stateWords } from "../sources/sourceLabels";
 import { ageNote, firingWords, kindLine, projectDot, stateOf, type Health } from "./ProjectCard";
 import s from "./MonitoringHome.module.css";
@@ -58,6 +59,9 @@ function Spark({ source, project, health, now }: { source: LinkOut | undefined; 
   );
 }
 
+/** "A, B and C". */
+const listWords = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
 const firstSeries = (r: QueryResponse) => r.series[0]?.points ?? [];
 
 interface RowProps {
@@ -83,6 +87,8 @@ function Row({ project, health, healthDone, now, clusterName, clusterGone, dashb
   const warned = project.links.filter((l) => mayMixClusters(project, l));
   const src = healthDone ? sourcesWords(project.links, health) : { text: "checking", tone: "none" as const };
   const down = project.links.filter((l) => stateOf(health[l.source_id]) === "down");
+  // Sources that all fail for one unreachable cluster say it once; others keep their own reason.
+  const clusterDown = healthDone ? unreachableCluster(project.links, health, () => clusterName) : null;
   const stale = project.links.map((l) => ageNote(health[l.source_id]?.checked_at ?? null, now)).find(Boolean) ?? null;
   const upCount = project.links.filter((l) => stateOf(health[l.source_id]) === "up").length;
   const notRead = project.links.length - upCount;
@@ -102,7 +108,10 @@ function Row({ project, health, healthDone, now, clusterName, clusterGone, dashb
       </th>
       <td data-label="Sources" className={s.cell}>
         <span className={src.tone === "ok" ? s.okWord : src.tone === "bad" ? s.badWord : src.tone === "mixed" ? s.mixWord : s.mute}>{src.text}</span>
-        {healthDone && down.map((l) => (
+        {healthDone && clusterDown !== null && (
+          <span className={s.reason}>{`Can't reach ${clusterDown}: ${listWords(down.map((l) => l.source_name.split(" · ")[0]))} not read. Check that the cluster is running.`}</span>
+        )}
+        {healthDone && clusterDown === null && down.map((l) => (
           <span key={l.source_id} className={s.reason}>{`${l.source_name} · ${health[l.source_id]?.message || stateWords(health[l.source_id], l.source_type)}`}</span>
         ))}
         {healthDone && stale && <span className={s.age}>{stale}</span>}

@@ -194,7 +194,7 @@ function LinkRow({ project, link, health, onUnlinked, onAct }: {
             <i className={s.pip} aria-hidden="true" />{stateWords(health, link.source_type)}{age ? ` · ${age}` : ""}
           </span>
         </div>
-        {!admin ? <p className={s.muted}>{link.filter ? `Filter: ${link.filter}` : "No filter"}</p> : <div className={s.filterLine} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save(); }}>
+        {!admin ? (link.filter ? <p className={s.muted}>{`Filter: ${link.filter}`}</p> : null) : <div className={s.filterLine} onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save(); }}>
           <FilterField value={value} origin={draft === null ? link.filter_origin : "user"} reason={null} forName={link.source_name}
             check={isQueryable(link.source_type) ? { sourceId: link.source_id, sourceName: link.source_name } : undefined} onNothing={setNothing}
             onChange={(v) => { setDraft(v); setSaved(false); forgetCheck(); }} />
@@ -560,7 +560,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
       )}
 
       {downCluster !== null && (
-        <p className={s.bad} role="status">{`${downCluster} can't be reached, so this project's data can't be read now.`}</p>
+        <p className={s.bad} role="status">{`${downCluster} can't be reached, so this project's data can't be read now. Check that the cluster is running.`}</p>
       )}
 
       {pageError && <p className={s.bad} role="alert">{pageError}</p>}
@@ -608,7 +608,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
       </section>
 
       {project.kind === "kubernetes" && project.cluster_id !== null && !clusterGone && (
-        <ProjectTools clusterId={project.cluster_id} clusterName={clusterName ?? project.cluster_id} nav={nav} openInNewTab={openInNewTab} />
+        <ProjectTools clusterId={project.cluster_id} clusterName={clusterName ?? project.cluster_id} nav={nav} openInNewTab={openInNewTab} clusterDown={downCluster !== null} />
       )}
 
       {admin && (project.kind === "docker" || project.kind === "servers") && <ProjectGenerate project={project} />}

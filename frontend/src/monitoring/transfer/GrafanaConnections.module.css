@@ -154,8 +154,11 @@
 }
 
 .quiet[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 1;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
 }
 
 .secondary:focus-visible,

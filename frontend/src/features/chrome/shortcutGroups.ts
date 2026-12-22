@@ -53,7 +53,7 @@ const LABELS: Record<ShortcutId, string> = {
   leaveLogs: "Back to the table, from a log or a shell",
   sessionTabs: "Switch between dock tabs",
   confirmReview: "Confirm the open review (Enter on its focused button too)",
-  monitoringFind: "Find a project, group, source, dashboard or ready-made view",
+  monitoringFind: "Find a project, group, dashboard or source",
   monitoringTree: "In the sidebar: move, close or open a group, open the item",
   monitoringNewDashboard: "New dashboard",
   monitoringImport: "Import dashboards",

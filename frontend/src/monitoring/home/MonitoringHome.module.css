@@ -599,9 +599,6 @@
 
 .prow {
   border-bottom: 1px solid var(--rule);
-}
-
-.prow {
   cursor: pointer;
 }
 
@@ -735,8 +732,7 @@
   }
 
   .ptable,
-  .ptable tbody,
-  .prow {
+  .ptable tbody {
     display: block;
   }
 
