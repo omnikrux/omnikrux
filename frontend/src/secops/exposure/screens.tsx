@@ -6,6 +6,7 @@ import { Empty } from "../parts";
 import s from "../Secops.module.css";
 import { ExposurePage } from "./ExposurePage";
 import { FixFirst } from "./FixFirst";
+import e from "./Exposure.module.css";
 import { useExposure, useFixFirst, useMarkPublic } from "./api";
 
 const HASH = { repo: "#/secops/connections", cluster: "#/settings/clusters", cloud: "#/infra" } as const;
@@ -27,6 +28,7 @@ export function FixFirstBlock({ operator }: { operator: boolean }) {
   const fix = useOpenFix();
   const names = new Map(useClusters().data?.clusters?.map(c => [c.id, c.name]));
   const src = ex.data?.sources;
+  if (q.isPending) return <section className={e.fh} aria-label="Fix first" aria-busy="true"><div className={e.hd}><h3>Fix first</h3><span role="status">Reading...</span></div></section>;
   if (!q.data?.items) return q.error ? <p className={s.err} role="alert">Fix first is not available: {failure(q.error)}</p> : null;
   if (!src || (!q.data.items.length && !src.repos.read && !src.clusters.length && !src.clouds.length)) return null; // nothing read: no "nothing found"
   const read = `Read: ${src.repos.read} repos, ${src.clusters.filter(x => x.read).length} clusters, ${src.clouds.filter(x => x.read).length} cloud accounts.`;

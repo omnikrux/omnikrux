@@ -35,7 +35,7 @@ describe("SecopsApp", () => {
   it("asks to connect a platform when none is connected", async () => {
     connections = [];
     show();
-    expect(await screen.findByText("No platform connected")).toBeTruthy();
+    expect(await screen.findByText(/No code platform connected/)).toBeTruthy();
     expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
   });
   it("says to add a connection only when the list is there and empty", async () => {
@@ -58,7 +58,18 @@ describe("SecopsApp", () => {
     expect(screen.queryByText("Connect a platform")).toBeNull();
     expect(screen.getByText(/An admin connects the platforms/)).toBeTruthy();
   });
+  it("opens Findings with the severity from the address, and lets you change it", async () => {
+    location.hash = "#/secops/findings?severity=critical";
+    show();
+    expect(await screen.findByText("No critical open findings")).toBeTruthy();
+    expect(screen.queryByText("Container runs as root")).toBeNull();
+    expect(screen.getByRole("button", { name: "Critical" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    expect(location.hash).toBe("#/secops/findings?severity=high");
+    expect(await screen.findByText("Container runs as root")).toBeTruthy();
+  });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
+    location.hash = "#/secops/findings";
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));
     fireEvent.click(await screen.findByText("Open fix PR"));
@@ -66,6 +77,7 @@ describe("SecopsApp", () => {
     expect(calls.indexOf("POST /api/secops/findings/f1/fixes")).toBeLessThan(calls.indexOf("POST /api/secops/fixes/fx1/apply"));
   });
   it("stops with a plain reason when the token cannot write, and never applies", async () => {
+    location.hash = "#/secops/findings";
     plan = { id: "fx1", can_write: false };
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));

@@ -47,6 +47,18 @@ describe("FixFirst", () => {
     expect(screen.queryByText("EPSS 94%")).toBeNull();
     expect(screen.getByText("Exploit data not loaded yet.")).toBeTruthy();
   });
+  it("makes one row of equal findings on many pods, and every pod stays reachable", () => {
+    const pod = (n: string) => ({ ...fixFirst.items[0], id: `p-${n}`, check: "det.falco", title: "Falco: Warning and up", place: `kind-id/app/Pod/${n}`, why: [], fixable: false });
+    const p = show({ ...fixFirst, items: [pod("a"), pod("b"), { ...fixFirst.items[1], place: "kind-id/app/Pod/c" }] });
+    expect(screen.getAllByRole("button", { name: /Falco: Warning and up, 2 pods/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Pod\/a/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Falco: Warning and up, 2 pods/ }));
+    const members = screen.getByRole("list", { name: /every one/ });
+    expect(members.textContent).toContain("kind-id/app/Pod/a");
+    expect(members.textContent).toContain("kind-id/app/Pod/b");
+    fireEvent.click(screen.getAllByRole("button", { name: /Pod\/b/ })[0]);
+    expect(p.onExpand).toHaveBeenCalledWith("p-b");
+  });
   it("says what was read when nothing ranks", () => {
     show({ ...fixFirst, items: [] });
     expect(screen.getByText(/Nothing reachable and exploited found. Read: 3 repos./)).toBeTruthy();
