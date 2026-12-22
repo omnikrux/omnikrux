@@ -1,5 +1,5 @@
 import type { KindInfo, ResourceRow } from "../../api/types";
-import type { RowAction } from "../actions/tools";
+import { isKeyed, type RowAction } from "../actions/tools";
 import { capsOf } from "../chrome/shortcuts";
 import { DEFAULT_PINNED } from "../settings/pinnedKinds";
 import { kindTitle, rowTitle } from "../territories/model";
@@ -108,6 +108,9 @@ const ACTION_LABEL: Record<RowAction, (name: string) => string> = {
   portForward: (n) => `Port-forward ${n}…`,
   delete: (n) => `Delete ${n}…`,
   evict: (n) => `Evict ${n}…`,
+  suspend: (n) => `Suspend ${n}…`,
+  resume: (n) => `Resume ${n}…`,
+  run_now: (n) => `Run ${n} now…`,
 };
 
 export function buildCommands(ctx: CommandContext): Command[] {
@@ -121,7 +124,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
         label: ACTION_LABEL[action](title),
         group: "Actions",
         keywords: [action, title, sel.row.name, sel.kind.label, sel.row.kind],
-        keys: action === "rollback" || action === "evict" ? undefined : capsOf(action),
+        keys: isKeyed(action) ? capsOf(action) : undefined,
         run: () => ctx.onRowAction(action),
       });
     }

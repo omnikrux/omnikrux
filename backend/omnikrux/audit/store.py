@@ -50,6 +50,9 @@ Action = Literal[
     "cordon",
     "uncordon",
     "drain",
+    "suspend",
+    "resume",
+    "run_now",
     "wazuh_install",  # S6: the Wazuh Security asks the Kubernetes app for
     "wazuh_agents",
     "wazuh_config",

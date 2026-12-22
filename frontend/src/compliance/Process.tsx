@@ -4,9 +4,9 @@ import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remindOwner, useChange, useEvidence, useProcess, useScanRunning, type Issue, type Process as ProcessView, type Result, type Task } from "./api";
 import { Across } from "../design/Across";
+import { Cards, DoNext, issueId } from "./Readiness";
 import s from "./Compliance.module.css";
 
-export const PROCESS_TITLE = "Get ready for ISO 27001 and SOC 2";
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
 export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -41,26 +41,30 @@ export function Overview() {
   const q = useProcess();
   const admin = useCan("compliance", "admin");
   const scan = useChange(runScan);
+  const [asking, setAsking] = useState(false);
   const running = useScanRunning(scan.isPending).data;
   const secs = running ? Math.max(0, Math.round((Date.now() - Date.parse(running.started_at)) / 1000)) : 0;
   return (
     <>
-      <section className={`${s.island} ${s.hero}`} aria-labelledby="cmp-process">
-        <h2 id="cmp-process">{PROCESS_TITLE}</h2>
-        <div className={s.three}>
-          <div><h3>What it checks</h3><p>How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections. In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are.</p></div>
-          <div><h3>What it changes</h3><p>No setting on its own. You apply each fix, and turning compliance mode on sets the strict sign-in and session rules. Every change is written to the audit trail.</p></div>
-          <div><h3>What stays your company’s work</h3><p>Policies, people, suppliers, the identity provider’s own MFA and the audit itself. These become tasks with an owner, and attestations you sign.</p></div>
-        </div>
+      <div className={s.top}>
+        {scan.isPending && <span className={s.hint} role="status">{running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${secs} ${secs === 1 ? "second" : "seconds"} so far.` : "Starting the scan."}</span>}
+        {admin && <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => setAsking(true)}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>}
+      </div>
+      <Failed error={scan.error} />
+      <Cards view={q.data} error={q.isError} />
+      <DoNext view={q.data} />
+      <p className={s.hint}>
+        {q.data?.scan ? `Last scan ${when(q.data.scan.finished_at)} by ${q.data.scan.started_by}. OmniKrux scans again every day. Each scan is kept as evidence for the auditor.`
+          : q.data ? (admin ? "Nothing has been checked yet." : "Nothing has been checked yet. An admin of Compliance runs the first scan.") : ""}
+      </p>
+      {asking && <ReviewSheet title="Run the scan" confirmLabel="Start the scan" onConfirm={() => { setAsking(false); scan.mutate(); }} onCancel={() => setAsking(false)}
+        facts={[
+          ["What it checks", "How OmniKrux itself is set up: sign-in, sessions and tokens, the audit trail, the address and its certificate, the secret key, backups, the container and plain connections. In each cluster, read through the Kubernetes app: vulnerabilities, configuration checks, certificates and how old its credentials are."],
+          ["What it changes", "No setting on its own. You apply each fix, and turning compliance mode on sets the strict sign-in and session rules. Every change is written to the audit trail."],
+          ["What stays your company’s work", "Policies, people, suppliers, the identity provider’s own MFA and the audit itself. These become tasks with an owner, and attestations you sign."],
+        ]}>
         <p className={s.note}>OmniKrux helps you meet ISO 27001 and SOC 2 controls and keeps each scan as dated evidence. Only an accredited auditor certifies a company.</p>
-        <div className={s.act}>
-          {admin && <button type="button" className={`${s.btn} ${s.primary}`} disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? "Scanning…" : q.data?.scan ? "Scan again" : "Run the scan"}</button>}
-          {scan.isPending ? <span className={s.hint} role="status">{running ? `${running.done} of ${running.total} steps done. Now reading: ${running.reading.join(", ") || "starting"}. ${secs} ${secs === 1 ? "second" : "seconds"} so far.` : "Starting the scan."}</span>
-            : q.data?.scan ? <span className={s.hint}>Last scan {when(q.data.scan.finished_at)} by {q.data.scan.started_by}. OmniKrux scans again every day.</span>
-            : q.data && <span className={s.hint}>{admin ? "Nothing has been checked yet." : "Nothing has been checked yet. An admin of Compliance runs the first scan."}</span>}
-        </div>
-        <Failed error={scan.error} />
-      </section>
+      </ReviewSheet>}
       <Load q={q} what="The process">{() => <Results view={q.data as ProcessView} />}</Load>
     </>
   );
@@ -130,7 +134,7 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
   const canRisk = admin && fix.kind !== "switch" && i.check !== "HUB" && !i.risk;
   return (
     <li>
-      <details className={s.issue} onToggle={e => setShown(e.currentTarget.open)}>
+      <details id={issueId(i.check, i.target)} className={s.issue} onToggle={e => setShown(e.currentTarget.open)}>
         <summary>
           <span className={s.badge} data-g={group}>{i.status === "unread" ? "Not checked" : BADGE[group]}</span>
           <b>{i.title}</b>

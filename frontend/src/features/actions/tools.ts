@@ -3,7 +3,11 @@ import { NO_DELETE, shortcutsFor, type ShortcutId } from "../chrome/shortcuts";
 import { textColumn } from "../territories/model";
 
 /** The change tools the details offer. Rollback and eviction have no shortcut. */
-export type ToolId = Extract<ShortcutId, "edit" | "scale" | "restart" | "cordon" | "uncordon" | "drain" | "nodeShell" | "portForward" | "delete"> | "rollback" | "evict";
+export type ToolId = Extract<ShortcutId, "edit" | "scale" | "restart" | "cordon" | "uncordon" | "drain" | "nodeShell" | "portForward" | "delete"> | "rollback" | "evict" | "suspend" | "resume" | "run_now";
+
+/** Tools with no key of their own. */
+export const KEYLESS: ReadonlySet<string> = new Set(["rollback", "evict", "suspend", "resume", "run_now"]);
+export const isKeyed = <T extends string>(tool: T): tool is Extract<T, ShortcutId> => !KEYLESS.has(tool);
 
 const SCALABLE = new Set(["deployments.apps", "statefulsets.apps", "replicasets.apps"]);
 const RESTARTABLE = new Set(["deployments.apps", "statefulsets.apps", "daemonsets.apps"]);
@@ -22,6 +26,9 @@ export const TOOL_LABEL: Record<ToolId, string> = {
   portForward: "Port-forward",
   delete: "Delete",
   evict: "Evict",
+  suspend: "Suspend",
+  resume: "Resume",
+  run_now: "Run now",
 };
 
 /**
@@ -52,6 +59,13 @@ export function toolsFor(kindKey: string, verbs: readonly string[], row?: Resour
   if (SCALABLE.has(kindKey)) tools.push("scale");
   if (RESTARTABLE.has(kindKey)) tools.push("restart");
   if (kindKey === "deployments.apps") tools.push("rollback");
+  if (kindKey === "cronjobs.batch") {
+    // The row says "Suspended" when it is; a CronJob without a row offers both.
+    const suspended = row ? textColumn(row, "status") === "Suspended" : null;
+    if (suspended !== true) tools.push("suspend");
+    if (suspended !== false) tools.push("resume");
+    tools.push("run_now");
+  }
   if (kindKey === "nodes") {
     const state = row ? cordoned(row) : null;
     if (state !== true) tools.push("cordon");
@@ -66,7 +80,7 @@ export function toolsFor(kindKey: string, verbs: readonly string[], row?: Resour
 
 /** The tools with a key, as registry ids. */
 export function keyedTools(tools: readonly ToolId[]): ShortcutId[] {
-  return tools.filter((t): t is Extract<ToolId, ShortcutId> => t !== "rollback" && t !== "evict");
+  return tools.filter((t): t is Extract<ToolId, ShortcutId> => !KEYLESS.has(t));
 }
 
 /**

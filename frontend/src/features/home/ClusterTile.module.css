@@ -1,0 +1,30 @@
+.tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; max-width:720px; padding:14px 16px 14px; border-radius:10px; background:var(--surf); border:1px solid var(--rule); border-top:3px solid var(--c); overflow-wrap:anywhere; }
+.unhealthy { border-top-color:var(--bad); }
+.prod { color:var(--warn); font-weight:650; }
+.why { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
+.tile header { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.name { font-size:15px; }
+.muted { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
+.big { margin:8px 0 0; color:var(--ink-2); font-size:13px; }
+.big b { font-size:26px; line-height:1; margin-right:6px; color:var(--ink); }
+.big b.bad { color:var(--bad); }
+.bad { color:var(--bad); }
+.bar { display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--surf-2); }
+.bar i { flex-basis:0; min-width:0; }
+.okBar { background:var(--ok); }
+.warnBar { background:var(--warn); }
+.badBar { background:var(--bad); }
+.reason { margin:10px 0 0; font-size:14px; font-weight:650; color:var(--bad); }
+.code { display:block; padding:6px 0 0; color:var(--ink-3); font-size:12px; white-space:pre-wrap; }
+.pods { display:flex; flex-direction:column; border-top:1px solid var(--rule); }
+.pod { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 10px; align-items:baseline; text-align:left; padding:7px 0; border:0; border-bottom:1px solid var(--rule); background:none; color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+.pod small { grid-row:2; color:var(--ink-3); font-size:12px; }
+.pod span { grid-row:1 / 3; grid-column:2; font-size:12px; }
+.pod:hover, .all:hover { background:var(--surf-2); }
+.all { padding:7px 0; border:0; background:none; text-align:left; color:var(--ink-2); font:inherit; font-size:13px; cursor:pointer; }
+.actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:10px; }
+.actions button { padding:5px 10px; border:1px solid var(--rule); border-radius:6px; background:none; color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+.actions button:hover { background:var(--surf-2); }
+.actions .primary { background:var(--okx-accent); border-color:transparent; color:var(--okx-text-on-accent); }
+.tile button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.meta { display:flex; flex-wrap:wrap; gap:0 14px; }
