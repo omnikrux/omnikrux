@@ -65,8 +65,7 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
   const health = hasStatus(kind) && kind.key !== "events";
   return (
     <span className={s.sum} data-testid="band-summary">
-      {countNoun(kind, t.total)}
-      {t.namespace !== undefined && `, ${t.inNamespace} in ${t.namespace}`}
+      {t.namespace !== undefined ? `${t.inNamespace} of ${countNoun(kind, t.total)} in ${t.namespace}` : countNoun(kind, t.total)}
       {t.capped !== undefined && ` (newest ${t.capped.toLocaleString("en-US")} only)`}
       {health && (
         <>

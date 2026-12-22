@@ -352,7 +352,7 @@ describe("FilterBar per kind", () => {
     fireEvent.click(chip);
     const list = screen.getByRole("listbox", { name: "Namespace" });
     expect(Array.from(list.querySelectorAll('[role="option"]')).map((o) => o.textContent)).toEqual(["All namespaces", "kube-system", "payments"]);
-    expect(document.activeElement?.textContent).toBe("All namespaces");
+    expect((document.activeElement as HTMLInputElement).placeholder).toBe("Find a namespace");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });

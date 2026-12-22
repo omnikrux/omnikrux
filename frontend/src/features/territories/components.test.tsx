@@ -176,7 +176,7 @@ describe("cluster band copy", () => {
   });
   it("names the namespace in the count and in the empty text", () => {
     const { rerender } = render(<ClusterBand t={terr({ rows: [pod()], total: 33, namespace: "x", inNamespace: 2 })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByTestId("band-summary").textContent).toBe("33 pods, 2 in x, all healthy");
+    expect(screen.getByTestId("band-summary").textContent).toBe("2 of 33 pods in x, all healthy");
     rerender(<ClusterBand t={terr({ rows: [], total: 33, namespace: "x", inNamespace: 0 })} kind={PODS} onRetry={() => {}} />);
     expect(screen.getByTestId("band-summary").textContent).toBe("No pods in namespace x");
   });
