@@ -1133,7 +1133,7 @@ describe("Project page, one cluster banner", () => {
       readyMade: { p1: [READY] },
     }, async (url: string) => json(url === "/api/clusters" ? [{ id: "c1", name: "dev", provider: "kind", state: "ready" }] : []));
     open("p1");
-    expect(await screen.findByText("dev can't be reached, so this project's data can't be read now.")).toBeTruthy();
+    expect(await screen.findByText("dev can't be reached, so this project's data can't be read now. Check that the cluster is running.")).toBeTruthy();
     expect(await screen.findByText("Can't be checked now.")).toBeTruthy();
     expect(screen.queryByText(refused)).toBeNull();
   });
@@ -1154,7 +1154,7 @@ describe("Project page, one cluster banner", () => {
       readyMade: { p1: [PODS, LOGS] },
     }, async (url: string) => json(url === "/api/clusters" ? [{ id: "c1", name: "dev", provider: "kind", state: "ready" }] : []));
     open("p1");
-    expect(await screen.findByText("dev can't be reached, so this project's data can't be read now.")).toBeTruthy();
+    expect(await screen.findByText("dev can't be reached, so this project's data can't be read now. Check that the cluster is running.")).toBeTruthy();
     await screen.findByRole("button", { name: "Pod health" });
     expect(screen.queryByText(unread)).toBeNull();
     expect(screen.queryByText(promDown)).toBeNull();

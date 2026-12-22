@@ -339,9 +339,9 @@ export function Sidebar({ view, tree, treeFailed, onRetry, index, onOpen, onLeav
           </div>
         ) : <p className={s.emptyLine} role="status">Loading projects…</p>}
       </div>
-      {operator && <NewDashboardBar owner={owner} loaded={tree !== undefined} hasProjects={(tree?.projects.length ?? 0) > 0}
+      <NewDashboardBar owner={owner} loaded={tree !== undefined} hasProjects={(tree?.projects.length ?? 0) > 0} readOnly={!operator}
         onNew={(from) => onNewDashboard(owner, from)}
-        onImport={(newTab) => onOpen({ page: "import", ...(owner ? { target: { kind: owner.kind, id: owner.id } } : {}) }, newTab)} />}
+        onImport={(newTab) => onOpen({ page: "import", ...(owner ? { target: { kind: owner.kind, id: owner.id } } : {}) }, newTab)} />
     </nav>
   );
 }

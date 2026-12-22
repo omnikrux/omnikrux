@@ -7,9 +7,9 @@ import { useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
 import { getVersion, useVersions, versionsKey, type DashboardOut, type DashboardRequestError, type VersionDetailOut, type VersionOut } from "../api";
-import { draftTime } from "../drafts/DraftBanner";
-import { JsonDiff } from "../JsonDiff";
-import { dashboardJson } from "../schema";
+import { dateTime } from "../drafts/DraftBanner";
+import { ChangedInWords } from "../ChangedInWords";
+import { NEEDS_OPERATOR } from "../../needsOperator";
 import { RestoreDialog } from "./RestoreDialog";
 import s from "./VersionsTab.module.css";
 
@@ -26,7 +26,7 @@ const origin = (v: VersionOut): string => {
   }
 };
 const panelsText = (n: number) => (n === 1 ? "1 panel" : `${n} panels`);
-const savedTime = (iso: string) => { const ms = Date.parse(iso); return Number.isNaN(ms) ? iso : draftTime(ms); };
+const savedTime = (iso: string) => { const ms = Date.parse(iso); return Number.isNaN(ms) ? iso : dateTime(ms); };
 
 /** One version's document; the current one is the dashboard's own. */
 function useVersionDoc(dashboard: DashboardOut, n: number) {
@@ -53,7 +53,7 @@ function Comparison({ dashboard, a, b, onClose }: { dashboard: DashboardOut; a: 
           <button type="button" className={s.btn} onClick={() => { older.retry(); newer.retry(); }}>Try again</button>
         </div>
       ) : older.spec && newer.spec ? (
-        <JsonDiff before={dashboardJson(older.spec)} after={dashboardJson(newer.spec)} beforeLabel={`Version ${a}`} afterLabel={`Version ${b}`} />
+        <ChangedInWords before={older.spec} after={newer.spec} beforeLabel={`Version ${a}`} afterLabel={`Version ${b}`} none="These two versions are the same." />
       ) : (
         <p className={s.note} role="status">Loading the versions…</p>
       )}
@@ -160,8 +160,9 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
                 <div className={s.actions}>
                   <button type="button" className={s.btn} aria-label={`Compare with current, version ${v.version}`}
                     onClick={(e) => compareWithCurrent(v.version, e)}>Compare with current</button>
-                  {operator && <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
-                    onClick={(e) => askRestore(v.version, e)}>Restore…</button>}
+                  <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
+                    aria-disabled={operator ? undefined : true} title={operator ? undefined : NEEDS_OPERATOR}
+                    onClick={(e) => { if (operator) askRestore(v.version, e); }}>Restore…</button>
                 </div>
               )}
               {blockedNow && refused === v.version && <p className={s.refused} role="alert">{RESTORE_REFUSED}</p>}

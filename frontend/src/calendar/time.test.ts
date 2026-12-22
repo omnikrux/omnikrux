@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, nextWorkHour, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
+import { threeDays, agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, nextWorkHour, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -26,6 +26,8 @@ describe("calendar time", () => {
   it("says how old", () => {
     expect(agoText(40)).toBe("Updated 40 s ago");
     expect(agoText(125)).toBe("Updated 2 min ago");
+    expect(agoText(321 * 60)).toBe("Updated 5 h ago");
+    expect(agoText(3 * 86_400)).toBe("Updated 3 days ago");
   });
   it("warns past three minutes", () => {
     expect(isStale("2026-12-02T10:00:00Z", new Date("2026-12-02T10:03:01Z"))).toBe(true);
@@ -78,12 +80,35 @@ describe("calendar time", () => {
 });
 
 describe("layoutLanes", () => {
+  const L = (lane: number, lanes: number, group: number, hidden = false) => ({ lane, lanes, group, hidden });
   it("puts overlapping blocks side by side and leaves lone ones full width", () => {
     const l = layoutLanes([{ top: 60, height: 60 }, { top: 90, height: 60 }, { top: 300, height: 30 }]);
-    expect(l).toEqual([{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }, { lane: 0, lanes: 1 }]);
+    expect(l).toEqual([L(0, 2, 0), L(1, 2, 0), L(0, 1, 1)]);
   });
-  it("counts a short block by the height it is drawn with", () => {
-    expect(layoutLanes([{ top: 0, height: 10 }, { top: 20, height: 10 }])).toEqual([{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }]);
+  it("lets a short block share a column only with what it really overlaps", () => {
+    // Standup 10:30 to 10:45 is drawn one slot tall (to 11:00): Quick sync at 11:00 has its own full width.
+    expect(layoutLanes([{ top: 630, height: 15 }, { top: 660, height: 30 }])).toEqual([L(0, 1, 0), L(0, 1, 1)]);
+    expect(layoutLanes([{ top: 0, height: 10 }, { top: 20, height: 10 }])).toEqual([L(0, 2, 0), L(1, 2, 0)]);
+  });
+  it("shows two lanes at most and hides the rest of a group behind a chip", () => {
+    const l = layoutLanes([{ top: 720, height: 60 }, { top: 720, height: 60 }, { top: 720, height: 60 }]);
+    expect(l.map(x => x.hidden)).toEqual([false, false, true]);
+    expect(l.every(x => x.lanes === 2 && x.group === 0)).toBe(true);
+  });
+  it("shows one lane when the column is narrow", () => {
+    expect(layoutLanes([{ top: 0, height: 60 }, { top: 0, height: 60 }], 1).map(x => x.hidden)).toEqual([false, true]);
+  });
+  it("a group that ends exactly when the next event begins stays a group of its own", () => {
+    const l = layoutLanes([{ top: 0, height: 60 }, { top: 0, height: 60 }, { top: 0, height: 60 }, { top: 60, height: 60 }]);
+    expect(l.map(x => x.group)).toEqual([0, 0, 0, 1]);
+    expect(l.map(x => x.hidden)).toEqual([false, false, true, false]);
+    expect(l[3].lanes).toBe(1);
+  });
+});
+
+describe("threeDays", () => {
+  it("is the date and the two after it, across a month end", () => {
+    expect(threeDays("2026-12-30")).toEqual(["2026-12-30", "2026-12-31", "2027-01-01"]);
   });
 });
 

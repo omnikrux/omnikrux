@@ -201,8 +201,11 @@
 
 .primary[aria-disabled="true"],
 .secondary[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 1;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
 }
 
 /* A member's health, after its name: down in the bad colour, up in ok, unknown in grey. */
@@ -220,4 +223,9 @@
 
 .shortcut[data-health="down"] .healthDot {
   background: var(--bad);
+}
+
+.healthWord {
+  color: var(--ink-3);
+  font-size: 12px;
 }

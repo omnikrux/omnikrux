@@ -103,7 +103,7 @@ export function useEmptyReasonState(input: EmptyAsk | null): EmptyReasonState {
   const kind = input?.request.kind ?? "range";
   const query = useQuery<WhyEmptyOut, unknown>({
     queryKey: body
-      ? ["monitoring", "why-empty", body.source_id, body.project_id, body.query, Math.round(body.start / 60), Math.round(body.end / 60)]
+      ? ["monitoring", "why-empty", body.source_id, body.project_id, body.query, Math.round(body.start / (STALE_MS / 1000)), Math.round(body.end / (STALE_MS / 1000))]
       : ["monitoring", "why-empty", null],
     queryFn: ({ signal }) => whyEmpty(body as WhyEmptyIn, signal),
     enabled: body !== null,

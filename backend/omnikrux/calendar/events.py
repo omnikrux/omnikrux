@@ -174,7 +174,7 @@ class EventsService:
         for account in await self.accounts.list(person):
             if account["id"] == account_id:
                 return account
-        raise ProviderError("not_found", "This account is no longer connected to OmniKrux.")
+        raise ProviderError("not_found", "Not found.")
 
     async def calendar_name(self, provider: Provider, account_id: str, calendar_id: str) -> str:
         return (await self.calendar(provider, account_id, calendar_id)).name

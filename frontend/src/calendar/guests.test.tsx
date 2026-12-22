@@ -66,7 +66,8 @@ describe("guests", () => {
   it("lets a guest answer and change the answer, and nothing else", async () => {
     const user = userEvent.setup();
     show(invitation);
-    expect((screen.getByLabelText("Title") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    expect(screen.getByRole("heading", { name: invitation.title })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Add a guest by email" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Guest list" })).getByText("Organizer")).toBeTruthy();

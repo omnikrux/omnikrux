@@ -114,7 +114,7 @@ describe("Monitoring Home", () => {
     seedHealthy();
     renderMonitoringApp();
     const search = (await screen.findByRole("combobox", { name: "Search Monitoring" })) as HTMLInputElement;
-    expect(search.getAttribute("placeholder")).toBe("Search projects, groups and sources");
+    expect(search.getAttribute("placeholder")).toBe("Find a project, group, dashboard or source");
     await waitFor(() => expect(document.activeElement).toBe(search));
     fireEvent.change(search, { target: { value: "dev" } });
     fireEvent.keyDown(search, { key: "Enter" });

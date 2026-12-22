@@ -167,6 +167,18 @@ describe("A newer window of the same query", () => {
     await waitFor(() => expect(view.result.current).toBe(FILTERED));
   });
 
+  it("a refresh every 30 seconds asks once per five minutes", async () => {
+    const { api, calls, hook } = setup();
+    api.state.whyEmpty = { reason: "older_lines", message: OLDER };
+    const view = hook(ask("loki", '{app="shop"} |= "timeout"', HOUR));
+    await waitFor(() => expect(view.result.current).toBe(OLDER));
+    for (const shift of [10, 20, 30]) {
+      view.rerender({ input: ask("loki", '{app="shop"} |= "timeout"', { start: HOUR.start + shift, end: HOUR.end + shift }) });
+    }
+    expect(view.result.current).toBe(OLDER);
+    expect(calls.count).toBe(1);
+  });
+
   it("a reason that holds for any window stays while the new window is checked", async () => {
     const { api, hold, calls, hook } = setup();
     api.state.whyEmpty = { reason: "missing_metric", message: MISSING };

@@ -16,6 +16,17 @@ describe("bar panel", () => {
     expect(document.querySelectorAll("svg")).toHaveLength(2);
   });
 
+  it("shows only the value when every row carries the same single label", () => {
+    const phases = [series("phase=Pending", [2]), series("phase=Running", [9])];
+    const { unmount } = render(<ChartView panel={panelOf("bar")} data={dataOf(phases)} range={RANGE} animate={false} changeId={0} />);
+    expect(screen.getByText("Pending").getAttribute("title")).toBe("phase=Pending");
+    expect(screen.queryByText("phase=Pending")).toBeNull();
+    unmount();
+    const mixed = [series("phase=Pending", [2]), series("ns=web", [9])];
+    render(<ChartView panel={panelOf("bar")} data={dataOf(mixed)} range={RANGE} animate={false} changeId={0} />);
+    expect(screen.getByText("phase=Pending")).toBeTruthy();
+  });
+
   it("gives each bar its own series colour", () => {
     const five = ["a", "b", "c", "d", "e"].map((n) => series(n, [1]));
     render(<ChartView panel={panelOf("bar")} data={dataOf(five)} range={RANGE} animate={false} changeId={0} />);

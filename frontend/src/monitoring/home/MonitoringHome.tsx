@@ -70,7 +70,7 @@ function HomeSearch({ index, mayFocus, onOpen }: { index: SearchEntry[]; mayFocu
         aria-controls={`${id}-hits`}
         aria-autocomplete="list"
         aria-activedescendant={showing && hits.length ? `${id}-hit-${current}` : undefined}
-        placeholder="Search projects, groups and sources"
+        placeholder={window.matchMedia?.("(max-width: 719px)").matches ? "Find a project or dashboard" : "Find a project, group, dashboard or source"}
         autoComplete="off"
         spellCheck={false}
         value={text}
@@ -89,7 +89,7 @@ function HomeSearch({ index, mayFocus, onOpen }: { index: SearchEntry[]; mayFocu
             </li>
           ))}
         </ul>
-        {hits.length === 0 && text.trim() !== "" && <p className={s.noHits} role="status">No project, group or source matches “{text.trim()}”.</p>}
+        {hits.length === 0 && text.trim() !== "" && <p className={s.noHits} role="status">Nothing matches “{text.trim()}”.</p>}
       </div>
     </div>
   );

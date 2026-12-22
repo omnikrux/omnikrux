@@ -13,6 +13,7 @@ export const TIME_PRESETS: readonly { from: string; label: string }[] = [
   { from: "now-24h", label: "Last 24 hours" },
   { from: "now-2d", label: "Last 2 days" },
   { from: "now-7d", label: "Last 7 days" },
+  { from: "now-30d", label: "Last 30 days" },
 ];
 
 const UNIT: Record<string, number> = {

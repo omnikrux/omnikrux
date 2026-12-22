@@ -25,11 +25,14 @@ const utc = (value: string, zone: string) => {
 const REPEATS: [Repeat | "", string][] = [["", "None"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
 type EndKind = "never" | "date" | "count";
 interface Ends { kind: EndKind; until: string; count: string }
+const whenText = (value: string, allDay: boolean, zone: string) => (allDay
+  ? new Date(`${value.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+  : new Date(value).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone }));
 const split = (key: string): [string, string] => { const i = key.indexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
 
 interface Props {
   calendars: CalendarOut[]; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
-  onOpenChannels(): void; onOpenSettings(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut): void;
+  onOpenChannels(): void; onOpenSettings(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut, scope: Scope): void;
 }
 
 export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
@@ -41,7 +44,9 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   const needs = useNeeds("calendar", "operator", "Calendar");
   const down = calendars.filter(c => c.state === "unreachable");
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
-  const writes = event === null ? writable.length > 0 : current?.writable === true;
+  // A person who may not change events reads this one: the role, not only the calendar, decides.
+  const locked = event !== null && !!needs;
+  const writes = event === null ? writable.length > 0 : current?.writable === true && !locked;
   // Only the organizer changes an event; a guest reads it and answers.
   const invited = !!event?.invited;
   const editable = writes && !invited;
@@ -134,7 +139,13 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
       }
       onChanged();
       onClose();
-    } catch (err) { setStale(err instanceof HttpError && err.status === 409); setError({ text: failure(err) }); setAsk(null); } finally { setBusy(false); }
+    } catch (err) {
+      setStale(err instanceof HttpError && err.status === 409);
+      // A server that does not answer is named, so a person with two accounts knows which one.
+      const which = err instanceof HttpError && err.status === 502 ? calendars.find(c => c.key === (event?.calendar ?? calendar))?.name : undefined;
+      setError({ text: which ? `${which}: ${failure(err)}` : failure(err) });
+      setAsk(null);
+    } finally { setBusy(false); }
   };
   // Null leaves the guests as they are; an address still being typed counts.
   const guestList = (): string[] | string | null => {
@@ -158,7 +169,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
   };
   const remove = (scope: Scope) => {
     const [account, cal] = split(event!.calendar);
-    return run(async () => { await removeEvent(account, cal, event!.id, scope); onDeleted?.(event!); });
+    return run(async () => { await removeEvent(account, cal, event!.id, scope); onDeleted?.(event!, scope); });
   };
   const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
   const onSave = () => {
@@ -227,6 +238,25 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     </div>
   );
 
+  if (event === null && writable.length === 0) {
+    const reason = needs ?? (down.length > 0 ? `${down.map(c => c.name).join(" and ")} can't be reached right now, so nothing can be added to ${down.length === 1 ? "it" : "them"} yet.` : "Your connected calendars are read only, or their servers cannot be reached. Connect one you can write to, or ask for Operator access on Calendar.");
+    return (
+      <Panel label="New event" title="New event" busy={false} onClose={onClose} onSubmit={onClose}
+        footer={<>
+          {!needs && (down.length > 0 ? <button type="button" data-focus className={`${styles.btn} ${styles.btnPrimary}`} onClick={onChanged}>Try again</button> : <button type="button" data-focus className={`${styles.btn} ${styles.btnPrimary}`} onClick={onOpenSettings}>Connect a calendar</button>)}
+          <button type="button" className={styles.btn} data-focus={needs ? true : undefined} onClick={onClose}>Close</button>
+        </>}>
+        <div className={styles.calm} role="note"><b>No calendar can take new events yet</b><span>{reason}</span></div>
+      </Panel>
+    );
+  }
+  // What a person sees when the event can be read but not changed: values as plain text, nothing greyed out.
+  const plain = !editable;
+  const kindOf = REPEATS.find(([v]) => v === repeat)?.[1];
+  const row = (label: string, value: string | null | undefined) => (value ? <div className={styles.plainRow}><dt>{label}</dt><dd>{value}</dd></div> : null);
+  const reminderText = locked ? (stored.data?.fire_at ? whenText(stored.data.fire_at, false, zone) : "None") : null;
+  const reasonLine = locked ? <p className={styles.calm} role="note" data-focus tabIndex={-1}><span>{needs} You can read this event, not change it.</span></p> : null;
+
   return (
     <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty || guestsChanged} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
       side={<DayPreview day={draftDay} from={stamp(start, "start")} to={stamp(end, "end")} title={title} allDay={allDay} zone={zone} selfKey={event?.key} draft={writes} calendars={calendars} />}
@@ -234,14 +264,13 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
         <>
           {notice && <span className={styles.footNote} role="status">{notice}</span>}
           {(editable || picked !== undefined) && <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{invited ? "Save reminder" : event ? "Save changes" : "Create event"}</button>}
-          {stale && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
+          {stale && event && <button type="button" className={styles.btn} onClick={() => { onChanged(); onClose(); }}>Reload event</button>}
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
-        <div className={`${styles.field} ${styles.titleField}`}><label htmlFor="ev-title" className={styles.sr}>Title</label><input id="ev-title" placeholder="Add a title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
-        {event === null && writable.length === 0 && (needs ? <p className={styles.err} role="alert">{needs}</p> : down.length > 0
-          ? <p className={styles.err} role="alert">{down.map(c => c.name).join(" and ")} can't be reached right now. <button type="button" className={styles.btn} onClick={onChanged}>Retry</button> <button type="button" className={styles.btn} onClick={onOpenSettings}>Open its settings</button></p>
-          : <p className={styles.err} role="alert">No connected calendar can take new events. <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={onOpenSettings}>Connect a calendar</button></p>)}
+        {reasonLine}
+        {plain && event && <h3 className={styles.plainTitle}>{event.title}</h3>}
+        {!plain && <div className={`${styles.field} ${styles.titleField}`}><label htmlFor="ev-title" className={styles.sr}>Title</label><input id="ev-title" placeholder="Add a title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>}
         {invited && (
           <AnswerBar organizer={organizer?.name || organizer?.address || "someone else"} mine={answered?.my_answer ?? event!.my_answer} sent={!!answered} busy={busy}
             blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : current?.state === "unreachable" ? "The calendar server is not reachable, so you cannot answer now" : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
@@ -255,16 +284,29 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
               {writable.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}
             </select>
           </div>
-        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes ? "" : current?.state === "unreachable" ? ". Its server is not reachable, so it can't be changed now." : ". This calendar is read only."}</p>}
+        ) : <p className={styles.hint} style={{ margin: 0 }}>Calendar: {current?.name ?? "no longer connected"}{writes || locked ? "" : current?.state === "unreachable" ? ". Its server is not reachable, so it can't be changed now." : ". This calendar is read only."}</p>}
+        {plain && event && (
+          <dl className={styles.plain}>
+            {row("Starts", whenText(event.start, event.all_day, zone))}
+            {row("Ends", whenText(event.all_day ? end : event.end, event.all_day, zone))}
+            {row("Location", event.location)}
+            {series && row("Repeat", kindOf && kindOf !== "None" ? kindOf : "Repeats")}
+            {row("Description", event.description)}
+            {row("Reminder", reminderText)}
+          </dl>
+        )}
+        {!plain && <>
         <label className={styles.switch}><input type="checkbox" checked={allDay} disabled={!editable} onChange={e => flip(e.target.checked)} />All day</label>
         <div className={styles.field}><label htmlFor="ev-start">{allDay ? "Starts on" : "Starts"}</label><DateField id="ev-start" {...invalidProps(error, "ev-start")} mode={allDay ? "date" : "datetime"} zone={zone} value={start} disabled={!editable} onChange={onStart} /></div>
         <div className={styles.field}><label htmlFor="ev-end">{allDay ? "Ends on" : "Ends"}</label><DateField id="ev-end" {...invalidProps(error, "ev-end")} mode={allDay ? "date" : "datetime"} zone={zone} value={end} disabled={!editable} onChange={setEnd} partner={start} /></div>
         <div className={styles.field}><label htmlFor="ev-loc">Location</label><input id="ev-loc" maxLength={500} value={location} disabled={!editable} onChange={e => setLocation(e.target.value)} /></div>
+        </>}
         {editable && (
           <GuestField guests={guests} draft={draft} own={own} error={error} available={invites} onGuests={list => { setGuests(list); setError(null); }} onDraft={setDraft} onProblem={text => problem("ev-guests", text)}
             hint={event ? "Press Enter or comma to add. Guests are told about changes by email." : "Press Enter or comma to add. Guests get an invite by email when you create the event."} />
         )}
         {people.length > 0 && <GuestList guests={people} />}
+        {!plain && <>
         <div className={styles.field}>
           <label htmlFor="ev-repeat">Repeat</label>
           <select id="ev-repeat" value={repeat} disabled={!editable || (series && !loaded)} onChange={e => setRepeatEdit(e.target.value as Repeat | "")}>
@@ -284,6 +326,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           </div>
         ) : null}
         <div className={styles.field}><label htmlFor="ev-desc">Description</label><textarea id="ev-desc" maxLength={20000} value={description} disabled={!editable} onChange={e => setDescription(e.target.value)} /></div>
+        </>}
         {writes && <ReminderPicker value={reminder} channels={channels} anchor="event" hasDate zone={zone} allDay={allDay} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />}
         {event && <NoteBox kind="event" noteKey={event.key} label="OmniKrux note" hint="Stays in OmniKrux. It is not sent to the calendar." onDirty={setNoteDirty} />}
         {ask !== "answer" && question}
