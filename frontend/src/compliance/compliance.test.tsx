@@ -6,8 +6,8 @@ import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
 import { useScanRunning } from "./api";
 import { countedOver, RecordForm } from "./Isms";
-import { when } from "./Process";
-import { readiness } from "./Readiness";
+import { dueGroup, since, when } from "./Process";
+import { controlState, readiness, stateWord } from "./Readiness";
 
 const library = {
   frameworks: {
@@ -54,7 +54,7 @@ function answer(method: string, url: string): unknown {
   if (url === "/api/compliance/scans/s-1") return { ...SCAN, facts: { settings: [{ id: "totp", title: "Two-step sign-in", value: "optional" }], ...(security ? { security } : {}), ...(secops ? { secops } : {}) }, results: [...scanned.issues, { ...scanned.passed[0], target: null, severity: "blocker", status: "pass" }] };
   if (url === "/api/compliance/me") return { policies: [{ id: "access-control", title: "Access control", version: 2, body: "Least access.", accepted: false }], training: [], tasks: [] };
   if (url === "/api/compliance/record-kinds") return [{ id: "risk", title: "Risk register", hint: "Company risks.", controls: ["GOV-1"], fields: [{ name: "title", label: "Risk", type: "text", required: true, choices: [] }, { name: "impact", label: "Impact", type: "choice", required: true, choices: ["low", "high"] }] }];
-  if (url === "/api/compliance/records/risk") return [];
+  if (url === "/api/compliance/records/risk" || url === "/api/compliance/records/soa") return [];
   if (url === "/api/compliance/policies") return { people: 3, counted_over: { list: "signed_in", provider: null, read_at: null, failed_at: null, error: null, group: null, stale: false }, policies: [{ id: "access-control", title: "Access control", controls: ["OPS-3"], accepted_by_people: true, draft: "Least access.", owner: null, review_due: null, version: 1, published_at: SCAN.started_at, published_by: "u-ada", unpublished: false, accepted: 2 }] };
   if (url === "/api/compliance/me/channel") return { known: true, channel: null };
   if (url === "/api/compliance/evidence") return [{ id: "e-1", name: "restore-test.pdf", size: 10, sha256: "ab", controls: ["OPS-3"], note: null, evidence_date: "2026-11-02", added_at: SCAN.started_at, added_by: "Ada" }];
@@ -108,7 +108,7 @@ describe("Controls", () => {
     expect(await screen.findByRole("heading", { name: "Backups that restore" })).toBeTruthy();
     expect(screen.getByText("Back up on a schedule and test a restore.")).toBeTruthy();
     expect(screen.getByText("Recovery infrastructure")).toBeTruthy();
-    expect(await screen.findByText(/No scan has run yet/)).toBeTruthy();
+    expect((await screen.findAllByText(/No scan has run yet/)).length).toBeGreaterThan(0);
     act(() => { location.hash = "#/compliance/controls/NOPE-1"; dispatchEvent(new HashChangeEvent("hashchange")); });
     expect(screen.getByText("There is no control NOPE-1")).toBeTruthy();
   });
@@ -192,15 +192,17 @@ describe("The process", () => {
     const steps = screen.getAllByRole("button", { name: /^Steps/ });
     expect(steps.length).toBeLessThanOrEqual(3);
     expect(steps[0].getAttribute("aria-label")).toMatch(/Audit records kept long enough/);
-    expect(screen.getByRole("link", { name: "Show all" }).getAttribute("href")).toBe("#/compliance/mine");
+    expect(screen.getByRole("button", { name: /Show all 3 below/ })).toBeTruthy();
+    expect(screen.getByText(/already in Do next above/)).toBeTruthy();
   });
 
   it("hides the scan from a person who is not an admin", async () => {
     grantsFixture.current = [{ app: "compliance", role: "viewer", scope: {} }];
     go("#/compliance");
     show();
-    expect(await screen.findByText(/An admin of Compliance runs the first scan/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Run the scan" })).toBeNull();
+    expect(await screen.findByText(/Nothing has been checked yet/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run the scan" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Needs Admin on Compliance.")).toBeTruthy();
   });
 
   it("applies a fix through the hub's own setting, then scans again", async () => {
@@ -264,7 +266,7 @@ describe("The process", () => {
     go("#/compliance/controls/OPS-3");
     show();
     expect(await last("Audit records kept long enough")).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: /Scan of/ })[0].getAttribute("href")).toBe("#/compliance/scans/s-1");
+    expect(screen.getAllByRole("link", { name: /scan of/ })[0].getAttribute("href")).toBe("#/compliance/scans/s-1");
   });
 
   it("turns compliance mode on once nothing blocks it, after saying what it sets", async () => {
@@ -768,5 +770,37 @@ describe("Safety steps", () => {
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "A.8.13" } });
     expect(screen.getByText("Backups that restore")).toBeTruthy();
     expect(screen.getByText("1 of 2 controls")).toBeTruthy();
+  });
+});
+
+describe("X113 logic", () => {
+  it("gives each control a state word that agrees with the Overview percentage", () => {
+    const v = scanned as never;
+    const words = Object.fromEntries(library.controls.map(c => [c.id, stateWord(controlState(v, c.id))]));
+    expect(words).toEqual({ "GOV-1": "Met", "OPS-3": "Open 3" });
+    expect(stateWord(controlState({ ...scanned, issues: [], passed: [] } as never, "OPS-3"))).toBe("Not covered by a check");
+    // the ISO ids met by readiness() are exactly the ids whose only control reads Met
+    const metIso = library.controls.filter(c => controlState(v, c.id).kind === "met").flatMap(c => c.iso).length;
+    expect(readiness(v, library as never).iso.met).toBe(metIso);
+    expect(readiness(v, library as never).iso.pct).toBe(Math.floor((metIso / 2) * 100));
+  });
+
+  it("groups tasks by due date and says since when one is overdue", () => {
+    expect(dueGroup("2026-12-10", "2026-12-22")).toBe("overdue");
+    expect(dueGroup(null, "2026-12-22")).toBe("none");
+    expect(dueGroup("2099-01-01", "2026-12-22")).toBe("later");
+    expect(dueGroup(new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10))).toBe("soon");
+    expect(since("2026-12-17")).toMatch(/^Overdue since .*17/);
+  });
+
+  it("calls an accepted risk Accepted with its end date, never Not checked", async () => {
+    const risk = { id: "r-9", check: "H12", target: null, title: "x", reason: "Moving.", owner: "Cy", expires: "2027-03-01", created_at: SCAN.started_at, created_by: "Ada", ended_at: null };
+    view = { ...scanned, issues: [issue({ check: "H12", title: "Secret key from the environment", status: "unread", severity: "blocker", risk, found: "Not read." })] };
+    go("#/compliance");
+    show();
+    const row = (await screen.findByText("Secret key from the environment")).closest("summary")!;
+    expect(row.textContent).toMatch(/Accepted/);
+    expect(row.textContent).toMatch(/Until/);
+    expect(row.textContent).not.toMatch(/Not checked/);
   });
 });

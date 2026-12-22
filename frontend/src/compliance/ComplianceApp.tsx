@@ -7,6 +7,7 @@ import { useLibrary, useProcess, type Control, type Library } from "./api";
 import s from "./Compliance.module.css";
 import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
+import { ControlStatus, controlState, stateWord } from "./Readiness";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
 import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
@@ -101,7 +102,7 @@ function Controls({ library }: { library: Library }) {
   const q = text.trim().toLowerCase().replace(/^a\.\s*/, "");
   const [open, setOpen] = useState(false);
   const process = useProcess();
-  const issues = (id: string) => process.data?.issues.filter(i => !i.risk && i.controls.includes(id)).length ?? 0;
+  const state = (id: string) => process.data?.scan ? controlState(process.data, id) : undefined;
   const { iso27001: iso, soc2 } = library.frameworks;
   // Which neutral controls cover each framework id.
   const covers = useMemo(() => {
@@ -114,8 +115,8 @@ function Controls({ library }: { library: Library }) {
   const groups: { title: string; rows: ReactElement[] }[] = [];
   const add = (title: string, row: ReactElement) => { const g = groups.at(-1); if (g?.title === title) g.rows.push(row); else groups.push({ title, rows: [row] }); };
   if (fw === "all") {
-    for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2) && (!open || issues(c.id) > 0)) add(library.areas[c.area] ?? c.area,
-      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.maps}>{issues(c.id) > 0 && <span className={s.badge} data-g="warn">{issues(c.id)} open</span>}{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
+    for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2) && (!open || state(c.id)?.kind === "open")) add(library.areas[c.area] ?? c.area,
+      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.maps}>{state(c.id) && <span className={s.badge} data-g={state(c.id)!.kind === "met" ? "done" : state(c.id)!.kind === "open" ? "warn" : undefined}>{stateWord(state(c.id)!)}</span>}{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
   } else {
     const items = fw === "iso" ? Object.entries(iso.items).map(([id, title]) => ({ id, title, group: ISO_THEMES[id.split(".")[0]] ?? "" }))
       : Object.entries(soc2.items).map(([id, it]) => ({ id, title: it.title, group: soc2.categories[it.category] ?? it.category }));
@@ -180,6 +181,7 @@ function ControlPage({ library, id }: { library: Library; id: string }) {
           </ul>
         </section>
       </div>
+      <ControlStatus id={c.id} iso={c.iso} />
       <section className={`${s.island} ${s.card}`}><h3>Evidence</h3><ControlEvidence id={c.id} /></section>
       <ControlDocuments id={c.id} />
     </>
