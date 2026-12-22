@@ -215,12 +215,10 @@ def test_compose_hardens_every_service():
         assert service["cap_drop"] == ["ALL"], name
         assert "no-new-privileges:true" in service["security_opt"], name
         assert "/tmp" in service["tmpfs"], name
-    for name in ("infra", "compliance", "secops"):
+    for name in ("email", "calendar", "infra", "compliance", "secops", "assistant"):
         # S-17: the name points at the container itself, not the host's loopback
         assert services[name]["extra_hosts"] == ["host.docker.internal=127.0.0.1"], name
-    # X101: a person types a server address in these three, so they reach the host like the hub;
-    # the forwards on 127.0.0.2 stay out of reach (checked on Docker Desktop).
-    for name in ("hub", "kubernetes", "monitoring", "email", "calendar", "assistant"):
+    for name in ("hub", "kubernetes", "monitoring"):
         assert services[name]["extra_hosts"] == ["host.docker.internal=host-gateway"], name
     assert services["kubernetes"]["stop_grace_period"] in ("40s", 40, "40")  # CA-40
     # S-17: Docker Desktop's gateway (192.168.65.254) reaches only the host's 127.0.0.1, so the
