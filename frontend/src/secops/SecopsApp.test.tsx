@@ -48,6 +48,15 @@ describe("SecopsApp", () => {
     await screen.findByText("Scan now");
     expect(screen.queryByText("Add a connection first, on the Connections page.")).toBeNull();
   });
+  it("puts the reason Scan now is off right under it, and offers no Connect button to a Viewer", async () => {
+    connections = [];
+    grantsFixture.current = [{ app: "secops", role: "viewer", scope: {} }];
+    show();
+    const note = await screen.findByRole("note");
+    expect(note.previousElementSibling).toBe(screen.getByText("Scan now"));
+    expect(screen.queryByText("Connect a platform")).toBeNull();
+    expect(screen.getByText(/An admin connects the platforms/)).toBeTruthy();
+  });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));

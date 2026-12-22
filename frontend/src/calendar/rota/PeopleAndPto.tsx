@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { failure } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
 import type { OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -31,6 +32,7 @@ const PEN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><
 const BIN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
 
 export default function PeopleAndPto({ people, pto, settings, rota, today, now, zone, onBack, onChanged }: Props) {
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const me = people.find(p => p.is_me) ?? null;
   const mine = me ? pto.filter(p => p.person_id === me.id).sort((a, b) => a.start_date.localeCompare(b.start_date)) : [];
   const thisYear = Number(today.slice(0, 4));
@@ -107,7 +109,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   };
   const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number | null) => stepping === field
     ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => { back.current = field; setStepping(null); }} /></div>
-    : <div><small>{label}</small><b>{value ?? "Not set"}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
+    : <div><small>{label}</small><b>{value ?? "Not set"}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} disabled={!!needs} title={needs ?? `Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
   const taken = (k: PtoKind) => { const n = balance(mine, year, 0, today, k).taken; return `${n} ${n === 1 ? "day" : "days"}`; };
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
   const next = yearRows.find(p => p.end_date >= today); // none when the shown year has no coming days off (R18)
@@ -126,7 +128,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
             <div className={css.sec} style={{ paddingBottom: 6 }}>
               <div className={css.head}>
                 <div style={{ display: "grid", gap: 2 }}><h3 id="pp-people">On-call people</h3><span className={styles.hint}>Picked from this list when you add a shift. One person is marked Me.</span></div>
-                <button type="button" ref={addBtn} className={styles.btn} onClick={() => editP(null)}>Add person</button>
+                <button type="button" ref={addBtn} className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => editP(null)}>Add person</button>
               </div>
             </div>
             <div style={{ overflowX: "auto" }}>
@@ -144,8 +146,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                         ))}
                         <td className={n ? undefined : css.faint}>{n ? `${n} coming up` : "None coming up"}</td>
                         <td><span className={css.acts}>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${p.name}`} title={`Edit ${p.name}`} onClick={() => editP(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`} onClick={() => { setForm(null); setPError(null); setRError(null); setRemoving(p); }}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${p.name}`} disabled={!!needs} title={needs ?? `Edit ${p.name}`} onClick={() => editP(p)}>{PEN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${p.name}`} disabled={!!needs} title={needs ?? `Remove ${p.name}`} onClick={() => { setForm(null); setPError(null); setRError(null); setRemoving(p); }}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
@@ -220,8 +222,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                         <td>{p.note}</td>
                         <td><span className={`okx-badge ${STATUS_TONE[st]}`}>{st}</span></td>
                         <td><span className={css.acts}>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => editO(p)}>{PEN}</button>
-                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} onClick={() => setDropping(p)}>{BIN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Edit ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => editO(p)}>{PEN}</button>
+                          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Remove ${PTO_NAMES[p.kind]} from ${dayText(p.start_date)}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDropping(p)}>{BIN}</button>
                         </span></td>
                       </tr>
                     );
@@ -295,6 +297,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
 
 
           <form className={`${css.panel} ${css.sec}`} aria-labelledby="pp-add" onSubmit={e => void saveO(e)}>
+            <fieldset disabled={!!needs} className={styles.bare}>
             <div className={css.head}><h3 id="pp-add">{ptoId ? "Edit days off" : "Add days off"}</h3>{ptoId && <span className="okx-badge okx-badge--info">Editing</span>}</div>
             {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">
@@ -333,6 +336,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               <button type="button" className={`${styles.btn} ${styles.push}`} onClick={resetO}>Cancel</button>
               <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me}>{ptoId ? "Save days off" : "Add days off"}</button>
             </div>
+            </fieldset>
           </form>
         </div>
       </div>

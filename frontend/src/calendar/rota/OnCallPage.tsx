@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { failure } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { addShifts, putOncallSettings, removeShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { MaintenanceOut, OncallSettings, PersonOut, PtoOut, ShiftOut, WindowKind, WindowOut } from "../api/types";
@@ -54,6 +55,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
   const [drawer, setDrawer] = useState<{ editing: ShiftOut | null; prefill?: { from: string; to: string } } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [full, setFull] = useState(false);
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const [adding, setAdding] = useState(false);
   const [said, setSaid] = useState("");
 
@@ -129,7 +131,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
       parent ? `Override ${s.name} covers ${parent.name}, ${range}` : `${s.name}, ${range}`);
   };
   const greys = (list: ShiftOut[], row: number) => list.flatMap(s => covered(rota, s).map(c => { const p = place(c.start.getTime(), c.end.getTime()); return p && <span key={`${s.id}-${c.start.getTime()}`} className={css.grey} style={{ left: `${p.left}%`, width: `${p.width}%`, top: row * ROW + 6 }} />; }));
-  const gapFill = (a: Date, b: Date) => setDrawer({ editing: null, prefill: { from: stamp(a, zone), to: stamp(new Date(Math.min(b.getTime(), a.getTime() + 7 * DAY)), zone) } }); // a gap with no later shift fills one week
+  const gapFill = (a: Date, b: Date) => !needs && setDrawer({ editing: null, prefill: { from: stamp(a, zone), to: stamp(new Date(Math.min(b.getTime(), a.getTime() + 7 * DAY)), zone) } }); // a gap with no later shift fills one week
   const roleLane = (rows: { top: ShiftOut[]; base: ShiftOut[] }, withGaps: boolean) => {
     const baseRow = rows.top.length ? 1 : 0;
     return (
@@ -221,7 +223,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
         <button type="button" className={styles.btn} onClick={() => setOffset(0)}>Today</button>
         <span className={`${css.chip} ${styles.push}`}>Handover {handover}</span>
         <button type="button" className={styles.btn} onClick={onPeople}>People and PTO</button>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setDrawer({ editing: null })}>Add shift</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
       </div>
 
       <div className={css.now}>
@@ -245,7 +247,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
         {soonGap && (
           <div className={styles.alert} data-tone="bad" role="alert">
             <div><b>No Primary on call</b>{gapRange(soonGap)}</div>
-            <button type="button" className={styles.btn} onClick={() => gapFill(soonGap.start, soonGap.end)}>Add shift</button>
+            <button type="button" className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => gapFill(soonGap.start, soonGap.end)}>Add shift</button>
           </div>
         )}
         {clashes[0] && (
@@ -339,7 +341,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
                   <span className={styles.row}>{c.shift.override_of && <span className="okx-badge okx-badge--info">Override</span>}{me && c.shift.person_id === me.id && <span className="okx-badge okx-badge--plain">Me</span>}</span>
                 </button>
               ) : (
-                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary ${gapRange({ start: c.a, end: c.b })}. Add a shift.`}>
+                <button key={`gap-${c.at}`} type="button" className={css.rowBtn} disabled={!!needs} title={needs ?? undefined} onClick={() => gapFill(c.a, c.b)} aria-label={`No Primary ${gapRange({ start: c.a, end: c.b })}. Add a shift.`}>
                   <span className={css.dot} style={{ background: "var(--okx-danger)" }} />
                   <div><b>No Primary</b><small>{gapRange({ start: c.a, end: c.b })}</small></div>
                   <span className="okx-badge okx-badge--danger">Gap</span>
@@ -350,7 +352,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
           </section>
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-windows">
-            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-expanded={adding} onClick={() => setAdding(a => !a)}>Add freeze or window</button></div>
+            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-expanded={adding} disabled={!!needs} title={needs ?? undefined} onClick={() => setAdding(a => !a)}>Add freeze or window</button></div>
             {adding && (
               <div className={styles.row} style={{ flexWrap: "wrap" }}>
                 {(Object.keys(KIND_NAMES) as WindowKind[]).map(k => <button key={k} type="button" className={styles.btn} onClick={() => { setAdding(false); onNewWindow(k); }}>{KIND_NAMES[k]}</button>)}
@@ -399,9 +401,9 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
               {!(sp?.email || sp?.phone || sp?.pager) && <p className={css.noContact}>No contact details yet. Add them in People and PTO.</p>}
               {error && <p className={styles.err} role="alert">{error}</p>}
               <div className={css.pa}>
-                {!shift.override_of && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => { setPane("override"); setError(null); }}>Override this shift</button>}
-                <button type="button" className={styles.btn} onClick={() => { setDrawer({ editing: shift }); setPop(null); }}>Edit</button>
-                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setPane("remove")}>Remove</button>
+                {!shift.override_of && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { setPane("override"); setError(null); }}>Override this shift</button>}
+                <button type="button" className={styles.btn} disabled={!!needs} title={needs ?? undefined} onClick={() => { setDrawer({ editing: shift }); setPop(null); }}>Edit</button>
+                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setPane("remove")}>Remove</button>
               </div>
             </>
           )}

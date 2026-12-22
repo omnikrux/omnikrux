@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { failure } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
 import { useReminder } from "../api/hooks";
 import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
@@ -98,15 +99,16 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   // An error about the title or a date shows right under that field, not at the foot of the panel.
   const own = error?.field?.startsWith("w-") ? error : null;
   const near = (id: string) => own?.field === id ? <p id="panel-error" className={styles.err} role="alert">{own.text}</p> : null;
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const noun = freeze ? kindName.toLowerCase() : "maintenance window";
 
   return (
     <Panel label={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`} title={`Freezes and maintenance: ${w ? "edit" : "new"} ${noun}`}
-      error={own ? null : error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
+      error={own ? null : error} locked={!!needs} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save {noun}</button>
-          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete {noun}</button>}
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save {noun}</button>
+          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete {noun}</button>}
         </>
       )}>
         {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -19,11 +20,12 @@ const repeatText = (s: ChecklistIn["schedule"]) =>
 interface Props { checklists: ChecklistOut[]; onChanged(): void }
 
 export default function Checklists({ checklists, onChanged }: Props) {
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const [selected, setSelected] = useState<string | null>(null);
   const current = checklists.find(c => c.id === selected) ?? null;
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
-      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => setSelected("")}>New</button></div>
+      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setSelected("")}>New</button></div>
       <div className={styles.split}>
         <div className={styles.stack}>
           {checklists.map(c => (
@@ -40,6 +42,7 @@ export default function Checklists({ checklists, onChanged }: Props) {
 }
 
 function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null; onChanged(): void; onDone(): void }) {
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const [form, setForm] = useState<ChecklistIn>(existing ? { title: existing.title, label: existing.label, steps: existing.steps, schedule: existing.schedule, during_freeze: existing.during_freeze } : blank());
   const [error, setError] = useState<FormError | null>(null);
   const top = useRef<HTMLFormElement>(null);
@@ -75,6 +78,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
 
   return (
     <form ref={top} className={styles.dialog} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <fieldset disabled={!!needs} className={styles.bare}>
       <div className={styles.field}><label htmlFor="cl-title">Checklist name</label><input id="cl-title" maxLength={200} {...invalidProps(error, "cl-title")} value={form.title} onChange={e => patch({ title: e.target.value })} /></div>
       <div className={styles.field}>
         <label htmlFor="cl-every">Repeats</label>
@@ -140,9 +144,10 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
           </div>
         </div>
       )}
+      </fieldset>
       <div className={`${styles.row} ${styles.wrap}`}>
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save checklist</button>
-        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete checklist</button>}
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save checklist</button>
+        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
         <button type="button" className={styles.btn} onClick={onDone}>Close</button>
       </div>
     </form>

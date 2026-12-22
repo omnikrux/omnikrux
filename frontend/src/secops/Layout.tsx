@@ -21,8 +21,8 @@ export function Layout({ page, onPage, scan, counts, read, canScan, why, onScan,
       <div className={s.body}>
         <nav className={`${s.island} ${s.menu}`} aria-label="Security areas">
           <button className={`okx-btn okx-btn--primary ${s.scanbtn}`} disabled={!canScan || running} title={!canScan && why ? why : undefined} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
-          {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b>{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b>{counts.repos}</b> : p === "clusters" ? <b>{counts.clusters ?? "Not set up"}</b> : undefined))}
           {!canScan && !running && why && <small className={s.tiny} role="note">{why}</small>}
+          {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b>{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b>{counts.repos}</b> : p === "clusters" ? <b>{counts.clusters ?? "Not set up"}</b> : undefined))}
           {admin && item("settings", "Settings")}
           <div className={s.scanline}>
             {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} style={{ width: "100%" }} /></>

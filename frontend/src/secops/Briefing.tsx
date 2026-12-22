@@ -6,7 +6,7 @@ import s from "./Secops.module.css";
 
 type Props = {
   connected: boolean; scan: ScanView; findings: Finding[]; repos: RepoScore[];
-  onOpen: (id: string) => void; onConnect: () => void; onSeeAreas: () => void;
+  onOpen: (id: string) => void; onConnect?: () => void; onSeeAreas: () => void;
   top?: ReactNode; // Fix first, above everything else
   sources?: { total: number; gaps: Gap[] }; // undefined until known: nothing reads as clean without it
 };
@@ -24,7 +24,7 @@ export function Briefing({ connected, scan, findings, repos, onOpen, onConnect, 
         {top}
         <Empty title="No platform connected">
           Connect GitHub, GitLab or Azure DevOps and OmniKrux reads your pipeline files and Dockerfiles, then lists what to fix and why.
-          <br /><button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>
+          <br />{onConnect ? <button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button> : "An admin connects the platforms."}
         </Empty>
       </>
     );

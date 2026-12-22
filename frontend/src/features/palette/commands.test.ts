@@ -120,6 +120,10 @@ describe("buildCommands", () => {
     expect(d.some((x) => x.id === "action:pinLogs")).toBe(false);
   });
 
+  it("offers the audit log only when the person can open it", () => {
+    expect(buildCommands(ctx({ onAudit: undefined })).some((x) => x.id === "view:audit")).toBe(false);
+  });
+
   it("views: the audit log always, port-forwards while one exists", () => {
     const onForwards = vi.fn();
     expect(buildCommands(ctx()).filter((x) => x.group === "Views").map((x) => x.label)).toEqual(["Audit log"]);

@@ -7,6 +7,7 @@ import CalendarApp from "../CalendarApp";
 import { label, readValue } from "../picker/when";
 import { FOUR_COLUMNS } from "../testColumns";
 import { addDays, dayOf } from "../time";
+import { grantsFixture } from "../../test/grants";
 
 const zone = browserZone();
 const today = dayOf(new Date(), zone);
@@ -24,6 +25,7 @@ function serve() {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = (value: unknown) => ({ ok: true, status: 200, json: async () => value, text: async () => "" }) as Response;
+    if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url.includes("/move")) return answer({});
     if (url === "/api/calendar/columns") return answer(cols);
@@ -51,6 +53,15 @@ beforeEach(() => { cols = FOUR_COLUMNS; localStorage.clear(); tasks = [mk("t1", 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
 
 describe("Board", () => {
+  it("tells a Viewer once why nothing can be changed and turns the actions off", async () => {
+    grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
+    await board();
+    expect(await screen.findByText(/This needs Operator/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "New task" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Edit workflow" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findAllByRole("button", { name: /^Move Plain to/ })).every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
+
   it("moves a card with the keyboard and says so", async () => {
     await board();
     const button = await screen.findByRole("button", { name: "Move Cert renewal: api.example.com to Waiting" });

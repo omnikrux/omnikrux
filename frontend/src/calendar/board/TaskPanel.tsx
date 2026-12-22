@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { checkTaskReminder, createTask, removeTask, setReminder, updateTask } from "../api/client";
 import type { ChannelsOut, ChecklistOut, Column, ReminderIn, TaskOut, TasksOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -30,6 +31,7 @@ interface Props {
 
 export default function TaskPanel({ task, column, labels, channels, checklists, zone, today, onOpenSettings, onClose, onChanged }: Props) {
   const client = useQueryClient();
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const [id, setId] = useState(task?.id ?? null);
   // The version the form was filled from: the server refuses a save when the task has changed since.
   const [version, setVersion] = useState(task?.version);
@@ -93,11 +95,11 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
   const setStep = (i: number, patch: Partial<{ text: string; done: boolean }>) => setSteps(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   return (
-    <Panel label={task ? "Task" : "New task"} title={id ? "Task" : "New task"} error={error} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
+    <Panel label={task ? "Task" : "New task"} title={id ? "Task" : "New task"} error={error} locked={!!needs} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>Save task</button>
-          {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setConfirm(true)}>Delete task</button>}
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save task</button>
+          {id && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete task</button>}
         </>
       )}>
         <div className={styles.field}><label htmlFor="tk-title">Title</label><input id="tk-title" maxLength={200} {...invalidProps(error, "tk-title")} value={title} onChange={e => setTitle(e.target.value)} /></div>

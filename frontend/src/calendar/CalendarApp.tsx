@@ -401,6 +401,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           </div>
         </div>
       )}
+      {needs && tab !== "Calendar" && <p className={styles.hint} role="note" style={{ margin: "0 18px 8px" }}>{needs}</p>}
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (

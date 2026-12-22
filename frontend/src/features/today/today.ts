@@ -30,7 +30,7 @@ export function useAgenda(start: Date, end: Date) {
 export function gapsOf(apps: AppAnswer<unknown>[]): Gap[] {
   return apps.flatMap((a): Gap[] => a.state === "not_answered" ? [{ name: a.title, kind: "unreachable", why: a.why }]
     : a.state === "failed" ? [{ name: a.title, kind: "failed", why: a.why }]
-    : a.partial.length ? [{ name: a.title, kind: "partly", why: `Could not read ${a.partial.map((p) => p.name).join(", ")}.` }]
+    : a.partial.length ? [{ name: a.title, kind: "partly", why: a.partial.some((p) => p.why) ? a.partial.map((p) => p.why ? `${p.name}: ${p.why}` : `Could not read ${p.name}.`).join(" ") : `Could not read ${a.partial.map((p) => p.name).join(", ")}.` }]
     : []);
 }
 

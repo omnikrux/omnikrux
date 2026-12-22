@@ -325,12 +325,13 @@ export function Shell() {
   // Email, Calendar, Cloud, Compliance and Security have no kinds: their palette only goes places.
   const APP_PAGES: SettingsTab[] = ["kubernetes", "monitoring", "email", "calendar", "infra", "assistant"];
   const placesOnly = !kube && !monitoring; // Today, Audit and Settings have no kinds either
+  const canAudit = !grants || canDo(grants, "omnikrux", "auditor");
   const canSeePeople = !!grants && canDo(grants, "omnikrux", "viewer");
   const people = usePeople(palette !== null && canSeePeople).data?.users;
   const places = [
     { id: "today", label: "Go to Today", keywords: ["today", "home", "overview"], run: () => switchApp("today") },
     ...MENU.flatMap(([, pages]) => pages)
-      .filter(([tab]) => (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
+      .filter(([tab]) => (tab !== "audit" || canAudit) && (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
       .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
     ...(appById("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
     ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); markRow(p.name); } })),
@@ -394,7 +395,7 @@ export function Shell() {
       <div className={s.shell}>
         {/* A button, not a link: the address is the router's. */}
         <button type="button" className={s.skip} onClick={() => main.current?.focus()}>Skip to main content</button>
-        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={!grants || canDo(grants, "omnikrux", "auditor")} />
+        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={canAudit} />
         <div className={s.content}>
           <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
@@ -459,7 +460,7 @@ export function Shell() {
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
-        onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
+        onAudit={canAudit ? () => switchApp("audit") : undefined} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
         onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></ViewBoundary>}

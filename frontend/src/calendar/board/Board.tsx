@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { failure } from "../../api/http";
+import { useNeeds } from "../../api/useNeeds";
 import { moveTask } from "../api/client";
 import { useColumns, useOlderDone } from "../api/hooks";
 import type { Column, TaskOut } from "../api/types";
@@ -11,6 +12,7 @@ const dueText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString
 interface Props { tasks: TaskOut[]; today: string; shifted?: boolean; onOpen(t: TaskOut): void; onNew(column?: Column): void; onMoved(): void }
 
 export default function Board({ tasks: recent, today, shifted, onOpen, onNew, onMoved }: Props) {
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const [toast, setToast] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState<Column | null>(null);
@@ -66,8 +68,8 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
             {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={active === l} onClick={() => setLabel(active === l ? null : l)}>{l}</button>)}
           </div>
         )}
-        {!editing && <button type="button" className={`${styles.btn} ${styles.push}`} disabled={!cols.data} onClick={() => setEditing(true)}>Edit workflow</button>}
-        {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onNew(COLUMNS[0]?.[0])}>New task</button>}
+        {!editing && <button type="button" className={`${styles.btn} ${styles.push}`} disabled={!cols.data || !!needs} title={needs ?? undefined} onClick={() => setEditing(true)}>Edit workflow</button>}
+        {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => onNew(COLUMNS[0]?.[0])}>New task</button>}
       </div>
       {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
       {cols.isError && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{failure(cols.error)}</p>}
@@ -89,13 +91,13 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                   const dueToday = !t.done && t.due_date === today;
                   const done = t.steps.filter(s => s.done).length;
                   return (
-                    <article key={t.id} data-task={t.id} className={`${styles.card} ${t.done ? styles.cardDone : ""}`} draggable onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
+                    <article key={t.id} data-task={t.id} className={`${styles.card} ${t.done ? styles.cardDone : ""}`} draggable={!needs} onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
                       <div className={styles.cardTitle}>
                         <button type="button" data-open className={styles.link} onClick={() => onOpen(t)}>{t.title}</button>
                         <div className={styles.cardMoves}>
-                          <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
-                          <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
-                          {index < COLUMNS.length - 2 && lastKey && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Move ${t.title} to ${name(lastKey)}`} title={`Move to ${name(lastKey)}`} onClick={() => void move(t, lastKey, "next")}>✓</button>}
+                          <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0 || !!needs} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
+                          <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1 || !!needs} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
+                          {index < COLUMNS.length - 2 && lastKey && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Move ${t.title} to ${name(lastKey)}`} title={needs ?? `Move to ${name(lastKey)}`} disabled={!!needs} onClick={() => void move(t, lastKey, "next")}>✓</button>}
                         </div>
                       </div>
                       {(t.label || t.due_date) && (
@@ -121,7 +123,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                   : olderList.length === 0 ? <span className={styles.hint} style={{ padding: "0 6px" }}>No older done tasks.</span>
                   : olderTasks.hasNextPage ? <button type="button" className={styles.addt} disabled={olderTasks.isFetchingNextPage} onClick={() => void olderTasks.fetchNextPage()}>Load more</button> : null
                 : <button type="button" className={styles.addt} onClick={() => setOlder(true)}>Show older</button>)}
-              <button type="button" className={styles.addt} aria-label={`Add task to ${title}`} onClick={() => onNew(key)}>+ Add task</button>
+              <button type="button" className={styles.addt} disabled={!!needs} title={needs ?? undefined} aria-label={`Add task to ${title}`} onClick={() => onNew(key)}>+ Add task</button>
             </section>
           );
         })}

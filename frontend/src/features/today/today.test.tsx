@@ -31,6 +31,11 @@ describe("reading the apps' answers", () => {
     ]);
   });
 
+  it("keeps the server's reason for a part that could not be read", () => {
+    expect(gapsOf([answer("compliance", [], { partial: [{ name: "Compliance scan", why: "No scan has run yet." }] })]))
+      .toEqual([{ name: "Compliance", kind: "partly", why: "Compliance scan: No scan has run yet." }]);
+  });
+
   it("says whether an app is set up only from its own answer", () => {
     expect(setupOf([answer("monitoring", [item("setup")])], "monitoring")).toBe("todo");
     expect(setupOf([answer("monitoring", [item("x")])], "monitoring")).toBe("done");
