@@ -254,3 +254,15 @@ def test_removed_people_are_left_out_of_the_omnikrux_checks():
     assert "idn.break-glass-no-totp" not in {
         h.check for h in idn.check_omnikrux(people(users=users), NOW)
     }
+
+
+def test_a_reason_is_scrubbed_for_viewers_like_the_rest_of_an_identity_finding():
+    from omnikrux.secops.models import Finding
+    from omnikrux.secops.router import finding_out
+
+    f = Finding(id="f1", repo_id="idn:omnikrux", check_id="idn.no-mfa", area="identity",
+                system="omnikrux", severity="medium", title="t", path="", why="ada@acme.test has no MFA",
+                target_kind="cluster", target={}, evidence="", edits=[], steps="", status="open", first_seen=NOW, last_seen=NOW, place="")  # fmt: skip
+    assert "acme.test" not in finding_out(f, None, hide=True, reason=True)["reason"]
+    assert "ada@acme.test" in finding_out(f, None, hide=False, reason=True)["reason"]
+    assert "reason" not in finding_out(f, None)

@@ -38,6 +38,16 @@ describe("SecopsApp", () => {
     expect(await screen.findByText("No platform connected")).toBeTruthy();
     expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
   });
+  it("says to add a connection only when the list is there and empty", async () => {
+    connections = [];
+    show();
+    expect(await screen.findByText("Add a connection first, on the Connections page.")).toBeTruthy();
+    cleanup();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response));
+    show();
+    await screen.findByText("Scan now");
+    expect(screen.queryByText("Add a connection first, on the Connections page.")).toBeNull();
+  });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));

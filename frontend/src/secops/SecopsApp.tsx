@@ -80,7 +80,7 @@ export default function SecopsApp() {
     ? overviewSources(repos.data, connections, cl.data?.clusters ?? [], { places: identity.data?.places, exposure: exposure.data?.sources, images: images.data?.not_checked, down }) : undefined;
 
   const needs = useNeeds("secops", "operator", "Security");
-  const noScan = needs ?? (connections.length === 0 ? "Add a connection first, on the Connections page." : null);
+  const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, on the Connections page." : null);
   const readOf = sources && { total: sources.total, read: sources.total - sources.gaps.filter(g => g.kind !== "partly").reduce((n, g) => n + (g.n ?? 1), 0) };
   let body;
   if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
