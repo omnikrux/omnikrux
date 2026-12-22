@@ -52,7 +52,7 @@ export default function WeekStrip({ d, days, items }: { d: ViewData; days: strin
           : <span key={s.key} className={cls} style={style} title={s.text} role={s.tone === "bad" ? "alert" : undefined}>{s.text}</span>;
       })}
       {hidden > 0 && (
-        <button type="button" className={styles.stripMore} style={{ gridColumn: 1, gridRow: LINES }} aria-expanded={more} onClick={() => setMore(m => !m)}>
+        <button type="button" className={styles.stripMore} aria-expanded={more} onClick={() => setMore(m => !m)}>
           {more ? "Fewer" : `${hidden} more`}<span className={styles.sr}>{more ? " rows" : " of freezes, maintenance or on-call"}</span>
         </button>
       )}

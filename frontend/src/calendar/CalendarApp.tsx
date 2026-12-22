@@ -18,7 +18,7 @@ import EventPanel from "./events/EventPanel";
 import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { distinctColours } from "./colours";
-import { parseCalendarHash } from "./route";
+import { parseCalendarHash, parseCalendarPlace, placeHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
 import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, threeDays, weekStart, type Resize } from "./time";
 import { useNarrow } from "./useNarrow";
@@ -109,8 +109,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const now = useNow(30_000);
   const client = useQueryClient();
   const today = dayOf(now, zone);
-  const [tab, setTabState] = useState<(typeof TABS)[number]>(() => { const t = stored<string>("omnikrux.calendar.tab", "Calendar"); return (TABS as readonly string[]).includes(t) ? (t as (typeof TABS)[number]) : "Calendar"; });
-  const [view, setViewState] = useState<View>(() => { const v = stored<string>("omnikrux.calendar.view", ""); return VIEWS.some(([k]) => k === v) ? (v as View) : narrow() ? "agenda" : "week"; });
+  const place0 = useMemo(() => parseCalendarPlace(window.location.hash), []);
+  const [tab, setTabState] = useState<(typeof TABS)[number]>(() => { if (place0) return place0.tab as (typeof TABS)[number]; const t = stored<string>("omnikrux.calendar.tab", "Calendar"); return (TABS as readonly string[]).includes(t) ? (t as (typeof TABS)[number]) : "Calendar"; });
+  const [view, setViewState] = useState<View>(() => { if (place0?.view) return place0.view as View; const v = stored<string>("omnikrux.calendar.view", ""); return VIEWS.some(([k]) => k === v) ? (v as View) : narrow() ? "agenda" : "week"; });
   useAssistantContext({ app: "calendar", page: tab, filters: { view } });
   const setTab = (t: (typeof TABS)[number]) => { keep("omnikrux.calendar.tab", t); setTabState(t); };
   // The phone bar's On call asks for its tab, also when Calendar is already open.
@@ -123,7 +124,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [sideOpen]);
-  const [anchor, setAnchor] = useState(today);
+  const [anchor, setAnchor] = useState(place0?.day ?? today);
   const [hidden, setHidden] = useState(() => new Set(stored<string[]>("omnikrux.calendar.hidden", [])));
   const [kept, setKept] = useState<Kept>(() => ({ ...DEFAULT_KEPT, ...stored<Partial<Kept>>("omnikrux.calendar.kept", {}) }));
   const [options, setOptionsState] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...stored<Partial<Options>>("omnikrux.calendar.options", {}) }));
@@ -192,7 +193,35 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   // An event link carries its day: go there once, then open the event when its week has loaded.
   const jumped = useRef<string | null>(null);
   const opened = useRef<string | null>(null);
-  const clearLink = () => { jumped.current = opened.current = null; if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); };
+  // Where you are is in the address, so Back and Forward step through tabs, views and days; an open item adds one entry that Back closes first.
+  const pushed = useRef(false);
+  const placeSet = useRef(false);
+  const writeAddress = (kind: "pushState" | "replaceState", hash: string) => { try { window.history[kind](window.history.state, "", hash); } catch { /* shortcut: a refused write only loses a Back step */ } };
+  const clearLink = () => {
+    jumped.current = opened.current = null;
+    if (!parseCalendarHash(window.location.hash)) return;
+    if (pushed.current) { pushed.current = false; window.history.back(); } else writeAddress("replaceState", placeHash(tab, view, anchor));
+  };
+  useEffect(() => {
+    const h = window.location.hash;
+    if (parseCalendarHash(h)) return;
+    const want = placeHash(tab, view, anchor);
+    if (h === want) { placeSet.current = true; return; }
+    writeAddress(placeSet.current && h.startsWith("#/calendar/") ? "pushState" : "replaceState", want);
+    placeSet.current = true;
+  }, [tab, view, anchor]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const back = () => {
+      const h = window.location.hash;
+      const p = parseCalendarPlace(h);
+      if (p) { setTabState(p.tab as (typeof TABS)[number]); if (p.view) setViewState(p.view as View); if (p.day) setAnchor(p.day); }
+      if (!parseCalendarHash(h)) { pushed.current = false; setPanel(null); setWinPanel(null); setTaskPanel(null); }
+    };
+    window.addEventListener("hashchange", back);
+    return () => window.removeEventListener("hashchange", back);
+  }, []);
+  const linkNow = panel?.event ? `#/calendar/event/${encodeURIComponent(panel.event.key)}?day=${panel.event.start.slice(0, 10)}` : winPanel?.window ? `#/calendar/window/${encodeURIComponent(winPanel.window.id)}` : taskPanel?.task ? `#/calendar/task/${encodeURIComponent(taskPanel.task.id)}` : null;
+  useEffect(() => { if (linkNow && window.location.hash !== linkNow) { writeAddress("pushState", linkNow); pushed.current = true; } }, [linkNow]); // eslint-disable-line react-hooks/exhaustive-deps
   // A link such as #/calendar/task/t_1 opens that task, whichever tab is showing.
   useEffect(() => {
     const open = () => {
@@ -456,11 +485,11 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {panel && <EventPanel key={panel.event?.key ?? "new"} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
-          onOpenChannels={() => onOpenSettings("channels")} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setWinPanel(null); }} onChanged={() => void refresh()} />
+          onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />
       )}
       {taskPanel && (
         <TaskPanel key={taskPanel.task?.id ?? `new-${taskPanel.column}`} task={taskPanel.task} column={taskPanel.column} labels={tasks.data?.labels ?? []} channels={channels.data}
-          checklists={checklists.data ?? []} zone={zone} today={today} onOpenSettings={onOpenSettings} onClose={() => { if (parseCalendarHash(window.location.hash)) window.history.replaceState(null, "", "#/calendar"); setTaskPanel(null); }} onChanged={() => void refresh()} />
+          checklists={checklists.data ?? []} zone={zone} today={today} onOpenSettings={onOpenSettings} onClose={() => { clearLink(); setTaskPanel(null); }} onChanged={() => void refresh()} />
       )}
     </section>
   );

@@ -308,7 +308,8 @@
   .dn { display: none; }
   .dn2 { display: inline; }
   .allDay { max-height: none; overflow: visible; }
-  .weekRow, .hours, .allDay { grid-template-columns: 36px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .weekRow, .hours, .allDay { grid-template-columns: 40px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .hourLabels span { padding-right: 4px; }
   .row { flex-wrap: wrap; }
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 8px 8px; }
   .top .views { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -371,7 +372,7 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 .strip_on { background: color-mix(in srgb, var(--okx-green) 16%, transparent); }
 .strip_cover { background: color-mix(in srgb, var(--okx-cyan) 18%, transparent); box-shadow: inset 0 0 0 1px var(--okx-cyan); }
 .strip_bad { background: var(--okx-danger-bg, color-mix(in srgb, var(--okx-danger) 14%, transparent)); box-shadow: inset 0 0 0 1px var(--okx-danger); }
-.stripMore { justify-self: end; align-self: center; margin-right: 8px; height: 22px; padding: 0 6px; border-radius: 11px; border: 1px solid var(--okx-border-strong); background: none; font: 600 12px var(--okx-font-ui); color: var(--okx-text); white-space: nowrap; cursor: pointer; }
+.stripMore { grid-column: 1; grid-row: 2; justify-self: end; align-self: center; margin-right: 4px; height: 22px; padding: 0 3px; letter-spacing: -0.01em; border-radius: 11px; border: 1px solid var(--okx-border-strong); background: none; font: 600 12px var(--okx-font-ui); color: var(--okx-text); white-space: nowrap; cursor: pointer; }
 .stripMore:hover { background: var(--okx-hover); }
 
 /* The Show menu: one button in the side column, the choices below it. */
@@ -426,3 +427,8 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 .plainRow dd { margin: 0; font-size: 14px; color: var(--okx-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 /* A server that does not answer, said on its row in the left panel. */
 .cantReach { display: block; font-size: 12px; color: var(--okx-warning); }
+/* After the strip's own rules, so the phone gutter and the "N more" row win. */
+@container (max-width: 760px) {
+  .strip { grid-template-columns: 40px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .stripMore { grid-column: 1 / -1; grid-row: 3; justify-self: end; margin-right: 8px; }
+}
