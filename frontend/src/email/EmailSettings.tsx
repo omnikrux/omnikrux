@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Confirm } from "./Confirm";
-import s from "./EmailApp.module.css";
+import { pageStyles as ps, SaveFooter, SettingsCard, SettingsField, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
+import a from "../features/settings/appPages.module.css";
 
 function SignatureEditor({ account }: { account: MailAccount }) {
   const [text, setText] = useState<string | null>(null);
@@ -16,20 +17,23 @@ function SignatureEditor({ account }: { account: MailAccount }) {
     return () => { live = false; };
   }, [account.id, again]);
   if (failed) {
-    return <p className={s.dim} role="alert">Could not load the signature for {account.address}. <button type="button" className={s.link} onClick={() => setAgain(again + 1)}>Try again</button></p>;
+    return <SettingsCard><p className={a.note} role="alert">Could not load the signature for {account.address}. <button type="button" className={a.link} onClick={() => setAgain(again + 1)}>Try again</button></p></SettingsCard>;
   }
   if (text === null) {
-    return <p className={s.dim}>Loading…</p>;
+    return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
   }
+  const save = () => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e, "That did not work. Try again.")));
   return (
-    <div className={`${s.field} ${s.card}`}>
-      <label htmlFor={`sig-${account.id}`}>Signature for {account.address}</label>
-      <textarea id={`sig-${account.id}`} value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
-      <span className={s.row}>
-        <button type="button" className={s.ghost} aria-label={`Save signature for ${account.address}`} onClick={() => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e, "That did not work. Try again.")))}>Save signature</button>
-        <span className={s.dim} role="status">{note}</span>
-      </span>
-    </div>
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <SettingsCard footer={<>
+        <span className={ps.status} role="status" data-problem={note && note !== "Saved" ? "" : undefined}>{note && note !== "Saved" ? note : note ? "Saved." : ""}</span>
+        <button type="submit" className={ps.save} aria-label={`Save signature for ${account.address}`}>Save signature</button>
+      </>}>
+        <SettingsField label={`Signature for ${account.address}`} hint="Added under every message you write from this account.">
+          <textarea value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
+        </SettingsField>
+      </SettingsCard>
+    </form>
   );
 }
 
@@ -61,34 +65,38 @@ export function EmailSettings() {
     try { await api.removeTemplate(t.id); if (editing?.id === t.id) edit(null); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (
-    <div className={s.settingsTab}>
-      <h2 className={s.sectionTitle}>Reply templates</h2>
-      {templatesQ.isError && <><p role="alert">Could not load your templates.</p><button type="button" className={s.ghost} onClick={() => void templatesQ.refetch()}>Try again</button></>}
-      {templates.length === 0 && templatesQ.isSuccess && <p className={s.dim}>No templates yet. Add one below and insert it from the writing box.</p>}
-      <ul className={s.plain_list}>
-        {templates.map((t) => (
-          <li key={t.id} className={s.row}>
-            <span>{t.name} <span className={s.dim}>{t.shortcut}</span></span>
-            <button type="button" className={s.link} aria-label={`Edit ${t.name}`} onClick={() => edit(t)}>Edit</button>
-            <button type="button" className={s.link} aria-label={`Remove ${t.name}`} onClick={() => setRemoving(t)}>Remove</button>
-          </li>
-        ))}
-      </ul>
-      <div className={`${s.form} ${s.card}`}>
-        <label className={s.field}>Template name<input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></label>
-        <label className={s.field}>Shortcut<input aria-label="Shortcut" aria-describedby="shortcut-rule" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} /></label>
-        <p id="shortcut-rule" className={s.dim}>Starts with / and then 1 to 20 letters, digits or dashes, for example /thanks.</p>
-        <label className={s.field}>Text<textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></label>
-        <div className={s.row}>
-          <button type="button" className={s.primary} disabled={!name.trim()} onClick={() => void save()}>{editing ? "Save template" : "Add template"}</button>
-          {editing && <button type="button" className={s.ghost} onClick={() => edit(null)}>Cancel edit</button>}
-        </div>
-      </div>
+    <SettingsPage title="Email" hint="Reply templates and signatures for your mail.">
+      <SettingsSection title="Reply templates" hint="Text you insert from the writing box by typing its shortcut.">
+        <SettingsCard padded={false}>
+          {templatesQ.isError && <p className={a.note} role="alert" style={{ padding: "14px 18px" }}>Could not load your templates. <button type="button" className={a.link} onClick={() => void templatesQ.refetch()}>Try again</button></p>}
+          {templatesQ.isPending && <p className={a.note} style={{ padding: "14px 18px" }}>Loading…</p>}
+          {templates.length === 0 && templatesQ.isSuccess && <p className={a.note} style={{ padding: "14px 18px" }}>No templates yet. Add one below and insert it from the writing box.</p>}
+          {templates.map((t) => (
+            <SettingsRow key={t.id} title={t.name} hint={t.shortcut}>
+              <button type="button" aria-label={`Edit ${t.name}`} onClick={() => edit(t)}>Edit</button>
+              <button type="button" aria-label={`Remove ${t.name}`} onClick={() => setRemoving(t)}>Remove</button>
+            </SettingsRow>
+          ))}
+        </SettingsCard>
+        <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <SettingsCard footer={<>
+            {editing && <button type="button" onClick={() => edit(null)}>Cancel edit</button>}
+            <SaveFooter label={editing ? "Save template" : "Add template"} dirty={!!name.trim()} problem={error} />
+          </>}>
+            <p className={a.subtitle}>{editing ? `Edit ${editing.name}` : "New template"}</p>
+            <SettingsField label="Template name"><input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></SettingsField>
+            <SettingsField label="Shortcut" hint={<span id="shortcut-rule">Starts with / and then 1 to 20 letters, digits or dashes, for example /thanks.</span>}>
+              <input aria-label="Shortcut" aria-describedby="shortcut-rule" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} />
+            </SettingsField>
+            <SettingsField label="Text"><textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></SettingsField>
+          </SettingsCard>
+        </form>
+      </SettingsSection>
       {removing && <Confirm title="Remove template?" text={`The template ${removing.name} is deleted.`} action="Remove template" onYes={() => void remove(removing)} onNo={() => setRemoving(null)} />}
-      {error && <p className={s.error} role="alert">{error}</p>}
-      {accountsQ.isSuccess && <h2 className={s.sectionTitle}>Signatures</h2>}
-      {accounts.length === 0 && accountsQ.isSuccess && <p className={s.dim}>Signatures belong to an account. Connect one first, then write its signature here.</p>}
-      {accounts.map((a) => <SignatureEditor key={a.id} account={a} />)}
-    </div>
+      {accountsQ.isSuccess && <SettingsSection title="Signatures" hint="One per mail account.">
+        {accounts.length === 0 && <SettingsCard><p className={a.note}>Signatures belong to an account. Connect one first, then write its signature here.</p></SettingsCard>}
+        {accounts.map((acc) => <SignatureEditor key={acc.id} account={acc} />)}
+      </SettingsSection>}
+    </SettingsPage>
   );
 }

@@ -1,0 +1,22 @@
+/* Small pieces the app pages in Settings (Monitoring, Email, Calendar, Cloud) share. */
+/* A link that looks like a button: it goes to another page, it does not act. */
+.go { display: inline-flex; align-items: center; min-height: 32px; padding: 0 13px; box-sizing: border-box; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-3); color: var(--okx-text); font: 500 13px var(--okx-font-ui); text-decoration: none; white-space: nowrap; }
+.go:hover { background: var(--okx-hover); }
+.go:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+/* A text link that does something on this page (retry, use UTC). Doubled so it beats the page's button rule. */
+.link.link { padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; color: var(--okx-focus); font: inherit; text-decoration: underline; cursor: pointer; }
+.link.link:hover:not(:disabled) { background: none; }
+.link:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
+.note { margin: 0; color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.5; }
+.note[data-problem] { color: var(--okx-danger); }
+.subtitle { margin: 0; font-size: 13px; font-weight: 600; }
+.stack { display: grid; gap: 6px; min-width: 0; }
+/* The secondary buttons that sit left of a card's Save. */
+.alt { display: inline-flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+/* A table that fills its card edge to edge: room inside the card, taller rows. */
+.flush th, .flush td { padding: 10px 8px 10px 0; vertical-align: middle; }
+.flush th { padding-top: 12px; padding-bottom: 8px; }
+.flush :is(th, td):first-child { padding-left: 18px; }
+.flush :is(th, td):last-child { padding-right: 18px; text-align: right; }
+.flush tr:first-child td { border-top: 0; }
+.flush td { border-top: 1px solid var(--okx-border); }

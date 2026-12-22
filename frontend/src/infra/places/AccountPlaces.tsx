@@ -9,19 +9,17 @@ import { archiveUrl, loginsKey, removeRepo, repoKey, saveRepo, setWriteLogin, te
 import Download from "./Download";
 import styles from "./Places.module.css";
 
-/** The part of Cloud's Settings tab about each account: which login makes changes, and where its code is kept. */
+/** The part of Cloud's Settings page about each account (its section heading is on the page): which login makes changes, and where its code is kept. */
 export default function AccountPlaces() {
   const q = useOverview();
   const accounts = q.data?.accounts;
   return (
-    <section aria-labelledby="cloud-places" className={styles.wrapper}>
-      <h2 id="cloud-places">Logins and code</h2>
-      <p>For each cloud account: which login makes changes, and whether OmniKrux also keeps its code in your Git.</p>
+    <div className={styles.wrapper}>
       {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
       {q.isError && <p className={shared.alert} data-tone="bad" role="alert">{failure(q.error)}</p>}
       {accounts?.length === 0 && <p className={shared.hint}>No cloud accounts. <a href="#/settings/cloud-accounts">Add one in Settings</a></p>}
       {accounts?.map(a => <AccountCard key={a.id} account={a} />)}
-    </section>
+    </div>
   );
 }
 
