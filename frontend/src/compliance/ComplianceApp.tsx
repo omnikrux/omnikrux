@@ -31,7 +31,7 @@ const isSecurity = (page: Page["page"]): page is (typeof SECURITY)[number] | typ
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
 
-const title = <header className={s.top}><h1>Compliance</h1></header>;
+const title = <h1 className={s.sr}>Compliance</h1>;
 // The company's records that have no page of their own.
 const OWN_PAGE = new Set(["risk", "audit-period", "soa"]);
 

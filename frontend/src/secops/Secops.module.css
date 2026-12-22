@@ -18,7 +18,7 @@
 .sh h2 { margin: 0; font-family: var(--okx-font-brand); font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
 .sh p { margin: 4px 0 0; color: var(--okx-text-muted); line-height: 1.5; max-width: 74ch; }
 .grow { flex: 1; }
-.tiny { margin: 6px 0 0; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
+.tiny { margin: 6px 0 12px; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
 .mono { font-family: var(--okx-font-code); }
 
 /* Briefing */

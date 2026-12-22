@@ -166,7 +166,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   }
 
   return <div className={s.app}>
-    <header className={s.top}><h1>Settings</h1></header>
+    <h1 className={s.sr}>Settings</h1>
     <div className={s.body} ref={root}>
     <button type="button" className={s.skipForm} onClick={e => e.currentTarget.nextElementSibling?.nextElementSibling?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
     <nav className={`${s.island} ${s.menu} okx-menu`} aria-label="Settings sections">

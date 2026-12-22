@@ -29,7 +29,7 @@
 .field :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; max-width: 420px; min-height: 36px; padding: 7px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: 400 13px var(--okx-font-ui); box-sizing: border-box; }
 .field :is(input, select, textarea):focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .field textarea { max-width: none; min-height: 84px; resize: vertical; }
-.field input[type="number"] { width: 92px; }
+.field.field input[type="number"] { width: 92px; }
 .unit { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .mono { font-family: var(--okx-font-code); }
 

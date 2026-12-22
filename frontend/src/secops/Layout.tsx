@@ -17,13 +17,14 @@ export function Layout({ page, onPage, scan, counts, read, canScan, why, onScan,
   );
   return (
     <div className={s.app}>
-      <header className={s.top}><h1>Security</h1><button className="okx-btn okx-btn--sm" style={{ marginLeft: "auto" }} aria-current={page === "where" ? "page" : undefined} onClick={() => onPage("where")}>Where is it running?</button></header>
+      <h1 className={s.sr}>Security</h1>
       <div className={s.body}>
         <nav className={`${s.island} ${s.menu} okx-menu`} aria-label="Security areas">
           <button className={`okx-btn okx-btn--primary ${s.scanbtn}`} disabled={!canScan || running} title={!canScan && why ? why : undefined} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
           {!canScan && !running && why && <small className={s.tiny} role="note">{why}</small>}
           <div className="okx-menu__group okx-menu__group--bare">
           {MAIN.map(([p, l]) => item(p, l, p === "findings" && counts.findings !== null ? <b className="okx-menu__count">{counts.findings}</b> : p === "repos" && counts.repos !== null ? <b className="okx-menu__count">{counts.repos}</b> : p === "clusters" ? <b className="okx-menu__count">{counts.clusters ?? "Not set up"}</b> : undefined))}
+          {item("where", "Where is it running?")}
           {admin && item("settings", "Settings")}
           </div>
           <div className={s.scanline}>
