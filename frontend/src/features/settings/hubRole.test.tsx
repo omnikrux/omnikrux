@@ -116,3 +116,12 @@ it("a page your roles hide keeps the address you asked for and says so", () => {
   expect(screen.getByRole("status").textContent).toBe("Your roles do not open Audit log. Ask an administrator.");
   expect(location.hash).toBe("#/settings/audit");
 });
+
+it("App settings lists only the apps a person has a role in", async () => {
+  grantsFixture.current = [{ app: "monitoring", role: "viewer", scope: {} }];
+  view("look");
+  fireEvent.click(screen.getByRole("link", { name: "App settings" }));
+  await waitFor(() => expect(screen.getAllByRole("link").map(l => l.textContent).join("|")).toContain("Monitoring"));
+  const pills = screen.getAllByRole("link").map(l => l.textContent).join("|");
+  expect(pills).not.toContain("Kubernetes");
+});

@@ -23,6 +23,7 @@ ul.group { margin: 0; list-style: none; }
 .acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .page .formCard { max-width: none; padding: 16px 18px; }
 .notice { margin: 0; padding: 14px 18px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); color: var(--okx-text-muted); line-height: 1.5; }
+.panel > .notice { margin-bottom: 16px; }
 .lede { margin: 0 0 20px; max-width: 70ch; color: var(--ink-3); line-height: 1.5; }
 .list { position: relative; }
 .rows { position: relative; z-index: 1; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }

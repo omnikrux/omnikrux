@@ -47,6 +47,9 @@ describe("hash routing", () => {
 });
 
 describe("settings sections", () => {
+  it("keeps a page name that is not valid percent-encoding as typed", () => {
+    expect(parseHash("#/settings/%zz")).toEqual({ app: "settings", missing: "%zz" });
+  });
   it("opens a hub settings section with the provider's return in the query", () => {
     expect(parseHash("#/settings/mail-accounts?connected=acc_1")).toEqual({ app: "settings", section: "mail-accounts", query: { connected: "acc_1" } });
     expect(parseHash("#/settings/mail-accounts?error=access_denied")).toEqual({ app: "settings", section: "mail-accounts", query: { error: "access_denied" } });

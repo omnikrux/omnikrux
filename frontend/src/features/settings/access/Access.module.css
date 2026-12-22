@@ -97,3 +97,14 @@
 .comp td:nth-child(2) { white-space: nowrap; }
 .comp tbody tr:last-child > * { border-bottom: 0; }
 @media (max-width: 600px) { .comp th, .comp td { padding: 10px 8px; } .comp th:first-child, .comp td:first-child { padding-left: 12px; } }
+/* Narrow: each setting reads as its name, then Now, then With compliance mode, so no column is cut. */
+@media (max-width: 640px) {
+  .comp, .comp tbody, .comp tr, .comp tbody th, .comp td { display: block; width: 100%; }
+  .comp thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .comp tr { padding: 10px 0; border-bottom: 1px solid var(--okx-border); }
+  .comp tbody tr:last-child { border-bottom: 0; }
+  .comp th, .comp td { border-bottom: 0; padding: 2px 14px; }
+  .comp td:nth-child(2) { white-space: normal; }
+  .comp td:nth-child(2)::before { content: "Now: "; }
+  .comp td:nth-child(3)::before { content: "With compliance mode: "; }
+}

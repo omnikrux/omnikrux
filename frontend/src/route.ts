@@ -77,7 +77,7 @@ export function parseHash(hash: string): HashTarget {
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
   // A page name nobody knows: Settings opens and says so, and the shell leaves the address to it.
   const missing = /^#\/settings\/([^/?#]+)/.exec(hash);
-  if (missing) return { app: "settings", missing: decodeURIComponent(missing[1]) };
+  if (missing) { try { return { app: "settings", missing: decodeURIComponent(missing[1]) }; } catch { return { app: "settings", missing: missing[1] }; } }
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };
   // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.
