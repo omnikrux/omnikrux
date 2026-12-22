@@ -87,3 +87,13 @@
   .table thead { display:none; }
   .table .last { text-align:left; }
 }
+
+/* Compliance mode settings: three small columns that stay a table on a phone too. */
+.comp { width: 100%; border-collapse: collapse; }
+.comp th, .comp td { padding: 11px 16px; text-align: left; vertical-align: top; font-size: 13px; border-bottom: 1px solid var(--okx-border); }
+.comp thead th { font-weight: 500; font-size: 12.5px; color: var(--okx-text-faint); }
+.comp tbody th { font-weight: 500; color: var(--okx-text); }
+.comp td { color: var(--okx-text-muted); }
+.comp td:nth-child(2) { white-space: nowrap; }
+.comp tbody tr:last-child > * { border-bottom: 0; }
+@media (max-width: 600px) { .comp th, .comp td { padding: 10px 8px; } .comp th:first-child, .comp td:first-child { padding-left: 12px; } }

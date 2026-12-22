@@ -113,19 +113,15 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     watch.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     return () => watch.disconnect();
   }, [locked, current]);
-  // A link to a page your roles hide says so, not just shows another page. It is kept until you pick a page
-  // yourself, because the address is rewritten to the page shown and that rewrite can reset `asked`.
-  const refusedNow = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
-  const [kept, setKept] = useState<string | undefined>(refusedNow);
-  useEffect(() => { if (refusedNow) setKept(refusedNow); }, [refusedNow]);
-  const refused = refusedNow ?? kept;
-  // An address with a page name nobody knows says so, and is replaced by the page shown.
+  // A link to a page your roles hide says so, not just shows another page. The address stays as typed, so it still says so after a remount.
+  const refused = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
+  // An address with a page name nobody knows says so and keeps the address, so a second mount (or a reload) still says it; the next page you pick replaces it.
   const unknown = () => { const t = parseHash(location.hash); return t && "app" in t ? t.missing : undefined; };
   const [missing, setMissing] = useState<string | undefined>(unknown);
 
   // A reload or a link lands with the shell's own address; this page's address replaces it.
   useEffect(() => {
-    if (!tab && !section && !missing) return;
+    if (!tab && !section) return;
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -160,7 +156,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     if (!to || to === current) return;
     if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !await ask(LEAVE)) return;
     dirty.current = null;
-    setKept(undefined); setMissing(undefined);
+    setMissing(undefined);
     try { history.pushState(history.state, "", settingsHash(to)); } catch { /* throttled: the page still switches */ }
     setAsked(to);
   }

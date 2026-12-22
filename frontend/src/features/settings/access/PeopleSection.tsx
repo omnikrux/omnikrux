@@ -31,7 +31,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
     .map(name => ({ kind: "group", id: name, name, sub: count(sso.filter(u => u.groups.includes(name)).length), grants: of("group", name) }));
   const people: Row[] = users.filter(u => u.kind !== "break_glass").map((u): Row => {
     const own = of("user", u.id);
-    if (u.kind === "local") return { kind: "user", id: u.id, name: u.name, grants: own, password: true, sub: [u.email, `Signs in with a password${u.totp ? " and an authenticator" : ", sign-in reset, waiting for them"}`, own.length ? null : "No access yet"].filter(Boolean).join(". ") };
+    if (u.kind === "local") return { kind: "user", id: u.id, name: u.name, grants: own, password: true, sub: [u.email, u.totp ? null : "No authenticator set up yet", own.length ? null : "No access yet"].filter(Boolean).join(". ") };
     const through = u.groups.filter(g => groups.some(r => r.id === g));
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));

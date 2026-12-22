@@ -129,3 +129,6 @@ ul.group { margin: 0; list-style: none; }
 
 .skipForm { position: absolute; left: -9999px; top: 8px; }
 .skipForm:focus { left: 8px; top: 8px; z-index: 5; padding: 6px 12px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-sm); background: var(--okx-surface-2); color: var(--okx-text); font: inherit; }
+
+/* One link colour on every Settings page: a plain link is the accent, never the browser blue or the visited lavender. */
+.panel a:not([class]), .panel a:not([class]):visited { color: var(--okx-accent-text); text-decoration: underline; text-underline-offset: 2px; }
