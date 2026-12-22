@@ -2,10 +2,10 @@ import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, HttpError, putJson } from "../../api/http";
 import { useMe } from "../../api/session";
-import { formatMemory } from "../metrics/format";
+
 import s from "./CloudSettings.module.css";
 import hub from "./HubSettings.module.css";
-import settings from "./SettingsView.module.css";
+import { SettingsCard, SettingsPage, SettingsSection } from "./page";
 
 interface AuditSize { records: number; bytes: number; keep_days: number; keep_source?: "environment" | "settings" | "default" }
 
@@ -15,6 +15,14 @@ const KEEP_MAX = 36500;
 
 function keptFor(days: number): string {
   return days > 0 ? `Finished records older than ${days} days are deleted once a day.` : "Records are kept for ever.";
+}
+
+/** Plain units: KB, MB, GB (not the Kubernetes Ki, Mi, Gi). */
+function sizeWords(bytes: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let n = bytes, at = 0;
+  while (n >= 1024 && at < units.length - 1) { n /= 1024; at++; }
+  return `${at === 0 ? n : n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} ${units[at]}`;
 }
 
 /** How much the audit log holds and how long it keeps finished records (0: for ever). */
@@ -61,39 +69,40 @@ export function AuditLogSection() {
 
   // Without Auditor on OmniKrux the hub refuses the log; the card is not theirs to see.
   if (size.error instanceof HttpError && size.error.status === 403) return null;
-  return <section className={settings.section} id="audit-log" aria-labelledby="audit-log-heading">
-    <div className={settings.sh}><h2 id="audit-log-heading">Audit log</h2></div>
+  const dirty = typed !== null || forever !== null;
+  return <div id="audit-log"><SettingsPage title="Audit log" hint="A tamper-evident record of what people and apps did in OmniKrux.">
     {size.isPending && <p className={s.muted}>Loading the audit log size…</p>}
     {size.isError && <p className={s.warning} role="alert">{failure(size.error)} <button type="button" onClick={() => void size.refetch()}>Retry audit log size</button></p>}
-    {data && <div className={settings.group}><div className={settings.line}>
-      <span className={settings.lab}>
-        {`${data.records.toLocaleString()} ${data.records === 1 ? "record" : "records"}, about ${formatMemory(data.bytes)} of text. `}
+    {data && <SettingsSection title="Size"><SettingsCard>
+      <p role="status" style={{ margin: 0 }}>
+        {`${data.records.toLocaleString()} ${data.records === 1 ? "record" : "records"}, about ${sizeWords(data.bytes)} of text. `}
         {keptFor(data.keep_days)}
         {fromEnv && " Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment, so it cannot be changed here."}
-      </span>
-    </div></div>}
-    {data && !fromEnv && admin && <form noValidate onSubmit={save} onChange={() => { setError(null); setConfirm(null); }} className={`${settings.group} ${settings.formCard} ${hub.inline}`}>
-      <fieldset className={hub.keep}>
-        <legend>Keep finished records</legend>
-        <label><input type="radio" name={`${id}-keep`} checked={!keepForever} onChange={() => { setForever(false); setSaved(false); }} /><span>For</span>
-          <input
-            type="number"
-            aria-label="Days to keep finished records"
-            min={KEEP_MIN}
-            max={KEEP_MAX}
-            value={days}
-            disabled={keepForever}
-            aria-invalid={error ? true : undefined}
-            onChange={e => { setTyped(e.target.value); setSaved(false); }}
-          /><span>days</span>
-        </label>
-        <label><input type="radio" name={`${id}-keep`} checked={keepForever} onChange={() => { setForever(true); setSaved(false); }} /><span>For ever</span></label>
-        <small>{`At least ${KEEP_MIN} days. Open records are never deleted, and each clean up leaves a checkpoint so the chain still checks.`}</small>
-      </fieldset>
-      {confirm !== null && <p className={hub.err} role="status">{`Finished records older than ${confirm} days will be deleted at the next clean up. This cannot be undone.`}</p>}
-      <button type="submit" className={hub.primary} disabled={busy}>{busy ? "Saving…" : confirm !== null ? `Delete older records and save` : "Save retention"}</button>
-    </form>}
-    {error && <p className={hub.err} role="alert">{error}</p>}
-    {saved && !error && <p className={hub.sm} role="status">Retention saved.</p>}
-  </section>;
+      </p>
+    </SettingsCard></SettingsSection>}
+    {data && !fromEnv && admin && <SettingsSection title="Retention"><form noValidate onSubmit={save} onChange={() => { setError(null); setConfirm(null); }}>
+      <SettingsCard footer={<>
+        {error ? <span role="alert" className={hub.err}>{error}</span> : confirm !== null ? <span className={hub.err} role="status">{`Finished records older than ${confirm} days will be deleted at the next clean up. This cannot be undone.`}</span> : saved ? <span role="status">Retention saved.</span> : <span />}
+        <button type="submit" className={hub.primary} disabled={busy || (!dirty && confirm === null)}>{busy ? "Saving…" : confirm !== null ? `Delete older records and save` : "Save retention"}</button>
+      </>}>
+        <fieldset className={hub.keep}>
+          <legend>Keep finished records</legend>
+          <label><input type="radio" name={`${id}-keep`} checked={!keepForever} onChange={() => { setForever(false); setSaved(false); }} /><span>For</span>
+            <input
+              type="number"
+              aria-label="Days to keep finished records"
+              min={KEEP_MIN}
+              max={KEEP_MAX}
+              value={days}
+              disabled={keepForever}
+              aria-invalid={error ? true : undefined}
+              onChange={e => { setTyped(e.target.value); setSaved(false); }}
+            /><span>days</span>
+          </label>
+          <label><input type="radio" name={`${id}-keep`} checked={keepForever} onChange={() => { setForever(true); setSaved(false); }} /><span>For ever</span></label>
+          <small>{`At least ${KEEP_MIN} days. Open records are never deleted, and each clean up leaves a checkpoint so the chain still checks.`}</small>
+        </fieldset>
+      </SettingsCard>
+    </form></SettingsSection>}
+  </SettingsPage></div>;
 }

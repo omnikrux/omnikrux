@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { failure, HttpError } from "../../api/http";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { failure } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
 import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
@@ -10,9 +10,15 @@ import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
 import { ForwardDialog } from "../portforward/ForwardDialog";
 import { PORT_FORWARDS_KEY, usePortForwards } from "../portforward/usePortForwards";
+import { CopyButton } from "./CopyButton";
 import { textColumn } from "../territories/model";
 import k from "../chrome/key.module.css";
 import s from "./Inspector.module.css";
+
+/** What the line under the toolbar says: a change's outcome, or a port-forward (running, then stopped). */
+type Said = Omit<ActionOutcome, "tone"> & { tone: ActionOutcome["tone"] | "neutral"; forward?: ForwardOut };
+/** A stopped port-forward's line goes away by itself after this long, unless the pointer or focus is on it. */
+const STOPPED_LINE_MS = 8000;
 
 /**
  * A key press on the row (or a palette command) that asks the details for something: a change tool,
@@ -75,18 +81,21 @@ export function useTools({
   // A deployment with one revision has nothing to roll back to: say so on the button, not after opening it.
   const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps");
   const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
+  // Why a button is off, said once in a visible line under the toolbar and tied to each off button.
+  const whyId = useId();
+  const why = tools.length === 0 ? null : denied ?? (noEarlier && tools.includes("rollback") ? "No earlier revision to roll back to." : null);
   const [open, setOpen] = useState<"edit" | "scale" | "rollback" | "forward" | null>(null);
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const [outcome, setOutcome] = useState<Said | null>(null);
   const said = useRef<HTMLParagraphElement>(null);
   /** What had focus when the open form or editor was asked for: where focus goes back when it closes. */
   const opener = useRef<Element | null>(null);
   /** The editor's text differs from the YAML editing began with. */
   const unsaved = useRef(false);
-  const editMoved = useRef(false); // the object changed while editing: the next review plans against the live one
   const shownYaml = useRef<string | undefined>(undefined);
+  const baseYaml = useRef<string | undefined>(undefined); // the YAML as it was when the editor opened
   /** Esc asked to close the details over an unsaved edit: say why it didn't (Ruling R41). */
   const [unsavedNote, setUnsavedNote] = useState(false);
 
@@ -94,15 +103,24 @@ export function useTools({
   const [forwardId, setForwardId] = useState<string | null>(null);
   const forwardSeen = useRef(false);
   const queryClient = useQueryClient();
-  const forwards = usePortForwards(forwardId !== null, forwardId !== null).query.data;
+  const { query: forwardsQuery, stop: stopForward } = usePortForwards(forwardId !== null, forwardId !== null);
+  const forwards = forwardsQuery.data;
+  const [stopping, setStopping] = useState(false);
+  const [held, setHeld] = useState(false);
   useEffect(() => {
     if (forwardId === null) return;
     if (forwards?.some((f) => f.id === forwardId)) forwardSeen.current = true;
     else if (forwardSeen.current) {
       setForwardId(null);
-      setOutcome({ message: "That port-forward has stopped.", tone: "ok" });
+      setOutcome({ message: "That port-forward has stopped.", tone: "neutral" });
     }
   }, [forwardId, forwards]);
+  // The stopped line leaves on its own, but not from under the pointer or the focus.
+  useEffect(() => {
+    if (outcome?.tone !== "neutral" || held) return;
+    const timer = setTimeout(() => setOutcome(null), STOPPED_LINE_MS);
+    return () => clearTimeout(timer);
+  }, [outcome, held]);
 
   // A plan that returns after a pane loses focus must not open a dialog over the active pane.
   const identity = `${row.cluster_id}\n${kindKey}\n${row.uid}`;
@@ -121,7 +139,6 @@ export function useTools({
     setOutcome(null);
     setForwardId(null);
     setUnsavedNote(false);
-    editMoved.current = false;
   }
 
   /** Plans a change on this object; true when it was applied (and what it did is shown). */
@@ -129,6 +146,7 @@ export function useTools({
     if (!start || !paneActive) return false;
     const mine = generation.current;
     const current = () => generation.current === mine;
+    const pressed = document.activeElement;
     setBusy(tool);
     setError(null);
     try {
@@ -138,18 +156,31 @@ export function useTools({
       setOutcome(done);
       return true;
     } catch (err) {
-      if (action === "edit" && err instanceof HttpError && err.status === 409) editMoved.current = true;
       if (current()) setError(failure(err));
       return false;
     } finally {
-      if (current()) setBusy(null);
+      if (current()) {
+        refocus.current = pressed;
+        setBusy(null);
+      }
     }
   };
+
+  // The button that asked for a review is off while the review is open, so the review could not
+  // give focus back to it: once it is on again, it gets focus if nothing else has it.
+  const refocus = useRef<Element | null>(null);
+  useEffect(() => {
+    const back = refocus.current;
+    if (busy !== null || back === null) return;
+    refocus.current = null;
+    const active = document.activeElement;
+    if (active === document.body && back instanceof HTMLButtonElement && back.isConnected && !back.disabled) back.focus();
+  }, [busy]);
 
   // What a change did takes focus only when focus was lost with the dialog or form that went (the
   // button that started it is gone): never pulled from wherever you have moved since.
   // Checked once the line is shown (a form closing after the apply shows it a render later).
-  const focusedFor = useRef<ActionOutcome | null>(null);
+  const focusedFor = useRef<Said | null>(null);
   useEffect(() => {
     if (outcome === null || said.current === null || focusedFor.current === outcome) return;
     focusedFor.current = outcome;
@@ -244,17 +275,19 @@ export function useTools({
     run(id as ToolId);
   };
 
-  const buttons: ReactNode = tools.map((tool) => {
+  const firstRed = tools.findIndex((t) => t === "delete" || t === "evict");
+  const buttons: ReactNode = tools.map((tool, i) => {
     // A delete review can restore its opener only while the button remains focusable.
     const reviewingDelete = tool === "delete" && busy === tool;
     const caps = tool === "rollback" || tool === "evict" ? [] : capsOf(tool);
     return (
+      <Fragment key={tool}>
+        {i === firstRed && (i > 0 || kindKey === "pods") && <span className={s.sep} aria-hidden="true" />}
       <button
-        key={tool}
         type="button"
         className={`${s.btn}${tool === "delete" || tool === "evict" ? ` ${s.danger}` : ""}`}
         disabled={denied !== null || (busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
-        title={denied ?? (tool === "rollback" && noEarlier ? "No earlier revision to roll back to." : undefined)}
+        aria-describedby={why !== null && (denied !== null || (tool === "rollback" && noEarlier)) ? whyId : undefined}
         aria-disabled={reviewingDelete || undefined}
         aria-pressed={open === tool ? true : undefined}
         onClick={() => run(tool)}
@@ -266,6 +299,7 @@ export function useTools({
           </span>
         ))}
       </button>
+      </Fragment>
     );
   });
 
@@ -302,9 +336,34 @@ export function useTools({
     );
   } else if (outcome && open === null) {
     strip = (
-      <p ref={said} className={s.outcome} data-tone={outcome.tone} role="status" tabIndex={-1} data-focus-after="">
-        {outcome.message}
-      </p>
+      <div
+        className={s.outcomeRow}
+        data-tone={outcome.tone}
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+      >
+        <p ref={said} className={s.outcome} data-tone={outcome.tone} role="status" tabIndex={-1} data-focus-after="">
+          {outcome.message}
+        </p>
+        {outcome.forward && (
+          <span className={s.outcomeActions}>
+            <CopyButton text={outcome.forward.address} label="Copy address" className={s.btn} />
+            <button
+              type="button"
+              className={s.btn}
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true);
+                stopForward(outcome.forward!.id).catch(() => setError("That port-forward could not be stopped. Try again from the port-forwards menu.")).finally(() => setStopping(false));
+              }}
+            >
+              Stop
+            </button>
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -329,8 +388,9 @@ export function useTools({
           forwardSeen.current = true;
           setForwardId(forward.id);
           setOutcome({
-            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://${forward.address} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
+            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://${forward.address} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`}`,
             tone: "ok",
+            forward,
           });
         }}
       />
@@ -339,8 +399,11 @@ export function useTools({
   /** The YAML tab while editing; null otherwise. */
   const editor = (live: string | undefined): ReactNode => {
     // A refetch that fails must not unmount the editor and throw the typing away: keep the last text.
-    if (open !== "edit") shownYaml.current = undefined;
-    else if (live !== undefined) shownYaml.current = live;
+    if (open !== "edit") shownYaml.current = baseYaml.current = undefined;
+    else if (live !== undefined) {
+      shownYaml.current = live;
+      baseYaml.current ??= live;
+    }
     const yaml = shownYaml.current;
     return open === "edit" && yaml !== undefined ? (
       <YamlEditor
@@ -355,7 +418,7 @@ export function useTools({
         onDiscard={close}
         onReview={(text) => {
           setUnsavedNote(false);
-          void request("edit", "edit", editMoved.current ? { yaml: text, rebase: true } : { yaml: text }).then((applied) => applied && close());
+          void request("edit", "edit", { yaml: text, base: baseYaml.current }).then((applied) => applied && close());
         }}
       />
     ) : null;
@@ -365,14 +428,13 @@ export function useTools({
     buttons,
     strip: (
       <>
+        {why !== null && <p id={whyId} className={s.why}>{why}</p>}
         {strip}
         {dialog}
       </>
     ),
     editor,
     onKey,
-    canEdit: denied === null && tools.includes("edit"),
-    edit: () => run("edit"),
     /**
      * The YAML editor is open: nothing may switch away from the YAML tab by key (it is shown only
      * there, so the unsaved text would go with it). Ruling R36.

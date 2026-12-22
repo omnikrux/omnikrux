@@ -7,7 +7,7 @@ import { onDialogOpened, onLastDialogClosed, registerDialogRoot } from "./dialog
 
 afterEach(cleanup);
 const flush = () => act(async () => { await Promise.resolve(); });
-const help = <AllShortcuts groups={[]} onClose={() => {}} />;
+const help = <AllShortcuts onClose={() => {}} />;
 const palette = <CommandPalette mode="all" kinds={[]} selection={null} onKind={() => {}}
   onAudit={() => {}} onClose={() => {}} onRowAction={() => {}} />;
 

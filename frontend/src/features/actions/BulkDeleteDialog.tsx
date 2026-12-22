@@ -6,7 +6,7 @@ import { DialogShell } from "../dock/ConfirmDialog";
 import cd from "../dock/ConfirmDialog.module.css";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import s from "./ActionDialog.module.css";
-import { typeToConfirm } from "./ActionDialog";
+import { PRODUCTION, typedHint, typeToConfirm } from "./ActionDialog";
 import { DiffView } from "./DiffView";
 import { ReasonField } from "./ReasonField";
 import { discardPlans as discard, useActions } from "./useActions";
@@ -24,6 +24,8 @@ type Result = { key: string; ok: boolean; waiting?: boolean; message: string };
 
 // Keep concurrent Kubernetes requests bounded when the list spans several clusters.
 const REQUESTS_PER_BATCH = 5;
+
+const plural = (kind: string, n: number) => n === 1 ? kind : /(s|x|ch|sh)$/.test(kind) ? `${kind}es` : /[^aeiou]y$/.test(kind) ? `${kind.slice(0, -1)}ies` : `${kind}s`;
 
 export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
   restoreFocusTo?: RefObject<HTMLElement | null>;
@@ -112,7 +114,11 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
   const deleted = results?.filter(result => result.ok).map(result => result.key) ?? [];
   const waiting = results?.filter(result => result.waiting).length ?? 0;
   const close = () => onClose(deleted);
-  const noun = selected.length === 1 ? "resource" : "resources";
+  // "ConfigMaps" once the reviews name one kind; "resources" until then and for a mix.
+  const kinds = new Set(review?.map(item => "plan" in item ? item.plan.kind : null));
+  const kind = kinds.size === 1 ? [...kinds][0] : null;
+  const noun = kind ? plural(kind, selected.length) : selected.length === 1 ? "resource" : "resources";
+  const production = review?.some(item => "plan" in item && item.plan.cluster.environment === "production") ?? false;
   const provider = review?.find(item => "plan" in item)?.plan.cluster.provider ?? "onprem";
   return createPortal(
     <DialogShell provider={provider}
@@ -122,6 +128,8 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
       <h2 id={`${id}-title`} className={cd.title}>
         {results ? "Deletion results" : `Delete ${selected.length} ${noun}`}
       </h2>
+      {production && <p className={s.production} data-tone="warn"><span className={`${s.env} ${s.prod}`}>Production</span>{PRODUCTION}</p>}
+      <div className={s.scroll}>
       {review === null && <p role="status">Reviewing selected resources…</p>}
       {applying && <p role="status">Deleting selected resources…</p>}
       {results && <p role="status">{deleted.length} of {selected.length} deleted.{waiting > 0 && ` ${waiting} waiting for a second person to approve.`}</p>}
@@ -138,28 +146,27 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
             <div className={s.bulkPath}>
               {plan && <ProviderBadge provider={knownProvider(plan.cluster.provider)} />}
               <strong>{path}</strong>
-              {plan?.cluster.environment === "production" && <span className={s.production}>Production</span>}
-              {plan?.cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
             </div>
             {result ? <p className={result.ok || result.waiting ? s.lead : cd.error}>{result.message}</p>
               : "error" in item ? <p className={cd.error}>{item.error}</p>
                 : <>
-                  {item.plan.summary.slice(1).map((line, i) => <p key={i} className={s.lead}>{line}</p>)}
-                  {item.plan.warnings.map((line, i) => <p key={i} className={s.bulkWarning}>{line}</p>)}
-                  {item.plan.diff && <details className={s.bulkDiff}>
-                    <summary>Show what changes</summary>
+                  {item.plan.summary.filter(line => line !== `Deletes ${item.plan.kind} ${item.plan.target.name}.`).map((line, i) => <p key={i} className={s.lead}>{line}</p>)}
+                  {item.plan.warnings.filter(w => w !== PRODUCTION).map((line, i) => <p key={i} className={s.bulkWarning}>{line}</p>)}
+                  {item.plan.diff && <div className={s.bulkDiff}>
                     <DiffView before={item.plan.diff.before} after={item.plan.diff.after} />
-                  </details>}
+                  </div>}
                   {item.plan.blocked.map((line, i) => <p key={i} className={cd.error}>{line}</p>)}
-                  {item.plan.confirm_text !== null && <label className={s.typed}>
+                  {item.plan.confirm_text !== null && <><label className={s.typed}>
                     <span>{typeToConfirm(item.plan.confirm_text)}</span>
                     <input className={s.input} value={typed[selection.key] ?? ""} disabled={applying}
+                      aria-describedby={`${id}-h-${i}`}
                       autoComplete="off" autoCapitalize="off" spellCheck={false}
                       onChange={event => {
                         const value = event.target.value;
                         setTyped(old => ({ ...old, [selection.key]: value }));
                       }} />
-                  </label>}
+                  </label>
+                  <span id={`${id}-h-${i}`} className={s.hint}>{typed[selection.key] === item.plan.confirm_text ? "" : typedHint("Delete", item.plan.confirm_text, typed[selection.key] ?? "")}</span></>}
                 </>}
           </li>;
         })}
@@ -168,6 +175,7 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
         <p role="alert" className={cd.error}>Some resources couldn't be reviewed. Close this review and adjust your selection.</p>
       )}
       {asks && results === null && <ReasonField value={reason} onChange={setReason} onEnter={() => void apply()} disabled={applying} />}
+      </div>
       <div className={s.actions}>
         <button ref={first} type="button" className={s.btn} onClick={close} disabled={applying}>{results ? "Close" : "Cancel"}</button>
         {results === null && <button type="button" className={`${s.btn} ${s.danger}`} onClick={() => void apply()} disabled={!canApply}>

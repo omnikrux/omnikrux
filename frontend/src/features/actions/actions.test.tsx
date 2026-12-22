@@ -176,7 +176,7 @@ describe("action dialog", () => {
       </ActionsProvider>,
     );
     const where = within(dialog()).getByTestId("action-where");
-    expect(where.textContent).toBe("aks-prod-east / demo / Deployment web");
+    expect(where.textContent).toBe("aks-prod-east / demo / Deployment");
     expect(dialog().getAttribute("data-provider")).toBe("aks");
 
     fireEvent.click(button("Restart", dialog()));
@@ -218,6 +218,70 @@ describe("action dialog", () => {
     }
     fireEvent.change(input, { target: { value: "web" } });
     expect(apply.disabled).toBe(false);
+  });
+
+  it("a drain lists its pods behind one count and puts each risk's option in the risk's row (X111c D14)", async () => {
+    const onReview = vi.fn().mockResolvedValue(undefined);
+    const pods = Array.from({ length: 102 }, (_, i) => `demo/web-${i}`);
+    const risk = "2 pods aren't managed by a controller and won't be recreated:\ndemo/bare-1\ndemo/bare-2.";
+    wrap(
+      <ActionDialog
+        plan={plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node, then evicts 102 pods. 0 DaemonSet pods stay.", ...pods], blocked: [risk], confirm_text: "w1", apply_label: "Drain" })}
+        onDone={vi.fn()}
+        onReview={onReview}
+      />,
+    );
+    const d = dialog();
+    expect(within(d).getByText("Show all 102")).toBeTruthy();
+    expect(within(d).getByText("demo/web-101")).toBeTruthy(); // no name is lost, only folded
+    const row = within(d).getByText("2 pods aren't managed by a controller and won't be recreated").closest("li") as HTMLElement;
+    expect(within(row).getByText("demo/bare-2")).toBeTruthy();
+    fireEvent.click(within(row).getByLabelText("Evict pods without a controller"));
+    await waitFor(() => expect(onReview).toHaveBeenCalledWith({ force: true, delete_emptydir_data: false }));
+  });
+
+  it("ticking a drain risk's box keeps its row: names stay open, the box stays (X111c round 2)", () => {
+    const risk = "1 pod isn't managed by a controller and won't be recreated:\ndemo/bare.";
+    const drain = (over: Partial<Plan>) => plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node, then evicts 1 pod. 1 DaemonSet pod stays.", "demo/web-1"], confirm_text: "w1", apply_label: "Drain", ...over });
+    const view = wrap(<ActionDialog plan={drain({ blocked: [risk] })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    const box = within(d).getByLabelText("Evict pods without a controller");
+    (within(d).getByText("Show names").closest("details") as HTMLDetailsElement).open = true;
+    box.focus();
+    view.rerender(<ActionDialog plan={drain({ blocked: [], warnings: [risk] })} onDone={vi.fn()} onReview={vi.fn()} />);
+    expect(within(dialog()).getByLabelText("Evict pods without a controller")).toBe(box);
+    expect((within(dialog()).getByText("Show names").closest("details") as HTMLDetailsElement).open).toBe(true);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("a drain box keeps the keyboard focus while the review runs again (X111c round 2)", async () => {
+    const risk = "1 pod isn't managed by a controller and won't be recreated:\ndemo/bare.";
+    let finish: () => void = () => {};
+    const onReview = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    wrap(<ActionDialog plan={plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node."], confirm_text: "w1", apply_label: "Drain", blocked: [risk] })} onDone={vi.fn()} onReview={onReview} />);
+    const box = within(dialog()).getByLabelText("Evict pods without a controller");
+    box.focus();
+    fireEvent.click(box);
+    await waitFor(() => expect(onReview).toHaveBeenCalled());
+    expect(document.activeElement).toBe(box);
+    finish();
+    await waitFor(() => expect(dialog().getAttribute("aria-busy")).toBe("false"));
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("a delete leaves out the sentence its title already says (X111c round 2)", () => {
+    wrap(<ActionDialog plan={plan({ action: "delete", title: "Delete Pod web-1", summary: ["Deletes Pod web-1.", "A new pod replaces web-1."], apply_label: "Delete" })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    expect(within(d).queryByText("Deletes Pod web-1.")).toBeNull();
+    expect(within(d).getByText("A new pod replaces web-1.")).toBeTruthy();
+  });
+
+  it("a delete shows its object folded, with one pane and no empty one (X111c D5)", () => {
+    wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", diff: { before: "kind: Deployment\n", after: "" } })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    expect(within(d).getByText("Show the object")).toBeTruthy();
+    expect(within(d).getByLabelText("The object").textContent).toBe("kind: Deployment\n");
+    expect(within(d).queryByText("After the change")).toBeNull();
   });
 
   it("production plan shows production warning", () => {
@@ -271,16 +335,6 @@ describe("action dialog", () => {
     expect(button("Restart", dialog()).disabled).toBe(true);
     fireEvent.click(button("Review again", dialog()));
     expect(onReview).toHaveBeenCalledTimes(1);
-  });
-
-  it("review again of an edit asks to rebase onto the live object", async () => {
-    serve({ "POST /api/actions/p1/apply": [{ status: 409, body: { detail: "Deployment web changed since you reviewed this change. Review it again." } }] });
-    const onReview = vi.fn(() => Promise.resolve());
-    wrap(<ActionDialog plan={plan({ action: "edit", apply_label: "Save" })} onDone={vi.fn()} onReview={onReview} />);
-    fireEvent.click(button("Save", dialog()));
-    await waitFor(() => expect(button("Review again", dialog())).toBeTruthy());
-    fireEvent.click(button("Review again", dialog()));
-    expect(onReview).toHaveBeenCalledWith({ rebase: true });
   });
 
   it("an expired plan offers review again too", async () => {
@@ -363,14 +417,31 @@ describe("action dialog", () => {
     expect(applies(calls)).toEqual([{ url: "/api/actions/p1/apply", method: "POST", body: {} }]);
   });
 
-  it("delete, drain and evict reviews keep focus on cancel", () => {
+  it("delete, drain and evict reviews without a name to type keep focus on cancel", () => {
     for (const [action, label] of [["delete", "Delete"], ["drain", "Drain"], ["evict", "Evict"]] as const) {
       wrap(<ActionDialog plan={plan({ action, apply_label: label })} onDone={vi.fn()} onReview={vi.fn()} />);
       expect(document.activeElement).toBe(button("Cancel", dialog()));
       expect(button(label, dialog()).disabled).toBe(false);
       cleanup();
     }
-    expect(reviewFocus({ action: "delete", blocked: [], confirm_text: "web" })).toBe("cancel");
+  });
+
+  // Changed on purpose (X111c): a name that must be typed is where focus starts, also for delete and
+  // drain. The field applies nothing until the name matches exactly, so an Enter as it opens is safe.
+  it("a delete that asks for its name starts in the field; Enter applies nothing until it matches", async () => {
+    const calls = serve({ "POST /api/actions/p1/apply": [ok(applied)] });
+    const onDone = vi.fn();
+    wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", confirm_text: "web" })} onDone={onDone} onReview={vi.fn()} />);
+    const field = screen.getByLabelText("Type web to confirm");
+    expect(reviewFocus({ action: "delete", blocked: [], confirm_text: "web" })).toBe("typed");
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toBe("Delete stays off until you type web exactly.");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.type(field, "Web{Enter}");
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toBe("Capitals must match too.");
+    expect(applies(calls)).toEqual([]);
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("a blocked review opens on cancel and a typed one on its name field", () => {
@@ -504,7 +575,7 @@ describe("changes from the details", () => {
     expect(calls.find((c) => c.url === "/api/actions/plan")?.body).toEqual({
       action: "edit",
       target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" },
-      params: { yaml: edited },
+      params: { yaml: edited, base: before },
     });
     expect((await within(dialog()).findByTestId("diff-after")).textContent).toBe("spec:\n  replicas: 4\n");
     expect(within(dialog()).getByTestId("diff-before").textContent).toBe("spec:\n  replicas: 3\n");
@@ -775,7 +846,7 @@ describe("changes from the details", () => {
   });
 
   it("drain shows blocked pods and replans with options", async () => {
-    const unmanaged = "1 pods aren't managed by a controller and won't be recreated: demo/loner.";
+    const unmanaged = "1 pod isn't managed by a controller and won't be recreated: demo/loner.";
     const calls = serve({
       [NODE_DESCRIBE]: [ok(resourceDescribe({ kind_key: "nodes", kind: "Node", name: "kind-worker", namespace: null }))],
       "POST /api/actions/plan": (body) => {
@@ -807,7 +878,7 @@ describe("changes from the details", () => {
     fireEvent.click(button("Drain", tools()));
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
     expect(within(dialog()).getByText(unmanaged).closest("[data-tone]")?.getAttribute("data-tone")).toBe("bad");
-    expect(within(dialog()).getByTestId("action-where").textContent).toBe("kind-omnikrux-dev / Node kind-worker");
+    expect(within(dialog()).getByTestId("action-where").textContent).toBe("kind-omnikrux-dev / Node");
     fireEvent.change(within(dialog()).getByLabelText("Type kind-worker to confirm"), { target: { value: "kind-worker" } });
     expect(button("Drain", dialog()).disabled).toBe(true);
 
@@ -1060,7 +1131,7 @@ describe("yaml editor keys", () => {
     expect(fireEvent.keyDown(area, { key: "Enter", ...mod })).toBe(false);
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
     expect(plans(calls).map((c) => c.body)).toEqual([
-      { action: "edit", target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, params: { yaml: EDITED } },
+      { action: "edit", target: { cluster_id: "c1", kind_key: "deployments.apps", namespace: "demo", name: "web" }, params: { yaml: EDITED, base: BEFORE } },
     ]);
     // The normal review, opened on Cancel: nothing is applied from the editor.
     await waitFor(() => expect(document.activeElement).toBe(button("Cancel", dialog())));
@@ -1270,20 +1341,30 @@ describe("focus after a tool closes", () => {
     expect(document.activeElement).toBe(button("Edit", tools()));
   });
 
-  it("discard after the YAML view's own edit button lands on the YAML tab", async () => {
+  it("Esc on the roll back review leaves focus on the form's Review button", async () => {
+    details({
+      [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])],
+      "POST /api/actions/plan": [ok(plan({ action: "rollback", apply_label: "Roll back" }))],
+    });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    const review = button("Review");
+    review.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    notLost();
+    expect(screen.getByRole("form", { name: "Roll back web" }).contains(document.activeElement)).toBe(true);
+  });
+
+  it("the YAML tab has no second Edit button, only the toolbar one", async () => {
     details();
     fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
     const panel = screen.getByRole("tabpanel");
-    const edit = await within(panel).findByRole("button", { name: "Edit" });
-    edit.focus();
-    fireEvent.click(edit);
-    const area = await screen.findByLabelText("Edit Deployment YAML");
-    await waitFor(() => expect(document.activeElement).toBe(area));
-    fireEvent.keyDown(area, { key: "Escape" });
-    await userEvent.keyboard("{Enter}");
-    expect(screen.queryByLabelText("Edit Deployment YAML")).toBeNull();
-    notLost();
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "YAML" }));
+    await within(panel).findByLabelText("Deployment YAML");
+    expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
   });
 
   it("escape in the scale form goes back to the scale button", async () => {
@@ -1314,6 +1395,30 @@ describe("focus after a tool closes", () => {
   it("roll back is disabled for a deployment with one revision", async () => {
     details({ [REVISIONS]: [ok([{ revision: 1, created_at: null, images: ["web:1"], current: true }])] });
     await waitFor(() => expect((button("Roll back", tools()) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("roll back rows say what differs from the running revision", async () => {
+    details({
+      [REVISIONS]: [
+        ok([
+          { revision: 3, created_at: null, images: ["web:3"], current: true, differs: null },
+          { revision: 2, created_at: null, images: ["web:3"], current: false, differs: "only a restart" },
+          { revision: 1, created_at: null, images: ["web:1"], current: false, differs: "image, environment" },
+        ]),
+      ],
+    });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    expect(screen.getByText("Differs: only a restart")).toBeTruthy();
+    expect(screen.getByText("Differs: image, environment")).toBeTruthy();
+    expect(screen.getAllByText("Running now")).toHaveLength(1);
+  });
+
+  it("a revision without a date shows no age (X111c round 2)", async () => {
+    details({ [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])] });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    expect(screen.queryByText("—")).toBeNull();
   });
 
   it("cancel in the rollback form goes back to the roll back button", async () => {
@@ -1448,7 +1553,7 @@ describe("tool keys on rows", () => {
     const worker = deployment({ name: "worker", uid: "worker" });
     function view(rows: ResourceRow[], active = true, mounted = true, help = false) {
       return <ActionsProvider><button>Elsewhere</button>{mounted && <Table territories={[{ ...territory, rows }]}
-        kind={{ ...DEPLOYMENTS, verbs: VERBS }} paneActive={active} onRetry={() => {}} />}{help && <AllShortcuts groups={[]} onClose={() => {}} />}</ActionsProvider>;
+        kind={{ ...DEPLOYMENTS, verbs: VERBS }} paneActive={active} onRetry={() => {}} />}{help && <AllShortcuts onClose={() => {}} />}</ActionsProvider>;
     }
     const app = wrap(view([deployment(), worker]));
     const opener = document.querySelector<HTMLElement>("[data-row-key]")!;
@@ -2125,7 +2230,6 @@ describe("install and uninstall reviews", () => {
   it("an uninstall review opens on Cancel", () => {
     expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: null })).toBe("cancel");
     expect(reviewFocus({ action: "uninstall", blocked: [], confirm_text: "monitoring" })).toBe("cancel");
-    expect(reviewFocus({ action: "install", blocked: [], confirm_text: null })).toBe("cancel");
     expect(reviewFocus({ action: "install", blocked: [], confirm_text: "monitoring" })).toBe("typed");
     wrap(<ActionDialog plan={install({ action: "uninstall", apply_label: "Uninstall", title: "Uninstall monitoring tools" })} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(document.activeElement).toBe(button("Cancel", dialog()));
@@ -2133,7 +2237,7 @@ describe("install and uninstall reviews", () => {
     cleanup();
     wrap(<ActionDialog plan={install()} onDone={vi.fn()} onReview={vi.fn()} />);
     expect(button("Install", dialog()).className).not.toMatch(/danger/);
-    expect(within(dialog()).getByTestId("action-where").textContent).toBe("aks-prod-east / Namespace monitoring");
+    expect(within(dialog()).getByTestId("action-where").textContent).toBe("aks-prod-east / Namespace");
   });
 });
 

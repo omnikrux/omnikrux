@@ -65,11 +65,22 @@ describe("New from YAML", () => {
     expect(countDocuments("a: 1\n---\n# only a comment\n--- # next\nb: 2\n")).toBe(2);
   });
 
+  it("names a problem document by its place and folds its text under the row", async () => {
+    server([row("web", "ready", { number: 1, document: "kind: Deployment\n" }), row("cm", "problem", { kind: "ConfigMap", number: 2, message: "No name.", document: "kind: ConfigMap\n" })]);
+    open();
+    await review();
+    expect(await screen.findByText(/Document 2:/)).toBeTruthy();
+    expect(screen.getAllByText("Show the document")).toHaveLength(2);
+    expect(screen.getByLabelText("Document 2").textContent).toContain("kind: ConfigMap");
+    expect(screen.getByText("Production")).toBeTruthy();
+  });
+
   it("creates the ready rows in order and skips the others, naming them", async () => {
     const calls = server([row("web"), row("api", "exists", { message: "already there" }), row("worker")]);
     const { onOpen } = open();
     await review();
-    expect(await screen.findByText(/Skipped: Deployment api \(already exists\)/)).toBeTruthy();
+    expect(await screen.findByText("refused")).toBeTruthy();
+    expect(screen.queryByText(/Skipped:/)).toBeNull();
     expect(calls.filter((c) => c.includes("/apply"))).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Create 2 resources" }));
     await screen.findByRole("heading", { name: "Created" });

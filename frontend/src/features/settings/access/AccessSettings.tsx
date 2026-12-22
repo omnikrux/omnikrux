@@ -27,10 +27,7 @@ export default function AccessSettings({ page }: { page: Page }) {
 function Section({ page, admin }: { page: Exclude<Page, "account" | "sign-in">; admin: boolean }) {
   if (page === "tokens") return <TokensSection admin={admin} />;
   if (page === "compliance") return <ComplianceSection admin={admin} />;
-  return <section id="people" aria-labelledby="people-heading" className={s.section}>
-    <div className={s.sh}><h2 id="people-heading">People and roles</h2></div>
-    <PeopleSection admin={admin} />
-  </section>;
+  return <PeopleSection admin={admin} />;
 }
 
 function SignIn({ note, admin }: { note: ReactNode; admin: boolean }) {

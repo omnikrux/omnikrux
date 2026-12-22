@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SettingsView } from "./SettingsView";
 import { KINDS } from "../../test/kinds";
 import { grantsFixture } from "../../test/grants";
@@ -69,6 +69,16 @@ it.each([["channels", "Retry channels", "/api/hub/channels"], ["address", "Retry
   view(tab);
   const retry = await screen.findByRole("button", { name: label }) as HTMLButtonElement;
   expect(retry.disabled).toBe(false);
+  fetched.mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
+});
+
+it("a Viewer gets a locked row menu on Channels, not one that opens", async () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  const channels = { default_id: "c1", channels: [{ id: "c1", name: "Ops", kind: "ntfy", builtin: false, is_default: true, settings: { server: "https://ntfy.example", topic: "ops" }, last_ok: null, last_message: null, last_sent_at: null }] };
+  fetched.mockImplementation((p: string) => Promise.resolve(new Response(p === "/api/hub/channels" ? JSON.stringify(channels) : "[]", { status: 200, headers: { "content-type": "application/json" } })));
+  view("channels");
+  const more = await screen.findByRole("button", { name: "More for Ops" }) as HTMLButtonElement;
+  await waitFor(() => expect(more.disabled).toBe(true));
   fetched.mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
 });
 

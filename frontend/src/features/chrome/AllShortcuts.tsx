@@ -1,11 +1,13 @@
 import { registerDialogRoot } from "./dialogLifecycle";
 import { Fragment, useEffect, useRef, type KeyboardEvent } from "react";
-import { keysFor, pressed, type ShortcutGroup } from "./shortcuts";
+import type { AppId } from "../shell/workspace";
+import { keysFor, pressed } from "./shortcuts";
+import { allGroups } from "./shortcutGroups";
 import k from "./key.module.css";
 import s from "./ShortcutBar.module.css";
 import { Keys } from "./ShortcutBar";
 
-export function AllShortcuts({ groups, onClose }: { groups: readonly ShortcutGroup[]; onClose: () => void }) {
+export function AllShortcuts({ kind, app, installed, onClose }: { kind?: string; app?: AppId; installed?: readonly string[]; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -34,7 +36,7 @@ export function AllShortcuts({ groups, onClose }: { groups: readonly ShortcutGro
           </button>
         </div>
         <div className={s.groups}>
-          {groups.map(([group, rows]) => (
+          {allGroups(kind, app, installed).map(([group, rows]) => (
             // Dashboards' long lines get two columns' room (Monitoring only).
             <section key={group} className={rows[0]?.scope === "dashboard" ? `${s.group} ${s.wide}` : s.group} aria-label={group}>
               <h3 className={s.groupTitle}>{group}</h3>

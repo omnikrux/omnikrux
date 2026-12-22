@@ -46,6 +46,8 @@ export function canDelete(kindKey: string, verbs: readonly string[]): boolean {
 export function toolsFor(kindKey: string, verbs: readonly string[], row?: ResourceRow): ToolId[] {
   if (READ_ONLY.has(kindKey)) return [];
   const tools: ToolId[] = [];
+  // Port-forwards read the cluster only (no plan, no diff); each start is audited. First, beside Logs and Shell.
+  if (kindKey === "pods" || kindKey === "services") tools.push("portForward");
   if (verbs.includes("update") && kindKey !== "secrets" && kindKey !== "events") tools.push("edit");
   if (SCALABLE.has(kindKey)) tools.push("scale");
   if (RESTARTABLE.has(kindKey)) tools.push("restart");
@@ -56,9 +58,8 @@ export function toolsFor(kindKey: string, verbs: readonly string[], row?: Resour
     if (state !== false) tools.push("uncordon");
     tools.push("drain", "nodeShell");
   }
-  // Port-forwards read the cluster only (no plan, no diff); each start is audited.
-  if (kindKey === "pods" || kindKey === "services") tools.push("portForward");
-  if (kindKey === "pods") tools.push("evict");
+  // A pod with no node yet (Pending) has nothing to evict.
+  if (kindKey === "pods" && (row === undefined || textColumn(row, "node"))) tools.push("evict");
   if (canDelete(kindKey, verbs)) tools.push("delete");
   return tools;
 }
@@ -101,7 +102,7 @@ export function rowActions(kindKey: string, verbs: readonly string[], row: Resou
   if (operator && can.shell && keyed.has("shell")) out.push("shell");
   if (can.workloadLogs && keyed.has("workloadLogs")) out.push("workloadLogs");
   // A Secret's keys (Ruling R38): its details open on them; revealing one is the next step.
-  if (keyed.has("reveal")) out.push("reveal");
+  if (operator && keyed.has("reveal")) out.push("reveal");
   if (operator) out.push(...toolsFor(kindKey, verbs, row).filter((t) => can.change || t === "portForward"));
   return out;
 }

@@ -9,7 +9,7 @@ const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "ope
 
 const compliance = {
   on: true, scan_id: "scan-1", changed_at: "2026-12-12T10:00:00+00:00", changed_by: "compliance", reason: null,
-  settings: [{ id: "idle_timeout", title: "Idle timeout in minutes", value: 30, on_requires: "30 minutes or less" }, { id: "audit_retention", title: "Audit retention in days (0: for ever)", value: 0, on_requires: "For ever, or at least 400 days" }],
+  settings: [{ id: "idle_timeout", title: "Idle timeout in minutes", value: 30, on_requires: "30 minutes or less" }, { id: "audit_retention", title: "Audit retention in days (0: for ever)", value: 0, on_requires: "For ever, or at least 400 days" }, { id: "x1", title: "Break glass", value: true, on_requires: "A break raises an alert" }, { id: "x2", title: "Sign-in", value: true, on_requires: "OIDC only" }],
   checks: [{ id: "sso", title: "Single sign-on configured", value: false }],
   plain_connections: [{ kind: "mail", id: "m1", name: "ana@example.com" }],
 };
@@ -93,11 +93,11 @@ describe("People and roles", () => {
     ];
     const sent = serve("admin", false, { id: "u", kind: "user", name: "Me", email: null, method: "sso", actor: "me" }, { "/api/hub/people": { users, grants: ["a1", "u"].map(id => ({ id: `g-${id}`, subject_kind: "user", subject: id, role: "viewer", app: "monitoring", scope: null })) } });
     fireEvent.click(await screen.findByRole("button", { name: "More for Me" }));
-    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove person" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More for bg-admin" }));
-    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove person" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More for Ana" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove person" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove person" }));
     const dialog = screen.getByRole("alertdialog", { name: "Remove Ana from OmniKrux?" });
     expect(dialog.textContent).toMatch(/Goes: .*sessions.*tokens.*invites and reset links \(also the ones they made\).*grant.*accounts only they use\. A shared account goes to someone who already uses it and can open Accounts, or else goes too\. Stays: the audit history.*alert channels/);
     expect(sent).toEqual([]);
@@ -111,10 +111,21 @@ describe("People and roles", () => {
     expect((await screen.findAllByRole("note")).map(n => n.textContent)).toContain("You have Viewer on OmniKrux. Changes here need Admin. Ask an administrator.");
   });
 
+  it("puts focus back on the row menu after Cancel in a question", async () => {
+    const sent = serve("admin");
+    const more = await screen.findByRole("button", { name: "More for bg-admin" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "End sessions" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Sign bg-admin out everywhere?" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(more));
+    expect(sent).toEqual([]);
+  });
+
   it("ends a person's sessions after a confirmation", async () => {
     const sent = serve("admin");
     fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));
-    fireEvent.click(screen.getByRole("button", { name: "End sessions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "End sessions" }));
     expect(sent).toEqual([]);
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Sign bg-admin out everywhere?" })).getByRole("button", { name: "End sessions" }));
     await screen.findByText("bg-admin is signed out everywhere.");
@@ -124,7 +135,12 @@ describe("People and roles", () => {
   it("shows compliance mode as facts and turns it off only with the typed words and a reason", async () => {
     const sent = serve("admin");
     expect(await screen.findByText(/after scan scan-1/)).toBeTruthy();
-    expect(screen.getByText("for ever")).toBeTruthy();
+    expect(screen.getByText("For ever")).toBeTruthy();
+    expect(screen.getByText("Idle timeout")).toBeTruthy();
+    expect(screen.getByText("30 minutes")).toBeTruthy();
+    expect(screen.getByText("When on: 30 minutes or less")).toBeTruthy();
+    expect(screen.getByText("When on: a break raises an alert")).toBeTruthy();
+    expect(screen.getByText("When on: OIDC only")).toBeTruthy();
     expect(screen.getByText("ana@example.com")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Turn off compliance mode" });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "moving clusters" } });

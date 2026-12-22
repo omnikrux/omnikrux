@@ -13,7 +13,7 @@ import { TopBar } from "./TopBar";
 import s from "./TopBar.module.css";
 import { KindTabs } from "./KindTabs";
 import { DEFAULT_PINNED, usePinnedKinds } from "../settings/pinnedKinds";
-import { allGroups, pressed, SHORTCUTS, type Shortcut } from "./shortcuts";
+import { pressed, SHORTCUTS, type Shortcut } from "./shortcuts";
 import { focusTableRow, keyboardZone, routesPageKeys } from "./pageKeys";
 import { chipsFor } from "../territories/model";
 import { DEPLOYMENTS, EVENTS, KINDS, NODES, PODS, SECRETS } from "../../test/kinds";
@@ -394,7 +394,7 @@ describe("FilterBar counts", () => {
 /** What the shell does around the bar: it owns the "?" sheet. */
 function ShortcutBar(props: Omit<ComponentProps<typeof Bar>, "onOpen">) {
   const [help, setHelp] = useState(false);
-  return <><Bar {...props} onOpen={() => setHelp(true)} />{help && <AllShortcuts groups={allGroups(props.kind)} onClose={() => setHelp(false)} />}</>;
+  return <><Bar {...props} onOpen={() => setHelp(true)} />{help && <AllShortcuts kind={props.kind} onClose={() => setHelp(false)} />}</>;
 }
 
 describe("ShortcutBar per kind", () => {
