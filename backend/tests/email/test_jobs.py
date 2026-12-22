@@ -373,7 +373,9 @@ async def test_unsnoozing_by_hand_does_not_mark_the_mail_as_new(app, clock):
 
 
 async def change_time(client, job, at, tz="UTC"):
-    return await client.put(f"/api/email/scheduled/{job}", json={"due_at": at.isoformat(), "tz": tz})
+    return await client.put(
+        f"/api/email/scheduled/{job}", json={"due_at": at.isoformat(), "tz": tz}
+    )
 
 
 async def test_change_time_moves_the_job_and_sends_once_at_the_new_time(app, clock):
@@ -414,7 +416,7 @@ async def test_change_time_refuses_the_past_and_a_mail_being_sent(app, clock):
 
 async def test_change_time_at_the_moment_it_is_due_never_gives_two_mails(app, clock):
     for _ in range(5):
-        _, job = await schedule(app)
+        _ = await schedule(app)
     clock.t = NINE
     later = NINE + timedelta(hours=2)
     jobs = app.email.state.jobs
@@ -427,3 +429,21 @@ async def test_change_time_at_the_moment_it_is_due_never_gives_two_mails(app, cl
     await jobs.run_due()
     await jobs.run_due()
     assert len(app.graph.sent) == 5 and not await listed(app)  # one mail for each job
+
+
+async def test_scheduling_changing_and_discarding_are_audited_without_content(app, fake_hub):
+    _, job = await schedule(app, body="Secret body")
+    await change_time(app, job, NINE + timedelta(hours=3))
+    assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "discarded"}
+    records = [r for r in fake_hub.audits if r["action"].startswith("mail_schedule")]
+    assert [r["action"] for r in records] == [
+        "mail_schedule",
+        "mail_schedule_change",
+        "mail_schedule_discard",
+    ]
+    assert all(r["name"] == "Secret subject" and r["details"]["recipients"] >= 1 for r in records)
+    assert all(r["details"]["account"] == ADDRESS for r in records)
+    assert "a@example.com" not in str(records) and "b@example.com" not in str(
+        [r["details"] for r in records]
+    )
+    assert all(o[1]["outcome"] == "succeeded" for o in fake_hub.audit_finishes[-3:])

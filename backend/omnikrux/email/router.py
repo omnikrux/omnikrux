@@ -5,6 +5,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from email.utils import getaddresses
 from html import unescape
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -75,11 +76,18 @@ async def account_in_reach(request: Request) -> None:
         await address_of(request, request.path_params["account_id"])
 
 
-async def job_in_reach(request: Request, job_id: int) -> None:
+async def job_in_reach(request: Request, job_id: int) -> tuple[JobRow | None, str]:
+    """The job and its mailbox address; a job already gone answers as before."""
     async with request.app.state.sessionmaker() as session:
         job = await session.get(JobRow, job_id)
-    if job is not None:  # a job already gone answers as before
-        await address_of(request, job.account_id)
+    return job, (await address_of(request, job.account_id) if job is not None else "")
+
+
+def mail_facts(address: str, subject: str, *recipients: str) -> tuple[str, dict]:
+    """What the audit log keeps of a mail: the mailbox, the subject and how many people, never
+    the text or the addresses."""
+    count = sum(1 for _, a in getaddresses(list(recipients)) if a)
+    return (subject or "(no subject)")[:200], {"account": address, "recipients": count}
 
 
 # Viewer reads mail, Operator changes it, Admin changes the app's settings (shared templates)
@@ -1100,13 +1108,21 @@ async def get_signature(account_id: str, request: Request) -> dict:
 
 @router.put("/signatures/{account_id}")
 async def put_signature(account_id: str, body: SignatureIn, request: Request) -> dict:
-    await address_of(request, account_id)
-    async with request.app.state.sessionmaker() as session, session.begin():
-        row = await session.get(SignatureRow, account_id)
-        if row is None:
-            session.add(SignatureRow(account_id=account_id, text=body.text))
-        else:
-            row.text = body.text
+    address = await address_of(request, account_id)
+    record = await audit.begin(
+        request, "signature_change", "signature", address, {"account": address}
+    )
+    try:
+        async with request.app.state.sessionmaker() as session, session.begin():
+            row = await session.get(SignatureRow, account_id)
+            if row is None:
+                session.add(SignatureRow(account_id=account_id, text=body.text))
+            else:
+                row.text = body.text
+    except BaseException:
+        await audit.finish(request, record, False)
+        raise
+    await audit.finish(request, record, True)
     return {"text": body.text}
 
 
@@ -1213,13 +1229,26 @@ async def unsnooze(job_id: int, request: Request) -> Response:
 
 @router.post("/scheduled")
 async def schedule(body: ScheduleIn, request: Request) -> dict:
-    await address_of(request, body.account_id)
+    address = await address_of(request, body.account_id)
+    state = request.app.state
     try:
-        job_id = await request.app.state.jobs.schedule(
-            body.account_id, body.draft_id, body.due_at, body.tz
-        )
-    except TimeInPast:
-        raise in_past() from None
+        head = mail.parse(await state.sync.use(body.account_id, lambda p: p.draft(body.draft_id)))
+    except (ProviderError, mail.Unreadable):
+        head = None  # the job below reports a draft that is gone
+    name, details = mail_facts(
+        address,
+        str(head["Subject"] or "") if head else "",
+        *(str(head[h] or "") for h in ("To", "Cc", "Bcc")) if head else (),
+    )
+    record = await audit.begin(request, "mail_schedule", "mail", name, details)
+    try:
+        job_id = await state.jobs.schedule(body.account_id, body.draft_id, body.due_at, body.tz)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        if isinstance(error, TimeInPast):
+            raise in_past() from None
+        raise
+    await audit.finish(request, record, True)
     return {"id": job_id}
 
 
@@ -1279,11 +1308,22 @@ class RescheduleIn(BaseModel):
 async def change_time(job_id: int, body: RescheduleIn, request: Request) -> dict:
     """`{"result": "changed" | "gone" | "running"}`; the job stays one job, never passing through
     Drafts, and a mail being sent is not touched."""
-    await job_in_reach(request, job_id)
+    job, address = await job_in_reach(request, job_id)
+    if job is None:
+        return {"result": "gone"}
+    note = json.loads(job.note or "{}")
+    name, details = mail_facts(address, note.get("subject", ""), note.get("to", ""))
+    record = await audit.begin(request, "mail_schedule_change", "mail", name, details)
     try:
         result = await request.app.state.jobs.reschedule(job_id, body.due_at, body.tz)
-    except TimeInPast:
-        raise in_past() from None
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        if isinstance(error, TimeInPast):
+            raise in_past() from None
+        raise
+    await audit.finish(
+        request, record, result == "changed", None if result == "changed" else result
+    )
     return {"result": result}
 
 
@@ -1310,9 +1350,22 @@ async def send_now(job_id: int, request: Request) -> dict:
 async def discard(job_id: int, request: Request, keep_draft: bool = False) -> dict:
     """`{"result": "discarded" | "unscheduled" | "gone" | "running"}`; a mail being sent is not
     touched. `keep_draft` only takes it off the schedule, so it can be edited."""
-    await job_in_reach(request, job_id)
+    job, address = await job_in_reach(request, job_id)
     jobs = request.app.state.jobs
-    return {"result": await (jobs.unschedule if keep_draft else jobs.discard)(job_id)}
+    if keep_draft or job is None:
+        return {"result": await (jobs.unschedule if keep_draft else jobs.discard)(job_id)}
+    note = json.loads(job.note or "{}")
+    name, details = mail_facts(address, note.get("subject", ""), note.get("to", ""))
+    record = await audit.begin(request, "mail_schedule_discard", "mail", name, details)
+    try:
+        result = await jobs.discard(job_id)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        raise
+    await audit.finish(
+        request, record, result == "discarded", None if result == "discarded" else result
+    )
+    return {"result": result}
 
 
 class AnswerIn(BaseModel):

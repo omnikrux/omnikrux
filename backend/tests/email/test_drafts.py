@@ -137,10 +137,12 @@ async def reply_draft(client, **fields):
 
 
 async def test_a_reply_draft_keeps_its_thread_when_reopened_and_saved_again(graph_app):
-    mid, did = await reply_draft(graph_app)
+    _, did = await reply_draft(graph_app)
     again = await draft(graph_app, draft_id=did, body="Changed")  # reopened as a new mail
     twice = await draft(graph_app, draft_id=again, body="Changed again")
-    answer = await graph_app.post("/api/email/send", json={"account_id": "acc_1", "draft_id": twice})
+    answer = await graph_app.post(
+        "/api/email/send", json={"account_id": "acc_1", "draft_id": twice}
+    )
     assert answer.status_code == 204
     head = sent_headers(graph_app)
     assert head["In-Reply-To"] == "<m1@example.com>" and "<m1@example.com>" in head["References"]
