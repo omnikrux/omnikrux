@@ -24,16 +24,16 @@ const link = (name: string) => screen.queryByRole("link", { name });
 
 it.each(["cloud-accounts", "channels", "encryption", "address"] as const)("without a role on OmniKrux there is no %s page, and nothing is asked for", tab => {
   view(tab);
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(link(name)).toBeNull();
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(heading(name)).toBeNull();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeNull();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(heading(name)).toBeNull();
   for (const path of ["/api/hub/channels", "/api/hub/address", "/api/settings", "/api/cloud/logins"]) expect(asked()).not.toContain(path);
 });
 
 it("shows the hub pages to a Viewer on OmniKrux", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
   view("encryption");
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(link(name)).toBeTruthy();
-  expect(heading("Security")).toBeTruthy();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeTruthy();
+  expect(heading("Secret key")).toBeTruthy();
 });
 
 it("a link to a hidden page says so, and Mail and calendars opens to a role on Email", () => {
@@ -44,4 +44,18 @@ it("a link to a hidden page says so, and Mail and calendars opens to a role on E
   grantsFixture.current = [{ app: "email", role: "viewer", scope: {} }];
   view("look");
   expect(link("Mail and calendars")).toBeTruthy();
+});
+
+it("a Viewer sees a changeable page read only, with the reason", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  const { container } = view("channels");
+  expect(screen.getByText(/Changing it needs Admin on OmniKrux/)).toBeTruthy();
+  expect(container.querySelector("fieldset")!.disabled).toBe(true);
+});
+
+it("an Admin gets the same page editable", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  const { container } = view("channels");
+  expect(screen.queryByText(/Changing it needs Admin on OmniKrux/)).toBeNull();
+  expect(container.querySelector("fieldset")!.disabled).toBe(false);
 });

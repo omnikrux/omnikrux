@@ -22,6 +22,7 @@ internal = APIRouter(prefix="/internal")
 
 READ_SECONDS = 2.5
 MOST = 50
+RESOURCES = 8  # resources named in Ctrl K
 PAGE, PAGES = 500, 10  # up to 5,000 pods a cluster
 RANK = {"critical": 0, "warning": 1}
 SHARE_SECONDS = 30
@@ -48,8 +49,11 @@ async def _pods(request: Request, cluster_id: str) -> Pods:
                     _request_timeout=READ_SECONDS,
                 )
             )
-            # only the failing pods are kept, not the whole list
-            out += [p for p in found.get("items") or [] if pod_status(p)[1] == "bad"]
+            # every pod is kept (Ctrl K finds them by name) but only its name and status, not its spec
+            out += [
+                {"metadata": p.get("metadata") or {}, "status": p.get("status") or {}}
+                for p in found.get("items") or []
+            ]
             token = (found.get("metadata") or {}).get("continue")
             if not token:
                 return out
@@ -204,6 +208,7 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
     if not q:
         return {"items": [], "partial": []}
     seen = scopes(identity_of(request), "kubernetes")
+    clusters = [c for c in await request.app.state.registry.list() if seen.sees_cluster(c.id)]
     items = [
         {
             "id": f"cluster:{c.id}"[:200],
@@ -212,7 +217,32 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
             "link": f"#kind=pods?cluster={quote(c.id, safe='')}",
             "group": "Clusters",
         }
-        for c in await request.app.state.registry.list()
-        if q in c.name.lower() and seen.sees_cluster(c.id)
+        for c in clusters
+        if q in c.name.lower()
     ]
-    return {"items": items[:20], "partial": []}
+    # shortcut: pods only, from the 30 s shared read; add the other kinds when people ask.
+    partial: list[dict] = []
+    found: list[dict] = []
+    person = identity_of(request)
+    answers = await asyncio.gather(*(_shared(request, c.id) for c in clusters))
+    for cluster, got in zip(clusters, answers, strict=True):
+        if isinstance(got, Exception):
+            partial.append({"name": cluster.name[:80], "why": "Its pods were not read."})
+            continue
+        for pod in got:
+            meta = pod.get("metadata") or {}
+            ns, pod_name = meta.get("namespace") or "", meta.get("name") or ""
+            if q not in pod_name.lower() or not sees_row(person, cluster.id, "pods", meta):
+                continue
+            found.append(
+                {
+                    "id": f"pod:{cluster.id}/{ns}/{pod_name}"[:200],
+                    "title": pod_name[:200],
+                    "detail": f"Pod, {ns} on {cluster.name}"[:300],
+                    "link": f"#kind=pods?cluster={quote(cluster.id, safe='')}"
+                    f"&namespace={quote(ns, safe='')}&name={quote(pod_name, safe='')}",
+                    "group": "Resources",
+                }
+            )
+    found.sort(key=lambda i: (len(i["title"]), i["title"]))
+    return {"items": items[:12] + found[:RESOURCES], "partial": partial[:20]}

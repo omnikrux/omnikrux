@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import type { Job, Plan, ResourceRow } from "../../api/types";
 import { resourceDescribe } from "../../test/describe";
 import { DEPLOYMENTS } from "../../test/kinds";
-import { AllShortcuts } from "../chrome/ShortcutBar";
+import { AllShortcuts } from "../chrome/AllShortcuts";
 import { Table } from "../../test/table";
 import type { RowRequest } from "../territories/TerritoryTable";
 import { Inspector } from "../inspector/Inspector";

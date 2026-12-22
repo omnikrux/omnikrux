@@ -27,12 +27,12 @@ function useNarrow(): boolean {
 // shortcut: reads the Calendar app's saved tab when the bar renders, so a tab change inside Calendar shows on the next render; upgrade when Calendar puts its tab in the hash.
 const onCallTab = () => { try { return JSON.parse(localStorage.getItem("omnikrux.calendar.tab") ?? "null") === "On call"; } catch { return false; } };
 
-export function Rail({ app, apps, onSelect }: { app: AppId; apps: readonly HubApp[] | undefined; onSelect: (app: AppId) => void }) {
+export function Rail({ app, apps, onSelect, audit = true }: { app: AppId; apps: readonly HubApp[] | undefined; onSelect: (app: AppId) => void; audit?: boolean }) {
   const narrow = useNarrow();
   const [names, setNames] = useState(saved);
   const [more, setMore] = useState(false);
   const bar = useRef<HTMLElement>(null);
-  const shown = APPS.filter((a) => a.place === "bottom" || apps?.some((h) => h.id === a.id));
+  const shown = APPS.filter((a) => (a.place === "bottom" && (audit || a.id !== "audit")) || apps?.some((h) => h.id === a.id));
   const has = (id: string) => shown.some((a) => a.id === id);
   const down = (id: string) => apps?.find((h) => h.id === id)?.state === "not_responding";
   useEffect(() => {

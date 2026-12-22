@@ -8,7 +8,7 @@ export function EncryptionSection() {
   const key = info.data?.encryption;
 
   return <section className={settings.section} id="encryption" aria-labelledby="encryption-heading">
-    <div className={settings.sh}><h2 id="encryption-heading">Security</h2></div>
+    <div className={settings.sh}><h2 id="encryption-heading">Secret key</h2></div>
     {info.isPending && <p className={s.muted}>Loading encryption settings…</p>}
     {info.isError && <p className={s.warning} role="alert">{failure(info.error)} <button type="button" onClick={() => void info.refetch()}>Retry encryption settings</button></p>}
     {key && <div className={settings.group}><div className={settings.line}>

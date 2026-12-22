@@ -8,7 +8,7 @@ const WORDS: Record<GapKind, string> = { unreachable: "unreachable", failed: "co
 const MOST_MARKS = 24;
 const SHOWN = 6;
 
-export function Coverage({ total, noun, gaps, when }: { total: number; noun: string; gaps: Gap[]; when?: string | null }) {
+export function Coverage({ total, noun, gaps, when, onRetry }: { total: number; noun: string; gaps: Gap[]; when?: string | null; /** Reads again: shown beside the gaps. */ onRetry?: () => void }) {
   if (total === 0) return null;
   const sum = (list: Gap[]) => list.reduce((n, g) => n + (g.n ?? 1), 0); // one line may stand for n sources
   const read = total - sum(gaps.filter((g) => g.kind !== "partly"));
@@ -35,6 +35,7 @@ export function Coverage({ total, noun, gaps, when }: { total: number; noun: str
         {when && <span className={s.when}>Last read {when}</span>}
       </p>
       {gaps.length > 0 && <ul className={s.gaps}>{gaps.slice(0, SHOWN).map(item)}</ul>}
+      {gaps.length > 0 && onRetry && <button type="button" className="okx-btn okx-btn--sm" onClick={onRetry}>Try again</button>}
       {gaps.length > SHOWN && (
         <details className={s.more}>
           <summary>{`${gaps.length - SHOWN} more`}</summary>

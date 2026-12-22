@@ -12,7 +12,7 @@ import { getAccounts } from "../settings/api/hubAccounts";
 import { useInvites, usePeople } from "../settings/access/data";
 import { appName } from "../shell/apps";
 import { ago } from "../shell/NoticeBell";
-import { addDays, agendaParts, attentionRows, gapsOf, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
+import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
 import s from "./TodayView.module.css";
 
 const SEVERITY: Record<Severity, [word: string, badge: string]> = { critical: ["Critical", "danger"], warning: ["Warning", "warning"], info: ["Info", "info"] };
@@ -20,6 +20,7 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-di
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 // A task has a day, not a time: today's says Today.
 const dayWord = (iso: string, now: Date, task = false) => { const d = new Date(iso); return sameDay(d, now) ? (task ? "Today" : hhmm(iso)) : d.toLocaleDateString([], { weekday: "short" }); };
+const FEW = 3; // rows shown before "Show all"
 const HIDE_KEY = "omnikrux.today.getStarted.hidden"; // shortcut: hidden per browser, move to the person's settings if people ask
 const KIND_WORD = { meeting: "Meeting", task: "Task", window: "Maintenance", on_call: "On call" } as const;
 
@@ -60,6 +61,7 @@ export function TodayView() {
 }
 
 function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
+  const [all, setAll] = useState(false);
   const reply = q.data;
   const rows = reply ? attentionRows(reply.apps) : [];
   const gaps = reply ? gapsOf(reply.apps) : [];
@@ -68,17 +70,19 @@ function Attention({ q }: { q: ReturnType<typeof useAttention> }) {
       : !reply ? <p className={s.quiet} role="status">Asking the apps…</p>
       : reply.apps.length === 0 ? <p className={s.quiet}>None of your apps share what needs attention yet. Ask an administrator for a role on an app to see its problems here.</p>
       : <>
-        <Coverage total={reply.apps.length} noun="app" gaps={gaps} when={ago(reply.read_at)} />
+        <Coverage total={reply.apps.length} noun="app" gaps={gaps} when={ago(reply.read_at)} onRetry={() => void q.refetch()} />
         {rows.length === 0 ? <p className={s.quiet}>{gaps.length ? "Nothing needs attention in the apps that answered." : "Nothing needs attention right now."}</p>
-          : <ul className={s.rows}>{rows.map((r) => <li key={`${r.app}:${r.id}`} className={s.row} data-severity={r.severity}>
-            <span className={s.app}>{r.appTitle}</span>
+          : <>{groupByApp(rows, all ? Infinity : FEW).map((g) => <section key={g.app} className={s.group} aria-label={g.appTitle}>
+            <h3 className={s.groupHead}>{g.appTitle}<span>{g.rows.length === g.total ? `${g.total}` : `${g.rows.length} of ${g.total}`}</span></h3>
+            <ul className={s.rows}>{g.rows.map((r) => <li key={`${r.app}:${r.id}`} className={s.row} data-severity={r.severity}>
             <span className={s.what}><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}</span>
             <span className={s.end}>
               <span className={`okx-badge okx-badge--${SEVERITY[r.severity][1]}`}>{SEVERITY[r.severity][0]}</span>
               {r.at ? <time dateTime={r.at}>{ago(r.at)}</time> : <span className={s.noTime} />}
               <a href={r.link} aria-label={`Open ${r.title}`}>Open</a>
             </span>
-          </li>)}</ul>}
+          </li>)}</ul></section>)}
+            {rows.length > FEW && <button type="button" className="okx-btn okx-btn--sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}</>}
       </>}
   </Card>;
 }
@@ -97,7 +101,7 @@ function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
     </Card>}
     <Card title="My work">
       {reply.apps.length === 0 ? <p className={s.quiet}>No app you use shares meetings or tasks yet.</p> : <>
-        <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} />
+        <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} onRetry={() => void q.refetch()} />
         {mine.length === 0 ? <p className={s.quiet}>Nothing planned for the next 7 days.</p>
           : <ul className={s.slots}>{mine.slice(0, 10).map((i) => <li key={`${i.app}:${i.id}`}>
             <time dateTime={i.start}>{dayWord(i.start, now, i.kind === "task")}</time>
@@ -117,9 +121,15 @@ function Changes({ auditor }: { auditor: boolean }) {
       : q.data.records.length === 0 ? <p className={s.quiet}>No changes recorded yet.</p>
       : <ul className={s.feed}>{q.data.records.map((r) => <li key={r.id}>
         <time dateTime={r.started_at}>{ago(r.started_at)}</time>
-        <span><b>{r.actor}</b> {recordActionLabel(r).toLowerCase()} {whatOf(r).name}<span className={s.faint}>{appName(r.app)}{r.outcome === "failed" ? ", failed" : ""}</span></span>
+        <span><b>{r.actor}</b> {recordActionLabel(r).toLowerCase()} <Named name={whatOf(r).name} /><span className={s.faint}>{appName(r.app)}{r.outcome === "failed" ? ", failed" : ""}</span></span>
       </li>)}</ul>}
   </Card>;
+}
+
+/** A raw id is not a name: show the start of it, the whole id in a tooltip. */
+const ID = /^[0-9a-f]{12,}(-[0-9a-f]+)*$/i;
+function Named({ name }: { name: string }) {
+  return ID.test(name) ? <span title={name}>{name.slice(0, 8)}…</span> : <>{name}</>;
 }
 
 function Team() {

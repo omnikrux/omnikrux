@@ -41,6 +41,21 @@ export function attentionRows(apps: AppAnswer<AttentionItem>[]) {
     .sort((x, y) => RANK[x.severity] - RANK[y.severity] || (y.at ?? "").localeCompare(x.at ?? ""));
 }
 
+type Row = ReturnType<typeof attentionRows>[number];
+/**
+ * Rows by app, each app's worst first. `limit` picks that many in all, taking one from each app in turn
+ * (the app with the worst row first), so one app with many findings cannot push the others out.
+ */
+export function groupByApp(rows: Row[], limit = Infinity): { app: string; appTitle: string; total: number; rows: Row[] }[] {
+  const groups = new Map<string, Row[]>();
+  for (const r of rows) groups.set(r.app, [...(groups.get(r.app) ?? []), r]); // rows arrive worst first
+  const order = [...groups.values()];
+  const taken = new Map<string, Row[]>();
+  for (let round = 0, n = 0; n < limit && order.some((g) => g.length > round); round++)
+    for (const g of order) if (g[round] && n < limit) { taken.set(g[0].app, [...(taken.get(g[0].app) ?? []), g[round]]); n++; }
+  return order.filter((g) => taken.has(g[0].app)).map((g) => ({ app: g[0].app, appTitle: g[0].appTitle, total: g.length, rows: taken.get(g[0].app)! }));
+}
+
 /** Whether an app says it is set up: "absent" when the hub did not ask it (not installed, no access). */
 export function setupOf(apps: AppAnswer<AttentionItem>[] | undefined, id: string): "done" | "todo" | "unknown" | "absent" {
   const a = apps?.find((x) => x.id === id);

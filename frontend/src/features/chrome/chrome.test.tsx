@@ -6,7 +6,8 @@ import { act, cleanup, render, screen, fireEvent, within } from "@testing-librar
 import type { Cluster } from "../../api/types";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
-import { AllShortcuts, ShortcutBar as Bar } from "./ShortcutBar";
+import { AllShortcuts } from "./AllShortcuts";
+import { ShortcutBar as Bar } from "./ShortcutBar";
 import { FilterBar } from "./FilterBar";
 import { TopBar } from "./TopBar";
 import s from "./TopBar.module.css";

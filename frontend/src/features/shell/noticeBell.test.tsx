@@ -33,7 +33,7 @@ it("counts unread in the badge and lists newest first with app, title and link",
   const items = screen.getAllByRole("listitem");
   expect(items[0].textContent).toContain("Task 2");
   expect(items[0].textContent).toContain("Calendar");
-  expect(items[0].querySelector("a")!.getAttribute("href")).toBe("/#/calendar/task/2");
+  expect(items[0].querySelector("a")!.getAttribute("href")).toBe("#/calendar/task/2");
   expect(items[1].textContent).toContain("Task 1");
 });
 

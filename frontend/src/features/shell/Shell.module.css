@@ -111,3 +111,6 @@
   animation: gone 0s 8s forwards;
 }
 @keyframes gone { to { visibility: hidden; height: 0; padding: 0; } }
+
+.skip { position: absolute; left: 8px; top: -48px; z-index: 100; padding: 8px 12px; border-radius: var(--okx-radius-sm); background: var(--surf-2); color: var(--ink); border: 1px solid var(--okx-border-strong); font: inherit; }
+.skip:focus { top: 8px; outline: 2px solid var(--focus); }

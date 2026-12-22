@@ -1,6 +1,6 @@
 import { appName } from "./apps";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { canNotify, useNotices } from "./useNotices";
+import { canNotify, folded, useNotices } from "./useNotices";
 import s from "./NoticeBell.module.css";
 
 const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -57,10 +57,10 @@ export function NoticeBell() {
       {problem && <p className={s.err} role="alert">{problem}</p>}
       {failed && <p className={s.err} role="alert">Could not load notices. {loadedAt ? `Last loaded at ${hhmm(loadedAt)}.` : "Nothing has loaded yet."}</p>}
       {!failed && notices.length === 0 && <div className={s.empty}><b>No notices.</b><span className={s.sm}>New alerts, invites and reminders show up here.</span></div>}
-      {!failed && notices.length > 0 && <ul className={s.notices}>{notices.map(n => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
-        <strong>{n.title}</strong>
+      {!failed && notices.length > 0 && <ul className={s.notices}>{folded(notices).map(({ n, count }) => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
+        <strong>{n.title}{count > 1 && <span className={s.sm}> ×{count}</span>}</strong>
         <span className={s.sm}><span className={`okx-badge okx-badge--plain ${s.level}`} data-level={n.level}>{n.level === "warning" ? "Warning" : "Info"}</span> {appName(n.app)}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
-        {n.link && <a href={n.link} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
+        {n.link && <a href={n.link.replace(/^\/#/, "#")} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
         {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markRead(n.id); }}>Mark read</button>}
         <button type="button" className={s.dismiss} aria-label={`Dismiss ${n.title}`} onClick={e => {
           const row = e.currentTarget.parentElement!;

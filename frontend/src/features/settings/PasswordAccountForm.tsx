@@ -70,11 +70,15 @@ function lines(r: TestResult): { text: string; ok: boolean }[] {
  * filled in and hidden, and mail plus calendar connect with one save. `prefill` is an account being fixed: the password stays empty.
  * `calendarUrl` is the calendar saved with that mailbox: a fix saves it again with the new password.
  */
+/** The address typed so far, kept when Back goes to the provider list and a provider is picked again (never the password). */
+let typedAddress = "";
+export const forgetTypedAddress = () => { typedAddress = ""; };
+
 export function PasswordAccountForm({ mode, prefill, provider, address: first, calendarUrl, onSaved, onDone }: {
   mode: "imap" | "caldav"; prefill?: Account; provider?: MailProvider; address?: string; calendarUrl?: string; onSaved?: () => void; onDone: (a: Account) => void;
 }) {
   const srv = prefill?.server;
-  const [address, setAddress] = useState(prefill?.address ?? first ?? "");
+  const [address, setAddress] = useState(prefill?.address ?? first ?? typedAddress);
   const [name, setName] = useState(prefill?.name ?? "");
   const [username, setUsername] = useState(srv?.username ?? "");
   const [password, setPassword] = useState("");
@@ -119,13 +123,14 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, c
     e.preventDefault();
     setError(null); setTested(null); setBusy(true); // a Test line and the Connect error would say the same thing twice
     try {
-      if (mode === "caldav") return onDone(await addPasswordAccount(calBody(url)));
+      if (mode === "caldav") { const a = await addPasswordAccount(calBody(url)); typedAddress = ""; return onDone(a); }
       const mail = mailSaved ?? await addPasswordAccount(mailBody());
       setMailSaved(mail);
       onSaved?.();
       if (cal) {
         try { await addPasswordAccount(calBody(cal)); } catch (err) { setError(`Mail is connected. The calendar did not connect: ${words(err)}`); return; }
       }
+      typedAddress = "";
       onDone(mail);
     } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
@@ -135,7 +140,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, c
   return <form className={s.form} onSubmit={submit} onChange={changed}>
     {named && <Guide provider={provider} />}
     {error && <p className={s.err} role="alert">{error}</p>}
-    <Help topic="email address"><label className={s.field}>Email address<input type="email" required value={address} placeholder={provider?.example} onChange={e => setAddress(e.target.value)} autoComplete="off" /></label></Help>
+    <Help topic="email address"><label className={s.field}>Email address<input type="email" required value={address} placeholder={provider?.example} onChange={e => { typedAddress = e.target.value; setAddress(e.target.value); }} autoComplete="off" /></label></Help>
     <label className={s.field}>Account name (optional)<input data-keepsaved value={name} maxLength={60} onChange={e => setName(e.target.value)} /></label>
     {mode === "imap" && (!named || bridge) && <>
       <Help topic="receiving server"><Server label="IMAP" value={imap} onChange={moved(setImap)} /></Help>
@@ -153,7 +158,7 @@ export function PasswordAccountForm({ mode, prefill, provider, address: first, c
       <button type="button" className={s.btn} disabled={busy || !imap.host} onClick={() => void show()}>{print ? "Check again" : "Show certificate"}</button>
     </div>}
     {microsoft && <p className={s.note} role="alert">{MICROSOFT_WORDS}</p>}
-    {results.length > 0 && <ul aria-label="Test result" role="status">{results.map(r => <li key={r.text} className={r.ok ? s.sm : s.err}>{r.ok ? "✓ " : ""}{r.text}</li>)}</ul>}
+    <div style={{ minHeight: "3.5em" }}>{results.length > 0 && <ul aria-label="Test result" role="status">{results.map(r => <li key={r.text} className={r.ok ? s.sm : s.err}>{r.ok ? "✓ " : ""}{r.text}</li>)}</ul>}</div>
     <div className={s.foot}>
       <button type="button" className={s.btn} disabled={busy || microsoft || !password || !address.trim() || (mode === "caldav" && !url.trim()) || (bridge && !(print && confirmed))} onClick={() => void test()}>Test</button>
       {!busy && !password && <small className={s.sm}>Enter the password to test.</small>}

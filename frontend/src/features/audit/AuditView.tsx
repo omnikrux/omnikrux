@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { failure, getJson } from "../../api/http";
+import { failure, getJson, HttpError } from "../../api/http";
 import type { AuditRecord } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
 import { useNow } from "../../hooks/useNow";
@@ -369,9 +369,10 @@ export function AuditView({ filters, onFilters }: { filters: AuditFilters; onFil
     body = (
       <div className={s.state} role="alert">
         <span className={s.err}>{failed}</span>
-        <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
+        {/* A refusal for lack of a role: retrying cannot help. */}
+        {query.error instanceof HttpError && query.error.status === 403 ? <span>Ask an administrator for the Auditor role.</span> : <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
           Try again
-        </button>
+        </button>}
       </div>
     );
   } else if (records.length === 0) {
