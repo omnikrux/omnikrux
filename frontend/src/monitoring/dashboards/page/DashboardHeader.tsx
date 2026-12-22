@@ -3,6 +3,7 @@
 // dashboard, and the title becomes a field (inside the same h1, so the page's landings still work).
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { escapeCloses } from "../../focus";
+import { NEEDS_OPERATOR } from "../../needsOperator";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "./popover";
 import s from "./DashboardPage.module.css";
 
@@ -20,8 +21,10 @@ export interface MenuAction {
  * A ⋯ button and its menu (the header's More actions, a tile's Panel actions). Esc goes back to
  * the button; choosing an item closes the menu first, so the item may send the keyboard elsewhere.
  */
-export function ActionsMenu({ actions, buttonRef, label = "More actions", className, tabIndex, returnTo }: {
+export function ActionsMenu({ actions, buttonRef, label = "More actions", className, tabIndex, returnTo, note }: {
   actions: MenuAction[];
+  /** One quiet line under the items (why some are missing). */
+  note?: string;
   buttonRef?: RefObject<HTMLButtonElement | null>;
   label?: string;
   /** The button's look; the header's ⋯ otherwise. */
@@ -64,6 +67,7 @@ export function ActionsMenu({ actions, buttonRef, label = "More actions", classN
               </button>
             ))}
           </div>
+          {note && <p className={s.menuNote}>{note}</p>}
         </div>
       )}
     </div>
@@ -186,11 +190,12 @@ export function DashboardHeader(p: Props) {
       {p.editControls ?? (
         <>
           <CopyLink />
-          {p.canEdit !== false && <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade ? undefined : "e"}
-            aria-disabled={p.onEdit ? undefined : true} onClick={() => p.onEdit?.()}>
+          <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade || p.canEdit === false ? undefined : "e"}
+            aria-disabled={p.onEdit && p.canEdit !== false ? undefined : true} title={p.canEdit === false ? NEEDS_OPERATOR : undefined}
+            onClick={() => { if (p.canEdit !== false) p.onEdit?.(); }}>
             {p.readyMade ? "Copy to edit" : "Edit"}
-          </button>}
-          <ActionsMenu actions={p.actions} buttonRef={p.moreRef} />
+          </button>
+          <ActionsMenu actions={p.actions} buttonRef={p.moreRef} note={p.canEdit === false ? NEEDS_OPERATOR : undefined} />
         </>
       )}
     </div>

@@ -9,6 +9,7 @@ import { failure } from "../../../api/http";
 import { getVersion, useVersions, versionsKey, type DashboardOut, type DashboardRequestError, type VersionDetailOut, type VersionOut } from "../api";
 import { dateTime } from "../drafts/DraftBanner";
 import { ChangedInWords } from "../ChangedInWords";
+import { NEEDS_OPERATOR } from "../../needsOperator";
 import { RestoreDialog } from "./RestoreDialog";
 import s from "./VersionsTab.module.css";
 
@@ -159,8 +160,9 @@ export function VersionsTab({ dashboard, restoreBlocked, onRestored }: {
                 <div className={s.actions}>
                   <button type="button" className={s.btn} aria-label={`Compare with current, version ${v.version}`}
                     onClick={(e) => compareWithCurrent(v.version, e)}>Compare with current</button>
-                  {operator && <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
-                    onClick={(e) => askRestore(v.version, e)}>Restore…</button>}
+                  <button type="button" className={s.btn} aria-label={`Restore version ${v.version}…`}
+                    aria-disabled={operator ? undefined : true} title={operator ? undefined : NEEDS_OPERATOR}
+                    onClick={(e) => { if (operator) askRestore(v.version, e); }}>Restore…</button>
                 </div>
               )}
               {blockedNow && refused === v.version && <p className={s.refused} role="alert">{RESTORE_REFUSED}</p>}

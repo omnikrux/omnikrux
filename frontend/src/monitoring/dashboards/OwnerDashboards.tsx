@@ -1,5 +1,6 @@
 // The Dashboards section of a project or group page: New dashboard, the owner's saved dashboards
 // (title, panels, when saved), and for a project its ready-made views with Copy to edit.
+import { NEEDS_OPERATOR } from "../needsOperator";
 import { useCan } from "../../api/useCan";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { failure } from "../../api/http";
@@ -139,11 +140,12 @@ export function OwnerDashboards({ owner, tabId, nav, openInNewTab, readyMade = f
 
   return (
     <div className={s.owner}>
-      {operator && <div className={s.bar}>
-        <button ref={newButton} type="button" className={s.primary} aria-label={`New dashboard for ${owner.name}`} onClick={() => setCreating(true)}>
+      <div className={s.bar}>
+        <button ref={newButton} type="button" className={s.primary} aria-label={`New dashboard for ${owner.name}`}
+          aria-disabled={operator ? undefined : true} title={operator ? undefined : NEEDS_OPERATOR} onClick={() => { if (operator) setCreating(true); }}>
           <span className={s.plus} aria-hidden="true">+</span>New dashboard
         </button>
-      </div>}
+      </div>
       {list.isPending && <p className={s.muted} role="status">Loading dashboards…</p>}
       {list.isError && (
         <div className={s.problem} role="alert">

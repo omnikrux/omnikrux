@@ -617,7 +617,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
         <div className={s.headRow}>
           <h2 id="monitoring-project-dashboards" className={s.heading}>Dashboards</h2>
           <ExportButton kind="project" id={project.id} label="Export project" name={project.name} />
-          {operator && <ImportButton onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />}
+          <ImportButton off={!operator} onOpen={(e) => open({ page: "import", target: { kind: "project", id: project.id } }, e)} />
         </div>
         <ProjectDashboardsSlot project={project} tabId={tabId} nav={nav} openInNewTab={openInNewTab} downCluster={downCluster} />
       </section>

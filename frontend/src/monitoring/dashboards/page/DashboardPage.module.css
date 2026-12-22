@@ -1058,3 +1058,12 @@
   font-size: 12px;
   line-height: 1.45;
 }
+
+.menuNote {
+  margin: 4px 0 0;
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--rule);
+  max-width: 260px;
+  color: var(--ink-2);
+  font-size: 12px;
+}

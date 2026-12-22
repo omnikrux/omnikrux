@@ -115,7 +115,7 @@ describe("findPanels", () => {
 describe("curated suggestions in search", () => {
   it("typing cpu lists the curated CPU suggestions first", () => {
     const r = findPanels(buildFinderIndex(KIND), "cpu");
-    expect(r.slice(0, 2).map((c) => c.title)).toEqual(["CPU by pod", "Node CPU busy"]);
+    expect(r.slice(0, 2).map((c) => c.title)).toEqual(["CPU by pod, top 10", "Node CPU busy"]);
   });
 
   it("curated suggestions match the metric name too", () => {
