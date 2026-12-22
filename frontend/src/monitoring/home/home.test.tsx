@@ -89,8 +89,8 @@ describe("Monitoring Home", () => {
     const card = await rowOf(/Dev cluster/);
     expect(within(card).getByText("Kubernetes · kind-omnikrux-dev")).toBeTruthy();
     expect(within(card).getByText("1 up, 1 down")).toBeTruthy();
-    const down = within(card).getByText("Loki · kind · Can't be reached");
-    expect(down.getAttribute("title")).toBe("connection refused");
+    // The reason is visible text, said once in the row.
+    expect(within(card).getByText("Loki · kind · connection refused")).toBeTruthy();
     expect(screen.getByText("1 project")).toBeTruthy();
     expect(screen.getByText("1 of 2 sources can't be reached")).toBeTruthy();
     expect(within(card).queryByText(/checked/)).toBeNull();
@@ -450,7 +450,7 @@ describe("Home, states and words", () => {
     renderMonitoringApp();
     expect(await screen.findByRole("heading", { name: "Monitoring", level: 1 })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Search Monitoring" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Sources up, last 6 h" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Targets up, last 6 h" })).toBeTruthy();
     expect(within(screen.getByRole("table")).getByText("Loading projects…")).toBeTruthy();
     release();
     expect(await screen.findByRole("button", { name: "Dev cluster" })).toBeTruthy();
@@ -465,7 +465,7 @@ describe("Home, states and words", () => {
     }, clustersFallback([]));
     renderMonitoringApp();
     const card = await rowOf(/Dev cluster/);
-    await waitFor(() => expect(card.textContent).toContain("Answers, but not as Prometheus"));
+    await waitFor(() => expect(card.textContent).toContain("answered, but not as a Prometheus API"));
     expect(card.textContent).not.toContain("Can't be reached");
   });
 
@@ -499,7 +499,105 @@ describe("Home, a project without sources", () => {
     renderMonitoringApp();
     const card = await rowOf(/Empty one/);
     expect(within(card).getByText("No sources yet")).toBeTruthy();
-    expect(await within(card).findByText("no data")).toBeTruthy();
+    expect(await within(card).findByText("no metrics source")).toBeTruthy();
     expect(await within(card).findByText("can't check")).toBeTruthy();
+  });
+});
+
+describe("Home, rows say only what was read", () => {
+  const quietRow = async (extra: Partial<FakeMonitoringState>) => {
+    seedHealthy({ overview: overviewOf(), ...extra });
+    renderMonitoringApp();
+    return rowOf(/Dev cluster/);
+  };
+
+  it("none firing is green only when every source was read", async () => {
+    const prom = source("s1", "Prometheus · kind");
+    const card = await quietRow({ sources: [prom], projects: [withLinks(seedProject("p1", "Dev cluster"), prom)], health: { s1: health("up") } });
+    expect((await within(card).findByText("none firing")).className).toContain("okWord");
+    expect(within(card).queryByText(/not read/)).toBeNull();
+  });
+
+  it("a source not read makes none firing muted, with the count under it", async () => {
+    const card = await quietRow({});
+    const word = await within(card).findByText("none firing");
+    expect(word.className).not.toContain("okWord");
+    expect(within(card).getByText("1 source not read")).toBeTruthy();
+  });
+
+  it("no alert rules at all reads no rules yet, never green", async () => {
+    const prom = source("s1", "Prometheus · kind");
+    const card = await quietRow({ sources: [prom], projects: [withLinks(seedProject("p1", "Dev cluster"), prom)], health: { s1: health("up") }, overview: overviewOf({}, { rules: 0 }) });
+    expect(await within(card).findByText("no rules yet")).toBeTruthy();
+    expect(within(card).queryByText("none firing")).toBeNull();
+  });
+});
+
+describe("Home, the row and its numbers", () => {
+  it("the whole row opens the project, the name button too, and selecting text does not", async () => {
+    seedHealthy();
+    renderMonitoringApp();
+    const row = await rowOf(/Dev cluster/);
+    const sel = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Dev" } as Selection);
+    fireEvent.click(within(row).getByText("1 up, 1 down"));
+    expect(selectedTab().textContent).toContain("Home");
+    sel.mockRestore();
+    fireEvent.click(within(row).getByText("1 up, 1 down"));
+    await waitFor(() => expect(selectedTab().textContent).toContain("Dev cluster"));
+  });
+
+  it("dashboards counts every dashboard the tree lists, ready-made views included", async () => {
+    seedHealthy({ dashboards: { d1: seedDashboard("d1", { kind: "project", id: "p1", name: "Dev cluster" }, spec("API latency", [])) } });
+    renderMonitoringApp();
+    const row = await rowOf(/Dev cluster/);
+    await waitFor(() => expect(within(row).getAllByRole("cell")[1].textContent).not.toBe("…"));
+    const tree = (await (await fetch("/api/monitoring/tree")).json()) as { projects: { dashboards: unknown[] }[] };
+    expect(within(row).getAllByRole("cell")[1].textContent).toBe(String(tree.projects[0].dashboards.length));
+  });
+
+  it("an unreachable source is listed on top only when no project row names it", async () => {
+    const prom = source("s1", "Prometheus · kind");
+    const stray = source("s9", "Stray Loki");
+    installFakeMonitoringApi({
+      sources: [prom, stray],
+      projects: [withLinks(seedProject("p1", "Dev cluster"), prom)],
+      health: { s1: health("down", 0, "refused here"), s9: health("down", 0, "stray refused") },
+    }, clustersFallback([]));
+    renderMonitoringApp();
+    const row = await rowOf(/Dev cluster/);
+    expect(await within(row).findByText("Prometheus · kind · refused here")).toBeTruthy();
+    expect(await screen.findByText("0 of 2 sources read, 2 unreachable")).toBeTruthy();
+    expect(screen.getAllByText(/refused here/)).toHaveLength(1);
+    expect(screen.getByText("stray refused")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prometheus · kind" })).toBeNull();
+  });
+});
+
+describe("Home, the chart window moves with the page clock", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("asks again after a step, and not between steps", async () => {
+    const prom = source("s1", "Prometheus · kind");
+    const asked: { end: number }[] = [];
+    installFakeMonitoringApi({
+      sources: [prom], projects: [withLinks(seedProject("p1", "Dev cluster"), prom)], health: { s1: health("up") },
+    }, clustersFallback([]));
+    const fake = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/query")) {
+        asked.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(json({ result_type: "matrix", series: [], streams: [], warnings: [], truncated: false, source_id: "s1", source_name: "p", source_type: "prometheus", project_id: "p1", applied_filter: "", query: "avg(up)", took_ms: 1 }));
+      }
+      return fake(url, init);
+    });
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-12-22T10:00:10Z"));
+    renderMonitoringApp();
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(asked).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(5 * 60_000); });
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1].end - asked[0].end).toBe(300);
   });
 });

@@ -1,4 +1,4 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { QueryErrorCode, QueryRequest, QueryResponse } from "./types";
 
 export const NETWORK_MESSAGE = "OmniKrux didn't answer. Check that it's running, then try again.";
@@ -83,12 +83,13 @@ export async function runQuery(req: QueryRequest, signal?: AbortSignal): Promise
 }
 
 /** A query kept in the cache; `null` waits. Never retried: a failure's words are the answer. */
-export function useMonitoringQuery(req: QueryRequest | null, opts: { refetchInterval?: number } = {}): UseQueryResult<QueryResponse, QueryFailure> {
+export function useMonitoringQuery(req: QueryRequest | null, opts: { refetchInterval?: number; /** Keeps the last answer drawn while a new window loads; a failure still drops it. */ keepPrevious?: boolean } = {}): UseQueryResult<QueryResponse, QueryFailure> {
   return useQuery<QueryResponse, QueryFailure>({
     queryKey: ["monitoring", "query", req],
     queryFn: ({ signal }) => runQuery(req as QueryRequest, signal),
     enabled: req !== null,
     retry: false,
     refetchInterval: opts.refetchInterval,
+    placeholderData: opts.keepPrevious ? keepPreviousData : undefined,
   });
 }

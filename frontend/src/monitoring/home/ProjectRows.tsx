@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type CSSProperties } from "react";
+import { useId, useMemo, type CSSProperties, type MouseEvent } from "react";
 import { mayMixClusters, mixedLinkWords } from "../alerts/rules/clusterWarning";
 import { useMonitoringQuery } from "../api/query";
 import type { HealthOut, LinkOut, ProjectOut, QueryResponse, TreeOut } from "../api/types";
@@ -25,9 +25,9 @@ export const chartLink = (p: ProjectOut): LinkOut | undefined => sortLinks(p.lin
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 /** Share of scrape targets up over six hours, drawn on a fixed 0 to 100% scale. Nothing is drawn without points. */
-function Spark({ source, project, health }: { source: LinkOut | undefined; project: string; health: HealthOut | undefined }) {
-  // The window is fixed when the row appears, so a re-render never asks again.
-  const [end] = useState(() => Math.floor(Date.now() / 1000 / STEP) * STEP);
+function Spark({ source, project, health, now }: { source: LinkOut | undefined; project: string; health: HealthOut | undefined; now: number }) {
+  // The window ends on the page clock rounded down to a step: it moves every 5 minutes and nothing asks in between.
+  const end = Math.floor(now / 1000 / STEP) * STEP;
   const state = source ? stateOf(health) : "unknown";
   const req = useMemo(
     () => (source && state === "up"
@@ -35,8 +35,8 @@ function Spark({ source, project, health }: { source: LinkOut | undefined; proje
       : null),
     [source, state, project, end],
   );
-  const q = useMonitoringQuery(req);
-  if (!source) return <span className={s.mute}>no data</span>;
+  const q = useMonitoringQuery(req, { keepPrevious: true });
+  if (!source) return <span className={s.mute}>no metrics source</span>;
   if (state !== "up") return <span className={s.warnWord}>can't check</span>;
   if (q.isPending) return <span className={s.mute} role="status">loading</span>;
   if (q.isError) return <span className={s.warnWord} title={q.error.message}>can't check</span>;
@@ -47,11 +47,14 @@ function Spark({ source, project, health }: { source: LinkOut | undefined; proje
   const t0 = end - HOURS * 3600;
   const path = points.map(([t, v]) => `${(((t - t0) / (HOURS * 3600)) * 100).toFixed(1)},${(15 - Math.min(1, Math.max(0, v)) * 14).toFixed(1)}`).join(" ");
   const tone = last >= 0.999 ? "var(--ok)" : last >= 0.5 ? "var(--warn)" : "var(--bad)";
+  const words = `Scrape targets up, from the source ${source.source_name}, 0 to 100%, last ${HOURS} hours, from ${percent(first)} to ${percent(last)} now`;
   return (
-    <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" role="img"
-      aria-label={`Share of scrape targets up, last ${HOURS} hours, from ${percent(first)} to ${percent(last)} now`}>
-      <polyline points={path} fill="none" stroke={tone} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
+    <span className={s.sparkBox} title={words}>
+      <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" role="img" aria-label={words}>
+        <polyline points={path} fill="none" stroke={tone} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      </svg>
+      <span className={s.sparkLast} aria-hidden="true">{percent(last)}</span>
+    </span>
   );
 }
 
@@ -65,26 +68,31 @@ interface RowProps {
   now: number;
   clusterName: string | null;
   clusterGone: boolean;
-  /** Saved dashboards of the project; undefined while the tree is not read, null when it could not be. */
+  /** Dashboards the tree lists for the project, ready-made views included; undefined while the tree is not read, null when it could not be. */
   dashboards: number | null | undefined;
   /** Alerts firing; undefined when the overview was not read. */
   firing: number | undefined;
+  /** Alert rules in all, from the overview: with none, nothing is "quiet". */
+  rules: number | undefined;
   overviewPending: boolean;
   onOpen(newTab: boolean): void;
 }
 
-function Row({ project, health, healthDone, now, clusterName, clusterGone, dashboards, firing, overviewPending, onOpen }: RowProps) {
+function Row({ project, health, healthDone, now, clusterName, clusterGone, dashboards, firing, rules, overviewPending, onOpen }: RowProps) {
   const warnId = useId();
   const warned = project.links.filter((l) => mayMixClusters(project, l));
   const src = healthDone ? sourcesWords(project.links, health) : { text: "checking", tone: "none" as const };
   const down = project.links.filter((l) => stateOf(health[l.source_id]) === "down");
   const stale = project.links.map((l) => ageNote(health[l.source_id]?.checked_at ?? null, now)).find(Boolean) ?? null;
-  const anyUp = project.links.some((l) => stateOf(health[l.source_id]) === "up");
+  const upCount = project.links.filter((l) => stateOf(health[l.source_id]) === "up").length;
+  const notRead = project.links.length - upCount;
   const chart = chartLink(project);
+  // The whole row opens the project; a button inside it is the keyboard way in. Selecting text does not open it.
+  const openRow = (e: MouseEvent) => { if (!window.getSelection()?.toString()) onOpen(e.ctrlKey || e.metaKey); };
   return (
-    <tr className={s.prow}>
+    <tr className={s.prow} onClick={openRow} onAuxClick={(e) => { if (e.button === 1) onOpen(true); }}>
       <th scope="row" className={s.pname}>
-        <button type="button" className={s.pbtn} aria-describedby={warned.length ? warnId : undefined} onClick={(e) => onOpen(e.ctrlKey || e.metaKey)}>
+        <button type="button" className={s.pbtn} aria-describedby={warned.length ? warnId : undefined}>
           <i className={s.pdot} style={{ "--mark": projectDot(project) } as CSSProperties} aria-hidden="true" />
           <span className={s.pnameText}>{project.name}</span>
         </button>
@@ -95,21 +103,23 @@ function Row({ project, health, healthDone, now, clusterName, clusterGone, dashb
       <td data-label="Sources" className={s.cell}>
         <span className={src.tone === "ok" ? s.okWord : src.tone === "bad" ? s.badWord : src.tone === "mixed" ? s.mixWord : s.mute}>{src.text}</span>
         {healthDone && down.map((l) => (
-          <span key={l.source_id} className={s.psub} title={health[l.source_id]?.message ?? undefined}>{`${l.source_name} · ${stateWords(health[l.source_id], l.source_type)}`}</span>
+          <span key={l.source_id} className={s.reason}>{`${l.source_name} · ${health[l.source_id]?.message || stateWords(health[l.source_id], l.source_type)}`}</span>
         ))}
         {healthDone && stale && <span className={s.age}>{stale}</span>}
       </td>
       <td data-label="Dashboards" className={s.cell}>
         {dashboards === undefined ? <span className={s.mute}>…</span> : dashboards === null ? <span className={s.mute}>not known</span> : dashboards}
       </td>
-      <td data-label="Sources up, last 6 h" className={s.cell}>
-        <Spark source={chart} project={project.id} health={chart ? health[chart.source_id] : undefined} />
+      <td data-label="Targets up, last 6 h" className={s.cell}>
+        <Spark source={chart} project={project.id} health={chart ? health[chart.source_id] : undefined} now={now} />
       </td>
       <td data-label="Alerts" className={s.cell}>
         {!healthDone || overviewPending ? <span className={s.mute}>…</span>
-          : !anyUp ? <span className={s.warnWord}>can't check</span>
+          : upCount === 0 ? <span className={s.warnWord}>can't check</span>
           : firing === undefined ? <span className={s.mute}>not known</span>
-          : firing > 0 ? <button type="button" className={s.firingBtn} aria-label={`${firingWords(firing)} in ${project.name}`} onClick={(e) => onOpen(e.ctrlKey || e.metaKey)}>{firingWords(firing)}</button>
+          : firing > 0 ? <button type="button" className={s.firingBtn} aria-label={`${firingWords(firing)} in ${project.name}`}>{firingWords(firing)}</button>
+          : rules === 0 ? <span className={s.mute}>no rules yet</span>
+          : notRead > 0 ? <><span className={s.mute}>none firing</span><span className={s.psub}>{notRead === 1 ? "1 source not read" : `${notRead} sources not read`}</span></>
           : <span className={s.okWord}>none firing</span>}
       </td>
     </tr>
@@ -123,26 +133,27 @@ export function ProjectRows({ projects, tree, ...rest }: {
   healthDone: boolean;
   now: number;
   overview: Record<string, number> | undefined;
+  rules: number | undefined;
   overviewPending: boolean;
   clusterNameOf(p: ProjectOut): { name: string | null; gone: boolean };
   onOpen(id: string, newTab: boolean): void;
 }) {
   const counts = useMemo(
-    () => (tree ? new Map(tree.projects.map((t) => [t.id, t.dashboards.filter((d) => !d.ready_made).length])) : undefined),
+    () => (tree ? new Map(tree.projects.map((t) => [t.id, t.dashboards.length])) : undefined),
     [tree],
   );
   return (
     <table className={s.ptable}>
       <caption className={s.srOnly}>Projects</caption>
       <thead>
-        <tr><th scope="col">Project</th><th scope="col">Sources</th><th scope="col">Dashboards</th><th scope="col">Sources up, last 6 h</th><th scope="col">Alerts</th></tr>
+        <tr><th scope="col">Project</th><th scope="col">Sources</th><th scope="col">Dashboards</th><th scope="col">Targets up, last 6 h</th><th scope="col">Alerts</th></tr>
       </thead>
       <tbody>
         {projects === undefined && <tr><td colSpan={5} className={s.cell} role="status">Loading projects…</td></tr>}
         {projects?.map((p) => {
           const c = rest.clusterNameOf(p);
           return <Row key={p.id} project={p} health={rest.health} healthDone={rest.healthDone} now={rest.now} clusterName={c.name} clusterGone={c.gone}
-            dashboards={tree === null ? null : counts?.get(p.id)} firing={rest.overview?.[p.id] ?? (rest.overview ? 0 : undefined)}
+            dashboards={tree === null ? null : counts?.get(p.id)} firing={rest.overview?.[p.id] ?? (rest.overview ? 0 : undefined)} rules={rest.rules}
             overviewPending={rest.overviewPending} onOpen={(t) => rest.onOpen(p.id, t)} />;
         })}
       </tbody>

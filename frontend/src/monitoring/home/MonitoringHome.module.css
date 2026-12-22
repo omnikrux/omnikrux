@@ -5,6 +5,12 @@
   padding: 28px 28px 48px;
 }
 
+/* As wide as the Kubernetes home. */
+.home {
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
 .first {
   max-width: 640px;
 }
@@ -595,6 +601,10 @@
   border-bottom: 1px solid var(--rule);
 }
 
+.prow {
+  cursor: pointer;
+}
+
 .prow:hover {
   background: color-mix(in srgb, var(--surf-2) 60%, var(--surf));
 }
@@ -687,10 +697,32 @@
   text-underline-offset: 3px;
 }
 
+.sparkBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
 .spark {
   display: block;
+  flex: none;
   width: 84px;
   height: 18px;
+}
+
+.sparkLast {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reason {
+  display: block;
+  max-width: 60ch;
+  color: var(--ink-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {

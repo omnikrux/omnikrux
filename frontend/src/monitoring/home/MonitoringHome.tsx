@@ -18,11 +18,12 @@ import { readRecent } from "./recent";
 import s from "./MonitoringHome.module.css";
 
 /** What Home could read of the sources: an unreachable or never-checked one is a gap. */
-export function sourceCoverage(sources: SourceOut[], health: Record<string, HealthOut>, onOpen: (newTab: boolean) => void) {
+/** `inRows`: sources a project row already names, with the reason: unreachable ones count in the line and are not listed again. */
+export function sourceCoverage(sources: SourceOut[], health: Record<string, HealthOut>, onOpen: (newTab: boolean) => void, inRows?: Set<string>) {
   const gaps: Gap[] = sources.flatMap((x): Gap[] => {
     const state = stateOf(health[x.id]);
     if (state === "up") return [];
-    return [{ name: x.name, kind: state === "down" ? "unreachable" : "never", why: state === "down" ? health[x.id].message : null, onOpen }];
+    return [{ name: x.name, kind: state === "down" ? "unreachable" : "never", why: state === "down" ? health[x.id].message : null, onOpen, unlisted: state === "down" && inRows?.has(x.id) }];
   });
   const checkedAt = sources.map((x) => health[x.id]?.checked_at ?? "").sort().at(-1) || null;
   return { total: sources.length, gaps, checkedAt };
@@ -166,6 +167,7 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNe
   });
 
   const groups = tree.data?.groups ?? [];
+  const inRows = new Set((projects.data ?? []).flatMap((p) => p.links.map((l) => l.source_id)));
   const clusterNameOf = (p: ProjectOut) => {
     const gone = clusterLoaded && p.kind === "kubernetes" && p.cluster_id !== null && !clusters.data!.some((c) => c.id === p.cluster_id);
     return { gone, name: gone ? null : (p.cluster_name ?? (p.cluster_id ? (clusterNames[p.cluster_id] ?? null) : null)) };
@@ -181,17 +183,10 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNe
       {projects.data && (
         <FiringSection projects={projects.data} onOpen={open}
           sources={sources.data && healthQuery.data && !healthQuery.isError
-            ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab)) : undefined} />
+            ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab), inRows) : undefined} />
       )}
       {healthQuery.isError && <p className={s.note} role="status">{healthQuery.data ? "Source health couldn't be read just now, so what shows may be out of date." : "Source health couldn't be read, so it shows as not checked."}</p>}
       {sources.isError && !sources.data && <p className={s.note} role="status">Sources couldn't be read, so it isn't known whether all of them answer.</p>}
-
-      <section aria-labelledby="monitoring-home-projects">
-        <h2 id="monitoring-home-projects" className={s.heading}>Projects</h2>
-        <ProjectRows projects={projects.data} tree={tree.isError && !tree.data ? null : tree.data} health={health}
-          healthDone={!healthQuery.isPending} now={now} overview={overview?.by_project} overviewPending={overviewQuery.isPending}
-          clusterNameOf={clusterNameOf} onOpen={(id, t) => open({ page: "project", id }, t)} />
-      </section>
 
       {groups.length > 0 && (
         <section aria-labelledby="monitoring-home-groups">
@@ -205,6 +200,13 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNe
           </div>
         </section>
       )}
+
+      <section aria-labelledby="monitoring-home-projects">
+        <h2 id="monitoring-home-projects" className={s.heading}>Projects</h2>
+        <ProjectRows projects={projects.data} tree={tree.isError && !tree.data ? null : tree.data} health={health}
+          healthDone={!healthQuery.isPending} now={now} overview={overview?.by_project} rules={overview?.counts.rules} overviewPending={overviewQuery.isPending}
+          clusterNameOf={clusterNameOf} onOpen={(id, t) => open({ page: "project", id }, t)} />
+      </section>
 
       {recent.length > 0 && (
         <section aria-labelledby="monitoring-home-recent">

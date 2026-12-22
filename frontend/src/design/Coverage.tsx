@@ -2,7 +2,7 @@
 import s from "./Coverage.module.css";
 
 export type GapKind = "unreachable" | "failed" | "never" | "partly";
-export interface Gap { name: string; kind: GapKind; why?: string | null; n?: number; href?: string; onOpen?(newTab: boolean): void }
+export interface Gap { name: string; kind: GapKind; why?: string | null; n?: number; href?: string; onOpen?(newTab: boolean): void; /** Counted in the line, but not listed: the page says it somewhere else. */ unlisted?: boolean }
 
 const WORDS: Record<GapKind, string> = { unreachable: "unreachable", failed: "could not be read", never: "not read yet", partly: "partly read" };
 const MOST_MARKS = 24;
@@ -20,6 +20,7 @@ export function Coverage({ total, noun, gaps, when, onRetry }: { total: number; 
       <span>{g.why || WORDS[g.kind]}</span>
     </li>
   );
+  const listed = gaps.filter((g) => !g.unlisted);
   const counts = (Object.keys(WORDS) as GapKind[])
     .map((k) => [sum(gaps.filter((g) => g.kind === k)), WORDS[k]] as const)
     .filter(([n]) => n > 0);
@@ -34,12 +35,12 @@ export function Coverage({ total, noun, gaps, when, onRetry }: { total: number; 
         <span role="status">{`${read} of ${total} ${noun}${total === 1 ? "" : "s"} read${counts.map(([n, w]) => `, ${n} ${w}`).join("")}`}</span>
         {when && <span className={s.when}>Last read {when}</span>}
       </p>
-      {gaps.length > 0 && <ul className={s.gaps}>{gaps.slice(0, SHOWN).map(item)}</ul>}
+      {listed.length > 0 && <ul className={s.gaps}>{listed.slice(0, SHOWN).map(item)}</ul>}
       {gaps.length > 0 && onRetry && <button type="button" className="okx-btn okx-btn--sm" onClick={onRetry}>Try again</button>}
-      {gaps.length > SHOWN && (
+      {listed.length > SHOWN && (
         <details className={s.more}>
-          <summary>{`${gaps.length - SHOWN} more`}</summary>
-          <ul className={s.gaps}>{gaps.slice(SHOWN).map(item)}</ul>
+          <summary>{`${listed.length - SHOWN} more`}</summary>
+          <ul className={s.gaps}>{listed.slice(SHOWN).map(item)}</ul>
         </details>
       )}
     </div>
