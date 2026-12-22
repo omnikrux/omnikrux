@@ -526,13 +526,13 @@
   z-index: 1;
   top: 0;
   display: grid;
-  min-width: max-content;
   border-bottom: 1px solid var(--rule);
   background: var(--surf);
 }
 
 .th {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 6px 10px;
@@ -559,7 +559,6 @@
 
 .tableBody {
   position: relative;
-  min-width: max-content;
 }
 
 .tr {
