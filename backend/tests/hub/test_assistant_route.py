@@ -286,7 +286,7 @@ async def test_a_personal_agent_reads_each_app_as_its_maker_at_the_tokens_role(t
         _, _, user_id = await signed_in(
             s,
             Grant("admin", "kubernetes", cluster="c1"),
-            Grant("viewer", "monitoring"),
+            Grant("auditor", "monitoring"),
             Grant("operator", "email"),
             Grant("member", "calendar"),
             Grant("operator", "assistant"),
@@ -306,6 +306,24 @@ async def test_a_personal_agent_reads_each_app_as_its_maker_at_the_tokens_role(t
             "kubernetes": (Grant("viewer", "kubernetes", cluster="c1"),),
             "monitoring": (Grant("viewer", "monitoring"),),
             "email": (Grant("viewer", "email"),),
+            "calendar": (Grant("member", "calendar"),),
+        }
+        # an Operator token: each grant cut to operator, an auditor reads as a viewer
+        _, made = await people.create_token(
+            "desk agent",
+            Identity("user", user_id, "Ana", "Ana", "sso"),
+            datetime.now(UTC) + timedelta(days=1),
+            [Grant("operator", "assistant")],
+        )
+        token = await people.token_by_id(made["id"])
+        operator = replace(token.for_app("assistant"), ref=people.ref_of(("token", made["id"])))
+        seen.clear()
+        for app in apps:
+            assert (await ask(s, "GET", f"{app}/{app}/things", operator))[0] == 200
+        assert dict(seen) == {
+            "kubernetes": (Grant("operator", "kubernetes", cluster="c1"),),
+            "monitoring": (Grant("viewer", "monitoring"),),
+            "email": (Grant("operator", "email"),),
             "calendar": (Grant("member", "calendar"),),
         }
         (grant,) = [g for g in await people.grants() if g["app"] == "email"]

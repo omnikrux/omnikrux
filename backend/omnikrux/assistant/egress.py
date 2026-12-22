@@ -132,8 +132,11 @@ def unreachable(target: Target, exc: BaseException) -> str:
         return f"{where} closed the connection without answering."
     if isinstance(exc, aiohttp.SocketTimeoutError):
         return f"{where} stopped answering."
+    if isinstance(exc, aiohttp.ClientPayloadError):  # it answered, then broke off
+        return f"{where} broke off its answer."
     said = f"Nothing answered at {where}. Is the server running, and can OmniKrux reach it?"
-    if reach(f"{target.scheme}://{target.host}") == "machine":
+    host = f"[{target.host}]" if ":" in target.host else target.host  # an IPv6 address
+    if reach(f"{target.scheme}://{host}") == "machine":
         if target.host == "host.docker.internal":
             return (
                 f"{said} host.docker.internal is this computer: check the server listens on "

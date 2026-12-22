@@ -392,3 +392,15 @@ def test_reach_comes_from_the_address(url, on_network, where):
 async def test_card_shows_loopback_as_this_machine(asst, as_role):
     made = await (await as_role()).post("/api/assistant/providers", json=body(asst))
     assert made.json()["reach"] == "machine"  # llm_url is 127.0.0.1
+
+
+def test_a_broken_answer_and_an_ipv6_loopback_get_their_own_words():
+    """X101 review: a stream cut halfway is not "nothing answered"; ::1 gets the loopback hint."""
+    import aiohttp
+
+    from omnikrux.assistant.egress import Target, unreachable
+
+    cut = unreachable(Target("http", "10.0.0.5", 11434, ()), aiohttp.ClientPayloadError("x"))
+    assert cut == "10.0.0.5:11434 broke off its answer."
+    said = unreachable(Target("http", "::1", 11434, ()), aiohttp.ClientConnectionError())
+    assert "type host.docker.internal:11434" in said

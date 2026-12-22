@@ -2,6 +2,8 @@
 conversations kept for them (D29). Each person sees only their own. Today's `attention` entry
 (X71) counts the drafts waiting."""
 
+import asyncio
+
 import yaml
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -78,21 +80,27 @@ async def changed(draft_id: str, body: Replanned, request: Request) -> dict:
         d = await session.get(Draft, draft_id)
     if d is None or d.person != identity_of(request).person:
         raise fail(404, "not_found", "No such proposal.")
-    now, was = mask(body.model_dump()), d.plan
-    if body.diff is not None:
-        old = was.get("diff") or {}
+    # a thread: masking and parsing a big plan would stall every answer streaming meanwhile
+    return {"changed": await asyncio.to_thread(_compare, body.model_dump(), d.plan, d.args)}
+
+
+def _compare(body: dict, was: dict, args: dict) -> list[str]:
+    now = mask(body)
+    if body["diff"] is not None:
+        old = was["diff"] if isinstance(was.get("diff"), dict) else {}
         found = {f for side in ("before", "after")
                  for f in _fields(_parsed(str(old.get(side) or "")), _parsed(now["diff"].get(side) or ""))}  # fmt: skip
     else:
         # starts_at defaults to the moment of planning when the person gave none
-        skip = set() if "starts_at" in d.args else {"starts_at"}
+        skip = set() if "starts_at" in args else {"starts_at"}
 
         def pairs(cs) -> dict:
-            return {str(c.get("path")): c for c in cs or [] if c.get("path") not in skip}
+            return {str(c.get("path")): c for c in cs or []
+                    if isinstance(c, dict) and str(c.get("path")) not in skip}  # fmt: skip
 
         old, new = pairs(was.get("changes")), pairs(now["changes"])
         found = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
-    return {"changed": sorted(found)}
+    return sorted(found)
 
 
 @internal.get("/attention")
