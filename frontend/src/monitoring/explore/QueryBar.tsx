@@ -149,7 +149,7 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
     else if (lines.shown === "done") body = linesBody(lines);
     else {
       tone = "bad";
-      body = `✗ ${lines.message ?? ""}`;
+      body = lines.slow ? "✗ Stopped before it finished" : `✗ ${lines.message ?? ""}`;
     }
   } else if (state.shown === "idle") {
     // Nothing ran, or an emptied field ended its run: the hint, only while the field is empty too

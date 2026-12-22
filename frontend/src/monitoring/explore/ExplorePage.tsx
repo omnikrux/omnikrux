@@ -29,7 +29,7 @@ import { labelNames } from "../dashboards/api";
 import { TimeRangePicker } from "../dashboards/page/TimeRangePicker";
 import type { DashboardOwner } from "../dashboards/runPanel";
 import type { PanelSpec, TimeSpec } from "../dashboards/schema";
-import { resolveTime, timeLabel } from "../dashboards/time";
+import { resolveTime, timeLabel, TIME_PRESETS } from "../dashboards/time";
 import { readRecent } from "../home/recent";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import { isQueryable } from "../sources/sourceLabels";
@@ -488,6 +488,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // An emptied field (or one of only spaces) follows the chips again.
   const editLogs = (text: string) => setLogsText(text.trim() === "" ? null : text);
   const linesText = logsMode ? expr : fieldText;
+  // The next shorter range for lines that ran out of time: 6 hours, or 1 hour when it is 6 or less.
+  const spanNow = resolveTime(time, Math.floor(Date.now() / 1000));
+  const spanSeconds = spanNow ? spanNow.end - spanNow.start : 0;
+  const shortPreset = spanSeconds > 3600 ? TIME_PRESETS.find((p) => p.from === (spanSeconds > 6 * 3600 ? "now-6h" : "now-1h")) : undefined;
+  const shorter = shortPreset ? { label: shortPreset.label, pick: () => setTime({ from: shortPreset.from, to: "now" }) } : undefined;
   // An opened line's label: narrow the query that listed it (a stream label inside the selector, any other behind it).
   const labelLine = (key: string, value: string, mode: LabelMode) => {
     const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
@@ -868,7 +873,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} onLabel={labelLine} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} />
               </div>
             )}
           </div>

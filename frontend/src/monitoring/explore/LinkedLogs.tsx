@@ -16,6 +16,10 @@ import s from "./LinkedLogs.module.css";
 
 const ChartView = lazy(() => import("../charts"));
 
+/** A log query that ran out of time, said once in the result: the real range and the way on. */
+export const slowWords = (timeText: string | null) =>
+  `Loki did not finish reading ${timeText ? timeText.replace(/^Last /, "") : "this range"} in 30 seconds. Try a shorter range or add a label to the query.`;
+
 export const LINKED_HINT = "Pick values under Only, or write a LogQL selector, to see matching log lines here.";
 /** With no chips to pick from (a typed query), the hint points only to the field. */
 export const SELECTOR_HINT = "Write a LogQL selector to see matching log lines here.";
@@ -52,6 +56,8 @@ export interface LinkedLogsProps {
   range: Range;
   onShowAll(): void;
   onRetry(): void;
+  /** The next shorter range ("Last 6 hours"), offered when the lines ran out of time. */
+  shorter?: { label: string; pick(): void };
   /** An opened line's label value, as a button: only this value, or not this value. */
   onLabel?(key: string, value: string, mode: LabelMode): void;
   showAllRef: Ref<HTMLButtonElement>;
@@ -59,7 +65,7 @@ export interface LinkedLogsProps {
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, onLabel, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -152,7 +158,8 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
           </div>
           {failed && (
             <div className={s.failure} role="group" aria-label="The log lines failed">
-              <p className={s.failureReason}>{state.message}</p>
+              <p className={s.failureReason}>{state.slow ? slowWords(state.timeText) : state.message}</p>
+              {state.slow && shorter && <button type="button" className={s.retry} onClick={shorter.pick}>{shorter.label}</button>}
               <button type="button" className={s.retry} onClick={onRetry}>Try again</button>
             </div>
           )}
