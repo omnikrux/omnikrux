@@ -38,7 +38,7 @@ import niquests
 from caldav import DAVClient
 from caldav.elements.base import ValuedBaseElement
 from caldav.elements.cdav import ScheduleOutboxURL
-from caldav.elements.dav import DisplayName, SyncToken
+from caldav.elements.dav import CurrentUserPrivilegeSet, DisplayName, SyncToken
 from caldav.elements.ical import CalendarColor
 from caldav.lib import error
 from caldav.search import filter_search_results
@@ -115,9 +115,29 @@ def parse_recurrence_id(text: str) -> datetime | date | None:
     return datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
 
 
+_WRITE = {"{DAV:}write", "{DAV:}write-content", "{DAV:}all", "{DAV:}bind"}
+
+
+def _can_write(cal: Any) -> bool:
+    """What the server says this account may do here. A server that does not say is taken as
+    writable, and a refused save then explains itself."""
+    try:
+        got = cal.get_properties([CurrentUserPrivilegeSet()]) or {}
+    except Exception:  # noqa: BLE001 (a server that won't tell: keep the calendar usable)
+        return True
+    privileges = got.get(CurrentUserPrivilegeSet.tag)
+    return not isinstance(privileges, list) or any(p in _WRITE for p in privileges)
+
+
 def _mapped(exc: Exception) -> ProviderError:
     if isinstance(exc, ProviderError):
         return exc
+    if isinstance(exc, error.AuthorizationError) and getattr(exc, "status", None) == 403:
+        # the password was accepted: the server will not let this account change it
+        return ProviderError(
+            "rejected",
+            "The server does not let this account do that here. The calendar may be read only for it.",
+        )
     if isinstance(exc, error.AuthorizationError):
         return ProviderError(
             "sign_in_expired",
@@ -675,9 +695,7 @@ class CalDavCalendar:
                         name=got.get(DisplayName.tag)
                         or str(cal.url).rstrip("/").rsplit("/", 1)[-1],
                         colour=(colour or DEFAULT_COLOUR)[:7],
-                        # shortcut: every calendar is offered as writable; a read-only share is
-                        # refused by the server on save, upgrade when users hit that.
-                        writable=True,
+                        writable=_can_write(cal),
                         version=str(version) if version else None,
                         invites=invites,
                     )
@@ -1002,7 +1020,6 @@ class CalDavCalendar:
                 cal.add_missing_timezones()
             else:
                 _times(target, start, end)
-            invited_before = bool(_attendees_of(target))
             if data.guests is not None:
                 had = {_address(w) for w in _attendees_of(target)} | shown
                 _set_guests(target, data.guests, me, organizer)
@@ -1015,8 +1032,9 @@ class CalDavCalendar:
                             a for a in theirs if "@" in a and (a in data.guests or a not in had)
                         ]
                         _set_guests(comp, list(dict.fromkeys(kept + data.guests)), me, organizer)
-            if invited_before or _attendees_of(target):  # tells the guests' side this is newer
-                _set(target, "SEQUENCE", int(target.get("SEQUENCE", 0)) + 1)
+            # every save says it is newer: guests' clients ignore an update that is not
+            _set(target, "SEQUENCE", int(target.get("SEQUENCE", 0)) + 1)
+            _set(target, "DTSTAMP", datetime.now(UTC))
             obj.save(precondition="etag", increase_seqno=False)
             return _event_of(href, target, me, _etag_of(obj))
 

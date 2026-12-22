@@ -34,7 +34,7 @@ from omnikrux.email.search import parse_query
 from omnikrux.email.send import NoRecipient, SendBusy, send_draft
 from omnikrux.email.sync import PENDING
 from omnikrux.mailsend import MailSendError
-from omnikrux.security.identity import identity_of, role_check
+from omnikrux.security.identity import can, identity_of, role_check
 
 PAGE = 50
 HIDDEN_STATES = ("sign_in_expired", "unreachable")
@@ -580,7 +580,11 @@ async def thread(
                 )
             )
         )
+    unread = {r.message_id: r.unread for r in rows}
     for message in messages:
+        message["unread"] = unread.get(
+            message["message_id"], True
+        )  # the reader folds older mail that was read; one the cache lacks stays open
         invite = message["invite"]
         if not invite:
             continue
@@ -648,8 +652,15 @@ class ThreadIn(BaseModel):
 
 @router.post("/threads-read")
 async def thread_read(body: ThreadIn, request: Request) -> dict:
-    """Marks an opened conversation read; a POST, so a mail's image can never do it."""
+    """Marks an opened conversation read; a POST, so a mail's image can never do it.
+    A Viewer on someone else's mailbox only reads: opening it changes nothing for the others."""
     await address_of(request, body.account_id)
+    me = identity_of(request)
+    mine = next(
+        (a.get("mine") for a in await hub_accounts(request) if a["id"] == body.account_id), False
+    )
+    if me is not None and not mine and not can(me, "email", "operator"):
+        return {"done": 0}
     state = request.app.state
     async with state.sessionmaker() as session:
         marked = list(

@@ -15,15 +15,32 @@ const isUserFolder = (f: MailFolder) => f.role === "other" || f.role === "label"
 const SYSTEM_ORDER = ["archive", "sent", "junk", "trash"];
 const systemFolders = (a: MailAccount) => a.folders.filter((f) => f.role !== "label" && f.role !== "inbox" && f.role !== "snoozed" && f.role !== "drafts" && f.role !== "other")
   .sort((x, y) => (SYSTEM_ORDER.indexOf(x.role) + 1 || 99) - (SYSTEM_ORDER.indexOf(y.role) + 1 || 99));
-const userFolders = (a: MailAccount) => a.folders.filter((f) => f.role === "other").sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+const byName = (x: MailFolder, y: MailFolder) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" });
+/** The user's folders as a tree in reading order: each folder under its parent, with its depth. A parent that is not listed counts as the top. */
+export function folderTree(folders: MailFolder[]): { f: MailFolder; depth: number }[] {
+  const mine = folders.filter((f) => f.role === "other");
+  const ids = new Set(mine.map((f) => f.folder_id));
+  const out: { f: MailFolder; depth: number }[] = [];
+  const walk = (parent: string | null, depth: number, seen: Set<string>) => {
+    for (const f of mine.filter((x) => (x.parent && ids.has(x.parent) ? x.parent : null) === parent).sort(byName)) {
+      if (seen.has(f.folder_id)) continue;
+      out.push({ f, depth });
+      walk(f.folder_id, depth + 1, new Set(seen).add(f.folder_id));
+    }
+  };
+  walk(null, 0, new Set());
+  return out;
+}
+/** The server renames and deletes only a top level folder with nothing inside it. */
+const lockedWhy = (a: MailAccount, f: MailFolder) => (f.parent || a.folders.some((x) => x.parent === f.folder_id) ? "Only a top level folder with no folders inside can be renamed or deleted here." : null);
 
-export function FolderPane({ accounts, view, templates, dragging, onDrop, onFolderChanged, onView, onCompose, onTemplates, onSettings }: {
-  accounts: MailAccount[]; view: View; templates?: number;  // templates: undefined while they could not be loaded
+export function FolderPane({ accounts, view, needs, templates, dragging, onDrop, onFolderChanged, onView, onCompose, onTemplates, onSettings }: {
+  accounts: MailAccount[]; view: View; needs?: string | null; templates?: number;  // needs: why this person cannot change mail (a Viewer), else null  // templates: undefined while they could not be loaded
   dragging?: Conversation | null; onDrop?(c: Conversation, folder: MailFolder): void;
   onFolderChanged?(account: string, oldId: string | null, newId: string | null, message?: string): void;
   onView(v: View): void; onCompose(): void; onTemplates(): void; onSettings(): void;
 }) {
-  const now = useNow(1000);  // "Updated N s ago" ticks here only, so the list and the reader do not re-render each second
+  const now = useNow(30000);  // "Updated N min ago" ticks here only, so the list and the reader do not re-render often
   const unread = accounts.reduce((n, a) => n + (a.folders.find((f) => f.role === "inbox")?.unread ?? 0), 0);
   const [job, setJob] = useState<FolderJob | null>(null);
   const [menu, setMenu] = useState<string | null>(null);  // "account|folder" of the open folder menu
@@ -53,15 +70,15 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
       onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); if (ok) onDrop!(dragging!, f); },
     };
   };
-  const folderRow = (a: MailAccount, f: MailFolder, cls: string) => {
+  const folderRow = (a: MailAccount, f: MailFolder, cls: string, depth = 0) => {
     const key = `${a.id}|${f.folder_id}`;
     const v: View = { kind: "folder", account: a.id, folder: f.folder_id };
     return (
       <div key={key} className={s.folderRow} data-folder-menu onContextMenu={isUserFolder(f) ? (e) => { e.preventDefault(); setMenu(key); } : undefined}>
-        <button type="button" className={`${s.nav} ${cls}`} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)} {...target(a, f)}>
-          <span>{f.name}</span>{f.unread ? <span className={s.count}>{f.unread}</span> : null}
+        <button type="button" className={`${s.nav} ${cls}`} style={depth ? { paddingLeft: 20 + depth * 14 } : undefined} title={f.name} aria-current={sameView(view, v) ? "page" : undefined} onClick={() => onView(v)} {...target(a, f)}>
+          <span className={s.name}>{f.name}</span>{f.unread ? <span className={s.count}>{f.unread}</span> : null}
         </button>
-        {isUserFolder(f) && <button type="button" className={s.more} data-opts={key} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu === key} onClick={() => setMenu(menu === key ? null : key)}>⋯</button>}
+        {isUserFolder(f) && !needs && <button type="button" className={s.more} data-opts={key} aria-label={`Folder options for ${f.name}`} aria-haspopup="menu" aria-expanded={menu === key} onClick={() => setMenu(menu === key ? null : key)}>⋯</button>}
         {menu === key && (
           <div className={s.menu} role="menu" aria-label={`${f.name} options`} onBlur={(e) => { if (!e.currentTarget.closest("[data-folder-menu]")?.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -69,8 +86,10 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
             const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
             all[(all.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
           }}>
-            <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setJob({ kind: "rename", account: a.id, folder: f }); }}>Rename</button>
-            <button type="button" role="menuitem" className={s.danger} onClick={() => { setMenu(null); setJob({ kind: "delete", account: a.id, folder: f }); }}>Delete</button>
+            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} autoFocus>{lockedWhy(a, f)}</p> : <>
+              <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setJob({ kind: "rename", account: a.id, folder: f }); }}>Rename</button>
+              <button type="button" role="menuitem" className={s.danger} onClick={() => { setMenu(null); setJob({ kind: "delete", account: a.id, folder: f }); }}>Delete</button>
+            </>}
           </div>
         )}
       </div>
@@ -84,7 +103,7 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
   const labels = accounts.filter((a) => a.provider === "google").flatMap((a) => a.folders.filter((f) => f.role === "label").map((f) => ({ a, f })));
   return (
     <nav className={s.folders} aria-label="Folders">
-      {accounts.length > 0 && <button type="button" className={s.primary} onClick={onCompose}>Write</button>}
+      {accounts.length > 0 && <button type="button" className={s.primary} disabled={!!needs} title={needs ?? undefined} onClick={onCompose}>Write</button>}
       {item("All inboxes", { kind: "inbox" }, unread)}
       {item("Flagged", { kind: "flagged" })}
       {item("Snoozed", { kind: "snoozed" })}
@@ -94,23 +113,23 @@ export function FolderPane({ accounts, view, templates, dragging, onDrop, onFold
       {accounts.map((a) => (
         <div key={a.id} className={s.account}>
           <button type="button" className={`${s.nav} ${accountColour(accounts, a.id)}`} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })} {...target(a, a.folders.find((f) => f.role === "inbox"))}>
-            <span className={s.acct}><i className={s.dot} aria-hidden="true" /><span>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
+            <span className={s.acct}><i className={s.dot} aria-hidden="true" /><span className={s.name} title={a.address}>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
           </button>
           <span className={s.dim}>{updatedText(a, now) ?? ""}</span>
           {!isExpired(a) && systemFolders(a).map((f) => folderRow(a, f, s.sub))}
           {!isExpired(a) && (
             <div className={s.foldersHead}>
               <h3 className={s.section}>Folders</h3>
-              <button type="button" className={s.plus} aria-label="New folder" title="New folder" onClick={() => setJob({ kind: "new", account: a.id })}>+</button>
+              <button type="button" className={s.plus} aria-label="New folder" title={needs ?? "New folder"} disabled={!!needs} onClick={() => setJob({ kind: "new", account: a.id })}>+</button>
             </div>
           )}
-          {!isExpired(a) && userFolders(a).map((f) => folderRow(a, f, s.sub))}
+          {!isExpired(a) && folderTree(a.folders).map(({ f, depth }) => folderRow(a, f, s.sub, depth))}
         </div>
       ))}
       {labels.length > 0 && <h2 className={s.section}>Gmail labels</h2>}
       {labels.map(({ a, f }) => folderRow(a, f, ""))}
-      <h2 className={s.section}>Reply templates</h2>
-      <button type="button" className={s.nav} onClick={onTemplates}><span>{templates === undefined ? "Templates" : `${templates} ${templates === 1 ? "template" : "templates"}`}</span></button>
+      {accounts.length > 0 && <><h2 className={s.section}>Reply templates</h2>
+      <button type="button" className={s.nav} onClick={onTemplates}><span>{templates === undefined ? "Templates" : `${templates} ${templates === 1 ? "template" : "templates"}`}</span></button></>}
       {accounts.length > 0 && <button type="button" className={s.link} onClick={onSettings}>Manage accounts in Settings</button>}
       {job && <FolderDialog job={job} onClose={() => {
         const opts = job.kind === "new" ? null : `${job.account}|${job.folder.folder_id}`;

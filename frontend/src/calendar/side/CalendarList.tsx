@@ -23,6 +23,8 @@ interface Props {
   onKept(key: keyof Kept): void;
   onOptions(next: Options): void;
   onOpenSettings(): void;
+  /** Asks the calendar servers again. */
+  onRetry?(): void;
 }
 
 /** Calendars grouped by the account they belong to, in the order they came. */
@@ -65,7 +67,7 @@ function ShowMenu({ kept, options, onKept, onOptions }: Pick<Props, "kept" | "op
   );
 }
 
-export default function CalendarList({ loading, colours, calendars, hidden, now, kept, options, onToggle, onKept, onOptions, onOpenSettings }: Props) {
+export default function CalendarList({ loading, colours, calendars, hidden, now, kept, options, onToggle, onKept, onOptions, onOpenSettings, onRetry }: Props) {
   return (
     <>
       <input id="cal-search" type="search" className={`okx-search ${styles.search}`} aria-label="Search calendar" placeholder="Search calendar" maxLength={100} value={options.query} onChange={e => onOptions({ ...options, query: e.target.value })} />
@@ -74,7 +76,7 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
       {calendars.length === 0 && <p className={styles.hint} style={{ margin: 0, padding: "0 6px" }}>{loading ? "Loading calendars..." : "No calendars connected."}</p>}
       {byAccount(calendars).map(([account, list]) => (
         <div key={account} role="group" aria-label={`Calendars of ${account}`}>
-          <div className={styles.acc} title={account}>{account}</div>
+          <div className={styles.acc} title={account}>{account}{onRetry && list.some(c => c.state === "unreachable") && <> <button type="button" className={`${styles.link} ${styles.hint}`} onClick={onRetry}>Try again</button></>}</div>
           {list.map(c => {
             const usable = c.state === "ok";
             const age = c.updated_at ? Math.max(0, (now.getTime() - new Date(c.updated_at).getTime()) / 1000) : null;
@@ -84,7 +86,8 @@ export default function CalendarList({ loading, colours, calendars, hidden, now,
                 <input type="checkbox" checked={!hidden.has(c.key)} disabled={!usable} onChange={() => onToggle(c.key)} aria-label={`Show ${c.name}`} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {c.name}
-                  {stale && age !== null && <span className={`${styles.hint} ${styles.warnText}`} style={{ display: "block" }}>{agoText(age)}</span>}
+                  {c.state === "unreachable" && <span className={styles.cantReach}>Can't reach it{age !== null ? `, last read ${agoText(age).replace("Updated ", "")}` : ""}</span>}
+                  {usable && stale && age !== null && <span className={`${styles.hint} ${styles.warnText}`} style={{ display: "block" }}>{agoText(age)}</span>}
                 </span>
               </label>
             );

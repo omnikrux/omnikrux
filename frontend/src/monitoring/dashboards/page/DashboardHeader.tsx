@@ -3,6 +3,7 @@
 // dashboard, and the title becomes a field (inside the same h1, so the page's landings still work).
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { escapeCloses } from "../../focus";
+import { NEEDS_OPERATOR } from "../../needsOperator";
 import { closesOnLeave, menuKeys, POPUP, useCloseOutside } from "./popover";
 import s from "./DashboardPage.module.css";
 
@@ -20,8 +21,10 @@ export interface MenuAction {
  * A ⋯ button and its menu (the header's More actions, a tile's Panel actions). Esc goes back to
  * the button; choosing an item closes the menu first, so the item may send the keyboard elsewhere.
  */
-export function ActionsMenu({ actions, buttonRef, label = "More actions", className, tabIndex, returnTo }: {
+export function ActionsMenu({ actions, buttonRef, label = "More actions", className, tabIndex, returnTo, note }: {
   actions: MenuAction[];
+  /** One quiet line under the items (why some are missing). */
+  note?: string;
   buttonRef?: RefObject<HTMLButtonElement | null>;
   label?: string;
   /** The button's look; the header's ⋯ otherwise. */
@@ -64,6 +67,7 @@ export function ActionsMenu({ actions, buttonRef, label = "More actions", classN
               </button>
             ))}
           </div>
+          {note && <p className={s.menuNote}>{note}</p>}
         </div>
       )}
     </div>
@@ -133,7 +137,14 @@ function copyByCommand(text: string): boolean {
   try { return document.execCommand("copy"); } catch { return false; } finally { field.remove(); }
 }
 
-/** Copies the address of the dashboard as it is now (range, refresh and variables included); the clipboard only, never a download. */
+/** Copies the address of the dashboard as it is now to the clipboard (never a download); true when it worked. */
+export async function copyAddress(): Promise<boolean> {
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clipboard) return copyByCommand(location.href);
+  try { await clipboard.writeText(location.href); return true; } catch { return copyByCommand(location.href); }
+}
+
+/** The Copy link button: the address of the dashboard as it is now (range, refresh and variables included). */
 function CopyLink() {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,11 +154,7 @@ function CopyLink() {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), next === "failed" ? 6000 : 1500);
   };
-  const copy = () => {
-    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-    if (!clipboard) return say(copyByCommand(location.href) ? "copied" : "failed");
-    clipboard.writeText(location.href).then(() => say("copied"), () => say(copyByCommand(location.href) ? "copied" : "failed"));
-  };
+  const copy = () => { void copyAddress().then((ok) => say(ok ? "copied" : "failed")); };
   return (
     <>
       <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}
@@ -165,6 +172,9 @@ function CopyLink() {
 export function DashboardHeader(p: Props) {
   const problemId = useId();
   const field = p.titleField;
+  // On a phone the edit bar keeps Save dashboard and one More button; the rest wait in this sheet.
+  const [sheet, setSheet] = useState(false);
+  const sheetButton = useRef<HTMLButtonElement>(null);
   // Arrow keys move between the views, like any tab list; Home and End go to the ends.
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = p.tabs.indexOf(p.tab);
@@ -179,24 +189,32 @@ export function DashboardHeader(p: Props) {
   // the views (row 2). Viewing, they come last, after the views, as drawn. The views keep their
   // place in both, so switching modes never remounts them.
   const editing = p.editControls !== undefined;
+  useEffect(() => { if (!editing) setSheet(false); }, [editing]);
   const controls = (
-    <div className={s.controls}>
+    <div className={s.controls} onKeyDown={(e) => { if (e.key === "Escape" && sheet) { e.stopPropagation(); setSheet(false); sheetButton.current?.focus(); } }}>
       {p.timeControl}
       {p.refreshControl}
+      {p.editControls !== undefined && (
+        <button ref={sheetButton} type="button" className={s.sheetButton} aria-expanded={sheet} aria-label="More controls"
+          onClick={() => setSheet((v) => !v)}>
+          <span aria-hidden="true">…</span>
+        </button>
+      )}
       {p.editControls ?? (
         <>
           <CopyLink />
-          {p.canEdit !== false && <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade ? undefined : "e"}
-            aria-disabled={p.onEdit ? undefined : true} onClick={() => p.onEdit?.()}>
+          <button ref={p.editRef} type="button" className={s.edit} aria-keyshortcuts={p.readyMade || p.canEdit === false ? undefined : "e"}
+            aria-disabled={p.onEdit && p.canEdit !== false ? undefined : true} title={p.canEdit === false ? NEEDS_OPERATOR : undefined}
+            onClick={() => { if (p.canEdit !== false) p.onEdit?.(); }}>
             {p.readyMade ? "Copy to edit" : "Edit"}
-          </button>}
-          <ActionsMenu actions={p.actions} buttonRef={p.moreRef} />
+          </button>
+          <ActionsMenu actions={p.actions} buttonRef={p.moreRef} note={p.canEdit === false ? NEEDS_OPERATOR : undefined} />
         </>
       )}
     </div>
   );
   return (
-    <header className={s.header} data-editing={editing ? "" : undefined}>
+    <header className={s.header} data-editing={editing ? "" : undefined} data-sheet={editing && sheet ? "" : undefined}>
       <div className={s.heading}>
         <p className={s.crumb}>
           <a href="#" className={s.owner} title={p.ownerName} onClick={(e) => { e.preventDefault(); p.onOwner(e); }}>{p.ownerName}</a>

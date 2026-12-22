@@ -14,6 +14,8 @@ import { hashView, viewHash } from "./viewAddress";
 import { WhenPicker } from "./WhenPicker";
 import { clock, localZone, whenText } from "./when";
 import { useNow } from "../hooks/useNow";
+import { useNeeds } from "../api/useNeeds";
+import { plainKey } from "./keys";
 import s from "./EmailApp.module.css";
 
 export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
@@ -95,6 +97,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [discarding, setDiscarding] = useState<ScheduledJob | null>(null);
   const [noTrash, setNoTrash] = useState<Conversation | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  const [searchFocus, setSearchFocus] = useState(false);
+  const needs = useNeeds("email", "operator", "Email");  // why a Viewer cannot change mail, or null
   const goSearch = useRef<() => void>(() => {});
   const isSearching = useRef(false);
   const middle = useRef<HTMLElement>(null);
@@ -116,15 +120,15 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const accountsRef = useRef<MailAccount[]>([]);
+  const step = useRef<(by: 1 | -1) => void>(() => {});
   const undo = useRef<(() => void) | undefined>(undefined);
   undo.current = toast?.undo;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if ((e.key === "/" || e.key === "z") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? "") && !t?.isContentEditable && !document.querySelector('[aria-modal="true"]')) {
-        if (e.key === "/") { e.preventDefault(); goSearch.current(); }
-        else if (undo.current) { e.preventDefault(); undo.current(); }  // z undoes an Archive or Move, as in Gmail
-      }
+      if (!plainKey(e)) return;
+      if (e.key === "/") { e.preventDefault(); goSearch.current(); }
+      else if (e.key === "z") { if (undo.current) { e.preventDefault(); undo.current(); } }  // z undoes an Archive or Move, as in Gmail
+      else if (e.key === "j" || e.key === "k") { e.preventDefault(); step.current(e.key === "j" ? 1 : -1); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -162,6 +166,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, [accountsQ.data]);
   const templatesQ = useQuery({ queryKey: ["email", "templates"], queryFn: () => api.templates(), retry: false });
   const accounts = accountsQ.data?.accounts ?? [];
+  const has = accounts.length > 0 || !accountsQ.isSuccess;  // no accounts is only said once the answer is in
   accountsRef.current = accounts;
   // the address names a folder: find it once the accounts are known, and fall back with a notice when it is not there
   useEffect(() => {
@@ -294,13 +299,35 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     setWant(null);
     setSelected(c);
   };
-  // shortcut: an address reopens a mail on the first page of its view; older ones need the server to name a conversation by id
+  // the list does not hold the mail the address names: the server's copy of that one conversation opens it, or the address stays and says so
+  const tried = useRef(new Set<string>());
+  const openByAddress = async (key: string) => {
+    if (tried.current.has(key)) return;
+    tried.current.add(key);
+    const at = key.indexOf("|"), account = key.slice(0, at), thread = key.slice(at + 1);
+    try {
+      const t = await api.thread(account, thread);
+      const last = t.messages.at(-1);
+      if (!last) throw new Error("empty");
+      select({ account_id: account, thread_id: thread, message_ids: t.messages.map((m) => m.message_id), from_name: last.from_name, from_addr: last.from_addr, subject: t.subject, sent_at: last.sent_at ?? new Date().toISOString(), count: t.messages.length, unread: false, flagged: false, has_attachment: t.messages.some((m) => m.attachments.length > 0), invite: false, labels: [], back_from_snooze: false, back_at: null });
+    } catch { say("That mail could not be found here. Its address is kept."); }
+  };
   useEffect(() => {
     if (!want || (view.kind !== "scheduled" && !list.data)) return;
     const found = rows.find((r) => keyOf(r) === want);
     if (found) select(found);
-    else if (view.kind === "scheduled" || !list.data?.pages[0]?.syncing) setWant(null);  // a syncing folder may not hold it yet
+    else if (view.kind === "scheduled") setWant(null);
+    else if (!list.data?.pages[0]?.syncing) void openByAddress(want);  // a syncing folder may not hold it yet
   }, [want, list.data]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // j and k open the next or the previous conversation of the list (not in Drafts, where a row opens the editor)
+  step.current = (by) => {
+    if (view.kind === "drafts" || view.kind === "scheduled") return;
+    const at = selected ? rows.findIndex((r) => keyOf(r) === keyOf(selected)) : -1;
+    const next = rows[at < 0 ? (by > 0 ? 0 : rows.length - 1) : at + by];
+    if (!next || next.sending || next.moving) return;
+    select(next);
+    window.setTimeout(() => middle.current?.querySelector(`[data-row="${CSS.escape(keyOf(next))}"]`)?.scrollIntoView?.({ block: "nearest" }), 0);
+  };
   const readDone = (c: Conversation, ok: boolean) => {
     const settle = reading.current.get(keyOf(c));
     if (settle) { reading.current.delete(keyOf(c)); void settle(ok); }
@@ -463,8 +490,11 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
 
   const empty = () => {
     if (accountsQ.isSuccess && accounts.length === 0) return (
-      <div className={s.empty}><h2>No mail accounts yet</h2><p>Connect an account in Settings to read your mail here.</p>
-        <button type="button" className={s.primary} onClick={() => onOpenSettings("mail-accounts")}>Connect an account</button></div>
+      <div className={s.empty}><h2>No mail accounts yet</h2>
+        {needs
+          ? <p>No mail account is shared with you yet. Ask an Email administrator to connect one or share one with you.</p>
+          : <><p>Connect an account in Settings to read your mail here.</p>
+            <button type="button" className={s.primary} onClick={() => onOpenSettings("mail-accounts")}>Connect an account</button></>}</div>
     );
     if (loading) return (
       <div className={s.empty} role="status"><h2>Fetching mail from {fetching.length} {fetching.length === 1 ? "account" : "accounts"}</h2>
@@ -485,7 +515,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
 
   return (
     <div className={s.app} data-testid="email-app" data-pane={selected ? "message" : "list"} data-drawer={drawer || undefined} style={{ "--list": `${listWidth}px` } as CSSProperties}>
-      <FolderPane accounts={accounts} view={view} dragging={dragging}
+      <FolderPane accounts={accounts} view={view} dragging={dragging} needs={needs}
         onDrop={(c, f) => { setDragging(null); if (!(view.kind === "folder" && view.account === c.account_id && view.folder === f.folder_id) && !(f.role === "inbox" && view.kind === "inbox")) void act(c, "move", `Moved to ${f.name}`, f.folder_id); }}
         onFolderChanged={(account, oldId, newId, message) => { if (message) say(message); if (oldId && view.kind === "folder" && view.account === account && view.folder === oldId) change(newId ? { ...view, folder: newId } : { kind: "inbox", account: view.account }); void refreshAccounts(); }} templates={templatesQ.isError ? undefined : templatesQ.data?.templates.length ?? 0}
         onView={change} onCompose={newMail} onTemplates={() => onOpenAppSettings?.()} onSettings={() => onOpenSettings("mail-accounts")} />
@@ -517,7 +547,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
               <h2>{listTitle}</h2>{unreadTotal > 0 && <small>{unreadTotal} unread</small>}
               {syncing && rows.length > 0 && <small className={s.refreshing} role="status">Refreshing</small>}
             </div>
-            <div className={s.bar}>
+            {has && <div className={s.bar}>
               <div role="group" aria-label="Filter" className={s.tabs}>
                 {(["all", "unread", "flagged"] as const).filter((t) => view.kind !== "flagged" || t === "all").map((t) => {
                   const n = t === "unread" ? unreadTotal : 0;
@@ -525,10 +555,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                 })}
               </div>
               <form role="search" className={s.search} onSubmit={(e) => { e.preventDefault(); setSearch(typed.trim()); setSelected(null); }}>
-                <input ref={box} type="search" aria-label="Search mail" placeholder="Search mail" value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setSearch(""); }} />
+                <input ref={box} onFocus={() => setSearchFocus(true)} onBlur={() => setSearchFocus(false)} type="search" aria-label="Search mail" placeholder="Search mail" value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setSearch(""); }} />
                 <kbd>/</kbd>
               </form>
-            </div>
+            </div>}
             {searching && (
               <div className={s.chips}>
                 {chips(search).map((c) => <span key={c} className={s.chip}>{c}</span>)}
@@ -536,25 +566,25 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                 {rows.length > 0 && <span className={s.dim} role="status">{rows.length} {rows.length === 1 ? "conversation matches" : "conversations match"}</span>}
               </div>
             )}
-            {!searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
+            {searchFocus && !searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
             {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
             {rows.length === 0 ? empty() : (
               <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
-                onDrag={view.kind === "drafts" ? undefined : setDragging}
+                mixed={!view.account && accounts.length > 1} onDrag={view.kind === "drafts" || needs ? undefined : setDragging}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} moreLoading={list.isFetchingNextPage} moreError={list.isFetchNextPageError ? words(list.error) : null} />
             )}
           </>
         )}
       </section>
-      <ListResizer list={middle} width={listWidth} onWidth={setListWidth} />
+      {has ? <ListResizer list={middle} width={listWidth} onWidth={setListWidth} /> : <span />}
       <section className={s.right} aria-label="Reading pane">
         {current && selectedAccount ? (
           <ReadingPane key={keyOf(current)} accounts={accounts} conversation={current} account={selectedAccount} inTrash={folderRole === "trash"} inFolder={view.kind === "folder" ? view.folder : view.kind === "inbox" ? selectedAccount.folders.find((f) => f.role === "inbox")?.folder_id : undefined} onBack={() => { const k = keyOf(current); setSelected(null); focusRow(k); }}
             onAct={(a, d, f) => void act(current, a, d, f)} onSnooze={() => setSnoozing(current)} onUnsnooze={() => void unsnooze(current)} onError={(t) => say(t, true)}
             onOpened={(ok) => readDone(current, ok)} markRead={() => queue(() => api.markRead(current.account_id, current.thread_id))} sending={outgoing.filter((m) => m.account_id === current.account_id && m.thread_id === current.thread_id)}
             onReply={(mode, m, subject) => open(mode, m, subject, current)} />
-        ) : <p className={s.empty}>Select a conversation to read it here.</p>}
+        ) : <p className={`${s.empty} ${s.emptyPane}`}>{has ? "Select a conversation to read it here." : "Your mail shows here once an account is connected."}</p>}
       </section>
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}

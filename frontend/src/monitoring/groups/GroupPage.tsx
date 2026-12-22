@@ -74,6 +74,7 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
 const STALE_REVIEW = "Something changed since the review. Review it again.";
 
 export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted }: MonitoringPageProps) {
+  const operator = useCan("monitoring", "operator");
   const admin = useCan("monitoring", "admin");
   const id = view.page === "group" ? view.id : "";
   const client = useQueryClient();
@@ -191,6 +192,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
                   <i className={s.dot} style={{ background: projectDot(p) }} aria-hidden="true" />
                   {p.name}
                   <i className={s.healthDot} aria-hidden="true" />
+                  <span className={s.healthWord}>{{ up: "up", down: "down", unknown: "not checked" }[memberHealth(p, healthQuery.data)]}</span>
                 </button>
                 {memberHealth(p, healthQuery.data) === "down" && <span id={`member-${p.id}-trouble`} hidden>A source of this project is down.</span>}
               </li>
@@ -206,7 +208,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
         <div className={s.headRow}>
           <h2 id="monitoring-group-dashboards" className={s.heading}>Dashboards</h2>
           <ExportButton kind="group" id={group.id} label="Export group" name={group.name} />
-          <ImportButton onOpen={(e) => open({ page: "import", target: { kind: "group", id: group.id } }, e)} />
+          <ImportButton off={!operator} onOpen={(e) => open({ page: "import", target: { kind: "group", id: group.id } }, e)} />
         </div>
         <OwnerDashboards owner={{ kind: "group", id: group.id, name: group.name }} tabId={tabId} nav={nav} openInNewTab={openInNewTab} />
       </section>

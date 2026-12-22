@@ -76,6 +76,7 @@
   color: var(--ink);
   font: inherit;
   font-size: 14px;
+  text-overflow: ellipsis;
 }
 
 .search input::placeholder {
@@ -214,6 +215,10 @@
   background: var(--mark, var(--ink-3));
   content: "";
   transform: translate(-50%, -50%);
+}
+
+.folder.headMark {
+  height: var(--line);
 }
 
 .folder.headMark::before {
@@ -599,9 +604,6 @@
 
 .prow {
   border-bottom: 1px solid var(--rule);
-}
-
-.prow {
   cursor: pointer;
 }
 
@@ -735,8 +737,7 @@
   }
 
   .ptable,
-  .ptable tbody,
-  .prow {
+  .ptable tbody {
     display: block;
   }
 

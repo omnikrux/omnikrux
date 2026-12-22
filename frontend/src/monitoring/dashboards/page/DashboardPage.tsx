@@ -14,6 +14,7 @@
 // name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
 import { useCan } from "../../../api/useCan";
 import { clockText } from "../../clockText";
+import { copyAddress } from "./DashboardHeader";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
@@ -63,14 +64,28 @@ import { PROJECTS_VAR, useDashboardContext, usePanelStatus, type DashboardViewSt
 import { VariablesBar } from "./VariablesBar";
 import s from "./DashboardPage.module.css";
 
+/** A phone-wide window (the header's menu then carries Refresh, Copy link and Edit). */
+function usePhone(): boolean {
+  const query = "(max-width: 719px)";
+  const [on, setOn] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(query);
+    const change = () => setOn(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, []);
+  return on;
+}
+
 /** The keyboard is nowhere: on <body>, or on something that just went away. */
 const focusLost = () => { const a = document.activeElement; return a === null || a === document.body || !a.isConnected; };
 
 /** When the data was last read: the oldest panel read of the current set, or Updating… while any loads. */
 function UpdatedLine({ status }: { status: PanelStatusStore }) {
   const { updatedAt, updating } = usePanelStatus(status);
-  const text = updating ? "Updating…" : updatedAt !== null ? `Updated ${clockText(updatedAt)}` : null;
-  return <p className={s.updated} data-updating={updating || undefined}>{text}</p>;
+  const text = updating ? "Updating…" : updatedAt !== null ? `Read ${clockText(updatedAt)}` : null;
+  return <span className={s.updated} data-updating={updating || undefined}>{text}</span>;
 }
 
 /**
@@ -563,6 +578,10 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   useLayoutEffect(() => {
     if (wasEditing.current && !isEditing) {
       setAskDiscard(null);
+      if (conflictSeen.current) {
+        conflictSeen.current = false;
+        void refreshAfterDashboardChange(client);
+      }
       setSearching(false);
       setRailFocus(null);
       editButton.current?.focus();
@@ -676,6 +695,9 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
   // The conflict review closed because the draft itself was refused (422): the keyboard goes to
   // Show in JSON, or Save dashboard.
   const conflictShown = editor.conflict !== null;
+  // A conflict means the saved dashboard moved on: when this edit ends, the tree and this page read it again.
+  const conflictSeen = useRef(false);
+  if (conflictShown) conflictSeen.current = true;
   const hadConflict = useRef(conflictShown);
   const showInJson = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -916,15 +938,22 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     if (out.alert_changes.length > 0) reviews.enqueue(out.alert_changes, { focus: dashboardTab });
   };
   const copyAction: MenuAction = { label: "Copy dashboard…", onSelect: () => setAsking("copy") };
+  // On a phone the header keeps tabs, the time range and this menu; the rest of the row waits here.
+  const phone = usePhone();
+  const phoneActions: MenuAction[] = !phone ? [] : [
+    { label: "Refresh now", onSelect: refreshNow },
+    { label: "Copy link", onSelect: () => { void copyAddress(); } },
+    { label: ready ? "Copy to edit" : "Edit", onSelect: operator && !copyToEdit.busy ? edit : undefined },
+  ];
   const exportAction: MenuAction = { label: "Export as JSON", onSelect: () => { setUpdatedText(null); exporter.run("dashboard", dashboard.id, dashboard.title); } };
-  const actions: MenuAction[] = !operator ? [exportAction] : ready ? [copyAction, exportAction] : [
+  const actions: MenuAction[] = [...phoneActions, ...(!operator ? [exportAction] : ready ? [copyAction, exportAction] : [
     { label: "Rename…", onSelect: rename },
     copyAction,
     exportAction,
     ...(ownerName ? [{ label: `Import a dashboard into ${ownerName}…`, onSelect: () => openInNewTab({ page: "import", target: { kind: dashboard.owner_kind, id: dashboard.owner_id } }) }] : []),
     ...(origin ? [{ label: "Update from source…", onSelect: askUpdate }] : []),
     { label: "Delete dashboard…", danger: true, onSelect: () => setAsking("delete") },
-  ];
+  ])];
   const client = useQueryClient();
   // Gone: its draft (whoever wrote it: the reader asked for it to go) and every edit session on
   // it, then the tab shows its owner, with the keyboard on the owner's heading.
@@ -955,17 +984,17 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
         timeControl={<TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
           note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />}
-        refreshControl={<RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
+        refreshControl={<><RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => {
             replace({ refresh: r });
             // In edit mode the interval is part of the draft, so Save keeps it with the dashboard.
             if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
-          }} />}
+          }} /><UpdatedLine status={ctx.status} /></>}
         editRef={editButton} canEdit={operator} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
         badge={editing ? <EditingPill /> : undefined}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
         afterTitle={offer.draft && !editing
-          ? <DraftBanner draft={offer.draft} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}
+          ? <DraftBanner draft={offer.draft} current={dashboard.spec} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}
               restoreRef={restoreButton} asked={askedDraft} />
           : undefined}
         editControls={editing
@@ -997,7 +1026,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
       <p className={s.transferDone} role="status">{updatedText ?? ""}</p>
       {showRefusal && <p className={s.copyProblem} role="alert">{UPDATE_REFUSED}</p>}
       {editing && conflict !== null && (
-        <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} saving={editor.saving} error={otherError}
+        <SaveConflict version={conflict} saved={dashboard} draft={editing.draft} base={editing.base} saving={editor.saving} error={otherError}
           onSaveOver={(version, base) => { void editor.saveOver(version, base); }} />
       )}
       {editing && conflict === null && otherError && !(tab === "json" && otherError.message === JSON_SAVE_REFUSED)
@@ -1029,7 +1058,6 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         <DiscardDialog title={editing.base.title || dashboard.title} restoreFocusTo={askDiscard}
           onCancel={() => setAskDiscard(null)} onDiscard={() => editor.discard()} />
       )}
-      <UpdatedLine status={ctx.status} />
       {!ready && <OriginLine dashboardId={dashboard.id} />}
       {ready && <ReadyNote dashboard={dashboard} quiet={ctx.sourcesDown !== null} />}
       <div role="tabpanel" id={ids.panel} aria-labelledby={ids.tab} className={s.content}>

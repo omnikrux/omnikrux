@@ -11,8 +11,7 @@ export const isDown = (a: MailAccount) => a.state === "unreachable" || a.status.
 export function updatedText(a: MailAccount, now: Date): string | null {
   if (!a.status.updated_at) return null;
   const secs = Math.max(0, Math.floor((now.getTime() - new Date(a.status.updated_at).getTime()) / 1000));
-  if (secs < 5) return "Updated just now";
-  return secs < 60 ? `Updated ${secs} s ago` : `Updated ${Math.floor(secs / 60)} min ago`;
+  return secs < 60 ? "Updated just now" : `Updated ${Math.floor(secs / 60)} min ago`;
 }
 
 /** What is wrong with each account, above the list; an account that works says nothing. */

@@ -32,6 +32,9 @@ export const SYNONYMS: readonly (readonly string[])[] = [
 ];
 
 // "by namespace", "per node": the labels a grouping word can be, best first.
+/** Splits that can draw hundreds of lines: a new panel asks for the largest ones. */
+const TOP_SPLIT = new Set(["pod", "container"]);
+const TOP_N = 10;
 const SPLIT_ALIASES: Record<string, string[]> = { namespace: ["namespace"], pod: ["pod"], node: ["node", "instance"], container: ["container"] };
 // Metric families whose labels are known without the source listing its series (a big cluster's
 // catalog has none), so a grouping word still works there.
@@ -233,7 +236,7 @@ export function findPanels(index: FinderIndex, text: string, limit = FINDER_MAX_
     const split = splitWord !== null && e.metric ? splitLabel(splitWord, e.metric) : null;
     const preferred = split !== null && PREFERRED_SPLIT.has(e.metric!.name) ? (e.metric!.name.startsWith("node_") ? 5 : 4) : 0;
     const base = p + preferred - (splitWord !== null && split === null ? 3 : 0);
-    const by = split === null ? "" : ` by ${split}`;
+    const by = split === null ? "" : ` by ${split}${TOP_SPLIT.has(split) ? `, top ${TOP_N}` : ""}`;
     const m = e.metric;
     const timing = m !== null && /duration|latency|seconds/.test(m.name);
     const put = (kind: Kind, bonus: number, title: string) => {
@@ -305,7 +308,9 @@ function write(index: FinderIndex, s: Scored, quantile: number): Candidate {
     // cAdvisor also reports each pod's and namespace's own total: summing those would count twice.
     const inner = s.split !== null && m.name.startsWith("container_") && !m.name.startsWith("container_network_") && (m.labels.length === 0 || m.labels.includes("container"))
       ? [{ label: "container", op: "!=" as const, value: "" }] : [];
-    const expr = writeMetricQuery(m, s.split, {}, quantile, inner);
+    const written = writeMetricQuery(m, s.split, {}, quantile, inner);
+    // A pod or container split can draw hundreds of lines: only the largest few.
+    const expr = s.split !== null && TOP_SPLIT.has(s.split) ? `topk(${TOP_N}, ${written})` : written;
     return { key: `${s.kind}:${m.name}`, title: s.title, subtitle, expr, ...from };
   }
   const base = { sourceType: "loki" as const, sourceId: e.sourceId, legend: "" };

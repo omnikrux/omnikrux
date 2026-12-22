@@ -32,7 +32,7 @@ describe("Groups", () => {
     expect(post.body).toEqual({ name: "Everything dev", project_ids: ["p1", "p2"] });
     expect(await screen.findByRole("heading", { name: "Everything dev" })).toBeTruthy();
     const shortcuts = screen.getByRole("list", { name: "Projects in this group" });
-    expect(within(shortcuts).getAllByRole("button").map((b) => b.textContent)).toEqual(["↗Dev", "↗Stage"]);
+    expect(within(shortcuts).getAllByRole("button").map((b) => b.textContent?.replace(/(not checked|up|down)$/, ""))).toEqual(["↗Dev", "↗Stage"]);
     expect(screen.getByText("No group dashboards yet. A group dashboard runs each panel once per project in the group.")).toBeTruthy();
     // The shortcut opens the project as it is.
     await user.click(within(shortcuts).getByRole("button", { name: /Dev/ }));
