@@ -599,7 +599,7 @@ it("scope token tooltips follow the active split pane", async () => {
   const peerWatch = FakeWebSocket.instances.find(ws => ws.params.get("kind") === "deployments.apps")!;
   const message = "West cluster is unavailable";
   act(() => peerWatch.emit({ type: "cluster_status", cluster_id: west.id, state: "error", message }));
-  expect(await within(peerPane).findByText(message)).toBeTruthy();
+  expect(await within(peerPane).findByTitle(message)).toBeTruthy();
   const activeToken = screen.getByTestId("scope-token");
   expect(activeToken.textContent).toContain(east.name);
   expect(activeToken.title).toContain(east.cloud!.account_name);
