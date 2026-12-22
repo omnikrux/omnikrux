@@ -19,13 +19,7 @@
 .mono { font-family: var(--okx-font-code); }
 
 /* Briefing */
-.mix { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--okx-surface-3); gap: 2px; }
-.mix span { display: block; min-width: 4px; }
-.leg { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 18px; color: var(--okx-text-muted); font-size: 12.5px; }
-.leg span { display: inline-flex; align-items: center; gap: 6px; }
-.leg i, .sev i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
-.leg b { color: var(--okx-text); font-variant-numeric: tabular-nums; }
-.cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; align-items: start; }
+.sev i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 .tablewrap { overflow-x: auto; }
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl th { text-align: left; padding: 6px 10px; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); border-bottom: 1px solid var(--okx-border); white-space: nowrap; }
@@ -42,13 +36,8 @@
 .box + .box { margin-top: 10px; }
 .box h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
 .dashed { background: none; border-style: dashed; border-color: var(--okx-border-strong); }
-.rl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin-bottom: 10px; align-items: center; }
-.rl > span:first-child { overflow-wrap: anywhere; }
-.rl .bar { grid-column: 1 / -1; height: 5px; border-radius: 999px; background: var(--okx-surface-3); overflow: hidden; }
-.rl .bar span { display: block; height: 100%; }
 .score { font-weight: 700; font-variant-numeric: tabular-nums; }
 .score[data-g="good"] { color: var(--okx-success); } .score[data-g="mid"] { color: var(--okx-warning); } .score[data-g="bad"] { color: var(--okx-danger); } .score[data-g="none"] { color: var(--okx-text-faint); }
-.partly { font-size: 11.5px; color: var(--okx-warning); }
 .empty { padding: 22px 0; color: var(--okx-text-muted); max-width: 60ch; line-height: 1.5; }
 .empty b { display: block; color: var(--okx-text); font-size: 14px; margin-bottom: 4px; }
 .empty button { margin-top: 12px; }
@@ -98,7 +87,7 @@
 .h3 { margin: 28px 0 8px; font-size: 15px; font-weight: 600; }
 
 @container (max-width: 860px) {
-  .cols, .pg { grid-template-columns: minmax(0, 1fr); }
+  .pg { grid-template-columns: minmax(0, 1fr); }
   .rail2 { position: static; }
 }
 @container (max-width: 560px) {

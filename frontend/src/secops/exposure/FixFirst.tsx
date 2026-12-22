@@ -33,7 +33,7 @@ export function whyChips(f: FixItem, loaded: boolean) {
 export function group(items: FixItem[]): FixItem[][] {
   const by = new Map<string, FixItem[]>();
   for (const f of items) {
-    const k = f.check && f.place ? `${f.check}|${f.title}|${f.place.split("/")[0]}` : f.id;
+    const k = f.check && f.place ? `${f.check}|${f.title}|${f.severity}|${f.place.split("/")[0]}` : f.id;
     by.set(k, [...(by.get(k) ?? []), f]);
   }
   return [...by.values()];
@@ -56,7 +56,7 @@ const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, str
 /** Overview's top block: the few findings that matter most, each opens to the fix. */
 export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, onOpenFix, names }: Props) {
   const [open, setOpen] = useState<string | null>(null);
-  const [group_, setGroup] = useState<string | null>(null);
+  const [openGroup, setGroup] = useState<string | null>(null);
   const line = exploitLine(data.exploit_data);
   const toggle = (id: string) => { const n = open === id ? null : id; setOpen(n); onExpand(n); };
   return (
@@ -75,7 +75,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
               </div>
             );
             if (g.length === 1) return one(f);
-            const all = group_ === f.id;
+            const all = openGroup === f.id;
             return (
               <div className={e.item} role="listitem" key={f.id}>
                 <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row({ ...f, place: f.place?.split("/")[0], path: "" }, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, ${g.length} ${noun(g)}`)}</button>

@@ -27,7 +27,7 @@ import {
   useFinding, useFindings, useOpenFix, useReopen, useRepos, useScan, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
-import { useExposure } from "./exposure/api";
+import { useExposure, useFixFirst } from "./exposure/api";
 import { useIdentity } from "./identity/api";
 import { useImages } from "./images/api";
 import type { Gap } from "../design/Coverage";
@@ -75,8 +75,8 @@ export default function SecopsApp() {
   const findings = (open.data?.findings ?? []).map(f => toFinding(f, now, clusterNames(cl.data)));
   const scanView = toScan(connections, repoRows.filter(r => r.score !== null).length);
   const loading = conns.isPending;
-  const identity = useIdentity(), exposure = useExposure(), images = useImages();
-  const down: Gap[] = ([["Clusters", "clusters", cl], ["Identity", "identity", identity], ["Exposure", "exposure", exposure], ["Images", "images", images]] as const)
+  const identity = useIdentity(), exposure = useExposure(), images = useImages(), fixFirst = useFixFirst();
+  const down: Gap[] = ([["Clusters", "clusters", cl], ["Identity", "identity", identity], ["Exposure", "exposure", exposure], ["Fix first", "exposure", fixFirst], ["Images", "images", images]] as const)
     .flatMap(([name, page, q]) => q.error ? [{ name, why: failure(q.error), href: `#/secops/${page}`, kind: "unreachable" as const }] : []);
   // Only once every answer is in: a source still loading is not a source that was read.
   const sources = repos.data && open.data && [cl, identity, exposure, images].every(q => q.data || q.error)
