@@ -4,7 +4,7 @@ import { useNeeds } from "../../api/useNeeds";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { focusField, invalidProps, type FormError } from "../Panel";
+import { focusField, invalidProps, useDiscardGuard, type FormError } from "../Panel";
 import { longDay } from "../time";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -49,6 +49,8 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   const needs = useNeeds("calendar", "operator", "Calendar");
   const [form, setForm] = useState<ChecklistIn>(existing ? { title: existing.title, label: existing.label, steps: existing.steps, schedule: existing.schedule, during_freeze: existing.during_freeze } : blank());
   const [error, setError] = useState<FormError | null>(null);
+  const first = useRef(JSON.stringify(form));
+  const guard = useDiscardGuard(JSON.stringify(form) !== first.current, onDone);
   const top = useRef<HTMLFormElement>(null);
   // On a narrow screen the form sits below the list: bring it into view.
   useEffect(() => { top.current?.scrollIntoView?.({ block: "nearest" }); }, []);
@@ -152,10 +154,19 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
       )}
       </fieldset>
       </div>
+      {guard.asking && (
+        <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
+          <span>Close without saving? Your changes will be lost.</span>
+          <div className={styles.row}>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
+            <button type="button" className={styles.btn} autoFocus onClick={guard.keep}>Keep editing</button>
+          </div>
+        </div>
+      )}
       <div className={`${styles.row} ${styles.wrap}`}>
         <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save checklist</button>
         {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
-        <button type="button" className={styles.btn} onClick={onDone}>Close</button>
+        <button type="button" className={styles.btn} onClick={guard.close}>Close</button>
       </div>
     </form>
   );

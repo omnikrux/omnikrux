@@ -387,7 +387,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       <div className={styles.top}>
         <div className={styles.views} role="tablist" aria-label="Calendar sections">
           {TABS.map(t => (
-            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => setTab(t)}>
+            <button key={t} role="tab" type="button" className={styles.tab} aria-selected={t === tab} ref={el => { if (t === tab) el?.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => { if (t !== tab && !askToDiscard(() => setTab(t))) setTab(t); }}>
               {t}{t === "Board" && overdue > 0 && <span className={styles.badge}>{overdue} overdue</span>}
             </button>
           ))}

@@ -4,6 +4,7 @@ import { failure } from "../../api/http";
 import { saveColumns } from "../api/client";
 import type { BoardColumn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { useDiscardGuard } from "../Panel";
 import w from "./Workflow.module.css";
 
 interface Draft { id: string; key: string | null; name: string }
@@ -76,12 +77,13 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const remaining = (c: Draft) => draft.filter(x => x.key && x.id !== c.id);
 
   const changed = draft.length !== columns.length || draft.some((c, i) => c.key !== columns[i]?.key || c.name !== columns[i]?.name);
-  const [discarding, setDiscarding] = useState(false);
+  const guard = useDiscardGuard(changed, onClose);
+  const discarding = guard.asking;
   useEffect(() => { root.current?.querySelector<HTMLElement>("[data-name]")?.focus(); }, []); // so Escape works at once
-  const cancel = () => { if (changed) setDiscarding(true); else onClose(); };
+  const cancel = guard.close;
 
   return (
-    <div className={w.edit} ref={root} onKeyDown={e => { if (e.key === "Escape" && !busy && !confirming) { e.stopPropagation(); if (discarding) setDiscarding(false); else cancel(); } }}>
+    <div className={w.edit} ref={root} onKeyDown={e => { if (e.key === "Escape" && !busy && !confirming) { e.stopPropagation(); if (discarding) guard.keep(); else cancel(); } }}>
       <div className={w.bar}>
         <button type="button" className={styles.btn} onClick={add} disabled={draft.length >= 12}>+ Add column</button>
         {(error ?? problem) && <p role="alert" className={styles.err}>{error ?? problem}</p>}
@@ -93,8 +95,8 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
         <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
           <span>Close without saving? Your changes to the workflow will be lost.</span>
           <div className={styles.row}>
-            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onClose}>Close without saving</button>
-            <button type="button" className={styles.btn} autoFocus onClick={() => setDiscarding(false)}>Keep editing</button>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
+            <button type="button" className={styles.btn} autoFocus onClick={guard.keep}>Keep editing</button>
           </div>
         </div>
       )}

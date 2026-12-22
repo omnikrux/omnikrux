@@ -52,6 +52,24 @@ describe("Recurring checklists", () => {
     expect(screen.getByText(/Last: Fri 25 Dec 2026/)).toBeTruthy();
   });
 
+  it("asks before a tab click or Back throws away typed text, and not for an untouched editor", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true"));
+    await userEvent.click(screen.getByRole("tab", { name: "Checklists" }));
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.type(screen.getByLabelText("Checklist name"), "Half typed");
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Checklists" }).getAttribute("aria-selected")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Half typed");
+    await userEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true"));
+  });
+
   it("puts the cursor in the step that Add step adds (R12)", async () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "New" }));

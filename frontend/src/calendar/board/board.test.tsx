@@ -294,6 +294,20 @@ describe("Workflow editing", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
   });
 
+  it("asks before Back throws away typed text in the workflow editor, and not when untouched", async () => {
+    tasks = [mk("t2", "Plain", "todo")];
+    await edit();
+    location.hash = "#/calendar/week/2026-01-05";
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+    location.hash = "#/calendar/week/2026-01-06";
+    await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
+    await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
+    location.hash = "#/calendar/week/2026-01-05";
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Name of column 2") as HTMLInputElement).value).toMatch(/x$/);
+  });
+
   it("renames, adds before Done and removes Waiting, asking where its tasks go", async () => {
     tasks = [mk("t1", "On hold", "waiting"), mk("t2", "Plain", "todo")];
     await edit();
