@@ -106,6 +106,14 @@ export function nextSlot(at: Date, zone: string): { day: string; time: string } 
   return { day: iso(q.y, q.m, q.d), time: `${two(q.h)}:${two(q.min)}` };
 }
 
+/** The next full hour inside working hours (09:00 to 17:00): early on it is 09:00, after 16:00 it is 09:00 the next day. */
+export function nextWorkHour(at: Date, zone: string): { day: string; time: string } {
+  const p = zonedParts(at, zone);
+  const day = iso(p.y, p.m, p.d);
+  if (p.h + 1 > 17) return { day: addDays(day, 1), time: "09:00" };
+  return { day, time: `${two(Math.max(9, p.h + 1))}:00` };
+}
+
 /** A local day and "HH:MM" plus minutes, as a local day and "HH:MM" (the wall clock moves; DST shifts are ignored). */
 export function plusMinutes(day: string, time: string, minutes: number): { day: string; time: string } {
   const t = new Date(`${day}T${time}:00Z`).getTime() + minutes * 60000;

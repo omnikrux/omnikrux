@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventOut } from "./api/types";
-import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
+import { agoText, fromZoned, isStale, layoutLanes, monthGrid, nextSlot, nextWorkHour, placeEvent, plusMinutes, shiftedTimes, snapDelta, snapResize, snapResizeStart, snapStep, weekStart } from "./time";
 
 const base = { key: "a/b/c", calendar: "a/b", id: "c", series_id: null, title: "x", description: null };
 const allDay = (start: string, end: string): EventOut => ({ ...base, start, end, all_day: true });
@@ -35,6 +35,9 @@ describe("calendar time", () => {
     expect(nextSlot(new Date("2026-12-03T11:37:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "12:00" });
     expect(nextSlot(new Date("2026-12-03T11:00:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "11:30" });
     expect(nextSlot(new Date("2026-12-03T23:45:00Z"), "UTC")).toEqual({ day: "2026-12-04", time: "00:00" });
+    expect(nextWorkHour(new Date("2026-12-03T11:37:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "12:00" });
+    expect(nextWorkHour(new Date("2026-12-03T05:10:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "09:00" });
+    expect(nextWorkHour(new Date("2026-12-03T22:10:00Z"), "UTC")).toEqual({ day: "2026-12-04", time: "09:00" });
     expect(plusMinutes("2026-12-03", "12:00", 60)).toEqual({ day: "2026-12-03", time: "13:00" });
     expect(plusMinutes("2026-12-03", "23:30", 60)).toEqual({ day: "2026-12-04", time: "00:30" });
   });

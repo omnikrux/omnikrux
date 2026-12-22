@@ -136,12 +136,14 @@ describe("Calendar defaults, filters and moving", () => {
     serve({ events: { calendars: [cal()], events: [ev(), ev({ key: "acc_g/ops/e2", id: "e2", title: "Lunch", status: "declined" })] }, tasks: { tasks: [], labels: [] } });
     show();
     expect(await screen.findByRole("button", { name: /Lunch/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /^Show/ }));
     await userEvent.click(screen.getByLabelText("Hide declined"));
     expect(screen.queryByRole("button", { name: /Lunch/ })).toBeNull();
     await userEvent.type(screen.getByLabelText("Search calendar"), "zzz");
     expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
     cleanup();
     show();
+    await userEvent.click(await screen.findByRole("button", { name: /^Show/ }));
     expect((await screen.findByLabelText("Hide declined") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Search calendar") as HTMLInputElement).value).toBe("zzz");
     // The kept search is said on the grid, not only in the side panel (R2).
@@ -154,8 +156,9 @@ describe("Calendar defaults, filters and moving", () => {
     serve({ events: { calendars: [cal()], events: [ev()] }, tasks: { tasks: [task], labels: [] } });
     show();
     expect(await screen.findByRole("button", { name: /Standup/ })).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Events" }));
-    await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Show/ }));
+    await userEvent.click(screen.getByLabelText("Events"));
+    await userEvent.click(screen.getByLabelText("Tasks"));
     expect(screen.queryByRole("button", { name: /Standup/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Task: Patch/ })).toBeNull();
   });

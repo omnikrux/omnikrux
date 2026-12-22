@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import styles from "../Calendar.module.css";
 import { clocksOf, layoutLanes, MIN_BLOCK, MIN_MINUTES, snapDelta, snapResize, snapResizeStart, zonedParts, type Placed, type Resize } from "../time";
-import type { EventOut, WindowOut } from "../api/types";
-import { AllDayCell, dayItems, EventChip, rotaSegments, WindowChip, weekdayIndex, type ViewData } from "./items";
+import type { EventOut } from "../api/types";
+import { AllDayCell, dayItems, EventChip, weekdayIndex, type ViewData } from "./items";
+import WeekStrip from "./WeekStrip";
 
 const HOUR = 52;
 const LINE = 15;
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const dayName = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-type Block = { part: Placed } & ({ event: EventOut; w?: undefined } | { w: WindowOut; event?: undefined });
+type Block = { part: Placed; event: EventOut };
 const two = (n: number) => String(n).padStart(2, "0");
 
 interface Drag { key: string; days: number; minutes: number; resize: Resize; width: number }
@@ -26,7 +27,6 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   // The day starts at 08:00 on screen; the hours before it are a scroll up.
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR - 10; }, []);
-  const bands = rotaSegments(d, days);
   const slot = (day: string, e: { target: EventTarget; currentTarget: HTMLElement; clientY: number }) => {
     if (e.target !== e.currentTarget || !d.onSlot) return;
     const minutes = Math.min(23 * 60 + 30, Math.floor(((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR) * 2) * 30);
@@ -88,24 +88,19 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
               </div>
             ))}
           </div>
-          {bands.length > 0 && (
-            <div className={styles.bandRow}>
-              <span className={styles.rowLab}>On call</span>
-              {bands.map(b => <div key={b.from} className={`${styles.band} ${b.cover ? styles.bandCover : styles.bandOn}`} style={{ gridColumn: `${b.from + 2} / span ${b.span}` }} title={`On call: ${b.who}`}>{b.who}</div>)}
-            </div>
-          )}
+          <WeekStrip d={d} days={days} items={items} />
           <div className={styles.allDay}>
             <span className={styles.rowLab}>All day</span>
-            {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].freezes.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid /></div>)}
+            {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid /></div>)}
           </div>
         </div>
         <div className={styles.hours}>
           <div className={styles.hourLabels}>{Array.from({ length: 24 }, (_, h) => <span key={h}>{h === 0 ? "" : `${two(h)}:00`}</span>)}</div>
           {days.map((day, i) => {
-            const blocks: Block[] = [...items[i].timed.map(({ event, part }) => ({ event, part })), ...items[i].maint.map(({ w, part }) => ({ w, part }))];
+            const blocks: Block[] = items[i].timed;
             const lanes = layoutLanes(blocks.map(b => b.part));
             return (
-              <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
+              <div key={day} className={styles.col} data-today={day === d.today} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
                 {blocks.map((b, k) => {
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;
                   const moving = b.event && drag?.key === b.event.key ? drag : null;
@@ -116,12 +111,12 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
                   const movable = !!b.event && !!d.onShift && d.writable[b.event.calendar] === true && !b.event.guests?.length;
                   return (
-                    <div key={b.event?.key ?? b.w?.id} className={styles.lane} data-dragging={moving ? true : undefined}
+                    <div key={b.event.key} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
                       onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined} onLostPointerCapture={b.event ? cancel : undefined}
                       onPointerLeave={b.event ? e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); } : undefined}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
-                      {b.event ? <EventChip d={d} e={b.event} timed keys="grid" /> : <WindowChip d={d} w={b.w} at={b.part.top} />}
+                      <EventChip d={d} e={b.event} timed keys="grid" />
                       {movable && startsHere && <div className={`${styles.handle} ${styles.handleTop}`} title="Drag the top edge to change the start" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, "start"); }} />}
                       {movable && endsHere && <div className={styles.handle} title="Drag the bottom edge to change the end" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, true); }} />}
                     </div>

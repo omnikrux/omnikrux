@@ -16,6 +16,8 @@ export interface ViewData {
   names: Record<string, string>;
   tasks: TaskOut[];
   windows: WindowOut[];
+  /** True when the freezes and maintenance could not be read: the week strip then says so instead of showing none. */
+  windowsFailed?: boolean;
   /** undefined when the rota could not be loaded: the views then say nothing about who is on call. */
   rota: ShiftOut[] | undefined;
   /** Me's days off: all-day blocks, shown with the rota. */
@@ -180,7 +182,7 @@ export const PtoChip = ({ p, named = true }: { p: PtoOut; named?: boolean }) => 
 export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
   return (
     <>
-      {items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
+      {!grid && items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
       {items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />)}
       {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />)}
       {items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />)}
