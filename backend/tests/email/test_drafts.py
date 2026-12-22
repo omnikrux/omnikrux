@@ -119,7 +119,7 @@ async def test_resaving_over_a_draft_that_is_gone_carries_nothing(graph_app):
         "/api/email/drafts",
         data={"account_id": "acc_1", "draft_id": did, "body": "Hi", "keep": ["a.txt"]},
     )
-    assert again.status_code in (200, 404)
+    assert again.status_code in (200, 404, 409)
     assert again.status_code != 500
 
 
@@ -161,3 +161,14 @@ async def test_a_draft_of_a_mailbox_the_person_cannot_use_is_still_refused(graph
         data={"account_id": "acc_other", "draft_id": "x", "body": "x"},
     )
     assert answer.status_code == 404
+
+
+async def test_a_second_tab_saving_over_a_replaced_draft_is_told_and_leaves_no_second_draft(graph_app):
+    did = await draft(graph_app)
+    await draft(graph_app, draft_id=did, body="First tab")  # replaces it
+    late = await graph_app.post(
+        "/api/email/drafts", data={"account_id": "acc_1", "draft_id": did, "body": "Second tab"}
+    )
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "draft_changed"
+    assert late.json()["detail"]["message"] == "This draft was changed in another tab."
+    assert len(drafts(graph_app)) == 1

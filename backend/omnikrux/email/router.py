@@ -205,7 +205,7 @@ async def list_accounts(request: Request) -> dict:
                 },
             }
         )
-    return {"accounts": out}
+    return {"accounts": out, "attachment_limit": compose.LIMIT}
 
 
 @router.post("/accounts/{account_id}/refresh", status_code=202)
@@ -1001,8 +1001,11 @@ async def save_draft(
                 head = await asyncio.to_thread(mail.parse, await provider.draft(draft_id))
                 if head["In-Reply-To"]:
                     thread = (str(head["In-Reply-To"]), str(head["References"] or ""))
-            except (ProviderError, mail.Unreadable):
-                pass  # an old draft that is gone or unreadable has no thread to keep
+            except ProviderError as problem:
+                if problem.code == "not_found":  # another tab already replaced or removed it
+                    raise fail(409, "draft_changed", "This draft was changed in another tab.") from None
+            except mail.Unreadable:
+                pass  # an unreadable old draft has no thread to keep
         original = None
         if reply_to and mode != "new":
             try:
@@ -1032,7 +1035,7 @@ async def save_draft(
         else:
             saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
-        raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
+        raise fail(422, "invalid_address", f'"{error}" is not an email address.') from None
     except mail.Unreadable as error:
         raise fail(422, "unreadable", str(error)) from None
     except ValueError:  # a line break in the subject or a bad content type

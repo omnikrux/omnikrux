@@ -174,3 +174,11 @@ async def test_two_sends_of_one_draft_send_once(graph_app):
     first, second = await asyncio.gather(send(graph_app, did), send(graph_app, did))
     assert sorted([first.status_code, second.status_code]) == [204, 409]
     assert len(graph_app.graph.sent) == 1
+
+
+def test_a_person_never_reads_the_servers_host_and_port():
+    from omnikrux.email.send import for_people
+
+    said = for_people("Couldn't reach the mail server at host.docker.internal:18026.", "a@x.org")
+    assert said == "Couldn't reach the mail server for a@x.org." and "18026" not in said
+    assert "465" not in for_people("Couldn't make a secure connection to smtp.x.org:465.", "a@x.org")
