@@ -92,7 +92,8 @@ export function ClusterTile({ territory: t, now, go }: { territory: Territory; n
   // One request per cluster covers both counts; a count that cannot be read shows no number, never 0.
   const counts = useKindCounts([cluster.id], ["events", "nodes"], t.state === "ready");
   const nodes = counts["nodes"] ?? cluster.node_count;
-  const pools = clusterPoolSummary(cluster) ?? (nodes !== null ? `${nodes} ${nodes === 1 ? "node" : "nodes"}` : null);
+  const nodeText = nodes !== null ? `${nodes} ${nodes === 1 ? "node" : "nodes"}` : null;
+  const pools = cluster.source === "cloud" ? clusterPoolSummary(cluster) ?? nodeText : nodeText;
   const where = bandLocation(cluster);
   const version = cluster.kubernetes_version && `v${cluster.kubernetes_version.replace(/^v/, "")}`;
   return <article aria-label={cluster.name} className={`${s.tile} ${pc[provider]}${down ? ` ${s.unhealthy}` : ""}`}>
