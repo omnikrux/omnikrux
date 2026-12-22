@@ -125,6 +125,14 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .empty { margin: auto; max-width: 520px; padding: 32px 36px; display: grid; gap: 8px; justify-items: start; }
 .empty p { margin: 0; line-height: 1.55; }
 .empty .btn { margin-top: 10px; }
+.empty:has(.tiles) { max-width: 640px; width: 100%; box-sizing: border-box; }
+.tiles { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 6px 0; }
+.tile { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--okx-border); border-top: 3px solid var(--c); border-radius: 12px; background: var(--okx-surface-2); color: var(--okx-text); text-decoration: none; }
+@media (max-width: 480px) { .empty:has(.tiles) { padding: 20px 14px; } }
+.tile b { font-weight: 650; }
+.tile span { color: var(--okx-text-muted); font-size: 12.5px; }
+.tile:hover { background: var(--okx-surface-3); }
+.tile:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 
 /* Resource panel */
 .panel { position: fixed; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100vw - 20px)); z-index: 41; display: flex; flex-direction: column; background: var(--okx-surface-1); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); overflow: hidden; }

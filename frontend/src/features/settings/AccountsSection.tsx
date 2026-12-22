@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import type { CloudAccount } from "../../api/types";
@@ -11,7 +11,7 @@ import { ConnectAccountDialog } from "./ConnectAccountDialog";
 import { EditAccountDialog } from "./EditAccountDialog";
 import { LoginsSection } from "./LoginsSection";
 import { SettingsRemovalDialog } from "./RemoveClusterDialog";
-import { CLOUD_PROVIDERS } from "./cloudProviders";
+import { CLOUD_PROVIDERS, connectAsked, connectDone } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
 import h from "./HubSettings.module.css";
 import { RowMenu, SettingsCard, SettingsPage, SettingsSection, pageStyles as ps } from "./page";
@@ -70,7 +70,11 @@ export function AccountsSection() {
   const logins = useCliLogins();
   const heading = useRef<HTMLHeadingElement>(null);
   const now = useNow(30_000);
+  // Cloud's first page sends people here with a provider chosen; once connected they get a way back.
+  const [asked, setAsked] = useState(connectAsked);
+  useEffect(connectDone, []); // the choice is for one visit; leaving without closing must not reopen the dialog later
   const [connecting, setConnecting] = useState(false);
+  const [fromCloud, setFromCloud] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<CloudAccount | null>(null);
   const target = accounts.data?.find(account => account.id === removing?.id) ?? removing;
@@ -84,6 +88,7 @@ export function AccountsSection() {
     <LoginsSection logins={logins.data ?? []} />
     {accounts.isPending && <p className={s.muted}>Loading cloud accounts…</p>}
     {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" data-reads onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
+    {fromCloud && <p className={s.muted} role="status">Connected. <a href="#/infra">Back to Cloud</a></p>}
     {accounts.data && <SettingsSection title="Connected accounts">
       <SettingsCard padded={false}>
         {accounts.data.length === 0 && <div className={ps.empty}><p>No cloud accounts yet. Connect one and the Kubernetes app finds its clusters.</p>
@@ -93,7 +98,8 @@ export function AccountsSection() {
         </div>}
       </SettingsCard>
     </SettingsSection>}
-    {connecting && <ConnectAccountDialog logins={logins.data ?? []} onClose={() => setConnecting(false)} />}
+    {(connecting || asked) && !logins.isPending && <ConnectAccountDialog logins={logins.data ?? []} initial={asked ?? undefined}
+      onConnected={() => setFromCloud(!!asked)} onClose={() => { connectDone(); setAsked(null); setConnecting(false); }} />}
     {accounts.data?.find(a => a.id === editing) && <EditAccountDialog account={accounts.data.find(a => a.id === editing)!} onClose={() => setEditing(null)} />}
     {target && <SettingsRemovalDialog provider={accountBadge(target)}
       title={`Remove the ${CLOUD_PROVIDERS[target.provider].account} ${target.name}?`}
