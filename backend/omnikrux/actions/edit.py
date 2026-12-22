@@ -127,6 +127,12 @@ def _leaves(node: object, path: str = "") -> dict[str, object]:
     return {path: node}
 
 
+def _changed_fields(before: dict, after: dict) -> list[str]:
+    """The paths that differ between two versions of an object, names only, never values."""
+    a, b = _leaves(_reviewed(before)), _leaves(_reviewed(after))
+    return sorted(f for f in a.keys() | b.keys() if a.get(f) != b.get(f) and f != "metadata.resourceVersion")
+
+
 def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live: dict) -> list[str]:
     """The amber notes of an edit whose object changed meanwhile; the same fields are named when
     the YAML the user opened (`base`) is sent too. Names only, never values."""
@@ -195,7 +201,7 @@ class EditAction:
             before=live,
             after=dry_run,
             apply_label="Save",
-            state={"body": body},
+            state={"body": body, "changed": _changed_fields(live, dry_run)},
         )
 
     async def apply(
@@ -206,4 +212,6 @@ class EditAction:
         path = spec.object_path(target.namespace, target.name)
         await call_json(ctx.api, "PUT", path, timeout=REQUEST_TIMEOUT, body=planned.state["body"])
         where = f"{target.namespace}/{target.name}" if target.namespace else target.name
-        return Applied(f"Saved {spec.kind} {where}.")
+        changed = planned.state.get("changed") or []
+        shown = ", ".join(changed[:5]) + (" and more" if len(changed) > 5 else "")
+        return Applied(f"Saved {spec.kind} {where}" + (f": changed {shown}." if shown else "."))

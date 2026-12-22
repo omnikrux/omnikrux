@@ -13,7 +13,7 @@ import {
   type KeyBinding,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, bracketMatching, codeFolding, foldEffect, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { yaml } from "@codemirror/lang-yaml";
 import { MergeView } from "@codemirror/merge";
 import { tags } from "@lezer/highlight";
@@ -34,6 +34,35 @@ export function editorKeymap(keys: EditorKeys): KeyBinding[] {
     { key: "Mod-Enter", run: () => { keys.onSubmit(); return true; } },
     { key: "Escape", run: () => { keys.onLeave(); return true; } },
   ];
+}
+
+const SERVER_KEYS = /^ {2}(uid|resourceVersion|generation|creationTimestamp|selfLink):/;
+const LAST_APPLIED = /^ {4}kubectl\.kubernetes\.io\/last-applied-configuration:/;
+
+/**
+ * The lines the server owns in an object's YAML (uid, resourceVersion, generation, creationTimestamp,
+ * the last-applied annotation), as ranges of line numbers from 1, each a run to fold away.
+ */
+export function readOnlyRuns(text: string): { from: number; to: number }[] {
+  const lines = text.split("\n");
+  const runs: { from: number; to: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const server = SERVER_KEYS.test(lines[i]);
+    if (!server && !LAST_APPLIED.test(lines[i])) continue;
+    let end = i;
+    if (!server) {
+      // A long scalar goes on over lines indented deeper than its key.
+      for (let j = i + 1; j < lines.length; j++) {
+        if (lines[j].trim() !== "" && !lines[j].startsWith("     ")) break;
+        if (lines[j].trim() !== "") end = j;
+      }
+    }
+    const last = runs[runs.length - 1];
+    if (server && last && last.to === i) last.to = end + 1;
+    else runs.push({ from: i + 1, to: end + 1 });
+    i = end;
+  }
+  return runs;
 }
 
 export function buildKit(): CodeMirrorKit {
@@ -115,6 +144,17 @@ export function buildKit(): CodeMirrorKit {
           extensions: [
             ...base,
             EditorView.lineWrapping,
+            codeFolding({
+              preparePlaceholder: (state, range) => state.doc.lineAt(range.to).number - state.doc.lineAt(range.from).number + 1,
+              placeholderDOM: (_view, onclick, lines) => {
+                const el = document.createElement("button");
+                el.type = "button";
+                el.className = "cm-collapsedLines";
+                el.textContent = `Read-only fields, ${lines} ${lines === 1 ? "line" : "lines"}. Show`;
+                el.onclick = onclick;
+                return el;
+              },
+            }),
             highlightActiveLine(),
             highlightActiveLineGutter(),
             drawSelection(),
@@ -132,6 +172,9 @@ export function buildKit(): CodeMirrorKit {
           ],
         }),
       });
+      // The server's own fields start folded; the text itself is untouched.
+      const folds = readOnlyRuns(doc).map(({ from, to }) => ({ from: editor.state.doc.line(from).from, to: editor.state.doc.line(to).to }));
+      if (folds.length) editor.dispatch({ effects: folds.map((f) => foldEffect.of(f)) });
       return { focus: () => editor.focus(), destroy: () => editor.destroy() };
     },
   };

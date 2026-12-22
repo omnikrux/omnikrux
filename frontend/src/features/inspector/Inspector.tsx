@@ -220,7 +220,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
           <Across from="kubernetes" object={acrossOf(row)} />
         </>
       )}</Loaded>}
-      {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} onEdit={change.canEdit ? change.edit : undefined} note={yamlNote(row.kind)} />}</Loaded>)}
+      {tab === "YAML" && (editor ?? <Loaded q={yaml}>{(y) => <YamlView yaml={y} note={yamlNote(row.kind)} />}</Loaded>)}
       {tab === "Metrics" && <MetricsView clusterId={row.cluster_id} ns={ns} name={row.name} podStatus={typeof row.columns.status === "string" ? row.columns.status : undefined} />}
       {tab === "Events" && (
         <Loaded q={describe}>
@@ -308,7 +308,7 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
       {tab === "YAML" &&
         (editor ?? (
           <Loaded q={yaml}>
-            {(y) => <YamlView yaml={y} label={`${row.kind} YAML`} onEdit={change.canEdit ? change.edit : undefined} note={yamlNote(row.kind)} />}
+            {(y) => <YamlView yaml={y} label={`${row.kind} YAML`} note={yamlNote(row.kind)} />}
           </Loaded>
         ))}
       {tab === "Metrics" && nodes && <NodeMetricsView clusterId={row.cluster_id} name={row.name} />}

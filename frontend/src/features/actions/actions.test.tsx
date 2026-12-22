@@ -1315,20 +1315,13 @@ describe("focus after a tool closes", () => {
     expect(document.activeElement).toBe(button("Edit", tools()));
   });
 
-  it("discard after the YAML view's own edit button lands on the YAML tab", async () => {
+  it("the YAML tab has no second Edit button, only the toolbar one", async () => {
     details();
     fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
     const panel = screen.getByRole("tabpanel");
-    const edit = await within(panel).findByRole("button", { name: "Edit" });
-    edit.focus();
-    fireEvent.click(edit);
-    const area = await screen.findByLabelText("Edit Deployment YAML");
-    await waitFor(() => expect(document.activeElement).toBe(area));
-    fireEvent.keyDown(area, { key: "Escape" });
-    await userEvent.keyboard("{Enter}");
-    expect(screen.queryByLabelText("Edit Deployment YAML")).toBeNull();
-    notLost();
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "YAML" }));
+    await within(panel).findByLabelText("Deployment YAML");
+    expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
   });
 
   it("escape in the scale form goes back to the scale button", async () => {

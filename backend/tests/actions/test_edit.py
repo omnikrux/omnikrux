@@ -193,7 +193,7 @@ async def test_edit_apply_puts_with_resource_version_and_audits_diff(env):
     r = await apply(env, plan_id)
 
     assert r.status_code == 200, r.text
-    assert r.json()["message"] == "Saved Deployment demo/web."
+    assert r.json()["message"] == "Saved Deployment demo/web: changed spec.replicas."
     _, saved = puts(env)
     assert saved["path"] == PATH and saved["query"] == {}
     assert saved["body"]["metadata"]["resourceVersion"] == "7"
