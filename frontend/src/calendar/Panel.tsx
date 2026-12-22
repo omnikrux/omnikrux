@@ -46,6 +46,10 @@ interface Props {
  * The side panel every Calendar form shares: focus moves to the first field and comes back to the
  * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
  */
+let asker: ((after?: () => void) => boolean) | null = null;
+/** Back and links ask the open form whether it holds typed text: true means it now shows its "discard?" question and the page must stay; `after` runs only when the person then discards. */
+export const askToDiscard = (after?: () => void) => asker?.(after) ?? false;
+
 export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, locked, footer, side, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const [touched, setTouched] = useState(false);
@@ -63,6 +67,14 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
   }, []);
 
   const close = () => { if (busy) return; if (touched || dirty) setDiscard(true); else onClose(); };
+  const state = useRef({ changed: false });
+  state.current = { changed: touched || !!dirty };
+  const after = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const ask = (then?: () => void) => { if (!state.current.changed) return false; after.current = then; setDiscard(true); return true; };
+    asker = ask;
+    return () => { if (asker === ask) asker = null; };
+  }, []);
   const keys = (e: KeyboardEvent) => {
     // A centred window is modal: Tab goes round inside it.
     if (e.key === "Tab" && side && root.current) {
@@ -101,8 +113,8 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
             <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
               <span>Close without saving? Your changes will be lost.</span>
               <div className={styles.row}>
-                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onClose}>Close without saving</button>
-                <button type="button" className={styles.btn} autoFocus onClick={() => { setDiscard(false); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
+                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => { const f = after.current; after.current = undefined; onClose(); f?.(); }}>Close without saving</button>
+                <button type="button" className={styles.btn} autoFocus onClick={() => { after.current = undefined; setDiscard(false); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
               </div>
             </div>
           )}

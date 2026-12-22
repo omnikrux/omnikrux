@@ -111,6 +111,35 @@ describe("Board", () => {
     expect((screen.getByRole("button", { name: "Move Finished to Done" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("asks before an address change throws away typed text, and not for an untouched form or another app", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    const panel = await screen.findByRole("dialog", { name: "New task" });
+    const here = location.hash;
+    await userEvent.type(within(panel).getByLabelText("Title"), "Half typed");
+    location.hash = "#/calendar/week/2026-01-05";
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(location.hash).toBe(here);
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((within(screen.getByRole("dialog", { name: "New task" })).getByLabelText("Title") as HTMLInputElement).value).toBe("Half typed");
+    location.hash = "#/email"; // another app's address leaves the form alone
+    await new Promise(r => setTimeout(r, 50));
+    expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
+    location.hash = here;
+    location.hash = "#/calendar/week/2026-01-05";
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull());
+    await waitFor(() => expect(location.hash).toBe("#/calendar/week/2026-01-05"));
+  });
+
+  it("closes an untouched form when the address changes", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    await screen.findByRole("dialog", { name: "New task" });
+    location.hash = "#/calendar/week/2026-01-05";
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull());
+  });
+
   it("sends the picked reminder with chosen channels", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));

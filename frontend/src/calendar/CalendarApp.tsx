@@ -19,6 +19,7 @@ import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { distinctColours } from "./colours";
 import { parseCalendarHash, parseCalendarPlace, placeHash } from "./route";
+import { askToDiscard } from "./Panel";
 import MiniMonth from "./side/MiniMonth";
 import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, threeDays, weekStart, type Resize } from "./time";
 import { useNarrow } from "./useNarrow";
@@ -195,8 +196,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const opened = useRef<string | null>(null);
   // Where you are is in the address, so Back and Forward step through tabs, views and days; an open item adds one entry that Back closes first.
   const pushed = useRef(false);
+  const seen = useRef(window.location.hash);
   const placeSet = useRef(false);
-  const writeAddress = (kind: "pushState" | "replaceState", hash: string) => { try { window.history[kind](window.history.state, "", hash); } catch { /* shortcut: a refused write only loses a Back step */ } };
+  const writeAddress = (kind: "pushState" | "replaceState", hash: string) => { try { window.history[kind](window.history.state, "", hash); seen.current = hash; } catch { /* shortcut: a refused write only loses a Back step */ } };
   const clearLink = () => {
     jumped.current = opened.current = null;
     if (!parseCalendarHash(window.location.hash)) return;
@@ -213,6 +215,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   useEffect(() => {
     const back = () => {
       const h = window.location.hash;
+      if (!h.startsWith("#/calendar")) return; // another app's address never closes or clears a form here
+      const link = !!parseCalendarHash(h);
+      // Back and links ask a form with typed text first: the address goes back where it was and the form shows its question.
+      const stay = seen.current;
+      const onward = () => { if (link || !parseCalendarHash(stay)) window.location.hash = h; }; // from an open item, closing it already steps back
+      if (stay !== h && askToDiscard(onward)) { writeAddress("pushState", stay); return; }
+      seen.current = h;
       const p = parseCalendarPlace(h);
       if (p) { setTabState(p.tab as (typeof TABS)[number]); if (p.view) setViewState(p.view as View); if (p.day) setAnchor(p.day); }
       if (!parseCalendarHash(h)) { pushed.current = false; setPanel(null); setWinPanel(null); setTaskPanel(null); }
