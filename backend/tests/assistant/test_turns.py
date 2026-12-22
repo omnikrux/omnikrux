@@ -347,7 +347,15 @@ async def test_instructions_reach_the_model_and_retention_applies(asst, as_role)
     _, got = await turn(admin, f"{pid}/fake-big")
     layers = [m["content"] for m in asst.llm.seen[-1]["body"]["messages"] if m["role"] == "system"]
     assert "Team says hi." in layers[1] and "Be brief." in layers[2]
-    assert len((await admin.get("/api/assistant/conversations")).json()) == 1
+    [listed] = (await admin.get("/api/assistant/conversations")).json()
+    assert listed["answered"] is True and listed["updated_at"]  # X101 ai-R26: a time on each
+    asst.llm.fail_chat = True
+    await turn(admin, f"{pid}/fake-big")  # failed: no answer stored
+    asst.llm.fail_chat = False
+    assert [c["answered"] for c in (await admin.get("/api/assistant/conversations")).json()] == [
+        False,
+        True,
+    ]
     later = asst.state.clock() + timedelta(days=31)
     asst.state.clock = lambda: later
     assert (await admin.get("/api/assistant/conversations")).json() == []
@@ -503,6 +511,7 @@ async def test_a_closed_window_still_saves_the_answer_and_counts_tokens(asst, as
         saved = (await s.execute(select(Message).where(
             Message.conversation_id == talk, Message.role == "assistant"))).scalar_one()  # fmt: skip
         assert saved.text and "A long answer".startswith(saved.text.strip()[:5])
+        assert saved.meta["stopped"] is True  # X101 ai-R25: kept as a stopped answer
         month = usage.month_of(asst.state.clock())
         assert await usage.used(s, await s.get(Provider, pid), "u-ada", month) > 0
 
@@ -659,3 +668,34 @@ async def test_turns_sent_at_once_cannot_all_start():
         assert loop.RUNNING["u-ada"] == loop.MAX_RUNNING
     finally:
         loop.RUNNING.clear()
+
+
+async def test_the_review_names_only_what_really_changed_since_it_was_prepared(asst, as_role):
+    """X101 ai-R24, ai-R28: the prepared diff is kept masked; the plan made again is masked the
+    same way before the two are compared, and kubectl's annotation masks with no quote left."""
+    from omnikrux.resources.yaml_out import to_yaml
+
+    applied = json.dumps({"kind": "Deployment", "spec": {"replicas": 2}}) + "\n"
+    obj = {"kind": "Deployment", "metadata": {"name": "web", "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": applied}}, "spec": {"replicas": 2}}  # fmt: skip
+    after = {**obj, "spec": {"replicas": 3}}
+    diff = {"before": to_yaml(obj), "after": to_yaml(after)}
+    serve(asst)
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (200, {**PLAN, "diff": diff})
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [
+        {"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+        {"text": "Prepared."},
+    ]
+    _, got = await turn(admin, f"{pid}/fake-big", ctx={"ref": {"cluster": "c1"}})
+    proposal = next(d for k, d in got if k == "proposal")
+    kept = proposal["diff"]["before"]
+    assert "[hidden: secret]" in kept and "'" not in kept.split("[hidden: secret]")[1].split(":")[0]
+    assert kept != diff["before"]  # why comparing it with the raw new plan always differed
+    url = f"/api/assistant/proposals/{proposal['id']}/changed"
+    assert (await admin.post(url, json={"diff": diff})).json() == {"changed": []}
+    moved = {**diff, "before": to_yaml({**obj, "spec": {"replicas": 4}})}
+    assert (await admin.post(url, json={"diff": moved})).json() == {"changed": ["spec.replicas"]}
+    other = await as_role("operator", "u-bob")
+    assert (await other.post(url, json={"diff": diff})).status_code == 404
