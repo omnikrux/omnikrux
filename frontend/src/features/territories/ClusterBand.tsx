@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Cluster, ClusterState, KindInfo, NodePool } from "../../api/types";
 import { clusterPoolSummary, countNoun, hasStatus, type Territory } from "./model";
 import { PROVIDER_CODE, ProviderBadge, knownProvider } from "./ProviderBadge";
@@ -37,11 +38,25 @@ function poolDetails(pool: NodePool): string {
   return details ? `${pool.name}: ${details}` : pool.name;
 }
 
-function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
+/** The first sentence of a message: the one short line the band shows. */
+function firstSentence(message: string): string {
+  const at = message.search(/[.!?](\s|$)/);
+  return at === -1 ? message : message.slice(0, at + 1);
+}
+
+function Summary({ t, kind, shown, onToggle, emptyBy }: { t: Territory; kind: KindInfo; shown: boolean; onToggle: () => void; emptyBy?: { text: string; clear: () => void } }) {
   if (t.state === "error") {
     const message = t.message ?? "This cluster reported an error without details";
-    // One short line; the reason stays one hover or focus away.
-    return <span className={s.error} tabIndex={0} title={message} data-testid="band-error">Can't reach this cluster. {message.length > 0 && <u>Details</u>}</span>;
+    // The cluster's own first sentence says what failed; the rest is one press away, by keyboard and touch too.
+    const line = firstSentence(message);
+    return (
+      <>
+        <span className={s.error} data-testid="band-error" title={message}>{line}</span>
+        {message !== line && (
+          <button type="button" className={s.details} aria-expanded={shown} onClick={onToggle}>Details</button>
+        )}
+      </>
+    );
   }
   if (t.state === "syncing" && t.message) {
     // Retrying after a failure: keep the reason on screen until the retry succeeds or fails.
@@ -60,7 +75,14 @@ function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
   if (t.state !== "ready") return <span className={s.sum}>Connecting…</span>;
   if (t.total === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} on this cluster</span>;
   if (t.inNamespace === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} in namespace {t.namespace}</span>;
-  if (t.rows.length === 0) return <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match. Clear a filter to see more.</span>;
+  if (t.rows.length === 0) {
+    return (
+      <>
+        <span className={s.sum} data-testid="band-summary">No {kind.plural_label} match{emptyBy ? ` ${emptyBy.text}` : ". Clear a filter to see more."}</span>
+        {emptyBy && <button type="button" className={s.retry} onClick={emptyBy.clear}>Clear filters</button>}
+      </>
+    );
+  }
   // Health only for kinds that have a status worth judging; an event's type isn't one.
   const health = hasStatus(kind) && kind.key !== "events";
   return (
@@ -84,6 +106,7 @@ export function ClusterBand({
   rowIndex,
   columnCount = kind.columns.length,
   metricsNote = null,
+  emptyBy,
 }: {
   t: Territory;
   kind: KindInfo;
@@ -93,6 +116,7 @@ export function ClusterBand({
   columnCount?: number;
   /** Why this cluster's CPU and memory columns have no numbers (metrics-server missing, not answering). */
   metricsNote?: string | null;
+  emptyBy?: { text: string; clear: () => void };
 }) {
   const { cluster } = t;
   const provider = knownProvider(cluster.provider);
@@ -106,17 +130,23 @@ export function ClusterBand({
   const version = cluster.kubernetes_version && `v${cluster.kubernetes_version.replace(/^v/, "")}`;
   const pools = clusterPoolSummary(cluster);
   const note = cluster.cloud_note;
+  // What the line below the band says: the rest of an error, or why the address differs.
+  const [shown, setShown] = useState<"error" | "address" | null>(null);
+  const addressNote = original ? nameTitle.split("\n")[1] : null;
+  const full = shown === "error" ? t.message : shown === "address" ? addressNote : null;
+  const toggle = (what: "error" | "address") => setShown((now) => (now === what ? null : what));
   return (
-    <div role="row" aria-rowindex={rowIndex} className={`${s.band} ${pc[provider]}${t.rows.length === 0 ? ` ${s.alone}` : ""}`} tabIndex={-1}>
+    <div role="row" aria-rowindex={rowIndex} className={`${s.band} ${pc[provider]}${t.rows.length === 0 ? ` ${s.alone}` : ""}${full ? ` ${s.tall}` : ""}`} tabIndex={-1}>
       <div role="rowheader" aria-colspan={columnCount} className={s.cell}>
         <ProviderBadge provider={provider} large />
-        <b className={s.name} title={nameTitle} tabIndex={original ? 0 : undefined}>{cluster.name}</b>
+        <b className={s.name} title={cluster.name}>{cluster.name}</b>
+        {addressNote && <button type="button" className={s.details} aria-expanded={shown === "address"} onClick={() => toggle("address")}>Address</button>}
         {loc && <span className={s.loc} title={loc}>{loc}</span>}
         {version && <span className={s.loc} title={version}>{version}</span>}
         {pools && <span className={s.loc} title={poolsTitle(cluster, pools)}>{pools}</span>}
         {cluster.environment === "production" && <span className={`${s.env} ${s.prod}`}>Production</span>}
         {cluster.environment === "development" && <span className={`${s.env} ${s.dev}`}>Development</span>}
-        <Summary t={t} kind={kind} />
+        <Summary t={t} kind={kind} emptyBy={emptyBy} shown={shown === "error"} onToggle={() => toggle("error")} />
         {metricsNote && t.state === "ready" && (
           <span className={s.metricsNote} data-testid="band-metrics" title={metricsNote}>{metricsNote}</span>
         )}
@@ -125,6 +155,7 @@ export function ClusterBand({
             Retry
           </button>
         )}
+        {full && <p className={s.full} role="note">{full}</p>}
         {note && <span className={s.cloudNote} title={note}>{note}</span>}
       </div>
       <span className={`${s.code}${t.state === "ready" ? "" : ` ${s.quiet}`}`} aria-hidden="true">{PROVIDER_CODE[provider]}</span>

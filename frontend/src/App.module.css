@@ -12,9 +12,8 @@
   min-height: 0;
 }
 
-/* The rows carry their own ring; the whole table never lights up. */
-.main:focus,
-.main:focus-visible {
+/* No ring after a mouse click; a keyboard user still sees where focus is. */
+.main:focus:not(:focus-visible) {
   outline: none;
 }
 

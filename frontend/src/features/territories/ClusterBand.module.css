@@ -209,3 +209,28 @@
     padding-inline: 6px;
   }
 }
+
+.details {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.details:hover { color: var(--ink); }
+
+/* The rest of a message opens on a line of its own; the band grows to hold it. */
+.tall { height: auto; min-height: 44px; padding-block: 8px; }
+.tall .cell { flex-wrap: wrap; }
+.full {
+  flex-basis: 100%;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: 13px;
+}

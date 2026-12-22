@@ -352,4 +352,22 @@ def test_mixed_scheduler_message_is_not_called_too_many_pods():
             ],
         },
     }
-    assert pod_row(pod, "c").columns["status_reason"] == "unschedulable"
+    assert pod_row(pod, "c").columns["status_reason"] == "no node fits"
+
+
+def test_scheduling_gate_has_its_own_words():
+    pod = {
+        "metadata": {"name": "p", "uid": "u", "namespace": "n"},
+        "status": {
+            "phase": "Pending",
+            "conditions": [
+                {
+                    "type": "PodScheduled",
+                    "status": "False",
+                    "reason": "SchedulingGated",
+                    "message": "Scheduling is blocked due to non-empty scheduling gates",
+                }
+            ],
+        },
+    }
+    assert pod_row(pod, "c").columns["status_reason"] == "held by a scheduling gate"

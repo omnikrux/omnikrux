@@ -70,8 +70,10 @@ it("the bar floats after the table, so checking a row never moves the rows", () 
   expect(after).toEqual(before);
 });
 
-it("keeps scroll room for the bar whenever rows can be selected", () => {
+it("keeps scroll room for the bar only while it is up", () => {
   renderTable(3);
+  expect(scroller().style.scrollPaddingBottom).toBe("16px");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
   expect(scroller().style.scrollPaddingBottom).toBe("80px");
   cleanup();
   renderTable(3, ["get", "list", "watch"]);

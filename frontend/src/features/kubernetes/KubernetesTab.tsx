@@ -12,6 +12,7 @@ import { FilterBar } from "../../features/chrome/FilterBar";
 import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
 import type { Target } from "../navigation/navigation";
 import { KindTabs } from "../../features/chrome/KindTabs";
+import { chipLabel } from "../territories/columnFilters";
 import { NavigationNotice, NavigationProvider, useNavigator } from "../../features/navigation/navigation";
 import {
   buildTerritories,
@@ -426,6 +427,15 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           <ViewBoundary label="resources">
             <div ref={tableMount} style={{ display: "contents" }}>
               <TerritoryTable
+                emptyBy={isNoFilter({ ...filters, sort: null }) ? undefined : {
+                  text: [
+                    filters.status !== "all" && (chips.find(c => c.status === filters.status)?.label ?? filters.status),
+                    filters.text.trim() !== "" && `search "${filters.text.trim()}"`,
+                    filters.namespace !== null && `namespace ${filters.namespace}`,
+                    ...filters.columns.map(f => { const col = kind.columns.find(c => c.key === f.key); return col ? chipLabel(f, col) : f.key; }),
+                  ].filter(Boolean).join(", "),
+                  clear: () => onFilters({ ...NO_FILTER, sort: filters.sort }),
+                }}
                 initialScrollTop={initialScrollTop}
                 onScroll={tabNav.setScroll}
                 onMissingSelection={onMissingSelection}

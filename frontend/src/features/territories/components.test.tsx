@@ -37,10 +37,11 @@ describe("components", () => {
   });
   it("ClusterBand shows error and retry", () => {
     const onRetry = vi.fn();
-    const t = { cluster: { id: "c1", name: "eks-prod", provider: "eks", environment: "production" } as any, state: "error", message: "Can't reach this cluster: timeout", rows: [], total: 0, failing: 0, pending: 0 } as any;
+    const t = { cluster: { id: "c1", name: "eks-prod", provider: "eks", environment: "production" } as any, state: "error", message: "The cluster rejected the console's credentials while trying to list pods. Check the cloud login, then try again.", rows: [], total: 0, failing: 0, pending: 0 } as any;
     render(<ClusterBand t={t} kind={PODS} onRetry={onRetry} />);
-    expect(screen.getByTestId("band-error").title).toBe("Can't reach this cluster: timeout");
-    expect(screen.getByText("Details")).toBeTruthy();
+    expect(screen.getByTestId("band-error").textContent).toBe("The cluster rejected the console's credentials while trying to list pods.");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByRole("note").textContent).toContain("Check the cloud login");
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(onRetry).toHaveBeenCalledWith("c1", "error");
   });
   it("virtualizes large tables", () => {
@@ -184,10 +185,11 @@ describe("cluster band copy", () => {
     const { rerender } = render(<ClusterBand t={terr({ cluster: cluster({ server: "https://host.docker.internal:6443", original_server: "https://127.0.0.1:6443" }) })} kind={PODS} onRetry={() => {}} />);
     expect(screen.getByText("host.docker.internal:6443")).toBeTruthy();
     const name = screen.getByText("aks-prod-weu");
-    expect(name.getAttribute("title")).toContain("127.0.0.1:6443");
-    expect(name.tabIndex).toBe(0);
+    expect(name.getAttribute("title")).toBe("aks-prod-weu");
+    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    expect(screen.getByRole("note").textContent).toContain("127.0.0.1:6443");
     rerender(<ClusterBand t={terr({ cluster: cluster({ original_server: null }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByText("aks-prod-weu").getAttribute("title")).toBe("aks-prod-weu");
+    expect(screen.queryByRole("button", { name: "Address" })).toBeNull();
     expect(screen.getByText("weu.azmk8s.io")).toBeTruthy();
   });
   it("all healthy, development tag", () => {

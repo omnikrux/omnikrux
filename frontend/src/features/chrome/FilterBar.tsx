@@ -27,12 +27,9 @@ function NamespacePicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState("");
-  // Focus moves into the list only once the arrow keys are used; opening leaves it in the search field.
-  const [nav, setNav] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const optionRefs = useRef<(HTMLLIElement | null)[]>([]);
   const id = useId();
   // The current choice stays listed even when no row on screen is in it any more.
   const all: string[] = value !== null && !namespaces.includes(value) ? [value, ...namespaces] : namespaces;
@@ -41,8 +38,8 @@ function NamespacePicker({
 
   const show = () => {
     setQuery("");
-    setNav(false);
-    setActive(0);
+    // Opens on the current choice, so Enter without typing keeps it.
+    setActive(value !== null ? all.indexOf(value) + 1 : 0);
     setOpen(true);
   };
   const close = (refocus: boolean) => {
@@ -54,12 +51,12 @@ function NamespacePicker({
     if (ns !== value) onPick(ns);
   };
 
-  // Focus follows the active option while the list is open.
+  // Focus stays in the field; the active option is named by aria-activedescendant and kept in view.
   useEffect(() => {
     if (!open) return;
-    if (nav) optionRefs.current[active]?.focus();
-    else searchRef.current?.focus();
-  }, [open, active, nav]);
+    searchRef.current?.focus();
+    document.getElementById(`${id}-o${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, active, id]);
 
   // A click anywhere else closes the list.
   useEffect(() => {
@@ -71,26 +68,16 @@ function NamespacePicker({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const onListKey = (e: KeyboardEvent<HTMLUListElement>) => {
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const last = options.length - 1;
-    const typing = e.target === searchRef.current;
-    if (typing && (e.key === "Home" || e.key === "End" || e.key === " ")) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") setNav(true);
-    if (typing && e.key === "ArrowDown" && !nav) {
-      e.preventDefault();
-      setActive(Math.min(last, 1));
-      return;
-    }
     const moves: Record<string, number> = {
       ArrowDown: Math.min(last, active + 1),
       ArrowUp: Math.max(0, active - 1),
-      Home: 0,
-      End: last,
     };
     if (e.key in moves) {
       e.preventDefault();
       setActive(moves[e.key]);
-    } else if (e.key === "Enter" || e.key === " ") {
+    } else if (e.key === "Enter") {
       e.preventDefault();
       if (active < options.length) pick(options[active]);
     } else if (e.key === "Escape" || e.key === "Tab") {
@@ -120,42 +107,48 @@ function NamespacePicker({
         <i className={s.caret} aria-hidden="true" />
       </button>
       {open && (
-        <ul id={`${id}-list`} role="listbox" aria-label="Namespace" className={s.menu} onKeyDown={onListKey}>
-          <li role="presentation" className={s.nsSearch}>
+        <div className={s.menu}>
+          <div className={s.nsSearch}>
             <input
               ref={searchRef}
               type="text"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${id}-list`}
+              aria-activedescendant={active < options.length ? `${id}-o${active}` : undefined}
+              aria-autocomplete="list"
               aria-label="Find a namespace"
               placeholder="Find a namespace"
               autoComplete="off"
               spellCheck={false}
               value={query}
+              onKeyDown={onKey}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setNav(false);
-                setActive(1);
+                setActive(e.target.value.trim() ? 1 : 0);
               }}
             />
-          </li>
-          {options.map((ns, i) => (
-            <li
-              key={ns ?? ""}
-              ref={(el) => {
-                optionRefs.current[i] = el;
-              }}
-              role="option"
-              aria-selected={ns === value}
-              tabIndex={i === active ? 0 : -1}
-              className={`${s.option}${ns === null ? ` ${s.allNs}` : ""}`}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => pick(ns)}
-            >
-              {ns ?? "All namespaces"}
-              {ns !== null && counts?.[ns] !== undefined && <span className={s.nsCount}>{counts[ns]}</span>}
-            </li>
-          ))}
-          {options.length === 1 && <li className={s.none} role="presentation">{namespaces.length === 0 ? "No namespaces in the rows on screen" : "No namespace matches"}</li>}
-        </ul>
+          </div>
+          <ul id={`${id}-list`} role="listbox" aria-label="Namespace" className={s.nsList}>
+            {options.map((ns, i) => (
+              <li
+                key={ns ?? ""}
+                id={`${id}-o${i}`}
+                role="option"
+                aria-selected={ns === value}
+                data-active={i === active}
+                className={`${s.option}${ns === null ? ` ${s.allNs}` : ""}`}
+                onMouseEnter={() => setActive(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(ns)}
+              >
+                {ns ?? "All namespaces"}
+                {ns !== null && counts?.[ns] !== undefined && <span className={s.nsCount}>{counts[ns]}</span>}
+              </li>
+            ))}
+            {options.length === 1 && <li className={s.none} role="presentation">{namespaces.length === 0 ? "No namespaces in the rows on screen" : "No namespace matches"}</li>}
+          </ul>
+        </div>
       )}
     </div>
   );

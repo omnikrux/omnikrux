@@ -182,7 +182,8 @@
 }
 
 .hot {
-  color: var(--ink);
+  color: var(--warn);
+  font-weight: 600;
 }
 
 .right {

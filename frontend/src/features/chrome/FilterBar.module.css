@@ -130,8 +130,8 @@
   max-height: min(360px, 60vh);
   margin: 0;
   padding: 5px;
-  overflow-y: auto;
-  list-style: none;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--rule);
   border-radius: 10px;
   background: var(--surf);
@@ -151,7 +151,9 @@
   cursor: pointer;
 }
 
-.option:focus,
+.nsList { margin: 0; padding: 0; list-style: none; overflow-y: auto; min-height: 0; }
+
+.option[data-active="true"],
 .option:hover {
   outline: none;
   background: var(--surf-2);

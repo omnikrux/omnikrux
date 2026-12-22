@@ -61,6 +61,8 @@ export interface TerritoryTableProps {
   onColumnFilter?: (key: string, f: ColumnFilter | null) => void;
   onSort?: (s: SortSpec | null) => void;
   pickSource?: Territory[];
+  /** What empties the list (the filters in words) and how to undo it; absent when nothing is filtered. */
+  emptyBy?: { text: string; clear: () => void };
   kind: KindInfo;
   /** The current row and whether its details are open; held by Console so other views can set it. */
   selection: Selection;
@@ -130,7 +132,7 @@ function verbsFor(kind: KindInfo, row: ResourceRow): readonly string[] {
  */
 export const TerritoryTable = memo(function TerritoryTable({
   territories, initialScrollTop = 0, onScroll, onMissingSelection,
-  columnFilters = [], sort = null, onColumnFilter = () => {}, onSort = () => {}, pickSource = territories,
+  columnFilters = [], sort = null, onColumnFilter = () => {}, onSort = () => {}, pickSource = territories, emptyBy,
   kind,
   selection,
   attentionFocusOwner,
@@ -231,8 +233,8 @@ export const TerritoryTable = memo(function TerritoryTable({
   const cutOff = allChecked && deletableRows.size > MAX_DELETE_SELECTION;
   const atLimit = checked.length >= MAX_DELETE_SELECTION;
   const showCheckboxes = deletableRows.size > 0;
-  // Keep room to scroll past the overlay at the bottom, including before any row is checked.
-  const endPadding = showCheckboxes ? BULK_BAR_CLEARANCE : 16;
+  // Room to scroll past the bulk bar only while it is up.
+  const endPadding = checked.length > 0 ? BULK_BAR_CLEARANCE : 16;
   useLayoutEffect(() => {
     setMarked(old => {
       // A cluster that is resyncing hides its rows for a moment: its marks wait for the new snapshot.
@@ -908,6 +910,7 @@ export const TerritoryTable = memo(function TerritoryTable({
                     t={it.t}
                     kind={kind}
                     onRetry={onRetry}
+                    emptyBy={emptyBy}
                     rowIndex={rowIndex}
                     columnCount={columnCount}
                     metricsNote={metrics ? metrics.why(it.t.cluster.id) : null}

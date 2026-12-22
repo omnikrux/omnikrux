@@ -216,7 +216,8 @@ function UsageMeter({ col, row, live, nodeSize, nowMs }: { col: ColumnSpec; row:
   const frac = fraction(used, basis?.of);
   // Preserve the existing memory text: show a denominator only for a limit or allocatable.
   const against = basis?.basis === "limit" || basis?.basis === "allocatable" ? basis.of : null;
-  const text = cpu ? formatCpu(used) : formatMemory(used, against);
+  // A node's CPU reads like its memory: used against what it can allocate.
+  const text = cpu ? (basis?.basis === "allocatable" ? `${formatCpu(used)} / ${formatCpu(basis.of)}` : formatCpu(used)) : formatMemory(used, against);
   let comparison = "No limit, request or node size to compare with.";
   if (basis && frac !== null) {
     const pct = Math.round(frac * 100);

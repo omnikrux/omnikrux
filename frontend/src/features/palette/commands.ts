@@ -7,7 +7,7 @@ import { kindTitle, rowTitle } from "../territories/model";
 /** The fixed groups, and any group an app names for its search results ("Mail", "Findings"). */
 export type CommandGroup = "Actions" | "Create" | "Views" | "Go to" | KindGroup | (string & {});
 
-export type KindGroup = "Pinned and recent" | "Workloads" | "Network" | "Config" | "Storage" | "Cluster" | "Custom resources";
+export type KindGroup = "Pinned" | "Workloads" | "Network" | "Config" | "Storage" | "Cluster" | "Custom resources";
 
 export interface Command {
   id: string;
@@ -56,7 +56,7 @@ export interface CommandContext {
 }
 
 /** Groups in the order an empty palette lists them. */
-export const KIND_GROUP_ORDER: readonly KindGroup[] = ["Pinned and recent", "Workloads", "Network", "Config", "Storage", "Cluster", "Custom resources"];
+export const KIND_GROUP_ORDER: readonly KindGroup[] = ["Pinned", "Workloads", "Network", "Config", "Storage", "Cluster", "Custom resources"];
 export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Go to", ...KIND_GROUP_ORDER];
 /** The groups kind mode (`:`) shows. */
 export const KIND_GROUPS: ReadonlySet<CommandGroup> = new Set<CommandGroup>(KIND_GROUP_ORDER);
@@ -73,9 +73,9 @@ export function kindSearchAliases(kind: KindInfo): readonly string[] {
   return kind.key === "poddisruptionbudgets.policy" ? ["PodDistributionBudget"] : [];
 }
 
-/** A kind lives in one group: Pinned and recent when it is pinned, else its category. */
+/** A kind lives in one group: Pinned when it is pinned, else its category. */
 export function kindGroup(k: KindInfo, pinned: readonly string[] = DEFAULT_PINNED): KindGroup {
-  if (pinned.includes(k.key)) return "Pinned and recent";
+  if (pinned.includes(k.key)) return "Pinned";
   return k.builtin ? BY_PLURAL[k.plural] ?? "Cluster" : "Custom resources";
 }
 
@@ -83,7 +83,7 @@ export function kindGroup(k: KindInfo, pinned: readonly string[] = DEFAULT_PINNE
 function kindOrder(a: KindInfo, b: KindInfo, tabs: readonly string[]): number {
   const ga = kindGroup(a, tabs);
   const gb = kindGroup(b, tabs);
-  if (ga === "Pinned and recent" && gb === "Pinned and recent") return tabs.indexOf(a.key) - tabs.indexOf(b.key);
+  if (ga === "Pinned" && gb === "Pinned") return tabs.indexOf(a.key) - tabs.indexOf(b.key);
   return GROUP_ORDER.indexOf(ga) - GROUP_ORDER.indexOf(gb) || kindTitle(a).localeCompare(kindTitle(b));
 }
 

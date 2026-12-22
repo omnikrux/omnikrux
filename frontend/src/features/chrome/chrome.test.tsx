@@ -363,11 +363,17 @@ describe("FilterBar per kind", () => {
     rerender(<FilterBar value={{ ...value, namespace: "payments" }} onChange={onChange} chips={POD_CHIPS} counts={{ failing: 1, pending: 0, restartedToday: 0 }} namespaces={["kube-system", "payments"]} />);
     fireEvent.click(screen.getByRole("button", { name: "Namespace: payments" }));
     expect(screen.getByRole("option", { name: "payments" }).getAttribute("aria-selected")).toBe("true");
+    const field = screen.getByRole("combobox", { name: "Find a namespace" });
+    expect(field.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { name: "payments" }).id);
+    const calls = onChange.mock.calls.length;
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onChange.mock.calls.length).toBe(calls);
+    fireEvent.click(screen.getByRole("button", { name: "Namespace: payments" }));
     fireEvent.click(screen.getByRole("option", { name: "All namespaces" }));
     expect(onChange).toHaveBeenLastCalledWith({ columns: [] as [], sort: null, status: "failing", text: "api", namespace: null });
     rerender(<FilterBar value={value} onChange={onChange} chips={POD_CHIPS} counts={{ failing: 1, pending: 0, restartedToday: 0 }} namespaces={["kube-system", "payments"]} />);
     fireEvent.click(screen.getByRole("button", { name: "Namespace: all" }));
-    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
     expect(screen.queryByRole("listbox")).toBeNull();
   });
   it("chips follow the kind; cluster-wide kinds have no namespace chip", () => {

@@ -198,14 +198,14 @@ describe("the kinds menu groups", () => {
   it("each kind sits in one group, pinned first, then its category, custom resources last", () => {
     const cmds = buildCommands(ctx({ pinned: ["nodes", "pods"] })).filter((c) => c.id.startsWith("kind:"));
     const groups = (g: string) => cmds.filter((c) => c.group === g).map((c) => c.label);
-    expect(groups("Pinned and recent")).toEqual(["Nodes", "Pods"]);
+    expect(groups("Pinned")).toEqual(["Nodes", "Pods"]);
     expect(groups("Workloads")).toEqual(["Deployments", "Helm releases", "StatefulSets"]);
     expect(groups("Network")).toEqual(["Services"]);
     expect(groups("Config")).toEqual(["Config maps"]);
     expect(groups("Cluster")).toEqual(["Events"]);
     expect(groups("Custom resources")).toEqual(["Certificates", "Kustomizations"]);
     expect(new Set(cmds.map((c) => c.id)).size).toBe(cmds.length);
-    expect(cmds.map((c) => c.group).filter((g, i, a) => a.indexOf(g) === i)).toEqual(["Pinned and recent", "Workloads", "Network", "Config", "Cluster", "Custom resources"]);
+    expect(cmds.map((c) => c.group).filter((g, i, a) => a.indexOf(g) === i)).toEqual(["Pinned", "Workloads", "Network", "Config", "Cluster", "Custom resources"]);
   });
 
   it("kind mode lists every kind without a cap; an exact short name beats a prefix", () => {
