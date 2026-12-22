@@ -2,7 +2,7 @@ import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 // frontend/src/features/territories/model.test.ts
 import { describe, it, expect } from "vitest";
 import { DEPLOYMENTS } from "../../test/kinds";
-import { buildTerritories, chipsFor, fallbackKind, countFilters, flatten, formatAge, kindCount, matchesFilter, namespacesIn, poolSummary, podsPerNode, kindTitle, rowTitle, sortByUsage, titleColumn, withDiscoveryFailures, type Filters } from "./model";
+import { buildTerritories, chipsFor, fallbackKind, countFilters, flatten, formatAge, kindCount, matchesFilter, namespacesIn, poolSummary, podsPerNode, kindTitle, rowTitle, sortByUsage, titleColumn, rowDeleted, withDiscoveryFailures, type Filters } from "./model";
 import type { KindInfo, ResourceRow } from "../../api/types";
 import { applyMessage, emptyWatchState } from "../../api/watchState";
 const now = new Date("2026-11-06T16:00:00");
@@ -12,6 +12,16 @@ const state = () => applyMessage(emptyWatchState(), { type: "snapshot", cluster_
   rows: [r("ok-1", "Running", "ok"), r("crash", "CrashLoopBackOff", "bad", { last_restart_at: "2026-11-06T14:04:14" }), r("wait", "Pending", "warn")] });
 
 describe("territories model", () => {
+  it("rowDeleted says so only for a settled list in scope that lacks the row", () => {
+    const rows = state();
+    const [t] = buildTerritories([cl], rows, { columns: [], sort: null, status: "all", text: "", namespace: null }, now, fallbackKind("pods"));
+    expect(rowDeleted([t], rows.rows, {}, "c1", "gone")).toBe(true);
+    expect(rowDeleted([t], rows.rows, {}, "c1", "ok-1")).toBe(false);
+    expect(rowDeleted([], rows.rows, {}, "c1", "gone")).toBe(false); // cluster out of scope
+    expect(rowDeleted([t], rows.rows, { c1: true }, "c1", "gone")).toBe(false); // list pending
+    expect(rowDeleted([t], {}, {}, "c1", "gone")).toBe(false); // list not loaded
+  });
+
   it("a column filter restored before the kind list loads applies once the kind's columns arrive", () => {
     const deploy = (uid: string, ready: string): ResourceRow => ({ ...r(uid, "Running", "ok", { ready }), kind: "Deployment" });
     const rows = applyMessage(emptyWatchState(), { type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [deploy("up", "3/3"), deploy("down", "0/3")] });

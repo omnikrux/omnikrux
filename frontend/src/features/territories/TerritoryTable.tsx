@@ -55,6 +55,8 @@ export interface TerritoryTableProps {
   initialScrollTop?: number;
   onScroll?: (top: number) => void;
   onMissingSelection?: () => void;
+  /** True when the row is gone from the cluster, not just hidden by a filter. */
+  isDeleted?: (clusterId: string, uid: string) => boolean;
   columnFilters?: readonly ColumnFilter[];
   sort?: SortSpec | null;
   onColumnFilter?: (key: string, f: ColumnFilter | null) => void;
@@ -136,7 +138,7 @@ function verbsFor(kind: KindInfo, row: ResourceRow): readonly string[] {
  * doesn't re-render the table.
  */
 export const TerritoryTable = memo(function TerritoryTable({
-  territories, initialScrollTop = 0, onScroll, onMissingSelection,
+  territories, initialScrollTop = 0, onScroll, onMissingSelection, isDeleted,
   columnFilters = [], sort = null, onColumnFilter = () => {}, onSort = () => {}, pickSource = territories, emptyBy,
   kind,
   selection,
@@ -192,6 +194,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   const denied = useOperatorDenied();
   const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => setRefusal(null), [selectedKey]);
+  const lastOpen = useRef<ResourceRow | undefined>(undefined);
   const rowCan = (row: ResourceRow) => ({ ...can, operator: denied(row.cluster_id, row.namespace) === null });
   const can = {
     change: useStartAction() !== null,
@@ -227,6 +230,7 @@ export const TerritoryTable = memo(function TerritoryTable({
     () => (open && selected ? territories.flatMap(t => t.rows).find(r => r.cluster_id === selected.clusterId && r.uid === selected.uid) : undefined),
     [territories, selected, open],
   );
+  if (current) lastOpen.current = current;
   useAssistantContext(!paneActive ? null : {
     app: "kubernetes",
     ref: current ? { kind: kind.key, cluster: current.cluster_id, namespace: current.namespace ?? undefined, name: current.name } : undefined,
@@ -781,7 +785,11 @@ export const TerritoryTable = memo(function TerritoryTable({
       const previous = selectedAt.current;
       if (paneActive && previous?.key === ownerKey && previous.kind === kind.key) rescueFocus(previous.index);
       selectedAt.current = null;
-      // Deleted or filtered out on a live cluster: nothing left to inspect.
+      // Deleted or filtered out on a live cluster: nothing left to inspect. Deleted says so.
+      const gone = lastOpen.current;
+      if (open && gone && gone.uid === selected?.uid && isDeleted?.(gone.cluster_id, gone.uid)) {
+        setRefusal(`${gone.kind} ${gone.name} was deleted.`);
+      }
       if (open) { if (onMissingSelection) onMissingSelection(); else onSelection((prev) => (prev.open ? { ...prev, open: false } : prev)); }
       return;
     }

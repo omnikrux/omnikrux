@@ -89,3 +89,10 @@
 .section > div + .note {
   margin-top: 6px;
 }
+
+.multiline {
+  display: block;
+  white-space: pre-wrap;
+  max-height: 12em;
+  overflow: auto;
+}

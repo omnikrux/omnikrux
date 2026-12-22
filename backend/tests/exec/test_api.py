@@ -127,6 +127,19 @@ async def test_exec_into_crashing_container_reports_plainly(app, fake_api, state
     assert fake_api.execs == []  # exec was not attempted
 
 
+async def test_exec_into_a_finished_pod_says_it_has_finished(app, fake_api):
+    app_, cluster_id = app
+    done = pod("done", state={"terminated": {"reason": "Error", "exitCode": 3}})
+    done["status"]["phase"] = "Failed"
+    fake_api.pods[("demo", "done")] = done
+    ws = BrowserSocket(app_)
+
+    await start(app_, cluster_id, ws, "done")
+
+    assert ws.sent[0]["message"].startswith("Can't open a shell: this pod has finished")
+    assert fake_api.execs == []
+
+
 async def test_running_container_without_shell_says_why(app, fake_api):
     """A distroless image: the handshake works, /bin/sh can't start, the API server sends a
     Failure Status with ExitCode 126. The reason is kept and the browser is told it can't run."""
