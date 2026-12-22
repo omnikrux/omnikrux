@@ -1,7 +1,8 @@
 // Narrow a LogQL query by one label of an opened line (X124): "only this value" or "not this value".
 // A stream label goes into the selector ({a="b"}); any other label (detected_level, a pod uid) goes
-// behind it as a label filter (| a="b"), because Loki refuses it inside the braces. A matcher for
-// the same label that is already there is replaced, never doubled.
+// behind it as a label filter (| a="b"), because Loki refuses it inside the braces. "Only" replaces
+// every matcher of the label; "not" replaces only an = one. A matcher already there is never doubled,
+// and one that is exactly the wanted one leaves the query as it is, in its own order.
 
 export type LabelMode = "only" | "not";
 
@@ -89,6 +90,13 @@ export function withLabel(query: string, key: string, value: string, mode: Label
   const same = (p: ReturnType<typeof parts>) => p?.name === key && p.op === op && p.text === quoted;
   const rest = text.slice(close + 1);
   const standsInSelector = all.some((m) => parts(m)?.name === key);
+  // Already exactly this: the query comes back as it was (same order), so the caller can tell nothing changed.
+  const wholeStage = (st: string) => { const p = parts(st.replace(/^\|\s*/, "")); return p && p.name === key && /^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)$/.test(p.text) ? p : null; };
+  const mine = [
+    ...all.map(parts).filter((p) => p?.name === key),
+    ...stages(rest).slice(1).map(wholeStage).filter((p) => p !== null),
+  ];
+  if (mine.length > 0 && (mode === "only" ? mine.length === 1 && same(mine[0]) : mine.some(same) && !mine.some(replaced))) return text;
   // Loki wants one positive matcher in a selector (and refuses `{}`): without one the query cannot be written.
   const positive = kept.some((m) => { const p = parts(m); return p !== null && (p.op === "=" || p.op === "=~"); });
   if (inStream || standsInSelector) {

@@ -116,16 +116,25 @@ describe("Explore", () => {
 
   it("a link to a project that is gone runs nothing, writes nothing, and says it again after a remount", async () => {
     const api = shop();
-    const gone = { page: "explore", linked: true, project: "gone", expr: "up" } as ExploreView;
-    await openExplore(gone);
-    await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
-    await pause(EXPLORE_DEBOUNCE_MS + 200);
-    expect(batches(api)).toHaveLength(0);
-    expect(document.querySelector("[data-link-missing]")).toBeTruthy();
-    cleanup();
-    await openExplore(gone);
-    await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
-    expect(batches(api)).toHaveLength(0);
+    for (const gone of [
+      { page: "explore", linked: true, project: "gone", expr: "up" },
+      { page: "explore", linked: true, project: "p1", source: "gone", expr: "up" },
+    ] as ExploreView[]) {
+      const { current } = await openExplore(gone);
+      await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+      await pause(EXPLORE_DEBOUNCE_MS + 200);
+      expect(batches(api)).toHaveLength(0);
+      // What the tab holds is still what the address said: nothing was written over it.
+      const held = current().tabs[0].view as ExploreView;
+      expect(held.linked).toBe(true);
+      expect(held.project).toBe(gone.project);
+      expect(held.source).toBe(gone.source);
+      cleanup();
+      const again = await openExplore(gone);
+      await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+      expect(batches(api)).toHaveLength(0);
+      again.unmount();
+    }
   });
 
   it("an unknown metric is named", async () => {

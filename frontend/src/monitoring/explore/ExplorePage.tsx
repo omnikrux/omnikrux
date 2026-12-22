@@ -509,8 +509,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const shortPreset = spanSeconds > 3600 ? TIME_PRESETS.find((p) => p.from === (spanSeconds > 6 * 3600 ? "now-6h" : "now-1h")) : undefined;
   const shorter = shortPreset ? { label: shortPreset.label, pick: () => setTime({ from: shortPreset.from, to: "now" }) } : undefined;
   // An opened line's label: narrow the query that listed it (a stream label inside the selector, any other behind it).
-  const labelWhy = (key: string, value: string, mode: LabelMode) =>
-    withLabel(linesText, key, value, mode, lokiLabels.includes(key)) === null ? "This is the only label in the query" : null;
+  const labelWhy = (key: string, value: string, mode: LabelMode) => {
+    const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
+    return next === null ? "This is the only label in the query" : next === linesText.trim() ? "The query already has this value" : null;
+  };
   const labelLine = (key: string, value: string, mode: LabelMode) => {
     const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
     if (next === null || next === linesText.trim()) return;

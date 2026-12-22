@@ -33,6 +33,14 @@ describe("withLabel", () => {
     expect(withLabel('{namespace="demo"}', "namespace", "other", "only", false)).toBe('{namespace="other"}');
     expect(withLabel('{namespace="demo", pod="a"}', "namespace", "demo", "not", false)).toBe('{pod="a", namespace!="demo"}');
   });
+  it("a matcher that is already exactly this one leaves the query as it was, in its order", () => {
+    expect(withLabel('{namespace="demo"}', "namespace", "demo", "only", true)).toBe('{namespace="demo"}');
+    expect(withLabel('{namespace="demo", pod="a"}', "namespace", "demo", "only", true)).toBe('{namespace="demo", pod="a"}');
+    expect(withLabel('{a="b"} | level="x" |= "y"', "level", "x", "only", false)).toBe('{a="b"} | level="x" |= "y"');
+    expect(withLabel('{a="b", pod!="p"} | json', "pod", "p", "not", true)).toBe('{a="b", pod!="p"} | json');
+    // a second matcher of the label is not "already exactly this"
+    expect(withLabel('{a="b", pod=~"w.*"}', "pod", "w1", "only", true)).toBe('{a="b", pod="w1"}');
+  });
   it("escapes quotes and backslashes in the value", () => {
     expect(withLabel('{a="b"}', "c", 'say "hi" \\ now', "only", false)).toBe('{a="b"} | c="say \\"hi\\" \\\\ now"');
   });
