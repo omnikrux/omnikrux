@@ -10,7 +10,6 @@
 @media (max-width: 720px) { .main { padding-bottom:0; } }
 /* The dock or the key bar under the page ends above the pill, so the page needs no gap of its own. */
 .main[data-docked], .main[data-keys] { padding-bottom:0; }
-/* The key bar is hidden on a phone, so without a dock the page needs its own gap again. */
 
 .saveProblem { flex-shrink:0; margin:0; padding:8px 20px; border-bottom:1px solid var(--rule); color:var(--warn); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 

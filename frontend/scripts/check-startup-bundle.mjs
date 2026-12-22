@@ -9,7 +9,7 @@ const APPS = ["kubernetes", "monitoring", "email", "calendar", "infra", "complia
 const START_APP = "kubernetes";
 const graphs = {};
 for (const build of ["hub", ...APPS]) {
-  const graphFile = `node_modules/.cache/omnikrux/startup-graph-${build}.json`;
+  const graphFile = `.cache/omnikrux/startup-graph-${build}.json`;
   if (!existsSync(graphFile)) throw new Error(`Build ${build} did not write its graph (${graphFile}), run the build first`);
   graphs[build] = new Map(JSON.parse(readFileSync(graphFile, "utf8"))
     .chunks.map(chunk => [chunk.file, chunk]));

@@ -19,7 +19,7 @@ import DayNotes from "./notes/DayNotes";
 import CalendarList, { DEFAULT_KEPT, DEFAULT_OPTIONS, type Kept, type Options, PROVIDER } from "./side/CalendarList";
 import { parseCalendarHash } from "./route";
 import MiniMonth from "./side/MiniMonth";
-import { addDays, agoText, dayOf, fromZoned, monthGrid, nextSlot, shiftedTimes, weekStart, type Resize } from "./time";
+import { addDays, agoText, dayOf, fromZoned, monthGrid, nextWorkHour, shiftedTimes, weekStart, type Resize } from "./time";
 import AgendaView from "./views/AgendaView";
 import { dayItems, type ViewData } from "./views/items";
 import MonthView from "./views/MonthView";
@@ -283,13 +283,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const search = options.query.trim();
   const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
-  const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextSlot(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
+  const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextWorkHour(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
   const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs });
   latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs };
@@ -366,7 +366,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
               {calendars.filter(c => c.state !== "ok").map(c => (
                 <CalendarProblem key={c.key} c={c} hasEvents={visible.some(e => e.calendar === c.key)} now={now} onOpenSettings={settings} />
               ))}
-              {loadProblems([["On-call shifts", oncall], ["People", people], ["Days off", pto]])}
+              {loadProblems([["On-call shifts", oncall], ["Freezes and maintenance", windows], ["People", people], ["Days off", pto]])}
               {events.isError && (
                 <div className={styles.alert} data-tone="bad" role="alert"><div><b>Events could not be loaded</b>{failure(events.error)}</div><button type="button" className={styles.btn} onClick={() => void events.refetch()}>Try again</button></div>
               )}

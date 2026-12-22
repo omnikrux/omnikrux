@@ -8,6 +8,7 @@
   --rule: var(--okx-border);
   --ink: var(--okx-text);
   --ink-2: var(--okx-text-muted);
+  /* Two greys, each named once: ink-2 is the muted text (group names, secondary lines); ink-3 is the faint text (hints, keys, a button that is off). */
   --ink-3: var(--okx-text-faint);
   --focus: var(--okx-focus);
   --ok: var(--okx-success);
