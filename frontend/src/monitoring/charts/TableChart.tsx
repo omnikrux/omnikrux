@@ -27,6 +27,22 @@ export function headerWords(name: string, isLabel: boolean): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * What a column's header shows: a long label is cut to its end ("component", not "Label app
+ * kubernetes io component"), and keeps more of it while another label would read the same.
+ */
+export function headerShort(names: string[], i: number): string {
+  const parts = (n: string) => n.split(/[_.]+/).filter(Boolean);
+  const mine = parts(names[i]);
+  if (names[i].length <= 14 || mine.length < 2) return headerWords(names[i], true);
+  const tail = (n: string[], k: number) => n.slice(-k).join(" ");
+  let k = 1;
+  const clash = (k2: number) => names.some((o, j) => j !== i && tail(parts(o), k2) === tail(mine, k2));
+  while (k < mine.length && clash(k)) k++;
+  const text = tail(mine, k);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const blank = (v: string | number | null) => v === null || v === "";
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -110,7 +126,7 @@ function TableList({ panel, table }: { panel: TablePanel; table: TableData }) {
               onClick={() => toggle(i)}
               onKeyDown={onKey(i)}
             >
-              <span className={styles.thText} title={headerWords(name, i < valueFrom)}>{headerWords(name, i < valueFrom)}</span>
+              <span className={styles.thText} title={headerWords(name, i < valueFrom)}>{i < valueFrom ? headerShort(table.columns.slice(0, valueFrom), i) : headerWords(name, false)}</span>
               <span className={styles.sortMark} aria-hidden="true">
                 {sort && sort.column === i ? (sort.descending ? "▾" : "▴") : ""}
               </span>

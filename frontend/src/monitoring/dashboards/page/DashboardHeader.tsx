@@ -169,6 +169,9 @@ function CopyLink() {
 export function DashboardHeader(p: Props) {
   const problemId = useId();
   const field = p.titleField;
+  // On a phone the edit bar keeps Save dashboard and one More button; the rest wait in this sheet.
+  const [sheet, setSheet] = useState(false);
+  const sheetButton = useRef<HTMLButtonElement>(null);
   // Arrow keys move between the views, like any tab list; Home and End go to the ends.
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = p.tabs.indexOf(p.tab);
@@ -184,9 +187,15 @@ export function DashboardHeader(p: Props) {
   // place in both, so switching modes never remounts them.
   const editing = p.editControls !== undefined;
   const controls = (
-    <div className={s.controls}>
+    <div className={s.controls} onKeyDown={(e) => { if (e.key === "Escape" && sheet) { e.stopPropagation(); setSheet(false); sheetButton.current?.focus(); } }}>
       {p.timeControl}
       {p.refreshControl}
+      {p.editControls !== undefined && (
+        <button ref={sheetButton} type="button" className={s.sheetButton} aria-expanded={sheet} aria-label="More controls"
+          onClick={() => setSheet((v) => !v)}>
+          <span aria-hidden="true">…</span>
+        </button>
+      )}
       {p.editControls ?? (
         <>
           <CopyLink />
@@ -201,7 +210,7 @@ export function DashboardHeader(p: Props) {
     </div>
   );
   return (
-    <header className={s.header} data-editing={editing ? "" : undefined}>
+    <header className={s.header} data-editing={editing ? "" : undefined} data-sheet={editing && sheet ? "" : undefined}>
       <div className={s.heading}>
         <p className={s.crumb}>
           <a href="#" className={s.owner} title={p.ownerName} onClick={(e) => { e.preventDefault(); p.onOwner(e); }}>{p.ownerName}</a>

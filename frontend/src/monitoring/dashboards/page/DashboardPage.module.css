@@ -235,6 +235,31 @@
   .header[data-editing] > .controls > button {
     padding-inline: 8px;
   }
+
+  /* Viewing: the same two rows, so the views keep their place when Edit is pressed. */
+  .header:not([data-editing]) {
+    display: grid;
+    grid-template-columns: minmax(min(14rem, 100%), 1fr) auto;
+  }
+
+  .header:not([data-editing]) > * {
+    grid-column: 1 / -1;
+  }
+
+  .header:not([data-editing]) > .heading {
+    grid-column: 1;
+  }
+
+  .header:not([data-editing]) > .controls {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    justify-content: flex-end;
+  }
+
+  .header:not([data-editing]) > .tabs {
+    justify-self: start;
+  }
 }
 
 /* Edit mode: the owner gives way first (cut with an ellipsis; its title has all of it), so the
@@ -1066,4 +1091,53 @@
   max-width: 260px;
   color: var(--ink-2);
   font-size: 12px;
+}
+
+/* More controls: only on a phone, in edit mode. */
+.sheetButton {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  .header button,
+  .header .chip {
+    min-height: 44px;
+  }
+
+  .tab {
+    min-height: 44px;
+  }
+
+  /* Edit mode on a phone: one row with Save dashboard and More; Undo, Variables, Suggestions,
+     Discard, the time range, refresh and the views wait in the sheet More opens. */
+  .header[data-editing] > .controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .header[data-editing] > .controls > [data-keep] {
+    margin-right: auto;
+  }
+
+  .header[data-editing] > .controls > .sheetButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--surf);
+    color: var(--ink);
+    font: inherit;
+  }
+
+  .header[data-editing]:not([data-sheet]) > .controls > :not([data-keep], .sheetButton),
+  .header[data-editing]:not([data-sheet]) > .tabs {
+    display: none;
+  }
+
+  .header[data-editing] .title {
+    white-space: nowrap;
+  }
 }

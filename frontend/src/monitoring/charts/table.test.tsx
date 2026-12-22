@@ -141,3 +141,14 @@ describe("the value column", () => {
     expect(firstColumn()).toEqual(["b", "c", "a"]);
   });
 });
+
+describe("header words for long labels", () => {
+  it("shows the end of a long label and more of it while two would read the same", async () => {
+    const { headerShort } = await import("./TableChart");
+    expect(headerShort(["pod_name", "label_app_kubernetes_io_component"], 0)).toBe("Pod name");
+    expect(headerShort(["pod_name", "label_app_kubernetes_io_component"], 1)).toBe("Component");
+    const two = ["label_app_kubernetes_io_name", "label_helm_sh_name"];
+    expect(headerShort(two, 0)).toBe("Io name");
+    expect(headerShort(two, 1)).toBe("Sh name");
+  });
+});

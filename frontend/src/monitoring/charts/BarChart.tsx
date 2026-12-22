@@ -48,8 +48,9 @@ export default function BarChart({ panel, series, alert = null }: BarChartProps)
   const zero = frac(0);
   const vertical = o.orientation === "vertical";
   const line = limit === null || limit < min ? null : frac(limit) * 100;
+  const nameless = rows.every((r) => r.s.name === rows[0].s.name);
   return (
-    <ul className={vertical ? styles.barsV : styles.barsH} aria-label={panel.title}>
+    <ul className={vertical ? styles.barsV : styles.barsH} aria-label={panel.title} data-nameless={nameless || undefined}>
       {rows.map(({ s, value }) => {
         const tone = value === null ? null : thresholdColor(value, o.thresholds);
         // Bars grow from zero, so a negative value points the other way.

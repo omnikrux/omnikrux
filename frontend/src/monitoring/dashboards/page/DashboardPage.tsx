@@ -69,7 +69,7 @@ const focusLost = () => { const a = document.activeElement; return a === null ||
 /** When the data was last read: the oldest panel read of the current set, or Updating… while any loads. */
 function UpdatedLine({ status }: { status: PanelStatusStore }) {
   const { updatedAt, updating } = usePanelStatus(status);
-  const text = updating ? "Updating…" : updatedAt !== null ? `Updated ${clockText(updatedAt)}` : null;
+  const text = updating ? "Updating…" : updatedAt !== null ? `Read ${clockText(updatedAt)}` : null;
   return <p className={s.updated} data-updating={updating || undefined}>{text}</p>;
 }
 
