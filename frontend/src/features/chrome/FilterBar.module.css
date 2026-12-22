@@ -37,9 +37,11 @@
   color: var(--ink);
 }
 
+/* The shared selected chip look (islands.css .okx-chip[aria-pressed]). */
 .on {
-  background: var(--surf-2);
-  color: var(--ink);
+  background: var(--okx-text);
+  color: var(--okx-bg);
+  border-color: transparent;
 }
 
 /* Failing: diamond, pending: hollow ring (same shapes as the row status). */
@@ -128,8 +130,8 @@
   max-height: min(360px, 60vh);
   margin: 0;
   padding: 5px;
-  overflow-y: auto;
-  list-style: none;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--rule);
   border-radius: 10px;
   background: var(--surf);
@@ -149,7 +151,9 @@
   cursor: pointer;
 }
 
-.option:focus,
+.nsList { margin: 0; padding: 0; list-style: none; overflow-y: auto; min-height: 0; }
+
+.option[data-active="true"],
 .option:hover {
   outline: none;
   background: var(--surf-2);
@@ -185,4 +189,28 @@
   .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 12px; }
   .menu { position: fixed; top: auto; left: 8px; right: 8px; bottom: 8px; max-width: none; }
   .search { flex: none; margin-left: 0; width: 200px; }
+}
+
+.nsSearch {
+  padding: 0 0 5px;
+}
+
+.nsSearch input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--surf);
+  color: var(--ink);
+  font: inherit;
+}
+
+.nsCount {
+  margin-left: auto;
+  padding-left: 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }

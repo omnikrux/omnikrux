@@ -1228,7 +1228,12 @@ const zoneDock = () => document.querySelector("[data-dock]")!;
 
 it("the lilac outline moves with the keyboard", async () => {
   await renderPods();
-  expect(zonePane().getAttribute("data-keyboard-zone")).toBe("table");
+  // Script focus at load draws no ring; the first key press does.
+  expect(zonePane().hasAttribute("data-keyboard-zone")).toBe(false);
+  fireEvent.pointerDown(document.body);
+  expect(zonePane().hasAttribute("data-keyboard-zone")).toBe(false);
+  fireEvent.keyDown(document.body, { key: "Shift" });
+  await waitFor(() => expect(zonePane().getAttribute("data-keyboard-zone")).toBe("table"));
   expect(zoneDock().hasAttribute("data-keyboard-zone")).toBe(false);
   const first = startAtFirstPod();
   fireEvent.keyDown(first, { key: "l" });

@@ -77,8 +77,11 @@
   padding: 6px;
 }
 
+/* The grouped menu look: a real name, a hairline above every group but the first, items indented under it. */
 .group + .group {
-  margin-top: 6px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--okx-border);
 }
 
 .groupTitle {
@@ -86,10 +89,11 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 8px 10px 4px;
-  color: var(--ink-3);
-  font-size: 12px;
-  font-weight: 600;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  color: var(--okx-text);
+  font-size: 13px;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -105,7 +109,7 @@
 .path {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-2);
 }
 
@@ -113,17 +117,19 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 34px;
-  padding: 0 10px;
+  min-height: 29px;
+  padding: 0 10px 0 22px;
   border-radius: 8px;
-  color: var(--ink-2);
+  color: var(--okx-text-muted);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .option[aria-selected="true"] {
-  background: var(--surf-2);
-  color: var(--ink);
-  box-shadow: inset 2px 0 0 var(--focus);
+  background: var(--okx-surface-3);
+  color: var(--okx-text);
+  box-shadow: inset 2px 0 0 var(--okx-accent);
 }
 
 .label {
@@ -134,17 +140,17 @@
   white-space: nowrap;
 }
 
-.option[aria-selected="true"] .label {
-  font-weight: 600;
-}
-
+/* The API name sits at the right edge, quieter. */
 .hint {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-3);
+  text-align: right;
+  color: var(--okx-text-faint);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .keys {
