@@ -123,6 +123,12 @@ class ScaleAction:
         after.setdefault("spec", {})["replicas"] = replicas
         warnings = [SCALE_TO_ZERO.format(name=target.name)] if replicas == 0 else []
         warnings += await _hpa_warnings(api, spec, target)
+        for ref in (live.get("metadata") or {}).get("ownerReferences") or []:
+            if ref.get("kind") == "Deployment":
+                warnings.append(
+                    f"Deployment {ref.get('name')} owns this ReplicaSet and will put the count back."
+                    " Scale the Deployment instead."
+                )
         return Planned(
             title=f"Scale {spec.kind} {target.name}",
             summary=[f"Scales from {current} to {replicas} replicas."],

@@ -166,6 +166,17 @@ async def test_scale_plan_summary_and_zero_warning(env):
     assert r.json()["summary"] == ["Scales from 1 to 2 replicas."]
 
 
+async def test_scale_of_a_deployments_replicaset_says_the_deployment_puts_it_back(env):
+    seed(env, key="replicasets.apps", kind="ReplicaSet")
+    rs = env.fakes["dev-a"].objects["replicasets.apps"][("demo", "web")]
+    rs["metadata"]["ownerReferences"] = [{"kind": "Deployment", "name": "web-dep", "uid": "u-dep"}]
+
+    r = await plan(env, "scale", kind_key="replicasets.apps", params={"replicas": 5})
+
+    assert r.status_code == 200, r.text
+    assert any("Deployment web-dep owns this ReplicaSet" in w for w in r.json()["warnings"])
+
+
 async def test_scale_to_the_current_count_is_blocked(env):
     seed(env)
 
