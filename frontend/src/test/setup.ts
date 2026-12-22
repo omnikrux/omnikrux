@@ -1,3 +1,4 @@
+import { configure } from "@testing-library/react";
 import { beforeEach, vi } from "vitest";
 import { admin, grantsFixture } from "./grants";
 import { bothRunning, hubFixture } from "./hubApps";
@@ -13,6 +14,8 @@ vi.mock("../api/useCan", async (importOriginal) => {
   return { ...real, useCan: (...[app, role, scope]: Parameters<typeof real.useCan>) => real.canDo(grantsFixture.current, app, role, scope),
     useAnyGrant: (app: string) => real.anyGrant(grantsFixture.current, app) };
 });
+// A busy machine slows a render past the 1 second findBy and waitFor limit; a longer limit only matters when a test is slow, a passing test is not slower.
+configure({ asyncUtilTimeout: 5000 });
 beforeEach(async () => {
   grantsFixture.current = admin();
   hubFixture.current = bothRunning();

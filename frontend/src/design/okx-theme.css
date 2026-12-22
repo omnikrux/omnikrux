@@ -28,7 +28,7 @@
   /* Text. */
   --okx-text: #e9edf5;
   --okx-text-muted: #9aa3b8;
-  --okx-text-faint: #646d84;
+  --okx-text-faint: #8a93aa;
   --okx-text-on-accent: #04130d;
 
   /* Meaning. Status colours are always paired with a word or an icon, never colour alone. */
@@ -116,7 +116,7 @@
 
   --okx-text: #10131c;
   --okx-text-muted: #545d72;
-  --okx-text-faint: #8a92a6;
+  --okx-text-faint: #5e687f;
   --okx-text-on-accent: #ffffff;
 
   --okx-success: #12a46b;
@@ -190,7 +190,6 @@
 }
 .okx-btn:hover { background: var(--okx-surface-3); }
 .okx-btn:active { transform: translateY(1px); }
-.okx-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 .okx-btn--primary { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); }
 .okx-btn--primary:hover { background: var(--okx-accent-hover); }
 .okx-btn--ghost { background: transparent; border-color: transparent; color: var(--okx-text-muted); }
@@ -198,6 +197,10 @@
 .okx-btn--danger { background: var(--okx-danger-bg); border-color: transparent; color: var(--okx-danger); }
 .okx-btn--danger:hover { background: var(--okx-danger); color: #fff; }
 .okx-btn--sm { height: 28px; padding: 0 var(--okx-space-3); font-size: var(--okx-text-sm); border-radius: var(--okx-radius-sm); }
+/* The one off look: readable text (the faint grey, 4.5:1 and up in every theme), no fill, a dashed line; opacity would make the words unreadable. */
+.okx-btn[disabled], .okx-btn[aria-disabled="true"],
+.okx-btn[disabled]:hover, .okx-btn[aria-disabled="true"]:hover { opacity: 1; cursor: not-allowed; transform: none; background: transparent; color: var(--okx-text-faint); border: 1px dashed var(--okx-border-strong); }
+.okx-btn--ghost[disabled], .okx-btn--ghost[aria-disabled="true"] { border-color: transparent; }
 .okx-btn--lg { height: 44px; padding: 0 var(--okx-space-6); font-size: var(--okx-text-lg); }
 .okx-btn--icon { width: 36px; padding: 0; }
 
