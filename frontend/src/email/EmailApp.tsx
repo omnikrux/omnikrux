@@ -580,7 +580,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
       {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}{toast.action && <> <button type="button" className={s.link} onClick={toast.action.run}>{toast.action.label}</button></>}</div>}
       {peek && <ScheduledMail job={peek} due={dueText(peek)} onClose={() => setPeek(null)} />}
-      {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []} limit={accountsQ.data?.attachment_limit}
+      {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []} limit={accountsQ.data?.attachment_limit} onManage={() => onOpenAppSettings?.()}
         onClose={() => { setCompose(null); void refreshAll(); }}
         onDone={(t, then) => {
           setCompose(null); void refreshAll();

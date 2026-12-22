@@ -55,8 +55,8 @@ export function badAddress(value: string): string | undefined {
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
-export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onClose, onDone, onSending, onSaved }: {
-  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; limit?: number; onClose(): void; onDone(text: string, then?: DoneThen): void; onSaved?(): void;
+export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onManage, onClose, onDone, onSending, onSaved }: {
+  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; limit?: number; onManage?(): void; onClose(): void; onDone(text: string, then?: DoneThen): void; onSaved?(): void;
   onSending(work: Promise<string>, mail: OutgoingMail): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
@@ -277,7 +277,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onCl
       <div className={s.actions}>
         <div className={s.left}>
           <button type="button" ref={tplBtn} className={s.ghost} aria-expanded={picker} onClick={() => setPicker(!picker)}>Templates</button>
-          {picker && <TemplatePicker templates={templates} onPick={insert} onClose={() => { setPicker(false); tplBtn.current?.focus(); }} />}
+          {picker && <TemplatePicker templates={templates} onPick={insert} onManage={onManage} onClose={() => { setPicker(false); tplBtn.current?.focus(); }} />}
           <button type="button" className={s.ghost} onClick={() => fileInput.current?.click()}>Attach</button>
           <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-label="Choose files to attach" onChange={(e) => {
             // a file that would pass the limit is refused at once, by name and size
