@@ -72,7 +72,7 @@ describe("useFollowSelection", () => {
     const deployment = { ...pod("web"), kind: "Deployment" };
     const { rerender, dock, props } = setup({ kindKey: "deployments.apps", selected: ref(deployment), watch: watchOf([deployment]) });
     vi.advanceTimersByTime(FOLLOW_SETTLE_MS);
-    expect(dock.holdFollow).toHaveBeenLastCalledWith("notPod");
+    expect(dock.holdFollow).toHaveBeenLastCalledWith("workload");
     rerender({ ...props, selected: null });
     vi.advanceTimersByTime(FOLLOW_SETTLE_MS);
     expect(dock.holdFollow).toHaveBeenLastCalledWith("noSelection");

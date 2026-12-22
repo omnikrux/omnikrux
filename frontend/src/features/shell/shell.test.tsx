@@ -1120,7 +1120,7 @@ it("moving to a deployment keeps the last pod and says so", async () => {
   await new Promise((resolve) => setTimeout(resolve, FOLLOW_SETTLE_MS));
   const pane = screen.getByRole("region", { name: `Logs for ${pods[0].name}` });
   await waitFor(() => expect(within(pane).getByRole("status").textContent)
-    .toBe(`Still showing ${pods[0].name}: the selected row isn't a pod.`));
+    .toBe(`Still showing ${pods[0].name}: the selected row is a workload. Open logs of this workload with L.`));
   expect(logStream(pods[0].name).closedByClient).toBe(false);
 });
 

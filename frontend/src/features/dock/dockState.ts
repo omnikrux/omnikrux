@@ -3,7 +3,7 @@ import type { Cluster, LogSession, ShellSession } from "../../api/types";
 export type SessionKind = "logs" | "shell";
 export type DockLayout = "single" | "split";
 /** Why the follow log still shows its last pod: the selected row isn't a pod, nothing is selected, or the pod is gone. */
-export type FollowHold = "notPod" | "noSelection" | "gone";
+export type FollowHold = "notPod" | "workload" | "noSelection" | "gone";
 
 /** One tab in the dock: a log stream or a shell, always tied to its cluster. */
 export interface Session {
