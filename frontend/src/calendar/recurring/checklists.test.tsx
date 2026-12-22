@@ -40,6 +40,11 @@ async function addStep(text = "Check it") {
 }
 
 describe("Recurring checklists", () => {
+  it("shows next due and last made on the list card", async () => {
+    await open();
+    expect(await screen.findByText("Next due 1 Jan, last made 25 Dec")).toBeTruthy();
+  });
+
   it("shows next and last of a checklist", async () => {
     await open();
     await userEvent.click(await screen.findByRole("button", { name: /Patch Tuesday/ }));
