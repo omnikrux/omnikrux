@@ -36,6 +36,7 @@ import { isQueryable } from "../sources/sourceLabels";
 import { keyboardIsFree } from "../pages/Gone";
 import { equalMonitoringView, type ExploreView, type MonitoringView } from "../shell/tabState";
 import { CopyLink } from "../dashboards/page/DashboardHeader";
+import { NEEDS_OPERATOR } from "../needsOperator";
 import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, exploreTime } from "./exploreDefaults";
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
 import { BROAD_QUERY, broadSelector } from "./broadQuery";
@@ -746,9 +747,9 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onPick={(t) => { setTime(t); setTimeOpen(false); timeButton.current?.focus(); }} />
             )}
             {working && <CopyLink title="Copy a link to this view: the query, project, source and time range" />}
-            {operator && working && (
-              <button ref={addButton} type="button" className={s.add} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
-                title={canAdd ? undefined : ADD_FIRST} onClick={() => openAdd.current()}>
+            {working && (
+              <button ref={addButton} type="button" className={`${s.add} okx-btn`} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
+                title={canAdd ? undefined : operator ? ADD_FIRST : NEEDS_OPERATOR} onClick={() => openAdd.current()}>
                 Add to dashboard
               </button>
             )}

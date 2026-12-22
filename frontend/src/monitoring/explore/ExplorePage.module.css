@@ -85,12 +85,6 @@
   cursor: pointer;
 }
 
-.add[aria-disabled="true"] {
-  background: color-mix(in srgb, var(--focus) 35%, var(--surf-2));
-  color: var(--ink-2);
-  cursor: not-allowed;
-}
-
 .add:focus-visible,
 .primary:focus-visible,
 .retry:focus-visible,
