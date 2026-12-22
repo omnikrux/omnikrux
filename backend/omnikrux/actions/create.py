@@ -175,10 +175,17 @@ def _documents(text: str) -> list:
     except ActionError as exc:
         code = "too_large" if exc.status == 413 else "yaml"
         raise _refuse(exc.status, code, exc.message) from None
-    documents = []
-    for doc in loaded:
+    documents: list = []
+    pending = list(reversed(loaded))
+    while pending:  # a List inside a List is expanded too, or its Secret would show its values
+        doc = pending.pop()
         items = doc.get("items") if isinstance(doc, dict) and doc.get("kind") == "List" else None
-        documents += items if isinstance(items, list) else [doc]
+        if isinstance(items, list):
+            pending += reversed(items)
+        else:
+            documents.append(doc)
+        if len(documents) + len(pending) > MAX_DOCUMENTS * 50:
+            raise _refuse(422, "too_many", TOO_MANY)
     if not documents:
         raise _refuse(422, "empty", EMPTY)
     if len(documents) > MAX_DOCUMENTS:

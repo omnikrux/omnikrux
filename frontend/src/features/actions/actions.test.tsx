@@ -240,6 +240,27 @@ describe("action dialog", () => {
     await waitFor(() => expect(onReview).toHaveBeenCalledWith({ force: true, delete_emptydir_data: false }));
   });
 
+  it("ticking a drain risk's box keeps its row: names stay open, the box stays (X111c round 2)", () => {
+    const risk = "1 pod isn't managed by a controller and won't be recreated:\ndemo/bare.";
+    const drain = (over: Partial<Plan>) => plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node, then evicts 1 pod. 1 DaemonSet pod stays.", "demo/web-1"], confirm_text: "w1", apply_label: "Drain", ...over });
+    const view = wrap(<ActionDialog plan={drain({ blocked: [risk] })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    const box = within(d).getByLabelText("Evict pods without a controller");
+    (within(d).getByText("Show names").closest("details") as HTMLDetailsElement).open = true;
+    box.focus();
+    view.rerender(<ActionDialog plan={drain({ blocked: [], warnings: [risk] })} onDone={vi.fn()} onReview={vi.fn()} />);
+    expect(within(dialog()).getByLabelText("Evict pods without a controller")).toBe(box);
+    expect((within(dialog()).getByText("Show names").closest("details") as HTMLDetailsElement).open).toBe(true);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("a delete leaves out the sentence its title already says (X111c round 2)", () => {
+    wrap(<ActionDialog plan={plan({ action: "delete", title: "Delete Pod web-1", summary: ["Deletes Pod web-1.", "A new pod replaces web-1."], apply_label: "Delete" })} onDone={vi.fn()} onReview={vi.fn()} />);
+    const d = dialog();
+    expect(within(d).queryByText("Deletes Pod web-1.")).toBeNull();
+    expect(within(d).getByText("A new pod replaces web-1.")).toBeTruthy();
+  });
+
   it("a delete shows its object folded, with one pane and no empty one (X111c D5)", () => {
     wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", diff: { before: "kind: Deployment\n", after: "" } })} onDone={vi.fn()} onReview={vi.fn()} />);
     const d = dialog();
@@ -810,7 +831,7 @@ describe("changes from the details", () => {
   });
 
   it("drain shows blocked pods and replans with options", async () => {
-    const unmanaged = "1 pods aren't managed by a controller and won't be recreated: demo/loner.";
+    const unmanaged = "1 pod isn't managed by a controller and won't be recreated: demo/loner.";
     const calls = serve({
       [NODE_DESCRIBE]: [ok(resourceDescribe({ kind_key: "nodes", kind: "Node", name: "kind-worker", namespace: null }))],
       "POST /api/actions/plan": (body) => {
@@ -1376,6 +1397,13 @@ describe("focus after a tool closes", () => {
     expect(screen.getByText("Differs: only a restart")).toBeTruthy();
     expect(screen.getByText("Differs: image, environment")).toBeTruthy();
     expect(screen.getAllByText("Running now")).toHaveLength(1);
+  });
+
+  it("a revision without a date shows no age (X111c round 2)", async () => {
+    details({ [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])] });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    expect(screen.queryByText("—")).toBeNull();
   });
 
   it("cancel in the rollback form goes back to the roll back button", async () => {

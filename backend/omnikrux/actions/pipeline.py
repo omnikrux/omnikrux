@@ -89,6 +89,7 @@ EXPIRED = "This change expired or was already applied. Review it again."
 CONFLICT = "{kind} {name} changed since you reviewed this change. Review it again."
 TYPE_TO_CONFIRM = "Type {name} to confirm"
 PRODUCTION = "This is a production cluster."
+HIDDEN_CHANGE = "The kubectl.kubernetes.io/last-applied-configuration annotation changes too; the review hides it."
 CANCELLED = "The request stopped before the cluster answered; the change may or may not be made."
 ONLY_PLAN_ID = "An apply takes only the plan id and the typed confirmation."
 HELM_READ_ONLY = "Helm releases are read-only in OmniKrux. Use helm to change them."
@@ -391,6 +392,20 @@ def _without_last_applied(obj: dict) -> dict:
     return out
 
 
+def _last_applied(obj: dict | None) -> object:
+    return (((obj or {}).get("metadata") or {}).get("annotations") or {}).get(LAST_APPLIED)
+
+
+def hidden_change(planned: Planned) -> list[str]:
+    """The review hides the last-applied copy, so a change there is said in words: the name only,
+    never what it holds."""
+    if planned.before is None or planned.after is None:
+        return []
+    if _last_applied(planned.before) == _last_applied(planned.after):
+        return []
+    return [HIDDEN_CHANGE]
+
+
 def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Diff | None:
     """Both sides of the change as the user reviews them; a Secret's values masked because the
     kind's resource is secrets, even when the handler's dicts don't say they are Secrets.
@@ -678,7 +693,7 @@ async def make_plan(
             raise _failure(exc, action, spec, target) from exc
 
     typed = needs_typed_confirmation(action, cluster.environment, spec.key, planned.typed)
-    warnings = list(planned.warnings)
+    warnings = [*planned.warnings, *hidden_change(planned)]
     if cluster.environment == Environment.PRODUCTION and PRODUCTION not in warnings:
         warnings.insert(0, PRODUCTION)
     apply_label = planned.apply_label

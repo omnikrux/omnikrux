@@ -125,7 +125,7 @@
 
 .revision {
   display: grid;
-  grid-template-columns: auto auto 52px minmax(0, 1fr) auto;
+  grid-template-columns: auto auto 52px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   padding: 5px 8px;
@@ -162,12 +162,22 @@
 }
 
 .differs {
+  flex: none;
   color: var(--ink-2);
   font-size: 12px;
   white-space: nowrap;
 }
 
+/* The images, then what differs right after them. */
+.what {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
 .images {
+  min-width: 0;
   overflow: hidden;
   color: var(--ink-2);
   text-overflow: ellipsis;

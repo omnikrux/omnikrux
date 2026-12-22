@@ -85,7 +85,7 @@ describe("buildCommands", () => {
       "Details of web", "YAML of web", "Logs of web's pods", "Edit web…", "Scale web…", "Restart web…", "Roll back web…", "Delete web…",
     ]);
     expect(actions.find((x) => x.label === "Scale web…")!.keys).toEqual(["s"]);
-    expect(actions.find((x) => x.label === "Delete web…")!.keys).toEqual(["Ctrl D"]);
+    expect(actions.find((x) => x.label === "Delete web…")!.keys).toEqual(["Ctrl Del"]);
     actions.find((x) => x.label === "Scale web…")!.run();
     expect(c.onRowAction).toHaveBeenCalledWith("scale");
 

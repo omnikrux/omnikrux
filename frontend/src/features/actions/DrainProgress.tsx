@@ -85,7 +85,7 @@ export function DrainProgress({
     shown = (
       <>
         <p className={s.count} role="status">
-          {data.done} of {data.total} pods evicted
+          {data.done} of {data.total} {data.total === 1 ? "pod" : "pods"} evicted
         </p>
         <div className={s.track} aria-hidden="true">
           <i className={s.fill} data-state={data.state} style={{ width: `${Math.round(share * 100)}%` }} />

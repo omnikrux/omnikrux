@@ -323,3 +323,17 @@ def test_a_rebased_save_keeps_the_live_last_applied_copy():
     only = {"annotations": {LAST_APPLIED: "old"}}
     _keep_live_last_applied(only, {"metadata": {}})
     assert "annotations" not in only
+
+
+async def test_a_save_never_replaces_the_live_last_applied_copy(env):
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    live(env)["metadata"]["annotations"] = {LAST_APPLIED: "live copy"}
+    obj = await opened(env)
+    obj["metadata"].setdefault("annotations", {})[LAST_APPLIED] = "typed by hand"
+
+    r = await plan_edit(env, edited(obj, replicas=4))
+
+    assert r.status_code == 200, r.text
+    assert "typed by hand" not in r.text
+    assert "annotation changes too" not in r.text

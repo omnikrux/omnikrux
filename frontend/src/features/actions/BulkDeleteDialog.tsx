@@ -152,10 +152,9 @@ export function BulkDeleteDialog({ selected, onClose, restoreFocusTo }: {
                 : <>
                   {item.plan.summary.filter(line => line !== `Deletes ${item.plan.kind} ${item.plan.target.name}.`).map((line, i) => <p key={i} className={s.lead}>{line}</p>)}
                   {item.plan.warnings.filter(w => w !== PRODUCTION).map((line, i) => <p key={i} className={s.bulkWarning}>{line}</p>)}
-                  {item.plan.diff && <details className={s.bulkDiff}>
-                    <summary>Show what changes</summary>
+                  {item.plan.diff && <div className={s.bulkDiff}>
                     <DiffView before={item.plan.diff.before} after={item.plan.diff.after} />
-                  </details>}
+                  </div>}
                   {item.plan.blocked.map((line, i) => <p key={i} className={cd.error}>{line}</p>)}
                   {item.plan.confirm_text !== null && <><label className={s.typed}>
                     <span>{typeToConfirm(item.plan.confirm_text)}</span>

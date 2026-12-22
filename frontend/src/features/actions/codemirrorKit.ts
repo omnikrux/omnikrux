@@ -105,6 +105,18 @@ export function buildKit(): CodeMirrorKit {
         cursor: "pointer",
       },
       ".cm-collapsedLines:before, .cm-collapsedLines:after": { display: "none" },
+      // The editor's folded read-only fields: a quiet box, "Show" reads as a link.
+      ".cm-readOnlyFold": {
+        margin: "2px 0",
+        padding: "3px 10px",
+        border: "1px solid var(--rule)",
+        borderRadius: "6px",
+        background: "var(--surf-2)",
+        color: "var(--ink-2)",
+        font: "inherit",
+        cursor: "pointer",
+      },
+      ".cm-readOnlyFold span": { color: "var(--focus)", textDecoration: "underline" },
     },
     { dark: true },
   );
@@ -153,8 +165,11 @@ export function buildKit(): CodeMirrorKit {
               placeholderDOM: (_view, onclick, lines) => {
                 const el = document.createElement("button");
                 el.type = "button";
-                el.className = "cm-collapsedLines";
-                el.textContent = `Read-only fields, ${lines} ${lines === 1 ? "line" : "lines"}. Show`;
+                el.className = "cm-readOnlyFold";
+                el.append(`Read-only fields, ${lines} ${lines === 1 ? "line" : "lines"}. `);
+                const show = document.createElement("span");
+                show.textContent = "Show";
+                el.append(show);
                 el.onclick = onclick;
                 return el;
               },

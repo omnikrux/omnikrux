@@ -851,3 +851,19 @@ def test_shown_diff_leaves_out_last_applied():
     shown = render_diff(spec, Planned(title="t", before=obj, after=obj, apply_label="Save"))
     assert LAST_APPLIED not in shown.before and "keep" in shown.before
     assert LAST_APPLIED in obj["metadata"]["annotations"]  # the plan's own object is untouched
+
+
+def test_a_change_hidden_by_the_review_is_named_without_its_content():
+    from omnikrux.actions.pipeline import HIDDEN_CHANGE, Planned, hidden_change
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    def obj(copy):
+        return {"metadata": {"annotations": {LAST_APPLIED: copy}}}
+
+    assert hidden_change(Planned(title="t", apply_label="x", before=obj("a"), after=obj("a"))) == []
+    [said] = hidden_change(
+        Planned(title="t", apply_label="x", before=obj("secret-a"), after=obj("secret-b"))
+    )
+    assert said == HIDDEN_CHANGE
+    assert "secret" not in said
+    assert LAST_APPLIED in said

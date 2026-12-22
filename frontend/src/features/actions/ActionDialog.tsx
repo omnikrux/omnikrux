@@ -36,8 +36,8 @@ export function typedHint(label: string, name: string, typed: string): string {
 
 /** The drain risks the plan words in one block: its count, the names after the first line, and the option that accepts it. */
 const RISKS = [
-  { re: /^\d+ pods aren't managed by a controller/, flag: "force", label: "Evict pods without a controller" },
-  { re: /^\d+ pods keep data in emptyDir/, flag: "delete_emptydir_data", label: "Delete emptyDir data" },
+  { re: /^\d+ pods? (aren't|isn't) managed by a controller/, flag: "force", label: "Evict pods without a controller" },
+  { re: /^\d+ pods? keeps? data in emptyDir/, flag: "delete_emptydir_data", label: "Delete emptyDir data" },
 ] as const;
 
 type Failure = { message: string; review: boolean };
@@ -172,11 +172,8 @@ export function ActionDialog({
         {plan.summary.length > 0 && <Summary plan={plan} id={`${id}-b`} />}
         {(warnings.length > 0 || plan.blocked.length > 0) && (
           <ul className={s.notes}>
-            {plan.blocked.map((line) => (
-              <Note key={`b:${line}`} line={line} tone="bad" plan={plan} flags={flags} busy={busy} onFlag={toggleFlag} />
-            ))}
-            {warnings.map((line) => (
-              <Note key={`w:${line}`} line={line} tone="warn" plan={plan} flags={flags} busy={busy} onFlag={toggleFlag} />
+            {noteRows(plan, warnings).map((n) => (
+              <Note key={n.key} line={n.line} tone={n.tone} plan={plan} flags={flags} busy={busy} onFlag={toggleFlag} />
             ))}
           </ul>
         )}
@@ -284,9 +281,12 @@ function Summary({ plan, id }: { plan: Plan; id: string }) {
   const pods = plan.action === "drain" ? rest : [];
   const lines = plan.action === "drain" ? [] : rest;
   const alsoGoes = plan.action === "delete";
+  // "Deletes Pod web-1." under the title "Delete Pod web-1" says nothing more: left out.
+  const repeats = alsoGoes && lead.replace(/^Deletes /, "Delete ").replace(/\.$/, "") === plan.title;
+  if (repeats && lines.length === 0) return null;
   return (
     <div className={s.summary} id={id}>
-      <p className={alsoGoes && / and its /.test(lead) ? s.alsoGoes : s.lead}>{lead}</p>
+      {!repeats && <p className={alsoGoes && / and its /.test(lead) ? s.alsoGoes : s.lead}>{lead}</p>}
       {pods.length > 0 && (
         <details className={s.fold}>
           <summary>Show all {pods.length}</summary>
@@ -304,6 +304,22 @@ function Summary({ plan, id }: { plan: Plan; id: string }) {
       ))}
     </div>
   );
+}
+
+/**
+ * The notes in one stable order with one key each: a drain risk keeps its place and its key when
+ * ticking its box moves it from the blocks to the warnings, so the row isn't rebuilt (its names
+ * stay open and focus stays on the box).
+ */
+function noteRows(plan: Plan, warnings: string[]) {
+  const rows = [
+    ...plan.blocked.map((line) => ({ line, tone: "bad" as const })),
+    ...warnings.map((line) => ({ line, tone: "warn" as const })),
+  ].map((n, i) => {
+    const at = plan.action === "drain" ? RISKS.findIndex((r) => r.re.test(n.line)) : -1;
+    return { ...n, key: at >= 0 ? `r:${at}` : `n:${i}:${n.tone}`, order: at >= 0 ? at : RISKS.length + i };
+  });
+  return rows.sort((x, y) => x.order - y.order);
 }
 
 /** A warning or a block. A drain risk is one row: its count, its names behind a click, the option that accepts it. */

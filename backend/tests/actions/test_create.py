@@ -213,3 +213,14 @@ def test_create_refuses_a_paste_over_2_mb():
         _documents("x" * (2 * 1024 * 1024 + 1))
 
     assert (refused.value.status_code, refused.value.detail["code"]) == (413, "too_large")
+
+
+async def test_a_secret_in_a_list_inside_a_list_is_masked_too(env):
+    text = (
+        "apiVersion: v1\nkind: List\nitems:\n"
+        "  - {apiVersion: v1, kind: List, items: [{apiVersion: v1, kind: Secret,"
+        " metadata: {name: s}, stringData: {password: hunter2}}]}\n"
+    )
+    response = await review(env, text)
+    assert "hunter2" not in response.text
+    assert [r["kind"] for r in response.json()["rows"]] == ["Secret"]

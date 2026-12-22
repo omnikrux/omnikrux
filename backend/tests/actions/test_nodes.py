@@ -21,8 +21,8 @@ from tests.fakekube import FakeResource
 
 JSON_PATCH = "application/json-patch+json"
 NODE_PATH = "/api/v1/nodes/worker"
-UNMANAGED = "1 pods aren't managed by a controller and won't be recreated:\ndemo/bare."
-EMPTYDIR = "1 pods keep data in emptyDir volumes, which is lost:\ndemo/cache-1."
+UNMANAGED = "1 pod isn't managed by a controller and won't be recreated:\ndemo/bare."
+EMPTYDIR = "1 pod keeps data in emptyDir volumes, which is lost:\ndemo/cache-1."
 CANCELLED = "Drain cancelled. worker stays cordoned; uncordon it to schedule pods there again."
 
 
@@ -422,7 +422,7 @@ async def test_drain_evicts_only_the_reviewed_pods(env):
     assert sorted(r["pod"][1] for r in fake.eviction_requests) == ["web-1", "web-2"]
     # The outcome tells evicted from already gone, and names what it left alone.
     assert current["message"] == (
-        "Drained worker: 1 pods evicted. 1 pods were already gone. "
+        "Drained worker: 1 pod evicted. 1 pod was already gone. "
         "2 pods on worker weren't in the review and stay: demo/web-2, demo/web-3. "
         "worker stays cordoned."
     )
@@ -467,8 +467,8 @@ async def test_drain_gone_by_uid_when_name_reused(env):
     current = await wait_job(env, started["job_id"], finished)
     assert current["state"] == "succeeded" and current["done"] == 1
     assert current["message"] == (
-        "Drained worker: 1 pods evicted. "
-        "1 pods on worker weren't in the review and stay: demo/web-1. worker stays cordoned."
+        "Drained worker: 1 pod evicted. "
+        "1 pod on worker weren't in the review and stay: demo/web-1. worker stays cordoned."
     )
 
 
@@ -484,7 +484,7 @@ async def test_drain_list_failure_keeps_waiting_and_reports(env, times, state):
     current = await wait_job(env, started["job_id"], finished)
     assert current["state"] == state
     if state == "failed":
-        assert "couldn't check that 1 pods left worker (demo/web-1)" in current["message"]
+        assert "couldn't check that 1 pod left worker (demo/web-1)" in current["message"]
         assert "Couldn't list the pods on worker:" in current["message"]
         assert "ApiException: (500)" in current["message"]
     else:
@@ -534,7 +534,7 @@ async def test_drain_retries_an_eviction_conflict_that_isnt_a_new_pod(env):
     current = await wait_job(env, started["job_id"], finished)
 
     assert current["state"] == "succeeded"
-    assert current["message"] == "Drained worker: 1 pods evicted. worker stays cordoned."
+    assert current["message"] == "Drained worker: 1 pod evicted. worker stays cordoned."
     assert len(fake.eviction_requests) == 2 and ("demo", "web-1") not in fake.pods
 
 
@@ -551,7 +551,7 @@ async def test_drain_timeout_names_why_pods_couldnt_be_checked(env):
     assert current["state"] == "failed"
     message = current["message"]
     assert message.startswith(
-        "Drain stopped after 1 s: OmniKrux couldn't check that 1 pods left worker (demo/slow-1): "
+        "Drain stopped after 1 s: OmniKrux couldn't check that 1 pod left worker (demo/slow-1): "
         "Not allowed to list the pods on worker: pods is forbidden"
     )
     assert message.endswith(" worker stays cordoned.")
@@ -647,7 +647,7 @@ async def test_drain_stops_on_timeout_while_pods_terminate(env):
     current = await wait_job(env, started["job_id"], finished)
 
     message = (
-        "Drain stopped after 1 s: 1 pods haven't left worker yet (demo/slow-1). "
+        "Drain stopped after 1 s: 1 pod hasn't left worker yet (demo/slow-1). "
         "worker stays cordoned."
     )
     assert (current["state"], current["message"]) == ("failed", message)
@@ -710,3 +710,11 @@ async def test_drain_cancel_leaves_node_cordoned_and_audits(env):
     assert r.status_code == 404
     r = await env.client.get("/api/actions/jobs/nope")
     assert r.status_code == 404
+
+
+def test_counts_read_properly_for_one_and_for_many():
+    from omnikrux.actions.nodes import DRAIN, _pods
+
+    assert _pods(1) == "1 pod" and _pods(0) == "0 pods" and _pods(11) == "11 pods"
+    one = DRAIN.format(pods=_pods(1), daemon=_pods(1, "DaemonSet pod"), stay="stays")
+    assert one == "Cordons this node, then evicts 1 pod. 1 DaemonSet pod stays."

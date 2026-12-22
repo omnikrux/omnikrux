@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import s from "./ContextMenu.module.css";
 
@@ -20,8 +20,10 @@ export interface MenuItem {
   heading?: string;
   /** The key that does the same, shown faint at the right. */
   keys?: string;
-  /** A line shown under this item, for the whole group (why its items are off). */
+  /** A line shown above this item, right under the group's heading: why the items are off. */
   note?: string;
+  /** The id of the item whose note says why this one is off. */
+  describedBy?: string;
 }
 
 export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }): MenuAnchor {
@@ -40,6 +42,7 @@ export function ContextMenu({ anchor, label, items, onClose }: {
   onClose(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const uid = useId();
   const close = (restore: boolean) => {
     onClose();
     if (restore && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
@@ -97,13 +100,17 @@ export function ContextMenu({ anchor, label, items, onClose }: {
       {items.map((item) => (
         <Fragment key={item.id}>
           {item.heading && <div role="presentation" className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
+          {item.note && (
+            <div role="presentation" id={`${uid}-${item.id}`} className={s.note}
+              data-divider={(!item.heading && item.divider) || undefined}>{item.note}</div>
+          )}
           <button role="menuitem" type="button" disabled={item.disabled}
-            data-divider={(!item.heading && item.divider) || undefined} data-danger={item.danger || undefined}
+            aria-describedby={item.describedBy ? `${uid}-${item.describedBy}` : undefined}
+            data-divider={(!item.heading && !item.note && item.divider) || undefined} data-danger={item.danger || undefined}
             onClick={() => { close(item.restoreFocus !== false); item.onSelect(); }}>
             {item.label}
             {item.keys && <span className={s.keys} aria-hidden="true">{item.keys}</span>}
           </button>
-          {item.note && <div role="presentation" className={s.note}>{item.note}</div>}
         </Fragment>
       ))}
     </div>,

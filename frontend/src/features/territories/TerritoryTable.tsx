@@ -394,7 +394,8 @@ export const TerritoryTable = memo(function TerritoryTable({
       const members = every.filter((a) => groupOf(a) === g);
       return g === 0 && onOpenSplit ? [...members, "open-split"] : members;
     });
-    const noteAt = [...ordered].reverse().find((a) => groupOf(a) === 1) ?? [...ordered].reverse().find((a) => groupOf(a) === 2);
+    // Every change is off for the same reason: said once, right under the "Change" heading.
+    const noteAt = ordered.find((a) => groupOf(a) === 1) ?? ordered.find((a) => groupOf(a) === 2);
     let previous = -1;
     for (const action of ordered) {
       const group = groupOf(action);
@@ -421,6 +422,7 @@ export const TerritoryTable = memo(function TerritoryTable({
         label: ROW_MENU_LABELS[action as RowAction] ?? TOOL_LABEL[action as ToolId],
         danger: group === 2,
         disabled: !allowed.has(action),
+        describedBy: reason && !allowed.has(action) ? noteAt : undefined,
         keys: MENU_KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
         onSelect: () => {
           const current = rowAt(rowMenu.key);

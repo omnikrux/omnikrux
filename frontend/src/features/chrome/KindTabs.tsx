@@ -96,6 +96,12 @@ export function KindTabs({
     setMoving(null);
   }, [active, navigationView, paneActive]);
 
+  // The open kind's tab is always fully in view, even when the row is wider than the window.
+  const tabCount = tabs.length;
+  useLayoutEffect(() => {
+    refs.current.get(shown)?.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [shown, tabCount]);
+
   const openMenu = (key: string, anchor: MenuAnchor) => {
     stop(); setMoving(null); run.current = false;
     setMenu({ key, anchor });

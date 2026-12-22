@@ -159,9 +159,11 @@ export function RollbackForm({
               Revision {r.revision}
               {r.current && <span className={s.now}>Running now</span>}
             </span>
-            <span className={s.age}>{formatAgo(r.created_at, new Date())}</span>
-            <span className={s.images}>{r.images.join(", ") || "No images"}</span>
-            <span className={s.differs}>{r.current ? "" : r.differs ? `Differs: ${r.differs}` : ""}</span>
+            <span className={s.age}>{r.created_at ? formatAgo(r.created_at, new Date()) : ""}</span>
+            <span className={s.what}>
+              <span className={s.images}>{r.images.join(", ") || "No images"}</span>
+              {!r.current && r.differs && <span className={s.differs}>Differs: {r.differs}</span>}
+            </span>
           </label>
         ))}
       </fieldset>

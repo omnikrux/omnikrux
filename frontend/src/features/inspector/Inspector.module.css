@@ -104,8 +104,10 @@
 
 /* Off, but readable: the text keeps full strength (4.5:1), the border and ground go quiet. */
 .btn:disabled, .btn[aria-disabled="true"] {
+  border-style: dashed;
   background: transparent;
   color: var(--ink-2);
+  font-weight: 500;
   cursor: not-allowed;
 }
 
@@ -130,6 +132,11 @@
 .outcomeRow > .outcome {
   flex: 1;
   border-bottom: 0;
+  background: transparent;
+}
+
+/* The row carries the colour: the line inside it adds none, so the row is one green. */
+.outcomeRow > .outcome[data-tone] {
   background: transparent;
 }
 

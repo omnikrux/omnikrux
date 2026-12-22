@@ -108,7 +108,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "detailTab", scope: "row", keys: ["1–4"], match: ["1", "2", "3", "4"], label: "While the details are open: Describe, YAML, Events or Metrics (y opens YAML too)" },
   { id: "edit", scope: "row", keys: ["e"], match: ["e"], label: "Edit the YAML" },
   { id: "reviewEdit", scope: "row", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "In the YAML editor: review the changes (Esc leaves the editor; ← → between Review changes and Discard)" },
-  { id: "delete", operator: true, scope: "row", keys: ["Ctrl D"], match: ["d", "D"], ctrl: true, label: "Delete" },
+  { id: "delete", operator: true, scope: "row", keys: ["Ctrl Del"], macKeys: ["⌘ ⌫"], match: ["d", "D"], ctrl: true, label: "Delete" },
   // Rows: what each kind's keys mean.
   { id: "logs", scope: "row", kinds: ["pods"], keys: ["l"], match: ["l"], label: "Logs of the selected pod (they follow the row you select)", bar: "logs" },
   { id: "pinLogs", scope: "row", kinds: ["pods"], keys: ["Shift L"], match: ["L", "l"], shift: true, label: "Pin the selected pod's log as its own tab", bar: "pin a log" },

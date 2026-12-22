@@ -212,7 +212,9 @@ class EditAction:
                     CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name)
                 )
             version, rebased = live_version, True
-            _keep_live_last_applied(metadata, live)
+        _keep_live_last_applied(
+            metadata, live
+        )  # the editor says it is read-only: always the live one
         metadata["resourceVersion"] = str(version)  # typed unquoted, YAML reads a number
         dry_run = await call_json(
             api, "PUT", path, timeout=REQUEST_TIMEOUT, query=(("dryRun", "All"),), body=body

@@ -263,7 +263,7 @@ it("bulk delete review shows each item's consequence and diff, and Esc returns f
   const dialog = within(openTwoPodDeleteReview());
   await waitFor(() => expect(dialog.getByText("A new pod replaces pod-0.")).toBeTruthy());
   expect(dialog.getByText("A new pod replaces pod-1.")).toBeTruthy();
-  expect(dialog.getAllByText("Show what changes")).toHaveLength(2);
+  expect(dialog.getAllByText("Show the object")).toHaveLength(2);
   const trigger = screen.getByRole("button", { name: "Delete selected" });
   fireEvent.keyDown(dialog.getByRole("button", { name: "Cancel" }), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
