@@ -196,9 +196,7 @@ class Egress:
         connector = aiohttp.TCPConnector(
             resolver=_Pinned(target.host, target.addresses), force_close=True
         )
-        timeout = aiohttp.ClientTimeout(
-            total=None, connect=CONNECT_SECONDS, sock_read=seconds
-        )
+        timeout = aiohttp.ClientTimeout(total=None, connect=CONNECT_SECONDS, sock_read=seconds)
         async with aiohttp.ClientSession(
             connector=connector, timeout=timeout, cookie_jar=aiohttp.DummyCookieJar()
         ) as session:

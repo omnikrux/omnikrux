@@ -2,6 +2,7 @@
 conversations kept for them (D29). Each person sees only their own. Today's `attention` entry
 (X71) counts the drafts waiting."""
 
+import yaml
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -9,6 +10,7 @@ from sqlalchemy import delete, select
 from omnikrux.assistant.loop import draft_out, iso, purge
 from omnikrux.assistant.models import Conversation, Draft, Message
 from omnikrux.assistant.router import fail, refuse_cross_origin, signed_in
+from omnikrux.assistant.wrapper import mask
 from omnikrux.security.identity import can, identity_of
 
 router = APIRouter(
@@ -44,6 +46,53 @@ async def drop_proposal(draft_id: str, request: Request) -> Response:
         await session.delete(d)
         await session.commit()
     return Response(status_code=204)
+
+
+class Replanned(BaseModel):
+    """The plan made again when the person opens the review: a Kubernetes `diff` or Monitoring `changes`."""
+
+    diff: dict[str, str] | None = None
+    changes: list[dict] | None = None
+
+
+def _parsed(text: str):
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text
+
+
+def _fields(a, b, at: str = "") -> list[str]:
+    """The dotted paths where two parsed objects differ (a list counts as one field)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        keys = sorted(a.keys() | b.keys(), key=str)
+        return [f for k in keys for f in _fields(a.get(k), b.get(k), f"{at}.{k}" if at else str(k))]
+    return [] if a == b else [at or "the whole object"]
+
+
+@router.post("/proposals/{draft_id}/changed")
+async def changed(draft_id: str, body: Replanned, request: Request) -> dict:
+    """What differs between the plan prepared and the one made now, both masked alike: the
+    prepared plan was stored masked, so comparing it with a raw new plan always differed (X101 ai-R24)."""
+    async with request.app.state.sessionmaker() as session:
+        d = await session.get(Draft, draft_id)
+    if d is None or d.person != identity_of(request).person:
+        raise fail(404, "not_found", "No such proposal.")
+    now, was = mask(body.model_dump()), d.plan
+    if body.diff is not None:
+        old = was.get("diff") or {}
+        found = {f for side in ("before", "after")
+                 for f in _fields(_parsed(str(old.get(side) or "")), _parsed(now["diff"].get(side) or ""))}  # fmt: skip
+    else:
+        # starts_at defaults to the moment of planning when the person gave none
+        skip = set() if "starts_at" in d.args else {"starts_at"}
+
+        def pairs(cs) -> dict:
+            return {str(c.get("path")): c for c in cs or [] if c.get("path") not in skip}
+
+        old, new = pairs(was.get("changes")), pairs(now["changes"])
+        found = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+    return {"changed": sorted(found)}
 
 
 @internal.get("/attention")
