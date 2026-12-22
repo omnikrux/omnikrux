@@ -239,6 +239,11 @@ it("shows connections before the collapsed Pod queue and preserves discovery", a
   fireEvent.click(disclosure); expect(podLink()).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Discovered clusters" })).toBeTruthy();
 });
+it("says how many clusters are still loading, and that the counts cover the others", async () => {
+  clusters = [cluster, { ...cluster, id: "c2", name: "prod-west" }];
+  show(); await ready([failingPod]);
+  expect(await screen.findByText("Still loading 1 of 2 clusters. Counts cover the others.")).toBeTruthy();
+});
 it("Home does not display retained or incomplete health", async () => {
   show(); await ready([failingPod]);
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "syncing", message: "retry" }));

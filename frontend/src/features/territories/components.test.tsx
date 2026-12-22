@@ -987,6 +987,21 @@ describe("cpu and memory cells", () => {
     expect(screen.getByLabelText("near its limit")).toBeTruthy();
   });
 
+  it("a node turns the warning colour from 95 percent of the pods it allows", () => {
+    const at = (count: number) => {
+      const { container } = render(
+        <Cell col={NODES.columns.find((c) => c.key === "pods")!} row={pod({ kind: "Node", columns: { allocatable_pods: 100 } })} now={new Date()} podsOnNode={count} />,
+      );
+      const span = screen.getByText(`${count} / 100`);
+      const hot = /hot/.test(span.className);
+      container.remove();
+      cleanup();
+      return hot;
+    };
+    expect(at(94)).toBe(false);
+    expect(at(95)).toBe(true);
+  });
+
   it("a cell without live numbers is a dash that carries the reason", () => {
     renderCell("cpu", { usage: null, why: "Metrics are out of date, so they're hidden: x" });
     expect(screen.getByText("—").getAttribute("title")).toBe("Metrics are out of date, so they're hidden: x");
