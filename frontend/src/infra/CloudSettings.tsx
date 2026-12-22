@@ -56,8 +56,8 @@ function AllSettings() {
   const none = useEnvironments().data?.environments.length === 0;
   const accounts = useCloudAccounts(seesAccounts && !!s?.watch_problems.length).data;
   const nameOf = (id: string) => accounts?.find(a => a.id === id)?.name ?? id;
-  const status = <p className={a.note} role="status" style={{ padding: "0 18px 12px" }}>{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>;
-  return <SettingsPage title="Cloud" hint="How OmniKrux keeps watch on your clouds." action={seesAccounts ? <a className={a.go} href="#/settings/cloud-accounts">Cloud accounts: connect, edit or check them</a> : undefined}>
+  const status = <p className={`${a.note} ${a.live} ${a.padded}`} role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>;
+  return <SettingsPage title="Cloud" hint="How OmniKrux keeps watch on your clouds." action={seesAccounts ? <a className={a.go} href="#/settings/cloud-accounts">Open Cloud accounts</a> : undefined}>
     <SettingsSection title="Drift check" hint="OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.">
       <SettingsCard padded={false}>
         {q.isPending && <p className={a.note} role="status" style={{ padding: "14px 18px" }}>Loading…</p>}
@@ -78,7 +78,7 @@ function AllSettings() {
           {s.watch && <div style={{ padding: "4px 18px 14px", borderTop: "1px solid var(--okx-border)" }}>
             {!s.watched_at ? <p className={a.note}>Not read yet.</p> : !s.watch_accounts ? <p className={a.note}>No account has an activity log to read for these environments.</p>
               : <Coverage total={s.watch_accounts} noun="account" when={ago(s.watched_at, now)}
-                gaps={s.watch_problems.map(p => ({ name: nameOf(p.account_id), kind: "failed", why: p.message, href: seesAccounts ? "#/settings/kubernetes" : undefined }))} />}
+                gaps={s.watch_problems.map(p => ({ name: nameOf(p.account_id), kind: "failed", why: p.message, href: seesAccounts ? "#/settings/cloud-accounts" : undefined }))} />}
           </div>}
         </>}
         {status}

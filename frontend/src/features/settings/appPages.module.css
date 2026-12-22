@@ -14,9 +14,12 @@
 /* The secondary buttons that sit left of a card's Save. */
 .alt { display: inline-flex; gap: 14px; flex-wrap: wrap; align-items: center; }
 /* A table that fills its card edge to edge: room inside the card, taller rows. */
-.flush th, .flush td { padding: 10px 8px 10px 0; vertical-align: middle; }
-.flush th { padding-top: 12px; padding-bottom: 8px; }
-.flush :is(th, td):first-child { padding-left: 18px; }
-.flush :is(th, td):last-child { padding-right: 18px; text-align: right; }
-.flush tr:first-child td { border-top: 0; }
-.flush td { border-top: 1px solid var(--okx-border); }
+.flush.flush th, .flush.flush td { padding: 10px 8px 10px 0; vertical-align: middle; }
+.flush.flush th { padding-top: 12px; padding-bottom: 8px; }
+.flush.flush :is(th, td):first-child { padding-left: 18px; }
+.flush.flush :is(th, td):last-child { padding-right: 18px; text-align: right; }
+.flush.flush tr:first-child td { border-top: 0; }
+.flush.flush td { border-top: 1px solid var(--okx-border); }
+/* A live region that stays in the page for screen readers but takes no room while empty. */
+.live:empty { position: absolute; width: 0; height: 0; padding: 0; margin: 0; overflow: hidden; }
+.live.padded:not(:empty) { padding: 0 18px 12px; }

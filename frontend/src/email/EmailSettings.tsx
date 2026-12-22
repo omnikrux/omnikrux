@@ -2,18 +2,19 @@ import { useEffect, useState } from "react";
 import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Confirm } from "./Confirm";
-import { pageStyles as ps, SaveFooter, SettingsCard, SettingsField, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
+import { SaveFooter, SettingsCard, SettingsField, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
 import a from "../features/settings/appPages.module.css";
 
 function SignatureEditor({ account }: { account: MailAccount }) {
   const [text, setText] = useState<string | null>(null);
+  const [base, setBase] = useState("");
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     setFailed(false); setText(null);
-    void api.signature(account.id).then((r) => { if (live) setText(r.text); }, () => { if (live) setFailed(true); });
+    void api.signature(account.id).then((r) => { if (live) { setText(r.text); setBase(r.text); } }, () => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [account.id, again]);
   if (failed) {
@@ -22,13 +23,10 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   if (text === null) {
     return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
   }
-  const save = () => api.setSignature(account.id, text).then(() => setNote("Saved"), (e) => setNote(words(e, "That did not work. Try again.")));
+  const save = () => api.setSignature(account.id, text).then(() => { setBase(text); setNote("Saved"); }, (e) => setNote(words(e, "That did not work. Try again.")));
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <SettingsCard footer={<>
-        <span className={ps.status} role="status" data-problem={note && note !== "Saved" ? "" : undefined}>{note && note !== "Saved" ? note : note ? "Saved." : ""}</span>
-        <button type="submit" className={ps.save} aria-label={`Save signature for ${account.address}`}>Save signature</button>
-      </>}>
+      <SettingsCard footer={<SaveFooter label="Save signature" name={`Save signature for ${account.address}`} dirty={text !== base} done={note === "Saved"} problem={note && note !== "Saved" ? note : null} />}>
         <SettingsField label={`Signature for ${account.address}`} hint="Added under every message you write from this account.">
           <textarea value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
         </SettingsField>

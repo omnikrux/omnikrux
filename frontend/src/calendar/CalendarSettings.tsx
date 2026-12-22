@@ -81,7 +81,7 @@ export function CalendarSettings({ onOpenGeneral }: { onOpenGeneral(section?: "m
             {q.data.choices.length === 0 && q.data.unavailable.length === 0 && (q.data.connected === 0
               ? <p className={a.note}>No CalDAV calendar is connected yet. {link("Connect one in Mail and calendars", "mail-accounts")}.</p>
               : <p className={a.note}>A CalDAV account is connected, but its server has no calendars. Create one there, then <button type="button" className={a.link} onClick={() => void q.refetch()}>check again</button>.</p>)}
-            <span className={a.note} role="status" data-problem={note && note !== "Saved" ? "" : undefined}>{note === "Saved" ? "Saved." : note}</span>
+            <span className={`${a.note} ${a.live}`} role="status" data-problem={note && note !== "Saved" ? "" : undefined}>{note === "Saved" ? "Saved." : note}</span>
           </>}
       </SettingsCard>
     </SettingsSection>
