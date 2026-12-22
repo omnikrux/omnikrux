@@ -17,13 +17,13 @@ function serverHost(server: string | null | undefined): string | null {
 const CLOUD_NAME: Partial<Record<Cluster["provider"], string>> = { aks: "Azure", eks: "AWS", gke: "Google Cloud", oke: "Oracle Cloud" };
 
 /** The shared location on a cluster band, card or search result. */
-export function bandLocation(cluster: Cluster): string {
+export function bandLocation(cluster: Cluster, withVia = true): string {
   if (cluster.source === "cloud") {
     return [CLOUD_NAME[cluster.provider], cluster.region].filter(Boolean).join(" · ");
   }
   const host = serverHost(cluster.server);
   const original = cluster.original_server ? serverHost(cluster.original_server) : null;
-  return [cluster.region, original && host ? `via ${host}` : host].filter(Boolean).join(" · ");
+  return [cluster.region, original && host && withVia ? `via ${host}` : host].filter(Boolean).join(" · ");
 }
 
 function poolsTitle(cluster: Territory["cluster"], summary: string): string {
@@ -40,7 +40,8 @@ function poolDetails(pool: NodePool): string {
 function Summary({ t, kind }: { t: Territory; kind: KindInfo }) {
   if (t.state === "error") {
     const message = t.message ?? "This cluster reported an error without details";
-    return <span className={s.error} title={message}>{message}</span>;
+    // One short line; the reason stays one hover or focus away.
+    return <span className={s.error} tabIndex={0} title={message} data-testid="band-error">Can't reach this cluster. {message.length > 0 && <u>Details</u>}</span>;
   }
   if (t.state === "syncing" && t.message) {
     // Retrying after a failure: keep the reason on screen until the retry succeeds or fails.
@@ -99,7 +100,10 @@ export function ClusterBand({
   const host = serverHost(cluster.server);
   // Spec §11: say so when the console reaches the cluster at another address than the kubeconfig's.
   const original = cluster.original_server ? serverHost(cluster.original_server) : null;
-  const loc = bandLocation(cluster);
+  const loc = bandLocation(cluster, false);
+  const nameTitle = original
+    ? `${cluster.name}\nYour kubeconfig says ${original}, which inside the console's container is the container itself, so the console connects via ${host} instead.`
+    : cluster.name;
   const version = cluster.kubernetes_version && `v${cluster.kubernetes_version.replace(/^v/, "")}`;
   const pools = clusterPoolSummary(cluster);
   const note = cluster.cloud_note;
@@ -107,17 +111,8 @@ export function ClusterBand({
     <div role="row" aria-rowindex={rowIndex} className={`${s.band} ${pc[provider]}${t.rows.length === 0 ? ` ${s.alone}` : ""}`} tabIndex={-1}>
       <div role="rowheader" aria-colspan={columnCount} className={s.cell}>
         <ProviderBadge provider={provider} large />
-        <b className={s.name} title={cluster.name}>{cluster.name}</b>
+        <b className={s.name} title={nameTitle} tabIndex={original ? 0 : undefined}>{cluster.name}</b>
         {loc && <span className={s.loc} title={loc}>{loc}</span>}
-        {original && (
-          <span
-            className={s.loc}
-            data-testid="band-rewrite"
-            title={`Your kubeconfig says ${original}, which inside the console's container is the container itself, so the console connects via ${host} instead.`}
-          >
-            (kubeconfig: {original})
-          </span>
-        )}
         {version && <span className={s.loc} title={version}>{version}</span>}
         {pools && <span className={s.loc} title={poolsTitle(cluster, pools)}>{pools}</span>}
         {cluster.environment === "production" && <span className={`${s.env} ${s.prod}`}>Production</span>}
@@ -133,7 +128,7 @@ export function ClusterBand({
         )}
         {note && <span className={s.cloudNote} title={note}>{note}</span>}
       </div>
-      <span className={s.code} aria-hidden="true">{PROVIDER_CODE[provider]}</span>
+      <span className={`${s.code}${t.state === "ready" ? "" : ` ${s.quiet}`}`} aria-hidden="true">{PROVIDER_CODE[provider]}</span>
     </div>
   );
 }

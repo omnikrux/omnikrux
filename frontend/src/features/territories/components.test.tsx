@@ -39,7 +39,8 @@ describe("components", () => {
     const onRetry = vi.fn();
     const t = { cluster: { id: "c1", name: "eks-prod", provider: "eks", environment: "production" } as any, state: "error", message: "Can't reach this cluster: timeout", rows: [], total: 0, failing: 0, pending: 0 } as any;
     render(<ClusterBand t={t} kind={PODS} onRetry={onRetry} />);
-    expect(screen.getByText("Can't reach this cluster: timeout")).toBeTruthy();
+    expect(screen.getByTestId("band-error").title).toBe("Can't reach this cluster: timeout");
+    expect(screen.getByText("Details")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(onRetry).toHaveBeenCalledWith("c1", "error");
   });
   it("virtualizes large tables", () => {
@@ -156,7 +157,7 @@ describe("cluster band copy", () => {
       const kind = { ...NODES, key: "widgets.example.dev", plural_label: "widgets", columns: NODES.columns.filter(column => column.key === "name" || column.key === "age") };
       render(<div style={{ width: minTableWidth(kind.columns) - 32 }}><ClusterBand t={t} kind={kind} onRetry={() => {}} /></div>);
       const reason = (discoveryFailed ?? message)!;
-      const summary = screen.getByText(reason);
+      const summary = state === "error" ? screen.getByTestId("band-error") : screen.getByText(reason);
       expect(summary.title).toBe(reason);
       const style = getComputedStyle(summary);
       expect(Number.parseFloat(style.minWidth)).toBeGreaterThan(0);
@@ -181,12 +182,12 @@ describe("cluster band copy", () => {
   });
   it("says when the cluster address was rewritten", () => {
     const { rerender } = render(<ClusterBand t={terr({ cluster: cluster({ server: "https://host.docker.internal:6443", original_server: "https://127.0.0.1:6443" }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByText("via host.docker.internal:6443")).toBeTruthy();
-    const note = screen.getByTestId("band-rewrite");
-    expect(note.textContent).toBe("(kubeconfig: 127.0.0.1:6443)");
-    expect(note.getAttribute("title")).toContain("127.0.0.1:6443");
+    expect(screen.getByText("host.docker.internal:6443")).toBeTruthy();
+    const name = screen.getByText("aks-prod-weu");
+    expect(name.getAttribute("title")).toContain("127.0.0.1:6443");
+    expect(name.tabIndex).toBe(0);
     rerender(<ClusterBand t={terr({ cluster: cluster({ original_server: null }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.queryByTestId("band-rewrite")).toBeNull();
+    expect(screen.getByText("aks-prod-weu").getAttribute("title")).toBe("aks-prod-weu");
     expect(screen.getByText("weu.azmk8s.io")).toBeTruthy();
   });
   it("all healthy, development tag", () => {

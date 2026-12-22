@@ -166,6 +166,17 @@
   pointer-events: none;
 }
 
+/* No watermark behind an error, a Retry or a status line. */
+.quiet {
+  display: none;
+}
+
+.error u {
+  text-decoration: underline dotted;
+  font-weight: 400;
+  margin-left: 6px;
+}
+
 /* Why the CPU and memory columns are "—" on this cluster; quiet, like the absent note. */
 .metricsNote {
   min-width: 0;
