@@ -67,7 +67,7 @@ LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 _LAST_APPLIED = re.compile(
     r"(?m)^(([ \t]*)"
     + re.escape(LAST_APPLIED)
-    + r":)[ \t]*(?:[|>][-+]?[ \t]*\n(?:[ \t]+.*(?:\n|$))*|.*$(?:\n\2[ \t]+.*)*)"
+    + r":)[ \t]*(?:[|>][-+]?[ \t]*\n(?:[ \t]+.*(?:\n|$))*|.*$(?:\n(?:[ \t]*\n)*\2[ \t]+.*)*)"
 )
 # `--password hunter2` written as one string
 _FLAG_SAID = re.compile(r"(?<![\w-])(--([\w.-]++)\s+)(?!-)(\S+)")

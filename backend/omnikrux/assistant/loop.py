@@ -573,6 +573,9 @@ async def events(t: Turn, history: list[Message], key: str | None, model: str, s
     except Exception:
         log.exception("assistant turn failed")
         error = "Something went wrong in this turn."
+    except BaseException:  # the person pressed Stop or closed the window: a cut answer
+        stopped = True
+        raise
     finally:
         left = RUNNING.get(t.me.person, 1) - 1
         RUNNING[t.me.person] = left

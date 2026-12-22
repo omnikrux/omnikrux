@@ -5,7 +5,7 @@ import base64
 import json
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,7 +25,15 @@ from omnikrux.hub.models import (
     UserRecord,
 )
 from omnikrux.hub.people.credentials import TOKEN_PREFIX, digest, new_secret, new_token
-from omnikrux.security.identity import HUB_APP, SCOPE_FIELDS, Grant, Identity, can
+from omnikrux.security.identity import (
+    HUB_APP,
+    ROLES,
+    SATISFIES,
+    SCOPE_FIELDS,
+    Grant,
+    Identity,
+    can,
+)
 from omnikrux.security.secrets import SecretBox
 
 LOCAL_ISSUER = "local"  # the issuer of the break-glass administrator and of invited people
@@ -797,7 +805,7 @@ class People:
             return None if row is None else await self._token(session, row, touch=False)
 
     async def _token(
-        self, session: AsyncSession, row: TokenRecord, *, touch: bool
+        self, session: AsyncSession, row: TokenRecord, *, touch: bool, agent: bool = False
     ) -> Identity | None:
         now = self._clock()
         if row.revoked_at is not None or aware(row.expires_at) <= now:
@@ -841,6 +849,16 @@ class People:
                 if top is None or low is None
                 else [Grant(min(low, top, key=("viewer", "operator").index), "assistant")]
             )
+            if agent and kept:
+                # through the Assistant it reads and plans with what its maker holds now, each
+                # grant cut to its own role; the Assistant keeps it to the ticked groups
+                cap = SATISFIES[kept[0].role]
+                kept += [
+                    replace(g, role=role)
+                    for g in held.grants
+                    if g.app != "assistant"
+                    and (role := next((r for r in ROLES if r in cap & SATISFIES[g.role]), None))
+                ]
         if (
             touch
             and kept
@@ -924,7 +942,20 @@ class People:
             kind, inner = json.loads(self._box.decrypt(ref.encode()))
         except Exception:  # noqa: BLE001 (forged or garbled: no one)
             return None
-        return await self.by_ref(inner) if kind == "assistant" else None
+        return await self.for_agent(inner) if kind == "assistant" else None
+
+    async def for_agent(self, ref: str) -> Identity | None:
+        """`by_ref` for the Assistant acting on a call: a personal agent's token counts with its
+        maker's grants now, cut to the token's role (X101 ai-R2); anyone else as `by_ref`."""
+        try:
+            kind, key = json.loads(self._box.decrypt(ref.encode()))
+        except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
+            return None
+        if kind != "token":
+            return await self.by_credential((kind, key))
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, key)
+            return None if row is None else await self._token(session, row, touch=False, agent=True)
 
     async def by_ref(self, ref: str) -> Identity | None:
         """The caller behind an app's `ref` as they are now, or None (signed out, or not a ref)."""

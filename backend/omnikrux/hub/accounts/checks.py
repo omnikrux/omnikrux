@@ -65,7 +65,9 @@ def _connection_failed(exc: BaseException, host: str, port: int) -> CheckFailed:
         )
     # One answer for a closed port, a timeout and anything else: the check is no port scanner.
     return CheckFailed(
-        "unreachable", f"Couldn't connect to {host}:{port}. Check the address and the port."
+        "unreachable",
+        f"Couldn't connect to {host}:{port}. Check the address and the port."
+        + blocked_hosts.loopback_hint(host),
     )
 
 
@@ -196,9 +198,13 @@ async def check_caldav(http: httpx.AsyncClient, url: str, username: str, passwor
             raise CheckFailed(
                 "tls_failed", f"Couldn't make a secure connection to {host}."
             ) from None
-        raise CheckFailed("unreachable", f"Couldn't reach {host}.") from None
+        raise CheckFailed(
+            "unreachable", f"Couldn't reach {host}." + blocked_hosts.loopback_hint(host)
+        ) from None
     except httpx.HTTPError:
-        raise CheckFailed("unreachable", f"Couldn't reach {host}.") from None
+        raise CheckFailed(
+            "unreachable", f"Couldn't reach {host}." + blocked_hosts.loopback_hint(host)
+        ) from None
     if answer.status_code in (401, 403):
         raise CheckFailed("auth_failed", AUTH_FAILED)
     if answer.is_redirect:
