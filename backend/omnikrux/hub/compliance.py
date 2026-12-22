@@ -224,7 +224,8 @@ async def _access(state: Any) -> dict[str, Any]:
     tokens (never their secrets), who with a grant was not seen in 90 days, and whether security
     events have a channel beyond the bell."""
     people = state.people
-    grants, users = await people.grants(), await people.users()
+    grants = await people.grants()
+    users = [u for u in await people.users() if u["kind"] != "removed"]  # current people only
     since = datetime.now(UTC) - timedelta(days=90)
 
     def granted(user: dict) -> bool:
@@ -341,8 +342,25 @@ async def internal_access(request: Request) -> dict[str, Any]:
     if caller(request) != "compliance":
         raise _fail(403, "not_your_app", "Only the Compliance app asks this.")
     people = request.app.state.people
+    users = await people.users(created=True)
+    # A removed person stays (kind "removed"), so one who still reaches a cluster or a cloud is a
+    # leaver. An email shared by two rows matches nobody, so a removed row keeps its email only
+    # when no current person has it and it is the newest removed row with it.
+    current = {(u["email"] or "").casefold() for u in users if u["kind"] != "removed"}
+    newest: dict[str, dict] = {}
+    for u in users:
+        mail = (u["email"] or "").casefold()
+        old = newest.get(mail)
+        if u["kind"] == "removed" and mail and mail not in current:
+            newest[mail] = u if old is None or u["created_at"] > old["created_at"] else old
+    users = [
+        u | {"email": None}
+        if u["kind"] == "removed" and newest.get((u["email"] or "").casefold()) is not u
+        else u
+        for u in users
+    ]
     return {
-        "users": await people.users(created=True),
+        "users": users,
         "grants": await people.grants(),
         "tokens": await people.tokens(),
         "directory": await request.app.state.sso_directory.everyone(),
