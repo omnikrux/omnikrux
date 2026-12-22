@@ -35,7 +35,7 @@
 .mono { font-family: var(--okx-font-code); }
 
 @media (max-width: 900px) { .section { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 720px) { .head { flex-wrap: wrap; } .action { margin-left: 0; } .row { padding: 10px 14px; } .pad { padding: 14px; } .footer { padding: 11px 14px; flex-wrap: wrap; } }
+@media (max-width: 720px) { .head { flex-wrap: wrap; } .action { margin-left: 0; } .row { padding: 10px 14px; } .control { justify-content: flex-start; flex: 1 1 100%; } .pad { padding: 14px; } .footer { padding: 11px 14px; flex-wrap: wrap; } }
 
 /* Lists: one card of rows. The identity (avatar, name, a muted line) on the left, a status chip, the main control and the "…" menu on the right. */
 .who { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 260px; }

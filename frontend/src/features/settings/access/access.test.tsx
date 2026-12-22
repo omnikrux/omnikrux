@@ -9,7 +9,7 @@ const grant = { id: "g1", subject_kind: "group", subject: "platform", role: "ope
 
 const compliance = {
   on: true, scan_id: "scan-1", changed_at: "2026-12-12T10:00:00+00:00", changed_by: "compliance", reason: null,
-  settings: [{ id: "idle_timeout", title: "Idle timeout in minutes", value: 30, on_requires: "30 minutes or less" }, { id: "audit_retention", title: "Audit retention in days (0: for ever)", value: 0, on_requires: "For ever, or at least 400 days" }],
+  settings: [{ id: "idle_timeout", title: "Idle timeout in minutes", value: 30, on_requires: "30 minutes or less" }, { id: "audit_retention", title: "Audit retention in days (0: for ever)", value: 0, on_requires: "For ever, or at least 400 days" }, { id: "x1", title: "Break glass", value: true, on_requires: "A break raises an alert" }, { id: "x2", title: "Sign-in", value: true, on_requires: "OIDC only" }],
   checks: [{ id: "sso", title: "Single sign-on configured", value: false }],
   plain_connections: [{ kind: "mail", id: "m1", name: "ana@example.com" }],
 };
@@ -139,6 +139,8 @@ describe("People and roles", () => {
     expect(screen.getByText("Idle timeout")).toBeTruthy();
     expect(screen.getByText("30 minutes")).toBeTruthy();
     expect(screen.getByText("When on: 30 minutes or less")).toBeTruthy();
+    expect(screen.getByText("When on: a break raises an alert")).toBeTruthy();
+    expect(screen.getByText("When on: OIDC only")).toBeTruthy();
     expect(screen.getByText("ana@example.com")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Turn off compliance mode" });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "moving clusters" } });

@@ -17,7 +17,7 @@ function plain(x: Setting): { title: string; value: string; needs: string } {
   const v = x.value;
   const value = x.id === "audit_retention" && v === 0 ? "For ever" : unit ? `${v} ${unit[2]}` : cap(v === true ? "yes" : v === false ? "no" : String(v));
   const first = x.on_requires.replace(/^Required: /, "required; ");
-  const needs = `When on: ${/^[A-Z][a-z]/.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first}`;
+  const needs = `When on: ${/^[A-Z](?![A-Z])/.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first}`;
   return { title, value, needs };
 }
 const KIND = { mail: "Mail account", cluster: "Cluster" } as const;
