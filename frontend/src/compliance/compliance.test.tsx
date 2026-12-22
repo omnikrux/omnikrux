@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@te
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
-import { useScanRunning } from "./api";
+import { useChange, useScanRunning } from "./api";
 import { countedOver, RecordForm } from "./Isms";
 import { dueGroup, since, when } from "./Process";
 import { controlState, readiness, stateWord } from "./Readiness";
@@ -783,6 +783,15 @@ describe("X113 logic", () => {
     const metIso = library.controls.filter(c => controlState(v, c.id).kind === "met").flatMap(c => c.iso).length;
     expect(readiness(v, library as never).iso.met).toBe(metIso);
     expect(readiness(v, library as never).iso.pct).toBe(Math.floor((metIso / 2) * 100));
+  });
+
+  it("sends a change once when the button is pressed twice fast", async () => {
+    let calls = 0;
+    const send = () => new Promise(r => { calls++; setTimeout(() => r(null), 5); });
+    const wrap = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useChange(send), { wrapper: wrap });
+    await act(async () => { result.current.mutate(undefined); result.current.mutate(undefined); await new Promise(r => setTimeout(r, 30)); });
+    expect(calls).toBe(1);
   });
 
   it("groups tasks by due date and says since when one is overdue", () => {

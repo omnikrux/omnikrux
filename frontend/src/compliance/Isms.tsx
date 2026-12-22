@@ -497,7 +497,7 @@ function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; 
         <li key={x.key} className={s.risk}>
           <div><span className={s.kind}>{x.kind}</span> <b>{x.title}</b>
             {x.note && <p>{/^https?:\/\//.test(x.note) ? <a href={x.note} target="_blank" rel="noreferrer">{x.note}</a> : x.note}</p>}
-            <span className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</span></div>
+            <div className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</div></div>
           {x.kind === "Training" ? <button type="button" className={s.btn} disabled={busy} onClick={() => done(x.id)}>I did this training</button>
             : x.check && viewer ? <a className={s.btn} href={issueLink(x.check, x.target)}>Open the check</a> : <span />}
         </li>
