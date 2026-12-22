@@ -605,8 +605,11 @@
 /* Present, not yet usable: dimmed, never a pointer. */
 .newDashboard[aria-disabled="true"],
 .importButton[aria-disabled="true"] {
-  opacity: 0.55;
+  opacity: 1;
   cursor: not-allowed;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
 }
 
 .footNote {

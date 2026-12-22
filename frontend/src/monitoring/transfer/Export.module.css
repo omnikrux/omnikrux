@@ -76,3 +76,11 @@
   flex-basis: 100%;
   order: 99;
 }
+
+/* A control a Viewer can't use: the shared off look, with its reason in the title. */
+.button[data-off] {
+  opacity: 1;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
+}

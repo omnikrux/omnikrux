@@ -409,7 +409,7 @@ describe("One suggestion source for the column and Add panel", () => {
   ].flat();
   const otel = [streamOf("k8s_namespace_name", ["shop"]), streamOf("k8s_pod_name", ["api-1"]), streamOf("level", ["error", "info"])];
   // Five Prometheus suggestions, then the three log ones (no level field was read: volume by the stream label).
-  const ALL = ["Request rate", "Error rate", "p95 latency", "Pod restarts", "CPU by pod", "Recent log lines", "Error log lines", "Log volume by k8s_namespace_name"];
+  const ALL = ["Request rate", "Error rate", "Latency, p95", "Pod restarts, top 5", "CPU by pod, top 10", "Recent log lines", "Error log lines", "Log volume by k8s_namespace_name"];
 
   function fullShop() {
     const api = shop([], shopCatalog("p1", every, otel));
@@ -429,7 +429,7 @@ describe("One suggestion source for the column and Add panel", () => {
     await within(rail()).findByText(HEADING);
     await waitFor(() => expect(cards().every(settled)).toBe(true));
     expect(cards().map(titleOf)).toEqual(ALL);
-    expect(byTitle(cards(), "p95 latency").querySelector("[data-series]")!.getAttribute("data-series")).toBe("2");
+    expect(byTitle(cards(), "Latency, p95").querySelector("[data-series]")!.getAttribute("data-series")).toBe("2");
     // An empty suggestion is marked, in its place.
     const errorRate = byTitle(cards(), "Error rate");
     expect(errorRate.getAttribute("data-empty")).toBe("true");
@@ -441,7 +441,7 @@ describe("One suggestion source for the column and Add panel", () => {
     await user.click(addTile());
     await waitFor(() => expect(options()).toHaveLength(ALL.length + 1));
     expect(options().slice(0, -1).map(titleOf)).toEqual(ALL);
-    expect(byTitle(options(), "p95 latency").querySelector("[data-series]")!.getAttribute("data-series")).toBe("2");
+    expect(byTitle(options(), "Latency, p95").querySelector("[data-series]")!.getAttribute("data-series")).toBe("2");
     expect(byTitle(options(), "Error rate").getAttribute("data-empty")).toBe("true");
     expect(within(dialog()).getByText(HEADING)).toBeTruthy();
     // One batch served both.

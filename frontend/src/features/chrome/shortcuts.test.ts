@@ -140,7 +140,7 @@ describe("shortcut registry", () => {
     expect(allGroups("pods").map(([t]) => t)).not.toContain("Monitoring");
     const monitoring = allGroups(undefined, "monitoring").find(([t]) => t === "Monitoring")![1];
     expect(monitoring.map((s) => [s.id, s.keys, s.label])).toEqual([
-      ["monitoringFind", ["/", "Ctrl K"], "Find a project, group, source, dashboard or ready-made view"],
+      ["monitoringFind", ["/", "Ctrl K"], "Find a project, group, dashboard or source"],
       ["monitoringTree", ["↑ ↓", "← →", "Enter"], "In the sidebar: move, close or open a group, open the item"],
       ["monitoringNewDashboard", ["N"], "New dashboard"],
       ["monitoringImport", ["I"], "Import dashboards"],
