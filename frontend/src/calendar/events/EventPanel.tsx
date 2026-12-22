@@ -13,6 +13,7 @@ import Panel, { focusField, invalidProps, type FormError } from "../Panel";
 import { NoteBox } from "../notes/DayNotes";
 import { addDays, fromZoned, plusMinutes, zonedParts } from "../time";
 import { defaultReminder } from "../board/ReminderPicker";
+import DayPreview from "./DayPreview";
 import { addGuests, AnswerBar, GuestField, GuestList } from "./Guests";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -182,6 +183,14 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
     if (series) setAsk("save"); else void save(event && ruleChanged ? "all" : "this");
   };
 
+  // The draft in the day preview: an all-day event covers its whole days, a timed one its clock times; null while a date is missing.
+  const draftDay = start.slice(0, 10);
+  const stamp = (value: string, edge: "start" | "end") => {
+    if (!value) return null;
+    const [y, m, d, h, min] = (allDay ? `${edge === "end" ? addDays(value.slice(0, 10), 1) : value.slice(0, 10)}T00:00` : value).split(/[-T:]/).map(Number);
+    const at = fromZoned(y, m, d, h, min, zone).getTime();
+    return Number.isNaN(at) ? null : at;
+  };
   const typed = addGuests(guests, draft, own);
   const told = !invites ? 0 : !guestsChanged ? before.length : typeof typed === "string" ? guests.length : typed.length;
   const count = `${told} ${told === 1 ? "guest" : "guests"}`;
@@ -220,6 +229,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
 
   return (
     <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty || guestsChanged} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
+      side={<DayPreview day={draftDay} from={stamp(start, "start")} to={stamp(end, "end")} title={title} allDay={allDay} zone={zone} selfKey={event?.key} draft={writes} calendars={calendars} />}
       footer={writes && (
         <>
           {notice && <span className={styles.footNote} role="status">{notice}</span>}
@@ -228,16 +238,16 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
+        <div className={`${styles.field} ${styles.titleField}`}><label htmlFor="ev-title" className={styles.sr}>Title</label><input id="ev-title" placeholder="Add a title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null && writable.length === 0 && (needs ? <p className={styles.err} role="alert">{needs}</p> : down.length > 0
           ? <p className={styles.err} role="alert">{down.map(c => c.name).join(" and ")} can't be reached right now. <button type="button" className={styles.btn} onClick={onChanged}>Retry</button> <button type="button" className={styles.btn} onClick={onOpenSettings}>Open its settings</button></p>
-          : <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>)}
+          : <p className={styles.err} role="alert">No connected calendar can take new events. <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={onOpenSettings}>Connect a calendar</button></p>)}
         {invited && (
           <AnswerBar organizer={organizer?.name || organizer?.address || "someone else"} mine={answered?.my_answer ?? event!.my_answer} sent={!!answered} busy={busy}
             blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : current?.state === "unreachable" ? "The calendar server is not reachable, so you cannot answer now" : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}
             onAnswer={value => { if (series) { setChoice(value); setAsk("answer"); } else void answer(value, "this"); }} />
         )}
         {ask === "answer" && question}
-        <div className={styles.field}><label htmlFor="ev-title">Title</label><input id="ev-title" maxLength={300} {...invalidProps(error, "ev-title")} value={title} disabled={!editable} onChange={e => setTitle(e.target.value)} /></div>
         {event === null ? (
           <div className={styles.field}>
             <label htmlFor="ev-cal">Calendar</label>
