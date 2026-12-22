@@ -119,7 +119,7 @@ function ExpectedChanges() {
   };
   const rules = q.data?.items;
   return <SettingsSection title="Expected changes" hint="Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule lists the changes it hid again.">
-    <div ref={heading} tabIndex={-1} style={{ outline: "none" }}>
+    <div ref={heading} role="group" aria-label="Expected changes" tabIndex={-1} style={{ outline: "none" }}>
     <SettingsCard padded={false} footer={operator && rules ? <>
       <span className={a.note} role="status" style={{ marginRight: "auto" }}>{note}</span>
       <button type="button" className={shared.btn} disabled={busy} onClick={() => void run(restoreRules, "Built-in rules restored")}>Restore built-in rules</button>
