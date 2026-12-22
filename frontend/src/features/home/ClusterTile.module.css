@@ -1,4 +1,4 @@
-.tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; padding:14px 16px 14px; border-radius:10px; background:var(--surf); border:1px solid var(--rule); border-top:3px solid var(--c); overflow-wrap:anywhere; }
+.tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; max-width:720px; padding:14px 16px 14px; border-radius:10px; background:var(--surf); border:1px solid var(--rule); border-top:3px solid var(--c); overflow-wrap:anywhere; }
 .unhealthy { border-top-color:var(--bad); }
 .prod { color:var(--warn); font-weight:650; }
 .why { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
