@@ -38,6 +38,8 @@ export interface ChartViewProps {
   onContentHeight?: (px: number) => void;
   /** Logs only (Explore): the key that brings the keyboard to the list (`aria-keyshortcuts`). */
   listKeyshortcuts?: string;
+  /** Logs only (Explore): the opened line's box height in px (0 when none). */
+  onOpenHeight?: LogsChartProps["onOpenHeight"];
   /** Logs only (Explore): an opened line's label values become buttons that narrow the query. */
   onLabel?: LogsChartProps["onLabel"];
   /**
@@ -66,7 +68,7 @@ function usePanelBand(panel: PanelSpec): AlertBand | null {
 const NO_LOGS: ChartLogLine[] = [];
 
 export default function ChartView({
-  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight, onLabel,
+  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel,
 }: ChartViewProps) {
   // A panel that couldn't answer draws nothing, whatever its type: never the old answer.
   const answered = data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery";
@@ -90,7 +92,7 @@ export default function ChartView({
     case "logs":
       return (
         <LogsChart panel={panel} logs={answered ? data.logs : NO_LOGS} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts}
-          onContentHeight={onContentHeight} onLabel={onLabel} />
+          onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} />
       );
   }
 }

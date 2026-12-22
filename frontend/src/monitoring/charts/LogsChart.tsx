@@ -34,6 +34,11 @@ export function logTime(ts: string, now = Date.now()): string {
   return sameDay ? time : `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
 }
 
+/** The labels people look for first, then the rest by name. */
+const FIRST_LABELS = ["namespace", "k8s_namespace_name", "pod", "k8s_pod_name", "container", "k8s_container_name", "level", "detected_level"];
+const rank = (k: string) => { const i = FIRST_LABELS.indexOf(k); return i < 0 ? FIRST_LABELS.length : i; };
+const byLabel = ([a]: [string, string], [b]: [string, string]) => rank(a) - rank(b) || a.localeCompare(b);
+
 function byTime(a: ChartLogLine, b: ChartLogLine): number {
   return a.ts.length - b.ts.length || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 }
@@ -52,11 +57,13 @@ export interface LogsChartProps {
   listKeyshortcuts?: string;
   /** The list's content height in px (its rows, measured), each time it changes. */
   onContentHeight?: (px: number) => void;
+  /** Explore: the opened line's box height in px (0 when none), so the box grows the list's container instead of squeezing the list. */
+  onOpenHeight?: (px: number) => void;
   /** Explore: each label value of an opened line is a button that narrows the query (not on a dashboard). */
   onLabel?: (key: string, value: string, mode: "only" | "not") => void;
 }
 
-export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onLabel }: LogsChartProps) {
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -64,7 +71,7 @@ export default function LogsChart({ panel, logs, lineTone = levelTone, listKeysh
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onLabel={onLabel} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} />;
 }
 
 /** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
@@ -83,7 +90,7 @@ function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
   return narrow;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onLabel }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onLabel">) {
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(scrollRef);
@@ -194,7 +201,20 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
   };
 
   const openLine = open === null ? null : lines.find((l) => l.key === open) ?? null;
-  const labels = openLine ? Object.entries(openLine.labels).sort(([a], [b]) => a.localeCompare(b)) : [];
+  const labels = openLine ? Object.entries(openLine.labels).sort(byLabel) : [];
+  const openBox = useRef<HTMLDivElement>(null);
+  const openKey = openLine?.key ?? null;
+  useLayoutEffect(() => {
+    if (!onOpenHeight) return;
+    const el = openBox.current;
+    if (el === null || openKey === null) { onOpenHeight(0); return; }
+    const read = () => onOpenHeight(el.offsetHeight + 6);
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [onOpenHeight, openKey]);
 
   return (
     <div className={styles.logs}>
@@ -245,6 +265,8 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
       </div>
       <div
         id={labelsId}
+        ref={openBox}
+        data-grow={onOpenHeight ? "true" : undefined}
         role="status"
         aria-live="polite"
         className={openLine ? styles.logOpen : undefined}

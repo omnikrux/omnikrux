@@ -703,19 +703,18 @@
 }
 
 .logLabels {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-wrap: wrap;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   padding: 6px 8px;
-  gap: 4px 14px;
+  gap: 2px 12px;
   color: var(--ink-2);
   font-family: var(--okx-font-code);
   font-size: 11px;
 }
 
 .logLabel {
-  display: flex;
-  gap: 6px;
+  display: contents;
 }
 
 .logKey {
@@ -725,6 +724,7 @@
 .logValue {
   margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .logActs {
@@ -882,6 +882,10 @@
   margin: 6px 0 0;
   overflow-y: auto;
   border-top: 1px solid var(--rule);
+}
+
+.logOpen[data-grow="true"] {
+  max-height: 40vh;
 }
 
 .logFull {
