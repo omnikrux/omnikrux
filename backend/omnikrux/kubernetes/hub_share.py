@@ -32,7 +32,7 @@ _reading: dict[str, asyncio.Task] = {}
 
 
 class Pods(list):
-    """The failing pods of one cluster; `capped` when the read stopped at PAGES pages."""
+    """Every pod of one cluster, cut down to what the hub uses; `capped` when the read stopped at PAGES pages."""
 
     capped = False
 
@@ -49,11 +49,19 @@ async def _pods(request: Request, cluster_id: str) -> Pods:
                     _request_timeout=READ_SECONDS,
                 )
             )
-            # every pod is kept (Ctrl K finds them by name) but only its name and status, not its spec
-            out += [
-                {"metadata": p.get("metadata") or {}, "status": p.get("status") or {}}
-                for p in found.get("items") or []
-            ]
+            # kept 30 s for Ctrl K and Today: name, namespace and the status worked out now, nothing else
+            for p in found.get("items") or []:
+                meta = p.get("metadata") or {}
+                reason, klass = pod_status(p)
+                out.append(
+                    {
+                        "namespace": meta.get("namespace") or "",
+                        "name": meta.get("name") or "",
+                        "reason": reason,
+                        "klass": klass,
+                        "failed": (p.get("status") or {}).get("phase") == "Failed",
+                    }
+                )
             token = (found.get("metadata") or {}).get("continue")
             if not token:
                 return out
@@ -118,14 +126,14 @@ async def attention(request: Request) -> dict:
         if getattr(got, "capped", False):
             partial.append({"name": name, "why": f"Only the first {PAGE * PAGES} pods were read."})
         for pod in got:
-            meta = pod.get("metadata") or {}
-            ns, pod_name = meta.get("namespace") or "", meta.get("name") or ""
-            reason, klass = pod_status(pod)
-            if klass != "bad" or not pod_name or not sees_row(person, cluster.id, "pods", meta):
+            ns, pod_name, reason = pod["namespace"], pod["name"], pod["reason"]
+            if (
+                pod["klass"] != "bad"
+                or not pod_name
+                or not sees_row(person, cluster.id, "pods", {"namespace": ns})
+            ):
                 continue
-            critical = (
-                reason == "CrashLoopBackOff" or (pod.get("status") or {}).get("phase") == "Failed"
-            )
+            critical = reason == "CrashLoopBackOff" or pod["failed"]
             pods.append(
                 {
                     "id": f"pod:{cluster.id}/{ns}/{pod_name}"[:200],
@@ -230,9 +238,10 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
             partial.append({"name": cluster.name[:80], "why": "Its pods were not read."})
             continue
         for pod in got:
-            meta = pod.get("metadata") or {}
-            ns, pod_name = meta.get("namespace") or "", meta.get("name") or ""
-            if q not in pod_name.lower() or not sees_row(person, cluster.id, "pods", meta):
+            ns, pod_name = pod["namespace"], pod["name"]
+            if q not in pod_name.lower() or not sees_row(
+                person, cluster.id, "pods", {"namespace": ns}
+            ):
                 continue
             found.append(
                 {

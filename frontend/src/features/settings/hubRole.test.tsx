@@ -50,12 +50,22 @@ it("a Viewer sees a changeable page read only, with the reason", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
   const { container } = view("channels");
   expect(screen.getByText(/Changing it needs Admin on OmniKrux/)).toBeTruthy();
-  expect(container.querySelector("fieldset")!.disabled).toBe(true);
+  expect(container.querySelector("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])")).toBeTruthy();
+  for (const e of container.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])")) expect(e.disabled).toBe(true);
+});
+
+it.each([["channels", "Retry channels", "/api/hub/channels"], ["address", "Retry address", "/api/hub/address"], ["encryption", "Retry encryption settings", "/api/settings"]] as const)("a Viewer can still retry a failed read on %s", async (tab, label, path) => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  fetched.mockImplementation((p: string) => Promise.resolve(new Response(p.startsWith(path) ? "{}" : "[]", { status: p.startsWith(path) ? 500 : 200, headers: { "content-type": "application/json" } })));
+  view(tab);
+  const retry = await screen.findByRole("button", { name: label }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(false);
+  fetched.mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
 });
 
 it("an Admin gets the same page editable", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
   const { container } = view("channels");
   expect(screen.queryByText(/Changing it needs Admin on OmniKrux/)).toBeNull();
-  expect(container.querySelector("fieldset")!.disabled).toBe(false);
+  for (const e of container.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button")) expect(e.disabled).toBe(false);
 });

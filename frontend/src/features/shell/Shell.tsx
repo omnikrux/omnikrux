@@ -1,3 +1,4 @@
+import { markRow } from "./markRow";
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { clusterLifecycle } from "../../api/clusterLifecycle";
@@ -328,7 +329,7 @@ export function Shell() {
       .filter(([tab]) => (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
       .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
     ...(appById("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
-    ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); } })),
+    ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); markRow(p.name); } })),
     ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
       run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),

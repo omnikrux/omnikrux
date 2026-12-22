@@ -67,7 +67,7 @@ export function AppsSection() {
   return <section className={settings.section} id="apps" aria-labelledby="settings-apps-heading">
     <div className={settings.sh}><h2 id="settings-apps-heading" ref={heading} tabIndex={-1}>Apps</h2><HelpTip label="About apps">Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.</HelpTip></div>
     {hub.isPending && <p className={s.muted}>Loading apps…</p>}
-    {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" onClick={() => void hub.refetch()}>Retry apps</button></p>}
+    {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" data-reads onClick={() => void hub.refetch()}>Retry apps</button></p>}
     {data && <>
       <ul className={a.rows} aria-label="Hub and apps">
         <li className={a.row}>

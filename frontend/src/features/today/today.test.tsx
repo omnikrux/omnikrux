@@ -126,6 +126,23 @@ describe("the Today page", () => {
   });
 });
 
+describe("Today for a Viewer on OmniKrux", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+  it("reads the people list but never calls what needs Admin or Auditor", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(String(url));
+      const body = url.startsWith("/api/hub/me") ? { setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: [{ role: "viewer", app: "omnikrux", scope: null }], sso: { configured: false } }
+        : url.startsWith("/api/hub/people") ? { users: [] } : url.startsWith("/api/hub/across") ? { read_at: new Date().toISOString(), apps: [] } : null;
+      return new Response(JSON.stringify(body), { status: body ? 200 : 403, headers: { "content-type": "application/json" } });
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TodayView /></QueryClientProvider>);
+    expect(await screen.findByText("Recent changes are shown to auditors and administrators.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    for (const refused of ["/api/audit", "/api/hub/invites", "/api/hub/accounts"]) expect(calls.some((u) => u.startsWith(refused))).toBe(false);
+  });
+});
+
 describe("grouping attention by app", () => {
   it("takes one row from each app in turn, so one busy app cannot push the others out, and keeps the true count", () => {
     const rows = attentionRows([

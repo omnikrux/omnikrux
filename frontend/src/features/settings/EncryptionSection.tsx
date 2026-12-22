@@ -10,7 +10,7 @@ export function EncryptionSection() {
   return <section className={settings.section} id="encryption" aria-labelledby="encryption-heading">
     <div className={settings.sh}><h2 id="encryption-heading">Secret key</h2></div>
     {info.isPending && <p className={s.muted}>Loading encryption settings…</p>}
-    {info.isError && <p className={s.warning} role="alert">{failure(info.error)} <button type="button" onClick={() => void info.refetch()}>Retry encryption settings</button></p>}
+    {info.isError && <p className={s.warning} role="alert">{failure(info.error)} <button type="button" data-reads onClick={() => void info.refetch()}>Retry encryption settings</button></p>}
     {key && <div className={settings.group}><div className={settings.line}>
       <span className={settings.lab}>{key.source === "environment"
         ? "Secrets are encrypted with the key from OMNIKRUX_SECRET_KEY."
