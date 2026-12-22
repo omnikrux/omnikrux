@@ -24,7 +24,7 @@ const link = (name: string) => screen.queryByRole("link", { name });
 
 it.each(["cloud-accounts", "channels", "encryption", "address"] as const)("without a role on OmniKrux there is no %s page, and nothing is asked for", tab => {
   view(tab);
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeNull();
+  for (const name of ["Cloud accounts", "Channels", "Address and secret key"]) expect(link(name)).toBeNull();
   for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(heading(name)).toBeNull();
   for (const path of ["/api/hub/channels", "/api/hub/address", "/api/settings", "/api/cloud/logins"]) expect(asked()).not.toContain(path);
 });
@@ -32,7 +32,7 @@ it.each(["cloud-accounts", "channels", "encryption", "address"] as const)("witho
 it("shows the hub pages to a Viewer on OmniKrux", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
   view("encryption");
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeTruthy();
+  for (const name of ["Cloud accounts", "Channels", "Address and secret key"]) expect(link(name)).toBeTruthy();
   expect(heading("Secret key")).toBeTruthy();
 });
 

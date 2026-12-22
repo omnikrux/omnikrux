@@ -1,8 +1,7 @@
 import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAddress, putAddress, words } from "./api/hubAccounts";
-import { HelpTip } from "../chrome/HelpTip";
-import settings from "./SettingsView.module.css";
+import { SaveFooter, SettingsCard, SettingsField, SettingsSection } from "./page";
 import s from "./HubSettings.module.css";
 
 const ADDRESS_LIMIT = 300; // the hub refuses longer ones
@@ -33,19 +32,17 @@ export function AddressSection() {
     } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }
 
-  return <section className={settings.section} id="address" aria-labelledby={`${id}-h`}>
-    <div className={settings.sh}><h2 id={`${id}-h`}>Public address</h2><HelpTip label="About the public address">The address sign-in providers send people back to. Leave it empty to use the address this browser used.</HelpTip></div>
+  const dirty = typed !== null && typed.trim() !== (q.data?.address ?? "");
+  return <SettingsSection id="address" title="Public address" hint="Sign-in providers send people back to it, so it must open in their browser. Leave it empty to use the address this browser used.">
     {q.isPending && <p className={s.sm}>Loading the address…</p>}
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} data-reads onClick={() => void q.refetch()}>Retry address</button></p>}
-    {q.data && <form data-unsaved={typed !== null && typed.trim() !== (q.data.address ?? "") || undefined} onSubmit={save} onChange={() => setError(null)} className={`${settings.group} ${settings.formCard} ${s.inline}`}>
-      <label className={s.field}>Public address
-        <input className={s.mono} value={value} aria-invalid={error ? true : undefined} placeholder={q.data.effective} onChange={e => { setValue(e.target.value); setSaved(false); }} spellCheck={false} />
-        <small>In use now: <span className={s.mono}>{q.data.effective}</span></small>
-      </label>
-      <button type="submit" className={s.primary} disabled={busy}>{busy ? "Saving…" : "Save address"}</button>
+    {q.data && <form data-unsaved={dirty || undefined} onSubmit={save} onChange={() => setError(null)}>
+      <SettingsCard footer={<SaveFooter label="Save address" dirty={dirty} busy={busy} done={saved && !error} problem={error} />}>
+        <SettingsField label="Public address" hint={<>In use now: <span className={s.mono}>{q.data.effective}</span></>}>
+          <input className={s.mono} value={value} aria-invalid={error ? true : undefined} placeholder={q.data.effective} onChange={e => { setValue(e.target.value); setSaved(false); }} spellCheck={false} />
+        </SettingsField>
+        {q.data.needs_https && <p className={s.note} role="alert">{HTTPS_WORDS}</p>}
+      </SettingsCard>
     </form>}
-    {q.data?.needs_https && <p className={s.note} role="alert">{HTTPS_WORDS}</p>}
-    {error && <p className={s.err} role="alert">{error}</p>}
-    {saved && !error && <p className={s.sm} role="status">Address saved.</p>}
-  </section>;
+  </SettingsSection>;
 }

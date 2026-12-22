@@ -1,0 +1,37 @@
+/* The Settings page pattern: head, two-column sections, cards, rows. Values come from the X112 brief. */
+.head { display: flex; align-items: flex-start; gap: 16px; padding-bottom: 20px; }
+.head h2 { margin: 0; font: 600 20px var(--okx-font-brand); letter-spacing: -0.02em; }
+.head p { margin: 5px 0 0; max-width: 72ch; color: var(--okx-text-muted); line-height: 1.5; }
+.action { margin-left: auto; flex: none; display: flex; gap: 8px; }
+
+.section { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px 32px; padding: 22px 0; border-top: 1px solid var(--okx-border); }
+.section > div:first-child h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.section > div:first-child p { margin: 5px 0 0; color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.5; }
+.body { min-width: 0; display: grid; gap: 12px; align-content: start; }
+
+.card { background: var(--okx-surface-2); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); min-width: 0; }
+.pad { padding: 16px 18px; display: grid; gap: 16px; }
+.footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--okx-border); }
+.status { margin-right: auto; color: var(--okx-text-muted); font-size: 12.5px; }
+.status[data-problem] { color: var(--okx-danger); }
+.card .footer button.save { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); font-weight: 600; min-height: 32px; padding: 0 13px; border-radius: 10px; }
+.card .footer button.save:hover:not(:disabled) { background: var(--okx-accent-hover); }
+
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-height: 58px; padding: 10px 18px; }
+.row + .row, .card > .pad + .row { border-top: 1px solid var(--okx-border); }
+.label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
+.label small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
+.control { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* A field inside a card pad: label above, hint below, in the same sizes everywhere. */
+.field { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
+.field > small, .hint { font-size: 12.5px; font-weight: 400; color: var(--okx-text-muted); line-height: 1.45; }
+.field :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; max-width: 420px; min-height: 36px; padding: 7px 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: 400 13px var(--okx-font-ui); box-sizing: border-box; }
+.field :is(input, select, textarea):focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
+.field textarea { max-width: none; min-height: 84px; resize: vertical; }
+.field input[type="number"] { width: 92px; }
+.unit { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.mono { font-family: var(--okx-font-code); }
+
+@media (max-width: 900px) { .section { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .head { flex-wrap: wrap; } .action { margin-left: 0; } .row { padding: 10px 14px; } .pad { padding: 14px; } .footer { padding: 11px 14px; flex-wrap: wrap; } }
