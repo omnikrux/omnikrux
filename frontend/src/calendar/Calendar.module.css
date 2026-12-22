@@ -136,8 +136,9 @@
 .allDay .due { display: none; }
 .task:hover { background: var(--okx-surface-3); }
 .task > span:not(.box):not(.due) { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.box { width: 13px; height: 13px; border-radius: 4px; border: 1.5px solid var(--c); flex: none; display: inline-grid; place-items: center; }
-.box.on { background: var(--okx-success); border-color: var(--okx-success); }
+/* A task marker, not a checkbox: the whole chip only opens the task (ticking is the move buttons on the board), so an open task shows a small filled diamond and only a done one shows a tick. */
+.box { width: 8px; height: 8px; margin: 0 2px; border-radius: 1px; background: var(--c); transform: rotate(45deg); flex: none; display: inline-grid; place-items: center; }
+.box.on { width: 13px; height: 13px; margin: 0; border-radius: 50%; transform: none; background: var(--okx-success); }
 .box.on::after { content: ""; width: 4px; height: 7px; border: solid var(--okx-bg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px, -1px); }
 .due { margin-left: auto; font-size: 12px; font-weight: 600; flex: none; }
 .taskToday { border-color: color-mix(in srgb, var(--okx-warning) 55%, transparent); }
