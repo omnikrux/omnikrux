@@ -81,6 +81,15 @@ describe("SecopsApp", () => {
     await vi.waitFor(() => expect(calls).toContain("POST /api/secops/fixes/fx1/apply"));
     expect(calls.indexOf("POST /api/secops/findings/f1/fixes")).toBeLessThan(calls.indexOf("POST /api/secops/fixes/fx1/apply"));
   });
+  it("sends one fix call when the button is pressed twice in the same moment", async () => {
+    location.hash = "#/secops/findings";
+    show();
+    fireEvent.click(await screen.findByText("Container runs as root"));
+    const b = await screen.findByText("Open fix PR");
+    fireEvent.click(b); fireEvent.click(b);
+    await vi.waitFor(() => expect(calls).toContain("POST /api/secops/fixes/fx1/apply"));
+    expect(calls.filter(c => c === "POST /api/secops/findings/f1/fixes")).toHaveLength(1);
+  });
   it("stops with a plain reason when the token cannot write, and never applies", async () => {
     location.hash = "#/secops/findings";
     plan = { id: "fx1", can_write: false };

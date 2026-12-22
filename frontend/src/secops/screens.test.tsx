@@ -156,6 +156,27 @@ describe("FindingPage", () => {
     fireEvent.click(submit);
     expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31" });
   });
+  it("closes the accept form with Escape, returns focus and keeps a half-written reason", () => {
+    render(<FindingPage {...fp} f={detail()} />);
+    const opener = screen.getByText("Accept risk") as HTMLButtonElement;
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "half" } });
+    fireEvent.keyDown(screen.getByLabelText("Reason"), { key: "Escape" });
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    fireEvent.click(opener);
+    expect((screen.getByLabelText("Reason") as HTMLTextAreaElement).value).toBe("half");
+  });
+  it("says why Accept risk is off beside the button", () => {
+    render(<FindingPage {...fp} f={detail()} />);
+    fireEvent.click(screen.getByText("Accept risk"));
+    expect(screen.getByText("Add a reason first")).toBeTruthy();
+  });
+  it("shows Hidden for Viewers instead of an owner, and a source link only over https", () => {
+    render(<FindingPage {...fp} f={detail({ namesHidden: true, sourceUrl: "https://git.example/acme/web/-/blob/main/Dockerfile#L3" })} />);
+    expect(screen.getByText("Hidden for Viewers")).toBeTruthy();
+    expect(screen.getByText(/Open in/).getAttribute("href")).toMatch(/^https:/);
+  });
   it("disables actions for a viewer", () => {
     render(<FindingPage {...fp} canFix={false} canAccept={false} f={detail()} />);
     expect((screen.getByText("Open fix PR") as HTMLButtonElement).disabled).toBe(true);
