@@ -32,7 +32,9 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     } catch { /* no storage: the window starts as its pill */ }
   }, [win]);
   const grants = useMe().data?.grants, admin = !!grants && canDo(grants, "omnikrux", "admin"), onSetup = () => { location.hash = settingsHash("assistant"); };
-  const status = useQuery({ queryKey: ["assistant", "status"], queryFn: ({ signal }) => getJson<{ configured: boolean }>("/api/assistant/status", signal), retry: false, staleTime: 60_000, refetchInterval: 30_000 });
+  const status = useQuery({ queryKey: ["assistant", "status"], queryFn: ({ signal }) => getJson<{ configured: boolean }>("/api/assistant/status", signal), retry: false, staleTime: 60_000,
+    // Poll only while nothing is set up yet; a refusal or a configured assistant stops it.
+    refetchInterval: q => (q.state.status === "success" && !q.state.data?.configured ? 30_000 : false) });
   const configured = status.data?.configured === true;
   const waiting = useQuery({
     queryKey: ["assistant", "proposals"], enabled: configured, retry: false, refetchInterval: 30_000,

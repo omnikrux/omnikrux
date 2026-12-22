@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
+import { parseHash } from "../route";
 
 // Only bold, code, lists and links are drawn; everything else stays text, and React escapes it, so no HTML gets in.
 const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]*)\)/g;
-/** A link is kept only when it stays inside the app: a hash route with a page, or a path on this site. */
-export const inside = (href: string) => /^#\/[^#\s]+/.test(href) || /^\/(?![/\\])\S/.test(href);
+/** A link is kept only when the app's own route parser knows the address; anything else is plain text. */
+export const inside = (href: string) => href.startsWith("#") && parseHash(href) !== null;
 
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
