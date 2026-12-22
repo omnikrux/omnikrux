@@ -61,6 +61,8 @@ export interface LogsChartProps {
   onOpenHeight?: (px: number) => void;
   /** Explore: each label value of an opened line is a button that narrows the query (not on a dashboard). */
   onLabel?: (key: string, value: string, mode: "only" | "not") => void;
+  /** Explore: why a label button can do nothing (null when it can), so it shows off with the reason. */
+  labelWhy?: (key: string, value: string, mode: "only" | "not") => string | null;
 }
 
 /** A line that is one JSON object or array, indented; any other line as it is. */
@@ -70,7 +72,7 @@ function indented(line: string): string {
   try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return line; }
 }
 
-export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel }: LogsChartProps) {
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -78,7 +80,7 @@ export default function LogsChart({ panel, logs, lineTone = levelTone, listKeysh
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} />;
 }
 
 /** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
@@ -97,7 +99,7 @@ function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
   return narrow;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel">) {
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel" | "labelWhy">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(scrollRef);
@@ -275,8 +277,6 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
         id={labelsId}
         ref={openBox}
         data-grow={onOpenHeight ? "true" : undefined}
-        role="status"
-        aria-live="polite"
         className={openLine ? styles.logOpen : undefined}
         onKeyDown={(e) => {
           if (e.key === "Escape" && openLine) {
@@ -285,12 +285,17 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
           }
         }}
       >
-        {openLine ? (
-          <>
+        {/* Only the line itself is announced; the labels beside it are not read out again. */}
+        <div role="status" aria-live="polite">
+          {openLine ? (
             <div className={styles.logFull}>
               <p className={styles.logFullText}>{indented(openLine.line)}</p>
               <CopyButton text={openLine.line} label="Copy line" className={styles.logCopy} />
             </div>
+          ) : null}
+        </div>
+        {openLine ? (
+          <>
             <div className={styles.logLabels}>
               {labels.length === 0
                 ? <span className={styles.logValue}>No labels on this line.</span>
@@ -300,8 +305,15 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
                     <span className={styles.logValue}>{val}</span>
                     {onLabel && (
                       <span className={styles.logActs}>
-                        <button type="button" className={styles.logAct} title="Only this value" aria-label={`Only ${k} ${val}`} onClick={() => onLabel(k, val, "only")}>only</button>
-                        <button type="button" className={styles.logAct} title="Not this value" aria-label={`Not ${k} ${val}`} onClick={() => onLabel(k, val, "not")}>not</button>
+                        {(["only", "not"] as const).map((mode) => {
+                          const why = labelWhy?.(k, val, mode) ?? null;
+                          return (
+                            <button key={mode} type="button" className={styles.logAct} aria-disabled={why ? "true" : undefined}
+                              title={why ?? (mode === "only" ? "Only this value" : "Not this value")}
+                              aria-label={`${mode === "only" ? "Only" : "Not"} ${k} ${val}${why ? `. ${why}` : ""}`}
+                              onClick={() => { if (!why) onLabel(k, val, mode); }}>{mode}</button>
+                          );
+                        })}
                       </span>
                     )}
                   </span>

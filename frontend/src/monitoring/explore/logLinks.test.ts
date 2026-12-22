@@ -31,6 +31,7 @@ describe("logLinks", () => {
     // klog prefix: a letter and four digits, when no level label says it
     expect(lineTone(line("E1223 10:11:12.1 failed"))).toBe("error");
     expect(lineTone(line("W1223 10:11:12.1 slow"))).toBe("warn");
+    expect(lineTone(line("E1223 10:11:12.1 failed", { detected_level: "unknown" }))).toBe("error");
     expect(lineTone(line("I1223 10:11:12.1 error handled elsewhere"))).toBe("info");
     expect(lineTone(line("cache refresh done"))).toBe("info");
     // The label wins over the words.

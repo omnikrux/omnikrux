@@ -108,8 +108,12 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
         const { tabs, active } = current.current.monitoring;
         // The query is view state, so a push onto Explore would be ignored: a new query on an open Explore replaces.
         const q = target.query;
-        const onExplore = !!q && tabs.find((t) => t.id === active)?.view.page === "explore";
-        const view: MonitoringView = page === "explore" && q
+        const shown = tabs.find((t) => t.id === active)?.view;
+        const onExplore = !!q && shown?.page === "explore";
+        // The address a page wrote itself says what it already shows: the open view stays (with its Logs box text), only marked as opened from an address.
+        const same = q && shown?.page === "explore" && (shown.expr ?? "") === (q.expr ?? "") && shown.project === q.project && shown.source === q.source
+          && shown.time?.from === q.from && shown.time?.to === q.to;
+        const view: MonitoringView = same && shown ? { ...shown, linked: true } : page === "explore" && q
           ? { page, linked: true, ...(q.expr && { expr: q.expr }), ...(q.project && { project: q.project }), ...(q.source && { source: q.source }), ...(q.from && q.to && { time: { from: q.from, to: q.to } }) }
           : { page };
         move({ type: "navigate", id: active, view, mode: onExplore ? "replace" : "push" });

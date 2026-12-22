@@ -41,33 +41,71 @@ function matchers(body: string): string[] {
   return out.map((m) => m.trim()).filter((m) => m !== "");
 }
 
-const nameOf = (m: string) => /^\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(m)?.[1];
+const MATCHER = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*([\s\S]*?)\s*$/;
+/** A matcher or label filter as parts: its label, operator and quoted text. */
+function parts(m: string) {
+  const hit = MATCHER.exec(m);
+  return hit ? { name: hit[1], op: hit[2], text: hit[3] } : null;
+}
+
+/** The pipeline split into its stages: what comes before the first `|`, then each stage from its `|` (outside quotes). */
+function stages(tail: string): string[] {
+  const out: string[] = [];
+  let quote = "";
+  let from = 0;
+  for (let i = 0; i < tail.length; i++) {
+    const c = tail[i];
+    if (quote) {
+      if (c === "\\" && quote !== "`") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "`") quote = c;
+    else if (c === "|") { out.push(tail.slice(from, i)); from = i; }
+  }
+  out.push(tail.slice(from));
+  return out;
+}
 
 /**
  * The query with `key` limited to (`only`) or kept away from (`not`) `value`; `null` when the label
- * cannot be written or the query has no selector for a filter to follow.
+ * cannot be written or the query has no selector for a filter to follow. "Only" replaces every
+ * matcher of the label; "not" replaces only an `=` one and keeps `!=`, `=~` and `!~` (a regex
+ * stays, so the result never gets wider). A matcher that is already there is not added twice.
+ * A label that already stands in the selector counts as a stream label.
  */
 export function withLabel(query: string, key: string, value: string, mode: LabelMode, inStream: boolean): string | null {
   if (!KEY.test(key)) return null;
   const op = mode === "only" ? "=" : "!=";
-  const matcher = `${key}${op}${quoteValue(value)}`;
+  const quoted = quoteValue(value);
+  const matcher = `${key}${op}${quoted}`;
   const text = query.trim();
   const open = text.indexOf("{");
   const close = open < 0 ? -1 : closeOf(text, open);
   if (open < 0 || close < 0) return inStream && text === "" ? `{${matcher}}` : null;
 
   const head = text.slice(0, open);
-  const kept = matchers(text.slice(open + 1, close)).filter((m) => nameOf(m) !== key);
+  const all = matchers(text.slice(open + 1, close));
+  const replaced = (p: ReturnType<typeof parts>) => p?.name === key && (mode === "only" || p.op === "=");
+  const kept = all.filter((m) => !replaced(parts(m)));
+  const same = (p: ReturnType<typeof parts>) => p?.name === key && p.op === op && p.text === quoted;
   const rest = text.slice(close + 1);
-  // Loki wants one positive matcher in a selector: a lone "not" goes behind it instead.
-  const inside = inStream && (mode === "only" || kept.some((m) => /^\s*\w+\s*=~?\s*["`]/.test(m)));
-  if (inside) return `${head}{${[...kept, matcher].join(", ")}}${rest}`;
-
-  // A selector with nothing left in it is no query: Loki refuses `{}`.
-  if (kept.length === 0) return null;
+  const standsInSelector = all.some((m) => parts(m)?.name === key);
+  // Loki wants one positive matcher in a selector (and refuses `{}`): without one the query cannot be written.
+  const positive = kept.some((m) => { const p = parts(m); return p !== null && (p.op === "=" || p.op === "=~"); });
+  if (inStream || standsInSelector) {
+    if (mode === "only" || positive) {
+      const there = kept.some((m) => same(parts(m)));
+      return `${head}{${(there ? kept : [...kept, matcher]).join(", ")}}${rest}`;
+    }
+  }
+  if (!positive) return null;
   const selector = `${head}{${kept.join(", ")}}`;
-  // Replace this label's earlier filter, then add ours at the end of the pipeline.
-  const filter = new RegExp(`\\s*\\|\\s*${key}\\s*(?:=~|!~|!=|=)\\s*(?:"(?:[^"\\\\]|\\\\.)*"|\`[^\`]*\`)`, "g");
-  const tail = rest.replace(filter, "");
-  return `${selector}${tail} | ${matcher}`;
+  // Cut this label's earlier filter only where it is a whole stage of its own (an "or" or a comma keeps it).
+  const [lead, ...later] = stages(rest);
+  const stay = later.filter((st) => {
+    const p = parts(st.replace(/^\|\s*/, ""));
+    return !(p && p.name === key && /^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)$/.test(p.text) && replaced(p));
+  });
+  const there = later.some((st) => same(parts(st.replace(/^\|\s*/, ""))));
+  const tail = (lead + stay.join("")).trimEnd();
+  return there && stay.length === later.length ? `${selector}${tail}` : `${selector}${tail} | ${matcher}`;
 }

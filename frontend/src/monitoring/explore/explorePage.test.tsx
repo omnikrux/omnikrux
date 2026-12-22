@@ -1,3 +1,4 @@
+import { EXPLORE_DEBOUNCE_MS } from "./useExploreRun";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -111,6 +112,20 @@ describe("Explore", () => {
     await waitFor(() => expect(meta().textContent).toContain("0 series · 5 ms"));
     expect(meta().textContent).not.toContain("✓");
     expect(meta().querySelector("span")?.className ?? "").not.toMatch(/metaOk/);
+  });
+
+  it("a link to a project that is gone runs nothing, writes nothing, and says it again after a remount", async () => {
+    const api = shop();
+    const gone = { page: "explore", linked: true, project: "gone", expr: "up" } as ExploreView;
+    await openExplore(gone);
+    await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+    await pause(EXPLORE_DEBOUNCE_MS + 200);
+    expect(batches(api)).toHaveLength(0);
+    expect(document.querySelector("[data-link-missing]")).toBeTruthy();
+    cleanup();
+    await openExplore(gone);
+    await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+    expect(batches(api)).toHaveLength(0);
   });
 
   it("an unknown metric is named", async () => {

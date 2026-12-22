@@ -107,6 +107,11 @@ describe("dashboard address", () => {
     expect(() => parseHash('#/monitoring/explore?expr=%E0%A4%A&project=%')).not.toThrow();
   });
 
+  it('writes no question mark for an Explore view with nothing in it', () => {
+    expect(exploreHash({})).toBe('#/monitoring/explore');
+    expect(parseHash(exploreHash({}))).toEqual({ app: 'monitoring', tab: 'explore' });
+  });
+
   it('writes the Explore address the same way it reads it', () => {
     const view = { expr: 'sum(up{a="b"})', project: 'p1', source: 's1', time: { from: 'now-1h', to: 'now' } };
     const parsed = parseHash(exploreHash(view));

@@ -197,7 +197,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const mountedTab = useRef(tabId);
   const logs = logsText ?? undefined;
   useEffect(() => {
-    if (!ready) return;
+    // A link whose project or source is gone writes nothing: the address keeps naming it until a pick is made.
+    if (!ready || projectGone || sourceGone) return;
     const next: ExploreView = { page: "explore", time };
     if (project) next.project = project;
     if (source) next.source = source.source_id;
@@ -210,7 +211,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       write(next);
     }, EXPLORE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [ready, project, source, expr, time, logs, write]);
+  }, [ready, projectGone, sourceGone, project, source, expr, time, logs, write]);
   // Leaving before the pause is over (another tab, another app): the last change still goes to this
   // tab's own view, and only if that view is still the one this page wrote (not a page opened since).
   useEffect(() => () => {
@@ -508,9 +509,13 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const shortPreset = spanSeconds > 3600 ? TIME_PRESETS.find((p) => p.from === (spanSeconds > 6 * 3600 ? "now-6h" : "now-1h")) : undefined;
   const shorter = shortPreset ? { label: shortPreset.label, pick: () => setTime({ from: shortPreset.from, to: "now" }) } : undefined;
   // An opened line's label: narrow the query that listed it (a stream label inside the selector, any other behind it).
+  const labelWhy = (key: string, value: string, mode: LabelMode) =>
+    withLabel(linesText, key, value, mode, lokiLabels.includes(key)) === null ? "This is the only label in the query" : null;
   const labelLine = (key: string, value: string, mode: LabelMode) => {
     const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
     if (next === null || next === linesText.trim()) return;
+    // The opened line goes away with the click; keep focus on the lines section, not the page.
+    linesHeading.current?.focus({ preventScroll: true });
     if (!logsMode) { editLogs(next); return; }
     if (source && endedDone(expr)) record({ expr, sourceId: source.source_id });
     setSwitched(null);
@@ -896,7 +901,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} />
               </div>
             )}
           </div>

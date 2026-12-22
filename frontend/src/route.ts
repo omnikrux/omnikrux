@@ -83,7 +83,8 @@ export function exploreHash(view: { expr?: string; project?: string; source?: st
   if (view.project) q.set("project", view.project);
   if (view.source) q.set("source", view.source);
   if (view.time) { q.set("from", view.time.from); q.set("to", view.time.to); }
-  return `#/monitoring/explore?${q.toString()}`;
+  const text = q.toString();
+  return `#/monitoring/explore${text ? `?${text}` : ""}`;
 }
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };

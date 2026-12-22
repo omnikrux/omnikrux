@@ -17,8 +17,9 @@ import s from "./LinkedLogs.module.css";
 const ChartView = lazy(() => import("../charts"));
 
 /** A log query that ran out of time, said once in the result: the real range and the way on. */
+// Only a preset has a name worth repeating ("Last 6 hours"); any other range is "this range". No seconds are named: the limit is the tool's.
 export const slowWords = (timeText: string | null) =>
-  `Loki did not finish reading ${timeText ? timeText.replace(/^Last /, "") : "this range"} in 30 seconds. Try a shorter range or add a label to the query.`;
+  `Loki did not finish reading ${timeText?.startsWith("Last ") ? timeText.slice(5) : "this range"} in time. Try a shorter range or add a label to the query.`;
 
 export const LINKED_HINT = "Pick values under Only, or write a LogQL selector, to see matching log lines here.";
 /** With no chips to pick from (a typed query), the hint points only to the field. */
@@ -62,12 +63,14 @@ export interface LinkedLogsProps {
   shorter?: { label: string; pick(): void };
   /** An opened line's label value, as a button: only this value, or not this value. */
   onLabel?(key: string, value: string, mode: LabelMode): void;
+  /** Why that button does nothing for this label (null when it works). */
+  labelWhy?(key: string, value: string, mode: LabelMode): string | null;
   showAllRef: Ref<HTMLButtonElement>;
   headingRef: Ref<HTMLHeadingElement>;
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, labelWhy, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -164,7 +167,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
           </div>
           {failed && (
             <div className={s.failure} role="group" aria-label="The log lines failed">
-              <p className={s.failureReason}>{state.slow ? slowWords(state.timeText) : state.message}</p>
+              <p className={s.failureReason}>{state.slow && shorter ? slowWords(state.timeText) : state.message}</p>
               {state.slow && shorter && <button type="button" className={s.retry} onClick={shorter.pick}>{shorter.label}</button>}
               <button type="button" className={s.retry} onClick={onRetry}>Try again</button>
             </div>
@@ -176,7 +179,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) + openPx }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
-                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onOpenHeight={setOpenPx} onLabel={onLabel} />
+                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onOpenHeight={setOpenPx} onLabel={onLabel} labelWhy={labelWhy} />
               </Suspense>
             </div>
           )}
