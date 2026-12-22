@@ -29,6 +29,23 @@ def is_blocked_ip(text: str) -> bool:
     return any(ip in net for net in _BLOCKED)
 
 
+def loopback_hint(host: str) -> str:
+    """In a container 127.0.0.1 is OmniKrux itself: the words that say what to type instead, or ""."""
+    from omnikrux.config import get_settings
+
+    name = host.lower().strip("[]")
+    try:
+        loopback = ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        loopback = name == "localhost" or name.endswith(".localhost")
+    if not loopback or not get_settings().in_container:
+        return ""
+    return (
+        f" {host} is OmniKrux's own container, not this computer: "
+        "to reach this computer, use host.docker.internal."
+    )
+
+
 class Blocked(Exception):
     """The host is, or resolves to, a blocked address."""
 

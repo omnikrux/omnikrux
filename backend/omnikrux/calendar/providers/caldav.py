@@ -639,6 +639,8 @@ class CalDavCalendar:
             return await asyncio.wait_for(asyncio.to_thread(job), PROVIDER_SECONDS * 2)
         except Exception as exc:  # noqa: BLE001 - every failure becomes a plain ProviderError
             problem = _mapped(exc)
+            if problem.code == "unreachable" and (hint := blocked_hosts.loopback_hint(host)):
+                problem = ProviderError("unreachable", problem.message + hint)
             if problem.code == "sign_in_expired":
                 self._accounts.forget(self._account_id)
             raise problem from None

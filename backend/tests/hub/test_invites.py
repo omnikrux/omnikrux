@@ -82,6 +82,19 @@ def test_an_invited_person_signs_in_with_password_and_authenticator(hub):
         assert (step, "succeeded") in done
 
 
+def test_the_assistant_is_a_grant_an_admin_gives_like_any_other(hub):
+    """X101 ai-R14: Viewer on the Assistant is given in the invite, never added on its own (the
+    test above gets none); the Assistant then reads with the person's own roles only."""
+    grants = [*VIEWER, {"role": "viewer", "app": "assistant"}]
+    accepted, _ = accept(hub, token_of(invite(hub, grants=grants)["link"]))
+    assert accepted.status_code == 200, accepted.text
+    assert {(g["app"], g["role"]) for g in hub.get("/api/hub/me").json()["grants"]} == {
+        ("omnikrux", "viewer"),
+        ("kubernetes", "viewer"),
+        ("assistant", "viewer"),
+    }
+
+
 def test_a_used_or_expired_link_is_refused(hub):
     token = token_of(invite(hub)["link"])
     admin = hub.cookies.get(SESSION_COOKIE)

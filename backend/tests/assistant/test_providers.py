@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from omnikrux.assistant.egress import Egress, EgressRefused, check_address, split_url
+from omnikrux.assistant.egress import Egress, EgressRefused, check_address, reach, split_url
 
 SECRET = "sk-test-0123456789abcdef-LEAK"
 
@@ -97,7 +97,7 @@ async def test_personal_provider_is_private_and_can_be_switched_off(asst, as_rol
     made = await bob.post(
         "/api/assistant/providers", json=body(asst, scope="personal", on_network=False)
     )
-    assert made.status_code == 201 and "private network" in made.json()["check_error"]
+    assert made.status_code == 201 and "your own network" in made.json()["check_error"]
     pid = made.json()["id"]
     assert [p["id"] for p in (await bob.get("/api/assistant/providers")).json()["providers"]] == [
         pid
@@ -338,3 +338,71 @@ async def test_status_is_configured_only_with_a_visible_enabled_provider(asst, a
         f"/api/assistant/providers/{made['id']}", json={"roles": None, "enabled": False}
     )
     assert (await admin.get(url)).json() == {"configured": False}  # disabled
+
+
+def free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+async def test_nothing_listening_is_a_sentence_that_says_what_to_type():
+    # X101 ai-R1, ai-R5: a plain sentence, and loopback is the container, not this computer
+    port = free_port()
+    with pytest.raises(EgressRefused) as refused:
+        await Egress().get_json(f"http://127.0.0.1:{port}/v1/models", on_network=True)
+    said = str(refused.value.args[0])
+    assert said.startswith(f"Nothing answered at 127.0.0.1:{port}.")
+    assert f"type host.docker.internal:{port}" in said and "Error" not in said
+
+    async def gateway(host):
+        return ["127.0.0.1"]
+
+    with pytest.raises(EgressRefused, match="host.docker.internal is this computer"):
+        await Egress(gateway).get_json(
+            f"http://host.docker.internal:{port}/v1/models", on_network=True
+        )
+
+
+def test_private_refusal_names_the_forms_own_box():
+    # X101 ai-R3: the words of the checkbox in Settings
+    with pytest.raises(
+        EgressRefused, match='ticking "Runs on your own network" in the provider form'
+    ):
+        check_address("127.0.0.1", on_network=False)
+
+
+@pytest.mark.parametrize(
+    ("url", "on_network", "where"),
+    [
+        ("http://127.0.0.1:11434", False, "machine"),
+        ("http://localhost:11434/v1", True, "machine"),
+        ("http://host.docker.internal:11434", True, "machine"),
+        ("http://[::1]:8080", False, "machine"),
+        ("http://192.168.1.9:11434", True, "network"),
+        ("http://ollama.lan:11434", True, "network"),
+        ("https://api.example.com/v1", False, "remote"),
+        ("https://93.184.216.34", True, "remote"),
+    ],
+)
+def test_reach_comes_from_the_address(url, on_network, where):
+    assert reach(url, on_network) == where
+
+
+async def test_card_shows_loopback_as_this_machine(asst, as_role):
+    made = await (await as_role()).post("/api/assistant/providers", json=body(asst))
+    assert made.json()["reach"] == "machine"  # llm_url is 127.0.0.1
+
+
+def test_a_broken_answer_and_an_ipv6_loopback_get_their_own_words():
+    """X101 review: a stream cut halfway is not "nothing answered"; ::1 gets the loopback hint."""
+    import aiohttp
+
+    from omnikrux.assistant.egress import Target, unreachable
+
+    cut = unreachable(Target("http", "10.0.0.5", 11434, ()), aiohttp.ClientPayloadError("x"))
+    assert cut == "10.0.0.5:11434 broke off its answer."
+    said = unreachable(Target("http", "::1", 11434, ()), aiohttp.ClientConnectionError())
+    assert "type host.docker.internal:11434" in said
