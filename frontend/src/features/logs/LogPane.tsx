@@ -76,6 +76,17 @@ function Highlighted({ text, query, caseSensitive }: { text: string; query: stri
   return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
+/** The level word, only where a level stands in a line: first, after one leading token (a time), or as level=error. */
+const LEVEL = /^((?:\S+\s+)?(?:\[|level=)?)(ERROR|WARN|WARNING|error|warn|warning)(?=\]|\s|$)/;
+function splitLevel(text: string): { head: string; word: string; rest: string } | null {
+  const m = LEVEL.exec(text);
+  if (!m) return null;
+  const upper = m[2] === m[2].toUpperCase();
+  // A bare word in lower case is not a level unless it is written level=...
+  if (!upper && !m[1].endsWith("level=")) return null;
+  return { head: m[1], word: m[2], rest: text.slice(m[1].length + m[2].length) };
+}
+
 const Row = memo(function Row({
   item,
   timestamps,
@@ -90,16 +101,27 @@ const Row = memo(function Row({
   caseSensitive: boolean;
 }) {
   if (isMarker(item)) return <span className={s.sepText}>{item.marker}</span>;
+  const level = splitLevel(item.text);
   return (
     <>
       {timestamps && (
-        <span className={s.ts} title={item.ts ?? undefined}>
+        <span className={s.ts} title={item.ts ? `${item.ts} (UTC)` : undefined}>
           {item.ts === null ? "" : formatTs(item.ts)}
         </span>
       )}
       {showPod && <span className={s.pod} title={item.pod}>{item.pod}</span>}
       <span className={s.text}>
-        <Highlighted text={item.text} query={query} caseSensitive={caseSensitive} />
+        {level ? (
+          <>
+            <Highlighted text={level.head} query={query} caseSensitive={caseSensitive} />
+            <span className={/^err/i.test(level.word) ? s.lvlErr : s.lvlWarn}>
+              <Highlighted text={level.word} query={query} caseSensitive={caseSensitive} />
+            </span>
+            <Highlighted text={level.rest} query={query} caseSensitive={caseSensitive} />
+          </>
+        ) : (
+          <Highlighted text={item.text} query={query} caseSensitive={caseSensitive} />
+        )}
       </span>
     </>
   );
@@ -148,7 +170,7 @@ function StatusLine({ status, message, previous, retry, current }: {
     return <div className={`${s.foot} ${s.footWarn}`} role="status">{message}</div>;
   }
   if (status === "ended") {
-    const end = previous ? "End of the previous run's log." : "The log stream ended.";
+    const end = previous ? "Previous run: it has ended, nothing to follow." : "The log stream ended.";
     return <div className={s.foot} role="status">{message ? `${end} ${message}` : end}</div>;
   }
   return null;
@@ -427,6 +449,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           {session.containers.length > 1 ? (
             <select
               aria-label="Container"
+              title={container ?? undefined}
               className={s.pick}
               value={container ?? ""}
               onChange={(e) => setContainer(e.target.value)}
@@ -437,11 +460,6 @@ export function LogPane({ session, active = true, visible = true, note = null }:
             container && <span className={s.one}>({container})</span>
           )}
         </span>
-        {href && (
-          <a className={s.btn} href={href} download>
-            Download
-          </a>
-        )}
       </header>
       {/* Always there (empty, it takes no room), so a new note is announced. */}
       <p className={s.note} role="status">{note}</p>
@@ -488,6 +506,11 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           disabled={previous} title={previous ? "A previous run has ended: there is nothing to follow." : undefined} />
         <Toggle label="Timestamps (UTC)" on={timestamps} onChange={setTimestamps} />
         <Toggle label="Wrap" on={wrap} onChange={setWrap} />
+        {href && (
+          <a className={s.btn} href={href} download>
+            Download
+          </a>
+        )}
       </div>
 
       {buffer.evicted > 0 && (

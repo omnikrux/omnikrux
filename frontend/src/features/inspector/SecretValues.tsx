@@ -149,7 +149,13 @@ export function SecretValues({
 
   return (
     <>
-      {shown.size > 0 && <button type="button" className={`${s.btn} ${s.hideAll}`} onClick={hideAll}>Hide all</button>}
+      {canReveal && (
+        <div className={s.top}>
+          <span className={s.audit}>Each reveal is written to the audit log</span>
+          {/* Always there, only unseen until something is shown, so the list below never jumps. */}
+          <button type="button" className={s.btn} style={shown.size > 0 ? undefined : { visibility: "hidden" }} onClick={hideAll}>Hide all</button>
+        </div>
+      )}
       <ul ref={list} className={s.keys} aria-label="Keys">
         {keys.map(({ key, size }) => {
           const value = shown.get(key);
@@ -168,9 +174,9 @@ export function SecretValues({
                   {value.encoding === "base64" && <span className={s.enc}>Not UTF-8 text, so it's shown as base64.</span>}
                 </span>
               ) : (
-                <span className={s.mask}>{mask(size)}</span>
+                <span className={s.mask}>{size === 0 ? "empty" : mask(size)}</span>
               )}
-              {canReveal && (
+              {canReveal && size > 0 && (
                 <span className={s.acts}>
                   {value ? (
                     <>
