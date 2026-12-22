@@ -158,8 +158,8 @@
 .toast[role="alert"] { border-color: var(--okx-danger); }
 .scheduled { padding: 12px 14px; }
 .heading { margin: 0 0 8px; font-size: 15px; }
-.job { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-.job > div { flex: 1; min-width: 0; }
+.job { display: block; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.job > div { min-width: 0; }
 .scrim { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: var(--okx-overlay); }
 .dialog { box-sizing: border-box; width: min(440px, 94vw); max-height: 90vh; overflow: auto; padding: 18px 20px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); background: var(--okx-surface-1); box-shadow: var(--okx-shadow-lg); color: var(--ink); }
 .wide { width: min(680px, 94vw); }
@@ -233,3 +233,31 @@
   .app[data-pane="message"] .fab, .app[data-drawer] .fab { display: none; }
   .message { border-radius: 14px; }
 }
+
+/* writing box: errors on top, fields that grow, files as rows, buttons in two groups */
+.errorTop { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--okx-danger); border-radius: 10px; background: var(--okx-danger-bg); color: var(--okx-danger); }
+.line { resize: none; overflow-y: auto; line-height: 22px; max-height: 104px; }
+.ccButton { align-self: flex-start; margin: -2px 0 8px; }
+.quote { margin: 0 0 8px; }
+.quote p { margin: 0 0 4px; }
+.quoted { margin: 0; padding: 8px 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--okx-border); border-radius: 10px; background: var(--okx-surface-2); color: var(--ink-2); font: inherit; font-size: 13px; }
+.fileRows { margin: 0 0 4px; padding: 0; list-style: none; }
+.fileRows li { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.fileName { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.discard { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border: 1px solid var(--okx-danger); border-radius: 10px; background: transparent; color: var(--okx-danger); font: inherit; cursor: pointer; }
+.discard:hover:not(:disabled) { background: var(--okx-danger-bg); }
+.discard:disabled { opacity: 0.5; cursor: not-allowed; }
+.sendRow { display: flex; gap: 8px; margin-left: 16px; }
+@media (max-width: 720px) {
+  .dialog .actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .dialog .actions .sendRow { grid-column: 1 / -1; margin-left: 0; }
+  .dialog .actions .sendRow > button { flex: 1; }
+}
+/* the Scheduled page */
+.jobSubject { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.jobSubject:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.jobMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--ink-3); }
+.jobReason { margin: 4px 0 0; color: var(--ink-2); }
+.jobButtons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.jobButtons .discard { margin-left: auto; }
+.jobsHead { margin: 0 0 8px; color: var(--ink-3); }

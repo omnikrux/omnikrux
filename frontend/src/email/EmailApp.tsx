@@ -10,6 +10,7 @@ import { FolderPane, sameView, type View } from "./FolderPane";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ReadingPane, type ReplyMode } from "./ReadingPane";
 import { ScheduledMail } from "./ScheduledMail";
+import { dueIn, ScheduledList } from "./ScheduledList";
 import { hashView, viewHash } from "./viewAddress";
 import { WhenPicker } from "./WhenPicker";
 import { clock, localZone, whenText } from "./when";
@@ -19,7 +20,7 @@ import { plainKey } from "./keys";
 import s from "./EmailApp.module.css";
 
 export interface EmailAppProps { onOpenSettings(section?: "mail-accounts" | "channels"): void; onOpenAppSettings?(): void }
-type Toast = { text: string; bad?: boolean; undo?: () => void; stay?: boolean };
+type Toast = { text: string; bad?: boolean; undo?: () => void; action?: { label: string; run(): void }; stay?: boolean };
 const UNDO_MS = 5000;
 type Tab = "all" | "unread" | "flagged";
 type Marks = Record<string, Partial<Pick<Conversation, "unread" | "flagged">>>;
@@ -34,10 +35,7 @@ const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S
 type Page = { conversations: Conversation[]; next: string | null; syncing?: boolean; problems: { account_id: string; code: string; message: string }[] };
 type ListData = InfiniteData<Page, string | undefined>;
 
-function dueText(job: ScheduledJob): string {
-  const at = (timeZone: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(new Date(job.due_at)).replace(",", "");
-  try { return at(job.tz); } catch { return `${at("UTC")} UTC`; }
-}
+const dueText = dueIn;
 
 export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailAppProps) {
   const client = useQueryClient();
@@ -95,6 +93,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const outSeq = useRef(0);
   const [discarding, setDiscarding] = useState<ScheduledJob | null>(null);
+  const [changing, setChanging] = useState<ScheduledJob | null>(null);
   const [noTrash, setNoTrash] = useState<Conversation | null>(null);
   const box = useRef<HTMLInputElement>(null);
   const [searchFocus, setSearchFocus] = useState(false);
@@ -135,7 +134,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
   }, []);
   useEffect(() => {
     if (!toast || toast.stay || hold) return;
-    const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 4000);
+    const id = window.setTimeout(() => setToast(null), toast.undo ? UNDO_MS : toast.action ? 10000 : 4000);
     return () => window.clearTimeout(id);
   }, [toast, hold]);
   // an Archive or Move waits for Undo, and keeps waiting while the toast is held
@@ -416,10 +415,10 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       to: mode === "forward" ? "" : mine ? message.to.join(", ") : message.from_addr, cc: mode === "reply_all" ? others.join(", ") : "",
       subject: prefix(mode === "forward" ? "Fwd:" : "Re:", subject),
       forwarded: mode === "forward" ? message.attachments.map((f) => f.filename) : undefined,
+      quote: { who: mine ? message.to[0] ?? message.from_addr : message.from_name || message.from_addr, at: message.sent_at, text: message.text ?? "" },
     });
   };
-  // shortcut: a reopened draft carries Bcc and its attachments but not its thread headers; carry them over when drafts matter more.
-  const openDraft = async (c: Pick<Conversation, "account_id" | "thread_id" | "message_ids" | "subject">, take?: () => Promise<string | undefined>) => {
+  const openDraft = async (c: Pick<Conversation, "account_id" | "thread_id" | "message_ids" | "subject">, take?: () => Promise<string | undefined>, extra?: Partial<ComposeInit>) => {
     try {
       const [{ messages, subject }, signature] = await Promise.all([api.thread(c.account_id, c.thread_id, { ids: c.message_ids }), api.signature(c.account_id)]);
       const m = messages.at(-1)!;
@@ -434,7 +433,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       else if (sig && body.endsWith(sig)) body = body.slice(0, -sig.length).replace(/\n-- \n$/, "");  // signature after a quote: its line goes too
       body = body.trimEnd();
       const note = await take?.();  // read first: a mail that cannot be opened stays scheduled
-      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename) });
+      setCompose({ note, account_id: c.account_id, mode: "new", draft_id: m.message_id, to: m.to.join(", "), cc: m.cc.join(", "), bcc: m.bcc.join(", "), subject: subject || c.subject, body, kept: m.attachments.map((a) => a.filename), ...extra });
     } catch (e) { say(words(e), true); }
   };
   const newMail = () => {
@@ -481,8 +480,8 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
       if (composeRef.current) throw new EmailError(409, "busy", "Close the writing box first, then press Edit again");
       const { result } = await api.unschedule(j.id);
       if (result !== "unscheduled") throw new EmailError(409, "gone", "Already sent or being sent");
-      return `Taken off the schedule (it was due ${dueText(j)}). Use Send later to schedule it again. Closing keeps it in Drafts.`;
-    });
+      return `Taken off the schedule (it was due ${dueText(j)}). Use Send later to schedule it again. Closing it saves it to Drafts, unscheduled.`;
+    }, { wasScheduled: true });
     setEditing(false);
     setJobsBusy((w) => w.filter((x) => x !== j.id));
     void refreshAll();
@@ -528,17 +527,9 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             <button type="button" ref={drawerBtn} className={`${s.ghost} ${s.drawerBtn}`} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>Folders</button>
             <h2 className={s.heading}>Scheduled</h2>
             {scheduled.isError && <p className={s.error} role="alert">{scheduled.error.message}</p>}
-            {scheduled.data?.jobs.length === 0 && <div className={s.empty}><p>Nothing is scheduled.</p></div>}
-            <ul className={s.plain_list}>
-              {scheduled.data?.jobs.map((j) => (
-                <li key={j.id} className={s.job}>
-                  <div><button type="button" className={s.link} aria-label={`Read: ${j.subject || "(no subject)"}`} onClick={() => setPeek(j)}><strong>{j.subject || "(no subject)"}</strong></button>{j.to && <div className={s.dim}>To {j.to}</div>}<div className={s.dim}>{j.state === "missed" ? `Not sent: it was due at ${dueText(j)}` : `Due at ${dueText(j)}`}</div></div>
-                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Send now: ${j.subject || "(no subject)"}`} onClick={() => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}>Send now</button>
-                  <button type="button" className={s.ghost} disabled={editing || jobsBusy.includes(j.id)} aria-label={`Edit: ${j.subject || "(no subject)"}`} onClick={() => void editJob(j)}>Edit</button>
-                  <button type="button" className={s.ghost} disabled={jobsBusy.includes(j.id)} aria-label={`Discard: ${j.subject || "(no subject)"}`} onClick={() => setDiscarding(j)}>Discard</button>
-                </li>
-              ))}
-            </ul>
+            {scheduled.data && <ScheduledList jobs={scheduled.data.jobs} accounts={accounts} busy={jobsBusy} editing={editing} needs={needs} onRead={setPeek} onWrite={newMail}
+              onSendNow={(j) => void settleJob(j.id, () => api.sendNow(j.id), { sent: "Sent", gone: "Already sent or being sent", running: "Already sent or being sent" })}
+              onChange={setChanging} onEdit={(j) => void editJob(j)} onDiscard={setDiscarding} />}
           </div>
         ) : (
           <>
@@ -587,10 +578,18 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
         ) : <p className={`${s.empty} ${s.emptyPane}`}>{has ? "Select a conversation to read it here." : "Your mail shows here once an account is connected."}</p>}
       </section>
       {accounts.length > 0 && <button type="button" className={`${s.primary} ${s.fab}`} disabled={editing} onClick={newMail}>Write</button>}
-      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}</div>}
+      {toast && <div className={s.toast} role={toast.bad ? "alert" : "status"} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.undo && <> <button type="button" className={s.link} onClick={toast.undo}>Undo</button></>}{toast.action && <> <button type="button" className={s.link} onClick={toast.action.run}>{toast.action.label}</button></>}</div>}
       {peek && <ScheduledMail job={peek} due={dueText(peek)} onClose={() => setPeek(null)} />}
-      {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []}
-        onClose={() => { setCompose(null); void refreshAll(); }} onDone={(t) => { setCompose(null); say(t); void refreshAll(); }}
+      {compose && <Compose init={compose} accounts={accounts} templates={templatesQ.data?.templates ?? []} limit={accountsQ.data?.attachment_limit}
+        onClose={() => { setCompose(null); void refreshAll(); }}
+        onDone={(t, then) => {
+          setCompose(null); void refreshAll();
+          if (then?.again && then.account) {
+            const id = then.again, account_id = then.account;
+            setToast({ text: t, action: { label: "Schedule again", run: () => { setToast(null); void openDraft({ account_id, thread_id: id, message_ids: [id], subject: "" }, undefined, { askWhen: true, wasScheduled: true }); } } });
+          } else if (then?.scheduled) setToast({ text: t, action: { label: "Open Scheduled", run: () => { setToast(null); change({ kind: "scheduled" }); } } });
+          else say(t);
+        }}
         onSaved={() => { void refreshAccounts(); if (viewRef.current.kind === "drafts") void refreshLists(); }}
         onSending={(work, mail) => {
           const id = ++outSeq.current;
@@ -618,6 +617,14 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
             void refreshAll();
           });
         } });
+      }} />}
+      {changing && <WhenPicker kind="later" move initial={new Date(changing.due_at)} address={accounts.find((a) => a.id === changing.account_id)?.address} onCancel={() => setChanging(null)} onPick={async (at) => {
+        let out: { result: string };
+        try { out = await api.changeTime(changing.id, at, localZone()); }
+        catch (e) { throw new Error(words(e)); }
+        setChanging(null); void refreshAll();
+        if (out.result === "changed") say(`Moved to ${whenText(at)}. It is sent once, at that time.`);
+        else say(out.result === "running" ? "This mail already went out or is going out now, so its time was not changed. Check Sent before sending it again." : "That mail is gone: it was sent or discarded. Check Sent.", true);
       }} />}
       {discarding && <Confirm title="Discard this scheduled mail?" text={`“${discarding.subject || "(no subject)"}” will not be sent. This cannot be undone.`} action="Discard mail"
         onNo={() => setDiscarding(null)} onYes={() => { const j = discarding; setDiscarding(null); void settleJob(j.id, () => api.discard(j.id), { discarded: "Discarded", gone: "That mail is gone", running: "Already sent or being sent" }); }} />}

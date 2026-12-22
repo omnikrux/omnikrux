@@ -291,7 +291,7 @@ class Jobs:
 
     async def send_now(self, job_id: int) -> str:
         """`sent`, `gone` (no such job) or `running` (it is being sent already)."""
-        job = await self._claim(job_id)
+        job = await self._claim(job_id, ("pending", "missed", "failed"))
         if job is None:
             async with self.sessions() as session:
                 row = await session.get(JobRow, job_id)
@@ -308,7 +308,7 @@ class Jobs:
         except asyncio.CancelledError:
             raise  # the mail may be out already: it stays `sending`
         except BaseException:
-            await self._set(job_id, "missed" if self._late(job) > LATE_LIMIT else "pending")
+            await self._set(job_id, "failed" if job.state == "failed" else "missed" if self._late(job) > LATE_LIMIT else "pending")
             raise
         await self._sent(job_id)
         return "sent"

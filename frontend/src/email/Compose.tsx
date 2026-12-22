@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, words, type Draft, type MailAccount, type Template } from "./api";
+import { api, EmailError, words, type Draft, type MailAccount, type Template } from "./api";
 import { Confirm } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { TemplatePicker } from "./TemplatePicker";
@@ -15,6 +15,27 @@ export interface ComposeInit {
   kept?: string[];  // names of the attachments the reopened draft already holds
   forwarded?: string[];  // names of the attachments a forward takes from the original
   error?: string;  // why a send came back
+  quote?: { who: string; at: string | null; text: string };  // the mail a reply or forward quotes, shown as plain text
+  wasScheduled?: boolean;  // the mail was taken off the schedule to be edited: closing says so
+  askWhen?: boolean;  // opens with the Send later picker, for "Schedule again"
+}
+/** What the app offers after the box closes: schedule it again, or look at Scheduled. */
+export interface DoneThen { again?: string; account?: string; scheduled?: boolean }
+const MB = 1024 * 1024;
+const DEFAULT_LIMIT = 25 * MB;  // shortcut: only until the server's own limit has loaded
+export const sizeText = (n: number) => (n < MB ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / MB).toFixed(1)} MB`);
+
+/** An address field that shows what is in it: it grows to about four lines, then scrolls inside. */
+function Line({ name, label, value, onChange, first, bad, note }: { name: string; label: string; value: string; onChange(v: string): void; first?: boolean; bad?: boolean; note?: string }) {
+  const el = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { const t = el.current; if (!t) return; t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; }, [value]);
+  return (
+    <label className={s.field}>{label}
+      <textarea ref={el} rows={1} className={s.line} name={name} aria-label={label} value={value} spellCheck={false} data-first={first ? "" : undefined}
+        onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, " "))} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
+        aria-invalid={bad || undefined} aria-describedby={note} />
+    </label>
+  );
 }
 /** A mail on its way out, shown at once in its conversation and in Sent. */
 export interface OutgoingMail { account_id: string; thread_id?: string; to: string; subject: string; text: string }
@@ -34,8 +55,8 @@ export function badAddress(value: string): string | undefined {
 
 /** The writing box. The draft lives on the provider; every save replaces it. Send hands the sending
  * to `onSending` once the draft is saved, so the box closes while the provider sends. */
-export function Compose({ init, accounts, templates, onClose, onDone, onSending, onSaved }: {
-  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; onClose(): void; onDone(text: string): void; onSaved?(): void;
+export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onClose, onDone, onSending, onSaved }: {
+  init: ComposeInit; accounts: MailAccount[]; templates: Template[]; limit?: number; onClose(): void; onDone(text: string, then?: DoneThen): void; onSaved?(): void;
   onSending(work: Promise<string>, mail: OutgoingMail): void;
 }) {
   const [account, setAccount] = useState(init.account_id);
@@ -50,12 +71,18 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const [saved, setSaved] = useState<string | null>(null);
   const [inserted, setInserted] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(init.error ?? null);
+  const [showCc, setShowCc] = useState(Boolean(init.cc || init.bcc));
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);  // another tab replaced this draft
+  const fileInput = useRef<HTMLInputElement>(null);
+  const errorBox = useRef<HTMLParagraphElement>(null);
   const [wrong, setWrong] = useState<{ field: "to" | "cc" | "bcc"; text: string } | null>(null);
   const signature = useQuery({ queryKey: ["email", "signature", account], queryFn: () => api.signature(account), retry: false });
   const signed = Boolean(signature.data?.text.trim());
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
-  const [later, setLater] = useState(false);
+  const [later, setLater] = useState(Boolean(init.askWhen));
   const [asking, setAsking] = useState(false);
   const laterBtn = useRef<HTMLButtonElement>(null);
   const tplBtn = useRef<HTMLButtonElement>(null);
@@ -71,6 +98,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const latest = useRef({ account, to, cc, bcc, subject, body, files, kept });
   latest.current = { account, to, cc, bcc, subject, body, files, kept };
   const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const changeRef = useRef(false);
+  changeRef.current = changed;
+  useEffect(() => { if (error || changed) errorBox.current?.scrollIntoView?.({ block: "nearest" }); }, [error, changed]);
   const address = accounts.find((a) => a.id === account)?.address ?? "";
 
   const save = (): Promise<string> => {
@@ -79,7 +109,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
       const v = latest.current;
       const at = edits.current;
       const first = !draft.current;
-      const out = await api.saveDraft({ ...v, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current });
+      let out: Awaited<ReturnType<typeof api.saveDraft>>;
+      try { out = await api.saveDraft({ ...v, keep: v.kept, account_id: v.account, mode: init.mode, reply_to: init.reply_to, draft_id: draft.current }); }
+      catch (e) { if (e instanceof EmailError && e.code === "draft_changed") setChanged(true); throw e; }
       draft.current = out.draft_id; savedEdits.current = at; setSaveFailed(false);
       if (first) onSaved?.();  // the draft count only changes when a draft is created or deleted
       setSaved(clock(new Date(out.saved_at)));
@@ -91,7 +123,7 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   const touch = () => {
     edits.current++;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { save().catch(() => setSaveFailed(true)); }, latest.current.files.length || latest.current.kept.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
+    timer.current = window.setTimeout(() => { if (!changeRef.current) save().catch(() => setSaveFailed(true)); }, latest.current.files.length || latest.current.kept.length ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
   // leaving the page with text that is not saved yet asks first
@@ -104,23 +136,32 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   // closing waits for the save and only closes when it worked, so a failed save never throws the text away
   const close = async () => {
     if (busy) return;
+    if (changed) { setError("This draft was changed in another tab. Keep yours as a new draft, or discard it."); return; }
     if (edits.current !== savedEdits.current) {
       // keystrokes typed while a save was in flight need another round
       try { while (edits.current !== savedEdits.current) await save(); }
-      catch (e) { setSaveFailed(true); setError(`Draft not saved: ${words(e, "Something went wrong.")} Try again, or copy your text first.`); return; }
+      catch (e) { setSaveFailed(true); if (!(e instanceof EmailError && e.code === "draft_changed")) setError(`Draft not saved: ${words(e, "Something went wrong.")} Try again, or copy your text first.`); return; }
     }
-    if (draft.current) onDone("Saved to Drafts"); else onClose();
+    if (!draft.current) onClose();
+    else if (init.wasScheduled) onDone("Saved to Drafts. It is no longer scheduled.", { again: draft.current, account });
+    else onDone("Saved to Drafts");
   };
   // an empty subject is asked about once, then it goes
   const noSubjectOr = (kind: "send" | "later", go: () => void) => {
     if (busy) return;
+    setError(null);
     // a wrong address is said beside its field while the box is still open
     for (const [field, value] of [["to", to], ["cc", cc], ["bcc", bcc]] as const) {
       const bad = badAddress(value);
-      if (bad) { setWrong({ field, text: `${bad} is not a mail address.` }); document.querySelector<HTMLInputElement>(`[role="dialog"] input[name="${field}"]`)?.focus(); return; }
+      if (bad) { setWrong({ field, text: `"${bad}" is not an email address.` }); if (field !== "to") setShowCc(true); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(`[role="dialog"] [name="${field}"]`)?.focus(), 0); return; }
     }
     if (!latest.current.subject.trim()) setNoSubject(kind); else go(); };
   const trySend = () => noSubjectOr("send", send);
+  const openLater = () => { setError(null); setLater(true); };  // an old failure never stands under the picker
+  const keepMine = async () => {  // another tab replaced the draft: this text becomes a draft of its own
+    draft.current = undefined; setChanged(false); setError(null);
+    try { await save(); } catch (e) { setError(`Draft not saved: ${words(e, "Something went wrong.")}`); }
+  };
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
   // went out and `reopen` brings the box back with everything that was in it
   const send = () => {
@@ -130,9 +171,9 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
     onSending(save().then(
       (id) => api.send(v.account, id, init.thread_id).then(
         (kept) => (kept ? "Sent" : "Sent. This account has no Sent folder, so no copy was kept."),
-        (e) => { throw Object.assign(new Error(`Not sent: ${words(e)} It is back in the box and kept in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
+        (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept, and it is saved in Drafts.`), { reopen: { ...reopen, draft_id: id } }); },
       ),
-      (e) => { throw Object.assign(new Error(`Not sent: ${words(e)}`), { reopen }); },
+      (e) => { throw Object.assign(new Error(`Not sent. ${words(e)} Your mail and its files are kept in this box.`), { reopen }); },
     ), { account_id: v.account, thread_id: init.thread_id, to: v.to, subject: v.subject, text: v.body });
   };
   const discard = async () => {
@@ -185,19 +226,23 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
   return (
     <Dialog label={title} onSubmit={trySend} onClose={() => { if (picker) { setPicker(false); tplBtn.current?.focus(); } else void close(); }} wide>
       <h2 className={s.dialogTitle}>{title}{saveFailed ? <span className={s.dim} role="status"> Draft not saved</span> : saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
+      {(error || changed) && <p ref={errorBox} className={s.errorTop} role="alert">{changed ? "This draft was changed in another tab." : error}{changed && <> <button type="button" className={s.link} onClick={() => void keepMine()}>Keep mine as a new draft</button></>}</p>}
       <div className={s.form}>
         <label className={s.field}>From
           <select value={account} disabled={Boolean(draft.current)} onChange={(e) => { setAccount(e.target.value); touch(); }}>
             {accounts.filter((a) => !a.missing.includes("mail.send")).map((a) => <option key={a.id} value={a.id}>{a.address}</option>)}
           </select>
         </label>
-        <label className={s.field}>To<input name="to" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "to" || undefined} aria-describedby={wrong?.field === "to" ? "compose-address" : undefined} data-first={init.mode === "new" || init.mode === "forward" ? "" : undefined} /></label>
+        <Line name="to" label="To" value={to} onChange={(v) => { setTo(v); setWrong(null); touch(); }} first={init.mode === "new" || init.mode === "forward"} bad={wrong?.field === "to"} note={wrong?.field === "to" ? "compose-address" : undefined} />
         {wrong?.field === "to" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
-        <label className={s.field}>Cc<input name="cc" aria-label="Cc" value={cc} onChange={(e) => { setCc(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "cc" || undefined} aria-describedby={wrong?.field === "cc" ? "compose-address" : undefined} /></label>
-        {wrong?.field === "cc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
-        <label className={s.field}>Bcc<input name="bcc" aria-label="Bcc" value={bcc} onChange={(e) => { setBcc(e.target.value); setWrong(null); touch(); }} aria-invalid={wrong?.field === "bcc" || undefined} aria-describedby={wrong?.field === "bcc" ? "compose-address" : undefined} /></label>
-        {wrong?.field === "bcc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
-        <label className={s.field}>Subject<input name="subject" aria-label="Subject" value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} /></label>
+        {showCc ? <>
+          <Line name="cc" label="Cc" value={cc} onChange={(v) => { setCc(v); setWrong(null); touch(); }} bad={wrong?.field === "cc"} note={wrong?.field === "cc" ? "compose-address" : undefined} />
+          {wrong?.field === "cc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
+          <Line name="bcc" label="Bcc" value={bcc} onChange={(v) => { setBcc(v); setWrong(null); touch(); }} bad={wrong?.field === "bcc"} note={wrong?.field === "bcc" ? "compose-address" : undefined} />
+          {wrong?.field === "bcc" && <p id="compose-address" className={s.fieldError} role="alert">{wrong.text}</p>}
+        </> : <button type="button" className={`${s.link} ${s.ccButton}`} onClick={() => setShowCc(true)}>Cc and Bcc</button>}
+        <label className={s.field}>Subject<textarea rows={1} className={s.line} name="subject" aria-label="Subject" value={subject} spellCheck onChange={(e) => { setSubject(e.target.value.replace(/[\r\n]+/g, " ")); touch(); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
+          ref={(t) => { if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }} /></label>
         {init.note && <p className={s.dim} role="note">{init.note}</p>}
         <div className={s.writeBox}>
           <textarea ref={area} className={s.write} aria-label="Message" data-first={init.mode === "new" || init.mode === "forward" ? undefined : ""} value={body}
@@ -215,33 +260,51 @@ export function Compose({ init, accounts, templates, onClose, onDone, onSending,
             </ul>
           )}
         </div>
-        {(init.mode === "new" ? signed : !init.draft_id) && <p className={s.dim}>{init.mode === "new" ? "Your signature is added when you send." : `${init.mode === "forward" ? "The forwarded message" : "The quoted message"}${signed ? " and your signature are" : " is"} added when you send.`}</p>}
+        {init.quote && !init.draft_id && <div className={s.quote}>
+          <p className={s.dim}>{init.mode === "forward" ? "Forwarding" : "Quoting"} {init.quote.who}{init.quote.at ? `, ${new Date(init.quote.at).getDate()} ${new Intl.DateTimeFormat("en-GB", { month: "short" }).format(new Date(init.quote.at))}` : ""} <button type="button" className={s.link} aria-expanded={quoteOpen} onClick={() => setQuoteOpen(!quoteOpen)}>{quoteOpen ? "Hide quoted text" : "Show quoted text"}</button></p>
+          {quoteOpen && <pre className={s.quoted} aria-label="Quoted text">{init.quote.text.trim() || "(no text)"}</pre>}
+        </div>}
+        {signed && <div className={s.quote}><p className={s.dim}>Your signature is added when you send:</p><pre className={s.quoted} aria-label="Signature">{signature.data!.text.trim()}</pre></div>}
         {!init.draft_id && !!init.forwarded?.length && <p className={s.dim}>Attached from the original: {init.forwarded.join(", ")}</p>}
         {inserted && <p className={s.dim} role="status">Inserted: {inserted}</p>}
-        {kept.length > 0 && <ul className={s.plain_list} aria-label="Saved attachments">{kept.map((n, i) => (
-          <li key={i}>{n} <button type="button" className={s.link} onClick={() => { setKept(kept.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>
-        ))}</ul>}
-        {files.length > 0 && <ul className={s.plain_list}>{files.map((f, i) => (
-          <li key={`${f.name}${i}`}>{f.name} <button type="button" className={s.link} onClick={() => { setFiles(files.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${f.name}`}>Remove</button></li>
-        ))}</ul>}
+        {(kept.length > 0 || files.length > 0) && <ul className={s.fileRows} aria-label="Attachments">
+          {kept.map((n, i) => <li key={`k${i}`}><span className={s.fileName}>{n}</span><span className={s.dim}>saved with the draft</span><button type="button" className={s.link} onClick={() => { setKept(kept.filter((_, j) => j !== i)); touch(); }} aria-label={`Remove ${n}`}>Remove</button></li>)}
+          {files.map((f, i) => <li key={`${f.name}${i}`}><span className={s.fileName}>{f.name}</span><span className={s.dim}>{sizeText(f.size)}</span><button type="button" className={s.link} onClick={() => { setFiles(files.filter((_, j) => j !== i)); setFileError(null); touch(); }} aria-label={`Remove ${f.name}`}>Remove</button></li>)}
+        </ul>}
+        {(files.length > 0 || kept.length > 0) && <p className={s.dim} role="status">{files.length + kept.length} {files.length + kept.length === 1 ? "file" : "files"}, {sizeText(files.reduce((n, f) => n + f.size, 0))} of {sizeText(limit)}{kept.length > 0 ? `, not counting ${kept.length} already saved` : ""}</p>}
+        {fileError && <p className={s.fieldError} role="alert">{fileError}</p>}
       </div>
-      {error && <p className={s.error} role="alert">{error}</p>}
       <div className={s.actions}>
         <div className={s.left}>
           <button type="button" ref={tplBtn} className={s.ghost} aria-expanded={picker} onClick={() => setPicker(!picker)}>Templates</button>
           {picker && <TemplatePicker templates={templates} onPick={insert} onClose={() => { setPicker(false); tplBtn.current?.focus(); }} />}
-          <label className={s.ghost}>Attach<input type="file" multiple hidden onChange={(e) => { setFiles([...files, ...Array.from(e.target.files ?? [])]); touch(); e.target.value = ""; }} /></label>
+          <button type="button" className={s.ghost} onClick={() => fileInput.current?.click()}>Attach</button>
+          <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-label="Choose files to attach" onChange={(e) => {
+            // a file that would pass the limit is refused at once, by name and size
+            let total = files.reduce((n, f) => n + f.size, 0);
+            const add: File[] = [];
+            let refused: string | null = null;
+            for (const f of Array.from(e.target.files ?? [])) {
+              if (total + f.size > limit) { refused = `"${f.name}" (${sizeText(f.size)}) was not attached. Attachments can be ${sizeText(limit)} together.`; continue; }
+              total += f.size; add.push(f);
+            }
+            setFileError(refused);
+            if (add.length) { setFiles([...files, ...add]); touch(); }
+            e.target.value = "";
+          }} />
         </div>
-        <button type="button" className={s.ghost} disabled={busy} onClick={askDiscard}>Discard</button>
-        <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => noSubjectOr("later", () => setLater(true))}>Send later</button>
-        <button type="button" className={s.primary} disabled={busy} onClick={trySend}>{busy ? "Sending…" : "Send"}</button>
+        <button type="button" className={s.discard} disabled={busy} onClick={askDiscard}>Discard</button>
+        <div className={s.sendRow}>
+          <button type="button" ref={laterBtn} className={s.ghost} disabled={busy} onClick={() => noSubjectOr("later", openLater)}>Send later</button>
+          <button type="button" className={s.primary} disabled={busy} onClick={trySend}>{busy ? "Sending…" : "Send"}</button>
+        </div>
       </div>
-      {noSubject && <Confirm plain title="Send without a subject?" text="This mail has no subject. The people you send it to will see it as empty." action={noSubject === "later" ? "Schedule anyway" : "Send anyway"} onYes={() => { const k = noSubject; setNoSubject(null); if (k === "later") setLater(true); else send(); }} onNo={() => setNoSubject(null)} />}
+      {noSubject && <Confirm plain title="Send without a subject?" text="This mail has no subject. The people you send it to will see it as empty." action={noSubject === "later" ? "Schedule anyway" : "Send anyway"} onYes={() => { const k = noSubject; setNoSubject(null); if (k === "later") openLater(); else send(); }} onNo={() => setNoSubject(null)} />}
       {asking && <Confirm title="Discard this draft?" text="The text you wrote and its saved draft are deleted. This cannot be undone." action="Discard draft" onYes={() => void discard()} onNo={() => setAsking(false)} />}
       {later && <WhenPicker kind="later" address={address} onCancel={() => { setLater(false); window.setTimeout(() => laterBtn.current?.focus(), 0); }} onPick={async (at) => {
         try { await api.schedule(account, await save(), at, localZone()); }
         catch (e) { throw new Error(words(e)); }
-        onDone(`Scheduled for ${whenText(at)}`);
+        onDone(`Scheduled for ${whenText(at)}`, { scheduled: true });
       }} />}
     </Dialog>
   );

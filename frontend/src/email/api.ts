@@ -77,7 +77,7 @@ export interface ListQuery { view: "inbox" | "drafts" | "snoozed" | "flagged"; a
 export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[]; keep?: string[] }
 
 export const api = {
-  accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
+  accounts: () => call<{ accounts: MailAccount[]; attachment_limit?: number }>("GET", "/accounts"),
   createFolder: (account_id: string, name: string) => call<{ folder_id: string; name: string }>("POST", "/folders", { account_id, name }),
   renameFolder: (account_id: string, folder_id: string, name: string) => call<{ folder_id: string; name: string }>("PATCH", `/folders/${enc(account_id)}/${enc(folder_id)}`, { account_id, name }),
   deleteFolder: (account_id: string, folder_id: string) => call<{ done: boolean }>("DELETE", `/folders/${enc(account_id)}/${enc(folder_id)}`),
