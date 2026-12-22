@@ -582,7 +582,7 @@ async def thread(
         )
     unread = {r.message_id: r.unread for r in rows}
     for message in messages:
-        message["unread"] = unread.get(message["message_id"], False)  # the reader folds older mail that was read
+        message["unread"] = unread.get(message["message_id"], True)  # the reader folds older mail that was read; one the cache lacks stays open
         invite = message["invite"]
         if not invite:
             continue

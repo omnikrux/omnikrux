@@ -250,3 +250,11 @@ async def test_a_viewer_opening_a_shared_mailbox_marks_nothing_read(graph_app, f
     assert (await cached(graph_app))[0].unread
     fake_hub.accounts[0]["mine"] = True  # their own mailbox still marks read
     assert (await graph_app.post("/api/email/threads-read", json=body, headers=viewer)).json() == {"done": 1}
+
+
+async def test_an_operator_on_a_shared_mailbox_still_marks_read(graph_app, fake_hub):
+    graph_app.graph.add(subject="Shared")
+    (row,) = await synced(graph_app)
+    body = {"account_id": "acc_1", "thread_id": row["thread_id"]}
+    fake_hub.accounts[0]["mine"] = False
+    assert (await graph_app.post("/api/email/threads-read", json=body, headers=as_person("email", "operator"))).json() == {"done": 1}

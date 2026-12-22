@@ -28,6 +28,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const first = useRef(true); // only the first read marks the mail read, so "Mark unread" sticks
   const needs = useNeeds("email", "operator", "Email");
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());  // older read mail shows as one line until it is opened
+  const readAtOpen = useRef<ReadonlySet<string> | null>(null);  // who was read when the conversation opened: later refetches (Show images) never fold a mail under the reader
   const [titleOpen, setTitleOpen] = useState(false);
   const [more, setMore] = useState(false);  // small screens: the less used buttons sit behind More
   const readOnly = account.missing.includes("mail.send");
@@ -67,6 +68,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   const showImages = useCallback((id: string) => setImages((cur) => new Set(cur).add(id)), []);
   if (!thread.data) return !thread.isError ? <p className={s.empty} role="status">Opening the conversation…</p> : <div className={s.error} role="alert"><p>{thread.error.message}</p><button type="button" className={s.ghost} onClick={() => void thread.refetch()}>Try again</button></div>;
   const { subject } = thread.data;
+  readAtOpen.current ??= new Set(thread.data.messages.filter((m) => m.unread === false && !m.error).map((m) => m.message_id));
   // a mail to yourself sits in Inbox and Sent: the second copy with the same content is not shown again
   const messages = thread.data.messages.filter((m, i, all) => !all.slice(0, i).some((o) => o.from_addr === m.from_addr && o.sent_at === m.sent_at && o.text === m.text && o.html === m.html && o.to.join() === m.to.join()));
   const last = messages.at(-1)!;
@@ -121,7 +123,7 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
       {(subject?.length ?? 0) > 120 && <button type="button" className={`${s.link} ${s.titleMore}`} aria-expanded={titleOpen} onClick={() => setTitleOpen((o) => !o)}>{titleOpen ? "Show less" : "Show all"}</button>}
       <p className={`${s.meta} ${accountColour(accounts, conversation.account_id)}`}><i className={s.dot} aria-hidden="true" />{account.address}, {messages.length} {messages.length === 1 ? "message" : "messages"}</p>
       {messages.map((m, i) => (
-        i < messages.length - 1 && m.unread === false && !unfolded.has(m.message_id) ? (
+        i < messages.length - 1 && readAtOpen.current?.has(m.message_id) && !unfolded.has(m.message_id) ? (
           <button key={m.message_id} type="button" className={s.folded} aria-expanded="false" aria-label={`Show the message from ${m.from_name || m.from_addr}`} onClick={() => setUnfolded((cur) => new Set(cur).add(m.message_id))}>
             <strong>{m.from_name || m.from_addr}</strong>
             {m.sent_at && <span className={s.dim}>{whenText(new Date(m.sent_at))}</span>}
