@@ -27,7 +27,7 @@ export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: co
 const retry = (q: { state: { status: string } }) => (q.state.status === "error" ? 8000 : false);
 // Only a running scan changes things by itself, so only then do these poll.
 export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: q => (poll ? 4000 : retry(q)) });
-export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: q => (poll ? 4000 : retry(q)) });
+export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean; partial?: unknown[] }>(`/api/secops/findings?status=${status}`), refetchInterval: q => (poll ? 4000 : retry(q)) });
 export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`), refetchInterval: retry });
 
 /** Every write refreshes everything Security shows. */

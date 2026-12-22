@@ -143,7 +143,7 @@ a.tile:focus-visible, .chip:focus-visible { outline: 2px solid var(--okx-focus, 
 .also { display: block; margin-top: 2px; font-size: 12px; color: var(--okx-text-faint); }
 .faint { color: var(--okx-text-faint); }
 .wh { display: block; font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
-.own { font-size: 12.5px; color: var(--okx-text-muted); }
+.own { font-size: 12.5px; color: var(--okx-text-muted); white-space: nowrap; }
 a.link { text-decoration: none; }
 a.link:hover { text-decoration: underline; }
 @container (max-width: 560px) {
@@ -166,7 +166,7 @@ a.link:hover { text-decoration: underline; }
 .steps { padding-left: 0; }
 .pg p.also { margin: 0 0 4px; }
 
-a.repoCard { color: inherit; text-decoration: none; display: block; }
+a.repoCard { color: inherit; text-decoration: none; }
 a.repoCard:hover { border-color: var(--okx-border-strong, var(--okx-text-faint)); }
 a.repoCard:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 .rname { min-width: 0; }
@@ -177,3 +177,6 @@ a.repoCard:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 
 .warnnote { display: grid; gap: 4px; font-size: 12.5px; color: var(--sev-m); background: rgb(242 177 74 / .07); border: 1px solid rgb(242 177 74 / .3); border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; }
 .warnnote span { color: var(--okx-text-muted); overflow-wrap: anywhere; }
 .filters input { min-width: 0; max-width: 100%; }
+p.tiny + button { margin-top: 8px; }
+.crumb a, .crumb button { flex: none; white-space: nowrap; }
+.crumb span:last-child { min-width: 0; overflow-wrap: anywhere; }

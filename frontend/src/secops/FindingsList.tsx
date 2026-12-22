@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { failure } from "../api/http";
 import { toFinding } from "./api";
-import { useFindings } from "./api";
+import { useFindings, useRepos } from "./api";
 import { useClusters } from "./clusters/api";
 import { SEVERITIES, type Finding } from "./model";
 import { Empty, Head, Sev, plain } from "./parts";
@@ -18,8 +18,11 @@ const AREAS: [string, string, string[]][] = [
 const COLUMN: Record<Status, string> = { open: "Open for", accepted: "Accepted until", fixed: "Fixed on", gone: "Closed on" };
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
 
-const write = (p: URLSearchParams) => { const q = p.toString(); location.hash = `#/secops/findings${q ? `?${q}` : ""}`; };
-const set = (p: URLSearchParams, key: string, value: string) => { const n = new URLSearchParams(p); if (value) n.set(key, value); else n.delete(key); write(n); };
+const write = (p: URLSearchParams, replace = false) => {
+  const q = p.toString(), to = `#/secops/findings${q ? `?${q}` : ""}`;
+  if (replace) location.replace(to); else location.hash = to; // typing never adds a step to the way back
+};
+const set = (p: URLSearchParams, key: string, value: string) => { const n = new URLSearchParams(p); if (value) n.set(key, value); else n.delete(key); write(n, key === "q"); };
 
 const text = (f: Finding) => [f.title, f.repo, f.spot, f.path, f.also?.rule].join(" ").toLowerCase();
 
@@ -29,6 +32,8 @@ export function AllFindings({ poll, params }: { poll: boolean; params: URLSearch
   const severity = SEVERITIES.find(x => x === params.get("severity"));
   const q = params.get("q") ?? "", area = params.get("area") ?? "", repo = params.get("repo") ?? "", owner = params.get("owner") ?? "";
   const res = useFindings(status, poll);
+  const repos = useRepos(false).data;
+  const unread = (res.data?.partial?.length ?? 0) > 0 || (!!repos && repos.every(r => r.unread)); // a place not read, or nothing read at all
   const names = new Map(useClusters().data?.clusters?.map(c => [c.id, c.name]));
   const all = useMemo(() => (res.data?.findings ?? []).map(f => toFinding(f, Date.now(), names)), [res.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const wanted = AREAS.find(a => a[0] === area)?.[2];
@@ -68,8 +73,8 @@ export function AllFindings({ poll, params }: { poll: boolean; params: URLSearch
       {res.error ? <Empty title="Security did not answer">{failure(res.error)}</Empty>
         : res.isPending ? <p role="status" className={s.tiny}>Loading...</p>
         : rows.length ? <FindingsTable findings={rows} status={status} onOpen={id => (location.hash = `#/secops/finding/${id}`)} />
-        : all.length === 0 ? <Empty title={status === "open" ? "Nothing found" : `No ${status} findings`}>{status === "open" ? "The last scan found no open finding in what it read." : "Nothing is in this state."}</Empty>
-        : <Empty title="Nothing for these filters">{all.length} {status} finding{all.length === 1 ? "" : "s"} exist, but none match. <button className="okx-btn okx-btn--sm" onClick={() => write(new URLSearchParams(status === "open" ? "" : `status=${status}`))}>Clear filters</button></Empty>}
+        : all.length === 0 ? <Empty title={status === "open" ? (unread ? "Not read yet" : "Nothing found") : `No ${status} findings`}>{status !== "open" ? "Nothing is in this state." : unread ? "Not everything was read yet, so this is not a clean result. See the places that were not read on the overview." : "The last scan found no open finding in what it read."}</Empty>
+        : <Empty title="Nothing for these filters">{all.length} {status} finding{all.length === 1 ? " exists" : "s exist"}, but none match. <button className="okx-btn okx-btn--sm" onClick={() => write(new URLSearchParams(status === "open" ? "" : `status=${status}`))}>Clear filters</button></Empty>}
       {res.data?.truncated && <p className={s.tiny}>Only the first 2000 are shown.</p>}
     </>
   );

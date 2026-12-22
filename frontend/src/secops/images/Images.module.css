@@ -10,6 +10,7 @@
 .gap span { color: var(--okx-text-faint); font-size: 12px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .sep { width: 1px; height: 20px; background: var(--okx-border-strong); margin: 0 4px; }
+@media (max-width: 900px) { .sep { display: none; } }
 .chip { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--okx-border-strong); background: none; font: 13px var(--okx-font-ui); color: var(--okx-text-muted); cursor: pointer; }
 .chip:hover { color: var(--okx-text); }
 .chip[aria-pressed="true"] { background: var(--okx-text); color: var(--okx-bg); border-color: transparent; }

@@ -417,6 +417,7 @@ async def hide_names_for_viewers(request: Request, call_next):
         not request.url.path.startswith("/api/secops/")
         or not 200 <= response.status_code < 300
         or "json" not in response.headers.get("content-type", "")
+        or "content-disposition" in response.headers  # a file download stays byte for byte
         or not names_hidden(request)
     ):
         return response  # fmt: skip

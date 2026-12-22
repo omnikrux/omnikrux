@@ -39,6 +39,7 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
       </>
     );
   }
+  const unread = view.cis.filter(x => x.state === "error");
   const count = (t: Topic) => view.findings.filter(f => f.topic === t).length;
   const nothingRead = !none && !view.hasRepos && view.cis.every(x => x.state === "error"); // a 0 here would look like a clean result
   const dash = (t: Topic) => nothingRead || (t === "cis" && !none && view.cis.every(x => x.state !== "read"));
@@ -51,15 +52,19 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
     <>
       <Head title="Clusters" action={none ? connect : undefined}>Live clusters and the manifests in your Git repos, checked by topic.</Head>
       <div className={c.src}><span>{view.sources}</span></div>
-      {view.gaps.length > 0 && <div className={s.warnnote} role="status"><b>Not checked</b>{view.gaps.map(g => <span key={g.name + g.reason}>{g.name}: {g.reason}</span>)}</div>}
+      {(view.gaps.length > 0 || unread.length > 0) && (
+        <div className={s.warnnote} role="status"><b>Not checked</b>
+          {view.gaps.map(g => <span key={g.name + g.reason}>{g.name}: {g.reason}</span>)}
+          {unread.length > 0 && <span>{view.gaps.length === 0 && `Not read: ${unread.map(x => x.cluster).join(", ")}. `}Live findings for these clusters may be missing, so a count here is not a clean result.</span>}
+        </div>
+      )}
       <div className={c.tabs} role="group" aria-label="Topics">
         {TOPICS.map(([t, l]) => (
           <button key={t} aria-pressed={tab === t} onClick={() => pick(t)}>{l}
-            {t === "cis" && none ? <b data-nc="">No cluster connected</b> : dash(t) ? <b title="Not read, see the note above" data-nc="">&ndash; not read</b> : <b>{count(t)}</b>}</button>
+            {t === "cis" && none ? <b data-nc="">No cluster connected</b> : dash(t) ? <b title="Not read, see the note above" data-nc="">Not read</b> : <b>{count(t)}</b>}</button>
         ))}
         <button aria-pressed={tab === "kyverno"} onClick={() => pick("kyverno")}>Kyverno suggestions<b>{view.kyverno.items.length}</b></button>
       </div>
-      {view.cis.some(x => x.state === "error") && <p className={c.note}>Not read: {view.cis.filter(x => x.state === "error").map(x => x.cluster).join(", ")}. Live findings for these clusters may be missing, so a count here is not a clean result.</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
       {tab === "kyverno" ? <KyvTab view={view.kyverno} canTurnOn={canFix} onTurnOn={onTurnOn} /> : (
         <>

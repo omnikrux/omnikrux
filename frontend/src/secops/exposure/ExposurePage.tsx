@@ -89,7 +89,7 @@ function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoi
           {p.public && <><br /><Chip k="pop">Public on purpose</Chip><span className={e.sub}>Lower priority: {p.public.reason}</span></>}</span>
         <span><span className={e.t}>{label(p)}</span><span className={e.sub}>{KIND[p.kind]}, {p.place.name}{p.reach === "may_be_reachable" && " (may be reachable)"}</span></span>
         <span className={e.chips}>{p.sources.map(x => <Chip key={x} k={x as ChipKind}>{SRC[x]}</Chip>)}</span>
-        <span>{b ? <><span className={e.t} style={{ fontWeight: 550 }}>{b.workload}{p.behind.length > 1 && ` +${p.behind.length - 1}`}</span><span className={`${e.sub} ${e.mono}`}>{b.image}</span></> : <span className={e.sub}>Nothing read behind it</span>}</span>
+        <span>{b ? <><span className={e.t} style={{ fontWeight: 550 }}>{b.workload}{p.behind.length > 1 && ` +${p.behind.length - 1}`}</span><span className={`${e.sub} ${e.mono}`}>{b.image.split(/(?<=[/:@])/).map((x, n) => <span key={n}>{x}<wbr /></span>)}</span></> : <span className={e.sub}>Nothing read behind it</span>}</span>
         <span>{w ? <><span className={e.mono}>{w.vuln_id}</span> {line && w.kev && <Chip k="kev">Known exploited</Chip>}{line && w.epss !== null && <Chip k="epss">{pct(w.epss)}</Chip>}</> : <span className={e.sub}>No known weakness</span>}</span>
       </button>
       {open && (

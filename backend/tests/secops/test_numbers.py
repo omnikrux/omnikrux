@@ -219,3 +219,30 @@ async def test_a_viewer_gets_no_by_names_from_checks(sec, app_for):
     got = await viewer.get("/api/secops/checks")
     assert got.status_code == 200
     assert str(shown[0]["by"]) not in got.text, got.text
+
+
+async def test_a_viewers_sbom_download_is_the_stored_file_byte_for_byte(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    sec.state.tools.sbom = b'{"components": [{"name": "x", "by": "A. Author", "owner": "o"}]}'
+    admin = await app_for("admin")
+    await connect(admin)
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    url = f"/api/secops/code/sbom?repo_id={repo['id']}"
+    mine = await admin.get(url)
+    viewer = await app_for("viewer", "u-vic")
+    theirs = await viewer.get(url)
+    assert theirs.status_code == 200 and "attachment" in theirs.headers["content-disposition"]
+    assert theirs.content == mine.content == sec.state.tools.sbom
+
+
+async def test_the_list_stops_at_its_limit_and_says_so(sec, app_for, monkeypatch):
+    from omnikrux.secops import router
+
+    sec.platform.files = {"acme/web": {"Dockerfile": "FROM python:latest\nUSER root\n"}}
+    admin = await app_for("admin")
+    await connect(admin)
+    total = len(await findings(admin))
+    assert total >= 2
+    monkeypatch.setattr(router, "LIST_LIMIT", 1)
+    got = (await admin.get("/api/secops/findings")).json()
+    assert len(got["findings"]) == 1 and got["truncated"] is True
