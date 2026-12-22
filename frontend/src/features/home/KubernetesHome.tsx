@@ -15,7 +15,6 @@ import { buildTerritories, kindTitle, NO_FILTER } from "../territories/model";
 import { ProviderBadge, knownProvider } from "../territories/ProviderBadge";
 import { AttentionQueue } from "./AttentionQueue";
 import { currentHealth } from "./incidentHealth";
-import { ClusterCard } from "./ClusterCard";
 import { DiscoveryList } from "./DiscoveryList";
 import { searchHome, type HomeResult } from "./homeSearch";
 import s from "./KubernetesHome.module.css";
@@ -134,14 +133,13 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
         {results.length === 0 && !catalogIncomplete && <p role="status" className={s.empty}>Nothing matches "{query.trim()}".</p>}
       </div>}
     </div>
-    <AttentionQueue territories={territories} nav={nav} paneActive={paneActive} searchRef={input} loading={clusters.data === undefined} />
+    <AttentionQueue territories={territories} nav={nav} paneActive={paneActive} searchRef={input} loading={clusters.data === undefined} now={now} sees={sees} />
     <Suspense fallback={null}><ApprovalRequests now={now} /></Suspense>
-    <section aria-labelledby={`${listId}-clusters`}>
+    {(clusters.data === undefined || clusters.data.length === 0) && <section aria-labelledby={`${listId}-clusters`}>
       <h2 id={`${listId}-clusters`}>Clusters</h2>
       {clusters.data === undefined ? clusters.isError ? <div role="alert" className={s.note}>Can't load clusters: {clusters.error.message} <button type="button" onClick={() => void clusters.refetch()}>Try again</button></div> : <p role="status" className={s.note}>Loading clusters…</p>
-        : clusters.data.length === 0 ? <p className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a cluster in Settings</a>: paste a kubeconfig, or connect a cloud account to find yours. If you expected to see clusters, ask an administrator for access.</p>
-        : <div className={s.cards}>{territories.map(territory => <ClusterCard key={territory.cluster.id} territory={territory} onOpen={() => open({ group: "Clusters", cluster: territory.cluster })}/>)}</div>}
-    </section>
+        : <p className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a cluster in Settings</a>: paste a kubeconfig, or connect a cloud account to find yours. If you expected to see clusters, ask an administrator for access.</p>}
+    </section>}
     {sees && <section aria-labelledby={discoveryId}>
       <h2 id={discoveryId} ref={discoveryHeading} tabIndex={-1}>Discovered clusters</h2>
       <DiscoveryList />

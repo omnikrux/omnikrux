@@ -47,7 +47,7 @@ const search = () => screen.getByRole("combobox", { name: "Search Kubernetes" })
 const failingPod: ResourceRow = { ...pod, columns: { status: "CrashLoopBackOff", status_class: "bad" } };
 const nextFrame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
 const pod2 = (): ResourceRow => ({ ...pod, uid: "p2", name: "api-pod" });
-const podLink = () => screen.getByRole("button", { name: /web-pod.*demo.*prod-east.*CrashLoopBackOff/ });
+const podLink = () => screen.getByRole("button", { name: /web-pod.*demo.*CrashLoopBackOff/ });
 const coldTable = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined }));
 vi.mock("../territories/TerritoryTable", async importOriginal => {
   await coldTable.wait;
@@ -110,7 +110,7 @@ it("focuses the verified offscreen queue Pod after the cold table and its row mo
   const delayed = delayQueueScroll();
   try {
     show(); await ready(delayed.rows);
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+    
     podLink().focus(); await userEvent.keyboard("{Enter}");
     await screen.findByText(/Loading resources/);
     await waitFor(() => expect(screen.queryByText(/Opening Pod/)).toBeNull());
@@ -124,7 +124,7 @@ it("mounting the offscreen queue Pod preserves focus moved to the filter", async
   const delayed = delayQueueScroll();
   try {
     show(); await ready(delayed.rows);
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+    
     podLink().focus(); await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByText(/Opening Pod/)).toBeNull());
     const filter = screen.getByPlaceholderText("Filter by name, label or image");
@@ -136,7 +136,7 @@ it("mounting the offscreen queue Pod preserves focus moved to the filter", async
 it.each(["help", "dock"] as const)("a proved Home Pod deleted during a %s return retains its owned fallback", async source => {
   const peers = Array.from({ length: 160 }, (_, i) => ({ ...pod, uid: `z${i}`, name: `z${i}` }));
   show(); await ready([failingPod, ...peers]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  
   podLink().focus(); await userEvent.keyboard("{Enter}");
   const exact = await waitFor(() => {
     const row = document.querySelector<HTMLElement>('[data-row-key="c1/p1"]');
@@ -192,7 +192,7 @@ it.each(["upsert", "multipart"] as const)("same-UID %s watch updates preserve th
     return originalFetch(url);
   }));
   show(); await ready([{ ...failingPod, columns: { ...failingPod.columns, resource_version: "1" } }]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); fireEvent.click(podLink());
+  fireEvent.click(podLink());
   await screen.findByRole("tab", { name: /Describe/ });
   fireEvent.click(screen.getByRole("button", { name: /^Edit/ }));
   const editor = await screen.findByRole("textbox", { name: "Edit Pod YAML" });
@@ -228,15 +228,14 @@ it.each(["upsert", "multipart"] as const)("same-UID %s watch updates preserve th
   expect(cm.state.doc.toString()).toContain(draft);
   expect(document.activeElement).toBe(editor);
 });
-it("shows connections before the collapsed Pod queue and preserves discovery", async () => {
+it("shows unreachable clusters before the others and preserves discovery", async () => {
   clusters = [cluster, { ...cluster, id: "offline", name: "offline-cloud", source: "cloud", state: "error", message: "https://private.example:6443 refused" }];
   show(); await ready([failingPod]);
-  const queue = screen.getByRole("heading", { name: "Problems right now" }).closest("section")!;
-  const disclosure = within(queue).getByRole("button", { name: "Show 1 failing Pods" });
-  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-  expect(within(queue).getByRole("button", { name: /offline-cloud/ }).compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const queue = screen.getByRole("heading", { name: "Clusters" }).closest("section")!;
+  const tiles = within(queue).getAllByRole("article");
+  expect(tiles.map(tile => tile.getAttribute("aria-label"))).toEqual(["offline-cloud", "prod-east"]);
   expect(document.body.textContent).not.toContain("private.example");
-  fireEvent.click(disclosure); expect(podLink()).toBeTruthy();
+  expect(podLink()).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Discovered clusters" })).toBeTruthy();
 });
 it("says how many clusters are still loading, and that the counts cover the others", async () => {
@@ -248,42 +247,42 @@ it("Home does not display retained or incomplete health", async () => {
   show(); await ready([failingPod]);
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "syncing", message: "retry" }));
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null }));
-  await waitFor(() => expect(screen.queryByText("1 of 1 pods failing")).toBeNull());
-  expect(screen.queryByRole("button", { name: "Show 1 failing Pods" })).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/failing of 1 pods/)).toBeNull());
+  expect(screen.queryByRole("button", { name: /web-pod/ })).toBeNull();
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: false, rows: [failingPod] }));
-  expect(screen.queryByRole("button", { name: "Show 1 failing Pods" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /web-pod/ })).toBeNull();
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [] }));
   expect(await screen.findByText("No failing Pods")).toBeTruthy();
 });
 it("caps the Pod preview per cluster and offers the matched filter", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   act(() => { FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: Array.from({ length: 7 }, (_, i) => ({ ...failingPod, uid: `bad-${i}`, name: `bad-${i}` })) }); FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null }); });
-  fireEvent.click(await screen.findByRole("button", { name: "Show 7 failing Pods" }));
-  expect(screen.getAllByRole("button", { name: /bad-.*CrashLoopBackOff/ })).toHaveLength(5);
+  
+  expect(await screen.findAllByRole("button", { name: /bad-.*CrashLoopBackOff/ })).toHaveLength(3);
   fireEvent.click(screen.getByRole("button", { name: "View all 7 failing Pods in prod-east" }));
   act(() => window.dispatchEvent(new Event("pagehide")));
   expect(JSON.parse(localStorage.getItem("omnikrux.workspace")!).kubernetes.tabs[0].view).toMatchObject({ clusters: ["c1"], filters: { status: "failing", namespace: null } });
 });
 it("Back restores the Pod link and the expanded queue", async () => {
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  show(); await ready([failingPod]); 
   podLink().focus(); fireEvent.click(podLink());
   await landingSnapshot();
   await screen.findByRole("tab", { name: /Describe/ });
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("expected_uid=p1"))).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   await landingSnapshot();
-  expect(await screen.findByRole("button", { name: "Hide 1 failing Pods" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /web-pod/ })).toBeTruthy();
   expect(document.activeElement).toBe(podLink());
 });
 it("recovers focus when the active link disappears", async () => {
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); podLink().focus();
+  show(); await ready([failingPod]); podLink().focus();
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [] }));
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Problems right now" })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Clusters" })));
 });
 it("missing or replaced Pod never opens by name", async () => {
   const originalFetch = vi.mocked(fetch);
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe") ? json({ detail: "Not found" }, 404) : originalFetch(url)));
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); fireEvent.click(podLink());
+  show(); await ready([failingPod]); fireEvent.click(podLink());
   await landingSnapshot();
   expect(await screen.findByText("This Pod is no longer available")).toBeTruthy();
   expect(screen.queryByRole("tab", { name: /Describe/ })).toBeNull();
@@ -307,7 +306,7 @@ it("an unresolved queue landing stays held through a multipart refresh and requi
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe")
     ? new Promise<Response>(resolve => reads.push(resolve)) : originalFetch(url)));
   show(); await ready([failingPod]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); fireEvent.click(podLink());
+  fireEvent.click(podLink());
   await waitFor(() => expect(reads).toHaveLength(1));
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: false, rows: [failingPod] }));
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
@@ -323,7 +322,7 @@ it("an unresolved queue landing stays held through a multipart refresh and requi
 it("the first move after a queue landing does not reveal the next row again", async () => {
   const peers = Array.from({ length: 40 }, (_, i) => ({ ...pod, uid: `z${i}`, name: `z${i}` }));
   show(); await ready([failingPod, ...peers]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  
   podLink().focus(); await userEvent.keyboard("{Enter}");
   const landed = await waitFor(() => {
     const row = document.querySelector<HTMLElement>('[data-row-key="c1/p1"]');
@@ -340,7 +339,7 @@ it("the first move after a queue landing does not reveal the next row again", as
 });
 it("a reconnect keeps an opened queue Pod selected like any other selection", async () => {
   show(); await ready([failingPod, pod2()]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  
   podLink().focus(); await userEvent.keyboard("{Enter}");
   await screen.findByRole("tab", { name: /Describe/ });
   await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
@@ -359,7 +358,7 @@ it("a reconnect keeps an opened queue Pod selected like any other selection", as
 });
 it("a reconnect that loses the opened queue Pod says it is gone", async () => {
   show(); await ready([failingPod, pod2()]);
-  fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  
   podLink().focus(); await userEvent.keyboard("{Enter}");
   await screen.findByRole("tab", { name: /Describe/ });
   await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
@@ -378,11 +377,11 @@ it("each queue visit rechecks identity and late proof preserves deliberate focus
   let resolve!: (value: Response) => void;
   let delayed = false;
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe") && delayed ? new Promise<Response>(r => { resolve = r; }) : originalFetch(url)));
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  show(); await ready([failingPod]); 
   podLink().focus(); await userEvent.keyboard("{Enter}");
   await screen.findByRole("tab", { name: /Describe/ });
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  await screen.findByRole("button", { name: "Hide 1 failing Pods" });
+  await screen.findByRole("button", { name: /web-pod/ });
   delayed = true; fireEvent.click(podLink());
   expect(screen.queryByRole("tab", { name: /Describe/ })).toBeNull();
   const filter = await screen.findByPlaceholderText("Filter by name, label or image"); filter.focus();
@@ -395,7 +394,7 @@ it("a recovering exact UID remains selectable and Back creates only one step", a
   const originalFetch = vi.mocked(fetch);
   let resolve!: (value: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe") ? new Promise<Response>(r => { resolve = r; }) : originalFetch(url)));
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); fireEvent.click(podLink());
+  show(); await ready([failingPod]); fireEvent.click(podLink());
   await landingSnapshot([pod]);
   await waitFor(() => expect(resolve).toBeTypeOf("function"));
   await act(async () => resolve(await json(describeBody())));
@@ -405,24 +404,24 @@ it("a recovering exact UID remains selectable and Back creates only one step", a
   expect(saved.kubernetes.tabs[0].back).toHaveLength(1);
   expect(saved.kubernetes.tabs[0].view.filters).toMatchObject({ status: "all", namespace: "demo" });
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Problems right now" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Clusters" }));
 });
 it("last-cluster removal recovers Home search and unrelated updates preserve focus", async () => {
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  show(); await ready([failingPod]); 
   search().focus(); await landingSnapshot([failingPod, { ...pod, uid: "healthy" }]);
   expect(document.activeElement).toBe(search());
   podLink().focus();
   act(() => FakeWebSocket.last.emit({ type: "cluster_removed", cluster_id: "c1" }));
-  await waitFor(() => expect(screen.queryByRole("heading", { name: "Problems right now" })).toBeNull());
+  await screen.findByText(/No clusters yet/);
   expect(document.activeElement).toBe(search());
 });
 it("View all returns to its own surviving button", async () => {
   show(); await ready([failingPod]);
   const rows = Array.from({ length: 7 }, (_, i) => ({ ...failingPod, uid: `bad-${i}`, name: `bad-${i}` }));
   await landingSnapshot(rows);
-  fireEvent.click(await screen.findByRole("button", { name: "Show 7 failing Pods" }));
+  
   const label = "View all 7 failing Pods in prod-east";
-  screen.getByRole("button", { name: label }).focus(); fireEvent.click(screen.getByRole("button", { name: label }));
+  (await screen.findByRole("button", { name: label })).focus(); fireEvent.click(screen.getByRole("button", { name: label }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(document.activeElement).toBe(await screen.findByRole("button", { name: label }));
 });
@@ -436,8 +435,8 @@ it("a keyboard queue link stays in its initiating split pane among duplicate nam
   fireEvent.click(screen.getByRole("menuitem", { name: "Split side by side" }));
   const panes = screen.getAllByRole("region", { name: "Home" });
   const right = panes[1];
-  fireEvent.click(within(right).getByRole("button", { name: "Show 2 failing Pods" }));
-  const target = within(right).getByRole("button", { name: /web-pod.*demo.*prod-east.*CrashLoopBackOff/ });
+  
+  const target = within(right).getByRole("button", { name: /web-pod.*demo.*CrashLoopBackOff/ });
   target.focus(); await userEvent.keyboard("{Enter}");
   await within(right).findByRole("tab", { name: /Describe/ });
   await waitFor(() => expect((document.activeElement as HTMLElement)?.dataset.rowKey).toBe("c1/p1"));
@@ -445,13 +444,13 @@ it("a keyboard queue link stays in its initiating split pane among duplicate nam
   expect(within(panes[0]).getByRole("heading", { name: "Where do you want to look?" })).toBeTruthy();
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/describe")).every(([url]) => String(url).includes("/demo/web-pod/describe?expected_uid=p1"))).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(document.activeElement).toBe(within(right).getByRole("button", { name: /web-pod.*demo.*prod-east.*CrashLoopBackOff/ }));
+  expect(document.activeElement).toBe(within(right).getByRole("button", { name: /web-pod.*demo.*CrashLoopBackOff/ }));
 });
 it("a late guarded result cannot reveal after navigating away", async () => {
   const originalFetch = vi.mocked(fetch);
   let resolve!: (value: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe") ? new Promise<Response>(r => { resolve = r; }) : originalFetch(url)));
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" })); fireEvent.click(podLink());
+  show(); await ready([failingPod]); fireEvent.click(podLink());
   await waitFor(() => expect(resolve).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Back" })); search().focus();
   await act(async () => resolve(await json(describeBody())));
@@ -461,7 +460,7 @@ it("a late guarded result cannot reveal after navigating away", async () => {
 it("removing the opening Pod's last cluster keeps focus in its pane", async () => {
   const originalFetch = vi.mocked(fetch);
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/describe") ? new Promise<Response>(() => {}) : originalFetch(url)));
-  show(); await ready([failingPod]); fireEvent.click(screen.getByRole("button", { name: "Show 1 failing Pods" }));
+  show(); await ready([failingPod]); 
   podLink().focus(); await userEvent.keyboard("{Enter}");
   const pane = document.querySelector<HTMLElement>('[data-active-pane="true"]')!;
   act(() => FakeWebSocket.last.emit({ type: "cluster_removed", cluster_id: "c1" }));
@@ -479,7 +478,7 @@ async function ready(rows = [pod]) {
     ws.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows });
     ws.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null });
   });
-  await screen.findByText(rows.some(r => r.columns.status_class === "bad") ? `${rows.filter(r => r.columns.status_class === "bad").length} of ${rows.length} pods failing` : `${rows.length} pods, all healthy`);
+  await screen.findByText(new RegExp(`^\\s*failing of ${rows.length} pods$`));
 }
 function seedClosed(view: KubeView, back: KubeView[] = [HOME]) {
   const ws = defaultWorkspace();
@@ -530,7 +529,7 @@ it("search finds clusters, kinds and pods", async () => {
   expect(screen.getByRole("option", { name: /web-pod/ }).textContent).toContain("demo · prod-east");
 });
 it("find in a kind opens it filtered", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   fireEvent.change(search(), { target: { value: "needle" } });
   fireEvent.click(screen.getByRole("option", { name: 'Find "needle" in Deployments' }));
   expect((await screen.findByPlaceholderText("Filter by name, label or image") as HTMLInputElement).value).toBe("needle");
@@ -549,12 +548,13 @@ it("opening a pod result selects it with details open", async () => {
 });
 it("cluster cards show live health from the pods watch", async () => {
   show(); await ready([pod, { ...pod, uid: "bad", columns: { status: "Error", status_class: "bad" } }]);
-  const card = screen.getByRole("button", { name: /prod-east/ });
+  const card = screen.getByRole("article", { name: "prod-east" });
   expect(within(card).getByText("Production")).toBeTruthy();
   expect(within(card).getByText("east · east:6443")).toBeTruthy();
-  expect(within(card).getByText("◆").getAttribute("aria-hidden")).toBe("true");
+  expect(within(card).getByText(/failing of 2 pods/)).toBeTruthy();
   act(() => FakeWebSocket.last.emit({ type: "delete", cluster_id: "c1", uid: "bad" }));
-  expect(await screen.findByText("1 pods, all healthy")).toBeTruthy();
+  expect(await screen.findByText(/failing of 1 pods/)).toBeTruthy();
+  expect(screen.getByText("No Pod restarted today")).toBeTruthy();
 });
 it("cluster cards show the cloud location and node pool counts", async () => {
   clusters = [{
@@ -563,7 +563,7 @@ it("cluster cards show the cloud location and node pool counts", async () => {
     node_pools: [{ name: "system", count: 1, machine_type: "e2-standard-4", version: null }], node_count: 1,
   }];
   show();
-  const card = await screen.findByRole("button", { name: /prod-east/ });
+  const card = await screen.findByRole("article", { name: "prod-east" });
   expect(within(card).getByText("Google Cloud · europe-west1")).toBeTruthy();
   expect(within(card).getByText("1 node pool · 1 node")).toBeTruthy();
 });
@@ -574,8 +574,8 @@ it("only the cloud card shows zero pools when node counts are unknown", async ()
     node_pools: [], node_count: null,
   }];
   show();
-  const cloudCard = await screen.findByRole("button", { name: /prod-west/ });
-  const fileCard = screen.getByRole("button", { name: /prod-east/ });
+  const cloudCard = await screen.findByRole("article", { name: "prod-west" });
+  const fileCard = screen.getByRole("article", { name: "prod-east" });
   expect(within(cloudCard).getByText("0 node pools")).toBeTruthy();
   expect(within(cloudCard).queryByText(/0 nodes/)).toBeNull();
   expect(within(fileCard).queryByText(/node pools/)).toBeNull();
@@ -616,7 +616,7 @@ it("scope token tooltips follow the active split pane", async () => {
   expect(peerToken.title).toContain(message);
 });
 it("a card never shows counts before its cluster is ready", async () => {
-  show(); const card = await screen.findByRole("button", { name: /prod-east/ });
+  show(); const card = await screen.findByRole("article", { name: "prod-east" });
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [pod] }));
   await waitFor(() => expect(within(card).getByText("Not checked yet")).toBeTruthy());
   expect(card.textContent).not.toContain("1 pods");
@@ -624,24 +624,26 @@ it("a card never shows counts before its cluster is ready", async () => {
   await waitFor(() => expect(within(card).getByText("Connecting…")).toBeTruthy());
 });
 it("a cluster that can't be reached says so", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message: "certificate expired" }));
-  expect((await screen.findAllByText("Can't reach this cluster.")).length).toBeGreaterThan(0);
-  // The raw error waits behind a Details toggle, shown once.
+  expect((await screen.findAllByText("Can't reach this cluster.")).length).toBe(1);
+  // The raw error waits behind a Details toggle.
+  expect(screen.queryByText("certificate expired")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
   expect(screen.getAllByText("certificate expired")).toHaveLength(1);
   expect(screen.queryByText(/Can't reach it/)).toBeNull();
 });
 it("a cloud cluster's connection problem shows the backend's safe cause", async () => {
   // The backend words cloud watch errors without the endpoint (R48), so Home can say why.
   clusters = [{ ...cluster, source: "cloud", server: null }];
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   const cause = "Couldn't watch the cluster's resources. Check the cluster, then try again.";
   act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message: cause }));
-  await waitFor(() => expect(screen.getAllByText(cause).length).toBe(2)); // the card and the problem row
+  await waitFor(() => expect(screen.getAllByText(cause).length).toBe(1));
   expect(screen.queryByText("Connection unavailable")).toBeNull();
 });
 it("opening a card scopes the tab to that cluster and back returns home", async () => {
-  show(); fireEvent.click(await screen.findByRole("button", { name: /prod-east/ }));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Open prod-east" }));
   expect(screen.getByRole("tab", { name: "Pods · prod-east" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Where do you want to look?" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -674,12 +676,12 @@ it("a storage problem is said once on home", async () => {
   expect(screen.queryByText(/Your saved tabs couldn't be read/)).toBeNull();
 });
 it("home opens one pods watch only", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   expect(FakeWebSocket.instances.map(w => w.params.get("kind"))).toEqual(["pods"]);
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("/api/metrics"))).toBe(false);
 });
 it("keyboard results move, open on Enter and clear on Escape", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   fireEvent.change(search(), { target: { value: "deploy" } });
   const options = screen.getAllByRole("option");
   expect(options[0].getAttribute("aria-selected")).toBe("true");
@@ -728,18 +730,16 @@ it.each(["Pending", "ContainerCreating", "Not ready", "Unknown"])("a %s pod need
     FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [pod, warning] });
     FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "ready", message: null });
   });
-  const health = await screen.findByText("2 pods, 1 need attention");
-  expect(health.className).toContain("warning");
-  expect(screen.queryByText(/all healthy/)).toBeNull();
+  expect(await screen.findByText("1 more need attention.")).toBeTruthy();
+  expect(screen.getByText(/failing of 2 pods/)).toBeTruthy();
 });
 it("failing pods take precedence over warnings on a card", async () => {
   show();
   await ready([{ ...pod, columns: { status: "Pending", status_class: "warn" } }, { ...pod, uid: "bad", columns: { status: "Error", status_class: "bad" } }]);
-  expect(screen.getByText("1 of 2 pods failing").className).toContain("failed");
-  expect(screen.queryByText(/need attention/)).toBeNull();
+  expect(screen.getByText(/failing of 2 pods/)).toBeTruthy();
 });
 it("Find limits its filter text to the supported length and survives reload", async () => {
-  const first = show(); await screen.findByRole("button", { name: /prod-east/ });
+  const first = show(); await screen.findByRole("button", { name: "Open prod-east" });
   fireEvent.change(search(), { target: { value: "x".repeat(501) } });
   expect((search() as HTMLInputElement).value).toHaveLength(500);
   fireEvent.click(screen.getByRole("option", { name: `Find "${"x".repeat(500)}" in Deployments` }));
@@ -751,7 +751,7 @@ it("Find limits its filter text to the supported length and survives reload", as
 });
 it("with no pinned kind served, a search still offers to find the text in deployments", async () => {
   localStorage.setItem("omnikrux.pinnedKinds", JSON.stringify({ version: 1, kinds: ["unserved.example.io"] }));
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   fireEvent.change(search(), { target: { value: "zzzz" } });
   expect(screen.queryByText('Nothing matches "zzzz".')).toBeNull();
   expect(screen.getAllByRole("option").some(o => /Find "zzzz" in Deployment/.test(o.textContent ?? ""))).toBe(true);
@@ -771,7 +771,7 @@ it("a finite saved close time outside the date range does not break Home", () =>
 });
 it("cards share rewritten host locations and omit unknown environments", async () => {
   clusters = [{ ...cluster, region: null, original_server: "https://127.0.0.1:6443", server: "https://host.docker.internal:6443", environment: "unknown" }];
-  show(); const card = await screen.findByRole("button", { name: /prod-east/ });
+  show(); const card = await screen.findByRole("article", { name: "prod-east" });
   expect(within(card).getByText("via host.docker.internal:6443")).toBeTruthy();
   expect(within(card).queryByText("Production")).toBeNull();
   expect(within(card).queryByText("Development")).toBeNull();
@@ -830,7 +830,7 @@ it("keyboard selection scrolls overflowing search results into view and wraps vi
 });
 
 it("a workspace write failure is visible outside Settings and clears after a successful save", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   const originalSet = Storage.prototype.setItem;
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
     if (key === "omnikrux.workspace") throw new DOMException("full", "QuotaExceededError");
@@ -839,7 +839,7 @@ it("a workspace write failure is visible outside Settings and clears after a suc
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   act(() => window.dispatchEvent(new Event("pagehide")));
   expect(screen.getByRole("alert").textContent).toBe("Tabs can't be saved in this browser (storage is full). They last until you close this page.");
-  fireEvent.click(await screen.findByRole("button", { name: /prod-east/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open prod-east" }));
   expect(screen.getByRole("alert").textContent).toContain("Tabs can't be saved");
   set.mockRestore();
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
@@ -848,7 +848,7 @@ it("a workspace write failure is visible outside Settings and clears after a suc
 });
 
 it("a pinned-only write failure stays accurately visible after leaving Settings", async () => {
-  show(); await screen.findByRole("button", { name: /prod-east/ });
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
   const originalSet = Storage.prototype.setItem;
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
     if (key === "omnikrux.pinnedKinds") throw new DOMException("full", "QuotaExceededError");
