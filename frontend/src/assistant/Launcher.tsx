@@ -27,6 +27,7 @@ const isBar = () => window.matchMedia?.(BAR).matches ?? false;
 export default function Launcher({ app, page }: { app: string; page?: string }) {
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
   useEffect(() => put({ base: { app, page } }), [app, page]);
+  useEffect(() => { window.dispatchEvent(new CustomEvent("omnikrux:proposals", { detail: count })); }, [count]);
   // The place and state per browser: read once, written on every change.
   const saved = useRef(false);
   useEffect(() => {

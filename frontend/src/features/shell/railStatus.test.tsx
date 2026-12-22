@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { bothRunning } from "../../test/hubApps";
 import { Rail } from "./Rail";
@@ -62,11 +62,11 @@ it("with names shown, the count sits beside the name", () => {
   expect(within(screen.getByRole("button", { name: /^Kubernetes/ })).getByText("2")).toBeTruthy();
 });
 
-it("on a phone Alerts shows Monitoring's count, the sheet has a handle and lists the assistant, and choosing closes it", () => {
+it("on a phone Alerts shows Monitoring's count, the sheet has a handle and lists the assistant, and choosing closes it", async () => {
   renderRail([answer("monitoring", "answered", [item("a", "critical"), item("b", "warning"), item("c", "warning")])], true);
-  expect(screen.getByRole("button", { name: "Alerts, 3" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Alerts, 3" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "More" }));
-  const sheet = screen.getByRole("group", { name: "More apps" });
+  const sheet = await screen.findByRole("group", { name: "More apps" });
   expect(sheet.querySelector("i[aria-hidden=true]")).toBeTruthy();
   const seen: string[] = [];
   window.addEventListener("omnikrux:assistant", (e) => seen.push((e as CustomEvent).detail));
@@ -75,10 +75,41 @@ it("on a phone Alerts shows Monitoring's count, the sheet has a handle and lists
   expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });
 
-it("the top bar shows where you are after the app name, and lists chips that do not fit behind +N", () => {
+it("the top bar shows where you are after the app name, and lists chips that do not fit behind +N", async () => {
   const cluster = (n: number) => ({ cluster: { id: `c${n}`, name: `cluster-${n}`, provider: "kind" }, state: "ready", failing: n === 2 ? 3 : 0 }) as never;
   render(<TopBar appName="Kubernetes" crumb="Pods · cluster-1" clusters={[cluster(1), cluster(2), cluster(3), cluster(4), cluster(5), cluster(6)]} />);
   expect(screen.getByText("Pods · cluster-1")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "+2" }));
-  expect(screen.getByRole("menu", { name: "More clusters in view" })).toBeTruthy();
+  const plus = screen.getByRole("button", { name: /^\+2/ });
+  fireEvent.click(plus);
+  const list = await screen.findByRole("list", { name: "More clusters in view" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("list", { name: "More clusters in view" })).toBeNull();
+  expect(document.activeElement).toBe(plus);
+});
+
+it("one cluster in view draws no chip (it stays for screen readers only)", () => {
+  const one = { cluster: { id: "c1", name: "cluster-1", provider: "kind" }, state: "ready", failing: 0 } as never;
+  render(<TopBar appName="Kubernetes" crumb="Pods · cluster-1" clusters={[one]} />);
+  expect(screen.getByTestId("scope-token").closest("[data-quiet]")).toBeTruthy();
+});
+
+it("when the whole read fails every installed app gets the hollow grey dot, at first and after a good answer", async () => {
+  window.matchMedia = ((q: string) => ({ matches: false && q.length > 0, addEventListener() {}, removeEventListener() {} })) as never;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const key = ["hub", "across", "attention"];
+  client.setQueryData(key, { read_at: "", apps: [answer("kubernetes", "answered")] });
+  client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new Error("down"), fetchStatus: "idle" });
+  render(<QueryClientProvider client={client}><Rail app="today" apps={bothRunning().apps} onSelect={() => {}} /></QueryClientProvider>);
+  const b = await screen.findByRole("button", { name: "Kubernetes, could not be read" });
+  expect(b.querySelector("[data-tone=unread]")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Monitoring, could not be read" })).toBeTruthy();
+});
+
+it("on a phone the Alerts count is amber with only warnings, and the Assistant entry carries the proposals waiting", async () => {
+  renderRail([answer("monitoring", "answered", [item("a", "warning")])], true);
+  act(() => { window.dispatchEvent(new CustomEvent("omnikrux:proposals", { detail: 1 })); });
+  expect((await screen.findByRole("button", { name: "Alerts, 1" })).querySelector("b")?.getAttribute("data-tone")).toBe("warning");
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(await screen.findByRole("button", { name: "Assistant, 1 waiting for you" })).toBeTruthy();
 });

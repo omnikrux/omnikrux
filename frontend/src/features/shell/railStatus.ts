@@ -9,23 +9,22 @@ export interface RailStatus {
   text: string;
 }
 
-const many = (n: number, word: string) => `${n} ${word}`;
-
 /** The dot an app gets, or none when it was read and nothing needs someone. */
 export function statusOf(apps: { id: string; state: string; partial: unknown[]; items: { id: string; severity: string }[] }[] | undefined): Map<string, RailStatus> {
   const out = new Map<string, RailStatus>();
   for (const a of apps ?? []) {
-    if (a.state !== "answered") { out.set(a.id, { tone: "unread", count: 0, text: "could not be read" }); continue; }
-    const items = a.items.filter((i) => i.id !== "setup");
+    const read = a.state === "answered", items = read ? a.items.filter((i) => i.id !== "setup") : [];
     const c = items.filter((i) => i.severity === "critical").length, w = items.filter((i) => i.severity === "warning").length;
-    const part = a.partial.length ? "partly read" : "";
-    if (c || w) out.set(a.id, { tone: c ? "critical" : "warning", count: c + w, text: [c && many(c, "critical"), w && many(w, w === 1 ? "warning" : "warnings"), part].filter(Boolean).join(", ") });
-    else if (part) out.set(a.id, { tone: "unread", count: 0, text: part });
+    const text = read ? [c && `${c} critical`, w && `${w} warning${w > 1 ? "s" : ""}`, a.partial.length && "partly read"].filter(Boolean).join(", ") : "could not be read";
+    if (text) out.set(a.id, { tone: c ? "critical" : w ? "warning" : "unread", count: c + w, text });
   }
   return out;
 }
 
 /** Nothing is drawn until the answer arrives, and not at all when it fails: no data is not a clean bill. */
-export function useRailStatus(): Map<string, RailStatus> {
-  return statusOf(useAttention().data?.apps);
+export function useRailStatus(ids: string[]): Map<string, RailStatus> {
+  const q = useAttention();
+  // A failed read, also after a good one, says "could not be read" for every app Today reads: old or no dots would look like all fine.
+  if (q.isError) return new Map(ids.map((id) => [id, { tone: "unread", count: 0, text: "could not be read" } as RailStatus]));
+  return statusOf(q.data?.apps);
 }

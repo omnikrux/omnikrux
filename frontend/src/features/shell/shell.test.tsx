@@ -1644,15 +1644,16 @@ it("the rail can show app names, and remembers it", () => {
   expect(localStorage.getItem("omnikrux.rail.names")).toBe("1");
   localStorage.removeItem("omnikrux.rail.names");
 });
-it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the other apps", () => {
+it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the other apps", async () => {
   const query = { matches: true, addEventListener() {}, removeEventListener() {} };
   vi.stubGlobal("matchMedia", () => query);
   const picked: string[] = [];
   render(<Rail app="kubernetes" apps={[...bothRunning().apps, hubApp("calendar"), hubApp("calendar", { id: "email", title: "Email" } as never)]} onSelect={(a) => picked.push(a)} />, { wrapper: RailClient });
-  const nav = screen.getByRole("navigation", { name: "Apps" });
+  const nav = await screen.findByRole("navigation", { name: "Apps" });
+  await screen.findByRole("button", { name: "More" });
   expect(Array.from(nav.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Today", "Alerts", "On call", "Mail", "More"]);
   fireEvent.click(screen.getByRole("button", { name: "More" }));
-  fireEvent.click(within(screen.getByRole("group", { name: "More apps" })).getByRole("button", { name: "Kubernetes" }));
+  fireEvent.click(within(await screen.findByRole("group", { name: "More apps" })).getByRole("button", { name: "Kubernetes" }));
   expect(picked).toEqual(["kubernetes"]);
   expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });
