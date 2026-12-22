@@ -90,11 +90,21 @@ async def conversations(request: Request) -> list[dict]:
     async with request.app.state.sessionmaker() as session:
         await purge(session, request.app.state)
         await session.commit()
+        # a turn cut before its first word, or one that failed, stores no answer (X101 ai-R26)
+        answered = (
+            select(Message.id)
+            .where(
+                Message.conversation_id == Conversation.id,
+                Message.role == "assistant",
+                Message.text != "",
+            )
+            .exists()
+        )
         rows = await session.execute(
-            select(Conversation).where(Conversation.person == identity_of(request).person)
+            select(Conversation, answered).where(Conversation.person == identity_of(request).person)
             .order_by(Conversation.updated_at.desc())
         )  # fmt: skip
-        return [conversation_out(c) for c in rows.scalars()]
+        return [{**conversation_out(c), "answered": a} for c, a in rows]
 
 
 @router.get("/conversations/{conversation_id}")

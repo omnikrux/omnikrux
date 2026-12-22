@@ -347,7 +347,15 @@ async def test_instructions_reach_the_model_and_retention_applies(asst, as_role)
     _, got = await turn(admin, f"{pid}/fake-big")
     layers = [m["content"] for m in asst.llm.seen[-1]["body"]["messages"] if m["role"] == "system"]
     assert "Team says hi." in layers[1] and "Be brief." in layers[2]
-    assert len((await admin.get("/api/assistant/conversations")).json()) == 1
+    [listed] = (await admin.get("/api/assistant/conversations")).json()
+    assert listed["answered"] is True and listed["updated_at"]  # X101 ai-R26: a time on each
+    asst.llm.fail_chat = True
+    await turn(admin, f"{pid}/fake-big")  # failed: no answer stored
+    asst.llm.fail_chat = False
+    assert [c["answered"] for c in (await admin.get("/api/assistant/conversations")).json()] == [
+        False,
+        True,
+    ]
     later = asst.state.clock() + timedelta(days=31)
     asst.state.clock = lambda: later
     assert (await admin.get("/api/assistant/conversations")).json() == []
