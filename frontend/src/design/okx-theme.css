@@ -377,4 +377,5 @@
 .okx-find__list [role="option"] { display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: var(--okx-radius-md); font-size: 13px; cursor: pointer; }
 .okx-find__list [role="option"] small { color: var(--okx-text-faint); font-size: 12px; }
 .okx-find__list [aria-selected="true"], .okx-find__list [role="option"]:hover { background: var(--okx-surface-3); }
+@media (max-width: 480px) { .okx-find__list { width: 100%; } }
 .okx-find__none { padding: 8px 10px; color: var(--okx-text-muted); font-size: 13px; }

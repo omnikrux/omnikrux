@@ -124,7 +124,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
 
   // A reload or a link lands with the shell's own address; this page's address replaces it.
   useEffect(() => {
-    if (!tab && !section) return;
+    if ((!tab && !section) || refused) return;
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

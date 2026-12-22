@@ -8,7 +8,7 @@ import { hubApp, hubFixture } from "../../test/hubApps";
 
 const fetched = vi.fn((_path: string) => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
 const asked = () => fetched.mock.calls.map(c => c[0]);
-const view = (tab?: "look" | "cloud-accounts" | "channels" | "encryption" | "address") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsView kinds={KINDS.kinds} tab={tab} /></QueryClientProvider>);
+const view = (tab?: "look" | "cloud-accounts" | "channels" | "encryption" | "address" | "audit") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsView kinds={KINDS.kinds} tab={tab} /></QueryClientProvider>);
 const heading = (name: string) => screen.queryByRole("heading", { name });
 
 beforeEach(() => {
@@ -108,4 +108,11 @@ it("an Admin gets the same page editable", () => {
   const { container } = view("channels");
   expect(screen.queryByText(/Changing it needs Admin on OmniKrux/)).toBeNull();
   for (const e of container.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button")) expect(e.disabled).toBe(false);
+});
+
+it("a page your roles hide keeps the address you asked for and says so", () => {
+  history.replaceState(null, "", "#/settings/audit");
+  view("audit");
+  expect(screen.getByRole("status").textContent).toBe("Your roles do not open Audit log. Ask an administrator.");
+  expect(location.hash).toBe("#/settings/audit");
 });
