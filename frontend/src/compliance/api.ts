@@ -70,8 +70,7 @@ const PROCESS = ["compliance", "process"];
 // The library ships with the app: it changes only with a new version.
 export const useLibrary = () => useQuery({ queryKey: ["compliance", "controls"], queryFn: () => getJson<Library>("/api/compliance/controls"), staleTime: Infinity });
 export interface ScanRunning { started_at: string; done: number; total: number; reading: string[] }
-/** What a scan in progress is reading; asked every second while `on`. */
-/** Progress of the scan just started: what the cache holds from an earlier run is not shown. */
+/** What a scan in progress is reading, asked every second while `on`; the cache of an earlier run is not shown. */
 export function useScanRunning(on: boolean) {
   const since = useRef(0);
   since.current = on ? since.current || Date.now() : 0;

@@ -236,7 +236,12 @@ async def test_a_failed_cloud_read_leaves_no_row_once_a_later_read_works(sec, ap
     admin = await app_for("admin")
     keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}
     assert "cloud" in keys
-    state.hub = Hub({**routes, "/internal/relay/infra/audit-events": {"events": [], "cursors": {}, "errors": []}})
+    state.hub = Hub(
+        {
+            **routes,
+            "/internal/relay/infra/audit-events": {"events": [], "cursors": {}, "errors": []},
+        }
+    )
     state.clock = lambda: NOW + dt.timedelta(days=1)  # the cloud read is due again
     await sources.poll(state)
     keys = {r["key"] for r in (await admin.get("/api/secops/detections/sources")).json()}

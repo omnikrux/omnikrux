@@ -281,16 +281,16 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     write(e, scope ?? "this", shiftedTimes(e, days, minutes, resize, zone), seen, scope === "all" ? undefined : seen, false, resize ? "Resized" : "Moved");
   };
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS))));
+  const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
     zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
-    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: (day, time) => setPanel({ event: null, slot: { day, time } }),
+    onEvent: e => setPanel({ event: e }), onTask: t => setTaskPanel({ task: t, column: t.column }), onWindow: w => setWinPanel({ window: w, kind: w.kind }), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => setPanel({ event: null, slot: { day, time } }),
   };
   const search = options.query.trim();
   const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
   const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
   const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextSlot(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
-  const needs = useNeeds("calendar", "operator", "Calendar");
   const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs });
   latest.current = { step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs };
   // Calendar's own keys: w m d a for the views, t today, p and n for previous and next, c for a new event.

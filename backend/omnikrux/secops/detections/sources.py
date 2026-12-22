@@ -249,7 +249,9 @@ async def poll_cloud(state, ctx, on, now) -> None:
     async with state.sessionmaker() as session:
         if why:
             if why == "not_installed":
-                for k in [k for k in await _src_keys(session) if k == "cloud" or k.startswith("cloud:")]:
+                for k in [
+                    k for k in await _src_keys(session) if k == "cloud" or k.startswith("cloud:")
+                ]:
                     await session.delete(await session.get(store.DetectionState, f"src:{k}"))
             else:
                 await set_row(
@@ -257,7 +259,9 @@ async def poll_cloud(state, ctx, on, now) -> None:
                 )
             await session.commit()
             return
-        if old := await session.get(store.DetectionState, "src:cloud"):  # an earlier failed read is over
+        if old := await session.get(
+            store.DetectionState, "src:cloud"
+        ):  # an earlier failed read is over
             await session.delete(old)
         events = got.get("events") or []
         found, dropped = [], {}

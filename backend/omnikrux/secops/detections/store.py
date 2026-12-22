@@ -110,7 +110,7 @@ async def finding_for(session, d: Detection, now: datetime) -> str:
     elif f.status not in LIVE:
         f.status, f.closed_at, f.note = "open", None, "Detected again after it was closed."
         f.due = due_for(d.severity, now.date())
-    f.severity, f.title, f.why, f.steps = d.severity, rule.title, rule.why, rule.check
+    f.severity, f.title, f.why, f.steps = d.severity, title_of(d, rule), rule.why, rule.check
     f.place, f.last_seen, f.target = where, now, {"place": where, "detection_id": d.id}
     return f.id
 
@@ -138,7 +138,7 @@ async def record(state: Any, session, m: R.Match, source: str, event_id: str, wh
         return None
     d.finding_id = await finding_for(session, d, now)
     if await notice_due(session, m.rule_id, m.place_key, now):
-        note = Notice(f"{R.RULES[m.rule_id].title}: {safe_place(source, m.place)}")
+        note = Notice(f"{title_of(d, R.RULES[m.rule_id])}: {safe_place(source, m.place)}")
         note.critical = m.severity == "critical"
         return note
     return None
