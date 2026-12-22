@@ -52,7 +52,7 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
   return (
     <>
       <Head title="Exposure">Every way in from the internet, with the worst weakness behind it.</Head>
-      <div className={s.chips} style={{ gap: "6px 18px", marginBottom: 12, fontSize: 13 }}>
+      <div style={{ display: "grid", gap: 4, marginBottom: 12, fontSize: 13 }}>
         <span><b>Repo files:</b> {repos.read} {repos.read === 1 ? "repo" : "repos"} read{repos.not_checked.map(r => <span key={r.name}>, {r.name} <span className={e.nc}>Not checked: {r.reason}</span></span>)}</span>
         <span><b>Live:</b> {clusters.length ? cloudOrCluster(clusters).flatMap((x, n) => (n ? [", ", x] : [x])) : <span className={e.nc}>Not checked: no cluster connected</span>}</span>
         <span><b>Cloud:</b> {clouds.length ? cloudOrCluster(clouds).flatMap((x, n) => (n ? [", ", x] : [x])) : <span className={e.nc}>Not checked: no cloud account connected</span>}</span>
@@ -63,8 +63,9 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
         {["all", "repo", "live", "cloud"].map(v => <button key={v} className={i.chip} aria-pressed={src === v} onClick={() => setSrc(v)}>{v === "all" ? "All sources" : SRC[v as "repo"]}</button>)}
         <span className={i.sep} />
         {["all", ...places].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
-        {line.ok && <><span className={i.sep} /><button className={i.chip} aria-pressed={kev} onClick={() => setKev(!kev)}>Known exploited only</button></>}
+        {line.ok && <><span className={i.sep} /><button className={i.chip} aria-pressed={kev} title="Only entry points with a weakness that attackers are already using in real attacks" onClick={() => setKev(!kev)}>Known exploited only</button></>}
       </div>
+      {line.ok && kev && <p className={s.tiny}>Showing only entry points that have a weakness attackers are already using in real attacks.</p>}
       {rows.length === 0 ? <Empty title="Nothing here">{data.entry_points.length ? "No entry points for this filter." : (repos.read || clusters.some(x => x.read) || clouds.some(x => x.read) ? "The scan found no entry point in what it read." : "Nothing could be read yet, so this is not a clean result. The sources above say why.")}</Empty> : (
         <div role="list">
           <div className={e.ecols} aria-hidden="true"><span>Priority</span><span>Entry point</span><span>Source</span><span>Behind it</span><span>Worst weakness</span></div>
@@ -85,7 +86,7 @@ function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoi
     <div className={e.item} role="listitem">
       <button className={e.erow} aria-expanded={open} aria-controls={open ? `e-${p.id}` : undefined} onClick={onToggle}>
         <span>{sevOf(p) ? <Sev v={sevOf(p)!} /> : <span className={e.sub}>{p.rank ? `Rank ${p.rank}` : "Listed"}</span>}
-          {p.public && <><br /><Chip k="pop">Public on purpose</Chip></>}</span>
+          {p.public && <><br /><Chip k="pop">Public on purpose</Chip><span className={e.sub}>Lower priority: {p.public.reason}</span></>}</span>
         <span><span className={e.t}>{label(p)}</span><span className={e.sub}>{KIND[p.kind]}, {p.place.name}{p.reach === "may_be_reachable" && " (may be reachable)"}</span></span>
         <span className={e.chips}>{p.sources.map(x => <Chip key={x} k={x as ChipKind}>{SRC[x]}</Chip>)}</span>
         <span>{b ? <><span className={e.t} style={{ fontWeight: 550 }}>{b.workload}{p.behind.length > 1 && ` +${p.behind.length - 1}`}</span><span className={`${e.sub} ${e.mono}`}>{b.image}</span></> : <span className={e.sub}>Nothing read behind it</span>}</span>

@@ -200,7 +200,7 @@ def _cluster_of(place: str) -> str | None:
 
 
 def grouped(items: list[dict]) -> list[dict]:
-    """Equal findings of one cluster (same check, title, severity and reasons) take one row; `members` lists every one."""
+    """Equal findings of one cluster or code repo (same check, title, severity and reasons) take one row; `members` lists every one."""
     rows: dict[tuple, dict] = {}
     for i in items:
         c = (
@@ -208,6 +208,9 @@ def grouped(items: list[dict]) -> list[dict]:
             if i.get("place") and i.get("check", "").startswith(("det.", "clusters."))
             else None
         )
+        repo = (i.get("repo") or {}).get("full_name")
+        if not c and repo and i.get("check", "").startswith(("code.", "docker.")):
+            c = f"repo:{repo}"  # equal code rows of one repo, like equal rows of one cluster
         key = (i["check"], i["title"], i["severity"], tuple(i["why"]), c) if c else (i["id"],)
         if key in rows:
             rows[key]["members"].append(i)

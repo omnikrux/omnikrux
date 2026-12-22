@@ -24,11 +24,12 @@ DELETE /checks/off/{id}                turn it back on (the next scan finds its 
 
 Every change writes its audit record first; no audit, no change (503)."""
 
+import json
 from datetime import date, timedelta
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import func, select
 
@@ -337,7 +338,11 @@ async def scan_state(scan_id: str, request: Request) -> dict:
 
 
 async def repo_out(session, row: Repo, conn: Connection) -> dict:
-    checked = row.state in ("checked", "partly")
+    # nothing read means no score and no counts: an empty repo is not a clean one
+    checked = row.state in ("checked", "partly") and row.files_read > 0
+    nothing = (
+        ("nothing" if row.state == "checked" else "unreadable") if row.files_read == 0 else None
+    )
     found = list(await session.scalars(select(Finding).where(Finding.repo_id == row.id)))
     open_by = {s: sum(f.status == "open" and f.severity == s for f in found)
                for s in scanner.SEVERITY_ORDER}  # fmt: skip
@@ -347,7 +352,8 @@ async def repo_out(session, row: Repo, conn: Connection) -> dict:
             "in_scope": scanner.in_scope(conn, row.full_name), "state": row.state,
             "note": row.note, "files_read": row.files_read, "checked_at": iso(row.checked_at),
             "score": scanner.score(found) if checked else None,
-            "open": open_by if checked else None}  # fmt: skip
+            "open": open_by if checked else None,
+            "unread": None if checked else ("never" if row.state == "not_checked" else nothing or "unreadable")}  # fmt: skip
 
 
 @router.get("/repos")
@@ -384,6 +390,46 @@ def names_hidden(request: Request) -> bool:
     return not can(identity_of(request), "secops", "operator")
 
 
+NAME_KEYS = ("owner", "accepted_by", "created_by", "started_by", "opened_by")
+
+
+def strip_names(node):
+    """Every name leaves an answer for a Viewer: the dict that had one says so instead."""
+    if isinstance(node, list):
+        for item in node:
+            strip_names(item)
+    elif isinstance(node, dict):
+        if any(node.get(k) for k in NAME_KEYS):
+            node["names_hidden"] = True
+        for k, v in node.items():
+            if k in NAME_KEYS:
+                node[k] = None
+            else:
+                strip_names(v)
+    return node
+
+
+async def hide_names_for_viewers(request: Request, call_next):
+    """One place for every answer of the app: below Operator no owner, accepter or starter leaves
+    the server. A Viewer's screen shows "Hidden for Viewers" where `names_hidden` is set."""
+    response = await call_next(request)
+    if (
+        not request.url.path.startswith("/api/secops/")
+        or not 200 <= response.status_code < 300
+        or "json" not in response.headers.get("content-type", "")
+        or not names_hidden(request)
+    ):
+        return response  # fmt: skip
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    headers = {
+        k: v
+        for k, v in response.headers.items()
+        if k.lower() not in ("content-length", "content-type")
+    }
+    return Response(json.dumps(strip_names(json.loads(body))), response.status_code, headers,
+                    "application/json")  # fmt: skip
+
+
 async def has_cloud(state) -> bool:
     """Whether the Cloud app reports an account. Not reachable counts as no."""
     try:
@@ -404,7 +450,8 @@ def finding_out(
     out = {"id": f.id, "check": f.check_id, "area": f.area, "system": f.system,
            "severity": f.severity, "title": f.title,
            "repo": None if repo is None else {"id": repo.id, "full_name": repo.full_name,
-                                              "url": repo.url},
+                                              "url": repo.url,
+                                              "default_branch": repo.default_branch},
            "target": {"kind": f.target_kind, **f.target}, "place": f.place, "path": f.path, "line": f.line,
            "status": f.status, "owner": f.owner,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),

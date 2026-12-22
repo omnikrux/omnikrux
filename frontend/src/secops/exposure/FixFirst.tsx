@@ -31,13 +31,14 @@ export function whyChips(f: FixItem, loaded: boolean) {
 
 /** What a grouped row says under its title: the cluster, then its namespaces. */
 const groupLine = (g: FixItem[], names?: Map<string, string>) => {
+  if (g[0].check?.startsWith("code.") || g[0].check?.startsWith("docker.")) return g[0].repo?.full_name ?? "A repo that is gone";
   const spots = g.map(f => f.place ?? "");
   const detection = spots[0].includes(", ");
   const cl = detection ? spots[0].split(", ")[0] : spots[0].split("/")[0];
   const ns = [...new Set(spots.map(p => (detection ? p.split(", ")[1]?.split(" / ")[0] : p.split("/")[1]) ?? ""))].filter(Boolean);
   return `${(!detection && names?.get(cl)) || cl}${ns.length ? `, ${ns.length === 1 ? ns[0] : `${ns.length} namespaces`}` : ""}`;
 };
-const noun = (g: FixItem[]) => (g.every(f => f.place?.split("/")[2] === "Pod") ? "pods" : "places");
+const noun = (g: FixItem[]) => (g[0].check?.startsWith("code.") || g[0].check?.startsWith("docker.") ? "files" : g.every(f => f.place?.split("/")[2] === "Pod") ? "pods" : "places");
 
 const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, string>, title = f.title, line?: string) => {
   const place = line ?? (f.place && placeName(f.place, names ?? new Map()));
@@ -60,7 +61,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
   return (
     <section className={e.fh} aria-label="Fix first">
       <div className={e.hd}><h3>Fix first</h3>
-        <span>{data.items.length ? (line.ok ? "Reachable from the internet and known exploited, then exposed admin ports, then sign in problems." : "Sorted by severity.") : line.ok ? `Nothing reachable and exploited found. ${read}` : `Nothing found in what was read. ${read}`}</span></div>
+        <span>{data.items.length ? (line.ok ? "Reachable from the internet and known exploited first, then exposed admin ports, sign in problems and the rest by severity, then due date." : "Worst severity first, then due date.") : line.ok ? `Nothing reachable and exploited found. ${read}` : `Nothing found in what was read. ${read}`}</span></div>
       {data.items.length > 0 && (
         <div role="list">
           <div className={e.fcols} aria-hidden="true"><span>Severity</span><span>What and where</span><span>Why first</span><span style={{ textAlign: "right" }}>Fix</span></div>
@@ -76,7 +77,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
             const all = openGroup === f.id;
             return (
               <div className={e.item} role="listitem" key={f.id}>
-                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row(f, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, ${g.length} ${noun(g)}`, groupLine(g, names))}</button>
+                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row(f, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, in ${g.length} ${noun(g)}`, groupLine(g, names))}</button>
                 {all && <div role="list" aria-label={`${f.title}, every one`}>{g.map(m => one(m, true))}</div>}
               </div>
             );

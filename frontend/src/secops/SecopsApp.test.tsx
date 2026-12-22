@@ -63,12 +63,15 @@ describe("SecopsApp", () => {
   it("opens Findings with the severity from the address, and lets you change it", async () => {
     location.hash = "#/secops/findings?severity=critical";
     show();
-    expect(await screen.findByText("No critical open findings")).toBeTruthy();
+    expect(await screen.findByText("Nothing for these filters")).toBeTruthy();
     expect(screen.queryByText("Container runs as root")).toBeNull();
-    expect(screen.getByRole("button", { name: "Critical" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    expect((screen.getByLabelText("Severity") as HTMLSelectElement).value).toBe("critical");
+    fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "high" } });
     expect(location.hash).toBe("#/secops/findings?severity=high");
     expect(await screen.findByText("Container runs as root")).toBeTruthy();
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    fireEvent.click(screen.getByText("Clear filters"));
+    expect(location.hash).toBe("#/secops/findings");
   });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
     location.hash = "#/secops/findings";

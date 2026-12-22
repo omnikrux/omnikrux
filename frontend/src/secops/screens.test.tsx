@@ -107,7 +107,7 @@ describe("Briefing", () => {
 
 const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
   ...f("a", "high", "Container runs as root"), platform: "GitHub", why: "Root in the container.", evidence: "CMD node",
-  edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, ...over,
+  edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, due: null, sourceUrl: null, ...over,
 });
 const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onReopen: vi.fn(), onAccept: vi.fn() };
 
@@ -146,15 +146,15 @@ describe("FindingPage", () => {
     const onAccept = vi.fn();
     render(<FindingPage {...fp} f={detail()} onAccept={onAccept} />);
     fireEvent.click(screen.getByText("Accept risk"));
-    const submit = screen.getByText("Accept until this date", { selector: "button" }) as HTMLButtonElement;
+    const submit = screen.getAllByText("Accept risk", { selector: "button" })[1] as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Fixed next sprint" } });
-    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2028-01-01" } });
+    fireEvent.change(screen.getByLabelText("Accept until"), { target: { value: "2028-01-01" } });
     expect(submit.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2026-12-31" } });
+    fireEvent.change(screen.getByLabelText("Accept until"), { target: { value: "2026-12-31" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
-    expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31", owner: "" });
+    expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31" });
   });
   it("disables actions for a viewer", () => {
     render(<FindingPage {...fp} canFix={false} canAccept={false} f={detail()} />);
