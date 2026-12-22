@@ -6,7 +6,7 @@ export interface ModelInfo { id: string; tools: "native" | "prompted" | "none"; 
 export interface Usage { used: number; cap: number | null; level: string }
 export interface Prov {
   id: string; kind: string; name: string; base_url: string; scope: "team" | "personal"; owner: string | null; roles: string[] | null;
-  has_key: boolean; key_last4: string; local: boolean; on_network: boolean; data_allow: string[];
+  has_key: boolean; key_last4: string; local: boolean; on_network: boolean; reach?: "machine" | "network" | "remote"; data_allow: string[];
   mail_consent: { by: string; at: string } | null; cap_tokens: number | null; cap_per: "everyone" | "person"; enabled: boolean;
   checked_at: string | null; check_error: string | null; models: ModelInfo[]; usage: Usage | null;
 }
@@ -18,8 +18,8 @@ export interface Draft extends Proposal {
   prepared_after: { source: string; at: string }[]; conversation_id: string | null; created_at: string; expires_at: string;
   before?: unknown; after?: unknown; changes?: { path: string; before: unknown; after: unknown }[] | null;
 }
-export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string }; at?: string }
-export interface Conversation { id: string; title: string; created_at: string; updated_at: string }
+export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean }; at?: string }
+export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean }
 
 export const useProviders = () => useQuery({ queryKey: ["assistant", "providers"], queryFn: ({ signal }) => getJson<Providers>("/api/assistant/providers", signal), retry: false });
 export const useConversations = () => useQuery({ queryKey: ["assistant", "conversations"], queryFn: ({ signal }) => getJson<Conversation[]>("/api/assistant/conversations", signal), retry: false });

@@ -17,10 +17,15 @@ const MON: Record<string, (a: Record<string, unknown>) => { path: string; method
 };
 type Change = { path: string; before: unknown; after: unknown };
 interface MonPlan { title?: string; changes?: Change[]; affects?: unknown; apply?: Record<string, unknown>; before?: unknown; after?: unknown }
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const show = (v: unknown) => v == null ? "(none)" : typeof v === "string" ? v : JSON.stringify(v);
-// shortcut: only starts_at is ignored (it defaults to the time of planning), when to upgrade: another plan field that defaults to now.
-const stable = (c: Change[] | null | undefined, d: Draft) => d.args.starts_at === undefined ? c?.filter(x => x.path !== "starts_at") : c;
+/** The server compares the plan made now with the one prepared (both masked alike); a failed call warns, as the safe side. */
+const differs = (d: Draft, body: { diff?: unknown; changes?: Change[] | null }) =>
+  postJson<{ changed: string[] }>(`/api/assistant/proposals/${encodeURIComponent(d.id)}/changed`, body).then(r => r.changed.length > 0, () => true);
+function Origin({ d, diff }: { d: Draft; diff: unknown }) {
+  const [changed, setChanged] = useState(false);
+  useEffect(() => { let on = true; void differs(d, { diff: diff && typeof diff === "object" ? diff : undefined }).then(c => on && setChanged(c)); return () => { on = false; }; }, [d, diff]);
+  return <WhyPrepared why={why(d)} sources={read(d)} changed={changed} />;
+}
 const reach = (a: unknown) => { const r = a as { alerts?: number; rules?: unknown[] }; return typeof r?.alerts === "number" && Array.isArray(r.rules) ? `${r.alerts} firing alerts, ${r.rules.length} rules` : show(a); };
 const read = (d: Draft) => (d.prepared_after ?? []).map(p => ({ name: p.source, read_at: p.at }));
 /** Only Kubernetes and Monitoring changes can be applied from here; the other apps' packs only read. */
@@ -46,7 +51,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
       if (!start) throw new Error("Changes to Kubernetes can only be reviewed inside the hub.");
       const a = d.args as { action: string; target: never; params?: Record<string, unknown> };
       const out = await start({ action: a.action, target: a.target, params: a.params ?? {}, origin: { assistant_proposal: d.id } } as never, {
-        origin: (plan: Plan) => <WhyPrepared why={why(d)} sources={read(d)} changed={!same(plan.diff, d.diff)} />,
+        origin: (plan: Plan) => <Origin d={d} diff={plan.diff} />,
       });
       return out && { message: out.message, at: new Date().toISOString() };
     }
@@ -57,7 +62,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
     const route = kind(d.args);
     const plan = await postJson<MonPlan>(`/api/monitoring${route.path}/plan`, body);
     done.current(null);
-    setOpen({ d, plan, changed: !same(stable(plan.changes, d), stable(d.changes, d)) });
+    setOpen({ d, plan, changed: await differs(d, { changes: plan.changes ?? [] }) });
     return new Promise<Applied | null>(resolve => { done.current = resolve; });
   }, [start]);
 

@@ -1,24 +1,42 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { deleteEmpty, failure, getJson, patchJson } from "../api/http";
+import { Md } from "./Md";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { deleteEmpty, failure, getJson, patchJson, postJson } from "../api/http";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
 import { get, put, useAssistant } from "../features/shell/assistant";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import { settingsHash } from "../route";
-import { modelId, streamTurn, tokens, useConversations, useProviders, type Conversation, type Draft, type Said } from "./api";
+import { modelId, streamTurn, tokens, useConversations, useProviders, type Conversation, type Draft, type Prov, type Said } from "./api";
 import { Card, Done } from "./Card";
 import { useContext_ } from "./ctx";
 import { useReview, type Applied } from "./review";
 import s from "./Body.module.css";
 
 type Mode = "chat" | "changes" | "diff";
-type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error"; text: string };
+type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error" | "stopped"; text: string };
 const KEY_MODEL = "omnikrux.assistant.model", KEY_CONV = "omnikrux.assistant.conversation";
 const VIEW_ONLY = "You can view only, so I can explain but not prepare changes.";
 let seq = 0;
 const entry = (k: Entry["k"], text: string): Entry => ({ id: ++seq, k, text });
+const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unknown })?.panels) ? (doc as { panels: { title?: string }[] }).panels.map(p => p.title ?? "Untitled panel") : [];
+
+/** Why there is no model: nothing added, all off, or one that failed its check (with a button to check again). */
+function Empty({ list, qc }: { list: Prov[]; qc: QueryClient }) {
+  const bad = list.find(p => p.enabled && p.check_error), [busy, setBusy] = useState(false), [again, setAgain] = useState<string | null>(null);
+  if (!bad) return <p className={s.note}>{list.length ? "Every provider is turned off." : "No model is set up yet."} <a href={settingsHash("assistant")}>Open the assistant settings.</a></p>;
+  const check = async () => { setBusy(true); setAgain(null); try { await postJson(`/api/assistant/providers/${encodeURIComponent(bad.id)}/check`); await qc.invalidateQueries({ queryKey: ["assistant"] }); } catch (e) { setAgain(failure(e)); } setBusy(false); };
+  return <div className={s.note} role="status"><p>Provider {bad.name} is not reachable: {bad.check_error}</p>
+    <button type="button" className={s.again} disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check again"}</button>{again && <p role="alert" className={s.err}>{again}</p>}</div>;
+}
+
+/** A long wait is shown as time passed, so it does not look hung. */
+function Waiting() {
+  const [sec, setSec] = useState(0);
+  useEffect(() => { const t = setInterval(() => setSec(n => n + 1), 1000); return () => clearInterval(t); }, []);
+  return <span className={s.dots}><span role="status">Thinking…</span><span aria-hidden="true"> {sec}s</span>{sec >= 20 && " A large model on your own machine can take several minutes. Stop works at any time."}</span>;
+}
 
 export default function Body() {
   const me = useMe().data, ctx = useContext_(), qc = useQueryClient();
@@ -50,7 +68,7 @@ export default function Body() {
     if (!conv || fresh.current === conv) return;
     const gone = new AbortController();
     getJson<{ messages: Said[] }>(`/api/assistant/conversations/${encodeURIComponent(conv)}`, gone.signal)
-      .then(c => setLog(c.messages.filter(m => m.text).map(m => entry(m.role, m.text))), e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); } });
+      .then(c => setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])), e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); } });
     return () => gone.abort();
   }, [conv]);
 
@@ -78,10 +96,12 @@ export default function Body() {
         else if (ev.event === "tool") setLog(l => ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : [...l, entry("prep", "Preparing a change…")]) : [...l, entry("tool", `Read ${ev.data.read_from}`)]);
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
         else if (ev.event === "error") setLog(l => [...l, entry("error", ev.data.message)]);
+        else if (ev.event === "usage") void qc.invalidateQueries({ queryKey: ["assistant", "providers"] });
         else if (ev.event === "done") { sawDone = true; cut = !!ev.data.stopped; }
       }
     } catch (e) { failed = true; if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
-    if (!failed && !ctl.signal.aborted && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
+    if (ctl.signal.aborted) { if (stop.current === ctl) setLog(l => [...l, entry("stopped", "You stopped this answer.")]); }
+    else if (!failed && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
     if (stop.current !== ctl) return;
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
@@ -89,7 +109,7 @@ export default function Body() {
     // Focus returns to the box only when nothing else (a sheet, settings) holds it.
     const at = document.activeElement;
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
-  }, [alone, busy, conv, ctx, model, refresh]);
+  }, [alone, busy, conv, ctx, model, qc, refresh]);
 
   const submit = () => { if (busy || !model || !text.trim()) return; const t = text; setText(""); void send(t); };
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
@@ -126,7 +146,7 @@ export default function Body() {
         <div className={s.conv}>
           <select aria-label="Conversation" value={conv ?? ""} onChange={e => { if (!e.target.value) fresh_(); else { stop.current?.abort(); fresh.current = null; setBusy(false); setConv(e.target.value); } }}>
             <option value="">New conversation</option>
-            {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+            {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title} ({when(c.updated_at)}{c.answered === false ? ", no answer" : ""})</option>)}
           </select>
           {current && (renaming === current.id
             ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={120} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
@@ -135,11 +155,11 @@ export default function Body() {
       </div>
       <div id="as-panel" role="tabpanel" aria-labelledby={`as-tab-${shown}`} className={s.panel} tabIndex={-1}>
         {shown === "chat" && <>
-          {!providers.isPending && !model && <p className={s.note}>No model is set up yet. <a href={settingsHash("assistant")}>Add one in the assistant settings.</a></p>}
+          {!providers.isPending && !model && <Empty list={providers.data?.providers ?? []} qc={qc} />}
           {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
           {log.length === 0 && model && <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
-            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" && !e.text ? <span className={s.dots} role="status">Thinking…</span> : e.text}</li>)}
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.text}</li>)}
           </ul>
           <p className={s.sr} role="status">{busy ? "" : [...log].reverse().find(e => e.k === "assistant")?.text}</p>
           {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
@@ -156,7 +176,7 @@ export default function Body() {
       </div>
       <form className={s.composer} onSubmit={e => { e.preventDefault(); submit(); }}>
         {!can && <p className={s.note} role="status">{VIEW_ONLY}</p>}
-        <textarea ref={box} aria-label="Message the assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the assistant" : "Add a model in settings first"} disabled={!model} onChange={e => setText(e.target.value)} onKeyDown={key} />
+        <textarea ref={box} aria-label="Message the assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the assistant" : "No model is ready yet"} disabled={!model} onChange={e => setText(e.target.value)} onKeyDown={key} />
         <div className={s.row}>
           <select aria-label="Model" value={model?.v ?? ""} onChange={e => { setChosen(e.target.value); localStorage.setItem(KEY_MODEL, e.target.value); }} disabled={options.length < 2}>
             {options.map(o => <option key={o.v} value={o.v}>{o.p.name}: {o.v.slice(o.p.id.length + 1)}</option>)}
