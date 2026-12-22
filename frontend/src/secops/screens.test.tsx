@@ -154,10 +154,10 @@ describe("Connections", () => {
 
 describe("Layout", () => {
   it("shows later areas as not set up without numbers and disables Scan while running", () => {
-    render(<Layout page="overview" onPage={vi.fn()} scan={{ state: "running", done: 0, total: 2 }} counts={{ findings: null, repos: null, clusters: null }} canScan admin onScan={vi.fn()}>x</Layout>);
-    expect(screen.getByText("SIEM")).toBeTruthy();
-    expect(screen.getByText("Images").closest("button")?.textContent).toBe("Images");
-    expect(screen.getByText("Settings")).toBeTruthy();
+    render(<Layout page="images" scan={{ state: "running", done: 0, total: 2 }} counts={{ findings: null, repos: null, clusters: null }} canScan admin onScan={vi.fn()}>x</Layout>);
+    for (const group of ["Overview", "Findings", "Assets", "Detections", "Setup"]) expect(screen.getByRole("link", { name: group })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Images" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: /Clusters.*Not set up/ })).toBeTruthy();
     expect((screen.getByText("Scanning...") as HTMLButtonElement).disabled).toBe(true);
   });
 });

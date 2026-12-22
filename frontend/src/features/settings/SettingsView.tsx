@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
 import { useSignedIn } from "../../api/session";
 import { useAnyGrant, useCan } from "../../api/useCan";
@@ -20,6 +20,8 @@ import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
 import { SettingsPage } from "./page";
+import { PageTabs } from "../../design/PageTabs";
+import { SettingsFind } from "./SettingsFind";
 import { useConfirm } from "../shell/ReviewSheet";
 import s from "./SettingsView.module.css";
 
@@ -128,10 +130,6 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   }, [installed, current, asked]);
   useEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-    // On a phone the menu is a strip: centre the current page in it only, scrollIntoView would also slide the whole shell.
-    const item = root.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    const strip = item?.closest("nav");
-    if (item && strip) { const t = item.getBoundingClientRect(), r = strip.getBoundingClientRect(); strip.scrollLeft += t.left - r.left - (r.width - t.width) / 2; }
   }, [current]);
   useEffect(() => { if (tab) setAsked(canon(tab)); }, [tab]);
   useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
@@ -159,22 +157,14 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     try { history.pushState(history.state, "", settingsHash(to)); } catch { /* throttled: the page still switches */ }
     setAsked(to);
   }
-  function onClick(e: MouseEvent, to: SettingsTab) {
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // open in a new tab, as any link
-    e.preventDefault();
-    void go(to);
-  }
 
   return <div className={s.app}>
     <h1 className={s.sr}>Settings</h1>
     <div className={s.body} ref={root}>
-    <button type="button" className={s.skipForm} onClick={e => e.currentTarget.nextElementSibling?.nextElementSibling?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
-    <nav className={`${s.island} ${s.menu} okx-menu`} aria-label="Settings sections">
-      {menu.map(([group, items]) => <div key={group} role="group" aria-labelledby={`sm-${group.replace(/\W/g, "")}`} className="okx-menu__group">
-        <p className="okx-menu__name" id={`sm-${group.replace(/\W/g, "")}`}>{group}</p>
-        {items.map(([id, label]) => <a key={id} className="okx-menu__item" href={settingsHash(id)} aria-current={id === current ? "page" : undefined} onClick={e => onClick(e, id)}>{label}</a>)}
-      </div>)}
-    </nav>
+    <button type="button" className={s.skipForm} onClick={() => scroller.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
+    <PageTabs label="Settings sections" current={current} onGo={(id, e) => { e.preventDefault(); void go(id as SettingsTab); }}
+      groups={menu.map(([name, items]) => ({ name, pages: items.map(([id, label]) => ({ id, label, href: settingsHash(id) })) }))}
+      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group })))} onOpen={id => void go(id as SettingsTab)} />} />
     <div className={`${s.island} ${s.panelIsland}`} ref={scroller}><div className={s.page}>
     <div className={s.panel}>
       {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}

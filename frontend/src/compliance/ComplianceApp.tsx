@@ -9,6 +9,7 @@ import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
+import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
@@ -56,36 +57,19 @@ function Full() {
   const at = pageOf(hash);
   useAssistantContext({ app: "compliance", page: at.page });
   const { summary } = useSecops();
-  const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
+  const link = (id: string, label: string, count?: number): TabPage => ({ id, label, href: id === "overview" ? "#/compliance" : `#/compliance/${id}`, count });
+  const groups: TabGroup[] = [
+    { name: "Overview", pages: [link("overview", "Overview")] },
+    { name: "Work", pages: [link("mine", "My tasks"), link("risks", "Risks"), link("records", "Records"), link("audits", "Audits")] },
+    { name: "Library", pages: [link("controls", "Controls", library.data?.controls.length), link("policies", "Policies"), link("soa", "Applicability"), link("evidence", "Evidence")] },
+    { name: "Security findings", pages: [...(summary ? [link(SUMMARY, "Summary")] : []), ...SECURITY.map(p => link(p, SECURITY_TITLE[p]))] },
+    ...(auditor || operator ? [{ name: "Who has access", pages: ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => link(p, ACCESS_TITLE[p])) }] : []),
+  ];
   return (
     <div className={s.app}>
       {title}
       <div className={s.body}>
-        <nav className={`${s.island} ${s.side} okx-menu`} aria-label="Compliance menu">
-          <div className="okx-menu__group okx-menu__group--bare">
-            <a className="okx-menu__item" href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
-            <a className="okx-menu__item" href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
-          </div>
-          <div className="okx-menu__group" role="group" aria-labelledby="cm-ms">
-            <p className="okx-menu__name" id="cm-ms">Management system</p>
-            <a className="okx-menu__item" href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b className="okx-menu__count">{library.data.controls.length}</b>}</a>
-            <a className="okx-menu__item" href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
-            <a className="okx-menu__item" href="#/compliance/policies" aria-current={here("policies")}>Policies</a>
-            <a className="okx-menu__item" href="#/compliance/records" aria-current={here("records")}>Records</a>
-            <a className="okx-menu__item" href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
-            <a className="okx-menu__item" href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
-            <a className="okx-menu__item" href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
-          </div>
-          <div className="okx-menu__group" role="group" aria-labelledby="cm-sf">
-            <p className="okx-menu__name" id="cm-sf">Security findings</p>
-            {summary && <a className="okx-menu__item" href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>}
-            {SECURITY.map(p => <a className="okx-menu__item" key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
-          </div>
-          {(auditor || operator) && <div className="okx-menu__group" role="group" aria-labelledby="cm-wa">
-            <p className="okx-menu__name" id="cm-wa">Who has access</p>
-            {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a className="okx-menu__item" key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
-          </div>}
-        </nav>
+        <PageTabs label="Compliance sections" current={at.page === "scan" ? "overview" : at.page === "control" ? "controls" : at.page} groups={groups} />
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
             : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine />

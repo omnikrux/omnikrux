@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SettingsView } from "./SettingsView";
 import { KINDS } from "../../test/kinds";
 import { grantsFixture } from "../../test/grants";
@@ -20,7 +20,16 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const link = (name: string) => screen.queryByRole("link", { name });
+/** A page link: only the open group shows its pages, so look through the groups. */
+const link = (name: string) => {
+  for (const group of ["Connections", "System", "People", "You"]) {
+    const g = screen.queryByRole("link", { name: group });
+    if (g) fireEvent.click(g);
+    const l = screen.queryByRole("link", { name });
+    if (l?.classList.contains("okx-pages__pill")) return l;
+  }
+  return null;
+};
 
 it.each(["cloud-accounts", "channels", "encryption", "address"] as const)("without a role on OmniKrux there is no %s page, and nothing is asked for", tab => {
   view(tab);

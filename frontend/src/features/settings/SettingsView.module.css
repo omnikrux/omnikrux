@@ -2,12 +2,11 @@
 .app { flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; }
 .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; min-height: 36px; }
 .top h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
-.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 10px; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); min-height: 0; overflow: auto; }
-.island.menu { align-self: stretch; padding-bottom: 18px; }
-.panelIsland { scrollbar-gutter: stable; }
+.panelIsland { flex: 1; scrollbar-gutter: stable; }
 .page, .page * { box-sizing: border-box; }
-.page { max-width: 1120px; padding: 22px 28px 56px; }
+.page { max-width: 1280px; padding: 22px 28px 56px; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 .section { position: relative; scroll-margin-top: 24px; margin-bottom: 36px; min-width: 0; }
 .section h2 { margin: 0; font-size: 18px; font-weight: 650; }
@@ -122,12 +121,7 @@ ul.group { margin: 0; list-style: none; }
 .problem { color: var(--warn); line-height: 1.5; }
 @media (max-width: 640px) { .footer { flex-wrap: wrap; } .add { min-width: 180px; } }
 .panel { min-width: 0; }
-/* On a phone the menu is one strip above the page (the strip itself is .okx-menu). */
-@media (max-width: 720px) {
-  .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .island.menu { align-self: start; padding-right: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-  .page { padding: 16px 14px 48px; }
-}
+@media (max-width: 720px) { .page { padding: 16px 14px 48px; } }
 .panel [role="alert"] > div { margin-top: 0; }
 .page .okx-help__btn { min-height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--okx-text-faint); }
 .page .okx-help__btn:hover:not(:disabled), .page .okx-help__btn[aria-expanded="true"] { background: var(--okx-hover); color: var(--okx-text); }

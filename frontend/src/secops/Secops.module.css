@@ -1,24 +1,23 @@
 /* Security in the Territories layout (option C): title row, the left menu island, one page island. Colours come from the okx tokens. */
 .app { --sev-c: var(--okx-danger); --sev-h: #ff9a5f; --sev-m: var(--okx-warning); --sev-l: var(--okx-info);
-  container-type: inline-size; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: auto; }
+  container-type: inline-size; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: hidden; }
 .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; min-height: 36px; }
 .top h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
-.body { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 10px; align-items: start; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); }
-.main { min-width: 0; padding: 18px 20px 22px; }
+.main { flex: 1; min-height: 0; overflow: auto; min-width: 0; padding: 18px 20px 22px; }
 .app a:focus-visible, .app button:focus-visible, .app input:focus-visible, .app select:focus-visible, .app textarea:focus-visible, .app tr:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.menu { position: sticky; top: 0; max-height: calc(100vh - 120px); overflow-y: auto; }
-.scanbtn { margin: 2px 2px 8px; }
-.scanline { margin: 12px 10px 4px; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
+.scanline { font-size: 12px; color: var(--okx-text-faint); line-height: 1.4; text-align: right; }
 .scanline b { display: block; color: var(--okx-text-muted); font-weight: 600; }
+.scanline progress { width: 140px; }
 
 .sh { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; margin-bottom: 14px; }
 .sh h2 { margin: 0; font-family: var(--okx-font-brand); font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
 .sh p { margin: 4px 0 0; color: var(--okx-text-muted); line-height: 1.5; max-width: 74ch; }
 .grow { flex: 1; }
-.tiny { margin: 6px 0 12px; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
+.tiny { margin: 0; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
 .mono { font-family: var(--okx-font-code); }
 
 /* Briefing */
@@ -101,10 +100,6 @@
 .h3 { margin: 28px 0 8px; font-size: 15px; font-weight: 600; }
 
 @container (max-width: 860px) {
-  .body { grid-template-columns: minmax(0, 1fr); }
-  .menu { position: static; max-height: none; flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; }
-  .menu :global(.okx-menu__group) { flex-direction: row; }
-  .menu :global(.okx-menu__item) { flex: none; padding: 0 10px; white-space: nowrap; }
   .scanline { display: none; }
   .cols, .pg { grid-template-columns: minmax(0, 1fr); }
   .rail2 { position: static; }
