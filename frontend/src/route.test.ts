@@ -60,7 +60,7 @@ describe("settings sections", () => {
     expect(parseHash("#/settings/accounts")).toEqual({ app: "settings", settingsTab: "mail-accounts" });
     expect(settingsHash("cloud-accounts")).toBe("#/settings/cloud-accounts");
   });
-  it("ignores an unknown section", () => { expect(parseHash("#/settings/other")).toBeNull(); });
+  it("an unknown section keeps the settings page and names the word", () => { expect(parseHash("#/settings/other")).toEqual({ app: "settings", missing: "other" }); });
 });
 
 describe("dashboard address", () => {
@@ -96,4 +96,8 @@ describe("dashboard address", () => {
     expect(parseHash("#/monitoring/alerts/r1")).toEqual({ app: "monitoring", rule: "r1" });
     expect(parseHash("#/monitoring")).toEqual({ app: "monitoring" });
   });
+});
+
+it("an unknown settings page keeps its address and names the word", () => {
+  expect(parseHash("#/settings/nonsense")).toEqual({ app: "settings", missing: "nonsense" });
 });

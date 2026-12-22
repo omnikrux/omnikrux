@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
-import { useMe, useSignedIn } from "../../api/session";
-import { anyGrant, useAnyGrant, useCan } from "../../api/useCan";
+import { useSignedIn } from "../../api/session";
+import { useAnyGrant, useCan } from "../../api/useCan";
 import { MENU, HUB_ONLY, JOINED, FIND_ALSO } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
@@ -100,8 +100,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     return access || !HUB_ONLY.includes(p);
   };
   // An app page is listed only to a person who has a role on that app; one asked for by address still shows its who-to-ask notice.
-  const grants = useMe().data?.grants;
-  const listed = (p: SettingsTab) => shown(p) && (!isAppPage(p) || !grants || anyGrant(grants, p) || p === asked);
+  const roleOn: Record<string, boolean> = { kubernetes: useAnyGrant("kubernetes"), monitoring: useAnyGrant("monitoring"), email: useAnyGrant("email"), calendar: useAnyGrant("calendar"), infra: useAnyGrant("infra"), assistant: useAnyGrant("assistant") };
+  const listed = (p: SettingsTab) => shown(p) && (!isAppPage(p) || roleOn[p] !== false || p === asked);
   const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => listed(id))] as const).filter(([, items]) => items.length);
   const current = asked && shown(asked) ? asked : menu[0][1][0][0];
   const panel = useRef<HTMLDivElement>(null);
@@ -130,7 +130,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   }, []);
   // Once the hub's list shows the asked-for app is not installed, the address names the page shown instead.
   useEffect(() => {
-    if (!installed || !asked || current === asked) return;
+    if (!installed || !asked || current === asked || !isAppPage(asked)) return;
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
   }, [installed, current, asked]);
   useEffect(() => {
