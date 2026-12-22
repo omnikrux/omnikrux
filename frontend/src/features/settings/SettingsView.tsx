@@ -102,10 +102,10 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   useEffect(() => {
     const box = panel.current;
     if (!box || !locked) return;
-    const lock = () => box.querySelectorAll<HTMLElement>("button:not([data-reads]), input, select, textarea").forEach(e => { (e as HTMLButtonElement).disabled = true; });
+    const lock = () => box.querySelectorAll<HTMLElement>("button:not([data-reads]), input, select, textarea").forEach(e => { if (!(e as HTMLButtonElement).disabled) (e as HTMLButtonElement).disabled = true; });
     lock();
     const watch = new MutationObserver(lock);
-    watch.observe(box, { childList: true, subtree: true });
+    watch.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     return () => watch.disconnect();
   }, [locked, current]);
   // A link to a page your roles hide says so, not just shows another page.
@@ -174,7 +174,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
         && <Suspense fallback={null}><AccessSettings page={current} /></Suspense>}
       {current === "look" && <Look saveProblem={saveProblem} />}
       {locked && <p className={s.notice} role="status">You can look at this page. Changing it needs Admin on OmniKrux: ask an administrator.</p>}
-      <div ref={panel} className={s.readOnly}>
+      <div key={locked ? "locked" : "open"} ref={panel} className={s.readOnly}>
       {current === "clusters" && <ClustersSection />}
       {current === "cloud-accounts" && <AccountsSection />}
       {current === "mail-accounts" && <MailAccountsSection ret={mailReturn} />}

@@ -59,7 +59,7 @@ export function NoticeBell() {
       {!failed && notices.length === 0 && <div className={s.empty}><b>No notices.</b><span className={s.sm}>New alerts, invites and reminders show up here.</span></div>}
       {!failed && notices.length > 0 && <ul className={s.notices}>{folded(notices).map(({ n, count }) => <li key={n.id} className={s.notice} data-unread={n.read ? undefined : ""}>
         <strong>{n.title}{count > 1 && <span className={s.sm}> ×{count}</span>}</strong>
-        <span className={s.sm}><span className={`okx-badge okx-badge--plain ${s.level}`} data-level={n.level}>{n.level === "warning" ? "Warning" : "Info"}</span> {appName(n.app)}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
+        <span className={s.sm}><span className={`okx-badge okx-badge--plain ${s.level}`} data-level={n.level}>{n.level === "critical" ? "Critical" : n.level === "warning" ? "Warning" : "Info"}</span> {appName(n.app)}{n.when ? `, ${when(n.when)}` : ""}, {ago(n.created_at)}</span>
         {n.link && <a href={n.link.replace(/^\/#/, "#")} onClick={() => { void markRead(n.id); setOpen(false); }}>Open</a>}
         {!n.link && !n.read && <button type="button" className={s.btn} onClick={() => { panel.current?.focus(); void markRead(n.id); }}>Mark read</button>}
         <button type="button" className={s.dismiss} aria-label={`Dismiss ${n.title}`} onClick={e => {

@@ -7,5 +7,7 @@ export function markRow(name: string, tries = 30): void {
     row.animate?.([{ background: "rgba(255, 200, 0, 0.35)" }, { background: "transparent" }], { duration: 1800 });
     return;
   }
+  // Someone with no grant is not under "Everyone": ask for the People view once, then look again.
+  if (tries === 25) [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Show"] button')].find(b => b.textContent === "People")?.click();
   if (tries > 0) setTimeout(() => markRow(name, tries - 1), 100);
 }

@@ -63,6 +63,27 @@ it.each([["channels", "Retry channels", "/api/hub/channels"], ["address", "Retry
   fetched.mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
 });
 
+const mine = (c: HTMLElement) => c.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])");
+
+it("roles arriving late as Admin leave the controls on", () => {
+  grantsFixture.current = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = () => <QueryClientProvider client={client}><SettingsView kinds={KINDS.kinds} tab="channels" /></QueryClientProvider>;
+  const { container, rerender } = render(ui());
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  rerender(ui());
+  expect([...mine(container)].some(e => e.disabled)).toBe(false);
+});
+
+it("a Viewer's button stays off after it was busy", async () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  const { container } = view("channels");
+  const b = mine(container)[0];
+  b.disabled = false;
+  await new Promise(r => setTimeout(r, 0));
+  expect(b.disabled).toBe(true);
+});
+
 it("an Admin gets the same page editable", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
   const { container } = view("channels");

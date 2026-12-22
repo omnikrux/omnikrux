@@ -17,6 +17,16 @@ it("scrolls to the row once the table has loaded, and flashes it", () => {
   expect(rows[0].scrollIntoView).not.toHaveBeenCalled();
 });
 
+it("asks the People page for its People view when the person is not under Everyone", () => {
+  vi.useFakeTimers();
+  const open = vi.fn();
+  document.body.innerHTML = '<div role="group" aria-label="Show"><button>Everyone</button><button id="p">People</button></div><table><tbody></tbody></table>';
+  document.getElementById("p")!.onclick = open;
+  markRow("Zelda");
+  vi.advanceTimersByTime(700);
+  expect(open).toHaveBeenCalledOnce();
+});
+
 it("gives up quietly when the person is not listed", () => {
   vi.useFakeTimers();
   markRow("Nobody");
