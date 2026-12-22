@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import ComplianceApp from "./ComplianceApp";
@@ -137,7 +137,7 @@ describe("The process", () => {
     expect(screen.queryByText("What it checks")).toBeNull(); // the explaining text is in the window, not on the page
     fireEvent.click(screen.getByRole("button", { name: "Run the scan" }));
     for (const h of ["What it checks", "What it changes", "What stays your company’s work"]) expect(screen.getByText(h)).toBeTruthy();
-    expect(screen.getByText(/Only an accredited auditor certifies a company/)).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText(/Only an accredited auditor certifies a company/)).toBeTruthy();
     expect(sent("POST", "/api/compliance/scans")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText("What it changes")).toBeNull();
@@ -165,6 +165,12 @@ describe("The process", () => {
     const all = readiness({ ...scanned, issues: [], passed: [{ check: "H9", title: "x", found: "", controls: ["GOV-1", "OPS-3"] }] } as never, library as never);
     expect(all.iso.pct).toBe(100);
     expect(all.soc2).toMatchObject({ met: 1, unchecked: 1, pct: 50 });
+    // 29 of 50 must read 58, not 57 (floating point)
+    const ids = Array.from({ length: 50 }, (_, i) => "X" + i);
+    const lib = { ...library, frameworks: { ...library.frameworks, iso27001: { ...library.frameworks.iso27001, items: Object.fromEntries(ids.map(i => [i, i])) } },
+      controls: ids.map((i, n) => ({ id: "C" + n, area: "GOV", title: i, guidance: "", iso: [i], soc2: [] })) };
+    const v = { ...scanned, issues: [], passed: ids.slice(0, 29).map((_, n) => ({ check: "H" + n, title: "x", found: "", controls: ["C" + n] })) };
+    expect(readiness(v as never, lib as never).iso.pct).toBe(58);
   });
 
   it("shows Not scanned yet with no ring and no number before any scan", async () => {

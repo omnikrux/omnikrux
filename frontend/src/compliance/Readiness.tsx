@@ -1,5 +1,5 @@
 import { usePolicies, useLibrary, type Library, type Process } from "./api";
-import { day } from "./Process";
+import { day, inDays, when } from "./Process";
 import s from "./Compliance.module.css";
 
 /** Met: a scan check covers the control and every check that covers it passed (an accepted risk is still a failed check). */
@@ -13,7 +13,7 @@ export function readiness(view: Process, lib: Library) {
       if (cover.length === 0) unchecked++;
       else if (cover.every(c => !bad.has(c.id))) met++;
     }
-    return { met, total: ids.length, unchecked, pct: ids.length ? Math.floor((met / ids.length) * 100) : 0 };
+    return { met, total: ids.length, unchecked, pct: ids.length ? Math.floor((met * 100) / ids.length) : 0 };
   };
   return {
     iso: score(Object.keys(lib.frameworks.iso27001.items), c => c.iso),
@@ -47,7 +47,7 @@ export function Cards({ view, error }: { view?: Process; error: boolean }) {
         <Card fw="iso" name={names[0]} noun="Annex A controls" r={r?.iso} why={r ? undefined : why ?? (view?.scan ? undefined : "Not scanned yet")} />
         <Card fw="soc2" name={names[1]} noun="criteria" r={r?.soc2} why={r ? undefined : why ?? (view?.scan ? undefined : "Not scanned yet")} />
       </div>
-      <p className={s.hint}>Met means a scan check covers the control and every check that covers it passed. {r ? "Something nobody checked is not counted as met." : ""}</p>
+      <p className={s.hint}>Met means a scan check covers the control and every check that covers it passed. {r ? `Something nobody checked is not counted as met. Based on the scan of ${when(view!.scan!.finished_at)}.` : ""} OmniKrux helps you meet the controls. Only an accredited auditor certifies a company.</p>
     </section>
   );
 }
@@ -68,10 +68,11 @@ export function DoNext({ view }: { view?: Process }) {
     el.scrollIntoView({ block: "center" });
     el.querySelector("summary")?.focus();
   };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = inDays(0);
+  const blockers = (view?.issues ?? []).filter(i => !i.risk && i.severity === "blocker" && i.fix.kind !== "switch");
   const list: Next[] = [
-    ...(view?.issues ?? []).filter(i => !i.risk && i.severity === "blocker" && i.fix.kind !== "switch").map(i => ({ key: `f:${i.check}:${i.target}`, chip: i.status === "unread" ? "Check" : "Fix", tone: "blocks" as const, text: i.title, label: "Steps", issue: issueId(i.check, i.target) })),
-    ...(view?.tasks ?? []).filter(t => !t.done_at && t.due).sort((a, b) => a.due!.localeCompare(b.due!)).map(t => ({ key: `t:${t.id}`, ...soon(t.due!), text: `${t.title}${t.owner ? ` (${t.owner})` : ""}`, label: "Open", ...(view?.issues.some(i => i.check === t.check && i.target === t.target) ? { issue: issueId(t.check, t.target) } : { href: "#/compliance/mine" }) })),
+    ...blockers.map(i => ({ key: `f:${i.check}:${i.target}`, chip: i.status === "unread" ? "Check" : "Fix", tone: "blocks" as const, text: i.title, label: "Steps", issue: issueId(i.check, i.target) })),
+    ...(view?.tasks ?? []).filter(t => !t.done_at && t.due && t.due <= inDays(7) && !blockers.some(i => i.check === t.check && i.target === t.target)).sort((a, b) => a.due!.localeCompare(b.due!)).map(t => ({ key: `t:${t.id}`, ...soon(t.due!), text: `${t.title}${t.owner ? ` (${t.owner})` : ""}`, label: "Open", ...(view?.issues.some(i => i.check === t.check && i.target === t.target) ? { issue: issueId(t.check, t.target) } : { href: "#/compliance/mine" }) })),
     ...(policies.data?.policies ?? []).filter(p => p.review_due && p.review_due < today).sort((a, b) => a.review_due!.localeCompare(b.review_due!)).map(p => ({ key: `p:${p.id}`, chip: "Policy", tone: undefined, text: `${p.title}: review was due ${day(p.review_due!)}`, label: "Review", href: `#/compliance/policies/${encodeURIComponent(p.id)}` })),
   ];
   const shown = list.slice(0, 3);
