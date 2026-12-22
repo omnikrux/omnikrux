@@ -163,4 +163,3 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .sheetField { display: grid; gap: 6px; margin-top: 16px; font-weight: 600; }
 .sheetField input { height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
 
-@container (max-width: 480px) { .top { padding-left: 44px; } }

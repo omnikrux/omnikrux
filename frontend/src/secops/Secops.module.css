@@ -113,7 +113,6 @@
   .rail2 { position: static; }
 }
 @container (max-width: 560px) {
-  .top { padding-left: 44px; }
   .main { padding: 14px 12px 18px; }
   .ba { grid-template-columns: minmax(0, 1fr); }
   .hm { display: none; }
