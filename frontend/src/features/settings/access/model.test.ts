@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_APPS, APPS, chips, emptyChoice, plan, removalOrder, scopeWords, specs, type GrantRow } from "./model";
+import { ALL_APPS, ALL_BUT_ASSISTANT, APPS, PRESETS, chips, emptyChoice, plan, removalOrder, scopeWords, specs, type GrantRow } from "./model";
 
 const names = { cluster: (id: string) => `name-${id}`, environment: (id: string) => `env-${id}` };
 const grant = (id: string, app: string, scope: GrantRow["scope"] = null, role: GrantRow["role"] = "viewer"): GrantRow => ({ id, subject_kind: "group", subject: "eng", role, app, scope });
@@ -8,7 +8,18 @@ describe("access model", () => {
   it("merges a role on every app into one chip", () => {
     const held = Object.keys(APPS).map(app => grant(app, app));
     expect(chips(held)).toEqual([{ key: "all-viewer", role: "viewer", app: ALL_APPS, scope: null, ids: Object.keys(APPS) }]);
-    expect(chips(held.slice(1))).toHaveLength(7);
+    expect(chips(held.slice(1))).toHaveLength(8);
+  });
+
+  it("offers the Assistant in all apps, and names a role held everywhere else without it", () => {
+    expect(specs({ ...emptyChoice(ALL_APPS) }).map(s => s.app)).toContain("assistant");
+    expect(PRESETS.every(p => p.grants.some(g => g.app === "assistant"))).toBe(true);
+    const before = Object.keys(APPS).filter(app => app !== "assistant").map(app => grant(app, app));
+    const [chip, ...rest] = chips(before);
+    expect(rest).toEqual([]);
+    expect(chip).toMatchObject({ app: ALL_BUT_ASSISTANT, ids: before.map(g => g.id) });
+    expect(scopeWords(chip.app, null, names)).toBe("all apps except Assistant");
+    expect(specs({ ...emptyChoice(ALL_BUT_ASSISTANT) }).map(s => s.app)).toEqual(before.map(g => g.app));
   });
 
   it("never widens 'only some namespaces' with none picked", () => {

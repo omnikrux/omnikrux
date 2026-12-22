@@ -22,6 +22,8 @@
 .table tr:last-child td { border-bottom: 0; }
 .table tr.sep td { padding-block: 8px; background: var(--okx-surface-1); color: var(--okx-text-faint); font-size: 12.5px; }
 .last { text-align: right; white-space: nowrap; }
+/* The open row menu wraps onto two lines rather than squeezing the name column. */
+.last > span { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 300px; white-space: normal; }
 
 .who { display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .who b { display: block; font-weight: 600; font-size: 14px; }

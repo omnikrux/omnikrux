@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.hub import KNOWN_APPS
+from omnikrux.hub.accounts.routes import FORGET_SECONDS, _takers
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.apps import utcnow
@@ -43,6 +44,7 @@ from omnikrux.hub.people.store import (
     MAX_TOKEN_DAYS,
     STRICT_TOKEN_DAYS,
     People,
+    Person,
     actor_of_user,
     aware,
     identity_of_user,
@@ -844,8 +846,129 @@ async def _known_cluster(request: Request, grant: Grant) -> None:
 
 @router.get("/api/hub/people")
 async def list_people(request: Request) -> dict[str, Any]:
+    """Everyone not removed; only an administrator sees their emails."""
     people = _people(request)
-    return {"users": await people.users(), "grants": await people.grants()}
+    admin = can(identity_of(request), HUB_APP, "admin")
+    users = [
+        u if admin else u | {"email": None} for u in await people.users() if u["kind"] != "removed"
+    ]
+    return {"users": users, "grants": await people.grants()}
+
+
+def _admins(users: list[dict[str, Any]], grants: list[dict[str, Any]]) -> set[str]:
+    """Who signs in as Admin on OmniKrux, through their own grant or a group's."""
+    held = [g for g in grants if g["app"] == HUB_APP and g["role"] == "admin"]
+    return {
+        u["id"]
+        for u in users
+        if u["kind"] not in ("removed", "break_glass")
+        and any(
+            (g["subject_kind"] == "user" and g["subject"] == u["id"])
+            or (g["subject_kind"] == "group" and g["subject"] in u["groups"])
+            for g in held
+        )
+    }
+
+
+@router.delete("/api/hub/people/{user_id}", status_code=204)
+async def remove_person(user_id: str, request: Request) -> Response:
+    """Takes a person out of OmniKrux: they can't sign in, and their sessions, tokens, invites
+    (theirs and the ones they made), grants, sign-in secrets and personal accounts go, and other
+    accounts stop being shared with them. An account they shared goes to someone who can already
+    use it and open Accounts (the remover first), so nobody gains a mailbox they couldn't open;
+    with nobody like that, it goes too. The audit history keeps their name."""
+    people = _people(request)
+    async with people.switching:  # two administrators can't remove each other at once
+        users = await people.users()
+        user = next((u for u in users if u["id"] == user_id and u["kind"] != "removed"), None)
+        if user is None:
+            raise _fail(404, "not_found", "That person doesn't exist.")
+        if user["kind"] == "break_glass":
+            raise _fail(409, "break_glass", "The break-glass administrator can't be removed.")
+        who = identity_of(request)
+        if who is not None and who.person == user_id:  # also through their own token
+            raise _fail(409, "own_account", "Ask another administrator to remove you.")
+        admins = _admins(users, await people.grants())
+        if admins == {user_id}:
+            raise _fail(
+                409, "last_admin", "They are the last administrator. Make someone else Admin first."
+            )
+        accounts = request.app.state.accounts
+        remover = await people.person_of(who)
+        takers, _ = await _takers(accounts)
+        hours = (await people.timeouts())["absolute_hours"]
+
+        def groups(u: dict) -> frozenset[str]:
+            """Stored SSO groups count only while fresh, as for a token's maker: someone who left
+            a group but hasn't signed in since must not inherit that group's mailbox."""
+            seen = u["last_seen_at"] and datetime.fromisoformat(u["last_seen_at"])
+            return (
+                frozenset(u["groups"])
+                if seen and utcnow() - seen <= timedelta(hours=hours)
+                else frozenset()
+            )
+
+        heirs = [
+            (Person(u["id"], groups(u), u["kind"] == "break_glass"), u["name"])
+            for u in takers
+            if u["id"] != user_id
+        ]
+        heirs.sort(key=lambda h: remover is None or h[0].id != remover.id)  # the remover first
+        everyone = await accounts.store.list()
+        personal, handed = [], []
+        for account in (a for a in everyone if a.owner_id == user_id):
+            heir = next((h for h in heirs if account.usable_by(h[0])), None)
+            if heir is None:
+                personal.append(account)
+            else:
+                handed.append((account, heir))
+        me = {"kind": "user", "id": user_id}
+        unshare = [a for a in everyone if a.owner_id != user_id and me in a.shared_with]
+        details = {
+            "user": user_id,
+            "accounts": [a.address for a in personal],
+            "handed_over": [
+                {"account": a.address, "to": name, "to_id": heir.id} for a, (heir, name) in handed
+            ],
+        }
+        gone: list[str] = []
+        try:
+            async with audited_change(request, "person_remove", "Person", user["name"], details):
+                # Accounts first: a failure leaves the person in place, so a retry finishes it.
+                for account in personal:
+                    await accounts.store.remove(account.id)
+                    accounts.drop(account.id)
+                    gone.append(account.id)
+                for account, (heir, _) in handed:
+                    await accounts.store.set_people(account.id, owner_id=heir.owner_key)
+                for account in unshare:
+                    fresh = await accounts.store.get(account.id)  # a share changed meanwhile stays
+                    if fresh is not None:
+                        await accounts.store.set_people(
+                            account.id, shared_with=[s for s in fresh.shared_with if s != me]
+                        )
+                await people.remove_person(user_id)
+        finally:  # a retry no longer sees the accounts already removed, so forget them now
+            await _forget_accounts(accounts.directory, gone)
+    request.app.state.streams.check_soon()  # their open streams close too
+    return Response(status_code=204)
+
+
+async def _forget_accounts(directory, account_ids: list[str]) -> None:
+    """Tells each app to drop what it kept of these accounts; best effort, like account removal.
+    shortcut: the provider is not asked to revoke the token (Remove account in Accounts does);
+    add that if a removed person's Google or Nextcloud grant must end at the provider too."""
+    apps = [app for app in directory.reachable() if app.needs]
+
+    async def forget(app, account_id: str) -> None:
+        try:
+            await directory.call(
+                app, "POST", f"/internal/accounts/{account_id}/forget", timeout=FORGET_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 (best effort, logged)
+            log.info("%s didn't forget an account (%s)", app.title, type(exc).__name__)
+
+    await asyncio.gather(*(forget(app, a) for app in apps for a in account_ids))
 
 
 @router.delete("/api/hub/people/{user_id}/sessions", status_code=204)
@@ -1080,7 +1203,11 @@ async def _invite_link(request: Request, secret: str) -> str:
 
 @router.get("/api/hub/invites")
 async def list_invites(request: Request) -> list[dict[str, Any]]:
-    return await _people(request).invites()
+    invites = await _people(request).invites()
+    if can(identity_of(request), HUB_APP, "admin"):
+        return invites
+    # Only an administrator sees emails; who made an invite is an email for invited people too.
+    return [i | {"email": None, "created_by": None} for i in invites]
 
 
 @router.post("/api/hub/invites", status_code=201)

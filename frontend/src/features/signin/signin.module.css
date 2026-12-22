@@ -7,7 +7,9 @@
 .alert { padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--okx-radius-md); font-size: 13px; line-height: 1.5; }
 .quiet { font-size: 13px; color: var(--ink-2); }
 .quiet a, .quiet button { color: var(--ink); background: none; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
-.key { font-family: var(--okx-font-code); font-size: 15px; letter-spacing: 0.04em; padding: 10px 12px; background: var(--surf-2); border-radius: var(--okx-radius-md); word-break: break-all; user-select: all; }
+.key { font-family: var(--okx-font-code); font-size: 15px; letter-spacing: 0.04em; padding: 10px 12px; background: var(--surf-2); border-radius: var(--okx-radius-md); overflow-wrap: normal; word-break: normal; user-select: all; }
+/* The same 2 px ring as links: the theme input shows focus by its border alone. */
+.form :global(.okx-input):focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 .qr { width: 168px; padding: 8px; background: #fff; border-radius: var(--okx-radius-md); line-height: 0; }
 .qr svg { width: 100%; height: auto; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

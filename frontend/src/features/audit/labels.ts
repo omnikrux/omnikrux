@@ -128,6 +128,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["restore_test", "Ran a restore test"],
   ["key_export", "Exported a secret key"],
   ["sessions_end", "Ended a person's sessions"],
+  ["person_remove", "Removed a person"],
   ["totp_enrol", "Added an authenticator"],
   ["totp_replace", "Replaced an authenticator"],
   ["password_change", "Changed a password"],
