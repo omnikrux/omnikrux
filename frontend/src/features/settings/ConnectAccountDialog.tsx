@@ -292,14 +292,14 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
     const body = accountInput(provider, source, new FormData(event.currentTarget), secret, passphrase);
     const problem = inputProblem(body);
     if (problem) return setError(problem);
-    clearSecrets();
     setBusy(true);
     setError(null);
     try {
       await connectAccount(client, body);
       close();
     } catch (err) {
-      clearSecrets();
+      // A refusal (4xx) is the server saying what to fix: the typed secret stays in the form (in state only) so it is fixed, not retyped.
+      if (!(err instanceof HttpError && err.status < 500)) clearSecrets();
       setError(err instanceof HttpError || err instanceof TypeError ? failure(err) : "Couldn't connect the account. Try again.");
     } finally {
       setBusy(false);
@@ -357,7 +357,7 @@ export function ConnectAccountDialog({ logins, onClose }: { logins: CliLogin[]; 
           <p className={s.muted}>Stored encrypted with the console's key and never sent back to the browser.</p>
         </>}
       </fieldset>
-      {error && <p className={dialog.error} role="alert">{error}</p>}
+      {error && <p className={dialog.error} role="alert">{error}{error.includes("OMNIKRUX_ONPREM_HOSTS") && <> <a href="https://omnikrux.com/docs/user/cloud" target="_blank" rel="noopener noreferrer">How to allow this address</a></>}</p>}
       <div className={dialog.actions}>
         <button type="button" className={dialog.btn} disabled={busy} onClick={close}>Cancel</button>
         <button type="submit" className={`${dialog.btn} ${dialog.go}`} disabled={busy}>{busy ? "Checking the login…" : "Connect"}</button>

@@ -58,3 +58,11 @@ describe("runQuery", () => {
     expect(await runQuery(req).catch((e) => e)).toBe(abort);
   });
 });
+
+describe("runQuery limit", () => {
+  it("says Monitoring is not answering when the request times out (ops-R1)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("timed out", "TimeoutError")));
+    const slow = await runQuery(req).catch((e) => e);
+    expect(slow).toMatchObject({ code: "network", message: "Monitoring is not answering. Check that it's running, then try again." });
+  });
+});

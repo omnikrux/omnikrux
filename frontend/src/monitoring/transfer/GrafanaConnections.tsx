@@ -87,6 +87,11 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
         {admin && <button type="button" className={s.secondary} onClick={(e) => openForm({ kind: "new" }, e.currentTarget)}>Connect a Grafana</button>}
       </header>
 
+      <p className={s.empty}>
+        A Grafana here is only a place to import dashboards from: Monitoring does not open Grafana or show traces.{" "}
+        <a href="https://omnikrux.com/docs/user/monitoring/sources" target="_blank" rel="noopener noreferrer">About sources</a>
+      </p>
+
       {/* A status, not an alert: the Sources page's own failure is the one to hear first. */}
       {connections.isError && !list && (
         <div className={s.note} role="status">

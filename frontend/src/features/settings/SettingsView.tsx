@@ -118,8 +118,10 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   // Back, Forward and links between pages: the address is the truth.
   useEffect(() => {
     const onPop = () => { const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(t.settingsTab ?? tabOf(t.section)); };
+    // hashchange too: a link to the section already asked for changes no prop, so only the address says so.
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onPop);
+    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("hashchange", onPop); };
   }, []);
   // shortcut: "typed in a form" is any edit made inside an open panel, and the Back button is not guarded; a form-by-form check is not worth it yet.
   useEffect(() => {

@@ -92,9 +92,21 @@ TOO_MANY_SERIES = (
     "Narrow the query with a label, or alert on the total."
 )
 CHECK_FAILED = (
-    "OmniKrux couldn't check this rule because of a fault of its own. "
-    "It tries again at the next check."
+    "OmniKrux couldn't check this rule because {cause}. It tries again at the next check."
 )
+
+
+def check_failed_words(exc: Exception) -> str:
+    """One plain sentence for a check that broke inside OmniKrux: the kind of fault, never its text."""
+    if isinstance(exc, OSError):
+        cause = "the connection to its source broke"
+    elif isinstance(exc, (ValueError, KeyError, TypeError, AttributeError)):
+        cause = "the source's answer was not in a shape it could read"
+    else:
+        cause = f"of an unexpected fault ({type(exc).__name__})"
+    return CHECK_FAILED.format(cause=cause)
+
+
 # For the Alerts page (`EngineOut.note`, Task 14).
 NOTE_ON_TIME = (
     "Rules checked by OmniKrux run only while OmniKrux is running. "
@@ -446,7 +458,7 @@ class AlertEngine:
             return _Failure("unreachable", messages.TIMEOUT.format(name=name, seconds=seconds))
         except Exception as exc:  # noqa: BLE001 (a fault in OmniKrux, never read as OK)
             log.warning("An alert query failed unexpectedly (%s)", type(exc).__name__)
-            return _Failure("error", CHECK_FAILED)
+            return _Failure("error", check_failed_words(exc))
         if answer.result_type == "streams":
             return _Failure("error", LOG_QUERY_COPY)
         if answer.truncated:
