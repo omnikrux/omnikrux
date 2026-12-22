@@ -180,21 +180,6 @@
   font-weight: 600;
 }
 
-/* Drain options, inside the dialog. */
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 14px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.options .legend {
-  flex-basis: 100%;
-  margin-bottom: 0;
-}
-
 .check {
   display: inline-flex;
   align-items: center;
@@ -205,9 +190,4 @@
 .check input {
   margin: 0;
   accent-color: var(--focus);
-}
-
-.options:disabled .check {
-  color: var(--ink-3);
-  cursor: progress;
 }
