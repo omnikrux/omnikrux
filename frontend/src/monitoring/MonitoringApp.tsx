@@ -64,6 +64,8 @@ export interface MonitoringPageProps {
   /** Shows another workspace tab (the one editing this dashboard). */
   activateTab(id: string): void;
   onOpenSettings(): void;
+  /** Opens the New dashboard dialog, as the sidebar's button does (absent while there is no project to put one in). */
+  onNewDashboard?(from: HTMLElement | null): void;
   /**
    * Replaces the view of tab `tabId` (not the active one) with `view`, only while that tab still
    * shows `expected`. For a page that leaves with a view change still waiting (Explore's last keys).
@@ -654,7 +656,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     if (!tab || !equalMonitoringView(tab.view, expected)) return;
     latest.current.dispatchTabs({ type: "navigate", id, view: next, mode: "replace" });
   }, []);
-  const page: MonitoringPageProps = { view, tabId, nav: pageNav, openInNewTab, activateTab, onOpenSettings, replaceTabView, leaveDeleted, setTabTitle };
+  const page: MonitoringPageProps = { view, tabId, nav: pageNav, openInNewTab, activateTab, onOpenSettings, onNewDashboard: canCreate ? (from) => newDashboard(owner, from) : undefined, replaceTabView, leaveDeleted, setTabTitle };
   return (
     <div ref={root} className={s.app} data-narrow={narrow || undefined}>
       {/* Install, uninstall and contact-point reviews, one at a time; around the tool review queue,

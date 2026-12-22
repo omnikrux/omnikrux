@@ -350,7 +350,7 @@ describe("Monitoring sidebar", () => {
     await waitFor(() => expect(note().textContent).toBe("Pick where it goes when you create it."));
     expect(note().hasAttribute("title")).toBe(false);
     // The dialog still offers the most recent one.
-    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Monitoring" })).getByRole("button", { name: "New dashboard" }));
     const dialog = await screen.findByRole("dialog", { name: "New dashboard" });
     expect((within(dialog).getByLabelText("Goes to") as HTMLSelectElement).value).toBe("project:p1");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

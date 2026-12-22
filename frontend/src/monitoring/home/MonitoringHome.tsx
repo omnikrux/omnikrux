@@ -4,23 +4,26 @@ import { failure } from "../../api/http";
 import type { Gap } from "../../design/Coverage";
 import { useClusters } from "../../api/useClusters";
 import { useMonitoringTree, useProjects, useSourceHealth, useSources } from "../api/hooks";
-import type { HealthOut, SourceOut } from "../api/types";
+import type { HealthOut, ProjectOut, SourceOut } from "../api/types";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import { buildSearchIndex, hitSubtitle, searchMonitoring, type SearchEntry } from "../search/search";
 import type { MonitoringView } from "../shell/tabState";
 import { FirstUse } from "./FirstUse";
-import { FiringSection, useFreshOverview } from "./FiringSection";
+import { useAlertOverview } from "../alerts/api";
+import { FiringSection } from "./FiringSection";
 import { GroupCard } from "./GroupCard";
-import { ProjectCard, stateOf } from "./ProjectCard";
+import { stateOf } from "./ProjectCard";
+import { ProjectRows } from "./ProjectRows";
 import { readRecent } from "./recent";
 import s from "./MonitoringHome.module.css";
 
 /** What Home could read of the sources: an unreachable or never-checked one is a gap. */
-export function sourceCoverage(sources: SourceOut[], health: Record<string, HealthOut>, onOpen: (newTab: boolean) => void) {
+/** `inRows`: sources a project row already names, with the reason: unreachable ones count in the line and are not listed again. */
+export function sourceCoverage(sources: SourceOut[], health: Record<string, HealthOut>, onOpen: (newTab: boolean) => void, inRows?: Set<string>) {
   const gaps: Gap[] = sources.flatMap((x): Gap[] => {
     const state = stateOf(health[x.id]);
     if (state === "up") return [];
-    return [{ name: x.name, kind: state === "down" ? "unreachable" : "never", why: state === "down" ? health[x.id].message : null, onOpen }];
+    return [{ name: x.name, kind: state === "down" ? "unreachable" : "never", why: state === "down" ? health[x.id].message : null, onOpen, unlisted: state === "down" && inRows?.has(x.id) }];
   });
   const checkedAt = sources.map((x) => health[x.id]?.checked_at ?? "").sort().at(-1) || null;
   return { total: sources.length, gaps, checkedAt };
@@ -102,14 +105,15 @@ function useNow(): number {
   return now;
 }
 
-export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: MonitoringPageProps) {
+export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNewDashboard }: MonitoringPageProps) {
   const projects = useProjects();
   const tree = useMonitoringTree();
   const sources = useSources();
   const healthQuery = useSourceHealth();
   const clusters = useClusters();
   const now = useNow();
-  const overview = useFreshOverview();
+  const overviewQuery = useAlertOverview();
+  const overview = overviewQuery.isError ? undefined : overviewQuery.data;
 
   const health = healthQuery.data ?? {};
   const clusterNames = useMemo(() => Object.fromEntries((clusters.data ?? []).map((c) => [c.id, c.name])), [clusters.data]);
@@ -125,9 +129,9 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
   const back = nav.canForward;
   const mayFocus = useCallback(() => !back && keyboardIsFree(), [back]);
 
-  const failed = (projects.isError && !projects.data) || (tree.isError && !tree.data);
+  const failed = projects.isError && !projects.data;
   if (failed) {
-    const error = projects.error ?? tree.error;
+    const error = projects.error;
     return (
       <section className={s.home}>
         <h1 className={s.title}>Monitoring</h1>
@@ -140,51 +144,55 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
       </section>
     );
   }
-  if (!projects.data || !tree.data) {
-    return (
-      <section className={s.home} aria-busy="true">
-        <h1 className={s.title}>Monitoring</h1>
-        <p className={s.note} role="status">Loading projects…</p>
-      </section>
-    );
-  }
-  if (projects.data.length === 0) {
+  if (projects.data?.length === 0) {
     return <FirstUse clusters={clusters} mayFocus={mayFocus} onSetup={setup} onOpenSettings={onOpenSettings} />;
   }
 
-  const projectById = new Map(projects.data.map((p) => [p.id, p]));
   const clusterLoaded = clusters.data !== undefined;
+  const projectById = new Map((projects.data ?? []).map((p) => [p.id, p]));
   const recent = readRecent().flatMap((r) => {
     if (r.kind === "project") {
       const p = projectById.get(r.id);
       return p ? [{ key: `project:${r.id}`, name: p.name, what: "Project", view: { page: "project", id: p.id } as MonitoringView }] : [];
     }
     if (r.kind === "group") {
-      const g = tree.data.groups.find((x) => x.id === r.id);
+      const g = tree.data?.groups.find((x) => x.id === r.id);
       return g ? [{ key: `group:${r.id}`, name: g.name, what: "Group", view: { page: "group", id: g.id } as MonitoringView }] : [];
     }
     // A dashboard opens itself, as long as its owner still lists it.
-    const owner = tree.data.projects.find((x) => x.dashboards.some((d) => d.id === r.id))
-      ?? tree.data.groups.find((x) => x.dashboards.some((d) => d.id === r.id));
+    const owner = tree.data?.projects.find((x) => x.dashboards.some((d) => d.id === r.id))
+      ?? tree.data?.groups.find((x) => x.dashboards.some((d) => d.id === r.id));
     const title = owner?.dashboards.find((d) => d.id === r.id)?.title;
     return title ? [{ key: `dashboard:${r.id}`, name: `${title} · ${owner?.name ?? ""}`, what: "Dashboard", view: { page: "dashboard", id: r.id } as MonitoringView }] : [];
   });
 
+  const groups = tree.data?.groups ?? [];
+  const inRows = new Set((projects.data ?? []).flatMap((p) => p.links.map((l) => l.source_id)));
+  const clusterNameOf = (p: ProjectOut) => {
+    const gone = clusterLoaded && p.kind === "kubernetes" && p.cluster_id !== null && !clusters.data!.some((c) => c.id === p.cluster_id);
+    return { gone, name: gone ? null : (p.cluster_name ?? (p.cluster_id ? (clusterNames[p.cluster_id] ?? null) : null)) };
+  };
+
   return (
-    <section className={s.home} aria-labelledby="monitoring-home-title">
-      <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
+    <section className={s.home} aria-labelledby="monitoring-home-title" aria-busy={!projects.data}>
+      <div className={s.top}>
+        <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
+        {onNewDashboard && <button type="button" className={s.primary} onClick={(e) => onNewDashboard(e.currentTarget)}>New dashboard</button>}
+      </div>
       <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
-      <FiringSection projects={projects.data} onOpen={open}
-        sources={sources.data && healthQuery.data && !healthQuery.isError
-          ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab)) : undefined} />
+      {projects.data && (
+        <FiringSection projects={projects.data} onOpen={open}
+          sources={sources.data && healthQuery.data && !healthQuery.isError
+            ? sourceCoverage(sources.data, health, (newTab) => open({ page: "sources" }, newTab), inRows) : undefined} />
+      )}
       {healthQuery.isError && <p className={s.note} role="status">{healthQuery.data ? "Source health couldn't be read just now, so what shows may be out of date." : "Source health couldn't be read, so it shows as not checked."}</p>}
       {sources.isError && !sources.data && <p className={s.note} role="status">Sources couldn't be read, so it isn't known whether all of them answer.</p>}
 
-      {tree.data.groups.length > 0 && (
+      {groups.length > 0 && (
         <section aria-labelledby="monitoring-home-groups">
           <h2 id="monitoring-home-groups" className={s.heading}>Groups</h2>
           <div className={s.cards}>
-            {tree.data.groups.map((g) => {
+            {groups.map((g) => {
               const ids = [...new Set(g.project_ids.flatMap((pid) => projectById.get(pid)?.links.map((l) => l.source_id) ?? []))];
               return <GroupCard key={g.id} name={g.name} projectCount={g.project_ids.length} sourceIds={ids} health={health} now={now}
                 firing={overview?.by_group[g.id]} onOpen={(t) => open({ page: "group", id: g.id }, t)} />;
@@ -195,14 +203,9 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings }: Mo
 
       <section aria-labelledby="monitoring-home-projects">
         <h2 id="monitoring-home-projects" className={s.heading}>Projects</h2>
-        <div className={s.cards}>
-          {projects.data.map((p) => {
-            const gone = clusterLoaded && p.kind === "kubernetes" && p.cluster_id !== null && !clusters.data!.some((c) => c.id === p.cluster_id);
-            const name = gone ? null : (p.cluster_name ?? (p.cluster_id ? (clusterNames[p.cluster_id] ?? null) : null));
-            return <ProjectCard key={p.id} project={p} health={health} now={now} clusterName={name} clusterGone={gone} firing={overview?.by_project[p.id]}
-              onOpen={(t) => open({ page: "project", id: p.id }, t)} />;
-          })}
-        </div>
+        <ProjectRows projects={projects.data} tree={tree.isError && !tree.data ? null : tree.data} health={health}
+          healthDone={!healthQuery.isPending} now={now} overview={overview?.by_project} rules={overview?.counts.rules} overviewPending={overviewQuery.isPending}
+          clusterNameOf={clusterNameOf} onOpen={(id, t) => open({ page: "project", id }, t)} />
       </section>
 
       {recent.length > 0 && (
