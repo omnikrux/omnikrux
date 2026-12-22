@@ -44,6 +44,7 @@ import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
+import { dataStarts } from "./dataStart";
 import { quoteValue, withLabel, type LabelMode } from "./labelFilter";
 import { linkedLogSelector, logMarks } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
@@ -654,6 +655,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     // A log query: no chart, no last good result. The Log lines section is the whole answer.
   } else if (state.shown === "done" && state.data && state.range) {
     const empty = state.data.state === "empty";
+    const started = empty || kind === "logs" ? null : dataStarts(state.data.series, state.range);
     result = empty ? (
       emptyReason
         ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{emptyReason}</p>
@@ -668,6 +670,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               step={state.step ?? undefined} />
           </Suspense>
         </div>
+        {started && <p className={s.dataStarts}>{started}</p>}
       </>
     );
   } else if (state.shown === "invalid" && state.lastGood && lastGoodPanel) {

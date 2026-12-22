@@ -373,6 +373,12 @@
   min-width: 0;
 }
 
+.dataStarts {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
 .trailTitle {
   flex: none;
   padding-top: 2px;
