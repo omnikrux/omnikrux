@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 
 from omnikrux.assistant import consent, usage
-from omnikrux.assistant.egress import EgressRefused, split_url
+from omnikrux.assistant.egress import EgressRefused, reach, split_url
 from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
 from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, probe
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
@@ -137,6 +137,7 @@ def out(p: Provider, found: list[ProviderModel], standing: dict | None = None) -
         "id": p.id, "kind": p.kind, "name": p.name, "base_url": p.base_url, "scope": p.scope,
         "owner": p.owner, "roles": p.roles, "has_key": p.key_enc is not None,
         "key_last4": p.key_last4, "local": p.local, "on_network": p.on_network,
+        "reach": reach(p.base_url, p.on_network),  # machine, network or remote, from the address
         "data_allow": p.data_allow,
         "mail_consent": (
             None if p.mail_consent_at is None
