@@ -181,6 +181,20 @@ describe("filter and kind counts", () => {
     expect(countFilters(ts, now)).toEqual({ failing: 2, pending: 1, restartedToday: 2 });
     expect(kindCount(ts)).toBe(4);
   });
+  it("count only the picked namespace, in the chips and the band", () => {
+    let w = applyMessage(state(), ready("c1"));
+    w = applyMessage(w, { type: "snapshot", cluster_id: "c2", part: 0, last: true, rows: [
+      { ...r("a1", "Error", "bad"), cluster_id: "c2", namespace: "a" },
+      { ...r("b1", "Error", "bad"), cluster_id: "c2", namespace: "b" },
+      { ...r("b2", "Running", "ok"), cluster_id: "c2", namespace: "b" },
+    ] });
+    w = applyMessage(w, ready("c2"));
+    const ts = buildTerritories([cl2], w, all, now);
+    expect(countFilters(ts, now).failing).toBe(2);
+    expect(countFilters(ts, now, undefined, "b").failing).toBe(1);
+    const [t] = buildTerritories([cl2], w, { ...all, namespace: "b" }, now);
+    expect([t.total, t.inNamespace, t.failing]).toEqual([3, 2, 1]);
+  });
   it("territories that are not ready count nothing", () => {
     const ts = buildTerritories([cl], state(), all, now); // snapshot but no ready status yet
     // No number at all until a cluster has reported: never a made-up 0.

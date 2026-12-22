@@ -315,6 +315,64 @@ def test_parse_ts_naive_is_utc():
     assert parse_ts("2024-01-01T10:00:00+02:00") == datetime(2024, 1, 1, 8, 0, tzinfo=UTC)
 
 
+def test_pending_pod_says_why_it_has_no_node():
+    pod = {
+        "metadata": {"name": "p", "uid": "u", "namespace": "n"},
+        "status": {
+            "phase": "Pending",
+            "conditions": [
+                {
+                    "type": "PodScheduled",
+                    "status": "False",
+                    "reason": "Unschedulable",
+                    "message": "0/1 nodes are available: 1 Too many pods.",
+                }
+            ],
+        },
+    }
+    cols = pod_row(pod, "c").columns
+    assert cols["status_reason"] == "too many pods"
+    assert "Too many pods" in cols["status_title"]
+    pod["status"]["phase"] = "Running"
+    assert "status_reason" not in pod_row(pod, "c").columns
+
+
+def test_mixed_scheduler_message_is_not_called_too_many_pods():
+    pod = {
+        "metadata": {"name": "p", "uid": "u", "namespace": "n"},
+        "status": {
+            "phase": "Pending",
+            "conditions": [
+                {
+                    "type": "PodScheduled",
+                    "status": "False",
+                    "reason": "Unschedulable",
+                    "message": "0/3 nodes are available: 1 Too many pods, 2 node(s) had untolerated taint.",
+                }
+            ],
+        },
+    }
+    assert pod_row(pod, "c").columns["status_reason"] == "no node fits"
+
+
+def test_scheduling_gate_has_its_own_words():
+    pod = {
+        "metadata": {"name": "p", "uid": "u", "namespace": "n"},
+        "status": {
+            "phase": "Pending",
+            "conditions": [
+                {
+                    "type": "PodScheduled",
+                    "status": "False",
+                    "reason": "SchedulingGated",
+                    "message": "Scheduling is blocked due to non-empty scheduling gates",
+                }
+            ],
+        },
+    }
+    assert pod_row(pod, "c").columns["status_reason"] == "held by a scheduling gate"
+
+
 def test_a_pod_that_has_not_started_says_zero_of_its_containers_not_zero_of_zero():
     pod = {
         "metadata": {"name": "p", "namespace": "ns"},

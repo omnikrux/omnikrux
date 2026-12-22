@@ -171,6 +171,29 @@ def container_states(pod: dict) -> list[dict]:
     return result
 
 
+# The scheduler's own word for "nothing fits" is "Unschedulable"; say it the way a person would.
+_PENDING_WORDS = {"Unschedulable": "no node fits"}
+
+
+def unscheduled_reason(pod: dict) -> tuple[str, str] | None:
+    """Why a Pending pod has no node: a short phrase and the scheduler's full message."""
+    status = pod.get("status") or {}
+    if status.get("phase") != "Pending":
+        return None
+    for c in status.get("conditions") or []:
+        if c.get("type") == "PodScheduled" and c.get("status") == "False":
+            message = c.get("message") or ""
+            # A mixed message ("1 Too many pods, 2 had untolerated taint") is not one cause: keep it in the tooltip only.
+            reason = c.get("reason") or "not scheduled"
+            if reason == "SchedulingGated":
+                return "held by a scheduling gate", message
+            if "too many pods" in message.lower() and message.count(",") == 0:
+                return "too many pods", message
+            if message:
+                return _PENDING_WORDS.get(reason, reason.lower()), message
+    return None
+
+
 def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
     status = pod.get("status") or {}
     containers = status.get("containerStatuses") or []
@@ -195,4 +218,6 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
             **_resources(pod),
         }
     )
+    if (why := unscheduled_reason(pod)) is not None:
+        row.columns.update(status_reason=why[0], status_title=why[1])
     return row

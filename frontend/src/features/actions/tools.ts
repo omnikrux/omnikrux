@@ -1,5 +1,5 @@
 import type { ResourceRow } from "../../api/types";
-import { shortcutsFor, type ShortcutId } from "../chrome/shortcuts";
+import { NO_DELETE, shortcutsFor, type ShortcutId } from "../chrome/shortcuts";
 import { textColumn } from "../territories/model";
 
 /** The change tools the details offer. Rollback and eviction have no shortcut. */
@@ -35,7 +35,7 @@ export function cordoned(row: ResourceRow): boolean | null {
 }
 
 export function canDelete(kindKey: string, verbs: readonly string[]): boolean {
-  return !READ_ONLY.has(kindKey) && verbs.includes("delete");
+  return !READ_ONLY.has(kindKey) && !NO_DELETE.has(kindKey) && verbs.includes("delete");
 }
 
 /**

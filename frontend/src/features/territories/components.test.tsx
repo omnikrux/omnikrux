@@ -37,9 +37,11 @@ describe("components", () => {
   });
   it("ClusterBand shows error and retry", () => {
     const onRetry = vi.fn();
-    const t = { cluster: { id: "c1", name: "eks-prod", provider: "eks", environment: "production" } as any, state: "error", message: "Can't reach this cluster: timeout", rows: [], total: 0, failing: 0, pending: 0 } as any;
+    const t = { cluster: { id: "c1", name: "eks-prod", provider: "eks", environment: "production" } as any, state: "error", message: "The cluster rejected the console's credentials while trying to list pods. Check the cloud login, then try again.", rows: [], total: 0, failing: 0, pending: 0 } as any;
     render(<ClusterBand t={t} kind={PODS} onRetry={onRetry} />);
-    expect(screen.getByText("Can't reach this cluster: timeout")).toBeTruthy();
+    expect(screen.getByTestId("band-error").textContent).toBe("The cluster rejected the console's credentials while trying to list pods.");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByRole("note").textContent).toContain("Check the cloud login");
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(onRetry).toHaveBeenCalledWith("c1", "error");
   });
   it("virtualizes large tables", () => {
@@ -156,7 +158,7 @@ describe("cluster band copy", () => {
       const kind = { ...NODES, key: "widgets.example.dev", plural_label: "widgets", columns: NODES.columns.filter(column => column.key === "name" || column.key === "age") };
       render(<div style={{ width: minTableWidth(kind.columns) - 32 }}><ClusterBand t={t} kind={kind} onRetry={() => {}} /></div>);
       const reason = (discoveryFailed ?? message)!;
-      const summary = screen.getByText(reason);
+      const summary = state === "error" ? screen.getByTestId("band-error") : screen.getByText(reason);
       expect(summary.title).toBe(reason);
       const style = getComputedStyle(summary);
       expect(Number.parseFloat(style.minWidth)).toBeGreaterThan(0);
@@ -175,18 +177,19 @@ describe("cluster band copy", () => {
   });
   it("names the namespace in the count and in the empty text", () => {
     const { rerender } = render(<ClusterBand t={terr({ rows: [pod()], total: 33, namespace: "x", inNamespace: 2 })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByTestId("band-summary").textContent).toBe("33 pods, 2 in x, all healthy");
+    expect(screen.getByTestId("band-summary").textContent).toBe("2 of 33 pods in x, all healthy");
     rerender(<ClusterBand t={terr({ rows: [], total: 33, namespace: "x", inNamespace: 0 })} kind={PODS} onRetry={() => {}} />);
     expect(screen.getByTestId("band-summary").textContent).toBe("No pods in namespace x");
   });
   it("says when the cluster address was rewritten", () => {
     const { rerender } = render(<ClusterBand t={terr({ cluster: cluster({ server: "https://host.docker.internal:6443", original_server: "https://127.0.0.1:6443" }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.getByText("via host.docker.internal:6443")).toBeTruthy();
-    const note = screen.getByTestId("band-rewrite");
-    expect(note.textContent).toBe("(kubeconfig: 127.0.0.1:6443)");
-    expect(note.getAttribute("title")).toContain("127.0.0.1:6443");
+    expect(screen.getByText("host.docker.internal:6443")).toBeTruthy();
+    const name = screen.getByText("aks-prod-weu");
+    expect(name.getAttribute("title")).toBe("aks-prod-weu");
+    fireEvent.click(screen.getByRole("button", { name: "Why this address" }));
+    expect(screen.getByRole("note").textContent).toContain("127.0.0.1:6443");
     rerender(<ClusterBand t={terr({ cluster: cluster({ original_server: null }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.queryByTestId("band-rewrite")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Why this address" })).toBeNull();
     expect(screen.getByText("weu.azmk8s.io")).toBeTruthy();
   });
   it("all healthy, development tag", () => {
@@ -982,6 +985,21 @@ describe("cpu and memory cells", () => {
       />,
     );
     expect(screen.getByLabelText("near its limit")).toBeTruthy();
+  });
+
+  it("a node turns the warning colour from 95 percent of the pods it allows", () => {
+    const at = (count: number) => {
+      const { container } = render(
+        <Cell col={NODES.columns.find((c) => c.key === "pods")!} row={pod({ kind: "Node", columns: { allocatable_pods: 100 } })} now={new Date()} podsOnNode={count} />,
+      );
+      const span = screen.getByText(`${count} / 100`);
+      const hot = /hot/.test(span.className);
+      container.remove();
+      cleanup();
+      return hot;
+    };
+    expect(at(94)).toBe(false);
+    expect(at(95)).toBe(true);
   });
 
   it("a cell without live numbers is a dash that carries the reason", () => {

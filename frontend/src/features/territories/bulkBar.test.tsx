@@ -70,9 +70,11 @@ it("the bar floats after the table, so checking a row never moves the rows", () 
   expect(after).toEqual(before);
 });
 
-it("keeps scroll room for the bar whenever rows can be selected", () => {
+it("keeps one scroll room, because the bar is a row of its own under the table", () => {
   renderTable(3);
-  expect(scroller().style.scrollPaddingBottom).toBe("80px");
+  expect(scroller().style.scrollPaddingBottom).toBe("16px");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
+  expect(scroller().style.scrollPaddingBottom).toBe("16px");
   cleanup();
   renderTable(3, ["get", "list", "watch"]);
   expect(screen.queryByRole("checkbox", { name: "Select pod-1" })).toBeNull();
@@ -288,4 +290,17 @@ it("keeps marks across a resync", () => {
   rerender(tree(ready));
   expect((screen.getByRole("checkbox", { name: "Select pod-1" }) as HTMLInputElement).checked).toBe(true);
   expect(bar()).toBeTruthy();
+});
+
+it("select all takes the first 50 of a longer list and says so", () => {
+  renderTable(60);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible resources" }));
+  expect(status().textContent).toBe("50 of 60 selected, the most one batch can hold. Filter to reach the rest.");
+});
+
+it("Shift click checks every row between two boxes", () => {
+  renderTable(6);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-4" }), { shiftKey: true });
+  expect(status().textContent).toBe("4 selected");
 });

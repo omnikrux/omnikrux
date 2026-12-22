@@ -8,7 +8,7 @@ import { useKinds } from "../../api/useKinds";
 import { ActionsProvider } from "../actions/ActionsProvider";
 import { ViewBoundary } from "./lazyView";
 import { focusTableRow } from "../chrome/pageKeys";
-import { useKeyboardZone } from "../chrome/useKeyboardZone";
+import { useKeyboardUsed, useKeyboardZone } from "../chrome/useKeyboardZone";
 import { ShortcutBar } from "../chrome/ShortcutBar";
 import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
@@ -122,6 +122,7 @@ export function Shell() {
   const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
   const dock = useDock(clusters);
   const zone = useKeyboardZone();
+  const keysUsed = useKeyboardUsed();
   // A provider's sign-in lands on #/settings/<section>?connected= or ?error=; read once, before the hash is rewritten.
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | undefined>(() => {
     const t = parseHash(location.hash);
@@ -409,7 +410,7 @@ export function Shell() {
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
-          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || keyBar || undefined}>
+          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || undefined} data-keys={keyBar || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
             {kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
@@ -425,7 +426,7 @@ export function Shell() {
                       <div className={ws.split ? s.split : s.single}>
                         {visible.map((tab) => (
                           <KubePane key={tab.id} Entry={Entry as ComponentType<KubernetesTabProps>} tab={tab} title={tabLabel(tab.view, { clusters, kinds })} history={history}
-                            active={tab.id === activeId} zoneActive={zone === "table" && tab.id === activeId && tab.view.page === "kind"} split={ws.split !== undefined} onFocusPane={focusPane}
+                            active={tab.id === activeId} zoneActive={keysUsed && zone === "table" && tab.id === activeId && tab.view.page === "kind"} split={ws.split !== undefined} onFocusPane={focusPane}
                             reportScope={reportScope} reportTarget={reportTarget}
                             dock={dock} closed={closed} onReopen={(index) => dispatch({ type: "reopenClosed", index })}
                             loadProblem={loadProblem} onDismissLoadProblem={dismissLoadProblem} onEditPinned={editPinned} onOpenView={openView} />

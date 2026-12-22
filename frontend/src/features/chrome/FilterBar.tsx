@@ -15,24 +15,31 @@ const PLACEHOLDER = "Filter by name, label or image";
 function NamespacePicker({
   value,
   namespaces,
+  counts,
   onPick,
 }: {
   value: string | null;
   namespaces: string[];
+  /** Rows per namespace, shown beside each name. */
+  counts?: Record<string, number>;
   onPick: (ns: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const optionRefs = useRef<(HTMLLIElement | null)[]>([]);
   const id = useId();
   // The current choice stays listed even when no row on screen is in it any more.
-  const options: (string | null)[] = [null, ...namespaces];
-  if (value !== null && !namespaces.includes(value)) options.splice(1, 0, value);
+  const all: string[] = value !== null && !namespaces.includes(value) ? [value, ...namespaces] : namespaces;
+  const q = query.trim().toLowerCase();
+  const options: (string | null)[] = [null, ...all.filter((n) => n.toLowerCase().includes(q))];
 
   const show = () => {
-    setActive(Math.max(0, options.indexOf(value)));
+    setQuery("");
+    // Opens on the current choice, so Enter without typing keeps it.
+    setActive(value !== null ? all.indexOf(value) + 1 : 0);
     setOpen(true);
   };
   const close = (refocus: boolean) => {
@@ -44,10 +51,12 @@ function NamespacePicker({
     if (ns !== value) onPick(ns);
   };
 
-  // Focus follows the active option while the list is open.
+  // Focus stays in the field; the active option is named by aria-activedescendant and kept in view.
   useEffect(() => {
-    if (open) optionRefs.current[active]?.focus();
-  }, [open, active]);
+    if (!open) return;
+    searchRef.current?.focus();
+    document.getElementById(`${id}-o${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, active, id]);
 
   // A click anywhere else closes the list.
   useEffect(() => {
@@ -59,20 +68,18 @@ function NamespacePicker({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const onListKey = (e: KeyboardEvent<HTMLUListElement>) => {
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const last = options.length - 1;
     const moves: Record<string, number> = {
       ArrowDown: Math.min(last, active + 1),
       ArrowUp: Math.max(0, active - 1),
-      Home: 0,
-      End: last,
     };
     if (e.key in moves) {
       e.preventDefault();
       setActive(moves[e.key]);
-    } else if (e.key === "Enter" || e.key === " ") {
+    } else if (e.key === "Enter") {
       e.preventDefault();
-      pick(options[active]);
+      if (active < options.length) pick(options[active]);
     } else if (e.key === "Escape" || e.key === "Tab") {
       if (e.key === "Escape") e.preventDefault();
       close(e.key === "Escape");
@@ -100,25 +107,48 @@ function NamespacePicker({
         <i className={s.caret} aria-hidden="true" />
       </button>
       {open && (
-        <ul id={`${id}-list`} role="listbox" aria-label="Namespace" className={s.menu} onKeyDown={onListKey}>
-          {options.map((ns, i) => (
-            <li
-              key={ns ?? ""}
-              ref={(el) => {
-                optionRefs.current[i] = el;
+        <div className={s.menu}>
+          <div className={s.nsSearch}>
+            <input
+              ref={searchRef}
+              type="text"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${id}-list`}
+              aria-activedescendant={active < options.length ? `${id}-o${active}` : undefined}
+              aria-autocomplete="list"
+              aria-label="Find a namespace"
+              placeholder="Find a namespace"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onKeyDown={onKey}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActive(e.target.value.trim() ? 1 : 0);
               }}
-              role="option"
-              aria-selected={ns === value}
-              tabIndex={i === active ? 0 : -1}
-              className={`${s.option}${ns === null ? ` ${s.allNs}` : ""}`}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => pick(ns)}
-            >
-              {ns ?? "All namespaces"}
-            </li>
-          ))}
-          {namespaces.length === 0 && <li className={s.none} role="presentation">No namespaces in the rows on screen</li>}
-        </ul>
+            />
+          </div>
+          <ul id={`${id}-list`} role="listbox" aria-label="Namespace" className={s.nsList}>
+            {options.map((ns, i) => (
+              <li
+                key={ns ?? ""}
+                id={`${id}-o${i}`}
+                role="option"
+                aria-selected={ns === value}
+                data-active={i === active}
+                className={`${s.option}${ns === null ? ` ${s.allNs}` : ""}`}
+                onMouseEnter={() => setActive(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(ns)}
+              >
+                {ns ?? "All namespaces"}
+                {ns !== null && counts?.[ns] !== undefined && <span className={s.nsCount}>{counts[ns]}</span>}
+              </li>
+            ))}
+            {options.length === 1 && <li className={s.none} role="presentation">{namespaces.length === 0 ? "No namespaces in the rows on screen" : "No namespace matches"}</li>}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -186,7 +216,7 @@ export function FilterBar({
   onChange,
   chips,
   counts,
-  namespaces, columns = [], pickSource = [], clusters, scope = null, onScope, paneActive = true, action,
+  namespaces, namespaceCounts, columns = [], pickSource = [], clusters, scope = null, onScope, paneActive = true, action,
 }: {
   value: Filters;
   onChange: (f: Filters) => void;
@@ -195,6 +225,7 @@ export function FilterBar({
   counts: FilterCounts;
   /** Namespaces to pick from; null for a kind without namespaces (no chip). */
   namespaces: string[] | null;
+  namespaceCounts?: Record<string, number>;
   columns?: ColumnSpec[];
   pickSource?: Territory[];
   clusters?: Cluster[];
@@ -261,7 +292,7 @@ export function FilterBar({
       {/* No number until a cluster has reported one: never a made-up 0. */}
       {chips.map((c) => chip(c.status, counts[c.status] === undefined ? c.label : `${c.label} ${counts[c.status]}`, c.icon))}
       {namespaces !== null && (
-        <NamespacePicker value={value.namespace} namespaces={namespaces} onPick={(namespace) => onChange({ ...value, namespace })} />
+        <NamespacePicker value={value.namespace} namespaces={namespaces} counts={namespaceCounts} onPick={(namespace) => onChange({ ...value, namespace })} />
       )}
       {value.columns.map(f => {
         const col = columns.find(c => c.key === f.key);
