@@ -132,6 +132,8 @@ export function Cell({
       const podStatus = row.kind === "Pod" && col.key === "status";
       const containers = podStatus && isContainerStates(row.columns.containers)
         ? row.columns.containers : null;
+      // A Normal event is routine: plain muted text, no green dot among the warnings.
+      if (row.kind === "Event" && label === "Normal") return <span role="gridcell" className={`${s.cell} ${s.dim}`}>Normal</span>;
       return (
         <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? detail : undefined}>
           {containers && <ContainerBullets containers={containers} />}

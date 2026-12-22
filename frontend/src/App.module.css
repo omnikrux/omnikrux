@@ -12,6 +12,12 @@
   min-height: 0;
 }
 
+/* The rows carry their own ring; the whole table never lights up. */
+.main:focus,
+.main:focus-visible {
+  outline: none;
+}
+
 .note {
   display: flex;
   align-items: center;
@@ -61,4 +67,11 @@
 .discoveryNotice button {
   color: var(--focus);
   font-size: 13px;
+}
+
+/* Why New is off, in plain sight beside it. */
+.noNew {
+  align-self: center;
+  color: var(--ink-3);
+  font-size: 12px;
 }

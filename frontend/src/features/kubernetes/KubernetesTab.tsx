@@ -416,9 +416,9 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
           onOpenKind={onOpenView && ((key, split) => onOpenView(kindView(HOME, key, view.clusters), split))}
         />
         <FilterBar paneActive={paneActive} clusters={list} scope={view.clusters} onScope={scope => { cancelJump(); lastText.current = 0; setScopeNotice(null); tabNav.navigate(v => v.page === "kind" ? {...v, clusters: scope, fromAttention: undefined} : v, "push"); }} value={filters} onChange={onFilters} chips={chips} counts={counts} namespaces={namespaces} namespaceCounts={nsCounts} columns={kind.columns} pickSource={all} action={kindKey === "nodes" || kindKey === "events" ? undefined : (
-          <button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
+          <>{noNew && <span className={s.noNew} data-testid="no-new-why">{noNew}</span>}<button type="button" className={`${s.btn} ${s.newButton}`} aria-disabled={noNew !== null} title={noNew ?? `New ${kind.label} from a template (${capsOf("newYaml")[0]} opens an empty one)`}
             aria-label={noNew ? `New. ${noNew}` : undefined}
-            onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button>
+            onClick={() => { if (!noNew) setNewYaml(kind); }}>New</button></>
         )} />
         <NavigationNotice text={attention && landing.state === "missing" ? "This Pod is no longer available" : attention && landing.state === "error" ? "Could not verify this Pod. Try again." : attention && !landing.ready ? "Opening Pod… Waiting for live pod status" : nav.notice ?? scopeNoticeText} waiting={nav.waiting || (!!attention && landing.state === "waiting")} />
         {attention && landing.state === "error" && <button type="button" className={s.btn} onClick={landing.retry}>Try Pod again</button>}

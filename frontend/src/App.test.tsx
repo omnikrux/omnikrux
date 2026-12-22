@@ -216,7 +216,7 @@ describe("Shortcut bar", () => {
       "s shell",
       "f port-forward",
       "Alt ↓ into the logs",
-      "Ctrl Del delete",
+      "Ctrl D delete",
       ": kinds",
       "Ctrl K commands",
       "/ filter",
