@@ -9,13 +9,8 @@
 .app a:focus-visible, .app button:focus-visible, .app input:focus-visible, .app select:focus-visible, .app textarea:focus-visible, .app tr:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.menu { position: sticky; top: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
+.menu { position: sticky; top: 0; max-height: calc(100vh - 120px); overflow-y: auto; }
 .scanbtn { margin: 2px 2px 8px; }
-.nav { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 0; border-radius: var(--okx-radius-md); background: none; color: var(--okx-text-muted); font: 550 13px var(--okx-font-ui); text-align: left; cursor: pointer; }
-.nav:hover { background: var(--okx-surface-2); color: var(--okx-text); }
-.nav[aria-current="page"] { background: var(--okx-surface-2); color: var(--okx-text); box-shadow: inset 2px 0 0 var(--okx-accent); }
-.nav b { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
-.grp { margin: 10px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); }
 .scanline { margin: 12px 10px 4px; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
 .scanline b { display: block; color: var(--okx-text-muted); font-weight: 600; }
 
@@ -107,8 +102,10 @@
 
 @container (max-width: 860px) {
   .body { grid-template-columns: minmax(0, 1fr); }
-  .menu { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .menu > div { flex-basis: 100%; }
+  .menu { position: static; max-height: none; flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; }
+  .menu :global(.okx-menu__group) { flex-direction: row; }
+  .menu :global(.okx-menu__item) { flex: none; padding: 0 10px; white-space: nowrap; }
+  .scanline { display: none; }
   .cols, .pg { grid-template-columns: minmax(0, 1fr); }
   .rail2 { position: static; }
 }

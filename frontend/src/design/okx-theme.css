@@ -317,17 +317,28 @@
 .okx-tab:hover { color: var(--okx-text); }
 .okx-tab[aria-selected="true"] { color: var(--okx-text); border-bottom-color: var(--okx-accent); }
 
-.okx-nav { display: grid; gap: 2px; }
-.okx-nav__item {
-  display: flex; align-items: center; gap: var(--okx-space-3); height: 34px; padding: 0 var(--okx-space-3);
-  border-radius: var(--okx-radius-md); color: var(--okx-text-muted); font-size: var(--okx-text-md); text-decoration: none; cursor: pointer;
+/* The grouped menu: Settings, Compliance and Security. Group names are headings, their pages sit indented under them. */
+.okx-menu { display: flex; flex-direction: column; padding: 10px 8px; }
+.okx-menu__group { display: flex; flex-direction: column; gap: 1px; }
+.okx-menu__group + .okx-menu__group { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--okx-border); }
+.okx-menu__name { margin: 0 0 4px; padding: 0 10px; font-size: 13px; font-weight: 650; color: var(--okx-text); }
+.okx-menu__item {
+  display: flex; align-items: center; min-height: 29px; padding: 0 10px 0 22px; border: 0; background: none; text-align: left;
+  border-radius: var(--okx-radius-md); color: var(--okx-text-muted); font: 500 13px var(--okx-font-ui); text-decoration: none; cursor: pointer;
 }
-.okx-nav__item:hover { background: var(--okx-hover); color: var(--okx-text); }
-.okx-nav__item[aria-current="page"] { background: var(--okx-selected); color: var(--okx-text); }
-.okx-nav__item[aria-current="page"] .okx-nav__dot { background: var(--okx-accent); box-shadow: 0 0 8px var(--okx-accent); }
-.okx-nav__dot { width: 8px; height: 8px; border-radius: 2px; background: var(--okx-border-strong); flex: none; }
-.okx-nav__count { margin-left: auto; font-size: var(--okx-text-xs); color: var(--okx-text-faint); }
-.okx-nav__group { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--okx-text-faint); padding: var(--okx-space-4) var(--okx-space-3) var(--okx-space-1); }
+.okx-menu__group--bare .okx-menu__item { padding-left: 10px; }
+.okx-menu__item:hover { background: var(--okx-hover); color: var(--okx-text); }
+.okx-menu__item[aria-current] { background: var(--okx-surface-3); color: var(--okx-text); box-shadow: inset 2px 0 0 var(--okx-accent); }
+.okx-menu__item:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: -2px; }
+.okx-menu__count { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
+/* On a phone: one strip that scrolls sideways, no group names. */
+@media (max-width: 720px) {
+  .okx-menu { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  .okx-menu__group { flex-direction: row; }
+  .okx-menu__group + .okx-menu__group { margin: 0; padding: 0; border: 0; }
+  .okx-menu__name { display: none; }
+  .okx-menu__item, .okx-menu__group--bare .okx-menu__item { padding: 0 10px; white-space: nowrap; }
+}
 
 /* ---------------------------------------------------------------- data */
 

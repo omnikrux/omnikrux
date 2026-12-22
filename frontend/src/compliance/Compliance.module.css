@@ -12,13 +12,8 @@ p.hint { margin: 6px 0; }
 .app a { color: inherit; }
 .app a:focus-visible, .app button:focus-visible, .app input:focus-visible, .app select:focus-visible, .app textarea:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 
-/* The left menu */
-.side { position: sticky; top: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
-.side h3 { margin: 6px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); }
-.side a { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--okx-radius-md); color: var(--okx-text-muted); text-decoration: none; font-weight: 550; }
-.side a:hover { background: var(--okx-surface-2); color: var(--okx-text); }
-.side a[aria-current] { background: var(--okx-surface-2); color: var(--okx-text); box-shadow: inset 2px 0 0 var(--okx-accent); }
-.side a b { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
+/* The left menu look is .okx-menu in okx-theme.css; this only makes it an island that scrolls on its own. */
+.side { position: sticky; top: 0; padding: 10px 8px; max-height: calc(100vh - 120px); overflow-y: auto; }
 
 .btn { font: 500 13px var(--okx-font-ui); height: 32px; padding: 0 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: pointer; flex: none; }
 .btn:hover { background: var(--okx-surface-3); }
@@ -141,10 +136,10 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 
 @container (max-width: 720px) {
   .body { grid-template-columns: minmax(0, 1fr); }
-  .side { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .side { flex-wrap: nowrap; overflow-x: auto; }
-  .side a { flex: none; white-space: nowrap; }
-  .side h3 { display: none; }
+  .side { position: static; max-height: none; flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .side :global(.okx-menu__group) { flex-direction: row; margin: 0; padding: 0; border: 0; }
+  .side :global(.okx-menu__name) { display: none; }
+  .side :global(.okx-menu__item) { flex: none; padding: 0 10px; white-space: nowrap; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .row { grid-template-columns: 64px minmax(0, 1fr); }
   .row .maps { grid-column: 2; justify-content: flex-start; }

@@ -61,22 +61,30 @@ function Full() {
     <div className={s.app}>
       {title}
       <div className={s.body}>
-        <nav className={`${s.island} ${s.side}`} aria-label="Compliance menu">
-          <a href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
-          <a href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
-          <h3>Management system</h3>
-          <a href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b>{library.data.controls.length}</b>}</a>
-          <a href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
-          <a href="#/compliance/policies" aria-current={here("policies")}>Policies</a>
-          <a href="#/compliance/records" aria-current={here("records")}>Records</a>
-          <a href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
-          <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
-          <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
-          <h3>Security</h3>
-          {summary && <a href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>}
-          {SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
-          {(auditor || operator) && <h3>Access</h3>}
-          {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
+        <nav className={`${s.island} ${s.side} okx-menu`} aria-label="Compliance menu">
+          <div className="okx-menu__group okx-menu__group--bare">
+            <a className="okx-menu__item" href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
+            <a className="okx-menu__item" href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
+          </div>
+          <div className="okx-menu__group" role="group" aria-labelledby="cm-ms">
+            <p className="okx-menu__name" id="cm-ms">Management system</p>
+            <a className="okx-menu__item" href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b className="okx-menu__count">{library.data.controls.length}</b>}</a>
+            <a className="okx-menu__item" href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
+            <a className="okx-menu__item" href="#/compliance/policies" aria-current={here("policies")}>Policies</a>
+            <a className="okx-menu__item" href="#/compliance/records" aria-current={here("records")}>Records</a>
+            <a className="okx-menu__item" href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
+            <a className="okx-menu__item" href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
+            <a className="okx-menu__item" href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
+          </div>
+          <div className="okx-menu__group" role="group" aria-labelledby="cm-sf">
+            <p className="okx-menu__name" id="cm-sf">Security findings</p>
+            {summary && <a className="okx-menu__item" href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>}
+            {SECURITY.map(p => <a className="okx-menu__item" key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
+          </div>
+          {(auditor || operator) && <div className="okx-menu__group" role="group" aria-labelledby="cm-wa">
+            <p className="okx-menu__name" id="cm-wa">Who has access</p>
+            {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a className="okx-menu__item" key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
+          </div>}
         </nav>
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
