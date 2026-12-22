@@ -5,6 +5,7 @@
 .icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--okx-surface-3); color: var(--okx-text); }
 .name { font-size: 14.5px; font-weight: 600; }
 .meta { color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.tail { display: flex; align-items: center; gap: 6px; }
 .mono { font-family: var(--mono, var(--okx-font-code)); }
 .why { color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.5; margin-top: 6px; }
 .add { margin-top: 14px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); }
@@ -13,3 +14,4 @@
 .addBody { padding: 0 18px 16px; color: var(--okx-text-muted); font-size: 13px; line-height: 1.55; }
 .addBody p { margin: 6px 0; }
 .addBody pre { margin: 6px 0 10px; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-md); padding: 9px 11px; color: var(--okx-text); font-size: 12px; overflow-x: auto; }
+.top :global(.okx-badge) { white-space: nowrap; }

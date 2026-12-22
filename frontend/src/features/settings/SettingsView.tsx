@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
 import { useSignedIn } from "../../api/session";
 import { useAnyGrant, useCan } from "../../api/useCan";
-import { MENU, HUB_ONLY, JOINED } from "./menu";
+import { MENU, HUB_ONLY, JOINED, FIND_ALSO } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -16,10 +16,9 @@ import { AuditLogSection } from "./AuditLogSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
-import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
-import { SettingsPage } from "./page";
+import { SettingsPage, SettingsSection } from "./page";
 import { PageTabs } from "../../design/PageTabs";
 import { SettingsFind } from "./SettingsFind";
 import { useConfirm } from "../shell/ReviewSheet";
@@ -40,14 +39,14 @@ const LEAVE = { title: "Leave without saving?", text: "What you typed in the ope
 
 function Look({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
+  const problem = saveProblem || pinned.saveProblem || pinned.loadProblem;
   return <>
     <ThemeSection />
-    <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
-      <div className={s.sh}><h2 id="browser-heading">This browser</h2><HelpTip label="About this browser">Tabs and pinned kinds are saved in this browser only, not shared with anyone.</HelpTip></div>
+    {/* Said only when something is wrong; when all is well there is nothing to read. */}
+    {problem && <SettingsSection id="this-browser" title="This browser" hint="Tabs and pinned kinds are saved in this browser only, not shared with anyone.">
       {pinned.loadProblem && <div role="alert" className={s.problem}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}
       <StorageSaveNotices workspaceProblem={saveProblem} className={s.problem}/>
-      {!saveProblem && !pinned.saveProblem && !pinned.loadProblem && <p className={s.notice}>Tabs and pinned kinds are saved in this browser.</p>}
-    </section>
+    </SettingsSection>}
   </>;
 }
 
@@ -164,7 +163,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     <button type="button" className={s.skipForm} onClick={() => scroller.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
     <PageTabs label="Settings sections" current={current} onGo={(id, e) => { e.preventDefault(); void go(id as SettingsTab); }}
       groups={menu.map(([name, items]) => ({ name, pages: items.map(([id, label]) => ({ id, label, href: settingsHash(id) })) }))}
-      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group })))} onOpen={id => void go(id as SettingsTab)} />} />
+      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group, also: FIND_ALSO[id] })))} onOpen={id => void go(id as SettingsTab)} />} />
     <div className={`${s.island} ${s.panelIsland}`} ref={scroller}><div className={s.page}>
     <div className={s.panel}>
       {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}

@@ -1,8 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
-import { HelpTip } from "../chrome/HelpTip";
+import { SettingsCard, SettingsPage, SettingsSection } from "./page";
 import { ACCENTS, THEMES, savedAccent, savedTheme, setAccent, setTheme, type AccentId, type ThemeChoice, type ThemeId } from "../../design/theme";
 import s from "./ThemeSection.module.css";
-import st from "./SettingsView.module.css";
 
 const THEME_NAMES: Record<ThemeChoice, string> = { dark: "Dark", light: "Light", dim: "Dim", hc: "High contrast", system: "System" };
 const ACCENT_NAMES: Record<AccentId, string> = { green: "Green", blue: "Blue", violet: "Violet", amber: "Amber" };
@@ -40,25 +39,27 @@ export function ThemeSection() {
   const [accent, setAccentChoice] = useState(savedAccent);
   const chooseTheme = (id: ThemeChoice) => { setTheme(id); setChoice(id); };
   const chooseAccent = (id: AccentId) => { setAccent(id); setAccentChoice(id); };
-  return <section id="look" aria-labelledby="look-heading" className={`${st.section} ${s.section} okx-card`}>
-    <div className={s.head}><h2 id="look-heading">Look</h2><HelpTip label="About the look">System follows your device between Dark and Light. The choice is kept in this browser only.</HelpTip></div>
-    <p className={s.lab} id="theme-label">Theme</p>
-    <p className={s.sub}>Each tile is a small picture of the app in that theme.</p>
-    <div className={s.tiles} role="radiogroup" aria-labelledby="theme-label">
-      {TILES.map((id, i) => <button key={id} type="button" role="radio" aria-checked={theme === id} tabIndex={theme === id ? 0 : -1} className={s.tile}
-        onClick={() => chooseTheme(id)} onKeyDown={arrows(TILES, i, chooseTheme)}>
-        <span className={s.shot}>
-          {id === "system" ? <><Mini theme="dark" accent={accent} /><Mini theme="light" accent={accent} half /></> : <Mini theme={id} accent={accent} />}
-        </span>
-        <span className={s.cap}>{THEME_NAMES[id]}<span className={s.tick} /></span>
-      </button>)}
-    </div>
-    <hr className={s.rule} />
-    <p className={s.lab} id="accent-label">Accent color</p>
-    <p className={s.sub}>Used for buttons, the current item and selected rows.</p>
-    <div className={s.swatches} role="radiogroup" aria-labelledby="accent-label">
-      {ACCENTS.map((id, i) => <button key={id} type="button" role="radio" aria-checked={accent === id} tabIndex={accent === id ? 0 : -1} className={s.sw}
-        style={{ ["--sw" as string]: SWATCH[id] }} onClick={() => chooseAccent(id)} onKeyDown={arrows(ACCENTS, i, chooseAccent)}><i />{ACCENT_NAMES[id]}</button>)}
-    </div>
-  </section>;
+  return <SettingsPage title="Look" hint="System follows your device between Dark and Light. The choice is kept in this browser only.">
+    <SettingsSection title="Theme" hint="Each tile is a small picture of the app in that theme." id="look">
+      <SettingsCard>
+        <div className={s.tiles} role="radiogroup" aria-label="Theme">
+          {TILES.map((id, i) => <button key={id} type="button" role="radio" aria-checked={theme === id} tabIndex={theme === id ? 0 : -1} className={s.tile}
+            onClick={() => chooseTheme(id)} onKeyDown={arrows(TILES, i, chooseTheme)}>
+            <span className={s.shot}>
+              {id === "system" ? <><Mini theme="dark" accent={accent} /><Mini theme="light" accent={accent} half /></> : <Mini theme={id} accent={accent} />}
+            </span>
+            <span className={s.cap}>{THEME_NAMES[id]}<span className={s.tick} /></span>
+          </button>)}
+        </div>
+      </SettingsCard>
+    </SettingsSection>
+    <SettingsSection title="Accent color" hint="Used for buttons, the current item and selected rows.">
+      <SettingsCard>
+        <div className={s.swatches} role="radiogroup" aria-label="Accent color">
+          {ACCENTS.map((id, i) => <button key={id} type="button" role="radio" aria-checked={accent === id} tabIndex={accent === id ? 0 : -1} className={s.sw}
+            style={{ ["--sw" as string]: SWATCH[id] }} onClick={() => chooseAccent(id)} onKeyDown={arrows(ACCENTS, i, chooseAccent)}><i />{ACCENT_NAMES[id]}</button>)}
+        </div>
+      </SettingsCard>
+    </SettingsSection>
+  </SettingsPage>;
 }
