@@ -10,6 +10,8 @@ import { useEnvironments } from "./build/api";
 import AccountPlaces from "./places/AccountPlaces";
 import { addRule, removeRule, restoreRules, RULES_KEY, useRules, type Rule } from "./drift/api";
 import Toast from "./drift/Toast";
+import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
+import a from "../features/settings/appPages.module.css";
 import shared from "./Infra.module.css";
 
 export interface DriftSettings {
@@ -34,7 +36,7 @@ export function nextText(s: DriftSettings, now: Date): string {
 /** Cloud's tab in Settings: how often OmniKrux compares each environment with the cloud. */
 export function CloudSettings() {
   // Everything here is about whole accounts, so a grant for one environment reads none of it.
-  return useCan("infra", "viewer") ? <AllSettings /> : <p className={shared.hint}>Your access is for single environments, so Cloud has no settings for you.</p>;
+  return useCan("infra", "viewer") ? <AllSettings /> : <SettingsPage title="Cloud" hint="Your access is for single environments, so Cloud has no settings for you." />;
 }
 
 function AllSettings() {
@@ -54,36 +56,39 @@ function AllSettings() {
   const none = useEnvironments().data?.environments.length === 0;
   const accounts = useCloudAccounts(seesAccounts && !!s?.watch_problems.length).data;
   const nameOf = (id: string) => accounts?.find(a => a.id === id)?.name ?? id;
-  return <>
-  <section aria-labelledby="cloud-drift" style={{ maxWidth: "70ch", lineHeight: 1.5 }}>
-    <h2 id="cloud-drift" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Drift check</h2>
-    <p>OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.</p>
-    {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
-    {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span></p>}
-    {s && <>
-      <label htmlFor="cloud-drift-every" style={{ display: "block", fontWeight: 600, margin: "12px 0 4px" }}>Check</label>
-      <select id="cloud-drift-every" className={shared.field} style={{ maxWidth: 240 }} value={s.hours} disabled={!admin}
-        onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { hours: Number(e.target.value) }), "Saved")}>
-        {EVERY.map(o => <option key={o.hours} value={o.hours}>{o.label}</option>)}
-      </select>
-      <p>{none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}</p>
-      {/* aria-disabled keeps the focus on the button while a check runs. */}
-      {operator && <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>}
-      <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600, margin: "20px 0 4px" }}>
-        <input type="checkbox" checked={s.watch} disabled={!admin} onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
-        Watch the activity log for changes
-      </label>
-      <p className={shared.hint} style={{ margin: 0 }}>Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.</p>
-      {s.watch && (!s.watched_at ? <p>Not read yet.</p> : !s.watch_accounts ? <p>No account has an activity log to read for these environments.</p>
-        : <Coverage total={s.watch_accounts} noun="account" when={ago(s.watched_at, now)}
-          gaps={s.watch_problems.map(p => ({ name: nameOf(p.account_id), kind: "failed", why: p.message, href: seesAccounts ? "#/settings/kubernetes" : undefined }))} />)}
-    </>}
-    <p role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>
-  </section>
-  <ExpectedChanges />
-  <AccountPlaces />
-  {seesAccounts && <p><a href="#/settings/cloud-accounts">Cloud accounts: connect, edit or check them</a></p>}
-  </>;
+  const status = <p className={`${a.note} ${a.live} ${a.padded}`} role="status">{s?.checking ? "Checking every environment now. Build shows the results." : note}</p>;
+  return <SettingsPage title="Cloud" hint="How OmniKrux keeps watch on your clouds." action={seesAccounts ? <a className={a.go} href="#/settings/cloud-accounts">Open Cloud accounts</a> : undefined}>
+    <SettingsSection title="Drift check" hint="OmniKrux compares every environment written or applied in Build with the cloud, by planning only. It never applies anything. When the cloud no longer matches the code, the environment shows Drifted and the bell tells you once.">
+      <SettingsCard padded={false}>
+        {q.isPending && <p className={a.note} role="status" style={{ padding: "14px 18px" }}>Loading…</p>}
+        {q.isError && <p className={shared.alert} data-tone="bad" role="alert" style={{ margin: 12 }}><span>{failure(q.error)}</span></p>}
+        {s && <>
+          <SettingsRow title="Check" hint={none ? "No environments to check yet. Make one in Build." : `${s.checked_at ? `Last check ${ago(s.checked_at, now)}.` : "Not checked yet."} ${nextText(s, now)}`}>
+            <select id="cloud-drift-every" className={shared.field} style={{ width: 160 }} aria-label="Check" value={s.hours} disabled={!admin}
+              onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { hours: Number(e.target.value) }), "Saved")}>
+              {EVERY.map(o => <option key={o.hours} value={o.hours}>{o.label}</option>)}
+            </select>
+            {/* aria-disabled keeps the focus on the button while a check runs. */}
+            {operator && <button type="button" className={shared.btn} aria-disabled={s.checking || none} onClick={() => { if (!s.checking && !none) void save(() => postJson<DriftSettings>("/api/infra/drift/check"), ""); }}>Check now</button>}
+          </SettingsRow>
+          <SettingsRow title="Watch the activity log for changes" hint="Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.">
+            <input type="checkbox" role="switch" className="okx-switch" aria-label="Watch the activity log for changes" checked={s.watch} disabled={!admin}
+              onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
+          </SettingsRow>
+          {s.watch && <div style={{ padding: "4px 18px 14px", borderTop: "1px solid var(--okx-border)" }}>
+            {!s.watched_at ? <p className={a.note}>Not read yet.</p> : !s.watch_accounts ? <p className={a.note}>No account has an activity log to read for these environments.</p>
+              : <Coverage total={s.watch_accounts} noun="account" when={ago(s.watched_at, now)}
+                gaps={s.watch_problems.map(p => ({ name: nameOf(p.account_id), kind: "failed", why: p.message, href: seesAccounts ? "#/settings/cloud-accounts" : undefined }))} />}
+          </div>}
+        </>}
+        {status}
+      </SettingsCard>
+    </SettingsSection>
+    <ExpectedChanges />
+    <SettingsSection title="Logins and code" hint="For each cloud account: which login makes changes, and whether OmniKrux also keeps its code in your Git.">
+      <AccountPlaces />
+    </SettingsSection>
+  </SettingsPage>;
 }
 
 /** The kinds of change that never ask for a decision. */
@@ -93,7 +98,7 @@ function ExpectedChanges() {
   const q = useRules();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
   const [removed, setRemoved] = useState<Rule | null>(null);
   async function run(change: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -113,23 +118,27 @@ function ExpectedChanges() {
     if (await run(() => removeRule(rule.id), "")) setRemoved(rule);
   };
   const rules = q.data?.items;
-  return <section aria-labelledby="cloud-expected" style={{ maxWidth: "70ch", lineHeight: 1.5, marginTop: 24 }}>
-    <h2 ref={heading} tabIndex={-1} id="cloud-expected" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>Expected changes</h2>
-    <p>Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule lists the changes it hid again.</p>
-    {q.isPending && <p className={shared.hint} role="status">Loading…</p>}
-    {q.isError && <p className={shared.alert} data-tone="bad" role="alert"><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
-    {rules && rules.length === 0 && <p className={shared.hint}>No rules. Add one from a card on the Drift page.</p>}
-    {rules && rules.length > 0 && <div className={shared.scrollX}><table className={shared.table}>
-      <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th>{operator && <th scope="col"><span className={shared.sr}>Remove</span></th>}</tr></thead>
-      <tbody>{rules.map(r => <tr key={r.id}>
-        <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
-        <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
-        {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r)}>Remove</button></td>}
-      </tr>)}</tbody>
-    </table></div>}
-    {operator && rules && <button type="button" className={shared.btn} disabled={busy} style={{ marginTop: 12 }} onClick={() => void run(restoreRules, "Built-in rules restored")}>Restore built-in rules</button>}
-    <p role="status">{note}</p>
+  return <SettingsSection title="Expected changes" hint="Changes of these kinds are normal, so the Drift page hides them and they do not mark an environment as drifted. Removing a rule lists the changes it hid again.">
+    <div ref={heading} role="group" aria-label="Expected changes" tabIndex={-1} style={{ outline: "none" }}>
+    <SettingsCard padded={false} footer={operator && rules ? <>
+      <span className={a.note} role="status" style={{ marginRight: "auto" }}>{note}</span>
+      <button type="button" className={shared.btn} disabled={busy} onClick={() => void run(restoreRules, "Built-in rules restored")}>Restore built-in rules</button>
+    </> : undefined}>
+      {q.isPending && <p className={a.note} role="status" style={{ padding: "14px 18px" }}>Loading…</p>}
+      {q.isError && <p className={shared.alert} data-tone="bad" role="alert" style={{ margin: 12 }}><span>{failure(q.error)}</span><button type="button" className={shared.btn} onClick={() => void q.refetch()}>Try again</button></p>}
+      {rules && rules.length === 0 && <p className={a.note} style={{ padding: "14px 18px" }}>No rules. Add one from a card on the Drift page.</p>}
+      {rules && rules.length > 0 && <div className={`${shared.scrollX} ${a.flush}`}><table className={shared.table}>
+        <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th>{operator && <th scope="col"><span className={shared.sr}>Remove</span></th>}</tr></thead>
+        <tbody>{rules.map(r => <tr key={r.id}>
+          <td>{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td className={shared.wrap}>{r.resource_type}</td><td className={shared.wrap}>{r.field}</td>
+          <td>{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
+          {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r)}>Remove</button></td>}
+        </tr>)}</tbody>
+      </table></div>}
+    </SettingsCard>
+    </div>
+    {!(operator && rules) && note && <p className={a.note} role="status">{note}</p>}
     {removed && <Toast text={`Removed the rule for ${removed.resource_type}, ${removed.field}.`} onClose={() => setRemoved(null)}
       onUndo={() => { setRemoved(null); void run(() => addRule(removed), "Rule restored"); }} />}
-  </section>;
+  </SettingsSection>;
 }
