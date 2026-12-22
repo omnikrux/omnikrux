@@ -83,8 +83,11 @@ export const useEvidence = (id: string | undefined) => useQuery({ queryKey: ["co
 /** A change, then the process read again (a scan answers with the whole process). */
 export function useChange<T>(send: (body: T) => Promise<unknown>) {
   const client = useQueryClient();
+  // A fast double click on a confirm button must not send the change twice.
+  const flying = useRef<Promise<unknown> | null>(null);
+  const once = (body: T) => flying.current ?? (flying.current = send(body).finally(() => { flying.current = null; }));
   // onSettled: an apply whose change landed but whose scan failed still refreshes the view.
-  return useMutation({ mutationFn: send, onSettled: (answer) => answer && typeof answer === "object" && "issues" in answer ? client.setQueryData(PROCESS, answer) : client.invalidateQueries({ queryKey: PROCESS }) });
+  return useMutation({ mutationFn: once, onSettled: (answer) => answer && typeof answer === "object" && "issues" in answer ? client.setQueryData(PROCESS, answer) : client.invalidateQueries({ queryKey: PROCESS }) });
 }
 export const runScan = () => postJson<Process>("/api/compliance/scans");
 /** An apply fix calls the hub's own audited API as the signed-in person, then scans again. */
@@ -108,7 +111,7 @@ export interface Coverage { controls: Record<string, Record<string, number>> }
 export interface MyTasks {
   policies: { id: string; title: string; version: number; body: string; accepted: boolean }[];
   training: { id: string; title: string; link?: string; due?: string; done: boolean }[];
-  tasks: { id: string; title: string; due: string | null }[];
+  tasks: { id: string; title: string; due: string | null; check: string; target: string | null }[];
 }
 
 const ISMS = ["compliance", "isms"];

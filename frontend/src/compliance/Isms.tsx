@@ -1,16 +1,17 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
-import { Fragment, type FormEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import {
   acceptItem, addEvidence, deleteEvidence, deletePolicy, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useDeleteRecord, useEvidenceFiles,
-  useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type Policy, type Rec, type RecordKind,
+  useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type MyTasks, type Policy, type Rec, type RecordKind,
 } from "./api";
 import s from "./Compliance.module.css";
 import { MyReviews } from "./Access";
-import { ControlLinks, day, Failed, field, inDays, Load, when } from "./Process";
+import { ControlLinks, Denied, day, dueGroup, Failed, field, inDays, Load, since, when } from "./Process";
+import { issueLink } from "./Readiness";
 
 const fields = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)]));
 // Values are stored lowercase; only what is shown is capitalised.
@@ -21,7 +22,7 @@ export const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "P
 
 // Records
 
-export function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKind; record?: Rec; fixed?: Record<string, string>; done?: () => void }) {
+export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: RecordKind; record?: Rec; fixed?: Record<string, string>; done?: () => void; extra?: ReactNode }) {
   const save = useIsmsChange(saveRecord);
   // The fields start again when the record changes, unless someone has typed: then they choose.
   const [shownAt, setShownAt] = useState(record?.updated_at);
@@ -46,21 +47,22 @@ export function RecordForm({ kind, record, fixed = {}, done }: { kind: RecordKin
         );
       })}</Fragment>
       {stale && dirty.current && <span className={s.hint} role="status">This record changed. <button type="button" className={s.btn} onClick={() => { dirty.current = false; setShownAt(record?.updated_at); }}>Reload it</button></span>}
-      <button className={s.btn} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
+      <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
+      {extra}
       {record && save.isSuccess && <span className={s.hint} role="status">Saved.</span>}
       <Failed error={save.error} />
     </form>
   );
 }
 
-function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title = `Delete “${record.fields.title}”?`, done }: { kind: string; record: Rec; label?: string; ask?: string; yes?: string; title?: string; done?: () => void }) {
+function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title = `Delete “${record.fields.title}”?`, done, quiet }: { kind: string; record: Rec; label?: string; ask?: string; yes?: string; title?: string; done?: () => void; quiet?: boolean }) {
   const admin = useCan("compliance", "admin");
   const del = useDeleteRecord();
   const [asked, setAsked] = useState(false);
   if (!admin) return null;
   return (
-    <div className={s.act}>
-      <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked(true); }}>{label}</button>
+    <div className={quiet ? s.inline : s.act}>
+      <button type="button" className={`${s.btn}${quiet ? ` ${s.quiet}` : ""}`} onClick={() => { del.reset(); setAsked(true); }}>{label}</button>
       {asked && <ReviewSheet title={title} busy={del.isPending} confirmLabel={yes} cancelLabel="Keep it" danger
         onConfirm={() => del.mutate({ kind, id: record.id }, { onSuccess: () => { setAsked(false); done?.(); } })} onCancel={() => setAsked(false)} error={del.error && failure(del.error)}
         facts={[["What changes", ask ?? "The audit trail keeps what it said."]]} />}
@@ -134,7 +136,7 @@ export function Soa({ library }: { library: Library }) {
   const [only, setOnly] = useState<(typeof ANSWERS)[number]>("All");
   const items = Object.entries(library.frameworks.iso27001.items);
   const answers = new Map(q.data?.map(r => [r.fields.title, r]));
-  const answer = (id: string) => { const a = answers.get(id); return !a ? "Open" : a.fields.applicable === "yes" ? "Applies" : "Excluded"; };
+  const answer = (id: string) => { const a = answers.get(id); return !a ? "Not answered" : a.fields.applicable === "yes" ? "Applies" : "Excluded"; };
   const listed = items.filter(([id]) => only === "All" || answer(id) === only);
   const themes = [...new Set(listed.map(([id]) => id.split(".")[0]))];
   return (
@@ -160,18 +162,18 @@ export function Soa({ library }: { library: Library }) {
   );
 }
 
-const ANSWERS = ["All", "Open", "Applies", "Excluded"] as const;
+const ANSWERS = ["All", "Not answered", "Applies", "Excluded"] as const;
 
 function SoaRow({ id, title, kind, record: a, state }: { id: string; title: string; kind: RecordKind; record?: Rec; state: string }) {
   const operator = useCan("compliance", "operator");
   return (
     <li>
       <details className={s.issue}>
-        <summary><span className={s.badge} data-g={state === "Applies" ? "done" : state === "Excluded" ? "risk" : "warn"}>{state}</span><b>A.{id} {title}</b></summary>
+        <summary><span className={s.badge} data-g={state === "Applies" ? "done" : state === "Excluded" ? "risk" : "warn"}>{state}</span><span className={s.cut}><b>A.{id} {title}</b>{a?.fields.reason && <span className={s.reasonline}> {a.fields.reason}</span>}</span></summary>
         <div className={s.fix}>
           {!operator && (a ? <p>{a.fields.reason}</p> : <p className={s.hint}>Not answered yet.</p>)}
-          {operator && <RecordForm kind={kind} record={a} fixed={{ title: id }} />}
-          {a && <Delete kind="soa" record={a} label="Reopen" title={`Clear the answer for A.${id}?`} ask="The audit trail keeps what it said." yes="Clear it" />}
+          {!operator && <div className={s.act}><Denied label="Save" need="operator" primary /></div>}
+          {operator && <RecordForm kind={kind} record={a} fixed={{ title: id }} extra={a && <Delete kind="soa" record={a} label="Reopen" title={`Clear the answer for A.${id}?`} ask="The audit trail keeps what it said." yes="Clear it" quiet />} />}
         </div>
       </details>
     </li>
@@ -479,6 +481,34 @@ function Coverage({ id, framework, library }: { id: string; framework: string; l
 
 // My tasks
 
+const DUE_GROUPS = [["overdue", "Overdue"], ["soon", "Due soon"], ["later", "Later"], ["none", "No date"]] as const;
+
+/** Training and the tasks with this person's name, grouped by how near the date is. Each says what kind it is. */
+function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; tasks: MyTasks["tasks"]; busy: boolean; done: (id: string) => void }) {
+  const viewer = useCan("compliance", "viewer");
+  const rows = [
+    ...training.filter(t => !t.done).map(t => ({ key: `t${t.id}`, kind: "Training" as const, title: t.title, due: t.due ?? null, note: t.link, id: t.id, check: null as string | null, target: null as string | null })),
+    ...tasks.map(t => ({ key: `k${t.id}`, kind: "Scan task" as const, title: t.title, due: t.due, note: undefined, id: t.id, check: t.check, target: t.target })),
+  ];
+  const finished = training.filter(t => t.done);
+  return <>
+    {DUE_GROUPS.map(([g, name]) => { const list = rows.filter(x => dueGroup(x.due) === g).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")); return list.length > 0 && (
+      <div key={g} className={s.group}><h3>{name}<span>{list.length}</span></h3><ul className={s.list}>{list.map(x => (
+        <li key={x.key} className={s.risk}>
+          <div><span className={s.kind}>{x.kind}</span> <b>{x.title}</b>
+            {x.note && <p>{/^https?:\/\//.test(x.note) ? <a href={x.note} target="_blank" rel="noreferrer">{x.note}</a> : x.note}</p>}
+            <div className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</div></div>
+          {x.kind === "Training" ? <button type="button" className={s.btn} disabled={busy} onClick={() => done(x.id)}>I did this training</button>
+            : x.check && viewer ? <a className={s.btn} href={issueLink(x.check, x.target)}>Open the check</a> : <span />}
+        </li>
+      ))}</ul></div>
+    ); })}
+    {finished.length > 0 && <div className={s.group}><h3>Done<span>{finished.length}</span></h3><ul className={s.list}>{finished.map(t => (
+      <li key={t.id} className={s.risk}><div><span className={s.kind}>Training</span> <b>{t.title}</b></div><span className={s.badge} data-g="done">Done</span></li>
+    ))}</ul></div>}
+  </>;
+}
+
 export function Mine() {
   const q = useMine();
   const reviews = useMyReviews();
@@ -502,13 +532,7 @@ export function Mine() {
               </div>
             </details></li>
           ))}</ul></div>}
-          {training.length > 0 && <div className={s.group}><h3>Training</h3><ul className={s.list}>{training.map(t => (
-            <li key={t.id} className={s.risk}>
-              <div><b>{t.title}</b><p>{/^https?:\/\//.test(t.link ?? "") ? <a href={t.link} target="_blank" rel="noreferrer">{t.link}</a> : t.link}</p>{t.due && <span className={s.hint}>Due {day(t.due)}.</span>}</div>
-              {t.done ? <span className={s.badge} data-g="done">Done</span> : <button type="button" className={s.btn} disabled={accept.isPending} onClick={() => accept.mutate({ item: `training:${t.id}`, version: 1 })}>I did this training</button>}
-            </li>
-          ))}</ul></div>}
-          {tasks.length > 0 && <div className={s.group}><h3>Tasks with your name</h3><ul className={s.list}>{tasks.map(t => <li key={t.id} className={s.scan}><b>{t.title}</b><span>{t.due ? `Due ${day(t.due)}` : ""}</span></li>)}</ul></div>}
+          <Work training={training} tasks={tasks} busy={accept.isPending} done={id => accept.mutate({ item: `training:${id}`, version: 1 })} />
           <Failed error={reviews.error} />
           <MyReviews />
         </>;
