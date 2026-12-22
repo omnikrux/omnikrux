@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteGroup, groupDeleteReview } from "../api/client";
-import { NETWORK_MESSAGE, UNREADABLE_ANSWER } from "../api/query";
+import { NETWORK_MESSAGE, SLOW_MESSAGE, UNREADABLE_ANSWER } from "../api/query";
 import type { LinkOut, ProjectOut } from "../api/types";
 import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
 import {
@@ -13,7 +13,10 @@ import {
 } from "./api";
 import { emptyDashboard, newPanel, type DashboardSpec } from "./schema";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const link = (id: string): LinkOut => ({
   source_id: id, source_name: id, source_type: "prometheus", filter: "", filter_origin: "none", created_by_project: false,
@@ -161,6 +164,13 @@ describe("dashboard client", () => {
   it("an aborted request passes the abort through", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("aborted", "AbortError")));
     await expect(runBatch([])).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("a batch read that never answers ends with the not-answering message", async () => {
+    // the limit is a native timer that fake timers cannot move: hand over a limit that has already run out
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new DOMException("limit", "TimeoutError")));
+    vi.stubGlobal("fetch", vi.fn((_u: string, init: RequestInit) => init.signal?.aborted ? Promise.reject(init.signal.reason) : new Promise(() => {})));
+    expect((await refused(runBatch([]))).message).toBe(SLOW_MESSAGE);
   });
 
   it("runs a batch and reads label values for a project", async () => {

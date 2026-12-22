@@ -64,6 +64,13 @@ def actor_label(kind: str) -> str:
     return "a service" if kind in ("service", "role") else "a user"
 
 
+def title_of(d: Detection, rule) -> str:
+    """The catch-all Falco rule shows the alert's own rule name, so rows tell apart."""
+    if d.rule_id == "det.falco-other" and (d.fields or {}).get("falco_rule"):
+        return str(d.fields["falco_rule"])
+    return rule.title if rule else d.rule_id
+
+
 def out(d: Detection, hide: bool) -> dict:
     """The list shape. Viewers get "a user" or "a service" and no resource name of a cloud account."""
     rule = R.RULES.get(d.rule_id)
@@ -71,7 +78,7 @@ def out(d: Detection, hide: bool) -> dict:
     if hide and d.source == "cloud":
         place["resource"] = None
     return {"id": d.id, "time": utc(d.time).isoformat(), "rule_id": d.rule_id,
-            "rule_title": rule.title if rule else d.rule_id, "severity": d.severity, "source": d.source,
+            "rule_title": title_of(d, rule), "severity": d.severity, "source": d.source,
             "actor": actor_label(d.actor_kind) if hide else d.actor, "actor_kind": d.actor_kind,
             "place": place, "state": d.state, "finding_id": d.finding_id}  # fmt: skip
 

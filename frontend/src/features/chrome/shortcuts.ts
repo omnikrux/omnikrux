@@ -119,7 +119,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "scale", operator: true, scope: "row", kinds: SCALABLE, keys: ["s"], match: ["s"], label: "Scale", bar: "scale" },
   { id: "restart", operator: true, scope: "row", kinds: RESTARTABLE, keys: ["r"], match: ["r"], label: "Restart every pod", bar: "restart" },
   { id: "workloadLogs", scope: "row", kinds: RESTARTABLE, keys: ["l"], match: ["l"], label: "Logs of all its pods", bar: "logs" },
-  { id: "portForward", scope: "row", kinds: ["pods", "services"], keys: ["f"], match: ["f"], label: "Port-forward", bar: "port-forward" },
+  { id: "portForward", operator: true, scope: "row", kinds: ["pods", "services"], keys: ["f"], match: ["f"], label: "Port-forward", bar: "port-forward" },
   { id: "cordon", operator: true, scope: "row", kinds: ["nodes"], keys: ["c"], match: ["c"], label: "Cordon the node", bar: "cordon" },
   { id: "uncordon", operator: true, scope: "row", kinds: ["nodes"], keys: ["u"], match: ["u"], label: "Uncordon the node" },
   { id: "drain", operator: true, scope: "row", kinds: ["nodes"], keys: ["r"], match: ["r"], label: "Drain the node", bar: "drain" },

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, fail, getJson, postEmpty, postJson, putJson } from "../api/http";
 
@@ -70,7 +71,13 @@ const PROCESS = ["compliance", "process"];
 export const useLibrary = () => useQuery({ queryKey: ["compliance", "controls"], queryFn: () => getJson<Library>("/api/compliance/controls"), staleTime: Infinity });
 export interface ScanRunning { started_at: string; done: number; total: number; reading: string[] }
 /** What a scan in progress is reading; asked every second while `on`. */
-export const useScanRunning = (on: boolean) => useQuery({ queryKey: [...PROCESS, "running"], enabled: on, refetchInterval: 1000, queryFn: () => getJson<ScanRunning | null>("/api/compliance/scans/running") });
+/** Progress of the scan just started: what the cache holds from an earlier run is not shown. */
+export function useScanRunning(on: boolean) {
+  const since = useRef(0);
+  since.current = on ? since.current || Date.now() : 0;
+  const q = useQuery({ queryKey: [...PROCESS, "running"], enabled: on, refetchInterval: 1000, queryFn: () => getJson<ScanRunning | null>("/api/compliance/scans/running") });
+  return { data: q.dataUpdatedAt >= since.current ? q.data : undefined };
+}
 export const useProcess = () => useQuery({ queryKey: PROCESS, queryFn: () => getJson<Process>("/api/compliance/process") });
 export const useEvidence = (id: string | undefined) => useQuery({ queryKey: ["compliance", "scan", id], queryFn: () => getJson<Evidence>(`/api/compliance/scans/${encodeURIComponent(id!)}`), staleTime: Infinity, enabled: !!id });
 

@@ -215,13 +215,13 @@ async function failureOf(res: Response): Promise<DashboardRequestError> {
 
 /** One request; rejects with `DashboardRequestError`, an abort passes through unchanged. A 204
  * resolves to undefined. */
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, read = method === "GET"): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      signal: method === "GET" ? withLimit(signal) : signal, // a write may still be running on the server: never cut it short
+      signal: read ? withLimit(signal) : signal, // a write may still be running on the server: never cut it short
     });
   } catch (err) {
     if (isAbort(err)) throw err;
@@ -312,13 +312,13 @@ export function labelNames(
 /** Every query in one request; each item succeeds or fails on its own, in the order sent. At
  * most 64 items (see `runRequests` in runPanel.ts for more). */
 export async function runBatch(queries: QueryRequest[], signal?: AbortSignal): Promise<BatchItemOut[]> {
-  const out = await request<{ results: BatchItemOut[] }>("POST", "/query/batch", { queries }, signal);
+  const out = await request<{ results: BatchItemOut[] }>("POST", "/query/batch", { queries }, signal, true);
   return out.results;
 }
 
 /** Why a query that ran came back empty. A plain read: it changes nothing, so no mutation cache. */
 export const whyEmpty = (body: WhyEmptyIn, signal?: AbortSignal) =>
-  request<WhyEmptyOut>("POST", "/query/why-empty", body, signal);
+  request<WhyEmptyOut>("POST", "/query/why-empty", body, signal, true);
 
 // --- Hooks ------------------------------------------------------------------------------------
 
