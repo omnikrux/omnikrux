@@ -298,6 +298,21 @@ export const TerritoryTable = memo(function TerritoryTable({
     scrollPaddingStart: HEADER_HEIGHT,
     scrollPaddingEnd: endPadding,
   });
+  // The dock takes height from the table: keep the open row at the top so its details stay in view.
+  const openAt = open && selectedKey !== null ? indexByKey.get(selectedKey) : undefined;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el === null || openAt === undefined || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (el.clientHeight !== height) {
+        height = el.clientHeight;
+        virtualizer.scrollToIndex(openAt, { align: "start" });
+      }
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [openAt, virtualizer]);
   const now = new Date();
 
   const select = useCallback((row: ResourceRow) => {
