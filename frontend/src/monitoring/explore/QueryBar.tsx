@@ -131,12 +131,14 @@ function linesBody(lines: LinesRunState): ReactNode {
  */
 export const NO_SUCH_METRIC = "No metric named {name} in {source} for this project.";
 
-export function MetaLine({ state, expr, lines, missing, language, narrow = false }: {
+export function MetaLine({ state, expr, lines, missing, language, narrow = false, onCancel }: {
   state: ExploreRunState; expr: string; kind?: ExploreKind; lines?: LinesRunState; missing?: string | null;
   /** The source's language: the empty field's hint names what its list holds. */
   language?: "PromQL" | "LogQL";
   /** The list is behind its button, not on the left. */
   narrow?: boolean;
+  /** Stops the run on its way. */
+  onCancel?(): void;
 }) {
   const NO_QUERY_HINT = language === "LogQL" ? (narrow ? NO_LOG_QUERY_NARROW : NO_LOG_QUERY) : (narrow ? NO_QUERY_NARROW : NO_QUERY);
   let body: ReactNode = null;
@@ -188,6 +190,7 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
   return (
     <div className={s.metaRow}>
       {running && <span className={s.running} data-explore-running="">Running…</span>}
+      {running && onCancel && <button type="button" className={s.retry} onClick={onCancel}>Cancel</button>}
       <p className={`${s.meta} ${tone === "bad" ? s.metaBad : ""} ${running ? s.metaStale : ""}`} data-explore-meta="" aria-live="polite">
         {body}
       </p>

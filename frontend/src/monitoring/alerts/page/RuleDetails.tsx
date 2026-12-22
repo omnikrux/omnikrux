@@ -117,7 +117,7 @@ function checksWords(rule: RuleOut): string {
   return `${head} · ${wait === 0 ? "right away" : `fires after ${durationWords(wait)}`}`;
 }
 
-function checkedWords(rule: RuleOut): string {
+export function checkedWords(rule: RuleOut): string {
   // The oldest check of the places it runs: never a newer time than every place was read at.
   // A place never checked makes the rule not checked yet: no other time hides it.
   const times = rule.targets.filter((t) => !t.leaving).map((t) => t.last_eval_at);

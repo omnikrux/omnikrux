@@ -486,5 +486,8 @@ def test_a_broken_check_says_what_kind_of_fault_it_was():
 
     assert "connection to its source broke" in check_failed_words(ConnectionResetError("x"))
     assert "not in a shape" in check_failed_words(KeyError("x"))
+    assert "AttributeError" in check_failed_words(
+        AttributeError("x")
+    )  # our own bug, not the source's
     unexpected = check_failed_words(RuntimeError("secret detail"))
     assert "RuntimeError" in unexpected and "secret detail" not in unexpected

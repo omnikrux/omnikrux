@@ -67,6 +67,19 @@ describe("useExploreRun", () => {
     expect(runBatch).toHaveBeenCalledTimes(1);
   });
 
+  it("cancel stops a running query, aborts its request and shows no error", async () => {
+    let signal: AbortSignal | undefined;
+    runBatch.mockImplementation((_q, s) => { signal = s; return new Promise(() => {}); });
+    const { result } = renderHook(() => useExploreRun(input("up")));
+    await flush();
+    expect(result.current.state.status).toBe("running");
+    act(() => result.current.cancel());
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.state.status).toBe("idle");
+    expect(result.current.state.shown).toBe("idle");
+    expect(result.current.state.message).toBeNull();
+  });
+
   it("a query that runs only on request never runs as typed, and runs on request", async () => {
     runBatch.mockResolvedValue([ok(1)]);
     const broad = '{__name__=~"a|b.*"}';

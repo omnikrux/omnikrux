@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryFailure, runQuery, UNREADABLE_ANSWER } from "./query";
+import { QueryFailure, READ_LIMIT_MS, runQuery, UNREADABLE_ANSWER } from "./query";
 import type { QueryRequest, QueryResponse } from "./types";
 
 const req: QueryRequest = { source_id: "s1", project_id: "p1", kind: "instant", query: "up" };
@@ -64,5 +64,11 @@ describe("runQuery limit", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("timed out", "TimeoutError")));
     const slow = await runQuery(req).catch((e) => e);
     expect(slow).toMatchObject({ code: "network", message: "Monitoring is not answering. Check that it's running, then try again." });
+  });
+});
+
+describe("read limit", () => {
+  it("stays above the longest read a tool is given (30 s), so the tool's own words win", () => {
+    expect(READ_LIMIT_MS).toBeGreaterThan(30_000);
   });
 });

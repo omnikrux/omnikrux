@@ -100,7 +100,7 @@ def check_failed_words(exc: Exception) -> str:
     """One plain sentence for a check that broke inside OmniKrux: the kind of fault, never its text."""
     if isinstance(exc, OSError):
         cause = "the connection to its source broke"
-    elif isinstance(exc, (ValueError, KeyError, TypeError, AttributeError)):
+    elif isinstance(exc, (ValueError, KeyError)):
         cause = "the source's answer was not in a shape it could read"
     else:
         cause = f"of an unexpected fault ({type(exc).__name__})"

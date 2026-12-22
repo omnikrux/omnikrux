@@ -156,7 +156,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // A log query has no chart: only its lines run (below), and this run stays idle.
   // A PromQL selector without a metric name may read every series the tool has: it runs only on request.
   const broad = language === "PromQL" && kind === "metrics" && !holding && broadSelector(expr);
-  const { run, state } = useExploreRun({
+  const { run, cancel, state } = useExploreRun({
     project: projectOut, source, expr, range, kind, panelId, timeText: timeLabel(time), enabled: kind !== "logs" && !holding,
     manual: broad,
   });
@@ -486,7 +486,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const linesFor = linesKey({ project: projectOut, source: linesSource, query: linesQuery, range: linesRange });
   // A window belongs to the text, place and range it was chosen on: any change shows all again.
   const chosen = windowSel !== null && windowSel.key === linesFor ? windowSel.range : null;
-  const { state: lines, retry: retryLines } = useLinesRun({
+  const { state: lines, retry: retryLines, cancel: cancelLines } = useLinesRun({
     project: projectOut, source: linesSource, query: linesQuery, range: linesRange, window: chosen, timeText: timeLabel(time),
   });
   const linesCurrent = lines.key === linesFor
@@ -792,7 +792,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
               {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
-            <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+            <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={kind === "logs" ? cancelLines : cancel} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
             <div className={heldNote ? s.held : undefined} data-explore-held="">
               <p className={s.heldText} role="status">{heldNote ?? ""}</p>
