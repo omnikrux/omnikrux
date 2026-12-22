@@ -47,6 +47,28 @@ describe("FixFirst", () => {
     expect(screen.queryByText("EPSS 94%")).toBeNull();
     expect(screen.getByText("Exploit data not loaded yet.")).toBeTruthy();
   });
+  it("makes one row of equal findings on many pods, and every pod stays reachable", () => {
+    const pod = (n: string) => ({ ...fixFirst.items[0], id: `p-${n}`, check: "det.falco", title: "Falco: Warning and up", place: `kind-id/app/Pod/${n}`, why: [], fixable: false });
+    const p = show({ ...fixFirst, items: [{ ...pod("a"), members: [pod("a"), pod("b")] }, { ...fixFirst.items[1], place: "kind-id/app/Pod/c" }] });
+    expect(screen.getAllByRole("button", { name: /Falco: Warning and up, 2 pods/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Pod\/a/ })).toBeNull();
+    expect(screen.getByText("kind-id, app")).toBeTruthy(); // the cluster once, then its namespace
+    fireEvent.click(screen.getByRole("button", { name: /Falco: Warning and up, 2 pods/ }));
+    const members = screen.getByRole("list", { name: /every one/ });
+    expect(members.textContent).toContain("kind-id/app/Pod/a");
+    expect(members.textContent).toContain("kind-id/app/Pod/b");
+    fireEvent.click(screen.getAllByRole("button", { name: /Pod\/b/ })[0]);
+    expect(p.onExpand).toHaveBeenCalledWith("p-b");
+  });
+  it("groups cluster checks too: 12 pods are one row that names the cluster, an exposure row shows no internal key", () => {
+    const pod = (n: number) => ({ ...fixFirst.items[0], id: `c-${n}`, check: "clusters.workloads.host-path", title: "Mounts the host", place: `kind-id/ns${n % 3}/Pod/web-${n}`, why: [], fixable: false });
+    const all = Array.from({ length: 12 }, (_, n) => pod(n));
+    const key = { ...fixFirst.items[1], id: "x", check: "exposure.reachable", title: "Reachable", place: "kind-id x.example.test", path: "ep_e676e98c7e1d:CVE-1", why: [] };
+    show({ ...fixFirst, items: [{ ...all[0], members: all }, key] }, { names: new Map([["kind-id", "Dev cluster"]]) });
+    expect(screen.getByRole("button", { name: /Mounts the host, 12 pods/ })).toBeTruthy();
+    expect(screen.getByText("Dev cluster, 3 namespaces")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("ep_e676e98c7e1d");
+  });
   it("says what was read when nothing ranks", () => {
     show({ ...fixFirst, items: [] });
     expect(screen.getByText(/Nothing reachable and exploited found. Read: 3 repos./)).toBeTruthy();

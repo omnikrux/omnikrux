@@ -5,11 +5,13 @@ import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { useNeeds } from "../api/useNeeds";
 import { Briefing, FindingsTable } from "./Briefing";
+import type { Setup } from "./Home";
 import { Connections } from "./Connections";
 import { ConnectForm } from "./ConnectForm";
 import { FindingPage } from "./FindingPage";
 import type { Related } from "../design/Across";
 import { Layout, type Page } from "./Layout";
+import { SEVERITIES, type Severity } from "./model";
 import { DetectionsScreen } from "./detections/DetectionsScreen";
 import { SiemPage } from "./siem/SiemPage";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
@@ -33,7 +35,7 @@ import type { Gap } from "../design/Coverage";
 const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", "siem", "detections"] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
 const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
-const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string] } => {
+const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string]; severity?: Severity } => {
   const m = /^#\/secops\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
   if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]) };
   if (m?.[1] === "image" && m[2]) return { page: "image", id: decodeURIComponent(m[2]) };
@@ -41,7 +43,8 @@ const read = (hash: string): { page: Page; id?: string; finding?: string; pipeli
   const one = /^#\/secops\/pipeline\/([^/?]+)\/([^/?]+)/.exec(hash);
   if (one) return { page: "pipelines", pipeline: [decodeURIComponent(one[1]), decodeURIComponent(one[2])] };
   const page = PAGES.find(p => p === m?.[1]);
-  return { page: page ?? "overview" };
+  const severity = SEVERITIES.find(k => new RegExp(`[?&]severity=${k}(?:&|$)`).test(hash));
+  return { page: page ?? "overview", severity };
 };
 const go = (page: Page) => { location.hash = `#/secops/${page}`; };
 
@@ -79,17 +82,21 @@ export default function SecopsApp() {
   const sources = repos.data && open.data && [cl, identity, exposure, images].every(q => q.data || q.error)
     ? overviewSources(repos.data, connections, cl.data?.clusters ?? [], { places: identity.data?.places, exposure: exposure.data?.sources, images: images.data?.not_checked, down }) : undefined;
 
+  // Set up is what a source has to read at all; a source that failed to answer counts as set up, so it shows as not read.
+  const setup: Setup | undefined = sources && {
+    Code: connections.length > 0, Clusters: !!cl.error || (cl.data?.clusters?.length ?? 0) > 0, Identity: !!identity.error || (identity.data?.places?.length ?? 0) > 0,
+    Exposure: !!exposure.error || !!exposure.data?.sources?.repos?.read || !!exposure.data?.sources?.clusters?.length || !!exposure.data?.sources?.clouds?.length,
+    Images: !!images.error || (images.data?.images?.length ?? 0) > 0 || (images.data?.registries ?? 0) > 0,
+  };
   const needs = useNeeds("secops", "operator", "Security");
   const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, on the Connections page." : null);
-  const readOf = sources && { total: sources.total, read: sources.total - sources.gaps.filter(g => g.kind !== "partly").reduce((n, g) => n + (g.n ?? 1), 0) };
   let body;
-  if (loading) body = <p role="status" className={s.tiny}>Loading...</p>;
+  if (loading) body = at.page === "overview" && !at.finding ? <Briefing admin={admin} scan={scanView} top={<FixFirstBlock operator={operator} />} /> : <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
-  else if (at.page === "overview" && !at.finding && connections.length > 0 && open.isPending) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} sources={sources} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={admin ? () => go("connections") : undefined} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
-  else if (at.page === "findings") body = <AllFindings poll={running} />;
+    body = <Briefing admin={admin} scan={scanView} findings={open.data ? findings : undefined} truncated={open.data?.truncated} sources={sources} setup={setup} top={<FixFirstBlock operator={operator} />} />;
+  else if (at.page === "findings") body = <AllFindings poll={running} severity={at.severity} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;
   else if (at.page === "clusters") body = <ClustersScreen operator={operator} />;
@@ -105,7 +112,7 @@ export default function SecopsApp() {
   else if (at.page === "detections") body = <DetectionsScreen operator={operator} admin={admin} />;
 
   return (
-    <Layout page={at.page} scan={scanView} canScan={operator && connections.length > 0} why={noScan} read={readOf} admin={admin}
+    <Layout page={at.page} scan={scanView} canScan={operator && connections.length > 0} why={noScan} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
         // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
         clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0 || clf.data.findings.some(shown)) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>
@@ -117,17 +124,21 @@ export default function SecopsApp() {
 
 const clusterNames = (d?: { clusters: { id: string; name: string }[] }) => new Map(d?.clusters?.map(c => [c.id, c.name]));
 const STATUSES = ["open", "accepted", "fixed", "gone"] as const;
-function AllFindings({ poll }: { poll: boolean }) {
+function AllFindings({ poll, severity }: { poll: boolean; severity?: Severity }) {
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("open");
   const q = useFindings(status, poll);
   const names = clusterNames(useClusters().data);
-  const rows = (q.data?.findings ?? []).map(f => toFinding(f, Date.now(), names));
+  const rows = (q.data?.findings ?? []).map(f => toFinding(f, Date.now(), names)).filter(f => !severity || f.severity === severity);
+  const pick = (k?: Severity) => { location.hash = k ? `#/secops/findings?severity=${k}` : "#/secops/findings"; };
   return (
     <>
-      <Head title="Findings" action={<div className={s.seg} role="group" aria-label="Status">{STATUSES.map(x => <button key={x} aria-pressed={status === x} onClick={() => setStatus(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>}>
+      <Head title="Findings" action={<>
+        <div className={s.seg} role="group" aria-label="Severity">{[undefined, ...SEVERITIES].map(k => <button key={k ?? "all"} aria-pressed={severity === k} onClick={() => pick(k)}>{k ? k[0].toUpperCase() + k.slice(1) : "All"}</button>)}</div>
+        <div className={s.seg} role="group" aria-label="Status">{STATUSES.map(x => <button key={x} aria-pressed={status === x} onClick={() => setStatus(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>
+      </>}>
         Everything Security found, worst first.
       </Head>
-      {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p> : rows.length ? <FindingsTable findings={rows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} /> : <Empty title={`No ${status} findings`}>Nothing to show here.</Empty>}
+      {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p> : rows.length ? <FindingsTable findings={rows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} /> : <Empty title={`No ${severity ? `${severity} ` : ""}${status} findings`}>Nothing to show here.</Empty>}
       {q.data?.truncated && <p className={s.tiny}>Only the first 2000 are shown.</p>}
     </>
   );

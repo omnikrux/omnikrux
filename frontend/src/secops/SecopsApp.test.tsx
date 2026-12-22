@@ -35,7 +35,7 @@ describe("SecopsApp", () => {
   it("asks to connect a platform when none is connected", async () => {
     connections = [];
     show();
-    expect(await screen.findByText("No platform connected")).toBeTruthy();
+    expect(await screen.findByText(/No code platform connected/)).toBeTruthy();
     expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
   });
   it("says to add a connection only when the list is there and empty", async () => {
@@ -48,17 +48,30 @@ describe("SecopsApp", () => {
     await screen.findByText("Scan now");
     expect(screen.queryByText("Add a connection first, on the Connections page.")).toBeNull();
   });
-  it("puts the reason Scan now is off under the rows, readable, and offers no Connect button to a Viewer", async () => {
+  it("says why Scan now is off beside it, readable, and offers no Connect button to a Viewer", async () => {
     connections = [];
     grantsFixture.current = [{ app: "secops", role: "viewer", scope: {} }];
     show();
-    const note = await screen.findByRole("note");
-    expect(note.textContent).toMatch(/Add a connection first/); // written out under the rows, not in a tooltip
-    expect((screen.getByText("Scan now") as HTMLButtonElement).disabled).toBe(true);
+    const note = await screen.findByText(/Add a connection first/); // written out beside the button, which points to it
+    expect(note.closest("[role=status]")?.id).toBe("scan-state");
+    const scan = screen.getByText("Scan now") as HTMLButtonElement;
+    expect(scan.disabled).toBe(true);
+    expect(scan.getAttribute("aria-describedby")).toContain("scan-why");
     expect(screen.queryByText("Connect a platform")).toBeNull();
     expect(screen.getByText(/An admin connects the platforms/)).toBeTruthy();
   });
+  it("opens Findings with the severity from the address, and lets you change it", async () => {
+    location.hash = "#/secops/findings?severity=critical";
+    show();
+    expect(await screen.findByText("No critical open findings")).toBeTruthy();
+    expect(screen.queryByText("Container runs as root")).toBeNull();
+    expect(screen.getByRole("button", { name: "Critical" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    expect(location.hash).toBe("#/secops/findings?severity=high");
+    expect(await screen.findByText("Container runs as root")).toBeTruthy();
+  });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
+    location.hash = "#/secops/findings";
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));
     fireEvent.click(await screen.findByText("Open fix PR"));
@@ -66,6 +79,7 @@ describe("SecopsApp", () => {
     expect(calls.indexOf("POST /api/secops/findings/f1/fixes")).toBeLessThan(calls.indexOf("POST /api/secops/fixes/fx1/apply"));
   });
   it("stops with a plain reason when the token cannot write, and never applies", async () => {
+    location.hash = "#/secops/findings";
     plan = { id: "fx1", can_write: false };
     show();
     fireEvent.click(await screen.findByText("Container runs as root"));
