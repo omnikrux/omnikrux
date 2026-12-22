@@ -1,5 +1,4 @@
 /* The key strip along the bottom of the console (Territories mockup). */
-@media (max-width: 700px) { .keys { display: none; } }
 .keys {
   flex: none;
   display: flex;
@@ -9,6 +8,7 @@
   color: var(--okx-text-muted);
   font-size: 12px;
 }
+@media (max-width: 700px) { .keys { display: none; } }
 
 /* One row: an entry that does not fit wraps below and is clipped whole, so no word is ever cut. */
 .strip {

@@ -49,7 +49,6 @@ const OVERSCAN = 10;
 const MAX_DELETE_SELECTION = 50;
 const cutOffText = (n: number, of: number) => `${n} of ${of} selected, the most one batch can hold. Filter to reach the rest.`;
 const CHECKBOX_WIDTH = 28;
-const BULK_BAR_CLEARANCE = 80;
 
 export interface TerritoryTableProps {
   territories: Territory[];
@@ -233,8 +232,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   const cutOff = allChecked && deletableRows.size > MAX_DELETE_SELECTION;
   const atLimit = checked.length >= MAX_DELETE_SELECTION;
   const showCheckboxes = deletableRows.size > 0;
-  // Room to scroll past the bulk bar only while it is up.
-  const endPadding = checked.length > 0 ? BULK_BAR_CLEARANCE : 16;
+  const endPadding = 16;
   useLayoutEffect(() => {
     setMarked(old => {
       // A cluster that is resyncing hides its rows for a moment: its marks wait for the new snapshot.

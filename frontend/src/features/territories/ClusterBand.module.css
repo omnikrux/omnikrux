@@ -222,6 +222,9 @@
 }
 
 .details:hover { color: var(--ink); }
+/* The printed address opens the note on why it differs from the kubeconfig. */
+.address { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.address:hover { color: var(--ink); }
 
 /* The rest of a message opens on a line of its own; the band grows to hold it. */
 .tall { height: auto; min-height: 44px; padding-block: 8px; }

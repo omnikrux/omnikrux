@@ -119,6 +119,22 @@ describe("describe view", () => {
     expect(sidecar.queryByTestId("env-POD_NAMESPACE")).toBeNull();
   });
 
+  it("a container card opens its own logs, the previous run after a restart, and a shell", () => {
+    const logs = vi.fn<(c: string, previous?: boolean) => void>();
+    const shell = vi.fn<(c: string) => void>();
+    const crashed = container({ name: "web", state: "Running", state_class: "bad", restarts: 3 });
+    const fresh = container({ name: "side", state: "Running", state_class: "bad", restarts: 0 });
+    render(<DescribeView data={describeBody({ containers: [crashed, fresh] })} onContainerLogs={logs} onContainerShell={shell} />);
+    const web = within(screen.getByRole("article", { name: "Container web" }));
+    fireEvent.click(web.getByRole("button", { name: "Previous logs of web" }));
+    expect(logs).toHaveBeenLastCalledWith("web", true);
+    fireEvent.click(web.getByRole("button", { name: "Logs of web" }));
+    expect(logs).toHaveBeenLastCalledWith("web");
+    fireEvent.click(web.getByRole("button", { name: "Shell of web" }));
+    expect(shell).toHaveBeenCalledWith("web");
+    expect(within(screen.getByRole("article", { name: "Container side" })).queryByRole("button", { name: "Previous logs of side" })).toBeNull();
+  });
+
   it("marks init and ephemeral containers and shows their own environment", () => {
     render(
       <DescribeView
@@ -271,10 +287,10 @@ describe("metrics tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
     await screen.findByText("sidecar");
     expect(screen.getByText("payments-api")).toBeTruthy();
-    expect(screen.getByText("301 / 256 Mi")).toBeTruthy();
+    expect(screen.getByText("301 Mi")).toBeTruthy();
     expect(screen.getByLabelText("near its limit")).toBeTruthy();
     expect(screen.getByText("request 100m · limit 500m")).toBeTruthy();
-    expect(screen.getAllByText("no request or limit").length).toBe(2);
+    expect(screen.getAllByText("No limit set").length).toBe(2);
     expect(screen.getByText(/Measured (19|20|21)s ago over 15 s/)).toBeTruthy();
     expect(fetch.mock.calls.some(([u]) => u === "/api/clusters/c1/pods/payments/payments-api-1/metrics")).toBe(true);
   });
@@ -561,7 +577,8 @@ describe("resource inspector", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "Metrics" }));
     expect(await screen.findByText("950m")).toBeTruthy();
-    expect(screen.getByText("allocatable 1900m · capacity 2000m")).toBeTruthy();
+    expect(screen.getByText("allocatable 1900m")).toBeTruthy();
+    expect(screen.getByText("capacity 2000m")).toBeTruthy();
     expect(fetch.mock.calls.some(([u]) => u === "/api/clusters/c1/nodes/aks-np1-03/metrics")).toBe(true);
   });
 });

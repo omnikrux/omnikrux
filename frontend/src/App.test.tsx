@@ -392,7 +392,6 @@ describe("Console dock wiring", () => {
 
   it("l opens the selected pod's logs, p its previous run, both labelled with the cluster", async () => {
     renderConsole();
-    expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();
     const row = (await screen.findByText("crasher-1")).closest<HTMLElement>('[role="row"]')!;
     row.focus();
     fireEvent.keyDown(row, { key: "l" });

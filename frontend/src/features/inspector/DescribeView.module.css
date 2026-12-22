@@ -1,7 +1,7 @@
 /* Three columns, as in the mockup: pod facts, containers, events. */
 .desc {
   display: grid;
-  grid-template-columns: 265px minmax(0, 1fr) 290px;
+  grid-template-columns: 320px minmax(0, 1fr) 380px;
 }
 
 .col {
@@ -15,7 +15,8 @@
   border-right: 0;
 }
 
-@container (max-width: 920px) {
+/* One column when the middle one would drop below 420px (320 + 380 + 420). */
+@container (max-width: 1120px) {
   .desc { grid-template-columns: minmax(0, 1fr); }
   .col { border-right: 0; }
   .col + .col { border-top: 1px solid var(--rule); }
@@ -24,7 +25,7 @@
 .h {
   margin: 0 0 10px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 650;
   color: var(--ink);
 }
 
@@ -75,6 +76,17 @@
   text-underline-offset: 2px;
 }
 
+/* The node row: the value, and a small button at the right edge. */
+.nodeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nodeRow .ctrAct {
+  flex: none;
+}
+
 /* Resource conditions can supply a semantic tone. Pod chips use their raw status. */
 .conds,
 .tags {
@@ -87,6 +99,7 @@
 
 .conds {
   gap: 6px;
+  align-items: flex-start;
 }
 
 .cond {
@@ -100,6 +113,24 @@
   color: var(--ink-2);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* A failing chip says why under its name, in words. */
+.cond.failing {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  white-space: normal;
+}
+
+.why {
+  flex-basis: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .mark {
@@ -136,7 +167,7 @@
   background: var(--surf-2);
   color: var(--ink-2);
   font-family: var(--okx-font-code);
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -169,35 +200,42 @@
 }
 
 .ctrHead {
-  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  background: var(--surf);
+}
+
+/* The fold button is the name and the image; the buttons and the state stand beside it, not inside it. */
+.ctrFold {
+  flex: 1 1 160px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 3px 0;
   border: 0;
-  background: var(--surf);
+  background: none;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.ctrHead:hover {
-  background: color-mix(in srgb, var(--surf-2) 60%, var(--surf));
+.ctrFold:hover .ctrName {
+  text-decoration: underline;
 }
 
-.ctrHead:focus-visible {
+.ctrFold:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 /* Folded: header only, on the inspector's own background. */
 .mini .ctrHead {
   background: transparent;
-}
-
-.mini .ctrHead:hover {
-  background: color-mix(in srgb, var(--surf) 60%, transparent);
 }
 
 .ctrName {
@@ -211,7 +249,7 @@
   border-radius: 5px;
   background: var(--surf-2);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -221,7 +259,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .ctrState {
@@ -237,7 +275,8 @@
 }
 
 .ctrKv {
-  grid-template-columns: 88px minmax(0, 1fr);
+  align-content: start;
+  grid-template-columns: 104px minmax(0, 1fr);
   padding: 10px 12px;
 }
 
@@ -273,7 +312,7 @@
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .envs,
@@ -350,4 +389,39 @@
 .volType {
   color: var(--ink-3);
   font-size: 12px;
+}
+
+/* Logs, Previous logs and Shell for one container, in its head, folded or open. */
+.ctrActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ctrAct {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--surf);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ctrAct:hover:not(:disabled) {
+  border-color: var(--ink-3);
+}
+
+.ctrAct:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ctrAct:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+  opacity: 0.55;
 }

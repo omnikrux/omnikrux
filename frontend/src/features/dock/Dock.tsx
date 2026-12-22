@@ -237,7 +237,7 @@ export const Dock = memo(function Dock({
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  // The dock is drawn within 70% of the window as it is now; the chosen height comes back when it grows.
+  // The dock is drawn within 55% of the window as it is now; the chosen height comes back when it grows.
   useEffect(() => {
     const onResize = () => setViewport({ height: window.innerHeight, width: window.innerWidth });
     window.addEventListener("resize", onResize);

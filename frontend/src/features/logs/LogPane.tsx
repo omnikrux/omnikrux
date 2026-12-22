@@ -76,6 +76,31 @@ function Highlighted({ text, query, caseSensitive }: { text: string; query: stri
   return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
+/** The level word, only where a level stands in a line: after up to two date or time tokens, in brackets in any case, or as level=error. */
+const TIME_TOKEN = /^\[?\d[\d:./,TZ+-]*\]?$/;
+const LEVEL_WORD = /^(\[)?(ERROR|WARN|WARNING|error|warn|warning)(?=\]|\s|$)/;
+const LEVEL_EQ = /(^|\s)(level=)(error|warn|warning)(?=\s|$)/i;
+export function splitLevel(text: string): { head: string; word: string; rest: string } | null {
+  let at = 0;
+  for (let n = 0; n <= 2; n++) {
+    const m = LEVEL_WORD.exec(text.slice(at));
+    if (m) {
+      const upper = m[2] === m[2].toUpperCase();
+      if (m[1] || upper) {
+        const head = text.slice(0, at) + (m[1] ?? "");
+        return { head, word: m[2], rest: text.slice(head.length + m[2].length) };
+      }
+    }
+    const token = /^(\S+)\s+/.exec(text.slice(at));
+    if (!token || !TIME_TOKEN.test(token[1])) break;
+    at += token[0].length;
+  }
+  const eq = LEVEL_EQ.exec(text);
+  if (!eq) return null;
+  const head = text.slice(0, eq.index + eq[1].length + eq[2].length);
+  return { head, word: eq[3], rest: text.slice(head.length + eq[3].length) };
+}
+
 const Row = memo(function Row({
   item,
   timestamps,
@@ -90,16 +115,28 @@ const Row = memo(function Row({
   caseSensitive: boolean;
 }) {
   if (isMarker(item)) return <span className={s.sepText}>{item.marker}</span>;
+  // While a search is on the line is drawn whole, so a match that crosses the level word still shows.
+  const level = query === "" ? splitLevel(item.text) : null;
   return (
     <>
       {timestamps && (
-        <span className={s.ts} title={item.ts ?? undefined}>
+        <span className={s.ts} title={item.ts ? `${item.ts} (UTC)` : undefined}>
           {item.ts === null ? "" : formatTs(item.ts)}
         </span>
       )}
       {showPod && <span className={s.pod} title={item.pod}>{item.pod}</span>}
       <span className={s.text}>
-        <Highlighted text={item.text} query={query} caseSensitive={caseSensitive} />
+        {level ? (
+          <>
+            <Highlighted text={level.head} query={query} caseSensitive={caseSensitive} />
+            <span className={/^err/i.test(level.word) ? s.lvlErr : s.lvlWarn}>
+              <Highlighted text={level.word} query={query} caseSensitive={caseSensitive} />
+            </span>
+            <Highlighted text={level.rest} query={query} caseSensitive={caseSensitive} />
+          </>
+        ) : (
+          <Highlighted text={item.text} query={query} caseSensitive={caseSensitive} />
+        )}
       </span>
     </>
   );
@@ -148,7 +185,7 @@ function StatusLine({ status, message, previous, retry, current }: {
     return <div className={`${s.foot} ${s.footWarn}`} role="status">{message}</div>;
   }
   if (status === "ended") {
-    const end = previous ? "End of the previous run's log." : "The log stream ended.";
+    const end = previous ? "Previous run: it has ended, nothing to follow." : "The log stream ended.";
     return <div className={s.foot} role="status">{message ? `${end} ${message}` : end}</div>;
   }
   return null;
@@ -420,6 +457,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
 
   return (
     <section className={s.pane} aria-label={`Logs for ${target}`} onKeyDown={onPaneKey}>
+      <div className={s.top}>
       <header className={s.head}>
         <ProviderBadge provider={session.provider} />
         <span className={s.where}>
@@ -427,6 +465,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           {session.containers.length > 1 ? (
             <select
               aria-label="Container"
+              title={container ?? undefined}
               className={s.pick}
               value={container ?? ""}
               onChange={(e) => setContainer(e.target.value)}
@@ -437,14 +476,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
             container && <span className={s.one}>({container})</span>
           )}
         </span>
-        {href && (
-          <a className={s.btn} href={href} download>
-            Download
-          </a>
-        )}
       </header>
-      {/* Always there (empty, it takes no room), so a new note is announced. */}
-      <p className={s.note} role="status">{note}</p>
 
       <div className={s.bar}>
         <div className={`${s.search}${query ? ` ${s.searching}` : ""}`}>
@@ -488,7 +520,15 @@ export function LogPane({ session, active = true, visible = true, note = null }:
           disabled={previous} title={previous ? "A previous run has ended: there is nothing to follow." : undefined} />
         <Toggle label="Timestamps (UTC)" on={timestamps} onChange={setTimestamps} />
         <Toggle label="Wrap" on={wrap} onChange={setWrap} />
+        {href && (
+          <a className={s.btn} href={href} download>
+            Download
+          </a>
+        )}
       </div>
+      </div>
+      {/* Always there (empty, it takes no room), so a new note is announced. */}
+      <p className={s.note} role="status">{note}</p>
 
       {buffer.evicted > 0 && (
         <div className={s.notice}>

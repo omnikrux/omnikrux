@@ -38,10 +38,12 @@ const MARK: Record<string, string> = { True: "✓", False: "✕" };
 
 function ConditionChip({ c }: { c: Condition }) {
   const why = [c.reason, c.message].filter(Boolean).join(": ");
+  const failing = c.status !== "True";
   return (
-    <li className={s.cond} data-status={c.status} title={why || `${c.type}: ${c.status}`}>
+    <li className={`${s.cond}${failing && why ? ` ${s.failing}` : ""}`} data-status={c.status} title={why || `${c.type}: ${c.status}`}>
       <span className={s.mark} aria-hidden="true">{MARK[c.status] ?? "?"}</span>
       <span data-status={c.status}>{conditionLabel(c.type)}</span>
+      {failing && why && <span className={s.why}>{why}</span>}
     </li>
   );
 }
@@ -49,6 +51,11 @@ function ConditionChip({ c }: { c: Condition }) {
 interface Actions {
   onNodeShell?: (node: string) => void;
   onOwnerLogs?: (owner: OwnerRef) => void;
+  /** A container card's own buttons: its logs (the run before the last restart when `previous`) and a shell in it. */
+  onContainerLogs?: (container: string, previous?: boolean) => void;
+  onContainerShell?: (container: string) => void;
+  /** Why the shell is off for this person (a Viewer), shown on the button. */
+  shellOff?: string | null;
   /** Jump to an object the pod points at; without it, names are plain text. */
   onLink?: (link: Link) => void;
 }
@@ -75,7 +82,7 @@ function Volumes({ volumes, onLink }: { volumes: Volume[]; onLink?: (link: Link)
   );
 }
 
-function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: PodDescribe; now: Date } & Actions) {
+function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink, shellOff }: { data: PodDescribe; now: Date } & Actions) {
   const { pod } = data;
   const owner = pod.owner;
   const labels = Object.entries(data.labels);
@@ -87,10 +94,10 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: Pod
         <dt>Status</dt>
         <dd><Status label={pod.status} cls={pod.status_class} /></dd>
         <dt>Node</dt>
-        <dd title={pod.node ?? undefined}>
+        <dd title={pod.node ?? undefined} className={s.nodeRow}>
           {pod.node ? <Linked text={pod.node} link={pod.node_link} onLink={onLink} /> : <span>{UNKNOWN}</span>}
           {pod.node && onNodeShell && (
-            <button type="button" className={s.link} onClick={() => onNodeShell(pod.node!)}>Node shell</button>
+            <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} onClick={() => onNodeShell(pod.node!)}>Node shell</button>
           )}
         </dd>
         <dt>Pod IP</dt>
@@ -115,7 +122,7 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: Pod
       </dl>
       {data.conditions.length > 0 && (
         <ul className={s.conds} aria-label="Conditions">
-          {data.conditions.map((c) => <ConditionChip key={c.type} c={c} />)}
+          {[...data.conditions].sort((a, b) => Number(a.status === "True") - Number(b.status === "True")).map((c) => <ConditionChip key={c.type} c={c} />)}
         </ul>
       )}
       {data.volumes.length > 0 && <Volumes volumes={data.volumes} onLink={onLink} />}
@@ -136,7 +143,7 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: Pod
   );
 }
 
-const RESOURCE_LABEL: Record<string, string> = { cpu: "CPU req/lim", memory: "Mem req/lim" };
+const RESOURCE_LABEL: Record<string, string> = { cpu: "CPU", memory: "Memory" };
 
 function resourceKeys(c: ContainerInfo): string[] {
   const rest = new Set([...Object.keys(c.requests), ...Object.keys(c.limits)]);
@@ -147,14 +154,15 @@ function resourceKeys(c: ContainerInfo): string[] {
 
 function Resource({ c, k }: { c: ContainerInfo; k: string }) {
   const hit = c.limit_hit.includes(k);
+  const name = RESOURCE_LABEL[k] ?? k;
   return (
     <>
-      <dt>{RESOURCE_LABEL[k] ?? `${k} req/lim`}</dt>
+      <dt>{name} request</dt>
+      <dd className={s.num}>{c.requests[k] ?? "Not set"}</dd>
+      <dt>{name} limit</dt>
       <dd className={s.num}>
-        <span>{c.requests[k] ?? "none"}</span>
-        {" / "}
         <span className={hit ? s.over : undefined} data-tone={hit ? "bad" : undefined} title={hit ? "This container ran into this limit" : undefined}>
-          {c.limits[k] ?? "none"}
+          {c.limits[k] ?? "Not set"}
         </span>
       </dd>
     </>
@@ -182,20 +190,34 @@ function Env({ e, onLink }: { e: EnvVar; onLink?: (link: Link) => void }) {
 type ContainerKind = "init" | "ephemeral" | null;
 const KIND_TAG: Record<Exclude<ContainerKind, null>, string> = { init: "Init", ephemeral: "Ephemeral" };
 
-function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: ContainerKind; now: Date; onLink?: (link: Link) => void }) {
+function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell, shellOff }: { c: ContainerInfo; kind: ContainerKind; now: Date } & Pick<Actions, "onLink" | "onContainerLogs" | "onContainerShell" | "shellOff">) {
   // Healthy containers start folded to their header, as in the mockup; anything worth a look starts open.
   const troubled = c.state_class === "bad" || c.state_class === "warn" || c.restarts > 0 || c.limit_hit.length > 0;
   const [open, setOpen] = useState(troubled);
-  const lastBad = failedTermination(c.last_state);
+  // Old trouble stops shouting once the container runs and is ready again.
+  const lastBad = failedTermination(c.last_state) && !(c.state === "Running" && c.ready);
   const probes = Object.entries(c.probes);
   return (
     <article className={`${s.ctr}${open ? "" : ` ${s.mini}`}`} data-testid={`ctr-${c.name}`} aria-label={`Container ${c.name}`}>
-      <button type="button" className={s.ctrHead} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <b className={s.ctrName}>{c.name}</b>
-        {kind && <span className={s.kindTag}>{KIND_TAG[kind]}</span>}
-        <span className={`${s.img} mono`} title={c.image}>{c.image}</span>
+      <div className={s.ctrHead}>
+        <button type="button" className={s.ctrFold} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <b className={s.ctrName}>{c.name}</b>
+          {kind && <span className={s.kindTag}>{KIND_TAG[kind]}</span>}
+          <span className={`${s.img} mono`} title={c.image}>{c.image}</span>
+        </button>
+        {(onContainerLogs || onContainerShell) && (
+          <div className={s.ctrActs}>
+            {onContainerLogs && <button type="button" className={s.ctrAct} aria-label={`Logs of ${c.name}`} onClick={() => onContainerLogs(c.name)}>Logs</button>}
+            {onContainerLogs && c.restarts > 0 && (
+              <button type="button" className={s.ctrAct} aria-label={`Previous logs of ${c.name}`} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
+            )}
+            {onContainerShell && c.state === "Running" && (
+              <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} aria-label={`Shell of ${c.name}`} onClick={() => onContainerShell(c.name)}>Shell</button>
+            )}
+          </div>
+        )}
         <span className={s.ctrState}><Status label={c.state} cls={c.state_class} /></span>
-      </button>
+      </div>
       {open && (
         <div className={s.ctrBody}>
           <dl className={`${s.kv} ${s.ctrKv}`}>
@@ -252,7 +274,7 @@ function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: Conta
  * `onNodeShell` / `onOwnerLogs` add "Node shell" by the node and "All pods' logs" by the owner;
  * `onLink` makes the owner, node, service account, env sources and volumes links.
  */
-export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink }: { data: PodDescribe } & Actions) {
+export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContainerLogs, onContainerShell, shellOff }: { data: PodDescribe } & Actions) {
   const now = useNow(60_000);
   const containers: [ContainerInfo, ContainerKind][] = [
     ...data.init_containers.map((c): [ContainerInfo, ContainerKind] => [c, "init"]),
@@ -261,13 +283,13 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink }: { data:
   ];
   return (
     <div className={s.desc}>
-      <PodSection data={data} now={now} onNodeShell={onNodeShell} onOwnerLogs={onOwnerLogs} onLink={onLink} />
+      <PodSection data={data} now={now} onNodeShell={onNodeShell} onOwnerLogs={onOwnerLogs} onLink={onLink} shellOff={shellOff} />
       <section className={s.col} aria-label="Containers">
         <h5 className={s.h}>Containers</h5>
         {containers.length === 0 ? (
           <p className={s.none}>No containers</p>
         ) : (
-          containers.map(([c, kind]) => <ContainerCard key={`${kind ?? "main"}:${c.name}`} c={c} kind={kind} now={now} onLink={onLink} />)
+          containers.map(([c, kind]) => <ContainerCard key={`${kind ?? "main"}:${c.name}`} c={c} kind={kind} now={now} onLink={onLink} onContainerLogs={onContainerLogs} onContainerShell={onContainerShell} shellOff={shellOff} />)
         )}
       </section>
       <section className={s.col} aria-label="Events">

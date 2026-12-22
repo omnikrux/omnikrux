@@ -105,7 +105,7 @@ export default function SecopsApp() {
   else if (at.page === "detections") body = <DetectionsScreen operator={operator} admin={admin} />;
 
   return (
-    <Layout page={at.page} onPage={go} scan={scanView} canScan={operator && connections.length > 0} why={noScan} read={readOf} admin={admin}
+    <Layout page={at.page} scan={scanView} canScan={operator && connections.length > 0} why={noScan} read={readOf} admin={admin}
       counts={{ findings: connections.length && open.data ? findings.length : null, repos: connections.length && repos.data ? repoRows.length : null,
         // Nothing to read from yet: no number, so the menu says it is not set up instead of showing a zero.
         clusters: cl.data && clf.data && (!cl.data.no_cluster || cl.data.sources.repos > 0 || clf.data.findings.some(shown)) ? `${clf.data.findings.filter(shown).length}${clf.data.truncated ? "+" : ""}` : null }} onScan={() => scan.mutate(undefined)}>

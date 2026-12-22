@@ -140,8 +140,9 @@ export function ClusterBand({
       <div role="rowheader" aria-colspan={columnCount} className={s.cell}>
         <ProviderBadge provider={provider} large />
         <b className={s.name} title={cluster.name}>{cluster.name}</b>
-        {addressNote && <button type="button" className={s.details} aria-expanded={shown === "address"} onClick={() => toggle("address")}>Address</button>}
-        {loc && <span className={s.loc} title={loc}>{loc}</span>}
+        {loc && (addressNote
+          ? <button type="button" className={`${s.loc} ${s.address}`} aria-label="Why this address" title={loc} aria-expanded={shown === "address"} onClick={() => toggle("address")}>{loc}</button>
+          : <span className={s.loc} title={loc}>{loc}</span>)}
         {version && <span className={s.loc} title={version}>{version}</span>}
         {pools && <span className={s.loc} title={poolsTitle(cluster, pools)}>{pools}</span>}
         {cluster.environment === "production" && <span className={`${s.env} ${s.prod}`}>Production</span>}

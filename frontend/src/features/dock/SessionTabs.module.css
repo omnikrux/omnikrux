@@ -62,6 +62,7 @@
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -76,7 +77,7 @@
   flex: none;
   height: 17px;
   padding: 0 5px;
-  font-size: 9.5px;
+  font-size: 12px;
 }
 
 .kind {
@@ -94,14 +95,14 @@
   border-radius: 4px;
   background: var(--surf-2);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* The follow log's marker: lilac while it follows, grey while it holds its last pod. */
 .follow {
   flex: none;
   color: var(--focus);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -111,7 +112,7 @@
 
 .pin {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* Ellipsized, but about ten letters always show. */

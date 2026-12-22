@@ -371,3 +371,10 @@ def test_scheduling_gate_has_its_own_words():
         },
     }
     assert pod_row(pod, "c").columns["status_reason"] == "held by a scheduling gate"
+def test_a_pod_that_has_not_started_says_zero_of_its_containers_not_zero_of_zero():
+    pod = {
+        "metadata": {"name": "p", "namespace": "ns"},
+        "spec": {"containers": [{"name": "a"}, {"name": "b"}]},
+        "status": {"phase": "Pending"},
+    }
+    assert pod_row(pod, "c1").columns["ready"] == "0/2"

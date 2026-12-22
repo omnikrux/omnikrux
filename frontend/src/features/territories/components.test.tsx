@@ -186,10 +186,10 @@ describe("cluster band copy", () => {
     expect(screen.getByText("host.docker.internal:6443")).toBeTruthy();
     const name = screen.getByText("aks-prod-weu");
     expect(name.getAttribute("title")).toBe("aks-prod-weu");
-    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Why this address" }));
     expect(screen.getByRole("note").textContent).toContain("127.0.0.1:6443");
     rerender(<ClusterBand t={terr({ cluster: cluster({ original_server: null }) })} kind={PODS} onRetry={() => {}} />);
-    expect(screen.queryByRole("button", { name: "Address" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Why this address" })).toBeNull();
     expect(screen.getByText("weu.azmk8s.io")).toBeTruthy();
   });
   it("all healthy, development tag", () => {

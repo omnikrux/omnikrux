@@ -3,7 +3,7 @@ import type { Cluster, LogSession, ShellSession } from "../../api/types";
 export type SessionKind = "logs" | "shell";
 export type DockLayout = "single" | "split";
 /** Why the follow log still shows its last pod: the selected row isn't a pod, nothing is selected, or the pod is gone. */
-export type FollowHold = "notPod" | "noSelection" | "gone";
+export type FollowHold = "notPod" | `workload:${string}` | "noSelection" | "gone";
 
 /** One tab in the dock: a log stream or a shell, always tied to its cluster. */
 export interface Session {
@@ -44,7 +44,7 @@ export interface DockState {
   /** The open session focused just before the current one. */
   previous: string | null;
   layout: DockLayout;
-  /** The dock's chosen height in pixels while it has sessions; drawn at most 70% of the window. */
+  /** The dock's chosen height in pixels while it has sessions; drawn at most 55% of the window; 0 until chosen. */
   height: number;
 }
 
@@ -75,14 +75,17 @@ export type DockAction =
   | { type: "resize"; height: number; viewport: number };
 
 export const MIN_HEIGHT = 120;
-export const MAX_SHARE = 0.7;
-export const DEFAULT_HEIGHT = 340;
+export const MAX_SHARE = 0.55;
+/** 0 means "not chosen": the dock opens at 28% of the window (at least 180 px), so the open details keep their room. */
+export const DEFAULT_HEIGHT = 0;
+const DEFAULT_SHARE = 0.28;
+const DEFAULT_MIN = 180;
 export const HEIGHT_KEY = "omnikrux.dock.height";
 
-/** Between 120 px and 70% of the viewport (but never below 120 px, however small the window). */
+/** Between 120 px and 55% of the viewport (but never below 120 px, however small the window). A chosen height is only fitted to that limit. */
 export function clampHeight(height: number, viewport: number): number {
   const max = Math.max(MIN_HEIGHT, Math.floor(viewport * MAX_SHARE));
-  if (!Number.isFinite(height)) return Math.min(DEFAULT_HEIGHT, max);
+  if (!(height > 0)) return Math.min(max, Math.max(DEFAULT_MIN, Math.round(viewport * DEFAULT_SHARE)));
   return Math.round(Math.min(max, Math.max(MIN_HEIGHT, height)));
 }
 
@@ -99,7 +102,7 @@ export function loadHeight(): number {
     // private window, blocked storage
   }
   const n = saved === null ? Number.NaN : Number(saved);
-  return Math.round(Math.max(MIN_HEIGHT, Number.isFinite(n) ? n : DEFAULT_HEIGHT));
+  return Number.isFinite(n) ? Math.round(Math.max(MIN_HEIGHT, n)) : DEFAULT_HEIGHT;
 }
 
 export function saveHeight(height: number): void {
