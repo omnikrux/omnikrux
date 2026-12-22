@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { failure } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
@@ -10,9 +10,15 @@ import { YamlEditor } from "../actions/YamlEditor";
 import { capsOf, isEditable, toolShortcut } from "../chrome/shortcuts";
 import { ForwardDialog } from "../portforward/ForwardDialog";
 import { PORT_FORWARDS_KEY, usePortForwards } from "../portforward/usePortForwards";
+import { CopyButton } from "./CopyButton";
 import { textColumn } from "../territories/model";
 import k from "../chrome/key.module.css";
 import s from "./Inspector.module.css";
+
+/** What the line under the toolbar says: a change's outcome, or a port-forward (running, then stopped). */
+type Said = Omit<ActionOutcome, "tone"> & { tone: ActionOutcome["tone"] | "neutral"; forward?: ForwardOut };
+/** A stopped port-forward's line goes away by itself after this long, unless the pointer or focus is on it. */
+const STOPPED_LINE_MS = 8000;
 
 /**
  * A key press on the row (or a palette command) that asks the details for something: a change tool,
@@ -82,7 +88,7 @@ export function useTools({
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const [outcome, setOutcome] = useState<Said | null>(null);
   const said = useRef<HTMLParagraphElement>(null);
   /** What had focus when the open form or editor was asked for: where focus goes back when it closes. */
   const opener = useRef<Element | null>(null);
@@ -97,15 +103,24 @@ export function useTools({
   const [forwardId, setForwardId] = useState<string | null>(null);
   const forwardSeen = useRef(false);
   const queryClient = useQueryClient();
-  const forwards = usePortForwards(forwardId !== null, forwardId !== null).query.data;
+  const { query: forwardsQuery, stop: stopForward } = usePortForwards(forwardId !== null, forwardId !== null);
+  const forwards = forwardsQuery.data;
+  const [stopping, setStopping] = useState(false);
+  const [held, setHeld] = useState(false);
   useEffect(() => {
     if (forwardId === null) return;
     if (forwards?.some((f) => f.id === forwardId)) forwardSeen.current = true;
     else if (forwardSeen.current) {
       setForwardId(null);
-      setOutcome({ message: "That port-forward has stopped.", tone: "ok" });
+      setOutcome({ message: "That port-forward has stopped.", tone: "neutral" });
     }
   }, [forwardId, forwards]);
+  // The stopped line leaves on its own, but not from under the pointer or the focus.
+  useEffect(() => {
+    if (outcome?.tone !== "neutral" || held) return;
+    const timer = setTimeout(() => setOutcome(null), STOPPED_LINE_MS);
+    return () => clearTimeout(timer);
+  }, [outcome, held]);
 
   // A plan that returns after a pane loses focus must not open a dialog over the active pane.
   const identity = `${row.cluster_id}\n${kindKey}\n${row.uid}`;
@@ -165,7 +180,7 @@ export function useTools({
   // What a change did takes focus only when focus was lost with the dialog or form that went (the
   // button that started it is gone): never pulled from wherever you have moved since.
   // Checked once the line is shown (a form closing after the apply shows it a render later).
-  const focusedFor = useRef<ActionOutcome | null>(null);
+  const focusedFor = useRef<Said | null>(null);
   useEffect(() => {
     if (outcome === null || said.current === null || focusedFor.current === outcome) return;
     focusedFor.current = outcome;
@@ -260,13 +275,15 @@ export function useTools({
     run(id as ToolId);
   };
 
-  const buttons: ReactNode = tools.map((tool) => {
+  const firstRed = tools.findIndex((t) => t === "delete" || t === "evict");
+  const buttons: ReactNode = tools.map((tool, i) => {
     // A delete review can restore its opener only while the button remains focusable.
     const reviewingDelete = tool === "delete" && busy === tool;
     const caps = tool === "rollback" || tool === "evict" ? [] : capsOf(tool);
     return (
+      <Fragment key={tool}>
+        {i === firstRed && (i > 0 || kindKey === "pods") && <span className={s.sep} aria-hidden="true" />}
       <button
-        key={tool}
         type="button"
         className={`${s.btn}${tool === "delete" || tool === "evict" ? ` ${s.danger}` : ""}`}
         disabled={denied !== null || (busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
@@ -282,6 +299,7 @@ export function useTools({
           </span>
         ))}
       </button>
+      </Fragment>
     );
   });
 
@@ -318,9 +336,34 @@ export function useTools({
     );
   } else if (outcome && open === null) {
     strip = (
-      <p ref={said} className={s.outcome} data-tone={outcome.tone} role="status" tabIndex={-1} data-focus-after="">
-        {outcome.message}
-      </p>
+      <div
+        className={s.outcomeRow}
+        data-tone={outcome.tone}
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+      >
+        <p ref={said} className={s.outcome} data-tone={outcome.tone} role="status" tabIndex={-1} data-focus-after="">
+          {outcome.message}
+        </p>
+        {outcome.forward && (
+          <span className={s.outcomeActions}>
+            <CopyButton text={outcome.forward.address} label="Copy address" className={s.btn} />
+            <button
+              type="button"
+              className={s.btn}
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true);
+                stopForward(outcome.forward!.id).catch(() => setError("That port-forward could not be stopped. Try again from the port-forwards menu.")).finally(() => setStopping(false));
+              }}
+            >
+              Stop
+            </button>
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -345,8 +388,9 @@ export function useTools({
           forwardSeen.current = true;
           setForwardId(forward.id);
           setOutcome({
-            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://${forward.address} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`} Stop it from the port-forwards menu at the top.`,
+            message: `Forwarding port ${forward.remote_port} of ${forward.kind} ${forward.name}. ${forward.published ? `Open http://${forward.address} on this computer.` : `Open it on the machine running OmniKrux, at ${forward.address}.`}`,
             tone: "ok",
+            forward,
           });
         }}
       />

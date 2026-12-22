@@ -459,6 +459,7 @@ function Frame({
         </div>
         <div className={s.tools} role="toolbar" aria-label="Tools">
           {tools}
+          {onClose && <span className={s.sep} aria-hidden="true" />}
           {onClose && (
             <button type="button" className={`${s.btn} ${s.quiet}`} onClick={onClose}>
               Close<span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("close")[0]}</span>

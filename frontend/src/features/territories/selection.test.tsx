@@ -437,7 +437,7 @@ describe("keys per kind", () => {
   });
 
   it.each([
-    [SERVICES, "service", ["Details", "YAML", "Edit", "Port-forward", "Delete"]],
+    [SERVICES, "service", ["Details", "YAML", "Port-forward", "Edit", "Delete"]],
     [DEPLOYMENTS, "web", ["Details", "YAML", "Logs", "Edit", "Scale", "Restart", "Roll back", "Delete"]],
     [{ ...SERVICES, key: "helm-releases", kind: "HelmRelease" }, "helm", ["Details", "YAML"]],
   ] as const)("offers the actions supported by $kind", (kind, name, labels) => {

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SignedIn, SignedInGrants, type Grant } from "../../api/session";
 import type { ResourceRow } from "../../api/types";
 import { CLUSTERS_QUERY_KEY } from "../../api/useClusters";
+import { toolsFor } from "../actions/tools";
 import { useTools } from "./Tools";
 
 afterEach(cleanup);
@@ -35,4 +36,10 @@ it("an off button keeps its label and points at one visible line saying why", ()
   expect(button.textContent).toMatch(/^Port-forward/);
   const why = document.getElementById(button.getAttribute("aria-describedby")!);
   expect(why?.textContent).toBe("You have Viewer on payments in prod-eu. This needs Operator.");
+});
+
+it("a pod's tools run port-forward, edit, then the red ones; a pod with no node has no evict", () => {
+  const verbs = ["get", "update", "delete"];
+  expect(toolsFor("pods", verbs, { ...pod, columns: { node: "w1" } })).toEqual(["portForward", "edit", "evict", "delete"]);
+  expect(toolsFor("pods", verbs, { ...pod, columns: {} })).toEqual(["portForward", "edit", "delete"]);
 });

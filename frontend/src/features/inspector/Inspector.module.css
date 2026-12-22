@@ -109,6 +109,44 @@
   cursor: not-allowed;
 }
 
+/* A thin line between the groups of the toolbar: look and open, change in red, close. */
+.sep {
+  align-self: center;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--rule);
+}
+
+/* A port-forward's line: the words, then Copy address and Stop beside them. */
+.outcomeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.outcomeRow > .outcome {
+  flex: 1;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.outcomeRow[data-tone="ok"] {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.outcomeActions {
+  display: inline-flex;
+  gap: 6px;
+  padding-right: 16px;
+}
+
+.outcome[data-tone="neutral"] {
+  color: var(--ink-2);
+}
+
 /* Why a button is off: one line under the toolbar. */
 .why {
   margin: 0;
@@ -122,7 +160,6 @@
 /* A narrow screen: no key hints, and Delete alone on the last row, well apart from the rest. */
 @media (max-width: 639px) {
   .tools .k { display: none; }
-  .tools > .danger:last-child { margin: 10px 100% 0 0; }
 }
 
 .quiet {
