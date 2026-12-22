@@ -3,6 +3,7 @@ import { failure } from "../../api/http";
 import type { Revision } from "../../api/types";
 import { useRevisions } from "./useActions";
 import { ReviewWait } from "./ReviewWait";
+import { formatAgo } from "../territories/model";
 import s from "./forms.module.css";
 
 export const MAX_REPLICAS = 10_000;
@@ -154,9 +155,15 @@ export function RollbackForm({
               disabled={r.current}
               onChange={() => setPicked(r.revision)}
             />
-            <span className={s.rev}>Revision {r.revision}</span>
-            <span className={s.images}>{r.images.join(", ") || "No images"}</span>
-            {r.current && <span className={s.now}>Running now</span>}
+            <span className={s.rev}>
+              Revision {r.revision}
+              {r.current && <span className={s.now}>Running now</span>}
+            </span>
+            <span className={s.age}>{r.created_at ? formatAgo(r.created_at, new Date()) : ""}</span>
+            <span className={s.what}>
+              <span className={s.images}>{r.images.join(", ") || "No images"}</span>
+              {!r.current && r.differs && <span className={s.differs}>Differs: {r.differs}</span>}
+            </span>
           </label>
         ))}
       </fieldset>
@@ -186,33 +193,3 @@ export interface DrainFlags {
   delete_emptydir_data: boolean;
 }
 
-/**
- * What a drain may also do. Ticking one plans the drain again with it, so the dialog always shows
- * the plan the server would apply; a failed review puts the box back.
- */
-export function DrainOptions({ disabled, onChange }: { disabled: boolean; onChange: (flags: DrainFlags) => Promise<boolean> }) {
-  const [flags, setFlags] = useState<DrainFlags>({ force: false, delete_emptydir_data: false });
-  const toggle = async (key: keyof DrainFlags, on: boolean) => {
-    const before = flags;
-    const next = { ...flags, [key]: on };
-    setFlags(next);
-    if (!(await onChange(next))) setFlags(before);
-  };
-  return (
-    <fieldset className={s.options} disabled={disabled}>
-      <legend className={s.legend}>Drain options</legend>
-      <label className={s.check}>
-        <input type="checkbox" checked={flags.force} onChange={(e) => void toggle("force", e.target.checked)} />
-        Evict pods without a controller
-      </label>
-      <label className={s.check}>
-        <input
-          type="checkbox"
-          checked={flags.delete_emptydir_data}
-          onChange={(e) => void toggle("delete_emptydir_data", e.target.checked)}
-        />
-        Delete emptyDir data
-      </label>
-    </fieldset>
-  );
-}

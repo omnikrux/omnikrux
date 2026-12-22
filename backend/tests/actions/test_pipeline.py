@@ -837,3 +837,33 @@ def test_a_full_store_still_lets_an_actor_at_its_own_cap_in(monkeypatch):
     first = store.put(plan("a"))
     store.put(plan("a"))
     assert store.put(plan("a")) is not None and store.take(first) is None
+
+
+def test_shown_diff_leaves_out_last_applied():
+    from omnikrux.actions.pipeline import LAST_APPLIED, Planned, render_diff
+    from omnikrux.resources.kinds import KINDS
+
+    spec = KINDS["configmaps"]
+    obj = {
+        "kind": "ConfigMap",
+        "metadata": {"name": "a", "annotations": {LAST_APPLIED: "{}", "keep": "1"}},
+    }
+    shown = render_diff(spec, Planned(title="t", before=obj, after=obj, apply_label="Save"))
+    assert LAST_APPLIED not in shown.before and "keep" in shown.before
+    assert LAST_APPLIED in obj["metadata"]["annotations"]  # the plan's own object is untouched
+
+
+def test_a_change_hidden_by_the_review_is_named_without_its_content():
+    from omnikrux.actions.pipeline import HIDDEN_CHANGE, Planned, hidden_change
+    from omnikrux.resources.yaml_out import LAST_APPLIED
+
+    def obj(copy):
+        return {"metadata": {"annotations": {LAST_APPLIED: copy}}}
+
+    assert hidden_change(Planned(title="t", apply_label="x", before=obj("a"), after=obj("a"))) == []
+    [said] = hidden_change(
+        Planned(title="t", apply_label="x", before=obj("secret-a"), after=obj("secret-b"))
+    )
+    assert said == HIDDEN_CHANGE
+    assert "secret" not in said
+    assert LAST_APPLIED in said

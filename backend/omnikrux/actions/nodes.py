@@ -46,34 +46,40 @@ from omnikrux.resources.kinds import KindSpec
 
 MIRROR = "kubernetes.io/config.mirror"
 MAX_EVICTIONS = 5  # in flight at once
+
+
+def _pods(n: int, noun: str = "pod") -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 RETRY_SECONDS = 5.0  # between evictions a PodDisruptionBudget refused
 POLL_SECONDS = 1.0  # between checks that an evicted pod is gone
 DEFAULT_TIMEOUT = 300
 MAX_TIMEOUT = 3600
 
-CORDON = "Stop scheduling new pods on {node}."
-UNCORDON = "Allow new pods on {node} again."
+CORDON = "Stops scheduling new pods on this node."
+UNCORDON = "Allows new pods on this node again."
 ALREADY_CORDONED = "Nothing changes: {node} is already cordoned."
 ALREADY_SCHEDULABLE = "Nothing changes: {node} already allows new pods."
-DRAIN = "Cordon {node}, then evict {n} pods. {d} DaemonSet pods stay."
-UNMANAGED = "{n} pods aren't managed by a controller and won't be recreated:\n{names}."
-EMPTYDIR = "{n} pods keep data in emptyDir volumes, which is lost:\n{names}."
+DRAIN = "Cordons this node, then evicts {pods}. {daemon} {stay}."
+UNMANAGED = "{pods} {are} managed by a controller and won't be recreated:\n{names}."
+EMPTYDIR = "{pods} {keep} data in emptyDir volumes, which is lost:\n{names}."
 PDB_TIMEOUT = (
-    "Drain stopped after {duration}: {n} pods are still protected by a PodDisruptionBudget "
+    "Drain stopped after {duration}: {pods} {are} still protected by a PodDisruptionBudget "
     "({names}). {node} stays cordoned."
 )
 STILL_THERE = (
-    "Drain stopped after {duration}: {n} pods haven't left {node} yet ({names}). "
+    "Drain stopped after {duration}: {pods} {have}n't left {node} yet ({names}). "
     "{node} stays cordoned."
 )
 UNCHECKED = (
-    "Drain stopped after {duration}: OmniKrux couldn't check that {n} pods left {node} "
+    "Drain stopped after {duration}: OmniKrux couldn't check that {pods} left {node} "
     "({names}): {reason} {node} stays cordoned."
 )
 CANCELLED = "Drain cancelled. {node} stays cordoned; uncordon it to schedule pods there again."
-DRAINED = "Drained {node}: {n} pods evicted."
-ALREADY_GONE = "{n} pods were already gone."
-NOT_REVIEWED = "{n} pods on {node} weren't in the review and stay: {names}."
+DRAINED = "Drained {node}: {pods} evicted."
+ALREADY_GONE = "{pods} {were} already gone."
+NOT_REVIEWED = "{pods} on {node} {were}n't in the review and {stay}: {names}."
 UNCHECKED_ARRIVALS = "OmniKrux couldn't check for pods that arrived since the review: {reason}"
 STAYS_CORDONED = "{node} stays cordoned."
 PDB_NONE = (
@@ -330,16 +336,28 @@ class DrainAction:
         drain = classify_pods(listed.get("items") or [])
         blocked, warnings = [], []
         if drain.unmanaged:
-            effect = UNMANAGED.format(n=len(drain.unmanaged), names=_lines(drain.unmanaged))
+            effect = UNMANAGED.format(
+                pods=_pods(len(drain.unmanaged)),
+                are="isn't" if len(drain.unmanaged) == 1 else "aren't",
+                names=_lines(drain.unmanaged),
+            )
             (warnings if force else blocked).append(effect)
         if drain.emptydir:
-            effect = EMPTYDIR.format(n=len(drain.emptydir), names=_lines(drain.emptydir))
+            effect = EMPTYDIR.format(
+                pods=_pods(len(drain.emptydir)),
+                keep="keeps" if len(drain.emptydir) == 1 else "keep",
+                names=_lines(drain.emptydir),
+            )
             (warnings if delete_emptydir_data else blocked).append(effect)
         warnings += await _pdb_warnings(api, drain.evict, timeout_s)
         return Planned(
             title=f"Drain {node}",
             summary=[
-                DRAIN.format(node=node, n=len(drain.evict), d=len(drain.daemonset)),
+                DRAIN.format(
+                    pods=_pods(len(drain.evict)),
+                    daemon=_pods(len(drain.daemonset), "DaemonSet pod"),
+                    stay="stays" if len(drain.daemonset) == 1 else "stay",
+                ),
                 *(_name(p) for p in drain.evict),
             ],
             warnings=warnings,
@@ -452,7 +470,13 @@ async def _left_alone(api: ApiClient, node: str, reviewed: set[str]) -> str | No
     arrived = [p for p in classify_pods(listed.get("items") or []).evict if _uid(p) not in reviewed]
     if not arrived:
         return None
-    return NOT_REVIEWED.format(n=len(arrived), node=node, names=_names(arrived))
+    return NOT_REVIEWED.format(
+        pods=_pods(len(arrived)),
+        were="was" if len(arrived) == 1 else "were",
+        stay="stays" if len(arrived) == 1 else "stay",
+        node=node,
+        names=_names(arrived),
+    )
 
 
 async def drain_pods(
@@ -559,9 +583,13 @@ async def drain_pods(
             raise JobFailed(_timed_out(node, timeout_s, pending, tasks, blocked, unreadable))
         left_alone = await _left_alone(api, node, {p["uid"] for p in pods})
 
-    parts = [DRAINED.format(node=node, n=len(evicted))]
+    parts = [DRAINED.format(node=node, pods=_pods(len(evicted)))]
     if already_gone:
-        parts.append(ALREADY_GONE.format(n=len(already_gone)))
+        parts.append(
+            ALREADY_GONE.format(
+                pods=_pods(len(already_gone)), were="was" if len(already_gone) == 1 else "were"
+            )
+        )
     if left_alone:
         parts.append(left_alone)
     parts.append(STAYS_CORDONED.format(node=node))
@@ -581,14 +609,26 @@ def _timed_out(
     duration = _duration(timeout_s)
     if blocked:
         names = ", ".join(f"{ns}/{name}" for ns, name in sorted(blocked))
-        return PDB_TIMEOUT.format(duration=duration, n=len(blocked), names=names, node=node)
+        return PDB_TIMEOUT.format(
+            duration=duration,
+            pods=_pods(len(blocked)),
+            are="is" if len(blocked) == 1 else "are",
+            names=names,
+            node=node,
+        )
     left = sorted((tasks[t]["namespace"], tasks[t]["name"]) for t in pending)
     unchecked = [k for k in left if k in unreadable]
     if unchecked:
         names = ", ".join(f"{ns}/{name}" for ns, name in unchecked)
         reason = _sentence(unreadable[unchecked[0]])
         return UNCHECKED.format(
-            duration=duration, n=len(unchecked), node=node, names=names, reason=reason
+            duration=duration, pods=_pods(len(unchecked)), node=node, names=names, reason=reason
         )
     names = ", ".join(f"{ns}/{name}" for ns, name in left)
-    return STILL_THERE.format(duration=duration, n=len(left), names=names, node=node)
+    return STILL_THERE.format(
+        duration=duration,
+        pods=_pods(len(left)),
+        have="has" if len(left) == 1 else "have",
+        names=names,
+        node=node,
+    )

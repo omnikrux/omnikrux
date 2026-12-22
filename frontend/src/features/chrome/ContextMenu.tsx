@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import s from "./ContextMenu.module.css";
 
@@ -16,6 +16,14 @@ export interface MenuItem {
   divider?: boolean;
   restoreFocus?: boolean;
   danger?: boolean;
+  /** A group name shown above this item (sentence case). */
+  heading?: string;
+  /** The key that does the same, shown faint at the right. */
+  keys?: string;
+  /** A line shown above this item, right under the group's heading: why the items are off. */
+  note?: string;
+  /** The id of the item whose note says why this one is off. */
+  describedBy?: string;
 }
 
 export function menuAnchor(trigger: HTMLElement, point?: { clientX: number; clientY: number }): MenuAnchor {
@@ -34,6 +42,7 @@ export function ContextMenu({ anchor, label, items, onClose }: {
   onClose(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const uid = useId();
   const close = (restore: boolean) => {
     onClose();
     if (restore && anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
@@ -41,9 +50,10 @@ export function ContextMenu({ anchor, label, items, onClose }: {
 
   useLayoutEffect(() => {
     const menu = ref.current!;
-    const margin = 8;
-    const left = Math.max(margin, Math.min(anchor.x, window.innerWidth - menu.offsetWidth - margin));
-    const top = Math.max(margin, Math.min(anchor.y, window.innerHeight - menu.offsetHeight - margin));
+    // Beside the pointer (4px below and right of it); at an edge the menu flips to the other side of it.
+    const at = (a: number, size: number, max: number) => Math.max(8, a + 12 + size > max ? a - 4 - size : a + 4);
+    const left = at(anchor.x, menu.offsetWidth, window.innerWidth);
+    const top = at(anchor.y, menu.offsetHeight, window.innerHeight);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
     menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
@@ -85,11 +95,17 @@ export function ContextMenu({ anchor, label, items, onClose }: {
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (
-        <button key={item.id} role="menuitem" type="button" disabled={item.disabled}
-          data-divider={item.divider || undefined} data-danger={item.danger || undefined}
-          onClick={() => { close(item.restoreFocus !== false); item.onSelect(); }}>
-          {item.label}
-        </button>
+        <Fragment key={item.id}>
+          {item.heading && <div className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
+          {item.note && <div id={`${uid}-${item.id}`} className={s.note} data-divider={item.divider || undefined}>{item.note}</div>}
+          <button role="menuitem" type="button" disabled={item.disabled}
+            aria-describedby={item.describedBy ? `${uid}-${item.describedBy}` : undefined}
+            data-divider={item.divider || undefined} data-danger={item.danger || undefined}
+            onClick={() => { close(item.restoreFocus !== false); item.onSelect(); }}>
+            {item.label}
+            {item.keys && <span className={s.keys} aria-hidden="true">{item.keys}</span>}
+          </button>
+        </Fragment>
       ))}
     </div>,
     document.body,

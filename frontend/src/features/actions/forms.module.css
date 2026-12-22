@@ -125,7 +125,7 @@
 
 .revision {
   display: grid;
-  grid-template-columns: auto 92px minmax(0, 1fr) auto;
+  grid-template-columns: auto auto 52px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   padding: 5px 8px;
@@ -148,11 +148,36 @@
 }
 
 .rev {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 170px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
+.age {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.differs {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The images, then what differs right after them. */
+.what {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
 .images {
+  min-width: 0;
   overflow: hidden;
   color: var(--ink-2);
   text-overflow: ellipsis;
@@ -165,21 +190,6 @@
   font-weight: 600;
 }
 
-/* Drain options, inside the dialog. */
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 14px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.options .legend {
-  flex-basis: 100%;
-  margin-bottom: 0;
-}
-
 .check {
   display: inline-flex;
   align-items: center;
@@ -190,9 +200,4 @@
 .check input {
   margin: 0;
   accent-color: var(--focus);
-}
-
-.options:disabled .check {
-  color: var(--ink-3);
-  cursor: progress;
 }

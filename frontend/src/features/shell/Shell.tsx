@@ -10,7 +10,7 @@ import { ViewBoundary } from "./lazyView";
 import { focusTableRow } from "../chrome/pageKeys";
 import { useKeyboardUsed, useKeyboardZone } from "../chrome/useKeyboardZone";
 import { ShortcutBar } from "../chrome/ShortcutBar";
-import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
+import { isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
 import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
@@ -459,7 +459,7 @@ export function Shell() {
         </div>
       </div>
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
-      {help && <Suspense fallback={null}><AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} /></Suspense>}
+      {help && <Suspense fallback={null}><AllShortcuts kind={kind} app={current} installed={hubApps?.map(a => a.id)} onClose={() => setHelp(false)} /></Suspense>}
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}

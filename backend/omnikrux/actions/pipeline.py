@@ -52,6 +52,7 @@ from omnikrux.resources.kinds import (
     target_problem,
 )
 from omnikrux.resources.yaml_out import (
+    LAST_APPLIED,
     diff_text,
     is_secret_resource,
     mask_env_values,
@@ -88,6 +89,7 @@ EXPIRED = "This change expired or was already applied. Review it again."
 CONFLICT = "{kind} {name} changed since you reviewed this change. Review it again."
 TYPE_TO_CONFIRM = "Type {name} to confirm"
 PRODUCTION = "This is a production cluster."
+HIDDEN_CHANGE = "The kubectl.kubernetes.io/last-applied-configuration annotation changes too; the review hides it."
 CANCELLED = "The request stopped before the cluster answered; the change may or may not be made."
 ONLY_PLAN_ID = "An apply takes only the plan id and the typed confirmation."
 HELM_READ_ONLY = "Helm releases are read-only in OmniKrux. Use helm to change them."
@@ -372,6 +374,38 @@ class PlanStore:
 # --- diffs --------------------------------------------------------------------------------
 
 
+def _without_last_applied(obj: dict) -> dict:
+    """What the review shows leaves out the kubectl bookkeeping copy of the whole object; what is
+    sent to the cluster and what the audit keeps are untouched (this copy is for display only)."""
+    notes = (obj.get("metadata") or {}).get("annotations")
+    if not isinstance(notes, dict) or LAST_APPLIED not in notes:
+        return obj
+    out = {
+        **obj,
+        "metadata": {
+            **obj["metadata"],
+            "annotations": {k: v for k, v in notes.items() if k != LAST_APPLIED},
+        },
+    }
+    if not out["metadata"]["annotations"]:
+        del out["metadata"]["annotations"]
+    return out
+
+
+def _last_applied(obj: dict | None) -> object:
+    return (((obj or {}).get("metadata") or {}).get("annotations") or {}).get(LAST_APPLIED)
+
+
+def hidden_change(planned: Planned) -> list[str]:
+    """The review hides the last-applied copy, so a change there is said in words: the name only,
+    never what it holds."""
+    if planned.before is None or planned.after is None:
+        return []
+    if _last_applied(planned.before) == _last_applied(planned.after):
+        return []
+    return [HIDDEN_CHANGE]
+
+
 def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Diff | None:
     """Both sides of the change as the user reviews them; a Secret's values masked because the
     kind's resource is secrets, even when the handler's dicts don't say they are Secrets.
@@ -384,6 +418,8 @@ def render_diff(spec: KindSpec, planned: Planned, *, audit: bool = False) -> Dif
         before, after = mask_env_values(before, after, configmap=spec.key == "configmaps")
 
     def side(obj: dict | None) -> str:
+        if obj is not None and not audit:
+            obj = _without_last_applied(obj)
         return "" if obj is None else to_yaml(obj, secret=secret)
 
     return Diff(before=side(before), after=side(after))
@@ -657,7 +693,7 @@ async def make_plan(
             raise _failure(exc, action, spec, target) from exc
 
     typed = needs_typed_confirmation(action, cluster.environment, spec.key, planned.typed)
-    warnings = list(planned.warnings)
+    warnings = [*planned.warnings, *hidden_change(planned)]
     if cluster.environment == Environment.PRODUCTION and PRODUCTION not in warnings:
         warnings.insert(0, PRODUCTION)
     apply_label = planned.apply_label

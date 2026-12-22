@@ -27,12 +27,15 @@ from omnikrux.actions.pipeline import (
 from omnikrux.kube.http import call_json
 from omnikrux.kube.pods import REQUEST_TIMEOUT
 from omnikrux.resources.kinds import KindSpec
-from omnikrux.resources.yaml_out import SERVER_FIELDS, is_secret_resource
+from omnikrux.resources.yaml_out import LAST_APPLIED, SERVER_FIELDS, is_secret_resource
 from omnikrux.yaml_aliases import AliasFound, NoAliases
 
 CHANGED_IN_BETWEEN = (
     "{kind} {name} changed while you were editing. Your YAML is shown against the current"
     " object: anything changed elsewhere that your YAML does not have is undone on Save."
+)
+SAME_FIELD = (
+    "Someone also changed {fields} on the cluster. Saving replaces it with what your YAML says."
 )
 IDENTITY = (
     "An edit can't change the kind, name or namespace. Create a new object with kubectl instead."
@@ -114,6 +117,68 @@ def _reviewed(obj: dict) -> dict:
     return out
 
 
+def _leaves(node: object, path: str = "") -> dict[str, object]:
+    """Every value of an object by its dotted path; a list is one value."""
+    if isinstance(node, dict):
+        out: dict[str, object] = {}
+        for key, value in node.items():
+            out.update(_leaves(value, f"{path}.{key}" if path else str(key)))
+        return out
+    return {path: node}
+
+
+def _changed_fields(before: dict, after: dict) -> list[str]:
+    """The paths that differ between two versions of an object, names only, never values."""
+    a, b = _leaves(_reviewed(before)), _leaves(_reviewed(after))
+    return sorted(
+        f for f in a.keys() | b.keys() if a.get(f) != b.get(f) and f != "metadata.resourceVersion"
+    )
+
+
+def _moved_notes(spec: KindSpec, target: Target, params: dict, body: dict, live: dict) -> list[str]:
+    """The amber notes of an edit whose object changed meanwhile; the same fields are named when
+    the YAML the user opened (`base`) is sent too. Names only, never values."""
+    notes = [CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
+    try:
+        base = _parse(params["base"]) if isinstance(params.get("base"), str) else None
+    except ActionError:
+        base = None
+    if base is not None:
+        old, mine, now = (_leaves(_reviewed(o)) for o in (base, body, live))
+        same = sorted(
+            f
+            for f in old.keys() | mine.keys() | now.keys()
+            if mine.get(f) != old.get(f)
+            and now.get(f) != old.get(f)
+            and mine.get(f) != now.get(f)
+            and f != "metadata.resourceVersion"
+        )
+        if same:
+            notes.append(
+                SAME_FIELD.format(
+                    fields=", ".join(same[:5]) + (" and more" if len(same) > 5 else "")
+                )
+            )
+    return notes
+
+
+def _keep_live_last_applied(metadata: dict, live: dict) -> None:
+    """The review hides kubectl's last-applied copy, so a rebased save must not replace the live
+    one with the copy the YAML was opened with: it keeps what the cluster has now."""
+    if not isinstance(metadata.get("annotations") or {}, dict):
+        return  # not a mapping: the API server's dry run says so
+    notes = dict(metadata.get("annotations") or {})
+    now = ((live.get("metadata") or {}).get("annotations") or {}).get(LAST_APPLIED)
+    if now is None:
+        notes.pop(LAST_APPLIED, None)
+    else:
+        notes[LAST_APPLIED] = now
+    if notes:
+        metadata["annotations"] = notes
+    else:
+        metadata.pop("annotations", None)
+
+
 class EditAction:
     kinds = None  # any kind the cluster lets us update, but never a Secret
 
@@ -141,29 +206,32 @@ class EditAction:
         live_version = (live.get("metadata") or {}).get("resourceVersion")
         rebased = False
         if str(version) != live_version:
-            # "Review again" after a conflict: keep the user's YAML on the live version. The diff
-            # shows the live object against it, so nothing lands that was not reviewed.
-            if params.get("rebase") is not True or not live_version:
+            # The object moved on since the YAML was opened: plan against the object as it is
+            # now, so the first review already shows the real difference and nothing lands that
+            # was not reviewed. The apply carries the live version and keeps its 409 check.
+            if not live_version:
                 raise ActionError(
                     CONFLICT_STATUS, CONFLICT.format(kind=spec.kind, name=target.name)
                 )
             version, rebased = live_version, True
+        _keep_live_last_applied(
+            metadata, live
+        )  # the editor says it is read-only: always the live one
         metadata["resourceVersion"] = str(version)  # typed unquoted, YAML reads a number
         dry_run = await call_json(
             api, "PUT", path, timeout=REQUEST_TIMEOUT, query=(("dryRun", "All"),), body=body
         )
-        where = f"{target.namespace}/{target.name}" if target.namespace else target.name
         return Planned(
             title=f"Edit {spec.kind} {target.name}",
-            summary=[f"Save the edited YAML of {spec.kind} {where}."],
-            warnings=[CHANGED_IN_BETWEEN.format(kind=spec.kind, name=target.name)]
+            summary=["Saves the edited YAML."],
+            warnings=await asyncio.to_thread(_moved_notes, spec, target, params, body, live)
             if rebased
             else [],
             blocked=[NOTHING_CHANGES] if _reviewed(live) == _reviewed(dry_run) else [],
             before=live,
             after=dry_run,
             apply_label="Save",
-            state={"body": body},
+            state={"body": body, "changed": _changed_fields(live, dry_run)},
         )
 
     async def apply(
@@ -174,4 +242,6 @@ class EditAction:
         path = spec.object_path(target.namespace, target.name)
         await call_json(ctx.api, "PUT", path, timeout=REQUEST_TIMEOUT, body=planned.state["body"])
         where = f"{target.namespace}/{target.name}" if target.namespace else target.name
-        return Applied(f"Saved {spec.kind} {where}.")
+        changed = planned.state.get("changed") or []
+        shown = ", ".join(changed[:5]) + (" and more" if len(changed) > 5 else "")
+        return Applied(f"Saved {spec.kind} {where}" + (f": changed {shown}." if shown else "."))
