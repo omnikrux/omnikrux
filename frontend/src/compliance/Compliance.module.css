@@ -195,7 +195,8 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 /* X113 round 3: chip columns line up, state words read as one column */
 .chipcol > .li { grid-template-columns: 112px minmax(0, 1fr) auto; }
 .stcol { display: flex; }
-.row:has(.stcol) { grid-template-columns: 74px minmax(0, 1fr) 170px auto; }
+.row:has(.stcol) { grid-template-columns: 74px minmax(0, 1fr) 170px 240px; }
+.row:has(.stcol) .maps { justify-content: flex-start; }
 .issue[open] .reasonline { display: none; }
 @container (max-width: 720px) {
   .row:has(.stcol) { grid-template-columns: 64px minmax(0, 1fr); }
