@@ -10,7 +10,10 @@
 }
 
 .title {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--okx-font-brand);
   font-size: 19px;
   font-weight: 600;
@@ -18,14 +21,20 @@
   white-space: nowrap;
 }
 
+.sep, .crumb { font-weight: 400; color: var(--ink-2); }
+.crumb { font-size: 14px; font-family: inherit; letter-spacing: 0; }
+.sep { color: var(--ink-3); }
+
 .scope {
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
+
+.scope[data-quiet] { position: absolute; width: 1px; height: 1px; margin: -1px; clip-path: inset(50%); flex: none; }
 
 .lbl {
   flex: none;
@@ -47,6 +56,15 @@
   color: var(--ink);
   white-space: nowrap;
 }
+
+.last { flex: 0 1 auto; min-width: 0; }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.list { position: fixed; z-index: 30; margin: 0; padding: 6px; list-style: none; min-width: 180px; max-width: 320px; border: 1px solid var(--okx-border-strong); border-radius: 12px; background: var(--surf-2); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; color: var(--ink); }
+.list li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { flex: none; padding: 0 10px; font: inherit; cursor: pointer; }
+.more:hover { border-color: var(--ink-3); }
+.more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .tok[data-state="syncing"],
 .tok[data-state="unknown"] {
@@ -138,12 +156,14 @@
 
 @media (max-width: 720px) {
   /* Every header button is a full finger wide; when they do not fit one row, they wrap instead of squeezing. */
-  .top { gap: 0 6px; flex-wrap: wrap; height: auto; min-height: 44px; }
-  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .top { gap: 0 2px; flex-wrap: nowrap; height: auto; min-height: 44px; }
+  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
   .scope { display: none; }
+  /* One line on a phone: the phone has its own Back, the tab says where you are, Settings is in More. */
+  .top .wide, .top .sep, .top .crumb { display: none; }
   .top button, .top a { min-width: 44px; min-height: 44px; flex-shrink: 0; }
   .cmd { display: none; }
-  .cmd.live { display: flex; flex: none; width: auto; justify-content: center; padding: 0 12px 0 14px; }
+  .cmd.live { display: flex; flex: none; width: auto; justify-content: center; padding: 0 8px; min-width: 0; }
   .cmd.live .hint, .cmd.live .cap { display: none; }
   .cmd.live .word { display: inline; }
   /* A long sign-in name must not push Sign out off the screen. */

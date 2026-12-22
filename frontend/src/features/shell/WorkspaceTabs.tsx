@@ -50,14 +50,8 @@ export function WorkspaceTabs({ app, tabs, active, clusters, kinds, onActivate, 
     refs.current[next]?.focus();
   };
 
-  // Monitoring draws its own tabs inside the app.
-  if (app === "monitoring") return null;
-  if (app !== "kubernetes") {
-    const title = app === "audit" ? "Audit log" : app === "today" ? "Today" : "Settings";
-    return <div className={s.strip} role="tablist" aria-label={`${title} tabs`} data-page-keys>
-      <button role="tab" aria-selected="true" className={s.tab}>{title}</button>
-    </div>;
-  }
+  // Only Kubernetes has tabs; the other apps are named by the top bar.
+  if (app !== "kubernetes") return null;
 
   const menuItems: MenuItem[] = [];
   const target = menu?.id;

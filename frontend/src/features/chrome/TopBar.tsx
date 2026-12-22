@@ -1,9 +1,12 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Territory } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { capsOf } from "./shortcuts";
 import k from "./key.module.css";
 import s from "./TopBar.module.css";
+
+// Opened on a tap: not part of the startup.
+const MoreClusters = lazy(() => import("./MoreClusters"));
 
 /** What a scope token needs: the cluster plus its live state and failing count. */
 export type ScopeCluster = Pick<Territory, "cluster" | "state" | "message" | "failing" | "discoveryFailed"> & { /** What the failing count counts, plural: "releases". */ noun?: string };
@@ -33,11 +36,13 @@ export function TopBar({
   account,
   onAudit,
   auditOpen = false,
-  onPalette, onHelp, appName, nav, onAppSettings,
+  onPalette, onHelp, appName, crumb, nav, onAppSettings,
   hint = "pods, deploy, svc, helm…", label = PALETTE_LABEL, prompt = capsOf("kinds")[0], keys = "Control+K :",
 }: {
   clusters: ScopeCluster[];
   appName?: string;
+  /** Where you are inside the app, drawn after its name: "Kubernetes / Pods · dev". Left out where it would only repeat the name. */
+  crumb?: string;
   /** Opens this app's tab in Settings; without it there is no button. */
   onAppSettings?: () => void;
   nav?: { back:()=>void; forward:()=>void; canBack:boolean; canForward:boolean };
@@ -60,17 +65,39 @@ export function TopBar({
   prompt?: string;
   keys?: string;
 }) {
+  // Up to four chips; the ones that do not fit the room become "+N", which lists them.
+  const room = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(4);
+  const plus = useRef<HTMLButtonElement>(null);
+  const [more, setMore] = useState<{ top: number; left: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = room.current;
+    if (el && el.scrollWidth > el.clientWidth && fit > 1) setFit(fit - 1);
+  });
+  // A new width or a new list starts again from four chips.
+  useLayoutEffect(() => {
+    setFit(4);
+    const el = room.current;
+    if (!el || !window.ResizeObserver) return;
+    let w = el.clientWidth;
+    const watch = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; setFit(4); } });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [clusters.length]);
+  const shownClusters = clusters.slice(0, fit);
+  const hidden = clusters.slice(fit);
   return (
     <header className={s.top} data-page-keys>
-      <div className={s.title}>{appName ?? "OmniKrux"}</div>
-      {nav && <><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
+      <div className={s.title}>{appName ?? "OmniKrux"}{crumb && <><span className={s.sep} aria-hidden="true"> / </span><span className={s.crumb}>{crumb}</span></>}</div>
+      {nav && <><button className={`okx-btn okx-btn--ghost okx-btn--sm ${s.wide}`} aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className={`okx-btn okx-btn--ghost okx-btn--sm ${s.wide}`} aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
       {clusters.length > 0 && (
-        <div className={s.scope}>
+        // One cluster is named by the breadcrumb: its chip stays for screen readers (state, failing count) but is not drawn.
+        <div className={s.scope} ref={room} data-quiet={clusters.length === 1 || undefined}>
           <span className={s.lbl}>Showing</span>
-          {clusters.slice(0,4).map((c) => (
+          {shownClusters.map((c) => (
             <span
               key={c.cluster.id}
-              className={s.tok}
+              className={`${s.tok} ${fit === 1 ? s.last : ""}`}
               data-testid="scope-token"
               data-state={c.state}
               title={tokenTitle(c)}
@@ -85,9 +112,10 @@ export function TopBar({
               )}
             </span>
           ))}
-          {clusters.length > 4 && <span className={s.tok} title={clusters.slice(4).map(c=>c.cluster.name).join(", ")}>+{clusters.length-4}</span>}
+          {hidden.length > 0 && <button type="button" ref={plus} className={`${s.tok} ${s.more}`} aria-expanded={more !== null} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMore(more ? null : { top: r.bottom + 6, left: r.left }); }}>+{hidden.length}<span className={s.sr}> more clusters in view</span></button>}
         </div>
       )}
+      {more && <Suspense fallback={null}><MoreClusters at={more} clusters={hidden} except={plus.current} onClose={(back) => { setMore(null); if (back) plus.current?.focus(); }} /></Suspense>}
       {onPalette ? (
         <button
           type="button"
@@ -122,7 +150,7 @@ export function TopBar({
             Audit log
           </button>
         )}
-        {onAppSettings && <button type="button" className="okx-btn okx-btn--ghost okx-btn--sm" aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
+        {onAppSettings && <button type="button" className={`okx-btn okx-btn--ghost okx-btn--sm ${s.wide}`} aria-label={`${appName} settings`} onClick={onAppSettings}>Settings</button>}
         {bell}
         {account}
       </div>

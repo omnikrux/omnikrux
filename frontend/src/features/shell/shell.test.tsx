@@ -9,6 +9,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Rail } from "./Rail";
+const railClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const RailClient = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={railClient}>{children}</QueryClientProvider>;
 import { Shell } from "./Shell";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { HOME, kindView, defaultWorkspace } from "./workspace";
@@ -120,7 +122,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();setMonitoringLeaveCheck(null);});
 function renderShell(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Shell/></QueryClientProvider>);}
 it("lists the built apps and marks the current app", () => {
-  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />, { wrapper: RailClient });
   const nav = screen.getByRole("navigation", { name: "Apps" });
   expect(nav.querySelectorAll("button")).toHaveLength(6); // the logo, four apps (Kubernetes, Monitoring, Audit, Settings) and the names switch
   expect(screen.getByRole("button", { name: "Today" }).getAttribute("aria-keyshortcuts")).toBe("Alt+0");
@@ -381,7 +383,7 @@ it("opens Home, switches apps, and restores its workspace",()=>{
  fireEvent.click(screen.getByRole("button",{name:"New tab"}));
  expect(within(screen.getByRole("tablist",{name:"Kubernetes tabs"})).getAllByRole("tab")).toHaveLength(2);
  fireEvent.keyDown(document.body,{key:"8",code:"Digit8",altKey:true});
- expect(screen.getByRole("tablist",{name:"Audit log tabs"})).toBeTruthy();
+ expect(screen.getByRole("button",{name:"Audit log"}).getAttribute("aria-current")).toBe("page");
  fireEvent.keyDown(document.body,{key:"1",code:"Digit1",altKey:true});
  expect(within(screen.getByRole("tablist",{name:"Kubernetes tabs"})).getAllByRole("tab")).toHaveLength(2);
 });
@@ -404,7 +406,7 @@ it("takes Alt+digit from an input only when it types no character",()=>{
  fireEvent.keyDown(input,{key:"{",code:"Digit8",altKey:true});
  expect(screen.getByRole("tablist",{name:"Kubernetes tabs"})).toBeTruthy();
  fireEvent.keyDown(input,{key:"8",code:"Digit8",altKey:true});
- expect(screen.getByRole("tablist",{name:"Audit log tabs"})).toBeTruthy();input.remove();
+ expect(screen.getByRole("button",{name:"Audit log"}).getAttribute("aria-current")).toBe("page");input.remove();
 });
 it("ignores AltGr app shortcuts",()=>{
  renderShell();fireEvent.keyDown(document.body,{key:"[",code:"Digit8",altKey:true,ctrlKey:true});
@@ -1416,22 +1418,22 @@ const hubWith = (monitoring?: Partial<HubApp>): HubApps => ({
 });
 
 it("the rail shows an app that is running without a dot", () => {
-  render(<Rail app="kubernetes" apps={hubWith({}).apps} onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={hubWith({}).apps} onSelect={() => {}} />, { wrapper: RailClient });
   expect(screen.getByRole("button", { name: "Monitoring" })).toBeTruthy();
   expect(screen.queryByTestId("app-warn-dot")).toBeNull();
 });
 it("the rail keeps an app that is not responding and marks it", () => {
-  render(<Rail app="kubernetes" apps={hubWith({ state: "not_responding" }).apps} onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={hubWith({ state: "not_responding" }).apps} onSelect={() => {}} />, { wrapper: RailClient });
   expect(screen.getByRole("button", { name: "Monitoring, not responding" })).toBeTruthy();
   expect(screen.getAllByTestId("app-warn-dot")).toHaveLength(1);
 });
 it("the rail keeps an app that needs a newer hub, without a dot", () => {
-  render(<Rail app="kubernetes" apps={hubWith({ state: "needs_newer_hub" }).apps} onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={hubWith({ state: "needs_newer_hub" }).apps} onSelect={() => {}} />, { wrapper: RailClient });
   expect(screen.getByRole("button", { name: "Monitoring" })).toBeTruthy();
   expect(screen.queryByTestId("app-warn-dot")).toBeNull();
 });
 it("the rail leaves out an app that is not installed, and shows only the hub's items while loading", () => {
-  const { rerender } = render(<Rail app="kubernetes" apps={hubWith().apps} onSelect={() => {}} />);
+  const { rerender } = render(<Rail app="kubernetes" apps={hubWith().apps} onSelect={() => {}} />, { wrapper: RailClient });
   expect(screen.queryByRole("button", { name: "Monitoring" })).toBeNull();
   expect(screen.getByRole("button", { name: "Kubernetes" })).toBeTruthy();
   rerender(<Rail app="settings" apps={undefined} onSelect={() => {}} />);
@@ -1633,7 +1635,7 @@ it("with a role on an app, screens that really fail to load still say so", async
 
 it("the rail can show app names, and remembers it", () => {
   localStorage.removeItem("omnikrux.rail.names");
-  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />);
+  render(<Rail app="kubernetes" apps={bothRunning().apps} onSelect={() => {}} />, { wrapper: RailClient });
   const nav = screen.getByRole("navigation", { name: "Apps" });
   expect(nav.getAttribute("data-names")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show app names" }));
@@ -1642,15 +1644,16 @@ it("the rail can show app names, and remembers it", () => {
   expect(localStorage.getItem("omnikrux.rail.names")).toBe("1");
   localStorage.removeItem("omnikrux.rail.names");
 });
-it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the other apps", () => {
+it("on a phone the bar holds Today, Alerts, Mail and More, and More lists the other apps", async () => {
   const query = { matches: true, addEventListener() {}, removeEventListener() {} };
   vi.stubGlobal("matchMedia", () => query);
   const picked: string[] = [];
-  render(<Rail app="kubernetes" apps={[...bothRunning().apps, hubApp("calendar"), hubApp("calendar", { id: "email", title: "Email" } as never)]} onSelect={(a) => picked.push(a)} />);
-  const nav = screen.getByRole("navigation", { name: "Apps" });
+  render(<Rail app="kubernetes" apps={[...bothRunning().apps, hubApp("calendar"), hubApp("calendar", { id: "email", title: "Email" } as never)]} onSelect={(a) => picked.push(a)} />, { wrapper: RailClient });
+  const nav = await screen.findByRole("navigation", { name: "Apps" });
+  await screen.findByRole("button", { name: "More" });
   expect(Array.from(nav.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Today", "Alerts", "On call", "Mail", "More"]);
   fireEvent.click(screen.getByRole("button", { name: "More" }));
-  fireEvent.click(within(screen.getByRole("group", { name: "More apps" })).getByRole("button", { name: "Kubernetes" }));
+  fireEvent.click(within(await screen.findByRole("group", { name: "More apps" })).getByRole("button", { name: "Kubernetes" }));
   expect(picked).toEqual(["kubernetes"]);
   expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });
