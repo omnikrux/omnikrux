@@ -203,13 +203,20 @@ def grouped(items: list[dict]) -> list[dict]:
     """Equal findings of one cluster (same check, title, severity and reasons) take one row; `members` lists every one."""
     rows: dict[tuple, dict] = {}
     for i in items:
-        c = _cluster_of(i["place"]) if i.get("place") and i.get("check", "").startswith(("det.", "clusters.")) else None
+        c = (
+            _cluster_of(i["place"])
+            if i.get("place") and i.get("check", "").startswith(("det.", "clusters."))
+            else None
+        )
         key = (i["check"], i["title"], i["severity"], tuple(i["why"]), c) if c else (i["id"],)
         if key in rows:
             rows[key]["members"].append(i)
         else:
             rows[key] = {**i, "members": [i]}
-    return [r if len(r["members"]) > 1 else {k: v for k, v in r.items() if k != "members"} for r in rows.values()]
+    return [
+        r if len(r["members"]) > 1 else {k: v for k, v in r.items() if k != "members"}
+        for r in rows.values()
+    ]
 
 
 @router.get("/fix-first")

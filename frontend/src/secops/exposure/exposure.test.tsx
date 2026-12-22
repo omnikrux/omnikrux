@@ -60,6 +60,15 @@ describe("FixFirst", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /Pod\/b/ })[0]);
     expect(p.onExpand).toHaveBeenCalledWith("p-b");
   });
+  it("groups cluster checks too: 12 pods are one row that names the cluster, an exposure row shows no internal key", () => {
+    const pod = (n: number) => ({ ...fixFirst.items[0], id: `c-${n}`, check: "clusters.workloads.host-path", title: "Mounts the host", place: `kind-id/ns${n % 3}/Pod/web-${n}`, why: [], fixable: false });
+    const all = Array.from({ length: 12 }, (_, n) => pod(n));
+    const key = { ...fixFirst.items[1], id: "x", check: "exposure.reachable", title: "Reachable", place: "kind-id x.example.test", path: "ep_e676e98c7e1d:CVE-1", why: [] };
+    show({ ...fixFirst, items: [{ ...all[0], members: all }, key] }, { names: new Map([["kind-id", "Dev cluster"]]) });
+    expect(screen.getByRole("button", { name: /Mounts the host, 12 pods/ })).toBeTruthy();
+    expect(screen.getByText("Dev cluster, 3 namespaces")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("ep_e676e98c7e1d");
+  });
   it("says what was read when nothing ranks", () => {
     show({ ...fixFirst, items: [] });
     expect(screen.getByText(/Nothing reachable and exploited found. Read: 3 repos./)).toBeTruthy();

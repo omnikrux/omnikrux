@@ -213,7 +213,9 @@ async def test_a_viewer_cannot_mark_public_and_a_removed_ingress_closes_the_find
     assert listed["findings"] == []
 
 
-async def test_fix_first_counts_equal_findings_as_one_row_and_keeps_every_one(sec, app_for, monkeypatch):
+async def test_fix_first_counts_equal_findings_as_one_row_and_keeps_every_one(
+    sec, app_for, monkeypatch
+):
     from omnikrux.secops import exposureapi
 
     def one(n, ns="app", title="Falco: Warning and up", cl="kind-a", why=()):
@@ -241,5 +243,16 @@ async def test_fix_first_counts_equal_findings_as_one_row_and_keeps_every_one(se
 def test_grouping_leaves_images_and_cloud_alone():
     from omnikrux.secops.exposureapi import grouped
 
-    img = lambda n: {"id": f"i{n}", "check": "img.vulnerable", "title": "Same", "severity": "high", "why": [], "place": "ghcr.io/org/team/app" + str(n)}  # noqa: E731, E501  # fmt: skip
+    img = lambda n: {"id": f"i{n}", "check": "img.vulnerable", "title": "Same", "severity": "high", "why": [], "place": "ghcr.io/org/team/app" + str(n)}  # fmt: skip
     assert len(grouped([img(1), img(2)])) == 2
+
+
+def test_grouping_by_cluster_for_cluster_checks():
+    from omnikrux.secops.exposureapi import grouped
+
+    def pod(n, cl="kind-a"):
+        return {"id": f"p{n}", "check": "clusters.workloads.host-path", "title": "Mounts the host", "severity": "high", "why": [], "place": f"{cl}/ns{n % 3}/Pod/web-{n}"}  # fmt: skip
+
+    rows = grouped([*(pod(n) for n in range(12)), pod(20, cl="kind-b")])
+    assert [len(r.get("members", [])) for r in rows] == [12, 0]  # another cluster id is another row
+    assert {m["id"] for m in rows[0]["members"]} == {f"p{n}" for n in range(12)}

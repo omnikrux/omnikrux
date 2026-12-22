@@ -25,7 +25,7 @@ export function Layout({ page, scan, counts, canScan, why, onScan, admin, childr
       {running ? <><b aria-live="polite">{scan.total ? `Scanning repo ${Math.min(scan.done + 1, scan.total)} of ${scan.total}` : "Scanning"}</b><progress aria-label="Scan progress" value={scan.done} max={scan.total} /></>
         : <>{(scan.failed || scan.last || canScan || !why) && <b>{scan.failed ? "The last scan failed" : scan.last ? `Last scan ${scan.last}` : "Not scanned yet"}</b>}{!canScan && why && <span id="scan-why">{why}</span>}</>}
     </div>
-    <button className="okx-btn okx-btn--primary" aria-describedby={!canScan && why ? "scan-state scan-why" : "scan-state"} title={!canScan && why ? why : undefined} disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
+    <button className="okx-btn okx-btn--primary" style={{ whiteSpace: "nowrap" }} aria-describedby={!canScan && why ? "scan-state scan-why" : "scan-state"} title={!canScan && why ? why : undefined} disabled={!canScan || running} onClick={onScan}>{running ? "Scanning..." : "Scan now"}</button>
   </>;
   return (
     <div className={s.app}>

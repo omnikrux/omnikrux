@@ -11,11 +11,11 @@ export type SourceChip = { name: Source; state: SourceState; href: string };
 const PAGE: Record<Source, string> = { Code: "#/secops/repos", Clusters: "#/secops/clusters", Identity: "#/secops/identity", Exposure: "#/secops/exposure", Images: "#/secops/images" };
 const sourceOf = (g: Gap): Source => SOURCES.find(n => g.href?.endsWith(`/${n.toLowerCase()}`)) ?? "Code"; // repos and connections are both Code
 
-/** One state per source. Read only when it is set up and no gap names it. */
-export function sourceChips(setup: Setup, gaps: Gap[]): SourceChip[] {
+/** One state per source. Read only when it is set up and no gap names it; not read only when no place of it was read (`read` names the sources with one). */
+export function sourceChips(setup: Setup, gaps: Gap[], read: string[] = []): SourceChip[] {
   return SOURCES.map(name => {
     const mine = gaps.filter(g => sourceOf(g) === name);
-    const state: SourceState = !setup[name] ? "not set up" : mine.some(g => g.kind !== "partly") ? "not read" : mine.length ? "partly read" : "read";
+    const state: SourceState = !setup[name] ? "not set up" : mine.some(g => g.kind !== "partly") && !read.includes(name) ? "not read" : mine.length ? "partly read" : "read";
     return { name, state, href: PAGE[name] };
   });
 }
@@ -65,7 +65,7 @@ export function Reasons({ gaps }: { gaps: Gap[] }) {
   const rows = new Map<string, { place: string; why: string; href?: string; areas: Source[] }>();
   for (const g of gaps) {
     const place = /^(?:Identity|Exposure|Images), (.*)$/.exec(g.name)?.[1] ?? g.name, why = g.why || KINDS[g.kind], key = `${place}|${why}`;
-    const r = rows.get(key) ?? { place, why: why.replace(/\.$/, ""), href: g.href, areas: [] };
+    const r = rows.get(key) ?? { place, why: why.replace(/\.$/, "").replace(`${place}: `, ""), href: g.href, areas: [] };
     const a = sourceOf(g);
     if (!r.areas.includes(a)) r.areas.push(a);
     rows.set(key, r);

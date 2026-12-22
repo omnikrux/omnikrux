@@ -36,7 +36,7 @@
 .det { padding: 12px 14px 16px 24px; background: var(--okx-surface-2); display: grid; gap: 10px; font-size: 13.5px; border-radius: 0 0 10px 10px; }
 .det ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .det li { display: flex; gap: 10px; align-items: center; }
-@media (max-width: 900px) { .fcols, .frow, .ecols, .erow { grid-template-columns: 80px 1fr; } .fcols > :nth-child(n+3), .frow > :nth-child(n+3), .ecols > :nth-child(n+3), .erow > :nth-child(n+3) { display: none; } }
+@media (max-width: 900px) { .fcols, .frow, .ecols, .erow { grid-template-columns: 80px 1fr; } .fcols > :nth-child(n+3), .ecols > :nth-child(n+3), .erow > :nth-child(n+3) { display: none; } .frow > :nth-child(n+3) { grid-column: 2; text-align: left; } .frow { row-gap: 6px; } }
 
 .member { border-top: 1px solid var(--okx-border); margin-left: 18px; }
 

@@ -9,7 +9,7 @@ type Props = {
   scan: ScanView; admin: boolean;
   findings?: Finding[]; truncated?: boolean; // undefined until read: the tiles show placeholders, never a zero
   top?: ReactNode; // Fix first
-  sources?: { total: number; gaps: Gap[] }; setup?: Setup; // undefined until every source answered
+  sources?: { total: number; gaps: Gap[]; read?: string[] }; setup?: Setup; // undefined until every source answered
 };
 
 /** Only what the top right cannot hold: why the last scan failed. Its state and time are said there, once. */
@@ -17,7 +17,7 @@ const sentence = (scan: ScanView) => (scan.state === "idle" && scan.failed ? `${
 
 /** The home page: the counts and the sources they rest on, what to fix first, at most one setup prompt. */
 export function Briefing({ scan, admin, findings, truncated, top, sources, setup }: Props) {
-  const chips = sources && setup ? sourceChips(setup, sources.gaps) : undefined;
+  const chips = sources && setup ? sourceChips(setup, sources.gaps, sources.read) : undefined;
   return (
     <>
       <Head title="Security briefing">{setup?.Code && sentence(scan)}</Head>

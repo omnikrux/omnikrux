@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { overviewSources } from "./api";
 import { Briefing } from "./Briefing";
 import type { Gap } from "../design/Coverage";
-import type { Setup } from "./Home";
+import { sourceChips, type Setup } from "./Home";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
 import { FindingPage } from "./FindingPage";
@@ -67,6 +67,18 @@ describe("Briefing", () => {
     expect(screen.getAllByText("kind-b")).toHaveLength(2); // one line per reason
     expect(screen.queryByText(/of 3 sources read/)).toBeNull();
   });
+  it("one of two clusters down is partly read, both down is not read; the same place is not named twice in a line (X140)", () => {
+    const down = { id: "k2", name: "kind-b", read_at: null, error: "kind-b: Cannot reach the cluster.", cis: null as never, notes: [] };
+    const up = { id: "k1", name: "kind-a", read_at: "2026-12-22T10:00:00Z", error: null, cis: null as never, notes: [] };
+    const repo = { id: "r", connection_id: "c1", full_name: "web", state: "checked" as const, note: null, score: 90, open: null };
+    const one = overviewSources([repo], [], [up, down], { exposure: { repos: { read: 0, not_checked: [] }, clusters: [{ id: "k1", name: "kind-a", read: true, reason: null }, { id: "k2", name: "kind-b", read: false, reason: "Cannot reach" }], clouds: [] } });
+    expect(one.read).toEqual(expect.arrayContaining(["Clusters", "Exposure"]));
+    expect(sourceChips(all, one.gaps, one.read).filter(c => c.state === "partly read").map(c => c.name)).toEqual(["Clusters", "Exposure"]);
+    const both = overviewSources([repo], [], [{ ...up, read_at: null, error: "x" }, down], { exposure: { repos: { read: 0, not_checked: [] }, clusters: [{ id: "k1", name: "kind-a", read: false, reason: "x" }, { id: "k2", name: "kind-b", read: false, reason: "y" }], clouds: [] } });
+    expect(sourceChips(all, both.gaps, both.read).filter(c => c.state === "not read").map(c => c.name)).toEqual(["Clusters", "Exposure"]);
+    render(<Briefing {...props} sources={one} setup={all} />);
+    expect(screen.getByText(/^: Cannot reach the cluster/)).toBeTruthy(); // not "kind-b: kind-b: ..."
+  });
   it("shows no sentence about scanning without a code platform, and only the reason a scan failed with one", () => {
     const { rerender } = render(<Briefing {...props} scan={{ state: "idle", last: null, failed: null } as never} sources={{ total: 1, gaps: [] }} setup={{ ...all, Code: false }} />);
     expect(screen.queryByText(/Not scanned yet/)).toBeNull();
@@ -102,7 +114,7 @@ const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, er
 describe("overviewSources names and limits", () => {
   it("is not held back by checks OmniKrux never does, and names each cluster", () => {
     const place = (check: string) => ({ kind: "omnikrux", id: "o", name: "OmniKrux", read: true, read_at: null, reason: null, not_checked: [{ check, reason: "why" }] });
-    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [] });
+    expect(overviewSources([], [], [], { places: [place("sso_mfa")] })).toEqual({ total: 1, gaps: [], read: ["Identity"] });
     expect(overviewSources([], [], [], { places: [place("mfa")] }).gaps).toHaveLength(1);
     const prod = { id: "k", name: "prod", read_at: "2026-12-17T08:00:00Z", error: null, cis: null as never, notes: [] };
     const img = (need: string) => overviewSources([], [], [prod], { images: [{ connection_id: "x", field: "cluster", need }] }).gaps[0].name;

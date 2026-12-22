@@ -1,6 +1,8 @@
 /* Security in the Territories layout (option C): two rows of links on top, one page island. Colours come from the okx tokens. */
 .app { --sev-c: var(--okx-danger); --sev-h: #ff9a5f; --sev-m: var(--okx-warning); --sev-l: var(--okx-info);
   container-type: inline-size; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: hidden; }
+/* #ff9a5f is 2.1 to 1 on white; this one is above 4.5 on the card, the hover colour and the tinted chips */
+[data-theme="light"] .app { --sev-h: #a34a00; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); }
 .main { flex: 1; min-height: 0; overflow: auto; min-width: 0; padding: 18px 20px 22px; }
@@ -17,6 +19,7 @@
 .sh p { margin: 4px 0 0; color: var(--okx-text-muted); line-height: 1.5; max-width: 74ch; }
 .grow { flex: 1; }
 .tiny { margin: 0; font-size: 12px; color: var(--okx-text-faint); line-height: 1.5; }
+.tiny a { color: var(--okx-text); text-decoration: underline; }
 .mono { font-family: var(--okx-font-code); }
 
 /* Briefing */

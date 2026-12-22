@@ -44,7 +44,7 @@ const row = (f: FixItem, loaded: boolean, fx: ReactNode, names?: Map<string, str
   return (
   <>
     <Sev v={f.severity} />
-    <span><span className={e.t}>{title}</span><span className={`${e.sub} ${e.mono}`}>{place ?? f.repo?.full_name ?? ""}{f.path && !line && !f.check?.startsWith("det.") ? `${place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
+    <span><span className={e.t}>{title}</span><span className={`${e.sub} ${line ? "" : e.mono}`}>{place ?? f.repo?.full_name ?? ""}{f.path && !line && !/^(det|exposure)\./.test(f.check ?? "") ? `${place || f.repo ? ", " : ""}${f.path}${f.line ? `:${f.line}` : ""}` : ""}</span></span>
     <span className={e.chips}>{whyChips(f, loaded)}{f.reason && !f.why.length && <span className={e.rs}>{f.reason}</span>}</span>
     <span className={c.fx}>{fx}</span>
   </>
