@@ -9,8 +9,6 @@
 /* --- header: title, project, source, time, Add to dashboard ---------------------------------- */
 
 .header {
-  position: sticky;
-  top: 0;
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
@@ -106,9 +104,9 @@
 
 .browse {
   position: sticky;
-  top: 49px;
+  top: 0;
   box-sizing: border-box;
-  height: calc(100vh - 49px);
+  height: 100vh;
   min-height: 420px;
   border-right: 1px solid var(--rule);
   background: var(--surf);
@@ -607,4 +605,10 @@
   margin: 0;
   color: var(--ink-2);
   font-size: 12px;
+}
+
+/* A short window lets the header scroll away: it takes 120 px of a 768 px screen. */
+@media (min-height: 800px) {
+  .header { position: sticky; top: 0; }
+  .browse { top: 49px; height: calc(100vh - 49px); }
 }

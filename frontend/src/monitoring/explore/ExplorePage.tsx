@@ -494,8 +494,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   );
   // The empty boxes show an example from what the source really has; nothing loaded, no example.
   const logExample = useMemo(() => {
-    const st = catalog?.streams.find((x) => (x.sourceId === null || x.sourceId === linesSource?.source_id) && writableLabel(x.name) && x.values.length > 0);
-    return st ? `{${st.name}=${quoteValue(st.values[0])}}` : undefined;
+    // A plain value reads as an example; an id or a very long name does not, so those come last.
+    const plain = (v: string) => v.length <= 30 && !/[0-9a-f]{8}-[0-9a-f]{4}/i.test(v);
+    const mine = (catalog?.streams ?? []).filter((x) => (x.sourceId === null || x.sourceId === linesSource?.source_id) && writableLabel(x.name) && x.values.length > 0);
+    const st = mine.find((x) => x.values.some(plain)) ?? mine[0];
+    return st ? `{${st.name}=${quoteValue(st.values.find(plain) ?? st.values[0])}}` : undefined;
   }, [catalog, linesSource]);
   // The Only chips' labels that Loki has, written by the Task 5 writer (F16).
   const linked = !logsMode && builder.metric !== null ? linkedLogSelector(builder.only, lokiLabels) : null;
