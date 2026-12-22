@@ -113,7 +113,18 @@ TYPED_ACTIONS = frozenset({"delete", "drain"})
 _TEST_FAILED = re.compile(r"\btest(?:ing value \S+)? failed")
 
 ActionName = Literal[
-    "edit", "scale", "restart", "rollback", "delete", "cordon", "uncordon", "drain", "evict"
+    "edit",
+    "scale",
+    "restart",
+    "rollback",
+    "delete",
+    "cordon",
+    "uncordon",
+    "drain",
+    "evict",
+    "suspend",
+    "resume",
+    "run_now",
 ]
 
 
@@ -191,6 +202,8 @@ class ApplyOut(BaseModel):
     job_id: str | None
     audit_id: int
     request_id: str | None = None
+    # an object the change made, for the page to link to: {kind_key, namespace, name}
+    opens: dict | None = None
 
 
 # --- what handlers implement --------------------------------------------------------------
@@ -221,6 +234,7 @@ class Planned:
 class Applied:
     message: str
     job_id: str | None = None  # set when a job finishes the audit record itself
+    opens: dict | None = None  # an object the change made, for the page to link to
 
 
 @dataclass(kw_only=True)
@@ -900,7 +914,13 @@ async def run_plan(
             outcome="started", message=applied.message, job_id=applied.job_id, audit_id=audit_id
         )
     await finish_even_if_cancelled(audit.finish(audit_id, "succeeded", applied.message))
-    return ApplyOut(outcome="succeeded", message=applied.message, job_id=None, audit_id=audit_id)
+    return ApplyOut(
+        outcome="succeeded",
+        message=applied.message,
+        job_id=None,
+        audit_id=audit_id,
+        opens=applied.opens,
+    )
 
 
 # --- jobs ---------------------------------------------------------------------------------

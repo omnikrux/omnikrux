@@ -20,7 +20,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsLookup } from "../../api/useMetrics";
 import type { ClusterState, KindInfo, OwnerRef, ResourceRow } from "../../api/types";
 import { BulkDeleteDialog, type DeleteSelection } from "../actions/BulkDeleteDialog";
-import { canDelete, rowActions, TOOL_LABEL, type RowAction, type ToolId } from "../actions/tools";
+import { canDelete, KEYLESS, rowActions, TOOL_LABEL, type RowAction, type ToolId } from "../actions/tools";
 import { useOperatorDenied } from "../actions/access";
 import { useStartAction } from "../actions/useActions";
 import { capsOf, isDeleteKey, isEditable, pageKey, pressed, rowShortcut, type ShortcutId } from "../chrome/shortcuts";
@@ -114,10 +114,8 @@ function sameRef(a: RowRef | null, b: RowRef): boolean {
 const NOT_LIVE: ReadonlySet<ClusterState> = new Set(["syncing", "error", "unknown"]);
 
 /** The row menu's groups: what changes something, and (last, in red) what destroys or empties. */
-const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["shell", "nodeShell", "portForward", "edit", "scale", "restart", "rollback", "cordon", "uncordon"]);
+const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["shell", "nodeShell", "portForward", "edit", "scale", "restart", "rollback", "suspend", "resume", "run_now", "cordon", "uncordon"]);
 const RED_ACTIONS: ReadonlySet<string> = new Set(["drain", "evict", "delete"]);
-/** Actions with no key of their own. */
-const MENU_KEYLESS: ReadonlySet<string> = new Set(["rollback", "evict"]);
 
 const ROW_MENU_LABELS: Partial<Record<RowAction, string>> = {
   details: "Details", yaml: "YAML", logs: "Logs", pinLogs: "Pin logs", previousLogs: "Previous logs",
@@ -445,7 +443,7 @@ export const TerritoryTable = memo(function TerritoryTable({
         danger: group === 2,
         disabled: !allowed.has(action) && !split,
         describedBy: reason && !allowed.has(action) && !split ? noteAt : undefined,
-        keys: split || MENU_KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
+        keys: split || KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
         onSelect: () => {
           const current = rowAt(rowMenu.key);
           if (!current || !rowMenu.anchor.trigger.isConnected) return;

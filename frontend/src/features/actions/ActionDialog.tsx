@@ -122,7 +122,7 @@ export function ActionDialog({
         setPhase("idle");
         return;
       }
-      onDone({ message: out.message, tone: "ok" });
+      onDone({ message: out.message, tone: "ok", ...(out.opens ? { link: out.opens } : {}) });
     } catch (err) {
       const review = err instanceof HttpError && (err.status === 409 || err.status === 404);
       if (needsReason(err)) setAsked(true);

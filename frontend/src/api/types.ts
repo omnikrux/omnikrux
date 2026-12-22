@@ -536,7 +536,7 @@ export interface NodeMetrics {
 
 /* Actions — mirrors backend/omnikrux/actions (pipeline.py PlanIn / PlanOut / ApplyOut, jobs.py JobOut, workloads.py Revision). */
 
-export type ActionName = "create" | "edit" | "scale" | "restart" | "rollback" | "delete" | "cordon" | "uncordon" | "drain" | "evict" | "install" | "uninstall";
+export type ActionName = "create" | "edit" | "scale" | "restart" | "rollback" | "delete" | "cordon" | "uncordon" | "drain" | "evict" | "suspend" | "resume" | "run_now" | "install" | "uninstall";
 
 /** What a change acts on; a null namespace is a cluster-scoped kind. */
 export interface ActionTarget {
@@ -599,6 +599,8 @@ export interface ApplyResult {
   audit_id: number;
   /** Set when the change waits for a second person. */
   request_id?: string | null;
+  /** An object the change made, to open (Run now: the new Job). */
+  opens?: Link | null;
 }
 
 /** A pod a job is held up by, e.g. one a PodDisruptionBudget protects for now. */
@@ -670,6 +672,9 @@ export type AuditAction =
   | "scale"
   | "restart"
   | "rollback"
+  | "suspend"
+  | "resume"
+  | "run_now"
   | "delete"
   | "cordon"
   | "uncordon"

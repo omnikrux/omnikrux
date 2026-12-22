@@ -2,6 +2,7 @@
 pipeline (`omnikrux.actions.pipeline`) under its action name."""
 
 from omnikrux.actions import create as _create  # noqa: F401  its route joins the pipeline's
+from omnikrux.actions.cronjobs import ResumeAction, RunNowAction, SuspendAction
 from omnikrux.actions.delete import DeleteAction
 from omnikrux.actions.edit import EditAction
 from omnikrux.actions.evict import EvictAction
@@ -18,3 +19,6 @@ register("evict", EvictAction())
 register("cordon", CordonAction())
 register("uncordon", UncordonAction())
 register("drain", DrainAction())
+register("suspend", SuspendAction())
+register("resume", ResumeAction())
+register("run_now", RunNowAction())
