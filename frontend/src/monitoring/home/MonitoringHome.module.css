@@ -553,3 +553,179 @@
 .row > :only-child {
   grid-column: 1 / -1;
 }
+
+/* Projects as rows: one table, the name column takes the rest. Territories tokens only. */
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.top .title {
+  margin: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ptable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ptable thead th {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.prow {
+  border-bottom: 1px solid var(--rule);
+}
+
+.prow:hover {
+  background: color-mix(in srgb, var(--surf-2) 60%, var(--surf));
+}
+
+.pname,
+.cell {
+  padding: 7px 10px;
+  vertical-align: top;
+  font-weight: 400;
+  text-align: left;
+}
+
+.pname {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cell {
+  min-width: 90px;
+}
+
+.cell > span + span {
+  display: block;
+}
+
+.pbtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pbtn:focus-visible,
+.firingBtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pdot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mark, var(--ink-3));
+}
+
+.pnameText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psub {
+  padding-left: 17px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.cell .psub {
+  padding-left: 0;
+}
+
+.okWord { color: var(--ok); }
+.badWord { color: var(--bad); }
+.mixWord { color: var(--warn); }
+.warnWord { color: var(--warn); }
+.mute { color: var(--ink-3); }
+
+.firingBtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bad);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.spark {
+  display: block;
+  width: 84px;
+  height: 18px;
+}
+
+@media (max-width: 640px) {
+  .ptable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .ptable,
+  .ptable tbody,
+  .prow {
+    display: block;
+  }
+
+  .prow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 8px 0;
+  }
+
+  .pname {
+    grid-column: 1 / -1;
+  }
+
+  .cell {
+    min-width: 0;
+  }
+
+  .cell::before {
+    display: block;
+    color: var(--ink-3);
+    content: attr(data-label);
+    font-size: 12px;
+  }
+}

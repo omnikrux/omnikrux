@@ -53,6 +53,9 @@ const overviewOf = (over: Partial<OverviewOut> = {}, counts: Partial<OverviewOut
   engine: { enabled: true, running: true, last_tick_at: T, rules: 3, behind: 0, note: "" }, ...over,
 });
 
+/** The table row of a project, found by its name button. */
+const rowOf = async (name: RegExp) => (await screen.findAllByRole("button", { name }))[0].closest("tr") as HTMLElement;
+
 const selectedTab = () => screen.getByRole("tab", { selected: true });
 
 describe("Monitoring Home", () => {
@@ -80,12 +83,12 @@ describe("Monitoring Home", () => {
     await waitFor(() => expect(selectedTab().textContent).toContain("New project"));
   });
 
-  it("cards show source health in words", async () => {
+  it("rows show source health in words", async () => {
     seedHealthy();
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
+    const card = await rowOf(/Dev cluster/);
     expect(within(card).getByText("Kubernetes · kind-omnikrux-dev")).toBeTruthy();
-    expect(within(card).getByText("Prometheus · kind · Up")).toBeTruthy();
+    expect(within(card).getByText("1 up, 1 down")).toBeTruthy();
     const down = within(card).getByText("Loki · kind · Can't be reached");
     expect(down.getAttribute("title")).toBe("connection refused");
     expect(screen.getByText("1 project")).toBeTruthy();
@@ -96,9 +99,9 @@ describe("Monitoring Home", () => {
   it("old health is labelled with its age", async () => {
     seedHealthy({ health: { s1: health("up", 5), s2: health("unknown") } });
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
+    const card = await rowOf(/Dev cluster/);
     expect(within(card).getByText("checked 5 min ago")).toBeTruthy();
-    expect(within(card).getByText("Loki · kind · Not checked yet")).toBeTruthy();
+    expect(within(card).getByText("1 up, 1 not checked")).toBeTruthy();
   });
 
   it("names a project whose cluster is gone", async () => {
@@ -246,11 +249,12 @@ describe("Monitoring Home", () => {
     expect(await screen.findByText("OmniKrux is 2 checks behind.")).toBeTruthy();
   });
 
-  it("cards show firing counts", async () => {
+  it("rows show firing counts, and a count opens the project", async () => {
     seedHealthy({ overview: overviewOf({ firing: [firingRow()], by_project: { p1: 2 }, by_group: { g1: 3 } }, { firing: 2 }) });
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
-    expect(await within(card).findByText("2 firing")).toBeTruthy();
+    const card = await rowOf(/Dev cluster/);
+    const count = await within(card).findByRole("button", { name: "2 firing in Dev cluster" });
+    expect(count.textContent).toBe("2 firing");
     expect(within(screen.getByRole("button", { name: /Everything/ })).getByText("3 firing")).toBeTruthy();
   });
 
@@ -265,10 +269,10 @@ describe("Monitoring Home", () => {
     expect(screen.queryByText("2 firing")).toBeNull();
   });
 
-  it("the warning is the card's description, not part of its name", async () => {
+  it("the warning is the row's description, not part of its name", async () => {
     seedHealthy();
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
+    const card = await screen.findByRole("button", { name: "Dev cluster" });
     expect(card.getAttribute("aria-describedby")).toBeTruthy();
     expect(document.getElementById(card.getAttribute("aria-describedby")!)?.textContent).toMatch(/may include data from other clusters/);
     expect(screen.queryByRole("button", { name: /may include data/ })).toBeNull();
@@ -281,20 +285,20 @@ describe("Monitoring Home", () => {
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
       fail && String(url).includes("/alerts/overview") ? Promise.resolve(new Response("{}", { status: 500 })) : real(url, init));
     const view = renderMonitoringApp();
-    expect(await screen.findByText("2 firing")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "2 firing in Dev cluster" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Alerts, 1 firing" })).toBeTruthy();
     fail = true;
     await act(async () => { await view.client.refetchQueries({ queryKey: alertsKeys.overview }); });
     expect(await screen.findByText(/Couldn't refresh: showing the state from/)).toBeTruthy();
     expect(screen.getByText("PodCrashLooping")).toBeTruthy();
-    expect(screen.queryByText("2 firing")).toBeNull();
+    expect(screen.queryByRole("button", { name: "2 firing in Dev cluster" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Alerts, \d+ firing/ })).toBeNull();
   });
 
   it("a link with no cluster filter warns that it may include other clusters", async () => {
     seedHealthy();
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
+    const card = await rowOf(/Dev cluster/);
     expect(within(card).getAllByText(
       /may include data from other clusters: OmniKrux couldn't tell which label separates them\. Add a filter so alerts and charts stay on this project\.$/,
     ).length).toBeGreaterThan(0);
@@ -400,21 +404,56 @@ describe("Home errors in plain words", () => {
 });
 
 describe("Home, states and words", () => {
-  it("home cards list sources in one order", async () => {
-    const alerts = { ...source("s3", "Alerts"), type: "alertmanager" as const };
+  it("the 6 hour chart asks the first Prometheus source, only once it answers", async () => {
     const loki = { ...source("s2", "Loki · kind"), type: "loki" as const };
     const prom = source("s1", "Prometheus · kind");
+    const real = globalThis.fetch;
+    const asked: unknown[] = [];
     installFakeMonitoringApi({
-      sources: [alerts, loki, prom],
-      projects: [withLinks(seedProject("p1", "Dev cluster"), alerts, loki, prom)],
-      health: { s1: health("up"), s2: health("up"), s3: health("up") },
+      sources: [loki, prom],
+      projects: [withLinks(seedProject("p1", "Dev cluster"), loki, prom)],
+      health: { s1: health("up"), s2: health("up") },
+    }, clustersFallback([]));
+    const fake = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/query")) { asked.push(JSON.parse(String(init?.body))); return Promise.resolve(json({ result_type: "matrix", series: [], streams: [], warnings: [], truncated: false, source_id: "s1", source_name: "p", source_type: "prometheus", project_id: "p1", applied_filter: "", query: "avg(up)", took_ms: 1 })); }
+      return fake(url, init) ?? real(url, init);
+    });
+    renderMonitoringApp();
+    const card = await rowOf(/Dev cluster/);
+    expect(await within(card).findByText("no data")).toBeTruthy();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ source_id: "s1", project_id: "p1", kind: "range", query: "avg(up)" });
+  });
+
+  it("a chart that can't be read says so in words", async () => {
+    const prom = source("s1", "Prometheus · kind");
+    installFakeMonitoringApi({
+      sources: [prom],
+      projects: [withLinks(seedProject("p1", "Dev cluster"), prom)],
+      health: { s1: health("down", 0, "connection refused") },
     }, clustersFallback([]));
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
-    const text = card.textContent ?? "";
-    expect(text.indexOf("Prometheus · kind")).toBeGreaterThan(-1);
-    expect(text.indexOf("Prometheus · kind")).toBeLessThan(text.indexOf("Loki · kind"));
-    expect(text.indexOf("Loki · kind")).toBeLessThan(text.indexOf("Alerts"));
+    const card = await rowOf(/Dev cluster/);
+    expect(await within(card).findAllByText("can't check")).toHaveLength(2);
+  });
+
+  it("the frame shows at once, and rows fill when projects arrive", async () => {
+    installFakeMonitoringApi({ projects: [seedProject("p1", "Dev cluster")] }, clustersFallback([]));
+    const fake = globalThis.fetch;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url) === "/api/monitoring/projects") await held;
+      return fake(url, init);
+    });
+    renderMonitoringApp();
+    expect(await screen.findByRole("heading", { name: "Monitoring", level: 1 })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Search Monitoring" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Sources up, last 6 h" })).toBeTruthy();
+    expect(within(screen.getByRole("table")).getByText("Loading projects…")).toBeTruthy();
+    release();
+    expect(await screen.findByRole("button", { name: "Dev cluster" })).toBeTruthy();
   });
 
   it("a source that answers reads as answering on a card", async () => {
@@ -425,7 +464,7 @@ describe("Home, states and words", () => {
       health: { s1: { ...health("down", 0, "Prometheus · kind answered, but not as a Prometheus API (HTTP 404). Check the address and the type."), answered: true } },
     }, clustersFallback([]));
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Dev cluster/ });
+    const card = await rowOf(/Dev cluster/);
     await waitFor(() => expect(card.textContent).toContain("Answers, but not as Prometheus"));
     expect(card.textContent).not.toContain("Can't be reached");
   });
@@ -455,14 +494,12 @@ describe("Home, states and words", () => {
 });
 
 describe("Home, a project without sources", () => {
-  it("No sources yet has a text element of its own in the card's row", async () => {
+  it("a project with no sources says so, and its chart and alerts are not guessed", async () => {
     installFakeMonitoringApi({ projects: [seedProject("p1", "Empty one")] }, clustersFallback([]));
     renderMonitoringApp();
-    const card = await screen.findByRole("button", { name: /Empty one/ });
-    const text = within(card).getByText("No sources yet");
-    // Wrapped, so the grid row places it across its text column and not in the dot's.
-    expect(text.parentElement).not.toBe(card);
-    expect(text.parentElement?.children).toHaveLength(1);
-    expect(text.parentElement?.textContent).toBe("No sources yet");
+    const card = await rowOf(/Empty one/);
+    expect(within(card).getByText("No sources yet")).toBeTruthy();
+    expect(await within(card).findByText("no data")).toBeTruthy();
+    expect(await within(card).findByText("can't check")).toBeTruthy();
   });
 });
