@@ -19,7 +19,7 @@ const DEFERRED = [
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "node_modules/.cache/omnikrux"), { recursive: true });
+  mkdirSync(join(dir, ".cache/omnikrux"), { recursive: true });
   for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
   const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
   const graphs = {
@@ -41,7 +41,7 @@ function fixture(t) {
   const state = { graphs, preload: "/assets/shared-x.js" };
   const write = () => {
     for (const [build, chunks] of Object.entries(graphs)) {
-      writeFileSync(join(dir, "node_modules/.cache/omnikrux", `startup-graph-${build}.json`), JSON.stringify({ chunks }));
+      writeFileSync(join(dir, ".cache/omnikrux", `startup-graph-${build}.json`), JSON.stringify({ chunks }));
     }
     writeFileSync(join(dir, "dist/hub/index.html"),
       '<script type="importmap">{"imports":{"@hub/x":"/assets/shared-x.js","react":"/assets/shared-react.js"}}</script>'
@@ -103,7 +103,7 @@ test("a source module built into two bundles fails; a stateless package may repe
 test("a build that wrote no graph fails with a clear message", t => {
   const { run, dir } = fixture(t);
   run();
-  rmSync(join(dir, "node_modules/.cache/omnikrux/startup-graph-email.json"));
+  rmSync(join(dir, ".cache/omnikrux/startup-graph-email.json"));
   assert.throws(() => execFileSync(process.execPath, [checker], { cwd: dir, encoding: "utf8", stdio: "pipe" }),
     error => { assert.match(String(error.stderr), /Build email did not write its graph.*run the build first/); return true; });
 });

@@ -10,7 +10,7 @@ import { defineConfig, normalizePath, type Plugin, type PluginOption } from "vit
  * hub, through the import map in dist/hub/index.html, so nothing exists twice (see shared.json).
  */
 export const APP_IDS = ["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant"];
-const CACHE = "node_modules/.cache/omnikrux";
+const CACHE = ".cache/omnikrux";
 const toPath = (id: string) => "/" + relative(process.cwd(), id).replaceAll("\\", "/");
 const sharedFile = resolve(CACHE, "shared.json");
 

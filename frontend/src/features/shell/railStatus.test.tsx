@@ -113,3 +113,22 @@ it("on a phone the Alerts count is amber with only warnings, and the Assistant e
   fireEvent.click(screen.getByRole("button", { name: "More" }));
   expect(await screen.findByRole("button", { name: "Assistant, 1 waiting for you" })).toBeTruthy();
 });
+
+it("a count sent before the phone bar mounted still shows: the bar asks once and gets the current count", async () => {
+  const answerWith = (n: number) => () => window.dispatchEvent(new CustomEvent("omnikrux:proposals", { detail: n }));
+  const ask = answerWith(2);
+  window.addEventListener("omnikrux:proposals-ask", ask);
+  try {
+    renderRail([answer("monitoring", "answered")], true);
+    fireEvent.click(await screen.findByRole("button", { name: /^More/ }));
+    expect(await screen.findByRole("button", { name: "Assistant, 2 waiting for you" })).toBeTruthy();
+  } finally { window.removeEventListener("omnikrux:proposals-ask", ask); }
+});
+
+it("the More sheet closes when the address changes, as with the browser's Back", async () => {
+  renderRail([answer("monitoring", "answered")], true);
+  fireEvent.click(await screen.findByRole("button", { name: /^More/ }));
+  expect(await screen.findByRole("group", { name: "More apps" })).toBeTruthy();
+  act(() => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
+});

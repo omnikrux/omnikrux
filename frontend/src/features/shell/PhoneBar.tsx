@@ -23,9 +23,17 @@ export default function PhoneBar({ app, shown, stateOf, onSelect, assistant }: {
   useEffect(() => {
     const on = (e: Event) => setWaiting((e as CustomEvent<number>).detail);
     window.addEventListener("omnikrux:proposals", on);
+    window.dispatchEvent(new Event("omnikrux:proposals-ask"));
     return () => window.removeEventListener("omnikrux:proposals", on);
   }, []);
   const [more, setMore] = useState(false);
+  // The browser's Back changes the address under an open sheet: it closes when the app or the address changes.
+  useEffect(() => {
+    const close = () => setMore(false);
+    window.addEventListener("hashchange", close);
+    return () => window.removeEventListener("hashchange", close);
+  }, []);
+  useEffect(() => setMore(false), [app]);
   const bar = useRef<HTMLElement>(null);
   const has = (id: string) => shown.some((a) => a.id === id);
   useEffect(() => {
@@ -37,7 +45,7 @@ export default function PhoneBar({ app, shown, stateOf, onSelect, assistant }: {
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
   }, [more]);
   const go = (id: AppId) => { setMore(false); onSelect(id); };
-const rest = shown.filter((a) => !GLANCE.includes(a.id));
+  const rest = shown.filter((a) => !GLANCE.includes(a.id));
   const mon = stateOf("monitoring");
   const alerts = mon?.count;
   const item = (label: string, on: boolean, click: () => void, extra?: Record<string, unknown>) =>
