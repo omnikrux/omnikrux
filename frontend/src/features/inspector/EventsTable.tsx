@@ -17,7 +17,7 @@ function EventMessage({ text }: { text: string }) {
   const long = text.length > 160;
   return (
     <>
-      <div className={`${s.ms}${long && !all ? ` ${s.clamp}` : ""}`}>{text}</div>
+      <div className={`${s.ms}${long && !all ? ` ${s.clamp}` : ""}`} title={long && !all ? text : undefined}>{text}</div>
       {long && <button type="button" className={s.more} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
     </>
   );
