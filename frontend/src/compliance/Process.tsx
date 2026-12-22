@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
@@ -54,7 +54,8 @@ export function Overview() {
   const running = useScanRunning(scan.isPending).data;
   // A link such as the one from a control page asks for one issue to be opened.
   const want = new URLSearchParams(location.hash.split("?")[1] ?? "").get("issue");
-  useEffect(() => { if (want && q.data) openIssue(want); }, [want, q.data]);
+  const opened = useRef<string | null>(null); // once per link, so a later refresh does not reopen a row the person closed
+  useEffect(() => { if (want && q.data && opened.current !== want) { opened.current = want; openIssue(want); } }, [want, q.data]);
   const secs = running ? Math.max(0, Math.round((Date.now() - Date.parse(running.started_at)) / 1000)) : 0;
   return (
     <>
