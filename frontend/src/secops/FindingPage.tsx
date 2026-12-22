@@ -74,7 +74,7 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
             {f.namesHidden ? <div className={s.kv}><span>Owner</span><span className={s.faint}>Hidden for Viewers</span></div>
               : canAccept && onOwner && f.status !== "gone" ? (
                 <form className={s.ownerf} onSubmit={e => { e.preventDefault(); if (owner.trim() !== (f.owner ?? "")) onOwner(owner.trim()); }}>
-                  <label>Owner<input className="okx-field" value={owner} placeholder="No owner" onChange={e => setOwner(e.target.value)} /></label>
+                  <label className="okx-field">Owner<input className="okx-input" value={owner} placeholder="No owner" onChange={e => setOwner(e.target.value)} /></label>
                   <button className="okx-btn okx-btn--sm" type="submit" disabled={busy || owner.trim() === (f.owner ?? "")}>Save owner</button>
                 </form>
               ) : <div className={s.kv}><span>Owner</span><span>{f.owner ?? "No owner"}</span></div>}
@@ -105,8 +105,8 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
               <button ref={opener} className="okx-btn" disabled={!canAccept || busy} aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>Accept risk</button>
               {open && (
                 <form className={s.accept} onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); close(); } }} onSubmit={e => { e.preventDefault(); if (valid && !busy) onAccept({ reason: reason.trim(), until }); }}>
-                  <label>Reason<textarea ref={why} className="okx-field" rows={3} value={reason} onChange={e => setReason(e.target.value)} /></label>
-                  <label>Accept until<input type="date" className="okx-field" min={addDays(today, 1)} max={max} value={until} onChange={e => setUntil(e.target.value)} /></label>
+                  <label className="okx-field">Reason<textarea ref={why} className="okx-input" rows={3} value={reason} onChange={e => setReason(e.target.value)} /></label>
+                  <label className="okx-field">Accept until<input type="date" className="okx-input" min={addDays(today, 1)} max={max} value={until} onChange={e => setUntil(e.target.value)} /></label>
                   <span className={s.tiny} style={{ margin: 0 }}>At most one year. The finding comes back after this date.</span>
                   <div className={s.acts}>
                     <button className="okx-btn okx-btn--sm okx-btn--primary" type="submit" disabled={!valid || busy}>Accept risk</button>

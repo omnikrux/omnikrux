@@ -23,10 +23,12 @@ export const KEY = ["secops"];
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
 // Only Chosen connections need their repo list, to tick from.
 export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos, refetchInterval: 4000 })) });
+// A page that failed to load asks again by itself, so it never sticks on the error.
+const retry = (q: { state: { status: string } }) => (q.state.status === "error" ? 8000 : false);
 // Only a running scan changes things by itself, so only then do these poll.
-export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: poll ? 4000 : false });
-export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: poll ? 4000 : false });
-export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`) });
+export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: q => (poll ? 4000 : retry(q)) });
+export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: q => (poll ? 4000 : retry(q)) });
+export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`), refetchInterval: retry });
 
 /** Every write refreshes everything Security shows. */
 export function useWrite<A>(run: (a: A) => Promise<unknown>) {

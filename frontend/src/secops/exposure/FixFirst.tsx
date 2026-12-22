@@ -77,7 +77,7 @@ export function FixFirst({ data, read, canFix, busy, error, detail, onExpand, on
             const all = openGroup === f.id;
             return (
               <div className={e.item} role="listitem" key={f.id}>
-                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row(f, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, in ${g.length} ${noun(g)}`, groupLine(g, names))}</button>
+                <button className={e.frow} aria-expanded={all} onClick={() => setGroup(all ? null : f.id)}>{row(f, line.ok, `${all ? "Hide" : "Show"} ${g.length}`, names, `${f.title}, ${noun(g) === "files" ? "in " : ""}${g.length} ${noun(g)}`, groupLine(g, names))}</button>
                 {all && <div role="list" aria-label={`${f.title}, every one`}>{g.map(m => one(m, true))}</div>}
               </div>
             );
