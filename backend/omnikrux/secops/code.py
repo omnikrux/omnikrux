@@ -46,7 +46,7 @@ TWINS = {
     "DS-0001": "docker.base-image-latest",
     "DS-0026": "docker.no-healthcheck",
 }
-SAME_LINE = {"DS-0031"}
+SAME_LINE = {"DS-0031", "DS-0001"}
 DB_OLD = (
     "The Trivy vulnerability database is older than two days and could not be refreshed, "
     "so code was not checked. OmniKrux tries again on the next scan."

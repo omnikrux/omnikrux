@@ -187,3 +187,35 @@ def test_equal_code_rows_of_one_repo_take_one_row_in_fix_first():
 
     out = grouped([row(1), row(2), row(3), row(4, "acme/other")])
     assert [len(r.get("members", [r])) for r in out] == [3, 1]
+
+
+async def test_a_trivy_hit_on_another_from_line_is_not_swallowed(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": "FROM python:latest\nFROM node:latest\n"}}
+    sec.state.tools.hits = [
+        CodeHit("config", "Dockerfile", 2, "DS-0001", "high", "Use a pinned tag", "")
+    ]
+    admin = await app_for("admin")
+    await connect(admin)
+    live = await findings(admin, status="open")
+    own = [f for f in live if f["check"] == "docker.base-image-latest"]
+    assert own and not any(f["target"].get("also") for f in own if f["target"].get("line") == 1)
+    assert [f for f in live if f["check"] == "code.config"] or any(
+        f["target"].get("also") for f in own
+    )
+
+
+async def test_a_viewer_gets_no_by_names_from_checks(sec, app_for):
+    sec.platform.files = {"acme/web": {"Dockerfile": DOCKER}}
+    admin = await app_for("admin")
+    await connect(admin)
+    repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
+    off = await admin.post(
+        "/api/secops/checks/off", json={"check": "docker.runs-as-root", "repo_id": repo["id"]}
+    )
+    assert off.status_code == 201, off.text
+    shown = [o for c in (await admin.get("/api/secops/checks")).json()["checks"] for o in c["off"]]
+    assert shown and shown[0]["by"]
+    viewer = await app_for("viewer", "u-vic")
+    got = await viewer.get("/api/secops/checks")
+    assert got.status_code == 200
+    assert str(shown[0]["by"]) not in got.text, got.text

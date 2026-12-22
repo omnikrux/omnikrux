@@ -390,7 +390,7 @@ def names_hidden(request: Request) -> bool:
     return not can(identity_of(request), "secops", "operator")
 
 
-NAME_KEYS = ("owner", "accepted_by", "created_by", "started_by", "opened_by")
+NAME_KEYS = ("owner", "accepted_by", "created_by", "started_by", "opened_by", "by")
 
 
 def strip_names(node):
