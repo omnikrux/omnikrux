@@ -8,6 +8,7 @@ import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import h from "../features/settings/HubSettings.module.css";
 import c from "./Connect.module.css";
+import x from "./Settings.module.css";
 import v from "../features/settings/SettingsView.module.css";
 
 type Client = "claude-code" | "codex" | "vscode" | "other";
@@ -98,10 +99,11 @@ export function Connect() {
       <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
       <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
       <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
-    </div> : <form className={h.inline} onSubmit={e => { e.preventDefault(); void make(); }}>
+    </div> : <form className={`${h.inline} ${x.row}`} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
       <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-      <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" /></label>
+      <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" aria-describedby="as-agent-help" /></label>
       <button type="submit" className={h.primary} disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>
+      <small id="as-agent-help" className={x.help}>{name.trim() ? "The token is shown once, after you press Connect." : "Give the agent a name to connect it."}</small>
     </form>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>

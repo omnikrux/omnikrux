@@ -150,3 +150,16 @@ it("keeps the window mounted, hidden, while a dialog is open", async () => {
   await waitFor(() => expect(win.parentElement?.hidden).toBe(false));
   setWin({ mode: "min" });
 });
+
+it("shows a person who cannot set it up one sentence, and an unready pill is not a button", async () => {
+  status = { configured: false }; admin = false;
+  launcher();
+  expect(await screen.findByText("The assistant is not set up. Ask an admin.")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("shows no raw ids in the chip and starts a new window below the page header", () => {
+  expect(chip({ app: "monitoring", page: "dashboard", ref: { kind: "dashboard", id: "ready:430cd0b5:nodes" } }, "Monitoring")).toBe("Monitoring, dashboard: dashboard");
+  expect(chip({ app: "kubernetes", ref: { kind: "Pod", name: "crasher" } }, "Kubernetes")).toBe("Kubernetes: Pod crasher");
+  expect(fit({}, 1280, 800).y).toBeGreaterThanOrEqual(72);
+});

@@ -7,11 +7,12 @@ import Body from "./Body";
 
 let operator = true;
 let served: unknown[] = [];
-let stream: () => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
+let stream: (signal?: AbortSignal) => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
 const post = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Fake", base_url: "http://fake:1/v1", scope: "team", owner: null, roles: null, has_key: false, key_last4: "", local: true, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [{ id: "m", tools: "native", context: 8000, found_tools: "native", found_context: 8000, overridden: false }], usage: { used: 1200, cap: null, level: "ok" } };
+let shownProvider: typeof provider = provider;
 vi.mock("../api/http", () => ({
-  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [provider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: [] } : { proposals: served }),
+  getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: [] } : { proposals: served }),
   postJson: (...a: unknown[]) => post(...a), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(async () => {}),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
@@ -19,12 +20,12 @@ vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => operator }));
 vi.mock("../features/shell/apps", async (orig) => ({ ...(await orig<typeof import("../features/shell/apps")>()), appName: (id: string) => id }));
 vi.mock("../features/actions/useActions", () => ({ useStartAction: () => null }));
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), streamTurn: () => stream() }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), streamTurn: (_b: unknown, signal: AbortSignal) => stream(signal) }));
 
 const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], ...extra });
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const body = () => render(<Body />, { wrapper: wrap });
-beforeEach(() => { operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
+beforeEach(() => { shownProvider = provider; operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
 afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
@@ -118,4 +119,32 @@ it("marks a stream that ends without done as incomplete", async () => {
   fireEvent.change(box, { target: { value: "hi" } });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(await screen.findByText("This answer is incomplete.")).toBeTruthy();
+});
+
+it("says which provider is not reachable and checks it again", async () => {
+  shownProvider = { ...provider, name: "Local Ollama", check_error: "Connection refused" as never, models: [] };
+  post.mockResolvedValue({});
+  body();
+  expect(await screen.findByText(/Provider Local Ollama is not reachable: Connection refused/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers/p1/check"));
+});
+
+it("draws a hostile answer as inert text", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "**ok** <script>x()</script> [a](javascript:x()) [b](https://evil.example)" } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  const { container } = body();
+  fireEvent.change(await screen.findByLabelText("Message the assistant"), { target: { value: "hi" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("ok");
+  expect(container.querySelector("script, a[href^='javascript'], a[href^='http']")).toBeNull();
+});
+
+it("marks an answer the person stopped", async () => {
+  stream = async function* (signal) { yield { event: "text", data: { text: "part" } }; await new Promise((_, no) => signal?.addEventListener("abort", () => no(new Error("aborted")))); };
+  body();
+  fireEvent.change(await screen.findByLabelText("Message the assistant"), { target: { value: "hi" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("part");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(await screen.findByText("You stopped this answer.")).toBeTruthy();
 });

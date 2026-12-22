@@ -32,7 +32,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     } catch { /* no storage: the window starts as its pill */ }
   }, [win]);
   const grants = useMe().data?.grants, admin = !!grants && canDo(grants, "omnikrux", "admin"), onSetup = () => { location.hash = settingsHash("assistant"); };
-  const status = useQuery({ queryKey: ["assistant", "status"], queryFn: ({ signal }) => getJson<{ configured: boolean }>("/api/assistant/status", signal), retry: false, staleTime: 60_000 });
+  const status = useQuery({ queryKey: ["assistant", "status"], queryFn: ({ signal }) => getJson<{ configured: boolean }>("/api/assistant/status", signal), retry: false, staleTime: 60_000, refetchInterval: 30_000 });
   const configured = status.data?.configured === true;
   const waiting = useQuery({
     queryKey: ["assistant", "proposals"], enabled: configured, retry: false, refetchInterval: 30_000,
@@ -75,15 +75,15 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     return () => { watch.disconnect(); cancelAnimationFrame(frame); put({ hold: false }); };
   }, [open]);
   const phone = useSyncExternalStore(watchPhone, isPhone);
-  if (!(configured || (admin && status.isFetched))) return null;
+  if (!(configured || status.isSuccess || (admin && status.isFetched))) return null;
   const framed = configured && win.mode !== "min";
   // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
+  // A person with the grant but no provider and no admin role can only be told to ask one.
+  if (!configured && !admin) return <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
   const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
-  // The pill sits where the window last was: its bottom right corner.
-  const at = win.x !== undefined && win.y !== undefined && !phone ? { right: Math.max(8, innerWidth - win.x - (win.w ?? 420)), bottom: Math.max(8, innerHeight - win.y - (win.h ?? 620)) } : undefined;
   return (<>
     {frame}
-    {(!framed || hold) && <button type="button" className={s.pill} style={at} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+    {(!framed || hold) && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
       aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
       <Icon name="assistant" /><span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
       {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}

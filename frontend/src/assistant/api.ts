@@ -18,7 +18,7 @@ export interface Draft extends Proposal {
   prepared_after: { source: string; at: string }[]; conversation_id: string | null; created_at: string; expires_at: string;
   before?: unknown; after?: unknown; changes?: { path: string; before: unknown; after: unknown }[] | null;
 }
-export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string }; at?: string }
+export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean }; at?: string }
 export interface Conversation { id: string; title: string; created_at: string; updated_at: string }
 
 export const useProviders = () => useQuery({ queryKey: ["assistant", "providers"], queryFn: ({ signal }) => getJson<Providers>("/api/assistant/providers", signal), retry: false });
