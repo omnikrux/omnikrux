@@ -140,6 +140,31 @@ describe("LogPane", () => {
     expect(screen.getByText("Showing the last 50,000 lines (50,000 older lines not kept)")).toBeTruthy();
   });
 
+  it("says the log opened at its last 1,000 lines when 500 + 500 old lines arrive in two frames", async () => {
+    render(<LogPane session={session()} />);
+    const old = (i: number) => ({ ...line(i), ts: new Date(Date.now() - 60_000 + i).toISOString() });
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => old(i)) });
+    });
+    expect(screen.queryByText(/Older lines are not shown/)).toBeNull();
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => old(500 + i)) });
+    });
+    await waitFor(() => expect(screen.getByText("This log opened at its last 1,000 lines. Older lines are not shown.")).toBeTruthy());
+  });
+
+  it("gives no note for 400 old lines then 700 live ones", async () => {
+    render(<LogPane session={session()} />);
+    const at = (i: number, ms: number) => ({ ...line(i), ts: new Date(ms).toISOString() });
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 400 }, (_, i) => at(i, Date.now() - 60_000 + i)) });
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => at(400 + i, Date.now() + 1000 + i)) });
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 200 }, (_, i) => at(900 + i, Date.now() + 2000 + i)) });
+    });
+    await new Promise(r => setTimeout(r, 50));
+    expect(screen.queryByText(/Older lines are not shown/)).toBeNull();
+  });
+
   it("search counts matches, highlights them and moves with Enter", async () => {
     render(<LogPane session={session()} />);
     send([
@@ -287,7 +312,7 @@ it("arrow, page, home and end keys move the log", async () => {
   expect(screen.queryByRole("button", { name: /Jump to live/ })).toBeNull();
 });
 
-it("a retargeted pane streams the new pod and keeps wrap and the query", () => {
+it("a retargeted pane streams the new pod and keeps wrap and clears the query", () => {
   const { rerender } = render(<LogPane session={session()} />);
   const first = FakeWebSocket.last;
   fireEvent.click(screen.getByRole("button", { name: "Wrap" }));
@@ -308,18 +333,18 @@ it("a retargeted pane streams the new pod and keeps wrap and the query", () => {
   expect(fresh[0].params.get("follow")).toBe("true");
   expect(screen.getByRole("button", { name: "Wrap" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "Previous" }).getAttribute("aria-pressed")).toBe("false");
-  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" }).value).toBe("panic");
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" }).value).toBe("");
   expect(screen.getByRole("region", { name: "Logs for payments-api-77c9d" })).toBeTruthy();
 });
 
-it("a retarget keeps focus and text in the log search", () => {
+it("a retarget keeps focus in the log search and clears the old text", () => {
   const { rerender } = render(<LogPane session={session()} />);
   const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" });
   search.focus();
   fireEvent.change(search, { target: { value: "timeout" } });
   rerender(<LogPane session={session({ pod: "payments-api-77c9d" })} />);
   expect(document.activeElement).toBe(search);
-  expect(search.value).toBe("timeout");
+  expect(search.value).toBe("");
   expect(FakeWebSocket.last.params.get("pod")).toBe("payments-api-77c9d");
 });
 

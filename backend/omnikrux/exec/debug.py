@@ -40,6 +40,9 @@ STRATEGIC_MERGE = "application/strategic-merge-patch+json"
 _SUFFIX_ALPHABET = string.ascii_lowercase + string.digits
 
 
+FINISHED_WORDS = "This pod has finished, a debug container needs a running pod."
+
+
 class DebugError(Exception):
     """The container didn't start; `message` says why in plain words."""
 
@@ -138,9 +141,11 @@ async def add_debug_container(
     stopped target is dropped, and the returned target is None. `name`: the container's name
     (a new one unless given)."""
     name = name or new_debug_container_name()
+    found = await read_pod(api, ns, pod, timeout=REQUEST_TIMEOUT)
+    if (found.get("status") or {}).get("phase") in FINISHED_PHASES:
+        raise DebugError(FINISHED_WORDS)
     container = {"name": name, "image": image, "command": ["sh"], "stdin": True, "tty": True}
     if target:
-        found = await read_pod(api, ns, pod, timeout=REQUEST_TIMEOUT)
         running = "running" in (container_status(found, target).get("state") or {})
         if running or target not in container_names(found):  # the API server names a bad one
             container["targetContainerName"] = target
