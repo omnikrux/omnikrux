@@ -582,7 +582,9 @@ async def thread(
         )
     unread = {r.message_id: r.unread for r in rows}
     for message in messages:
-        message["unread"] = unread.get(message["message_id"], True)  # the reader folds older mail that was read; one the cache lacks stays open
+        message["unread"] = unread.get(
+            message["message_id"], True
+        )  # the reader folds older mail that was read; one the cache lacks stays open
         invite = message["invite"]
         if not invite:
             continue
@@ -654,7 +656,9 @@ async def thread_read(body: ThreadIn, request: Request) -> dict:
     A Viewer on someone else's mailbox only reads: opening it changes nothing for the others."""
     await address_of(request, body.account_id)
     me = identity_of(request)
-    mine = next((a.get("mine") for a in await hub_accounts(request) if a["id"] == body.account_id), False)
+    mine = next(
+        (a.get("mine") for a in await hub_accounts(request) if a["id"] == body.account_id), False
+    )
     if me is not None and not mine and not can(me, "email", "operator"):
         return {"done": 0}
     state = request.app.state

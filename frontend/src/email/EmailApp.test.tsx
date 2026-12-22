@@ -646,9 +646,9 @@ describe("EmailApp", () => {
 
   it("older read mails of a long conversation fold to one line, the newest and unread stay open", async () => {
     installFakeEmailApi({ messages: [
-      message("m1", { from_name: "Old Ann", unread: false, text: "first words" }),
-      message("m2", { from_name: "Mid Bob", unread: true }),
-      message("m3", { from_name: "New Cy", unread: false }),
+      message("m1", { from_name: "Old Ann", from_addr: "p1@x.test", unread: false, text: "first words" }),
+      message("m2", { from_name: "Mid Bob", from_addr: "p2@x.test", unread: true }),
+      message("m3", { from_name: "New Cy", from_addr: "p3@x.test", unread: false }),
     ] });
     show();
     await openFirst();
