@@ -75,6 +75,7 @@ export async function runQuery(req: QueryRequest, signal?: AbortSignal): Promise
     return (await res.json()) as QueryResponse;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof DOMException && err.name === "TimeoutError") throw new QueryFailure(0, "network", noAnswerWords(err));
     throw new QueryFailure(res.status, "bad_request", UNREADABLE_ANSWER);
   }
 }

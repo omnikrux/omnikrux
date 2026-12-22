@@ -221,7 +221,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     res = await fetch(`${BASE}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      signal: withLimit(signal),
+      signal: method === "GET" ? withLimit(signal) : signal, // a write may still be running on the server: never cut it short
     });
   } catch (err) {
     if (isAbort(err)) throw err;
@@ -233,6 +233,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     return (await res.json()) as T;
   } catch (err) {
     if (isAbort(err)) throw err;
+    if (err instanceof DOMException && err.name === "TimeoutError") throw new DashboardRequestError(0, "network", noAnswerWords(err));
     throw new DashboardRequestError(res.status, "bad_request", UNREADABLE_ANSWER);
   }
 }
