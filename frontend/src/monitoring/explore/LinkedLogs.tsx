@@ -99,14 +99,16 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
   let said = "";
   if (done) {
     const n = state.lines.length;
-    said = state.window ? windowLabel(state.window, n) : `${state.timeText ?? ""} · ${countWords(n)}`;
+    // In Explore's log mode the query bar already says the range and the count; only a full page adds words.
+    said = state.window ? windowLabel(state.window, n)
+      : mode === "logs" ? (n >= LINES_LIMIT ? countWords(n) : "") : `${state.timeText ?? ""} · ${countWords(n)}`;
   }
 
   return (
     <section ref={ref} className={s.section} aria-label="Log lines">
       <header className={s.head}>
         <h2 ref={headingRef} className={s.title} tabIndex={-1}>{mode === "metrics" ? "Logs beside this chart" : "Log lines"}</h2>
-        {query !== null && !metricQuery && !invalid && (
+        {mode === "metrics" && query !== null && !metricQuery && !invalid && (
           <p className={s.info}>Logs from <code className={s.selector} title={query}>{query}</code> · {sourceName}</p>
         )}
         {query !== null && !metricQuery && !invalid && (
