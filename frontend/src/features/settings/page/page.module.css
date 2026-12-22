@@ -15,6 +15,7 @@
 .status { margin-right: auto; color: var(--okx-text-muted); font-size: 12.5px; }
 .status[data-problem] { color: var(--okx-danger); }
 .card .footer button.save { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); font-weight: 600; min-height: 32px; padding: 0 13px; border-radius: 10px; }
+.card .footer button.save:disabled { opacity: 1; background: var(--okx-surface-3); border-color: var(--okx-border); color: var(--okx-text-muted); cursor: default; }
 .card .footer button.save:hover:not(:disabled) { background: var(--okx-accent-hover); }
 
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-height: 58px; padding: 10px 18px; }
