@@ -174,9 +174,21 @@
   color: var(--ink-2);
 }
 
+/* Quantities share one weight and a quiet colour; only what is wrong (restarts above zero) is bright. */
 .num {
   font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  color: var(--ink-2);
 }
+
+.hot {
+  color: var(--ink);
+}
+
+.right {
+  text-align: right;
+}
+
 
 .zero {
   color: var(--ink-3);

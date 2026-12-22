@@ -47,6 +47,7 @@ const INSPECTOR_ESTIMATE = 360;
 const HEADER_HEIGHT = 30;
 const OVERSCAN = 10;
 const MAX_DELETE_SELECTION = 50;
+const cutOffText = (n: number, of: number) => `${n} of ${of} selected, the most one batch can hold. Filter to reach the rest.`;
 const CHECKBOX_WIDTH = 28;
 const BULK_BAR_CLEARANCE = 80;
 
@@ -224,8 +225,10 @@ export const TerritoryTable = memo(function TerritoryTable({
     ref: current ? { kind: kind.key, cluster: current.cluster_id, namespace: current.namespace ?? undefined, name: current.name } : undefined,
     selection: checked.length ? checked.map(c => ({ kind: kind.key, cluster: c.target.cluster_id, namespace: c.target.namespace ?? undefined, name: c.target.name })) : undefined,
   });
-  const allChecked = checked.length > 0 && checked.length === deletableRows.size;
+  // One batch holds at most MAX_DELETE_SELECTION: "select all" takes the first rows shown and says so.
+  const allChecked = checked.length > 0 && checked.length === Math.min(deletableRows.size, MAX_DELETE_SELECTION);
   const partial = checked.length > 0 && !allChecked;
+  const cutOff = allChecked && deletableRows.size > MAX_DELETE_SELECTION;
   const atLimit = checked.length >= MAX_DELETE_SELECTION;
   const showCheckboxes = deletableRows.size > 0;
   // Keep room to scroll past the overlay at the bottom, including before any row is checked.
@@ -241,9 +244,24 @@ export const TerritoryTable = memo(function TerritoryTable({
     if (checkAll.current) checkAll.current.indeterminate = partial;
   }, [partial, showCheckboxes]);
 
-  const toggleMarked = (key: string) => {
+  const anchor = useRef<string | null>(null);
+  const toggleMarked = (key: string, range = false) => {
+    const from = anchor.current;
+    anchor.current = key;
     setMarked(old => {
       const next = new Set(old);
+      // Shift: every deletable row between the last box toggled and this one, up to the batch limit.
+      if (range && from !== null && from !== key && !old.has(key)) {
+        const order = [...deletableRows.keys()];
+        const [a, b] = [order.indexOf(from), order.indexOf(key)];
+        if (a >= 0 && b >= 0) {
+          for (const k of order.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+            if (next.size >= MAX_DELETE_SELECTION) break;
+            next.add(k);
+          }
+          return next;
+        }
+      }
       if (next.delete(key)) return next;
       if (next.size >= MAX_DELETE_SELECTION || !deletableRows.has(key)) return old;
       next.add(key);
@@ -818,9 +836,9 @@ export const TerritoryTable = memo(function TerritoryTable({
           <div role="row" aria-rowindex={1} className={`${rv.grid} ${s.cols}`}>
             {showCheckboxes && <span role="columnheader">
               <SelectionCheckbox ref={checkAll} aria-label="Select all visible resources"
-                checked={allChecked} disabled={deletableRows.size > MAX_DELETE_SELECTION}
-                title={deletableRows.size > MAX_DELETE_SELECTION ? `Filter to ${MAX_DELETE_SELECTION} or fewer resources to select all` : undefined}
-                onChange={() => setMarked(allChecked ? new Set() : new Set(deletableRows.keys()))} />
+                checked={allChecked}
+                title={deletableRows.size > MAX_DELETE_SELECTION ? `Selects the first ${MAX_DELETE_SELECTION}, the most one batch can hold` : undefined}
+                onChange={() => setMarked(allChecked ? new Set() : new Set([...deletableRows.keys()].slice(0, MAX_DELETE_SELECTION)))} />
             </span>}
             {columns.map((c) => <ColumnHeader key={`${kind.key}:${c.key}`} col={c}
               filter={columnFilters.find(f => f.key === c.key)} sort={sort} source={pickSource}
@@ -897,7 +915,7 @@ export const TerritoryTable = memo(function TerritoryTable({
                     bulk={showCheckboxes ? {
                       checked: key !== null && marked.has(key),
                       onToggle: key !== null && deletableRows.has(key) && (!atLimit || marked.has(key))
-                        ? () => toggleMarked(key) : undefined,
+                        ? (range) => toggleMarked(key, range) : undefined,
                     } : undefined}
                   />
                 )}
@@ -918,11 +936,11 @@ export const TerritoryTable = memo(function TerritoryTable({
       {table}
       {refusal !== null && <p className={s.refusal} role="status">{refusal}</p>}
       <span className={s.selectionStatus} role="status" aria-atomic="true">
-        {checked.length > 0 ? `${checked.length} selected${atLimit ? ` (limit of ${MAX_DELETE_SELECTION})` : ""}` : ""}
+        {checked.length > 0 ? (cutOff ? cutOffText(checked.length, deletableRows.size) : `${checked.length} selected${atLimit ? ` (limit of ${MAX_DELETE_SELECTION})` : ""}`) : ""}
       </span>
       {checked.length > 0 && <div className={s.bulkBar} role="group" aria-label="Selected resources">
         <span aria-hidden="true" className={s.bulkCount} title={atLimit ? `Limit of ${MAX_DELETE_SELECTION} per batch` : undefined}>
-          {checked.length} selected
+          {cutOff ? cutOffText(checked.length, deletableRows.size) : `${checked.length} selected`}
         </span>
         <button type="button" ref={bulkButton} className={s.bulkDelete} onClick={() => setDeleteReview(checked)}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

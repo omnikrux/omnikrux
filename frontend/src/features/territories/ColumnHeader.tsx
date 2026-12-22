@@ -3,7 +3,7 @@ import type { ColumnSpec } from "../../api/types";
 import { ColumnResizeHandle } from "../tables/ColumnResizeHandle";
 import { MAX_COLUMN_WIDTH } from "../tables/columnWidths";
 import { fitColumnWidth, measureColumn } from "../tables/fitColumn";
-import { columnMinWidth } from "./cells";
+import { columnMinWidth, isNumeric } from "./cells";
 import { filterUiFor, type ColumnFilter, type SortSpec } from "./columnFilters";
 import { ColumnFilterMenu } from "./ColumnFilterMenu";
 import type { Territory } from "./model";
@@ -32,6 +32,7 @@ export function ColumnHeader({ col, filter, sort, source, onFilter, onSort, onPr
   const fit = useCallback(() => header.current ? fitColumnWidth(measureColumn(header.current), min, MAX_COLUMN_WIDTH) : null, [min]);
   const sortable = col.type !== "pods";
   const dir = sort?.key === col.key ? sort.dir : null;
+  const cycle = () => onSort(dir === "asc" ? { key: col.key, dir: "desc" } : dir === "desc" ? null : { key: col.key, dir: "asc" });
   const close = () => { setOpen(false); trigger.current?.focus(); };
   // A press or focus anywhere outside this header closes its menu, so only one is ever open.
   useEffect(() => {
@@ -43,10 +44,12 @@ export function ColumnHeader({ col, filter, sort, source, onFilter, onSort, onPr
   }, [open]);
   return (
     <span ref={header} data-col={col.key} role="columnheader" aria-label={col.label}
-      aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"} className={s.header}>
+      aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"} className={s.header} data-numeric={isNumeric(col) || undefined}
+      // The whole cell sorts: a press on its own padding or label counts; the filter, its menu and the resize handle keep theirs.
+      onClick={sortable ? (e) => { if (e.target === e.currentTarget) cycle(); } : undefined}>
       {sortable ? (
         <button className={s.sort} data-column-label title={`Sort by ${col.label}`}
-          onClick={() => onSort(dir === "asc" ? { key: col.key, dir: "desc" } : dir === "desc" ? null : { key: col.key, dir: "asc" })}>
+          onClick={cycle}>
           {col.label}{dir && (dir === "asc" ? " ▲" : " ▼")}
         </button>
       ) : <span className={s.label} data-column-label>{col.label}</span>}

@@ -10,6 +10,14 @@
   padding-inline-end: 10px;
 }
 
+.header[data-numeric] {
+  justify-content: flex-end;
+}
+
+.header:has(.sort) {
+  cursor: pointer;
+}
+
 .sort,
 .filter {
   border: 0;
