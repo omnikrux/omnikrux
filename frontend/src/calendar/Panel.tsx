@@ -37,6 +37,8 @@ interface Props {
   /** True when the person may not change anything: the fields are off (the footer buttons are the caller's). */
   locked?: boolean;
   footer: ReactNode;
+  /** Makes the panel a centred window and shows this beside the form (below it on a phone). */
+  side?: ReactNode;
   children: ReactNode;
 }
 
@@ -44,7 +46,7 @@ interface Props {
  * The side panel every Calendar form shares: focus moves to the first field and comes back to the
  * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
  */
-export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, locked, footer, children }: Props) {
+export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, locked, footer, side, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const [touched, setTouched] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -62,6 +64,16 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
 
   const close = () => { if (busy) return; if (touched || dirty) setDiscard(true); else onClose(); };
   const keys = (e: KeyboardEvent) => {
+    // A centred window is modal: Tab goes round inside it.
+    if (e.key === "Tab" && side && root.current) {
+      const items = [...root.current.querySelectorAll<HTMLElement>(`${FIELDS}, button:not(:disabled), [tabindex]:not([tabindex="-1"])`)].filter(x => x.getClientRects().length > 0);
+      const [first, last] = [items[0], items[items.length - 1]];
+      if (first && last) {
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === root.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+      return;
+    }
     if (e.key !== "Escape") return;
     e.stopPropagation();
     const inner = (e.target as HTMLElement).closest('[role="alertdialog"]');
@@ -72,7 +84,10 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
   const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(); };
 
   return (
-    <aside ref={root} className={styles.panel} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={keys}>
+    <>
+    {/* The dimmed page takes the clicks: one outside the window asks the same question as Close. */}
+    {side && <div className={styles.scrim} onMouseDown={e => { e.preventDefault(); close(); }} />}
+    <aside ref={root} className={`${styles.panel} ${side ? styles.panelWide : ""}`} role="dialog" aria-modal={side ? true : undefined} aria-label={label} tabIndex={-1} onKeyDown={keys}>
       <div className={styles.panelHead}>
         <h2>{title}</h2>
         <button type="button" className={`${styles.btn} ${styles.btnGhost}`} disabled={busy} onClick={close}>Close</button>
@@ -92,9 +107,11 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
             </div>
           )}
         </div>
+        {side}
         {error && <p id="panel-error" className={styles.err} role="alert" style={{ margin: "0 16px" }}>{error.text}</p>}
-        <div className={styles.panelFoot}>{footer}</div>
+        {footer && <div className={styles.panelFoot}>{footer}</div>}
       </form>
     </aside>
+    </>
   );
 }
