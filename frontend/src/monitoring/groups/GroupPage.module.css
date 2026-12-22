@@ -224,3 +224,8 @@
 .shortcut[data-health="down"] .healthDot {
   background: var(--bad);
 }
+
+.healthWord {
+  color: var(--ink-3);
+  font-size: 12px;
+}

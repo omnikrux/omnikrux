@@ -192,6 +192,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
                   <i className={s.dot} style={{ background: projectDot(p) }} aria-hidden="true" />
                   {p.name}
                   <i className={s.healthDot} aria-hidden="true" />
+                  <span className={s.healthWord}>{{ up: "up", down: "down", unknown: "not checked" }[memberHealth(p, healthQuery.data)]}</span>
                 </button>
                 {memberHealth(p, healthQuery.data) === "down" && <span id={`member-${p.id}-trouble`} hidden>A source of this project is down.</span>}
               </li>
