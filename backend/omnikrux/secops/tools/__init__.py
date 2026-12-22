@@ -64,7 +64,7 @@ async def run(
     except TimeoutError:
         raise ToolError(
             "timeout",
-            f"The {os.path.basename(argv[0])} scanner ran for {int(timeout) // 60} minutes without finishing "
+            f"The {os.path.basename(argv[0])} scanner ran for {int(timeout)} seconds without finishing "
             "and was stopped. The next scan tries again.",
         ) from None
     finally:

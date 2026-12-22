@@ -8,7 +8,7 @@ const RANK: Role[] = ["admin", "operator", "auditor", "viewer", "member"];
 export function useNeeds(app: string, role: Role, label: string): string | null {
   const can = useCan(app, role);
   const grants = useMe().data?.grants;
-  if (can) return null;
+  if (can || !grants) return null; // no session answer yet: say nothing rather than a wrong hint
   const have = RANK.find(r => (grants ?? []).some(g => g.app === app && g.role === r));
   return `${have ? `You have ${cap(have)} on ${label}. ` : ""}This needs ${cap(role)}.`;
 }
