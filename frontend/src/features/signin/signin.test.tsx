@@ -173,8 +173,32 @@ describe("invite link", () => {
   it("asks a signed-in browser to sign out first", async () => {
     window.location.hash = "#/invite/other-abcdefghijklmnopqrstu";
     const { f } = mount(me({}));
-    expect(await screen.findByText("Sign out to use this invite")).toBeTruthy();
+    expect(await screen.findByText("Sign out to accept this invite")).toBeTruthy();
+    expect(screen.getByText(/You are signed in as tomas@example\.test\. Sign out to accept this invite/)).toBeTruthy();
     expect(f.mock.calls.some(([u]) => u === "/api/hub/signin/invite/check")).toBe(false);
+  });
+  it("opens an invite pasted into a signed-out tab that shows the sign-in form", async () => {
+    window.location.hash = "#/signin";
+    mount(me({ user: null, grants: [], sso: { configured: false } as Me["sso"] }), (url) =>
+      url === "/api/hub/signin/invite/check" ? json(200, { email: "ana@example.test", name: "Ana", reset: false, ...key }) : undefined);
+    await screen.findByLabelText("Password");
+    history.replaceState(null, "", "#/invite/secret-abcdefghijklmnopqrstu");
+    window.dispatchEvent(new PopStateEvent("popstate"));  // what a browser fires first on a typed address
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("Welcome, Ana")).toBeTruthy();
+  });
+  it("opens the invite pasted into a signed-in tab, though the shell rewrites the address on popstate", async () => {
+    mount(me({}));
+    await screen.findByText("the shell");
+    // What the shell's history does on Back or a typed address: the app's own address goes back in.
+    const shell = () => history.replaceState(null, "", "#/today");
+    window.addEventListener("popstate", shell);
+    history.replaceState(null, "", "#/invite/other-abcdefghijklmnopqrstu");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByText("Sign out to accept this invite")).toBeTruthy();
+    expect(window.location.hash).toBe("#/invite/other-abcdefghijklmnopqrstu");
+    window.removeEventListener("popstate", shell);
   });
 });
 

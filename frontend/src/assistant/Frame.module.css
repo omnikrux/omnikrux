@@ -13,7 +13,7 @@
 .bar button { display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:var(--okx-radius-sm); background:none; color:var(--ink-2); font:inherit; font-size:16px; cursor:pointer; }
 .bar button:hover { background:var(--okx-hover); }
 .bar button:focus-visible { outline:2px solid var(--focus); }
-.body { flex:1; min-height:0; overflow:auto; }
+.body { flex:1; min-height:0; overflow:clip; }
 .quiet { margin:16px; font-size:13px; color:var(--ink-3); }
 .edge { position:absolute; touch-action:none; }
 .edge[data-dir="n"], .edge[data-dir="s"] { left:10px; right:10px; height:6px; cursor:ns-resize; }

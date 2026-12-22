@@ -1,0 +1,10 @@
+/* Cards and rows fit any width: rows wrap, text breaks, nothing sits under the next control. */
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap:14px; }
+.card { min-width:0; overflow-wrap:anywhere; }
+.card > p, .card h3 { overflow-wrap:anywhere; }
+.form { gap:12px; margin-bottom:16px; }
+.wrap { flex-wrap:wrap; gap:10px; }
+.row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto; align-items:end; gap:12px; }
+.help { grid-column:1 / -1; color:var(--ink-3); font-size:12.5px; }
+.bad { color:var(--okx-danger); }
+@media (max-width:560px) { .row { grid-template-columns:minmax(0,1fr); } }

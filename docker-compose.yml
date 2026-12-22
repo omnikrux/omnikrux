@@ -24,15 +24,17 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
-# Only the hub, Kubernetes and Monitoring reach the host (kind clusters, host tools): on Docker
-# Desktop that name reaches the host's 127.0.0.1.
+# The hub, Kubernetes and Monitoring reach the host (kind clusters, host tools), and so do Email,
+# Calendar and the Assistant, where a person types a server address (a mail server, a calendar
+# server or a model engine on this machine): on Docker Desktop that name reaches the host's
+# 127.0.0.1. It does not reach the port-forwards, which are published on 127.0.0.2.
 x-host: &host
   extra_hosts:
     - host.docker.internal:host-gateway
 
-# Every other app gets the name pointed at itself: Docker Desktop would otherwise resolve it to the
-# host. Desktop's raw gateway IP (192.168.65.254) still reaches the host's 127.0.0.1, which is why
-# the port-forwards are published on 127.0.0.2.
+# Cloud, Compliance and Security get the name pointed at themselves: Docker Desktop would otherwise
+# resolve it to the host. Desktop's raw gateway IP (192.168.65.254) still reaches the host's
+# 127.0.0.1, which is why the port-forwards are published on 127.0.0.2.
 x-app: &app
   <<: *hardened
   restart: unless-stopped
@@ -119,7 +121,7 @@ services:
       - monitoring-data:/data
 
   email:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: email}
     image: omnikrux-email:dev
     profiles: [email, all]
@@ -132,7 +134,7 @@ services:
       - email-data:/data
 
   calendar:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: calendar}
     image: omnikrux-calendar:dev
     profiles: [calendar, all]
@@ -191,7 +193,7 @@ services:
   # Assistant: talks to the model providers you add (a local engine, or a remote one with a key
   # you give it) and reads other apps only through the hub, as the person asking.
   assistant:
-    <<: *app
+    <<: [*host, *app]
     build: {context: ., target: assistant}
     image: omnikrux-assistant:dev
     profiles: [assistant, all]
