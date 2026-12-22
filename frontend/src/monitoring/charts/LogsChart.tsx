@@ -109,7 +109,8 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
     const tag = lineTag(l.labels);
     if (tag === null) return null;
     const key = TAG_KEYS.find((k) => l.labels[k] === tag);
-    return { text: tag.length > 18 ? `${tag.slice(0, 17)}…` : tag, title: `${key}=${tag}` };
+    // Cut in the middle: the end of a pod name is what tells its pods apart.
+    return { text: tag.length > 18 ? `${tag.slice(0, 7)}…${tag.slice(-10)}` : tag, title: `${key}=${tag}` };
   }), [lines]);
   const showTags = useMemo(() => new Set(tags.filter((t) => t !== null).map((t) => t.title)).size > 1, [tags]);
 
@@ -309,7 +310,7 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
 /** The level column: a 6 px dot in the tone's colour, and the tone in words for screen readers. */
 function LevelCell({ tone }: { tone: LineTone }) {
   return (
-    <span className={styles.logLevel} data-tone={tone}>
+    <span className={styles.logLevel} data-tone={tone} title={tone}>
       <span className={styles.logDot} aria-hidden="true" />
       <span className={styles.srOnly}>{tone}</span>
     </span>

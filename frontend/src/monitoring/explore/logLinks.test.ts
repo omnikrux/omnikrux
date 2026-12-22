@@ -28,6 +28,10 @@ describe("logLinks", () => {
   it("tones come from labels, then words", () => {
     expect(lineTone(line("all good", { level: "warn" }))).toBe("warn");
     expect(lineTone(line("500 POST: upstream timeout ERROR"))).toBe("error");
+    // klog prefix: a letter and four digits, when no level label says it
+    expect(lineTone(line("E1223 10:11:12.1 failed"))).toBe("error");
+    expect(lineTone(line("W1223 10:11:12.1 slow"))).toBe("warn");
+    expect(lineTone(line("I1223 10:11:12.1 error handled elsewhere"))).toBe("info");
     expect(lineTone(line("cache refresh done"))).toBe("info");
     // The label wins over the words.
     expect(lineTone(line("error budget report", { detected_level: "info" }))).toBe("info");

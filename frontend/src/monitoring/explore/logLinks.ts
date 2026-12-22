@@ -55,6 +55,8 @@ export function lineTone(line: ChartLogLine): LineTone {
     const value = line.labels[label];
     if (value !== undefined && value !== "") return toneOf(value);
   }
+  const klog = /^([IWEF])\d{4}\s/.exec(line.line);
+  if (klog) return klog[1] === "I" ? "info" : klog[1] === "W" ? "warn" : "error";
   return toneOf(line.line);
 }
 
