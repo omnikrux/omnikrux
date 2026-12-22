@@ -139,6 +139,7 @@ class AccountService:
                     "state": account.state,
                     "needs": account.needs,
                     "missing": ordered(grantable - set(account.needs)),
+                    "mine": person is not None and account.owned_by(person),
                 }
             )
         return listed
