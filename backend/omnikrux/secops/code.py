@@ -12,11 +12,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from omnikrux.secops import imagenames
 from omnikrux.secops.imagefacts import CodeHit
-from omnikrux.secops.models import CodeRef, Gap, PackageRow, Repo, Sbom, new_id
+from omnikrux.secops.models import CodeRef, Finding, Gap, PackageRow, Repo, Sbom, new_id
 from omnikrux.secops.platforms import PlatformError
 from omnikrux.secops.rules.base import Edit, Hit, mask, repl
 from omnikrux.secops.tools import ToolError, cosign, kyverno, trivy
@@ -38,6 +38,15 @@ K8S_DIRS = (
     "argocd", "argo", "apps", "clusters", "flux", "gitops", "infrastructure", "policies", "kyverno",
 )  # fmt: skip
 SKIP_DIRS = ("node_modules", "vendor", ".git", "dist", "build", "testdata", "fixtures")
+# One problem found by two scanners counts once. Trivy's rule and Security's own check mean the
+# same thing: same repo, same file, and for the secret pair the same line.
+TWINS = {
+    "DS-0031": "docker.secret-in-env",
+    "DS-0002": "docker.runs-as-root",
+    "DS-0001": "docker.base-image-latest",
+    "DS-0026": "docker.no-healthcheck",
+}
+SAME_LINE = {"DS-0031", "DS-0001"}
 DB_OLD = (
     "The Trivy vulnerability database is older than two days and could not be refreshed, "
     "so code was not checked. OmniKrux tries again on the next scan."
@@ -320,7 +329,7 @@ def to_hits(raw: list[CodeHit], files: dict[str, str]) -> list[Hit]:
         out.append(Hit(
             check, h.severity, h.path, h.line, h.title,
             "A secret in a file is readable by everyone with the repo and stays in its history."
-            if secret else "Trivy found a risky setting in this file.",
+            if secret else "The scanner flags this setting as risky. Its rule, named on the finding, says what to change.",
             evidence, (),
             "Remove the secret from the file, revoke it where it was issued, and keep it in a secret store."
             if secret else "Change the setting as the rule describes.",
@@ -368,6 +377,43 @@ def sbom_packages(body: bytes) -> list[tuple[str, str, str, str]]:
     return out
 
 
+async def merge_twins(
+    session, repo_id: str, hits: list[Hit]
+) -> tuple[list[Hit], list[tuple[Finding, str]]]:
+    """Drop Trivy's row when Security's own check has a live finding for the same problem, and
+    note Trivy's rule and severity on the own finding. Returns the hits to keep and the stored
+    Trivy findings that are now counted together with an own one."""
+    own = [f for f in await session.scalars(select(Finding).where(
+        Finding.repo_id == repo_id, Finding.check_id.in_(set(TWINS.values())),
+        Finding.status.in_(("open", "accepted"))))]  # fmt: skip
+    seen: dict[str, dict] = {}
+    kept: list[Hit] = []
+    twin_of: dict[tuple[str, str], Finding] = {}
+    for h in hits:
+        mate = None
+        if h.check == "code.config" and h.place.split(" #")[0] in TWINS:
+            rule = h.place.split(" #")[0]
+            mate = next((f for f in own if f.check_id == TWINS[rule] and f.path == h.path
+                         and (rule not in SAME_LINE or f.line == h.line)), None)  # fmt: skip
+            if mate is not None:
+                seen[mate.id] = {"tool": "Trivy", "rule": rule, "severity": h.severity}
+                twin_of[(h.path, h.place)] = mate
+                continue
+        kept.append(h)
+    for f in own:
+        also = seen.get(f.id)
+        if (f.target or {}).get("also") != also:
+            target = {k: v for k, v in (f.target or {}).items() if k != "also"}
+            f.target = target | ({"also": also} if also else {})
+    stored = []
+    for (path, place), mate in twin_of.items():
+        for f in await session.scalars(select(Finding).where(
+            Finding.repo_id == repo_id, Finding.check_id == "code.config",
+            Finding.path == path, Finding.place == place)):  # fmt: skip
+            stored.append((f, f"Counted once, together with {mate.title}."))
+    return kept, stored
+
+
 async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id: str, *,
                     complete: bool = True) -> tuple[int, str | None]:  # fmt: skip
     """Check the dependencies, secrets and configuration of one repo; the number of new
@@ -381,20 +427,28 @@ async def scan_repo(state: Any, row: Repo, files: dict[str, str], paths, scan_id
     if reason is None:
         folder = Path(state.data_dir) / "tmp" / uuid.uuid4().hex
         try:
-            _write(folder, files)
-            raw, sbom = await state.tools.scan_fs(folder, state.trivy_cache)
+            if files:
+                _write(folder, files)
+                raw, sbom = await state.tools.scan_fs(folder, state.trivy_cache)
+            else:  # nothing for Trivy: it is not started, and the findings of gone files close
+                raw, sbom = [], b""
         except ToolError as exc:
-            gap = exc.message
+            log.warning("The code scanner failed for a repo: %s", exc.message)
+            gap = "The code scanner stopped with an error."
         except OSError:
             gap = "The files could not be copied for scanning."
         else:
             gap = None
             hits = to_hits(raw, files)
             async with state.sessionmaker() as session:
+                hits, twins = await merge_twins(session, row.id, hits)
                 new_critical = await scanner.keep(
                     state, session, scan_id, row.id, hits, files, frozenset(paths),
                     complete=complete, areas=frozenset({"code"}),
                 )  # fmt: skip
+                for f, note in twins:  # closed as gone, never as fixed
+                    if f.status in ("fixed", "gone"):
+                        f.status, f.note = "gone", note
                 await _store_packages(session, row.id, sbom)
                 await session.commit()
         finally:

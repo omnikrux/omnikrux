@@ -1,5 +1,6 @@
 /* The Settings page pattern: head, two-column sections, cards, rows. Values come from the X112 brief. */
 .head { display: flex; align-items: flex-start; gap: 16px; padding-bottom: 20px; }
+.head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .head h2 { margin: 0; font: 600 20px var(--okx-font-brand); letter-spacing: -0.02em; }
 .head p { margin: 5px 0 0; max-width: 72ch; color: var(--okx-text-muted); line-height: 1.5; }
 .action { margin-left: auto; flex: none; display: flex; gap: 8px; }
@@ -53,3 +54,4 @@ button.more { display: inline-flex; align-items: center; justify-content: center
 .focus:focus { outline: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .full { flex-basis: 100%; }
+.field.field.field textarea { max-width: none; } /* beats the input rule above, whose :not() terms raise its weight */

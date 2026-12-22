@@ -4,7 +4,7 @@
 .go:hover { background: var(--okx-hover); }
 .go:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 /* A text link that does something on this page (retry, use UTC). Doubled so it beats the page's button rule. */
-.link.link { padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; color: var(--okx-focus); font: inherit; text-decoration: underline; cursor: pointer; }
+.link.link { padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; color: var(--okx-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
 .link.link:hover:not(:disabled) { background: none; }
 .link:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 2px; }
 .note { margin: 0; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }

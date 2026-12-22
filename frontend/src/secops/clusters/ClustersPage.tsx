@@ -39,7 +39,10 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
       </>
     );
   }
+  const unread = view.cis.filter(x => x.state === "error");
   const count = (t: Topic) => view.findings.filter(f => f.topic === t).length;
+  const nothingRead = !none && !view.hasRepos && view.cis.every(x => x.state === "error"); // a 0 here would look like a clean result
+  const dash = (t: Topic) => nothingRead || (t === "cis" && !none && view.cis.every(x => x.state !== "read"));
   const places = [...new Set(view.findings.filter(f => tab === f.topic).map(f => f.place))].sort();
   const rows = tab === "kyverno" ? [] : view.findings.filter(f => f.topic === tab && (src === "all" || f.source === src) && (place === "all" || f.place === place))
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
@@ -49,15 +52,19 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
     <>
       <Head title="Clusters" action={none ? connect : undefined}>Live clusters and the manifests in your Git repos, checked by topic.</Head>
       <div className={c.src}><span>{view.sources}</span></div>
-      {view.gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {view.gaps.map(g => `${g.name}: ${g.reason}`).join("; ")}</p>}
+      {(view.gaps.length > 0 || unread.length > 0) && (
+        <div className={s.warnnote} role="status"><b>Not checked</b>
+          {view.gaps.map(g => <span key={g.name + g.reason}>{g.name}: {g.reason}</span>)}
+          {unread.length > 0 && <span>{view.gaps.length === 0 && `Not read: ${unread.map(x => x.cluster).join(", ")}. `}Live findings for these clusters may be missing, so a count here is not a clean result.</span>}
+        </div>
+      )}
       <div className={c.tabs} role="group" aria-label="Topics">
         {TOPICS.map(([t, l]) => (
           <button key={t} aria-pressed={tab === t} onClick={() => pick(t)}>{l}
-            {t === "cis" && none ? <b data-nc="">No cluster connected</b> : <b>{count(t)}</b>}</button>
+            {t === "cis" && none ? <b data-nc="">No cluster connected</b> : dash(t) ? <b title="Not read, see the note above" data-nc="">Not read</b> : <b>{count(t)}</b>}</button>
         ))}
         <button aria-pressed={tab === "kyverno"} onClick={() => pick("kyverno")}>Kyverno suggestions<b>{view.kyverno.items.length}</b></button>
       </div>
-      {view.cis.some(x => x.state === "error") && <p className={c.note}>Not read: {view.cis.filter(x => x.state === "error").map(x => x.cluster).join(", ")}. Live findings for these clusters may be missing, so a count here is not a clean result.</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
       {tab === "kyverno" ? <KyvTab view={view.kyverno} canTurnOn={canFix} onTurnOn={onTurnOn} /> : (
         <>
@@ -76,7 +83,7 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
               {rows.map(f => <Row key={f.id} f={f} d={open === f.id ? detail(f.id) : null} open={open === f.id} canFix={canFix} busy={busy} onToggle={() => toggle(f.id)} onOpenFix={onOpenFix} />)}
             </div>
           ) : tab === "cis" ? null : (
-            <Empty title="Nothing here">{view.findings.some(f => f.topic === tab) ? "No finding matches this filter." : "The scan found nothing for this topic in what it read."}</Empty>
+            dash(tab) ? <Empty title="Not read">The cluster could not be read, so there is no result for this topic. It is not a clean result.</Empty> : <Empty title="Nothing here">{view.findings.some(f => f.topic === tab) ? "No finding matches this filter." : "The scan found nothing for this topic in what it read."}</Empty>
           )}
           {none && NEED_CLUSTER[tab as Topic] && <Empty title="No cluster connected">{NEED_CLUSTER[tab as Topic]}<span className={s.chips} style={{ marginTop: 12 }}>{connect}</span></Empty>}
           <p className={s.tiny}>Helm charts and Kustomize overlays are not rendered, so only plain manifests are read. Secret values and environment values are never read.</p>

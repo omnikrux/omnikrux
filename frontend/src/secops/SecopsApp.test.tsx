@@ -10,8 +10,9 @@ const full = { ...f, why: "Root in the container.", evidence: "CMD node", steps:
 let connections: object[] = [];
 let plan: object = { id: "fx1", can_write: true };
 let calls: string[] = [];
+let found: object = { findings: [f], truncated: false };
 beforeEach(() => {
-  connections = [conn]; plan = { id: "fx1", can_write: true }; calls = [];
+  connections = [conn]; plan = { id: "fx1", can_write: true }; calls = []; found = { findings: [f], truncated: false };
   grantsFixture.current = [{ app: "secops", role: "operator", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
@@ -19,7 +20,7 @@ beforeEach(() => {
     const body: Record<string, unknown> = {
       "GET /api/secops/connections": { connections },
       "GET /api/secops/repos": { repos: [{ id: "r1", connection_id: "c1", full_name: "acme/api", state: "checked", note: null, score: 72, open: { critical: 0, high: 1, medium: 0, low: 0 } }] },
-      "GET /api/secops/findings": { findings: [f], truncated: false },
+      "GET /api/secops/findings": found,
       "GET /api/secops/findings/f1": full,
       "POST /api/secops/findings/f1/fixes": plan,
       "POST /api/secops/fixes/fx1/apply": { status: "open" },
@@ -63,12 +64,43 @@ describe("SecopsApp", () => {
   it("opens Findings with the severity from the address, and lets you change it", async () => {
     location.hash = "#/secops/findings?severity=critical";
     show();
-    expect(await screen.findByText("No critical open findings")).toBeTruthy();
+    expect(await screen.findByText("Nothing for these filters")).toBeTruthy();
     expect(screen.queryByText("Container runs as root")).toBeNull();
-    expect(screen.getByRole("button", { name: "Critical" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    expect((screen.getByLabelText("Severity") as HTMLSelectElement).value).toBe("critical");
+    fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "high" } });
     expect(location.hash).toBe("#/secops/findings?severity=high");
     expect(await screen.findByText("Container runs as root")).toBeTruthy();
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    fireEvent.click(screen.getByText("Clear filters"));
+    expect(location.hash).toBe("#/secops/findings");
+  });
+  it("typing in the search never adds a step to the way back", async () => {
+    location.hash = "#/secops/findings";
+    show();
+    await screen.findByText("Container runs as root");
+    const steps = history.length;
+    for (const t of ["r", "ro", "roo", "root"]) fireEvent.change(screen.getByLabelText("Search findings"), { target: { value: t } });
+    expect(location.hash).toBe("#/secops/findings?q=root");
+    expect(history.length).toBe(steps);
+    fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "high" } });
+    expect(history.length).toBe(steps + 1);
+  });
+  it("tells the three empty lists apart, and says exists for one", async () => {
+    location.hash = "#/secops/findings";
+    found = { findings: [], truncated: false, partial: [{ name: "acme", why: "x" }] };
+    show();
+    expect(await screen.findByText("Not read yet")).toBeTruthy();
+    expect(screen.getByText(/not a clean result/)).toBeTruthy();
+    cleanup();
+    found = { findings: [], truncated: false };
+    show();
+    expect(await screen.findByText("Nothing found")).toBeTruthy();
+    cleanup();
+    location.hash = "#/secops/findings?severity=critical";
+    found = { findings: [f], truncated: true };
+    show();
+    expect(await screen.findByText(/1 open finding exists, but none match/)).toBeTruthy();
+    expect(screen.getByText("Only the first 2000 are shown.")).toBeTruthy();
   });
   it("opens a finding and plans then applies the fix PR on one click", async () => {
     location.hash = "#/secops/findings";
@@ -77,6 +109,15 @@ describe("SecopsApp", () => {
     fireEvent.click(await screen.findByText("Open fix PR"));
     await vi.waitFor(() => expect(calls).toContain("POST /api/secops/fixes/fx1/apply"));
     expect(calls.indexOf("POST /api/secops/findings/f1/fixes")).toBeLessThan(calls.indexOf("POST /api/secops/fixes/fx1/apply"));
+  });
+  it("sends one fix call when the button is pressed twice in the same moment", async () => {
+    location.hash = "#/secops/findings";
+    show();
+    fireEvent.click(await screen.findByText("Container runs as root"));
+    const b = await screen.findByText("Open fix PR");
+    fireEvent.click(b); fireEvent.click(b);
+    await vi.waitFor(() => expect(calls).toContain("POST /api/secops/fixes/fx1/apply"));
+    expect(calls.filter(c => c === "POST /api/secops/findings/f1/fixes")).toHaveLength(1);
   });
   it("stops with a plain reason when the token cannot write, and never applies", async () => {
     location.hash = "#/secops/findings";

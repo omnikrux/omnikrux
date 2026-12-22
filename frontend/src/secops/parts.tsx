@@ -22,4 +22,6 @@ export function Head({ title, children, action }: { title: string; children?: Re
   return <div className={s.sh}><div><h2>{title}</h2>{children && <p>{children}</p>}</div><span className={s.grow} />{action}</div>;
 }
 
+/** Backticks in the rules' texts are for the code view of the fix, never for a person reading the screen. */
+export const plain = (t: string) => t.replaceAll("`", "");
 export const where = (path: string, line: number | null) => (line ? `${path}:${line}` : path);

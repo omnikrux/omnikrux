@@ -31,13 +31,13 @@ function rows({ users, grants }: People, invites: Invite[]) {
     .map(name => ({ kind: "group", id: name, name, sub: count(sso.filter(u => u.groups.includes(name)).length), grants: of("group", name) }));
   const people: Row[] = users.filter(u => u.kind !== "break_glass").map((u): Row => {
     const own = of("user", u.id);
-    if (u.kind === "local") return { kind: "user", id: u.id, name: u.name, grants: own, password: true, sub: [u.email, `Signs in with a password${u.totp ? " and an authenticator" : ", sign-in reset, waiting for them"}`, own.length ? null : "No access yet"].filter(Boolean).join(". ") };
+    if (u.kind === "local") return { kind: "user", id: u.id, name: u.name, grants: own, password: true, sub: [u.email, u.totp ? null : "No authenticator set up yet", own.length ? null : "No access yet"].filter(Boolean).join(". ") };
     const through = u.groups.filter(g => groups.some(r => r.id === g));
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
     sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"}${i.created_by ? ` by ${i.created_by}` : ""}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
-  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? `last signed in ${formatAgo(u.last_seen_at, new Date())}` : "never signed in"}`, grants: [], local: true }));
+  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on, " : ""}${u.last_seen_at ? `last signed in ${formatAgo(u.last_seen_at, new Date())}` : "never signed in"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }
 

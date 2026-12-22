@@ -88,7 +88,7 @@ function auditWidths(byRow: Record<string, number>, column = 80) {
 
 describe("audit view", () => {
   it("shows an Email or Calendar record with its app name in Where, not a cluster", async () => {
-    const event = record(1, { app: "calendar", action: "calendar_event_create", kind: "event", name: "Work", cluster_id: null as never,
+    const event = record(1, { app: "calendar", action: "calendar_event_add", kind: "event", name: "Work", cluster_id: null as never,
       cluster_name: null as never, provider: null as never, namespace: null, message: null });
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url === "/api/clusters") return json(CLUSTERS);
@@ -96,7 +96,7 @@ describe("audit view", () => {
       return json({ records: [event], next_before: null });
     }));
     render(<QueryClientProvider client={new QueryClient()}><AuditFixture View={AuditView} /></QueryClientProvider>);
-    const row = (await screen.findByText("Calendar event create Work")).closest("[role=row]") as HTMLElement;
+    const row = (await screen.findByText("Added the event Work")).closest("[role=row]") as HTMLElement;
     expect(within(row).getByText("Calendar")).toBeTruthy();
     expect(within(row).queryByLabelText("Calendar")).toBeNull();
     expect(row.textContent).not.toContain("K8S");
@@ -318,8 +318,8 @@ describe("audit view", () => {
   it("node shell rows show the node", async () => {
     serve(() => ({ records: [record(1, { action: "node_shell", kind: "pods", name: "node-shell-x", details: { node: "kind-worker" } })], next_before: null }));
     show();
-    const row = await screen.findByRole("row", { name: /Started the node shell Node kind-worker/ });
-    expect(within(row).getByText("Started the node shell Node kind-worker")).toBeTruthy();
+    const row = await screen.findByRole("row", { name: /Started the node shell: Node kind-worker/ });
+    expect(within(row).getByText("Started the node shell: Node kind-worker")).toBeTruthy();
   });
 
   it("audit row expands to diff", async () => {
@@ -572,7 +572,7 @@ describe("monitoring entries", () => {
   it("a monitoring entry reads as Monitoring", async () => {
     serve(() => ({ records: [monitoring()], next_before: null }));
     show();
-    const row = await screen.findByRole("row", { name: /Added the source Prometheus main/ });
+    const row = await screen.findByRole("row", { name: /Added the source: Prometheus main/ });
     expect(within(row).getAllByText("Monitoring")).toHaveLength(1);
     expect(within(row).queryByLabelText("monitoring")).toBeNull();
     expect(within(row).queryByText("K8S")).toBeNull();
@@ -585,9 +585,9 @@ describe("monitoring entries", () => {
       monitoring({ id: 1, action: "source_add", kind: "source", name: "Metrics", details: { type: "prometheus" } }),
     ], next_before: null }));
     show();
-    fireEvent.click(await screen.findByRole("row", { name: /Added the source Metrics/ }));
+    fireEvent.click(await screen.findByRole("row", { name: /Added the source: Metrics/ }));
     expect(await screen.findByText("Nothing stored to compare. The details below say what changed.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("row", { name: /Removed the Grafana connection Main/ }));
+    fireEvent.click(screen.getByRole("row", { name: /Removed the Grafana connection: Main/ }));
     expect(await screen.findByText("Its imported dashboards were handed to Backup.")).toBeTruthy();
     fireEvent.click(screen.getByRole("row", { name: /Changed the project Shop/ }));
     expect(await screen.findByText("Linked Metrics with no filter.")).toBeTruthy();
@@ -624,7 +624,7 @@ describe("monitoring entries", () => {
       monitoring({ id: 1, action: "dashboard_add", kind: "dashboard", name: "Errors" }),
     ], next_before: null }));
     show();
-    for (const sentence of ["Restored the dashboard version API latency", "Removed the dashboard Errors",
+    for (const sentence of ["Restored the dashboard version: API latency", "Removed the dashboard Errors",
       "Saved the dashboard API latency", "Added the dashboard Errors"]) {
       const row = await screen.findByRole("row", { name: new RegExp(sentence) });
       expect(within(row).getByText(sentence)).toBeTruthy();
@@ -694,11 +694,11 @@ describe("monitoring entries", () => {
     // [action, kind, name, the action's label, the sentence the row reads]
     const rows: [string, string, string, string, string][] = [
       ["dashboard_import", "dashboard", "Node overview", "Imported a dashboard", "Imported the dashboard Node overview"],
-      ["dashboard_update", "dashboard", "API latency", "Updated a dashboard from its source", "Updated the dashboard from its source API latency"],
-      ["monitoring_export", "project", "shop", "Exported from Monitoring", "Exported from Monitoring project shop"],
+      ["dashboard_update", "dashboard", "API latency", "Updated a dashboard from its source", "Updated the dashboard from its source: API latency"],
+      ["monitoring_export", "project", "shop", "Exported from Monitoring", "Exported from Monitoring: shop"],
       ["grafana_add", "grafana", "Team Grafana", "Connected a Grafana", "Connected the Grafana Team Grafana"],
-      ["grafana_change", "grafana", "Ops Grafana", "Changed a Grafana connection", "Changed the Grafana connection Ops Grafana"],
-      ["grafana_remove", "grafana", "Old Grafana", "Removed a Grafana connection", "Removed the Grafana connection Old Grafana"],
+      ["grafana_change", "grafana", "Ops Grafana", "Changed a Grafana connection", "Changed the Grafana connection: Ops Grafana"],
+      ["grafana_remove", "grafana", "Old Grafana", "Removed a Grafana connection", "Removed the Grafana connection: Old Grafana"],
     ];
     serve(() => ({ records: rows.map(([action, kind, name], i) => monitoring({ id: i + 1, action, kind, name })), next_before: null }));
     show();
@@ -795,9 +795,29 @@ describe("audit sentences and layout", () => {
     expect(sentenceOf({ ...base, action: "invite_accept" })).toBe("Joined from an invite");
     expect(sentenceOf({ ...base, action: "audit_keep_change", details: { days: 0, was: 90 } })).toBe("Changed how long the audit log keeps records to for ever");
     expect(sentenceOf({ ...base, action: "audit_keep_change", details: { days: 30 } })).toBe("Changed how long the audit log keeps records to 30 days");
-    expect(sentenceOf({ ...base, action: "secops_connection_remove", name: "GitHub main" })).toBe("Removed the code platform connection GitHub main");
+    expect(sentenceOf({ ...base, action: "secops_connection_remove", name: "GitHub main" })).toBe("Removed the code platform connection: GitHub main");
     expect(sentenceOf({ ...base, action: "scale", kind: "deployments.apps", name: "web" })).toBe("Scaled deployment web");
     expect(sentenceOf({ ...base, action: "secops_connection_remove" })).toBe("Removed a code platform connection");
+  });
+
+  it("tells the odd labels as a person would, and never tells a failure as done", () => {
+    const b = { app: "hub" as const, kind: "x", details: null };
+    const s = (action: string, name = "N", extra = {}) => sentenceOf({ ...b, action, name, ...extra });
+    expect(s("cluster_environment")).toMatch(/^Set the cluster's environment: N$/);
+    expect(s("compliance_scan", "scan_17ff24ad2414")).toBe("Ran the compliance scan");
+    expect(s("assistant_setting_change", "personal_keys,retention_days,team_instructions")).toBe("Changed the Assistant settings: personal keys, retention days and team instructions");
+    expect(s("sign_in", "reviewer", { actor: "reviewer (password)" })).toBe("Signed in");
+    expect(s("sign_in", "Ann", { actor: "reviewer", outcome: "failed" })).toBe("Ann could not sign in");
+    expect(s("sign_in", "", { outcome: "FAILED" })).toBe("Could not sign in");
+    for (const [action, label] of ACTION_LABELS) {
+      const told = s(action);
+      for (const app of ["hub", "kubernetes"] as const) {
+        const failed = sentenceOf({ ...b, app, action, name: "N", outcome: "failed" });
+        if (action === "sign_in" || action === "invite_accept") continue;
+        expect(failed, `${action} (${label})`).toMatch(/^Could not /);
+        expect(failed).not.toBe(told);
+      }
+    }
   });
 
   it("beforeNow says days 0 as for ever, and only for the retention change", () => {

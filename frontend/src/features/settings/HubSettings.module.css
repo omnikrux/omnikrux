@@ -107,3 +107,8 @@
 .envPick { display: inline-flex; align-items: center; gap: 8px; color: var(--okx-text-muted); font-size: 13px; }
 .envPick select { width: 140px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-size: 13px; }
 .warnText { color: var(--okx-warning); }
+
+/* Channels: status and actions each keep one column, so the right edge never wobbles. */
+.chStatus { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; flex: 0 0 150px; width: 150px; min-width: 0; }
+.chActs { flex: 0 0 260px; width: 260px; }
+@media (max-width: 720px) { .chStatus, .chActs { flex: 1 1 100%; width: auto; } .chActs { justify-content: flex-start; } }

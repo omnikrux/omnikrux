@@ -72,12 +72,13 @@ async def clusters_out(request: Request) -> dict:
         }
         for r in rows
     ]  # fmt: skip
+    bad = sum(1 for r in rows if r.error or not r.read_at)
     return {
         "partial": [{"name": r.name, "why": r.error} for r in rows if r.error],
         "clusters": out,
         "no_cluster": None if rows else "No cluster connected",
         "sources": {"clusters": len(rows), "repos": repos,
-                    "line": f"Read {len(rows)} cluster{'' if len(rows) == 1 else 's'} and "
+                    "line": f"Read {len(rows) - bad} of {len(rows)} cluster{'' if len(rows) == 1 else 's'} and "
                             f"{repos} repo{'' if repos == 1 else 's'} with Kubernetes files."},
         "topics": dict(topics),
     }  # fmt: skip
