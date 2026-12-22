@@ -51,8 +51,8 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setMenu(null);
-      // focus goes back to the row the menu belonged to
-      (document.activeElement as Element | null)?.closest?.("[data-folder-menu]")?.querySelector<HTMLElement>("button")?.focus();
+      // focus goes back to the options button the menu opened from
+      (document.activeElement as Element | null)?.closest?.("[data-folder-menu]")?.querySelector<HTMLElement>("[data-opts]")?.focus();
     };
     document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
@@ -83,10 +83,10 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
           <div className={s.menu} role="menu" aria-label={`${f.name} options`} onBlur={(e) => { if (!e.currentTarget.closest("[data-folder-menu]")?.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             e.preventDefault();
-            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
             all[(all.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
           }}>
-            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} autoFocus>{lockedWhy(a, f)}</p> : <>
+            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} ref={(el) => el?.focus()}>{lockedWhy(a, f)}</p> : <>
               <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setJob({ kind: "rename", account: a.id, folder: f }); }}>Rename</button>
               <button type="button" role="menuitem" className={s.danger} onClick={() => { setMenu(null); setJob({ kind: "delete", account: a.id, folder: f }); }}>Delete</button>
             </>}

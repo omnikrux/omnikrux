@@ -282,6 +282,31 @@ describe("EmailApp", () => {
     expect(await screen.findByText("Subject 1")).toBeTruthy();
   });
 
+  it("a narrow reading pane keeps Reply, Archive and Delete and puts the rest in a small menu under More", async () => {
+    vi.stubGlobal("ResizeObserver", class { constructor(private cb: (e: unknown[]) => void) {} observe() { this.cb([{ contentRect: { width: 500 } }]); } disconnect() {} });
+    installFakeEmailApi({ accounts: [account({ folders: [...account().folders, { folder_id: "f-proj", name: "Projects", role: "other", parent: null, unread: 0 }] })] });
+    show();
+    fireEvent.click(await screen.findByText("Subject 1"));
+    const pane = within(await screen.findByLabelText("Reading pane"));
+    await pane.findByLabelText("Conversation");
+    expect(pane.queryByRole("button", { name: "Snooze" })).toBeNull();
+    const more = pane.getByRole("button", { name: "More" });
+    more.focus();
+    fireEvent.click(more);
+    const menu = await screen.findByRole("menu", { name: "More actions" });
+    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Reply all", "Forward", "Move", "Snooze", "Flag", "Mark read"]);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu", { name: "More actions" })).toBeNull();
+    fireEvent.click(more);
+    fireEvent.click(within(await screen.findByRole("menu", { name: "More actions" })).getByRole("menuitem", { name: "Move" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Projects" }));
+    expect(await screen.findByText("Moved to Projects")).toBeTruthy();
+  });
+
   it("the read button says what it will do", async () => {
     installFakeEmailApi();
     show();
