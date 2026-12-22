@@ -61,6 +61,10 @@ export interface Selection {
 export const NO_SELECTION: Selection = { selected: null, open: false };
 
 /** The key a row is known by across clusters (uids are only unique within one). */
+export function rowKey(clusterId: string, uid: string): string {
+  return `${clusterId}/${uid}`;
+}
+
 /** True only when the cluster's list is loaded and settled, it is in scope, and the row is not in it. */
 export function rowDeleted(
   all: readonly Territory[],
@@ -72,10 +76,6 @@ export function rowDeleted(
   if (!Object.hasOwn(loaded, clusterId) || Object.hasOwn(pending, clusterId)) return false;
   const t = all.find((x) => x.cluster.id === clusterId);
   return !!t && !t.rows.some((r) => r.uid === uid);
-}
-
-export function rowKey(clusterId: string, uid: string): string {
-  return `${clusterId}/${uid}`;
 }
 
 /* Kinds -------------------------------------------------------------------------------------- */

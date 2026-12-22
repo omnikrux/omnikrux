@@ -29,8 +29,6 @@ const BOTTOM_SLACK = LINE_HEIGHT / 2;
 /** The match rail draws at most this many ticks, however many lines match. */
 const RAIL_SLOTS = 240;
 
-/** How many lines the server sends first (its `tail_lines` default). */
-
 const count = (n: number) => n.toLocaleString("en-US");
 
 function downloadUrl(session: LogSession, container: string | null, previous: boolean): string | null {
@@ -262,7 +260,6 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   const total = buffer.length;
   const firstSeq = total > 0 ? buffer.get(0)!.seq : 0;
   const matches = useLogSearch(buffer, version, query, caseSensitive);
-  const capped = tailFull;
   const current = currentSeq !== null && currentSeq >= firstSeq ? currentSeq : null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -498,7 +495,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
             <span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("searchLogs")[0]}</span>
           ) : (
             <>
-              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}${capped ? " in the lines shown" : ""}`}</span>
+              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}${tailFull ? " in the lines shown" : ""}`}</span>
               <button
                 type="button"
                 className={s.case}
@@ -534,7 +531,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
       {/* Always there (empty, it takes no room), so a new note is announced. */}
       <p className={s.note} role="status">{note}</p>
 
-      {capped && buffer.evicted === 0 && (
+      {tailFull && buffer.evicted === 0 && (
         <div className={s.notice}>
           {`This log opened at ${session.selector ? "the" : "its"} last ${count(TAIL_LINES)} lines${session.selector ? " of each pod" : ""}. Older lines are not shown.`}
         </div>
