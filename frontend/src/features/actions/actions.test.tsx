@@ -254,6 +254,21 @@ describe("action dialog", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it("a drain box keeps the keyboard focus while the review runs again (X111c round 2)", async () => {
+    const risk = "1 pod isn't managed by a controller and won't be recreated:\ndemo/bare.";
+    let finish: () => void = () => {};
+    const onReview = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    wrap(<ActionDialog plan={plan({ action: "drain", kind: "Node", target: { cluster_id: "c1", kind_key: "nodes", namespace: null, name: "w1" }, title: "Drain w1", summary: ["Cordons this node."], confirm_text: "w1", apply_label: "Drain", blocked: [risk] })} onDone={vi.fn()} onReview={onReview} />);
+    const box = within(dialog()).getByLabelText("Evict pods without a controller");
+    box.focus();
+    fireEvent.click(box);
+    await waitFor(() => expect(onReview).toHaveBeenCalled());
+    expect(document.activeElement).toBe(box);
+    finish();
+    await waitFor(() => expect(dialog().getAttribute("aria-busy")).toBe("false"));
+    expect(document.activeElement).toBe(box);
+  });
+
   it("a delete leaves out the sentence its title already says (X111c round 2)", () => {
     wrap(<ActionDialog plan={plan({ action: "delete", title: "Delete Pod web-1", summary: ["Deletes Pod web-1.", "A new pod replaces web-1."], apply_label: "Delete" })} onDone={vi.fn()} onReview={vi.fn()} />);
     const d = dialog();

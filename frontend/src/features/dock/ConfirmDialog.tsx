@@ -73,7 +73,9 @@ export function DialogShell({
 
   // While a request runs the buttons are off; keep focus in the dialog rather than lose it.
   useEffect(() => {
-    if (busy) dialogRef.current?.focus();
+    // A control that stays on (a drain option being ticked) keeps its focus.
+    const at = document.activeElement;
+    if (busy && !(at instanceof HTMLElement && at !== dialogRef.current && dialogRef.current?.contains(at) && !(at as HTMLButtonElement).disabled)) dialogRef.current?.focus();
   }, [busy]);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
