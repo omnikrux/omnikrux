@@ -251,6 +251,10 @@
 .addt:hover { color: var(--okx-text); background: var(--okx-hover); }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
 .wrap { flex-wrap: wrap; }
+/* A long form keeps its title and its buttons in view; only the middle scrolls. */
+.editor { position: sticky; top: 0; max-height: calc(100vh - 150px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.editorHead { margin: 0; font-size: 15px; }
+.editorBody { overflow-y: auto; min-height: 0; display: grid; gap: 10px; align-content: start; padding-right: 2px; }
 .tableWrap { overflow-x: auto; }
 .listCard { text-align: left; width: 100%; height: auto; padding: 12px 14px; display: grid; gap: 4px; justify-content: stretch; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: 12px; color: var(--okx-text); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .listCard:hover { border-color: var(--okx-border-strong); }

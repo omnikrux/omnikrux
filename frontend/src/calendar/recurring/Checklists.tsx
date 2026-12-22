@@ -81,7 +81,9 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   };
 
   return (
-    <form ref={top} className={styles.dialog} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+    <form ref={top} className={`${styles.dialog} ${styles.editor}`} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <h3 className={styles.editorHead}>{existing ? "Edit checklist" : "New checklist"}</h3>
+      <div className={styles.editorBody}>
       <fieldset disabled={!!needs} className={styles.bare}>
       <div className={styles.field}><label htmlFor="cl-title">Checklist name</label><input id="cl-title" maxLength={200} {...invalidProps(error, "cl-title")} value={form.title} onChange={e => patch({ title: e.target.value })} /></div>
       <div className={styles.field}>
@@ -149,6 +151,7 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         </div>
       )}
       </fieldset>
+      </div>
       <div className={`${styles.row} ${styles.wrap}`}>
         <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save checklist</button>
         {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
