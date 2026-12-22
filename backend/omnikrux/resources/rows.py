@@ -179,7 +179,8 @@ def unscheduled_reason(pod: dict) -> tuple[str, str] | None:
     for c in status.get("conditions") or []:
         if c.get("type") == "PodScheduled" and c.get("status") == "False":
             message = c.get("message") or ""
-            if "too many pods" in message.lower():
+            # A mixed message ("1 Too many pods, 2 had untolerated taint") is not one cause: keep it in the tooltip only.
+            if "too many pods" in message.lower() and message.count(",") == 0:
                 return "too many pods", message
             if message:
                 return (c.get("reason") or "not scheduled").lower(), message

@@ -247,7 +247,7 @@ export const TerritoryTable = memo(function TerritoryTable({
   const anchor = useRef<string | null>(null);
   const toggleMarked = (key: string, range = false) => {
     const from = anchor.current;
-    anchor.current = key;
+    if (marked.has(key) || (marked.size < MAX_DELETE_SELECTION && deletableRows.has(key))) anchor.current = key;
     setMarked(old => {
       const next = new Set(old);
       // Shift: every deletable row between the last box toggled and this one, up to the batch limit.

@@ -289,3 +289,16 @@ it("keeps marks across a resync", () => {
   expect((screen.getByRole("checkbox", { name: "Select pod-1" }) as HTMLInputElement).checked).toBe(true);
   expect(bar()).toBeTruthy();
 });
+
+it("select all takes the first 50 of a longer list and says so", () => {
+  renderTable(60);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible resources" }));
+  expect(status().textContent).toBe("50 of 60 selected, the most one batch can hold. Filter to reach the rest.");
+});
+
+it("Shift click checks every row between two boxes", () => {
+  renderTable(6);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-4" }), { shiftKey: true });
+  expect(status().textContent).toBe("4 selected");
+});
