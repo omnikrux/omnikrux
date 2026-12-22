@@ -47,7 +47,7 @@ describe("week strip", () => {
     show();
     const strip = await screen.findByRole("group", { name: "Freezes, maintenance and on call" });
     expect(within(strip).queryByText("Release freeze")).toBeNull();
-    await userEvent.click(within(strip).getByRole("button", { name: /^\+1/ }));
+    await userEvent.click(within(strip).getByRole("button", { name: /^1 more/ }));
     expect(within(strip).getByText("Release freeze")).toBeTruthy();
   });
 
@@ -133,10 +133,11 @@ describe("event window", () => {
     await screen.findByRole("button", { name: "New event" });
     await userEvent.keyboard("c");
     const dialog = await screen.findByRole("dialog", { name: "New event" });
-    await within(dialog).findByText("Nothing else is planned.");
-    expect(within(dialog).queryByText(/No overlap/)).toBeNull();
-    expect(dialog.querySelector('[class*="dayPreview"] li[data-tone="draft"]')).toBeNull();
-    expect(dialog.querySelector('[class*="panelFoot"]')).toBeNull();
+    await within(dialog).findByText("No calendar can take new events yet");
+    expect(within(dialog).getByRole("button", { name: "Connect a calendar" })).toBeTruthy();
+    expect(within(dialog).getAllByRole("button", { name: "Close" }).length).toBeGreaterThan(0);
+    expect(within(dialog).queryByRole("textbox", { name: "Title" })).toBeNull();
+    expect(dialog.querySelector('[class*="dayPreview"]')).toBeNull();
   });
 
   it("names a calendar that cannot be reached in what else is on", async () => {

@@ -130,6 +130,7 @@ describe("Calendar tab", () => {
     localStorage.setItem("omnikrux.calendar.view", JSON.stringify("day"));
     app();
     await userEvent.click(await screen.findByRole("button", { name: "Next" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Notes for \w{3}/ }));
     expect(await screen.findByText(/^Due \w{3}/)).toBeTruthy();
     expect(screen.queryByText(/due today/i)).toBeNull();
   });

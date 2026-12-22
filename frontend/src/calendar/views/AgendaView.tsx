@@ -15,7 +15,7 @@ export default function AgendaView({ d, days }: { d: ViewData; days: string[] })
           <h3>{label(day)}</h3>
           <RotaNote d={d} day={day} />
           <AllDayCell d={d} items={it} detail />
-          {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed detail />)}
+          {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed detail part={part} />)}
         </section>
       ))}
     </div>

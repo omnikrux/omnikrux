@@ -91,9 +91,19 @@ export function placeEvent(e: EventOut, zone: string): Placed[] {
   return out;
 }
 
+/** "Updated 12 s ago", then minutes, hours and days: a long gap is never counted in minutes. */
 export function agoText(seconds: number): string {
-  return seconds < 90 ? `Updated ${Math.max(0, Math.round(seconds))} s ago` : `Updated ${Math.round(seconds / 60)} min ago`;
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 90) return `Updated ${s} s ago`;
+  const min = Math.round(s / 60);
+  if (min < 90) return `Updated ${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 36) return `Updated ${h} h ago`;
+  return `Updated ${Math.round(h / 24)} days ago`;
 }
+
+/** Three days from a date, for a phone: Week shows these and Previous and Next move by three. */
+export const threeDays = (anchor: string): string[] => [0, 1, 2].map(i => addDays(anchor, i));
 
 export const isStale = (updatedAt: string, now: Date) => (now.getTime() - new Date(updatedAt).getTime()) / 1000 > 180;
 
@@ -132,26 +142,29 @@ export function longDay(day: string): string {
   return `${WEEKDAYS[(d.getUTCDay() + 6) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
-/** The shortest a timed block is drawn, in minutes: enough for one line of text. */
-export const MIN_BLOCK = 33;
+/** The shortest a timed block is drawn, in minutes: enough for one line of text, and one :00 to :30 slot so a short event never reaches into the next. */
+export const MIN_BLOCK = 30;
 
-export interface Lane { lane: number; lanes: number }
+/** `hidden` blocks did not fit in the lanes allowed; `group` numbers the run of overlapping blocks they belong to. */
+export interface Lane { lane: number; lanes: number; hidden: boolean; group: number }
 
-/** Side by side columns for blocks that overlap in time; each block gets its column and how many its group has. */
-export function layoutLanes(blocks: { top: number; height: number }[]): Lane[] {
+/** Side by side columns for blocks that overlap in time (at most `max` of them; the rest are hidden behind a "more" chip); each block gets its column and how many its group has. */
+export function layoutLanes(blocks: { top: number; height: number }[], max = 2): Lane[] {
   const end = (b: { top: number; height: number }) => b.top + Math.max(b.height, MIN_BLOCK);
   const order = blocks.map((_, i) => i).sort((a, b) => blocks[a].top - blocks[b].top || end(blocks[b]) - end(blocks[a]));
-  const out: Lane[] = blocks.map(() => ({ lane: 0, lanes: 1 }));
+  const out: Lane[] = blocks.map(() => ({ lane: 0, lanes: 1, hidden: false, group: 0 }));
   let group: number[] = [];
   let groupEnd = -1;
   let ends: number[] = [];
-  const close = () => { for (const i of group) out[i].lanes = ends.length; group = []; ends = []; };
+  let n = -1;
+  const close = () => { for (const i of group) { out[i].lanes = Math.min(ends.length, max); out[i].hidden = out[i].lane >= max; } group = []; ends = []; };
   for (const i of order) {
-    if (blocks[i].top >= groupEnd) close();
+    if (blocks[i].top >= groupEnd) { close(); n += 1; }
     let lane = ends.findIndex(e => e <= blocks[i].top);
     if (lane < 0) lane = ends.length;
     ends[lane] = end(blocks[i]);
     out[i].lane = lane;
+    out[i].group = n;
     group.push(i);
     groupEnd = Math.max(groupEnd, end(blocks[i]));
   }

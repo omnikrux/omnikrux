@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import styles from "../Calendar.module.css";
 import { clocksOf, layoutLanes, MIN_BLOCK, MIN_MINUTES, snapDelta, snapResize, snapResizeStart, zonedParts, type Placed, type Resize } from "../time";
 import type { EventOut } from "../api/types";
 import { AllDayCell, dayItems, EventChip, weekdayIndex, type ViewData } from "./items";
 import WeekStrip from "./WeekStrip";
+import { useNarrow } from "../useNarrow";
+
+/** The narrowest a block may be drawn: a column that cannot give two lanes this wide shows one. */
+const LANE_MIN = 64;
 
 const HOUR = 52;
 const LINE = 15;
@@ -25,6 +29,19 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
   const gesture = useRef<Gesture | null>(null);
   const suppress = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const hoursEl = useRef<HTMLDivElement>(null);
+  const phone = useNarrow();
+  // How many lanes a day column can hold, from its measured width.
+  const [laneMax, setLaneMax] = useState(2);
+  useLayoutEffect(() => {
+    const el = hoursEl.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const fit = () => setLaneMax(Math.max(1, Math.min(days.length === 1 ? 4 : 2, Math.floor((el.clientWidth - 56) / days.length / LANE_MIN))));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [days.length]);
   // The day starts at 08:00 on screen; the hours before it are a scroll up.
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 8 * HOUR - 10; }, []);
   const slot = (day: string, e: { target: EventTarget; currentTarget: HTMLElement; clientY: number }) => {
@@ -89,19 +106,25 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
             ))}
           </div>
           <WeekStrip d={d} days={days} items={items} />
-          <div className={styles.allDay}>
-            <span className={styles.rowLab}>All day</span>
-            {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid /></div>)}
-          </div>
+          {items.some(it => it.allDay.length + it.tasks.length + it.pto.length > 0) && (
+            <div className={styles.allDay}>
+              <span className={styles.rowLab}>All day</span>
+              {days.map((day, i) => <div key={day}>{items[i].allDay.length + items[i].tasks.length + items[i].pto.length > 0 && <span className={styles.adLab} aria-hidden="true">{dayName(day)}</span>}<AllDayCell d={d} items={items[i]} grid cap={phone ? 2 : undefined} day={day} /></div>)}
+            </div>
+          )}
         </div>
-        <div className={styles.hours}>
+        <div className={styles.hours} ref={hoursEl}>
           <div className={styles.hourLabels}>{Array.from({ length: 24 }, (_, h) => <span key={h}>{h === 0 ? "" : `${two(h)}:00`}</span>)}</div>
           {days.map((day, i) => {
             const blocks: Block[] = items[i].timed;
-            const lanes = layoutLanes(blocks.map(b => b.part));
+            const lanes = layoutLanes(blocks.map(b => b.part), laneMax);
+            // Events past the lanes are one chip under their group; it opens the day.
+            const more = new Map<number, { n: number; end: number }>();
+            lanes.forEach((l, k) => { const m = more.get(l.group) ?? { n: 0, end: 0 }; m.end = Math.max(m.end, blocks[k].part.top + Math.max(blocks[k].part.height, MIN_BLOCK)); if (l.hidden) m.n += 1; more.set(l.group, m); });
             return (
               <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
                 {blocks.map((b, k) => {
+                  if (lanes[k].hidden) return null;
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;
                   const moving = drag?.key === b.event.key ? drag : null;
                   const endsHere = b.part.top + b.part.height < 1440;
@@ -116,12 +139,15 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                       onPointerDown={e => down(e, b.event, i, false)} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}
                       onPointerLeave={e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); }}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
-                      <EventChip d={d} e={b.event} timed keys="grid" />
+                      <EventChip d={d} e={b.event} timed keys="grid" part={b.part} />
                       {movable && startsHere && <div className={`${styles.handle} ${styles.handleTop}`} title="Drag the top edge to change the start" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event, i, "start"); }} />}
                       {movable && endsHere && <div className={styles.handle} title="Drag the bottom edge to change the end" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event, i, true); }} />}
                     </div>
                   );
                 })}
+                {[...more].filter(([, m]) => m.n > 0).map(([g, m]) => (
+                  <button key={`more-${g}`} type="button" className={styles.laneMore} style={{ top: (m.end / 60) * HOUR + 1 }} onClick={() => d.onPickDay?.(day)} aria-label={`${m.n} more ${m.n === 1 ? "event" : "events"} at this time on ${dayName(day)}. Open the day.`}>+{m.n} more</button>
+                ))}
                 {day === d.today && <div className={styles.now} style={{ top: ((now.h * 60 + now.min) / 60) * HOUR }} aria-hidden="true" />}
               </div>
             );

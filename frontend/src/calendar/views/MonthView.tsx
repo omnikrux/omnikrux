@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
 import { longDay } from "../time";
-import { daysBetween, dayItems, EventChip, onCallLine, PtoChip, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
+import { useNarrow } from "../useNarrow";
+import { AllDayCell, daysBetween, dayItems, EventChip, onCallLine, PtoChip, RotaNote, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -9,6 +10,9 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
   // The chip being dragged, and the day it was picked up on: a drop on another day moves the event by the difference.
   const held = useRef<{ key: string; from: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const phone = useNarrow();
+  const [sel, setSel] = useState<string | null>(null);
+  if (phone) return <PhoneMonth d={d} grid={grid} month={month} sel={sel && grid.includes(sel) ? sel : grid.includes(d.today) ? d.today : `${month}-01`} onSel={setSel} />;
   return (
     <>
     <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n}</span>)}</div>
@@ -27,8 +31,10 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
           ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} day={day} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
           ...it.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />),
-          ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag />),
+          ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag part={part} />),
         ];
+        // Room for two chips (one when the on-call band takes a line); the rest is one "more" in the same flow, never over the date.
+        const room = who ? 1 : 2;
         return (
           <div key={day} className={styles.monthCell} data-out={!day.startsWith(month)} data-today={day === d.today} data-weekend={weekdayIndex(day) > 4 || undefined} data-over={over === day || undefined} role="gridcell" aria-label={longDay(day)}
             onDragStart={e => {
@@ -52,8 +58,8 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
             }}>
             <button type="button" className={styles.monthNum} onClick={() => d.onPickDay?.(day)} aria-label={`Open ${longDay(day)}`}>{Number(day.slice(8))}</button>
             {who && <div className={`${styles.band} ${who.includes(", then ") ? styles.bandCover : styles.bandOn}`} title={`On call: ${who}`}>{starts ? who : " "}</div>}
-            {nodes.slice(0, 3)}
-            {nodes.length > 3 && <button type="button" className={styles.more} onClick={() => d.onPickDay?.(day)}>{nodes.length - 3} more</button>}
+            {nodes.slice(0, nodes.length <= room + 1 ? nodes.length : room)}
+            {nodes.length > room + 1 && <button type="button" className={styles.more} onClick={() => d.onPickDay?.(day)} aria-label={`${nodes.length - room} more on ${longDay(day)}. Open the day.`}>{nodes.length - room} more</button>}
           </div>
         );
       })}
@@ -61,5 +67,39 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
       ))}
     </div>
     </>
+  );
+}
+
+/** A phone: one dot per event on a date grid, and the chosen day's events as a list under it. */
+function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[]; month: string; sel: string; onSel(day: string): void }) {
+  const it = dayItems(d, sel, false);
+  const empty = it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length + it.pto.length === 0;
+  return (
+    <div className={styles.phoneMonth}>
+      <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n[0]}</span>)}</div>
+      <div className={styles.dotGrid} role="grid" aria-label="Month">
+        {grid.map(day => {
+          const x = dayItems(d, day, false);
+          const dots = [...x.allDay, ...x.timed.map(t => t.event)].slice(0, 3);
+          const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length;
+          return (
+            <button key={day} type="button" role="gridcell" className={styles.dotCell} data-out={!day.startsWith(month)} data-today={day === d.today} aria-selected={day === sel} aria-label={`${longDay(day)}, ${x.allDay.length + x.timed.length} events`} onClick={() => onSel(day)}>
+              <span className={styles.dotNum}>{Number(day.slice(8))}</span>
+              <span className={styles.dots} aria-hidden="true">
+                {dots.map(e => <i key={e.key} style={{ background: d.colours[e.calendar] ?? "var(--okx-green)" }} />)}
+                {rest > 0 && <i className={styles.dotMore} />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className={styles.dayList} aria-label={longDay(sel)}>
+        <div className={styles.row}><h3>{longDay(sel)}</h3><button type="button" className={`${styles.btn} ${styles.push}`} onClick={() => d.onPickDay?.(sel)}>Open day</button></div>
+        <RotaNote d={d} day={sel} />
+        {empty && <p className={styles.hint}>Nothing on this day.</p>}
+        <AllDayCell d={d} items={it} detail />
+        {it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed detail part={part} />)}
+      </div>
+    </div>
   );
 }
