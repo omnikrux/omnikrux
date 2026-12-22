@@ -5,7 +5,9 @@ import { DEFAULT_PINNED } from "../settings/pinnedKinds";
 import { kindTitle, rowTitle } from "../territories/model";
 
 /** The fixed groups, and any group an app names for its search results ("Mail", "Findings"). */
-export type CommandGroup = "Kinds" | "Actions" | "Create" | "Views" | "Go to" | "Flux" | "Custom resources" | (string & {});
+export type CommandGroup = "Actions" | "Create" | "Views" | "Go to" | KindGroup | (string & {});
+
+export type KindGroup = "Pinned and recent" | "Workloads" | "Network" | "Config" | "Storage" | "Cluster" | "Custom resources";
 
 export interface Command {
   id: string;
@@ -54,27 +56,35 @@ export interface CommandContext {
 }
 
 /** Groups in the order an empty palette lists them. */
-export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Go to", "Kinds", "Flux", "Custom resources"];
+export const KIND_GROUP_ORDER: readonly KindGroup[] = ["Pinned and recent", "Workloads", "Network", "Config", "Storage", "Cluster", "Custom resources"];
+export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Create", "Views", "Go to", ...KIND_GROUP_ORDER];
 /** The groups kind mode (`:`) shows. */
-export const KIND_GROUPS: ReadonlySet<CommandGroup> = new Set<CommandGroup>(["Kinds", "Flux", "Custom resources"]);
+export const KIND_GROUPS: ReadonlySet<CommandGroup> = new Set<CommandGroup>(KIND_GROUP_ORDER);
 
-const FLUX = ".toolkit.fluxcd.io";
+const BY_PLURAL: Record<string, KindGroup> = {};
+for (const [group, plurals] of [
+  ["Workloads", "pods deployments statefulsets replicasets daemonsets jobs cronjobs horizontalpodautoscalers replicationcontrollers poddisruptionbudgets helm-releases"],
+  ["Network", "services endpoints endpointslices ingresses ingressclasses networkpolicies"],
+  ["Config", "configmaps secrets resourcequotas limitranges serviceaccounts"],
+  ["Storage", "persistentvolumeclaims persistentvolumes storageclasses volumeattachments csidrivers csinodes csistoragecapacities volumesnapshots"],
+] as const) for (const plural of plurals.split(" ")) BY_PLURAL[plural] = group;
 
 export function kindSearchAliases(kind: KindInfo): readonly string[] {
   return kind.key === "poddisruptionbudgets.policy" ? ["PodDistributionBudget"] : [];
 }
 
-function kindGroup(k: KindInfo): CommandGroup {
-  if (k.key.endsWith(FLUX)) return "Flux";
-  return k.builtin ? "Kinds" : "Custom resources";
+/** A kind lives in one group: Pinned and recent when it is pinned, else its category. */
+export function kindGroup(k: KindInfo, pinned: readonly string[] = DEFAULT_PINNED): KindGroup {
+  if (pinned.includes(k.key)) return "Pinned and recent";
+  return k.builtin ? BY_PLURAL[k.plural] ?? "Cluster" : "Custom resources";
 }
 
-/** Pins across every kind group, followed by unpinned groups in title order. */
+/** Pins first in pin order, then each category in title order. */
 function kindOrder(a: KindInfo, b: KindInfo, tabs: readonly string[]): number {
-  const ia = tabs.indexOf(a.key);
-  const ib = tabs.indexOf(b.key);
-  if (ia >= 0 || ib >= 0) return (ia < 0 ? tabs.length : ia) - (ib < 0 ? tabs.length : ib);
-  return GROUP_ORDER.indexOf(kindGroup(a)) - GROUP_ORDER.indexOf(kindGroup(b)) || kindTitle(a).localeCompare(kindTitle(b));
+  const ga = kindGroup(a, tabs);
+  const gb = kindGroup(b, tabs);
+  if (ga === "Pinned and recent" && gb === "Pinned and recent") return tabs.indexOf(a.key) - tabs.indexOf(b.key);
+  return GROUP_ORDER.indexOf(ga) - GROUP_ORDER.indexOf(gb) || kindTitle(a).localeCompare(kindTitle(b));
 }
 
 /** "Scale web…": an ellipsis where a form or a review comes first. */
@@ -125,13 +135,14 @@ export function buildCommands(ctx: CommandContext): Command[] {
     out.push({ id: "view:forwards", label: "Port-forwards", group: "Views", keywords: ["forwards", "ports"], run: ctx.onForwards });
   }
   for (const p of ctx.places ?? []) out.push({ ...p, id: `view:go:${p.id}`, group: p.group ?? "Go to" });
-  const kinds = [...ctx.kinds].sort((a, b) => kindOrder(a, b, ctx.pinned ?? DEFAULT_PINNED));
+  const pins = ctx.pinned ?? DEFAULT_PINNED;
+  const kinds = [...ctx.kinds].sort((a, b) => kindOrder(a, b, pins));
   for (const k of kinds) {
     out.push({
       id: `kind:${k.key}`,
       label: kindTitle(k),
       hint: k.key,
-      group: kindGroup(k),
+      group: kindGroup(k, pins),
       keywords: [k.plural_label, k.plural, k.kind, k.label, k.key, ...k.short_names],
       aliases: kindSearchAliases(k),
       run: () => ctx.onKind(k.key),
@@ -149,7 +160,7 @@ export function subsequence(q: string, text: string): boolean {
   return q.length === 0;
 }
 
-/** Exact keyword, keyword prefix, alias prefix, then the query's letters in order. */
+/** Exact keyword or short name, a prefix or a word start, alias prefix, then the query's letters in order. */
 export function matchTier(query: string, keywords: readonly string[], aliases?: readonly string[]): number | null {
   const q = query.trim().toLowerCase();
   const words = keywords.map((w) => w.toLowerCase());
@@ -163,11 +174,12 @@ export function matchTier(query: string, keywords: readonly string[], aliases?: 
 
 /**
  * The commands that match, best first: an exact short name (or name), then a prefix, alias, or the
- * query's letters in order; ties keep their order. At most 50; an empty query keeps them all in order.
+ * query's letters in order; ties keep their order. At most 50 matches; an empty query keeps them in order (all of them in kind mode).
  */
 export function rankCommands(query: string, cmds: readonly Command[]): Command[] {
   const q = query.trim().toLowerCase();
-  if (q === "") return cmds.slice(0, MAX_RESULTS);
+  // An empty query lists everything in kind mode (87 kinds); the mixed palette stays short.
+  if (q === "") return cmds.some((c) => !KIND_GROUPS.has(c.group)) ? cmds.slice(0, MAX_RESULTS) : [...cmds];
   const scored: [number, Command][] = [];
   for (const c of cmds) {
     const t = matchTier(q, [c.label, ...c.keywords], c.aliases);

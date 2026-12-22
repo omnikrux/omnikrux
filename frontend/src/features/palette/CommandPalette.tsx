@@ -51,6 +51,13 @@ function Empty({ kindsOnly, query, loading, error, slow }: { kindsOnly: boolean;
   return <p className={s.empty} role="status">{`Nothing matches “${query}”. Try a kind's short name, like deploy or svc.${still}`}</p>;
 }
 
+/** A long path keeps its start and its end: the middle is cut, so it stays on one line. */
+export function midCut(text: string, max = 48): string {
+  if (text.length <= max) return text;
+  const keep = max - 1;
+  return `${text.slice(0, Math.ceil(keep / 2))}…${text.slice(text.length - Math.floor(keep / 2))}`;
+}
+
 /** Consecutive group headings preserve command ranking and pinned order across kind groups. */
 function inGroups(ranked: Command[]): [CommandGroup, Command[]][] {
   const groups: [CommandGroup, Command[]][] = [];
@@ -201,7 +208,7 @@ export function CommandPalette({
   const title = mode === "kinds" ? "Jump to a kind" : "Commands";
   const emptyWords = placesOnly ? `Nothing matches “${split.q.trim()}”. Try a name, a subject or a setting.` : null;
   const total = pool.length;
-  const capped = split.q.trim() === "" && total > MAX_RESULTS;
+  const capped = split.q.trim() === "" && !kindsOnly && total > MAX_RESULTS;
   let index = 0;
 
   return (
@@ -252,8 +259,8 @@ export function CommandPalette({
                     <span className={s.where}>
                       on
                       <ProviderBadge provider={selection.cluster.provider} />
-                      <span className={s.path}>
-                        {[selection.cluster.name, selection.row.namespace, rowTitle(selection.row)].filter(Boolean).join(" / ")}
+                      <span className={s.path} title={[selection.cluster.name, selection.row.namespace, rowTitle(selection.row)].filter(Boolean).join(" / ")}>
+                        {midCut([selection.cluster.name, selection.row.namespace, rowTitle(selection.row)].filter(Boolean).join(" / "))}
                       </span>
                     </span>
                   )}
