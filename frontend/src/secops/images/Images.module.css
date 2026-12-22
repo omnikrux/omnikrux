@@ -45,3 +45,4 @@
 .pem { width: 100%; font: 12px var(--okx-font-code); }
 @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, 1fr); } .kvl { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .strip { grid-template-columns: 1fr 1fr; } .strip div:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+.tools select { max-width: 100%; }

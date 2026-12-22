@@ -42,22 +42,22 @@ export function AllFindings({ poll, params }: { poll: boolean; params: URLSearch
     <>
       <Head title="Findings">Everything Security found, worst first.</Head>
       <form className={s.filters} role="search" aria-label="Filter findings" onSubmit={e => e.preventDefault()}>
-        <input className="okx-field" type="search" aria-label="Search findings" placeholder="Search title, place, repo or rule" value={q} onChange={e => set(params, "q", e.target.value)} />
-        <select className="okx-field" aria-label="Severity" value={severity ?? ""} onChange={e => set(params, "severity", e.target.value)}>
+        <input className="okx-input" type="search" aria-label="Search findings" placeholder="Search title, place, repo or rule" value={q} onChange={e => set(params, "q", e.target.value)} />
+        <select className="okx-select" aria-label="Severity" value={severity ?? ""} onChange={e => set(params, "severity", e.target.value)}>
           <option value="">Any severity</option>{SEVERITIES.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
         </select>
-        <select className="okx-field" aria-label="Status" value={status} onChange={e => set(params, "status", e.target.value === "open" ? "" : e.target.value)}>
+        <select className="okx-select" aria-label="Status" value={status} onChange={e => set(params, "status", e.target.value === "open" ? "" : e.target.value)}>
           {STATUSES.map(x => <option key={x} value={x}>{x[0].toUpperCase() + x.slice(1)}</option>)}
         </select>
-        <select className="okx-field" aria-label="Area" value={area} onChange={e => set(params, "area", e.target.value)}>
+        <select className="okx-select" aria-label="Area" value={area} onChange={e => set(params, "area", e.target.value)}>
           <option value="">Any area</option>{AREAS.map(a => <option key={a[0]} value={a[0]}>{a[1]}</option>)}
         </select>
-        <select className="okx-field" aria-label="Repo or cluster" value={repo} onChange={e => set(params, "repo", e.target.value)}>
+        <select className="okx-select" aria-label="Repo or cluster" value={repo} onChange={e => set(params, "repo", e.target.value)}>
           <option value="">Any repo or cluster</option>{places.map(p => <option key={p} value={p}>{p}</option>)}
           {repo && !places.includes(repo) && <option value={repo}>{repo}</option>}
         </select>
         {hidden ? <span className={s.tiny} role="note">Owners: hidden for Viewers</span> : (
-          <select className="okx-field" aria-label="Owner" value={owner} onChange={e => set(params, "owner", e.target.value)}>
+          <select className="okx-select" aria-label="Owner" value={owner} onChange={e => set(params, "owner", e.target.value)}>
             <option value="">Any owner</option><option value="none">No owner</option>{owners.map(o => <option key={o} value={o}>{o}</option>)}
             {owner && owner !== "none" && !owners.includes(owner) && <option value={owner}>{owner}</option>}
           </select>
