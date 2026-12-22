@@ -37,6 +37,7 @@
   max-width: calc(100% - 16px);
   box-sizing: border-box;
   margin-inline: auto;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--rule) 80%, var(--ink-2));
@@ -48,6 +49,7 @@
 }
 
 .bulkCount {
+  white-space: normal;
   padding-inline: 6px 2px;
   color: var(--focus);
   font-weight: 600;

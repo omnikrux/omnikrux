@@ -6,14 +6,14 @@
   flex: none;
   box-sizing: border-box;
   min-width: 20px;
-  height: 20px;
+  height: 22px;
   padding: 0 5px;
   border-radius: 5px;
   border: 1px solid var(--rule);
   border-bottom-width: 2px;
   background: var(--surf);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }

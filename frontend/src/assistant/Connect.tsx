@@ -8,8 +8,10 @@ import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import h from "../features/settings/HubSettings.module.css";
 import c from "./Connect.module.css";
+import { HelpTip } from "../features/chrome/HelpTip";
+import { SettingsCard, SettingsField, SettingsSection } from "../features/settings/page";
+import { pageStyles as pg } from "../features/settings/page/parts";
 import x from "./Settings.module.css";
-import v from "../features/settings/SettingsView.module.css";
 
 type Client = "claude-code" | "codex" | "vscode" | "other";
 const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
@@ -92,29 +94,27 @@ export function Connect() {
   }
   const guide = made && setup(made.client, url, made.token);
 
-  return <section className={v.section} aria-labelledby="as-connect">
-    <div className={v.sh}><h2 id="as-connect">Connect your own agent</h2></div>
-    <p className={v.lede}>Connect an AI agent you already use, such as Claude Code, Codex or VS Code with Copilot. It signs in to your own account on your own computer; OmniKrux never sees that sign-in. Check your AI provider's terms for how your plan may be used. What the agent prepares waits for you in the assistant window, and you review and apply it there. An agent never holds more than your own role in the Assistant, and you can connect up to 10.</p>
-    {guide ? <div className={h.status} role="status">
-      <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
-      <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
-      <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
-    </div> : <form className={`${h.inline} ${x.row}`} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
-      <label className={h.field}>Client<select value={client} onChange={e => setClient(e.target.value as Client)}>{CLIENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-      <label className={h.field}>Name<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop Claude Code" aria-describedby="as-agent-help" /></label>
-      <button type="submit" className={h.primary} disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>
-      <small id="as-agent-help" className={x.help}>{name.trim() ? "The token is shown once, after you press Connect." : "Give the agent a name to connect it."}</small>
-    </form>}
-    {problem && <p role="alert" className={h.err}>{problem}</p>}
+  return <SettingsSection id="as-connect" title="Connect your own agent" hint={<>Use an AI agent you already have, such as Claude Code or Codex. It keeps your role's limits, and what it prepares waits for your review here. Up to 10 agents. Check your AI provider's terms for how your plan may be used.</>}>
+    <SettingsCard footer={guide ? undefined : <><span className={pg.status}>{list.isSuccess && mine.length === 0 ? "No agent is connected." : ""}</span><button type="submit" className={pg.save} form="as-connect-form" disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button></>}>
+      {guide ? <div role="status">
+        <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
+        <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
+        <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
+      </div> : <form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
+        <fieldset className={x.seg} role="radiogroup"><legend>Agent <HelpTip label="About the agent sign-in">It signs in to your own account on your own computer. OmniKrux never sees that sign-in.</HelpTip></legend>
+          {CLIENTS.map(([k, l]) => <label key={k}><input type="radio" name="as-client" checked={client === k} onChange={() => setClient(k)} /><span>{l}</span></label>)}</fieldset>
+        <SettingsField label="Name" hint={name.trim() ? "The token is shown once, after you press Connect." : "Give the agent a name to connect it. The token is shown once."}><input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop agent" /></SettingsField>
+      </form>}
+      {problem && <p role="alert" className={h.err}>{problem}</p>}
+    </SettingsCard>
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
-      : list.isPending ? <p className={v.notice} role="status">Reading your connections…</p>
-      : mine.length === 0 ? <p className={v.notice}>No agent is connected.</p>
-      : <ul className={v.group} aria-label="Your connected agents">{mine.map(t => <li key={t.id} className={v.line}>
-        <div className={v.lab}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
+      : list.isPending ? <p className={h.sm} role="status">Reading your connections…</p>
+      : mine.length > 0 && <SettingsCard padded={false}><ul className={x.agents} aria-label="Your connected agents">{mine.map(t => <li key={t.id} className={pg.row}>
+        <div className={pg.label}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
         <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button>
         {conns.isSuccess ? <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} />
           : conns.isError ? <p role="alert" className={h.err}>The switches could not be read. <button type="button" className={h.btn} onClick={() => void conns.refetch()}>Retry</button></p>
-          : <p className={v.notice} role="status">Reading the switches…</p>}</li>)}</ul>}
+          : <p className={h.sm} role="status">Reading the switches…</p>}</li>)}</ul></SettingsCard>}
     {sheet}
-  </section>;
+  </SettingsSection>;
 }

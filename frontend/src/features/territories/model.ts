@@ -340,6 +340,7 @@ function buildTerritory(
   let failing = 0;
   let pending = 0;
   for (const row of all) {
+    if (f.namespace !== null && row.namespace !== f.namespace) continue;
     if (isFailing(row)) failing++;
     if (isPending(row, kind.key)) pending++;
   }
@@ -416,7 +417,7 @@ export type FilterCounts = Partial<Record<FilterStatus, number>>;
  * Pass territories built with no filter. Only ready territories count (never absent or stale ones);
  * with none ready, there are no counts at all rather than made-up zeros.
  */
-export function countFilters(ts: Territory[], now: Date, kind: Pick<KindInfo, "key" | "columns"> = POD_KIND): FilterCounts {
+export function countFilters(ts: Territory[], now: Date, kind: Pick<KindInfo, "key" | "columns"> = POD_KIND, namespace: string | null = null): FilterCounts {
   const chips = chipsFor(kind);
   const out: FilterCounts = {};
   if (!ts.some((t) => t.state === "ready")) return out;
@@ -424,9 +425,9 @@ export function countFilters(ts: Territory[], now: Date, kind: Pick<KindInfo, "k
   for (const t of ts) {
     if (t.state !== "ready") continue;
     for (const c of chips) {
-      if (c.status === "failing") out.failing! += t.failing;
-      else if (c.status === "pending") out.pending! += t.pending;
-      else for (const row of t.rows) if (matchesStatus(row, c.status, now, kind.key)) out[c.status]! += 1;
+      if (namespace === null && c.status === "failing") out.failing! += t.failing;
+      else if (namespace === null && c.status === "pending") out.pending! += t.pending;
+      else for (const row of t.rows) if ((namespace === null || row.namespace === namespace) && matchesStatus(row, c.status, now, kind.key)) out[c.status]! += 1;
     }
   }
   return out;
@@ -458,6 +459,16 @@ export function withDiscoveryFailures(
 export function kindCount(ts: Territory[]): number | null {
   const ready = ts.filter((t) => t.state === "ready");
   return ready.length === 0 ? null : ready.reduce((n, t) => n + t.total, 0);
+}
+
+/** Rows per namespace on screen (ready clusters, before filtering). */
+export function namespaceCounts(ts: Territory[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of ts) {
+    if (t.state !== "ready") continue;
+    for (const row of t.rows) if (row.namespace !== null) out[row.namespace] = (out[row.namespace] ?? 0) + 1;
+  }
+  return out;
 }
 
 /** The namespaces of the rows on screen (ready clusters, before filtering), sorted. */

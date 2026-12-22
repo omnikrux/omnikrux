@@ -58,7 +58,7 @@ describe("buildCommands", () => {
   it("every served kind is a command that jumps to it", () => {
     const c = ctx();
     const cmds = buildCommands(c);
-    const kinds = cmds.filter((x) => x.group === "Kinds").map((x) => x.label);
+    const kinds = cmds.filter((x) => x.id.startsWith("kind:") && x.group !== "Custom resources").map((x) => x.label);
     expect(kinds).toEqual(["Pods", "Deployments", "StatefulSets", "Services", "Nodes", "Events", "Helm releases", "Config maps"]);
     cmds.find((x) => x.label === "Deployments")!.run();
     expect(c.onKind).toHaveBeenCalledWith("deployments.apps");
@@ -68,8 +68,6 @@ describe("buildCommands", () => {
     const cmds = buildCommands(ctx());
     expect(cmds.filter((x) => x.group === "Custom resources").map((x) => [x.label, x.hint])).toEqual([
       ["Certificates", "certificates.cert-manager.io"],
-    ]);
-    expect(cmds.filter((x) => x.group === "Flux").map((x) => [x.label, x.hint])).toEqual([
       ["Kustomizations", "kustomizations.kustomize.toolkit.fluxcd.io"],
     ]);
     expect(rankCommands("ks", cmds)[0].label).toBe("Kustomizations");
@@ -180,7 +178,7 @@ describe("rankCommands", () => {
 
   it("an empty query keeps the order; at most 50", () => {
     expect(rankCommands("", cmds)).toEqual(cmds);
-    const many = Array.from({ length: 80 }, (_, i) => ({ id: `k${i}`, label: `Kind ${i}`, group: "Kinds" as const, keywords: [], run: () => {} }));
+    const many = Array.from({ length: 80 }, (_, i) => ({ id: `k${i}`, label: `Kind ${i}`, group: "Views" as const, keywords: [], run: () => {} }));
     expect(rankCommands("", many)).toHaveLength(50);
     expect(rankCommands("kind", many)).toHaveLength(50);
   });
@@ -188,10 +186,33 @@ describe("rankCommands", () => {
 
 it("the palette lists kinds in pinned order", () => {
  const commands=buildCommands(ctx({pinned:["nodes","services","pods"]}));
- expect(commands.filter(c=>c.group==="Kinds").map(c=>c.label)).toEqual(["Nodes","Services","Pods","Config maps","Deployments","Events","Helm releases","StatefulSets"]);
+ expect(commands.filter(c=>c.id.startsWith("kind:")&&c.group!=="Custom resources").map(c=>c.label)).toEqual(["Nodes","Services","Pods","Deployments","Helm releases","StatefulSets","Config maps","Events"]);
 });
 
 it("pinned custom and Flux kinds precede builtins in user order", () => {
  const cmds=buildCommands(ctx({pinned:["certificates.cert-manager.io", "pods", KUSTOMIZATIONS.key, "services"]}));
  expect(cmds.filter(c=>c.id.startsWith("kind:")).slice(0,4).map(c=>c.label)).toEqual(["Certificates","Pods","Kustomizations","Services"]);
+});
+
+describe("the kinds menu groups", () => {
+  it("each kind sits in one group, pinned first, then its category, custom resources last", () => {
+    const cmds = buildCommands(ctx({ pinned: ["nodes", "pods"] })).filter((c) => c.id.startsWith("kind:"));
+    const groups = (g: string) => cmds.filter((c) => c.group === g).map((c) => c.label);
+    expect(groups("Pinned")).toEqual(["Nodes", "Pods"]);
+    expect(groups("Workloads")).toEqual(["Deployments", "Helm releases", "StatefulSets"]);
+    expect(groups("Network")).toEqual(["Services"]);
+    expect(groups("Config")).toEqual(["Config maps"]);
+    expect(groups("Cluster")).toEqual(["Events"]);
+    expect(groups("Custom resources")).toEqual(["Certificates", "Kustomizations"]);
+    expect(new Set(cmds.map((c) => c.id)).size).toBe(cmds.length);
+    expect(cmds.map((c) => c.group).filter((g, i, a) => a.indexOf(g) === i)).toEqual(["Pinned", "Workloads", "Network", "Config", "Cluster", "Custom resources"]);
+  });
+
+  it("kind mode lists every kind without a cap; an exact short name beats a prefix", () => {
+    const many = Array.from({ length: 87 }, (_, i) => ({ id: `kind:k${i}`, label: `Kind ${i}`, group: "Cluster" as const, keywords: [], run: () => {} }));
+    expect(rankCommands("", many)).toHaveLength(87);
+    const cmds = buildCommands(ctx());
+    expect(rankCommands("svc", cmds)[0].label).toBe("Services");
+    expect(rankCommands("cm", cmds)[0].label).toBe("Config maps");
+  });
 });

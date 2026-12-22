@@ -233,6 +233,9 @@ export function keysFor(s: Shortcut | ShortcutId, mac: boolean = isMac()): reado
   return mac && sc.macKeys ? sc.macKeys : sc.keys;
 }
 
+/** Kinds with no delete: a Helm release is removed by Helm, an event expires by itself. */
+export const NO_DELETE: ReadonlySet<string> = new Set(["helm-releases", "events"]);
+
 const item = (id: ShortcutId, mac: boolean, text: string, keys?: readonly string[]): BarItem => ({ id, keys: keys ?? keysFor(id, mac), text });
 
 /**
@@ -258,7 +261,8 @@ export function barFor(kindKey: string | undefined, zone: KeyboardZone, mac: boo
   return [
     ...rows.map((s) => item(s.id, mac, s.bar!)),
     item("enterLogs", mac, "into the logs"),
-    ...(readOnly ? [] : [item("deleteFocused", mac, "delete")]),
+    // One delete key is named: Ctrl D, the one the button shows. Ctrl Del still works and is in "?".
+    ...(readOnly || (kindKey !== undefined && NO_DELETE.has(kindKey)) ? [] : [item("delete", mac, "delete")]),
     item("kinds", mac, "kinds"),
     item("palette", mac, "commands"),
     item("filter", mac, "filter"),

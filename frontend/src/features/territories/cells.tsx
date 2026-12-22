@@ -12,6 +12,14 @@ import s from "./ResourceRowView.module.css";
 
 export const UNKNOWN = "—";
 
+const NUMERIC_TYPES = new Set(["number", "cpu", "memory", "pods", "age"]);
+const NUMERIC_KEYS = new Set(["ready", "size", "keys", "count"]);
+
+/** A column of quantities: its header and cells sit at the right edge, so the digits line up. */
+export function isNumeric(col: ColumnSpec): boolean {
+  return NUMERIC_TYPES.has(col.type) || NUMERIC_KEYS.has(col.key);
+}
+
 export function columnMinWidth(col: ColumnSpec): number {
   return col.type === "memory" ? 80 : 64;
 }
@@ -104,6 +112,8 @@ export function Cell({
   nowMs?: number;
 }) {
   const v = row.columns[col.key];
+  const podLimit = typeof row.columns.allocatable_pods === "number" ? row.columns.allocatable_pods : null;
+  const right = isNumeric(col) ? ` ${s.right}` : "";
   // A `{key}_title` column carries the details for this one's tooltip (Ruling R23: node taints).
   const detail = textColumn(row, `${col.key}_title`) || undefined;
 
@@ -122,15 +132,17 @@ export function Cell({
       const podStatus = row.kind === "Pod" && col.key === "status";
       const containers = podStatus && isContainerStates(row.columns.containers)
         ? row.columns.containers : null;
+      // A Normal event is routine: plain muted text, no green dot among the warnings.
+      if (row.kind === "Event" && label === "Normal") return <span role="gridcell" className={`${s.cell} ${s.dim}`}>Normal</span>;
       return (
-        <span role="gridcell" className={`${s.cell} ${s.status}`}>
+        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? detail : undefined}>
           {containers && <ContainerBullets containers={containers} />}
-          <Status label={label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
+          <Status label={podStatus && label === "Pending" && typeof row.columns.status_reason === "string" ? `Pending: ${row.columns.status_reason}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
         </span>
       );
     }
     case "age":
-      return <span role="gridcell" className={`${s.cell} ${s.dim} ${s.num}`}>{formatAge(row.created_at, now)}</span>;
+      return <span role="gridcell" className={`${s.cell} ${s.dim} ${s.num}${right}`}>{formatAge(row.created_at, now)}</span>;
     case "time": {
       const at = typeof v === "string" ? v : null;
       const when = at ? new Date(at) : null;
@@ -140,19 +152,19 @@ export function Cell({
     case "cpu":
     case "memory":
       return (
-        <span role="gridcell" className={`${s.cell} ${s.num}${live?.usage ? "" : ` ${s.zero}`}`}>
+        <span role="gridcell" className={`${s.cell} ${s.num}${right}${live?.usage ? "" : ` ${s.zero}`}`}>
           <UsageMeter col={col} row={row} live={live} nodeSize={nodeSize} nowMs={nowMs ?? Date.now()} />
         </span>
       );
     case "pods":
       return (
-        <span role="gridcell" className={`${s.cell} ${s.num}${podsOnNode === null ? ` ${s.zero}` : ""}`}>
-          {podsOnNode ?? UNKNOWN}
+        <span role="gridcell" className={`${s.cell} ${s.num}${right}${podsOnNode === null ? ` ${s.zero}` : ""}`}>
+          {podsOnNode === null ? UNKNOWN : podLimit === null ? podsOnNode : <span className={podsOnNode >= podLimit * 0.95 ? s.hot : undefined} title={`${podsOnNode} pods of ${podLimit} the node allows`}>{podsOnNode} / {podLimit}</span>}
         </span>
       );
     case "number":
       return (
-        <span role="gridcell" className={`${s.cell} ${s.num}${v === 0 || typeof v !== "number" ? ` ${s.zero}` : ""}`} title={detail}>
+        <span role="gridcell" className={`${s.cell} ${s.num}${right}${v === 0 || typeof v !== "number" ? ` ${s.zero}` : col.key === "restarts" ? ` ${s.hot}` : ""}`} title={detail}>
           {typeof v === "number" ? v : plain(v)}
         </span>
       );
@@ -167,7 +179,7 @@ export function Cell({
     default: {
       const text = plain(v);
       return (
-        <span role="gridcell" className={`${s.cell} ${s.dim}`} title={detail ?? (text === UNKNOWN ? undefined : text)}>
+        <span role="gridcell" className={`${s.cell} ${s.dim}${right}`} title={detail ?? (text === UNKNOWN ? undefined : text)}>
           {text}
         </span>
       );
@@ -204,7 +216,8 @@ function UsageMeter({ col, row, live, nodeSize, nowMs }: { col: ColumnSpec; row:
   const frac = fraction(used, basis?.of);
   // Preserve the existing memory text: show a denominator only for a limit or allocatable.
   const against = basis?.basis === "limit" || basis?.basis === "allocatable" ? basis.of : null;
-  const text = cpu ? formatCpu(used) : formatMemory(used, against);
+  // A node's CPU reads like its memory: used against what it can allocate.
+  const text = cpu ? (basis?.basis === "allocatable" ? `${formatCpu(used)} / ${+(basis.of / 1000).toFixed(1)}` : formatCpu(used)) : formatMemory(used, against);
   let comparison = "No limit, request or node size to compare with.";
   if (basis && frac !== null) {
     const pct = Math.round(frac * 100);

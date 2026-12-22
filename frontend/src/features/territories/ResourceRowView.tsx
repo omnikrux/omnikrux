@@ -43,7 +43,8 @@ export function ResourceRowView({
   /** Live CPU and memory for this kind's rows (pods and nodes); null where none are polled. */
   metrics?: MetricsLookup | null;
   onActivate?: (row: ResourceRow) => void;
-  bulk?: { checked: boolean; onToggle?: () => void };
+  /** `onToggle(true)` when Shift was held: the range from the last box toggled. */
+  bulk?: { checked: boolean; onToggle?: (range: boolean) => void };
   /** Changes the assistant has prepared for this row. */
   ghost?: readonly Proposal[];
 }) {
@@ -67,7 +68,7 @@ export function ResourceRowView({
       {bulk && <span role="gridcell">
         <SelectionCheckbox aria-label={`Select ${row.name}`} checked={bulk.checked}
           disabled={!bulk.onToggle} tabIndex={focusable ? 0 : -1}
-          onChange={bulk.onToggle} onClick={event => event.stopPropagation()} />
+          onChange={(e) => bulk.onToggle?.((e.nativeEvent as MouseEvent).shiftKey === true)} onClick={event => event.stopPropagation()} />
       </span>}
       {kind.columns.map((c) => (
         <Cell

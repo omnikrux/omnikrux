@@ -64,9 +64,11 @@ describe("shortcut registry", () => {
   it("the bar keeps back the keys a person without Operator cannot use", () => {
     const ids = (readOnly: boolean) => barFor("pods", "table", false, readOnly).map((b) => b.id);
     expect(ids(false)).toContain("shell");
-    expect(ids(false)).toContain("deleteFocused");
+    expect(ids(false)).toContain("delete");
     expect(ids(true)).not.toContain("shell");
-    expect(ids(true)).not.toContain("deleteFocused");
+    expect(ids(true)).not.toContain("delete");
+    expect(barFor("helm-releases", "table", false).map((b) => b.id)).not.toContain("delete");
+    expect(barFor("events", "table", false).map((b) => b.id)).not.toContain("delete");
     expect(ids(true)).not.toContain("portForward"); // the server asks Operator for it
     expect(ids(true)).toContain("enterLogs");
   });
@@ -87,8 +89,8 @@ describe("shortcut registry", () => {
     expect(SHORTCUTS.find((e) => e.id === "deleteFocused")?.label).toBe("Delete what has the focus: a resource row (reviewed first) or a dock tab");
   });
 
-  it("macOS keycaps show cmd backspace", () => {
-    expect(barFor("pods", "table", true).find((b) => b.id === "deleteFocused")?.keys).toEqual(["⌘ ⌫"]);
+  it("the bar names one delete key, Ctrl D, as the button does", () => {
+    expect(barFor("pods", "table", true).find((b) => b.text === "delete")?.keys).toEqual(["Ctrl D"]);
   });
 
   it("help lists ctrl+enter for reviews", () => {

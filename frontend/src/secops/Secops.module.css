@@ -1,8 +1,6 @@
-/* Security in the Territories layout (option C): title row, the left menu island, one page island. Colours come from the okx tokens. */
+/* Security in the Territories layout (option C): two rows of links on top, one page island. Colours come from the okx tokens. */
 .app { --sev-c: var(--okx-danger); --sev-h: #ff9a5f; --sev-m: var(--okx-warning); --sev-l: var(--okx-info);
   container-type: inline-size; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 13px; overflow: hidden; }
-.top { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; min-height: 36px; }
-.top h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); }
 .main { flex: 1; min-height: 0; overflow: auto; min-width: 0; padding: 18px 20px 22px; }
