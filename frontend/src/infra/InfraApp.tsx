@@ -1,8 +1,10 @@
 import { useAssistantContext } from "../features/shell/assistant";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
+import type { CloudProvider } from "../api/types";
+import { askToConnect, CLOUD_PROVIDERS } from "../features/settings/cloudProviders";
 import { useNow } from "../hooks/useNow";
 import { ago, daysLeft, PROVIDERS, refresh, SEARCH_LIMIT, shortId, useOverview, useSearch, type CanvasTarget, type PathOut, type Resource } from "./api";
 import { useEnvironments, type Environment } from "./build/api";
@@ -61,6 +63,9 @@ function canvasOf(hash: string): { target: CanvasTarget; title: string } | null 
 const keepsHash = (hash: string) => !!(viewOf(hash) || onGrade(hash) || onSpend(hash) || buildHash(hash) || canvasOf(hash));
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+// Provider colours are tokens, named like the Kubernetes service for four of them.
+const TILE_COLOUR: Partial<Record<CloudProvider, string>> = { aws: "eks", azure: "aks", gcp: "gke", oci: "oke" };
+
 function EmptyState() {
   // Removing the last login must not hide what is still managed: code, plans and billed snapshots.
   const held = useEnvironments().data?.environments.length;
@@ -69,12 +74,20 @@ function EmptyState() {
   return (
     <section className={`${styles.island} ${styles.empty}`} aria-label="Cloud">
       <h1 className={styles.sr}>Cloud</h1>
-      <h2>No cloud accounts yet</h2>
-      <p>See, search and debug everything you run in AWS, Azure, Google Cloud, Oracle, Hetzner, DigitalOcean, Cloudflare, Proxmox and VMware in one place.</p>
-      <p className={styles.hint}>OmniKrux reads your clouds with the accounts you add in Settings. Nothing in a cloud changes until you apply a plan.</p>
-      {admin
-        ? <a className={`${styles.btn} ${styles.btnPrimary}`} href="#/settings/cloud-accounts">Add a cloud account in Settings</a>
-        : <p>Ask an administrator to add a cloud account.</p>}
+      <h2>{admin ? "Connect your first cloud" : "No cloud accounts yet"}</h2>
+      {admin ? <>
+        <p>Pick a provider. You enter read-only access in Settings and come back here.</p>
+        <ul className={`${styles.plain} ${styles.tiles}`} aria-label="Providers">
+          {(Object.entries(CLOUD_PROVIDERS) as [CloudProvider, typeof CLOUD_PROVIDERS[CloudProvider]][]).map(([id, p]) =>
+            <li key={id}><a className={styles.tile} href="#/settings/cloud-accounts" style={{ "--c": `var(--${TILE_COLOUR[id] ?? id})` } as CSSProperties}
+              aria-label={`Connect ${p.cloud}, needs ${p.credential.toLowerCase()}`} onClick={() => askToConnect(id)}>
+              <b>{p.cloud}</b><span>{p.credential}</span></a></li>)}
+        </ul>
+      </> : <>
+        <p>See, search and debug everything you run in {Object.values(CLOUD_PROVIDERS).map(p => p.cloud).join(", ")} in one place.</p>
+        <p>Ask an OmniKrux administrator to connect a cloud account. Accounts are added in Settings, which is theirs.</p>
+      </>}
+      <p className={styles.hint}>Nothing in a cloud changes until you apply a plan.</p>
       {!!held && <p><a href="#/infra/build">See your environments in Build</a></p>}
     </section>
   );

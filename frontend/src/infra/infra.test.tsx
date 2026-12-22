@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CLOUD_PROVIDERS, connectAsked } from "../features/settings/cloudProviders";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { grantsFixture } from "../test/grants";
@@ -39,7 +40,7 @@ function serve() {
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InfraApp /></QueryClientProvider>);
 
 beforeEach(() => { envs = []; ov = overview(); detail = () => ({ fields: [], sections: [], fetched_at: null, error: null, rich: false }); serve(); location.hash = "#/infra"; });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
 describe("Cloud", () => {
   it("shows a viewer no write buttons", async () => {
@@ -74,8 +75,13 @@ describe("Cloud", () => {
     grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }, { app: "infra", role: "admin", scope: {} }];
     ov = overview({ has_logins: false, accounts: [] });
     show();
-    const link = await screen.findByRole("link", { name: /Add a cloud account/ });
-    expect(link.getAttribute("href")).toBe("#/settings/cloud-accounts");
+    expect(await screen.findByText("Connect your first cloud")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /^Connect / })).toHaveLength(Object.keys(CLOUD_PROVIDERS).length);
+    expect(screen.getByText("Nothing in a cloud changes until you apply a plan.")).toBeTruthy();
+    const tile = screen.getByRole("link", { name: /^Connect Hetzner, needs project token/ });
+    expect(tile.getAttribute("href")).toBe("#/settings/cloud-accounts");
+    fireEvent.click(tile);
+    expect(connectAsked()).toBe("hetzner");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
@@ -83,8 +89,8 @@ describe("Cloud", () => {
     grantsFixture.current = [{ app: "infra", role: "viewer", scope: {} }];
     ov = overview({ has_logins: false, accounts: [] });
     show();
-    expect(await screen.findByText("Ask an administrator to add a cloud account.")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Add a cloud account/ })).toBeNull();
+    expect(await screen.findByText(/Ask an OmniKrux administrator to connect a cloud account/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Connect / })).toBeNull();
   });
 
   it("still reaches the environments in Build when no cloud login is left", async () => {
@@ -102,10 +108,10 @@ describe("Cloud", () => {
     envs = [];
     location.hash = "#/infra/drift";
     show();
-    expect(await screen.findByText("No cloud accounts yet")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /Connect your first cloud|No cloud accounts yet/ })).toBeTruthy();
     location.hash = "#/infra/build";
     fireEvent(window, new HashChangeEvent("hashchange"));
-    expect(await screen.findByText("No cloud accounts yet")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /Connect your first cloud|No cloud accounts yet/ })).toBeTruthy();
   });
 
   it("scrolls the view bar, not the page, to the current view, on load and on change", async () => {
