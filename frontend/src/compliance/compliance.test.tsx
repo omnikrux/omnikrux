@@ -326,6 +326,15 @@ describe("ISMS core", () => {
     expect(calls.some(c => c.url === "/api/compliance/controls")).toBe(false);
   });
 
+  it("calls an unanswered Applicability row Not answered, in the chip and the filter", async () => {
+    extra["GET /api/compliance/record-kinds"] = [{ id: "soa", title: "Applicability", hint: "", controls: [], fields: [] }];
+    location.hash = "#/compliance/soa";
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Not answered" }));
+    expect((await screen.findAllByText("Not answered")).length).toBeGreaterThan(1);
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  });
+
   it("adds a record with the fields of its kind", async () => {
     location.hash = "#/compliance/risks";
     show();

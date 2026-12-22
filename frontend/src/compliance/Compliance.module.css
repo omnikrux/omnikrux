@@ -85,8 +85,8 @@ a.primary { color: var(--okx-bg) !important; }
 .btn:disabled { opacity: 0.6; cursor: progress; }
 .err { margin: 4px 0 0; color: var(--okx-danger); font-size: 13px; flex-basis: 100%; }
 .h2 { margin: 0; font-family: var(--okx-font-brand); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
-.state { margin: 0; font-family: var(--okx-font-brand); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; padding-left: 12px; box-shadow: inset 3px 0 0 var(--okx-success); }
-.state[data-open="true"] { box-shadow: inset 3px 0 0 var(--okx-danger); }
+.state { margin: 0; font-family: var(--okx-font-brand); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; padding-left: 12px; border-left: 3px solid var(--okx-success); }
+.state[data-open="true"] { border-left-color: var(--okx-danger); }
 .group > p.hint { margin: 0 0 6px; }
 .badge { font: 600 12px var(--okx-font-ui); padding: 1px 8px; border-radius: var(--okx-radius-pill); white-space: nowrap; justify-self: start; background: var(--okx-surface-2); color: var(--okx-text-muted); }
 .badge[data-g="blocks"] { color: var(--okx-danger); background: var(--okx-danger-bg); }
@@ -191,3 +191,15 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
 .kind { font-size: 12px; color: var(--okx-text-faint); margin-right: 4px; }
 .hint[data-late] { color: var(--okx-danger); }
 .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+
+/* X113 round 3: chip columns line up, state words read as one column */
+.chipcol > .li { grid-template-columns: 112px minmax(0, 1fr) auto; }
+.stcol { display: flex; }
+.row:has(.stcol) { grid-template-columns: 74px minmax(0, 1fr) 170px auto; }
+.issue[open] .reasonline { display: none; }
+@container (max-width: 720px) {
+  .row:has(.stcol) { grid-template-columns: 64px minmax(0, 1fr); }
+  .row .stcol, .row .maps { grid-column: 2; }
+  .chipcol > .li { grid-template-columns: 96px minmax(0, 1fr); }
+  .chipcol > .li > .r { grid-column: 2; }
+}

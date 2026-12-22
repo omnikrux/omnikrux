@@ -124,14 +124,14 @@ export function ControlStatus({ id, iso }: { id: string; iso: string[] }) {
   return (
     <section className={`${s.island} ${s.card}`} aria-labelledby="cmp-status">
       <h3 id="cmp-status">Status</h3>
-      <ul className={s.plain}>
+      <ul className={`${s.plain} ${s.chipcol}`}>
         <li className={s.li}>
-          <span className={s.badge} data-g={st?.kind === "met" ? "done" : st?.kind === "open" ? "blocks" : undefined}>{st ? (st.kind === "met" ? "Met" : st.kind === "open" ? "Open" : "Not covered") : "Checks"}</span>
+          <span className={s.badge} data-g={st?.kind === "met" ? "done" : st?.kind === "open" ? "warn" : undefined}>{st ? (st.kind === "met" ? "Met" : st.kind === "open" ? "Open" : "Not covered") : "Checks"}</span>
           <span>{!view ? "Reading the last scan…" : !st ? "No scan has run yet." : st.kind === "met" ? "Every check that covers it passed." : st.kind === "open" ? `${st.open} ${st.open === 1 ? "check needs" : "checks need"} something.` : "No scan check covers it. Its evidence is the company’s own work."}</span>
           {st?.kind === "open" && <a className={s.r} href="#/compliance">See the issues</a>}
         </li>
         <li className={s.li}>
-          <span className={s.badge}>Applies</span>
+          <span className={s.badge}>Applicability</span>
           <span>{iso.length === 0 ? "ISO 27001 does not list it, so there is no answer to give." : soa.isError ? "The answers could not be read." : !soa.data ? "Reading the answers…"
             : answers.length === 0 ? "Not answered yet." : answers.map(a => <span key={a.id} className={s.answer}><b>A.{a.fields.title} {a.fields.applicable === "yes" ? "applies" : "is excluded"}</b>: {a.fields.reason}</span>)}</span>
           <a className={s.r} href="#/compliance/soa">Change</a>

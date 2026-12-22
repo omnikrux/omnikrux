@@ -136,7 +136,7 @@ export function Soa({ library }: { library: Library }) {
   const [only, setOnly] = useState<(typeof ANSWERS)[number]>("All");
   const items = Object.entries(library.frameworks.iso27001.items);
   const answers = new Map(q.data?.map(r => [r.fields.title, r]));
-  const answer = (id: string) => { const a = answers.get(id); return !a ? "Open" : a.fields.applicable === "yes" ? "Applies" : "Excluded"; };
+  const answer = (id: string) => { const a = answers.get(id); return !a ? "Not answered" : a.fields.applicable === "yes" ? "Applies" : "Excluded"; };
   const listed = items.filter(([id]) => only === "All" || answer(id) === only);
   const themes = [...new Set(listed.map(([id]) => id.split(".")[0]))];
   return (
@@ -162,7 +162,7 @@ export function Soa({ library }: { library: Library }) {
   );
 }
 
-const ANSWERS = ["All", "Open", "Applies", "Excluded"] as const;
+const ANSWERS = ["All", "Not answered", "Applies", "Excluded"] as const;
 
 function SoaRow({ id, title, kind, record: a, state }: { id: string; title: string; kind: RecordKind; record?: Rec; state: string }) {
   const operator = useCan("compliance", "operator");

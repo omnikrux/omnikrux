@@ -301,6 +301,6 @@ export function ControlEvidence({ id }: { id: string }) {
   if (rows.length === 0) return <p className={s.hint}>No OmniKrux check covers this control. Its evidence is your company’s own work.</p>;
   return <>
     <p className={s.hint}>From the <a href={scanHash(v.scan.id)}>scan of {when(v.scan.finished_at)}</a>.</p>
-    <ul className={s.plain}>{rows.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.ok ? "done" : "blocks"}>{r.ok ? "Passed" : "Open"}</span>{r.ok ? <span>{r.title}</span> : <a href={issueLink(r.check, r.target)}>{r.title}</a>}</li>)}</ul>
+    <ul className={`${s.plain} ${s.chipcol}`}>{rows.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.ok ? "done" : "warn"}>{r.ok ? "Passed" : "Open"}</span>{r.ok ? <span>{r.title}</span> : <a href={issueLink(r.check, r.target)}>{r.title}</a>}</li>)}</ul>
   </>;
 }

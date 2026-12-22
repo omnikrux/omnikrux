@@ -116,7 +116,7 @@ function Controls({ library }: { library: Library }) {
   const add = (title: string, row: ReactElement) => { const g = groups.at(-1); if (g?.title === title) g.rows.push(row); else groups.push({ title, rows: [row] }); };
   if (fw === "all") {
     for (const c of library.controls) if (hit(c.id, c.title, c.guidance, ...c.iso, ...c.soc2) && (!open || state(c.id)?.kind === "open")) add(library.areas[c.area] ?? c.area,
-      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.maps}>{state(c.id) && <span className={s.badge} data-g={state(c.id)!.kind === "met" ? "done" : state(c.id)!.kind === "open" ? "warn" : undefined}>{stateWord(state(c.id)!)}</span>}{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
+      <li key={c.id}><a className={s.row} href={controlHash(c.id)}><span className={s.id}>{c.id}</span><b>{c.title}</b><span className={s.stcol}>{state(c.id) && <span className={s.badge} data-g={state(c.id)!.kind === "met" ? "done" : state(c.id)!.kind === "open" ? "warn" : undefined}>{stateWord(state(c.id)!)}</span>}</span><span className={s.maps}>{c.iso.map(i => <Iso key={i} id={i} />)}{c.soc2.map(i => <Soc key={i} id={i} />)}</span></a></li>);
   } else {
     const items = fw === "iso" ? Object.entries(iso.items).map(([id, title]) => ({ id, title, group: ISO_THEMES[id.split(".")[0]] ?? "" }))
       : Object.entries(soc2.items).map(([id, it]) => ({ id, title: it.title, group: soc2.categories[it.category] ?? it.category }));
