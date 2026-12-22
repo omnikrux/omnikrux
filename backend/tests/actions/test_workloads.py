@@ -367,6 +367,25 @@ async def test_restart_conflict_when_annotations_appeared(env):
 # --- rollback ---------------------------------------------------------------------------
 
 
+def test_differs_names_the_parts_and_a_restart_alone():
+    from omnikrux.actions.workloads import RESTARTED_AT, _differs
+
+    def template(image="a:1", env=None, restarted=None, label="x"):
+        container = {"name": "c", "image": image, **({"env": env} if env else {})}
+        ann = {RESTARTED_AT: restarted} if restarted else {}
+        return {
+            "metadata": {"labels": {"app": label, "pod-template-hash": "h"}, "annotations": ann},
+            "spec": {"containers": [container]},
+        }
+
+    running = template(restarted="t1")
+    assert _differs(running, template(restarted="t0")) == "only a restart"
+    assert _differs(running, template()) == "only a restart"
+    assert _differs(running, template(image="a:2")) == "image"
+    assert _differs(running, template(image="a:2", env=[{"name": "A", "value": "1"}])) == "image, environment"
+    assert _differs(running, template(label="y")) == "labels"
+
+
 async def test_revisions_listed_newest_first(env):
     seed(env)
     seed_revisions(env)
@@ -381,18 +400,21 @@ async def test_revisions_listed_newest_first(env):
             "created_at": "2026-11-03T10:00:00Z",
             "images": ["nginx:1.27"],
             "current": True,
+            "differs": None,
         },
         {
             "revision": 2,
             "created_at": "2026-11-02T10:00:00Z",
             "images": ["nginx:1.26"],
             "current": False,
+            "differs": "image",
         },
         {
             "revision": 1,
             "created_at": "2026-11-01T10:00:00Z",
             "images": ["nginx:1.25"],
             "current": False,
+            "differs": "image",
         },
     ]
     requests = env.fakes["dev-a"].requests

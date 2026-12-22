@@ -224,6 +224,7 @@ class Revision(BaseModel):
     created_at: str | None
     images: list[str]
     current: bool
+    differs: str | None = None  # what sets it apart from the running revision; None for that one
 
 
 def _revision_of(obj: dict) -> int | None:
@@ -264,15 +265,60 @@ async def deployment_revisions(api: ApiClient, deployment: dict) -> list[Revisio
     """The deployment's revisions, newest first."""
     sets = await replica_sets(api, deployment)
     current = _current_revision(deployment, sets)
+    now = _template_of(sets[current]) if current in sets else None
     return [
         Revision(
             revision=revision,
             created_at=(rs.get("metadata") or {}).get("creationTimestamp"),
-            images=_images((rs.get("spec") or {}).get("template") or {}),
+            images=_images(_template_of(rs)),
             current=revision == current,
+            differs=None if revision == current or now is None else _differs(now, _template_of(rs)),
         )
         for revision, rs in sorted(sets.items(), reverse=True)
     ]
+
+
+def _template_of(rs: dict) -> dict:
+    return (rs.get("spec") or {}).get("template") or {}
+
+
+_CONTAINER_PARTS = (
+    ("image", ("image",)),
+    ("environment", ("env", "envFrom")),
+    ("resources", ("resources",)),
+    ("command", ("command", "args")),
+)
+
+
+def _differs(running: dict, other: dict) -> str:
+    """Which parts of a revision's pod template differ from the running one, in words. A restart
+    only moves the restartedAt mark, so a template that differs in nothing else says that."""
+    a, b = _without_hash(running), _without_hash(other)
+    for t in (a, b):
+        ann = (t.get("metadata") or {}).get("annotations")
+        if isinstance(ann, dict):
+            ann.pop(RESTARTED_AT, None)
+    if a == b:
+        return "only a restart"
+    parts: list[str] = []
+    ca = (a.get("spec") or {}).get("containers") or []
+    cb = (b.get("spec") or {}).get("containers") or []
+    for label, keys in _CONTAINER_PARTS:
+        if len(ca) != len(cb) or any(
+            x.get(k) != y.get(k) for x, y in zip(ca, cb) for k in keys
+        ):
+            parts.append(label)
+    covered = {k for _, keys in _CONTAINER_PARTS for k in keys}
+    if len(ca) != len(cb) or any(
+        {k: v for k, v in x.items() if k not in covered} != {k: v for k, v in y.items() if k not in covered}
+        for x, y in zip(ca, cb)
+    ) or {k: v for k, v in (a.get("spec") or {}).items() if k != "containers"} != {
+        k: v for k, v in (b.get("spec") or {}).items() if k != "containers"
+    }:
+        parts.append("settings")
+    if (a.get("metadata") or {}) != (b.get("metadata") or {}):
+        parts.append("labels")
+    return ", ".join(parts) or "settings"
 
 
 def _without_hash(template: dict) -> dict:

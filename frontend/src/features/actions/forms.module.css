@@ -125,7 +125,7 @@
 
 .revision {
   display: grid;
-  grid-template-columns: auto 92px minmax(0, 1fr) auto;
+  grid-template-columns: auto auto 52px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 5px 8px;
@@ -148,8 +148,23 @@
 }
 
 .rev {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 170px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.age {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.differs {
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .images {

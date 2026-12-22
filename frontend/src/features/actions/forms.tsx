@@ -3,6 +3,7 @@ import { failure } from "../../api/http";
 import type { Revision } from "../../api/types";
 import { useRevisions } from "./useActions";
 import { ReviewWait } from "./ReviewWait";
+import { formatAgo } from "../territories/model";
 import s from "./forms.module.css";
 
 export const MAX_REPLICAS = 10_000;
@@ -154,9 +155,13 @@ export function RollbackForm({
               disabled={r.current}
               onChange={() => setPicked(r.revision)}
             />
-            <span className={s.rev}>Revision {r.revision}</span>
+            <span className={s.rev}>
+              Revision {r.revision}
+              {r.current && <span className={s.now}>Running now</span>}
+            </span>
+            <span className={s.age}>{formatAgo(r.created_at, new Date())}</span>
             <span className={s.images}>{r.images.join(", ") || "No images"}</span>
-            {r.current && <span className={s.now}>Running now</span>}
+            <span className={s.differs}>{r.current ? "" : r.differs ? `Differs: ${r.differs}` : ""}</span>
           </label>
         ))}
       </fieldset>

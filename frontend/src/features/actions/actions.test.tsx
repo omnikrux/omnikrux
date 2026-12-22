@@ -1361,6 +1361,23 @@ describe("focus after a tool closes", () => {
     await waitFor(() => expect((button("Roll back", tools()) as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it("roll back rows say what differs from the running revision", async () => {
+    details({
+      [REVISIONS]: [
+        ok([
+          { revision: 3, created_at: null, images: ["web:3"], current: true, differs: null },
+          { revision: 2, created_at: null, images: ["web:3"], current: false, differs: "only a restart" },
+          { revision: 1, created_at: null, images: ["web:1"], current: false, differs: "image, environment" },
+        ]),
+      ],
+    });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    expect(screen.getByText("Differs: only a restart")).toBeTruthy();
+    expect(screen.getByText("Differs: image, environment")).toBeTruthy();
+    expect(screen.getAllByText("Running now")).toHaveLength(1);
+  });
+
   it("cancel in the rollback form goes back to the roll back button", async () => {
     details({ [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])] });
     const rollback = button("Roll back", tools());
