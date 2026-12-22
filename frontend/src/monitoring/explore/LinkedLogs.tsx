@@ -43,6 +43,8 @@ export interface LinkedLogsProps {
   sourceName: string;
   /** Metrics mode: the Logs query field's text and its edits. */
   field?: { value: string; onChange(text: string): void };
+  /** Example for the empty Logs query box, from the source's own stream labels. */
+  example?: string;
   /** Metrics mode: the Only chips are shown, so the hint can point to them. */
   chips?: boolean;
   /** The whole text that runs (trimmed), named in the info line; `null` when nothing runs. */
@@ -65,7 +67,7 @@ export interface LinkedLogsProps {
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -103,7 +105,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
   return (
     <section ref={ref} className={s.section} aria-label="Log lines">
       <header className={s.head}>
-        <h2 ref={headingRef} className={s.title} tabIndex={-1}>Log lines</h2>
+        <h2 ref={headingRef} className={s.title} tabIndex={-1}>{mode === "metrics" ? "Logs beside this chart" : "Log lines"}</h2>
         {query !== null && !metricQuery && !invalid && (
           <p className={s.info}>Logs from <code className={s.selector} title={query}>{query}</code> · {sourceName}</p>
         )}
@@ -126,7 +128,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
-            placeholder='{namespace="api"}'
+            placeholder={example}
             value={field.value}
             onChange={(e) => field.onChange(e.target.value)}
           />

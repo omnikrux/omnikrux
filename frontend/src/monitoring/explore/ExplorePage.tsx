@@ -44,7 +44,7 @@ import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
-import { withLabel, type LabelMode } from "./labelFilter";
+import { quoteValue, withLabel, type LabelMode } from "./labelFilter";
 import { linkedLogSelector, logMarks } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
 import { Trail, trailKey } from "./Trail";
@@ -382,6 +382,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       : []),
     [catalog, browseMode, source?.source_id],
   );
+  const metricExample = useMemo(() => {
+    const m = metrics.find((x) => !x.name.includes("{"));
+    return m ? (m.kind === "counter" ? `rate(${m.name}[5m])` : m.name) : undefined;
+  }, [metrics]);
   /** `keyed`: a chip picked with the keyboard is an explicit run, kept on its answer like Ctrl+Enter. */
   const applyBuilder = (action: BuilderAction, keyed = false) => {
     const next = builderReducer(builder, action);
@@ -483,6 +487,11 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       : []),
     [catalog, linesSource],
   );
+  // The empty boxes show an example from what the source really has; nothing loaded, no example.
+  const logExample = useMemo(() => {
+    const st = catalog?.streams.find((x) => (x.sourceId === null || x.sourceId === linesSource?.source_id) && writableLabel(x.name) && x.values.length > 0);
+    return st ? `{${st.name}=${quoteValue(st.values[0])}}` : undefined;
+  }, [catalog, linesSource]);
   // The Only chips' labels that Loki has, written by the Task 5 writer (F16).
   const linked = !logsMode && builder.metric !== null ? linkedLogSelector(builder.only, lokiLabels) : null;
   const fieldText = logsText ?? linked ?? "";
@@ -841,7 +850,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           )}
           <div className={s.work}>
           <div className={s.card}>
-            <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
+            <QueryBar ref={queryField} expr={expr} language={language} example={language === "LogQL" ? logExample : metricExample} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
               <LabelChips key={`${pickSeq}-${chipsSeq}-${chipLabels.length > 0}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
@@ -872,7 +881,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <div className={stoppedNote && kind === "logs" && answerShown ? s.dim : undefined}>
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
-                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
+                example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
                 window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} />
               </div>
