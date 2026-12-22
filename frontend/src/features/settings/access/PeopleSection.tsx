@@ -83,7 +83,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   async function removePerson(row: Row) {
     closeMore(row);
     if (!await ask({ title: `Remove ${row.name} from OmniKrux?`, confirmLabel: "Remove person", danger: true,
-      text: "Goes: their sign-in and sessions, the service tokens they made, open invites and reset links, every grant of their own, and the mail and calendar accounts only they use. Moves to you: the accounts they shared. Stays: the audit history, under their name. Email alert channels they set up stop sending until someone picks another account. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
+      text: "Goes: their sign-in and sessions, the service tokens they made, invites and reset links (also the ones they made), every grant of their own, and the mail and calendar accounts only they use. A shared account goes to someone who already uses it and can open Accounts, or else goes too. Stays: the audit history, under their name. Email alert channels they set up stop sending until someone picks another account. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
     setProblem(null);
     setEnded(null);
     try {

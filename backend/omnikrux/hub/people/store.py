@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -512,9 +512,20 @@ class People:
                 .where(TokenRecord.created_by_id == user_id, TokenRecord.revoked_at.is_(None))
                 .values(revoked_at=self._clock())
             )
+            # Their own invites, and the ones they or their tokens made for others: a link they
+            # made must not bring them back. The maker is kept only as its actor text, so match
+            # on that (a token name another person also uses cancels theirs too, the safe side).
+            tokens = await session.scalars(
+                select(TokenRecord.name).where(TokenRecord.created_by_id == user_id)
+            )
+            makers = [actor_of_user(user), *(f"token {name}" for name in tokens)]
             await session.execute(
                 delete(InviteRecord).where(
-                    or_(InviteRecord.user_id == user_id, InviteRecord.email == (user.email or ""))
+                    or_(
+                        InviteRecord.user_id == user_id,
+                        func.lower(InviteRecord.email) == (user.email or "").lower(),
+                        InviteRecord.created_by.in_(makers),
+                    )
                 )
             )
             await session.execute(
