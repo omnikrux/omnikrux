@@ -709,7 +709,13 @@ async def my_tasks(request: Request) -> dict:
             ],
             # shortcut: a task's owner is free text, matched by name or email.
             "tasks": [
-                {"id": t.id, "title": t.title, "due": t.due.isoformat() if t.due else None, "check": t.check_id, "target": t.target}
+                {
+                    "id": t.id,
+                    "title": t.title,
+                    "due": t.due.isoformat() if t.due else None,
+                    "check": t.check_id,
+                    "target": t.target,
+                }
                 for t in open_tasks
                 if (t.owner or "").strip().casefold() in names
             ],
