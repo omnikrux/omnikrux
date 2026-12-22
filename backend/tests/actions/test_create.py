@@ -140,6 +140,14 @@ async def test_the_whole_paste_is_refused_with_a_code(env):
     assert (await review(env, "# nothing")).json()["detail"]["code"] == "empty"
 
 
+async def test_rows_carry_their_document_number_and_text_with_a_secret_masked(env):
+    text = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: s}\nstringData: {password: hunter2}"
+    found = await rows(env, text)
+    assert [r["number"] for r in found] == [1, 2]
+    assert "name: c" in found[0]["document"]
+    assert "hunter2" not in found[1]["document"]
+
+
 async def test_a_secret_is_created_without_its_value_reaching_the_audit(env):
     text = "apiVersion: v1\nkind: Secret\nmetadata: {name: s}\nstringData: {password: hunter2}"
     response = await review(env, text)
