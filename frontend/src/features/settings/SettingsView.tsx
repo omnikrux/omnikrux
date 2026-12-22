@@ -113,12 +113,19 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     watch.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     return () => watch.disconnect();
   }, [locked, current]);
-  // A link to a page your roles hide says so, not just shows another page.
-  const refused = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
+  // A link to a page your roles hide says so, not just shows another page. It is kept until you pick a page
+  // yourself, because the address is rewritten to the page shown and that rewrite can reset `asked`.
+  const refusedNow = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
+  const [kept, setKept] = useState<string | undefined>(refusedNow);
+  useEffect(() => { if (refusedNow) setKept(refusedNow); }, [refusedNow]);
+  const refused = refusedNow ?? kept;
+  // An address with a page name nobody knows says so, and is replaced by the page shown.
+  const unknown = () => { const m = /^#\/settings\/([^/?#]+)/.exec(location.hash); return m && !parseHash(location.hash) ? decodeURIComponent(m[1]) : undefined; };
+  const [missing, setMissing] = useState<string | undefined>(unknown);
 
   // A reload or a link lands with the shell's own address; this page's address replaces it.
   useEffect(() => {
-    if (!tab && !section) return;
+    if (!tab && !section && !missing) return;
     try { if (location.hash !== settingsHash(current)) history.replaceState(history.state, "", settingsHash(current)); } catch { /* throttled: the old address stays */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -134,7 +141,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   useEffect(() => { if (section) setAsked(tabOf(section)); }, [section]);
   // Back, Forward and links between pages: the address is the truth.
   useEffect(() => {
-    const onPop = () => { const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(canon(t.settingsTab) ?? tabOf(t.section)); };
+    const onPop = () => { setMissing(unknown()); const t = parseHash(location.hash); if (t && "app" in t && t.app === "settings") setAsked(canon(t.settingsTab) ?? tabOf(t.section)); };
     // hashchange too: a link to the section already asked for changes no prop, so only the address says so.
     window.addEventListener("popstate", onPop);
     window.addEventListener("hashchange", onPop);
@@ -153,6 +160,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     if (!to || to === current) return;
     if (((dirty.current && document.contains(dirty.current)) || root.current?.querySelector("[data-unsaved]")) && !await ask(LEAVE)) return;
     dirty.current = null;
+    setKept(undefined); setMissing(undefined);
     try { history.pushState(history.state, "", settingsHash(to)); } catch { /* throttled: the page still switches */ }
     setAsked(to);
   }
@@ -167,6 +175,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     <div className={`${s.island} ${s.panelIsland}`} ref={scroller}><div className={s.page}>
     <div className={s.panel}>
       {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}
+      {missing && !refused && <p className={s.notice} role="status">{`There is no settings page called "${missing}".`}</p>}
       {(current === "account" || current === "people" || current === "tokens" || current === "sign-in" || current === "compliance")
         && <Suspense fallback={null}><AccessSettings page={current} /></Suspense>}
       {current === "look" && <Look saveProblem={saveProblem} />}

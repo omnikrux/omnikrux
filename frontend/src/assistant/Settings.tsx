@@ -141,10 +141,10 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
   </section>;
 }
 
-const TOOLS: Record<string, string> = { native: "tools", prompted: "tools by prompt", none: "no tools" };
+const TOOLS: Record<string, string> = { native: "Uses tools", prompted: "Uses tools by prompt", none: "No tools" };
 function Model({ p, m, edit }: { p: Prov; m: ModelInfo; edit: boolean }) {
   const { run } = useDo();
-  return <SettingsRow title={m.id} hint={`Tools: ${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.`}>
+  return <SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.`}>
     {edit && <select className={x.sel} aria-label={`Tools for ${m.id}`} value={m.tools} onChange={e => void run(() => putJson(`/api/assistant/providers/${encodeURIComponent(p.id)}/models/${encodeURIComponent(m.id)}/override`, { tools: e.target.value }))}>
       <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}</SettingsRow>;
 }
@@ -156,6 +156,7 @@ function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
   const name = (id: string) => list.find(q => q.id === id)?.name ?? id;
   const who = (id: string) => people.data?.users.find(u => u.id === id)?.name || id;
   const q = admin ? all : mine, rows = q.data?.usage ?? [];
+  if (!q.isPending && !q.isError && rows.length === 0) return <p className={h.sm} role="status">Usage this month: nothing used yet. It is counted per provider and person.</p>;
   return <SettingsSection title="Usage this month" hint="Counted per provider and person.">
     <SettingsCard padded={false}>{q.isError ? <p role="alert" className={`${h.err} ${x.pad}`}>Usage could not be read.</p> : q.isPending ? <p className={`${h.sm} ${x.pad}`} role="status">Reading the usage…</p> : rows.length === 0 ? <p className={`${h.sm} ${x.pad}`}>Nothing used yet this month.</p>
       : rows.map((r, i) => <SettingsRow key={i} title={name(r.provider_id)} hint={r.person ? who(r.person) : undefined}>{r.estimated ? "about " : ""}{tokens(r.tokens)} tokens</SettingsRow>)}</SettingsCard>

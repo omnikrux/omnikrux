@@ -1070,7 +1070,7 @@ it("saves audit retention: at least 90 days or for ever", async () => {
   expect((field as HTMLInputElement).value).toBe("400");
   fireEvent.change(field, { target: { value: "30" } });
   await user.click(section.getByRole("button", { name: "Save retention" }));
-  expect(section.getByRole("alert").textContent).toBe("Keep records for at least 90 days, or for ever.");
+  expect(section.getByRole("alert").textContent).toBe("Enter a whole number of days between 90 and 36,500, or choose for ever.");
   expect(put).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "90" } });
   await user.click(section.getByRole("button", { name: "Save retention" }));

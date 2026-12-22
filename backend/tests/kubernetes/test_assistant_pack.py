@@ -61,6 +61,33 @@ async def test_planning_a_change_applies_nothing(env, kind):  # noqa: F811
     if kind in ("cordon", "uncordon"):
         fake.objects["nodes"][("", "n1")] = {"metadata": {"name": "n1", "uid": "u-n"}}
         key, params, name = "nodes", {}, "n1"
+    elif kind in ("suspend", "resume", "run_now"):
+        fake.objects["cronjobs.batch"][("demo", "nightly")] = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {
+                "name": "nightly",
+                "namespace": "demo",
+                "uid": "u-cj",
+                "resourceVersion": "5",
+            },
+            "spec": {
+                "schedule": "0 3 * * *",
+                "suspend": kind == "resume",
+                "jobTemplate": {
+                    "spec": {
+                        "template": {
+                            "spec": {
+                                "restartPolicy": "Never",
+                                "containers": [{"name": "run", "image": "busybox:1"}],
+                            }
+                        }
+                    }
+                },
+            },
+            "status": {},
+        }
+        key, params, name = "cronjobs.batch", {}, "nightly"
     elif kind == "edit":
         key, name = "deployments.apps", "web"
         rv = fake.objects["deployments.apps"][("demo", "web")]["metadata"].get(
