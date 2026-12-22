@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { deleteEmpty, getJson, HttpError, postJson } from "../../api/http";
-import type { ApplyResult, Job, Plan, PlanRequest, Revision } from "../../api/types";
+import type { ApplyResult, Job, Link, Plan, PlanRequest, Revision } from "../../api/types";
 
 /** What a successful apply can have changed: the audit log and the details of the object. */
 const AFTER_APPLY = ["audit", "resource-describe", "resource-yaml", "describe", "pod-yaml", "revisions"] as const;
@@ -93,6 +93,8 @@ export interface ActionOutcome {
   message: string;
   /** `warn`: it ended short of what it set out to do (a drain that stopped, was cancelled or is lost). */
   tone: "ok" | "warn";
+  /** An object the change made, offered as a link (Run now: the new Job). */
+  link?: Link;
 }
 
 /**

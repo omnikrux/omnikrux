@@ -481,7 +481,7 @@ async def period_audit(
 # The audit actions that change a cluster or a cloud environment (G6b, OPS-17), through the action
 # pipeline or Cloud's plans. UNGATED ones get into a pod or a node past it: listed, not judged.
 KUBE_CHANGES = ("create", "edit", "scale", "restart", "rollback", "delete", "evict", "cordon",
-                "uncordon", "drain")  # fmt: skip
+                "uncordon", "drain", "suspend", "resume", "run_now")  # fmt: skip
 CHANGES = or_(
     and_(AuditRecord.app == "kubernetes", AuditRecord.action.in_(KUBE_CHANGES)),
     AuditRecord.action.in_(("infra_apply", "infra_protect")),

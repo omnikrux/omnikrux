@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useSt
 import { failure } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
-import { keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
+import { isKeyed, keyedTools, toolsFor, TOOL_LABEL, type ToolId } from "../actions/tools";
 import { useOperatorDenied } from "../actions/access";
 import { useStartAction, useRevisions, type ActionOutcome } from "../actions/useActions";
 import { YamlEditor } from "../actions/YamlEditor";
@@ -12,6 +12,7 @@ import { ForwardDialog } from "../portforward/ForwardDialog";
 import { PORT_FORWARDS_KEY, usePortForwards } from "../portforward/usePortForwards";
 import { CopyButton } from "./CopyButton";
 import { textColumn } from "../territories/model";
+import { useGoTo } from "../navigation/navigation";
 import k from "../chrome/key.module.css";
 import s from "./Inspector.module.css";
 
@@ -74,6 +75,7 @@ export function useTools({
   paneActive?: boolean;
 }) {
   const start = useStartAction();
+  const goTo = useGoTo();
   // Port-forwards need no plan, so they don't wait for the actions provider.
   const tools = toolsFor(kindKey, verbs, row).filter((t) => start || t === "portForward");
   // Without Operator here the buttons stay, disabled, with the reason on hover.
@@ -279,7 +281,7 @@ export function useTools({
   const buttons: ReactNode = tools.map((tool, i) => {
     // A delete review can restore its opener only while the button remains focusable.
     const reviewingDelete = tool === "delete" && busy === tool;
-    const caps = tool === "rollback" || tool === "evict" ? [] : capsOf(tool);
+    const caps = isKeyed(tool) ? capsOf(tool) : [];
     return (
       <Fragment key={tool}>
         {i === firstRed && (i > 0 || kindKey === "pods") && <span className={s.sep} aria-hidden="true" />}
@@ -347,6 +349,13 @@ export function useTools({
         <p ref={said} className={s.outcome} data-tone={outcome.tone} role="status" tabIndex={-1} data-focus-after="">
           {outcome.message}
         </p>
+        {outcome.link && (
+          <span className={s.outcomeActions}>
+            <button type="button" className={s.btn} onClick={() => goTo({ ...outcome.link!, clusterId: row.cluster_id })}>
+              Open Job
+            </button>
+          </span>
+        )}
         {outcome.forward && (
           <span className={s.outcomeActions}>
             <CopyButton text={outcome.forward.address} label="Copy address" className={s.btn} />

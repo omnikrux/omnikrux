@@ -43,3 +43,10 @@ it("a pod's tools run port-forward, edit, then the red ones; a pod with no node 
   expect(toolsFor("pods", verbs, { ...pod, columns: { node: "w1" } })).toEqual(["portForward", "edit", "evict", "delete"]);
   expect(toolsFor("pods", verbs, { ...pod, columns: {} })).toEqual(["portForward", "edit", "delete"]);
 });
+
+it("a CronJob offers the one of Suspend and Resume that applies, then Run now", () => {
+  const verbs = ["get", "update", "delete"];
+  const cron = { ...pod, kind: "CronJob" };
+  expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Scheduled" } })).toEqual(["edit", "suspend", "run_now", "delete"]);
+  expect(toolsFor("cronjobs.batch", verbs, { ...cron, columns: { status: "Suspended" } })).toEqual(["edit", "resume", "run_now", "delete"]);
+});

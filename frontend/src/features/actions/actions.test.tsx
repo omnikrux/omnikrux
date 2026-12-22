@@ -207,6 +207,15 @@ describe("action dialog", () => {
     expect(init.body).toBe('{"confirm_text":"web"}');
   });
 
+  it("a Run now apply hands the new Job's link to onDone (X133)", async () => {
+    const opens = { kind_key: "jobs.batch", namespace: "demo", name: "nightly-manual-ab12c" };
+    serve({ "POST /api/actions/p1/apply": [ok({ outcome: "succeeded", message: "Started Job.", job_id: null, audit_id: 1, opens })] });
+    const onDone = vi.fn();
+    wrap(<ActionDialog plan={plan({ action: "run_now", apply_label: "Run now" })} onDone={onDone} onReview={vi.fn()} />);
+    fireEvent.click(button("Run now", dialog()));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith({ message: "Started Job.", tone: "ok", link: opens }));
+  });
+
   it("typed confirmation enables apply only on exact name", () => {
     wrap(<ActionDialog plan={plan({ action: "delete", apply_label: "Delete", confirm_text: "web" })} onDone={vi.fn()} onReview={vi.fn()} />);
     const input = screen.getByLabelText("Type web to confirm");

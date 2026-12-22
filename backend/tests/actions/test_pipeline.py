@@ -290,6 +290,7 @@ async def test_apply_writes_audit_before_executing(env, scale):
         "job_id": None,
         "audit_id": record.id,
         "request_id": None,
+        "opens": None,
     }
     [during] = seen
     assert (during.outcome, during.finished_at) == ("started", None)
