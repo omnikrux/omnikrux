@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { Cluster, KindInfo, ResourceRow } from "../../api/types";
 import { rowActions, type RowAction } from "../actions/tools";
 import { useStartAction } from "../actions/useActions";
-import { capsOf, pageKey, pressed } from "../chrome/shortcuts";
+import { capsOf, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
@@ -12,28 +12,7 @@ import { KIND_GROUPS, MAX_RESULTS, buildCommands, rankCommands, type Command, ty
 import k from "../chrome/key.module.css";
 import s from "./CommandPalette.module.css";
 
-export type PaletteMode = "all" | "kinds";
-
-/**
- * `Ctrl K` opens the palette on everything, `:` on kinds only. Neither is a shortcut while you type
- * in a field, the YAML editor or a terminal (a shell keeps its Ctrl K), nor under another dialog.
- * Ctrl K's browser default (the address bar's search) never fires when it opens the palette.
- */
-export function usePaletteKeys(open: (mode: PaletteMode) => void): void {
-  const openRef = useRef(open);
-  openRef.current = open;
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const mode = pressed("palette", e) ? "all" : pressed("kinds", e) ? "kinds" : null;
-      // Ctrl K is no field's own key, so a search box doesn't swallow it; ":" is typed text there.
-      if (mode === null || !pageKey(e, mode === "all" && e.target instanceof HTMLInputElement)) return;
-      e.preventDefault();
-      openRef.current(mode);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-}
+import type { PaletteMode } from "./usePaletteKeys";
 
 /** The selected row the palette offers actions on, with the cluster it's on. */
 export interface PaletteSelection {

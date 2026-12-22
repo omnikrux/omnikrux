@@ -1,7 +1,7 @@
 import { registerDialogRoot } from "./dialogLifecycle";
 import { Fragment, useContext, useEffect, useRef, type KeyboardEvent } from "react";
 import { SignedIn, SignedInGrants } from "../../api/session";
-import { canDo } from "../../api/useCan";
+import { canDoSomewhere } from "../../api/useCan";
 import { barFor, capsOf, keysFor, pressed, type KeyboardZone, type ShortcutGroup } from "./shortcuts";
 import k from "./key.module.css";
 import s from "./ShortcutBar.module.css";
@@ -72,7 +72,7 @@ export function AllShortcuts({ groups, onClose }: { groups: readonly ShortcutGro
 export function ShortcutBar({ kind, zone = "table", onOpen }: { kind?: string; zone?: KeyboardZone; onOpen: () => void }) {
   const user = useContext(SignedIn);
   const grants = useContext(SignedInGrants);
-  const readOnly = user !== null && !grants.some((g) => canDo([g], "kubernetes", "operator", { cluster: g.scope?.cluster ?? undefined, namespace: g.scope?.namespace ?? undefined, environment: g.scope?.environment ?? undefined }));
+  const readOnly = user !== null && !canDoSomewhere(grants, "kubernetes", "operator");
   return (
     <nav className={s.keys} aria-label={`Keyboard shortcuts: ${zone}`} data-page-keys>
       <ul className={s.strip}>

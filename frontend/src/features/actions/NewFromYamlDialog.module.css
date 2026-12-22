@@ -1,4 +1,4 @@
-/* New from YAML, in two steps: the text, then one row per object with what will happen to it. */
+﻿/* New from YAML, in two steps: the text, then one row per object with what will happen to it. */
 .dialog.dialog {
   width: min(720px, 100%);
 }
@@ -141,6 +141,7 @@
 }
 
 .wait {
+  margin-block: 0;
   margin-inline-end: auto;
   color: var(--ink-2);
   align-self: center;

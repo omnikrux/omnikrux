@@ -393,12 +393,12 @@ it("ignores AltGr app shortcuts",()=>{
  expect(screen.getByRole("tablist",{name:"Kubernetes tabs"})).toBeTruthy();
 });
 
-it.each(["Audit log", "Settings"])("does not offer Close tab in %s", (app)=>{
+it.each(["Audit log", "Settings"])("does not offer Close tab in %s", async (app)=>{
  renderShell();
  fireEvent.click(screen.getByRole("button",{name:"New tab"}));
  fireEvent.click(screen.getByRole("button",{name:app}));
  fireEvent.click(screen.getByRole("button",{name:"Commands and kinds"}));
- expect(within(screen.getByRole("dialog",{name:"Commands"})).queryByRole("option",{name:"Close tab"})).toBeNull();
+ expect(within(await screen.findByRole("dialog",{name:"Commands"})).queryByRole("option",{name:"Close tab"})).toBeNull();
  fireEvent.keyDown(within(screen.getByRole("dialog",{name:"Commands"})).getByRole("combobox"),{key:"Escape"});
  fireEvent.click(screen.getByRole("button",{name:"Kubernetes"}));
  expect(within(screen.getByRole("tablist",{name:"Kubernetes tabs"})).getAllByRole("tab")).toHaveLength(2);
@@ -501,7 +501,7 @@ it("keeps horizontal keys with the filter, menu, dialog, terminal and workspace 
   fireEvent.keyDown(menu, { key: "Escape" });
 
   fireEvent.keyDown(pods, { key: "?" });
-  const dialog = screen.getByRole("dialog", { name: "All shortcuts" });
+  const dialog = await screen.findByRole("dialog", { name: "All shortcuts" });
   expect(within(dialog).getByText("Move between kinds")).toBeTruthy();
   fireEvent.keyDown(document.body, { key: "ArrowRight" });
   expect(kinds.getByRole("tab", { selected: true })).toBe(pods);

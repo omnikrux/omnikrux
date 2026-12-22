@@ -9,6 +9,16 @@ export function canDo(grants: Grant[], app: string, role: Role, scope: Scope = {
     (["cluster", "namespace", "environment"] as const).every((k) => g.scope?.[k] == null || g.scope[k] === scope[k]));
 }
 
+/**
+ * Does any grant give the role in some namespace of this cluster (and environment)? A grant that names another
+ * cluster or environment does not reach it; one limited to a namespace still counts. No cluster asked: any grant.
+ */
+export function canDoSomewhere(grants: Grant[], app: string, role: Role, cluster?: string, environment?: string): boolean {
+  return grants.some((g) => g.app === app && covers(g.role, role) &&
+    (cluster === undefined || g.scope?.cluster == null || g.scope.cluster === cluster) &&
+    (environment === undefined || g.scope?.environment == null || g.scope.environment === environment));
+}
+
 /** Any grant on the app, whatever its scope: what the hub asks before serving the app's files. */
 export function anyGrant(grants: Grant[], app: string): boolean {
   return grants.some((g) => g.app === app);

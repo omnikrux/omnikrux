@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { failure } from "../../api/http";
 import type { Revision } from "../../api/types";
 import { useRevisions } from "./useActions";
+import { ReviewWait } from "./ReviewWait";
 import s from "./forms.module.css";
 
 export const MAX_REPLICAS = 10_000;
@@ -81,7 +82,7 @@ export function ScaleForm({
       <button type="submit" className={`${s.btn} ${s.go}`} disabled={busy || replicas === null}>
         {busy ? "Reviewing…" : "Review"}
       </button>
-      {busy && <p className={s.wait} role="status">Checking the change against the cluster. This can take several seconds.</p>}
+      {busy && <ReviewWait className={s.wait} />}
       {error && <p className={s.error} role="alert">{error}</p>}
     </form>
   );
@@ -174,7 +175,7 @@ export function RollbackForm({
           {busy ? "Reviewing…" : "Review"}
         </button>
       </div>
-      {busy && <p className={s.wait} role="status">Checking the change against the cluster. This can take several seconds.</p>}
+      {busy && <ReviewWait className={s.wait} />}
       {error && <p className={s.error} role="alert">{error}</p>}
     </form>
   );

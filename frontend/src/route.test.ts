@@ -22,6 +22,13 @@ describe("hash routing", () => {
     expect(hashFor("monitoring")).toBe("#/monitoring");
     expect(hashFor("audit", "tab-2")).toBe("#/audit");
   });
+  it("opens Explore with a query from the address, and drops one that is empty or too long", () => {
+    expect(parseHash("#/monitoring/explore")).toEqual({ app: "monitoring", tab: "explore" });
+    expect(parseHash("#/monitoring/explore?expr=up%7Bjob%3D%22a%22%7D")).toEqual({ app: "monitoring", tab: "explore", query: { expr: 'up{job="a"}' } });
+    expect(parseHash("#/monitoring/explore?expr=")).toEqual({ app: "monitoring", tab: "explore" });
+    expect(parseHash(`#/monitoring/explore?expr=${"a".repeat(10001)}`)).toEqual({ app: "monitoring", tab: "explore" });
+    expect(parseHash(`#/monitoring/explore?expr=${"a".repeat(10000)}`)).toMatchObject({ query: { expr: "a".repeat(10000) } });
+  });
   it("opens Calendar from its hash and below it", () => {
     expect(parseHash("#/calendar")).toEqual({ app: "calendar" });
     expect(parseHash("#/calendar/task/t_1a2b")).toEqual({ app: "calendar" });

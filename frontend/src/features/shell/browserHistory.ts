@@ -104,7 +104,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       if (state.monitoring.tabs.some((t) => t.id === page)) move({ type: "activateTab", id: page });
       // A typed page address ("#/monitoring/sources") names a page, not a tab.
       else if (page === "sources" || page === "alerts" || page === "explore") {
-        move({ type: "navigate", id: current.current.monitoring.active, view: { page }, mode: "push" });
+        move({ type: "navigate", id: current.current.monitoring.active, view: page === "explore" && target.query?.expr ? { page, expr: target.query.expr } : { page }, mode: "push" });
       }
     }
   }, [dispatch]);

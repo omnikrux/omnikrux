@@ -14,7 +14,7 @@ import { TopBar, type ScopeCluster } from "../chrome/TopBar";
 import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
-import { CommandPalette, usePaletteKeys, type PaletteMode } from "../palette/CommandPalette";
+import { usePaletteKeys, type PaletteMode } from "../palette/usePaletteKeys";
 import { parseHash, settingsHash, type SettingsTab } from "../../route";
 import { ForwardsMenu } from "../portforward/ForwardsMenu";
 import { forgetClusterForwards, usePortForwards } from "../portforward/usePortForwards";
@@ -85,6 +85,7 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
+const CommandPalette = lazy(() => import("../palette/CommandPalette").then(m => ({ default: m.CommandPalette })));
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 // The pill and the window load after the first paint: the startup bundle holds only the stores, the hook and the key.
@@ -445,13 +446,13 @@ export function Shell() {
       </div>
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <AllShortcuts groups={allGroups(kind, current, hubApps?.map(a => a.id))} onClose={() => setHelp(false)} />}
-      {palette && <CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
+      {palette && <Suspense fallback={null}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
         places={places} placesOnly={placesOnly}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={() => switchApp("audit")} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}
         onNewYaml={kube ? activeTarget?.onNewYaml ?? (() => { askNewYaml(); onKind("pods"); }) : undefined}
-        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} />}
+        onClose={() => setPalette(null)} onFocusLost={focusAfterPalette} /></Suspense>}
     </ActionsProvider>
   );
 }

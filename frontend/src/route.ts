@@ -85,6 +85,9 @@ export function parseHash(hash: string): HashTarget {
   // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
   const own = /^#\/(email|calendar|infra|compliance|secops)(\/|$)/.exec(hash);
   if (own) return { app: own[1] as "email" };
+  // #/monitoring/explore?expr=<query>: Explore with the query filled in; an empty or over-long one is dropped.
+  const explore = /^#\/monitoring\/explore\?(.*)$/.exec(hash);
+  if (explore) { const expr = new URLSearchParams(explore[1]).get("expr"); return { app: "monitoring", tab: "explore", ...(expr && expr.length <= 10000 ? { query: { expr } } : {}) }; }
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }
   const kind = /^#kind=([^?]+)(?:\?(.*))?$/.exec(hash);

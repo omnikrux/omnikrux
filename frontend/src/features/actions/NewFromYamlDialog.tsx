@@ -9,6 +9,7 @@ import ad from "./ActionDialog.module.css";
 import { countDocuments, EMPTY_YAML, templateFor } from "./newYaml";
 import { EDITOR_UNAVAILABLE, loadCodeMirror, type MountedEditor } from "./lazyCodeMirror";
 import { ReasonField } from "./ReasonField";
+import { ReviewWait } from "./ReviewWait";
 import { discardPlans, useActions } from "./useActions";
 import s from "./NewFromYamlDialog.module.css";
 
@@ -273,7 +274,7 @@ export function NewFromYamlDialog({ clusters, clusterId, namespace, namespacesOf
       <div className={`${ad.actions} ${s.footer}`}>
         {!writing && (outcomes === null || failedAt >= 0) && <button type="button" className={`${ad.btn} ${ad.again}`} onClick={back} disabled={creating}>Back to the YAML</button>}
         <button ref={cancelRef} type="button" className={ad.btn} onClick={outcomes ? onClose : cancel} disabled={creating}>{outcomes ? "Close" : "Cancel"}</button>
-        {writing && reviewing && <span className={s.wait} role="status">Checking the change against the cluster. This can take several seconds.</span>}
+        {writing && reviewing && <ReviewWait className={s.wait} />}
         {writing && <button ref={primary} type="button" className={`${ad.btn} ${ad.go}`} onClick={() => void review()} disabled={reviewing || !chosen || editorState !== "ready"}>
           {reviewing ? "Reviewing…" : "Review"}
         </button>}

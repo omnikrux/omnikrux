@@ -6,6 +6,9 @@ import { formatCpu, formatMemory, formatWindow, fraction, HOT_AT } from "../metr
 import { Meter } from "../metrics/Meter";
 import { formatAge } from "../territories/model";
 import { ResizableInspectorTable } from "./ResizableInspectorTable";
+import { useCan } from "../../api/useCan";
+import { useHubApps } from "../shell/hubApps";
+import { podExploreHash } from "./exploreLink";
 import { podPath } from "./useDescribe";
 import k from "./MetricsView.module.css";
 import s from "./Inspector.module.css";
@@ -71,6 +74,10 @@ function ContainerRow({ c, stale, staleTitle }: { c: ContainerUsage; stale: bool
 /** A pod's usage per container, against each container's request and limit; polls while it is open. */
 export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: string; ns: string; name: string; podStatus?: string }) {
   const q = usePodMetrics(clusterId, ns, name);
+  // Only for someone who can look at Monitoring, and only where it is installed.
+  const mayLook = useCan("monitoring", "viewer");
+  const installed = useHubApps().data?.apps.some((a) => a.id === "monitoring");
+  const explore = mayLook && !!installed;
   const { snap, now } = useJudged(q, `${clusterId}/${ns}/${name}`);
   // A failed poll or an old answer hides the numbers: the query keeps the last good data around.
   const hidden = hiddenWhy(snap, now);
@@ -94,6 +101,7 @@ export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: str
       <div className={`${k.foot}${m.stale ? ` ${k.stale}` : ""}`} title={m.stale ? staleTitle : undefined}>
         Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
         {m.stale && ". metrics-server has nothing newer."}
+        {explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>}
       </div>
     </div>
   );

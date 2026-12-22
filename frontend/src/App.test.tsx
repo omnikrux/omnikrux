@@ -223,7 +223,7 @@ describe("Shortcut bar", () => {
       "? all shortcuts",
     ]);
     fireEvent.keyDown(document.body, { key: "?" });
-    const all = screen.getByRole("dialog", { name: "All shortcuts" });
+    const all = await screen.findByRole("dialog", { name: "All shortcuts" });
     expect(all.textContent).toContain("Previous logs");
     expect(all.textContent).toContain("Switch the bottom dock between one pane and side by side");
     fireEvent.keyDown(all, { key: "Escape" });
@@ -377,7 +377,7 @@ describe("Console dock wiring", () => {
     const button = screen.getByRole("button", { name: "Commands and kinds" });
     button.focus();
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("dialog", { name: "Commands" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Commands" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Details for crasher-1" })).toBeNull();
   });
 

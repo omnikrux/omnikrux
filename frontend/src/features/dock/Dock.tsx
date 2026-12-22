@@ -39,6 +39,7 @@ export const NO_LOGS_YET = "No logs open yet: press L on a pod first.";
 const NOTICE_MS = 4000;
 const STEP = 24; // pixels per arrow key on the grip
 const STACK_AT = 760; // same breakpoint as Dock.module.css
+const WORK_FLOOR = 410; // dock top to bottom of the viewport minus this leaves the work area about 260 px
 const PANE_MIN = 170; // header, wrapped controls, and room for log lines
 const NARROW_SPLIT_PANE_MIN = 218;
 const STRIP_MIN = 44; // grip and one tab row
@@ -341,8 +342,8 @@ export const Dock = memo(function Dock({
 
   const visible = visibleSessions(state);
   const split = visible.length === 2;
-  // The work area above keeps about 260 px, whatever the share says.
-  const max = Math.max(MIN_HEIGHT, Math.min(Math.floor(viewport.height * (viewport.width <= STACK_AT ? NARROW_SHARE : MAX_SHARE)), viewport.height - 410));
+  // The work area above keeps about 260 px (the strip and the pane minimum are the rest), whatever the share says.
+  const max = Math.max(MIN_HEIGHT, Math.min(Math.floor(viewport.height * (viewport.width <= STACK_AT ? NARROW_SHARE : MAX_SHARE)), viewport.height - WORK_FLOOR));
   const paneRows = split && viewport.width <= STACK_AT ? 2 : 1;
   const paneMin = split && paneRows === 1 && viewport.width <= 1000 ? NARROW_SPLIT_PANE_MIN : PANE_MIN;
   const minimum = Math.min(max, STRIP_MIN + paneMin * paneRows);
