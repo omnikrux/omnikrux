@@ -88,7 +88,7 @@ export default function SecopsApp() {
   else if (at.page === "overview" && !at.finding && connections.length > 0 && open.isPending) body = <p role="status" className={s.tiny}>Loading...</p>;
   else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
   else if (at.page === "overview")
-    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} sources={sources} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={() => go("connections")} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
+    body = <Briefing connected={connections.length > 0} scan={scanView} findings={findings} repos={repoRows} sources={sources} onOpen={id => (location.hash = `#/secops/finding/${id}`)} onConnect={admin ? () => go("connections") : undefined} onSeeAreas={() => go("clusters")} top={<FixFirstBlock operator={operator} />} />;
   else if (at.page === "findings") body = <AllFindings poll={running} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;

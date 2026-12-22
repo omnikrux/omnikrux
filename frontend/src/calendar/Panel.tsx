@@ -18,7 +18,7 @@ let lastButton: HTMLElement | null = null;
 if (typeof document !== "undefined") document.addEventListener("click", e => { lastButton = (e.target as HTMLElement).closest?.("button") ?? null; }, true);
 if (typeof document !== "undefined") document.addEventListener("keydown", () => { lastButton = null; }, true);
 
-const FIELDS = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])";
+const FIELDS = "input:not(:disabled):not([type=hidden]), select:not(:disabled), textarea:not(:disabled)";
 
 interface Props {
   label: string;
@@ -34,6 +34,8 @@ interface Props {
   /** True while a save is in flight: Close and Escape wait, so the save cannot close a later panel. */
   busy?: boolean;
   error?: FormError | null;
+  /** True when the person may not change anything: the fields are off (the footer buttons are the caller's). */
+  locked?: boolean;
   footer: ReactNode;
   children: ReactNode;
 }
@@ -42,7 +44,7 @@ interface Props {
  * The side panel every Calendar form shares: focus moves to the first field and comes back to the
  * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
  */
-export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, footer, children }: Props) {
+export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, locked, footer, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const [touched, setTouched] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -79,7 +81,7 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
         onChange={() => { setTouched(true); onEdit?.(); }}
         onClick={e => { if ((e.target as HTMLElement).closest(`.${styles.panelBody} button:not([data-keep])`) && !(e.target as HTMLElement).closest('[role="alertdialog"]')) setTouched(true); }}>
         <div className={styles.panelBody}>
-          {children}
+          <fieldset disabled={locked} className={styles.bare}>{children}</fieldset>
           {discard && (
             <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
               <span>Close without saving? Your changes will be lost.</span>

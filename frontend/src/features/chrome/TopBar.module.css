@@ -136,8 +136,8 @@
 
 @media (max-width: 720px) {
   /* Every header button is a full finger wide; when they do not fit one row, they wrap instead of squeezing. */
-  .top { gap: 6px; flex-wrap: nowrap; height: auto; min-height: 44px; }
-  .title { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+  .top { gap: 0 6px; flex-wrap: wrap; height: auto; min-height: 44px; }
+  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .scope { display: none; }
   .top button, .top a { min-width: 44px; min-height: 44px; flex-shrink: 0; }
   .cmd { display: none; }
@@ -145,7 +145,8 @@
   .cmd.live .hint, .cmd.live .cap { display: none; }
   /* A long sign-in name must not push Sign out off the screen. */
   /* The buttons keep their width (Settings was cut under the bell); the title gives way first. */
-  .tools { flex: 0 1 auto; min-width: 0; max-width: 78%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-end; margin-left: auto; }
+  /* Where the title, search and help leave no room, the tools take a row of their own: nothing sits under another control. */
+  .tools { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-end; margin-left: auto; }
   .tools > * { flex: none; }
 }
 

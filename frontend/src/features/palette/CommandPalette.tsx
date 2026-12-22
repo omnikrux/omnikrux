@@ -94,7 +94,7 @@ export function CommandPalette({
   selection: PaletteSelection | null;
   onKind: (key: string) => void;
   onRowAction: (action: RowAction) => void;
-  onAudit: () => void;
+  onAudit?: () => void;
   onSettings?: () => void; onNewTab?: () => void; onCloseTab?: () => void;
   onForwards?: () => void;
   onNewYaml?: () => void;
