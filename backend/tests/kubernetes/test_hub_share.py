@@ -32,7 +32,7 @@ def person(*grants):
     return Identity("user", "u", "u", "u", "sso", tuple(grants), None)
 
 
-async def ask(server, who, monkeypatch=None, down=(), calls=None, fail=None):
+async def ask(server, who, monkeypatch=None, down=(), calls=None, fail=None, search=None):
     @asynccontextmanager
     async def api(cluster_id):
         if calls is not None:
@@ -60,6 +60,8 @@ async def ask(server, who, monkeypatch=None, down=(), calls=None, fail=None):
             )
         ),
     )
+    if search is not None:
+        return await hub_share.search(request, search)
     body = await hub_share.attention(request)
     AttentionAnswer.model_validate(body)
     return body
@@ -209,6 +211,27 @@ async def test_search_finds_clusters_the_person_may_see():
         "items"
     ] == []
     assert (await hub_share.search(request(None), "prod"))["items"] == []
+
+
+async def test_search_finds_pods_by_name_the_person_may_see(fake_api):
+    seed(fake_api)
+    got = await ask(
+        fake_api, person(Grant("viewer", "kubernetes", "c1", "shop")), down={"c2"}, search="-1"
+    )
+    pods = [i for i in got["items"] if i["group"] == "Resources"]
+    assert {i["title"] for i in pods} == {
+        "web-1",
+        "img-1",
+        "dead-1",
+        "ok-1",
+    }  # not hidden-1: other namespace
+    assert pods[0]["link"].startswith("#kind=pods?cluster=c1&namespace=shop&name=")
+    assert pods[0]["detail"] == "Pod, shop on Prod EU"
+    assert [i for i in got["items"] if i["group"] != "Resources"] == []
+    fake_api.pods.update({("shop", f"x{i}"): pod("shop", f"x{i}") for i in range(20)})
+    hub_share._read_at.clear()
+    got = await ask(fake_api, person(Grant("admin", "kubernetes")), down={"c2"}, search="x1")
+    assert len([i for i in got["items"] if i["group"] == "Resources"]) <= hub_share.RESOURCES
 
 
 async def test_attention_reads_with_a_limit_and_says_when_cut(fake_api, monkeypatch):

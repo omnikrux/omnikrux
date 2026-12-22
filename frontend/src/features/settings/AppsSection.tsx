@@ -11,6 +11,7 @@ import s from "./CloudSettings.module.css";
 import a from "./AppsSection.module.css";
 import settings from "./SettingsView.module.css";
 
+const SparkIcon = () => <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/></svg>;
 const HubIcon = () => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18M3 12h18" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 
 const CHIP = {
@@ -66,7 +67,7 @@ export function AppsSection() {
   return <section className={settings.section} id="apps" aria-labelledby="settings-apps-heading">
     <div className={settings.sh}><h2 id="settings-apps-heading" ref={heading} tabIndex={-1}>Apps</h2><HelpTip label="About apps">Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.</HelpTip></div>
     {hub.isPending && <p className={s.muted}>Loading apps…</p>}
-    {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" onClick={() => void hub.refetch()}>Retry apps</button></p>}
+    {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" data-reads onClick={() => void hub.refetch()}>Retry apps</button></p>}
     {data && <>
       <ul className={a.rows} aria-label="Hub and apps">
         <li className={a.row}>
@@ -78,7 +79,7 @@ export function AppsSection() {
           const Icon = APPS.find(def => def.id === app.id)?.Icon;
           const chip = CHIP[app.state];
           return <li key={app.id} className={a.row}>
-            <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : null}</span><span className={`okx-badge ${chip.tone}`}>{chip.text}</span></span>
+            <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : <SparkIcon />}</span><span className={`okx-badge ${chip.tone}`}>{chip.text}</span></span>
             <span className={a.name}>{app.title}</span>
             <span className={a.meta}><span className={a.mono}>{app.title} {app.version}</span><br />
               {app.state === "needs_newer_hub" ? `Needs OmniKrux ${app.needs_hub} or newer` : answerWords(app, now.getTime())}</span>

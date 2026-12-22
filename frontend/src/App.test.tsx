@@ -223,7 +223,7 @@ describe("Shortcut bar", () => {
       "? all shortcuts",
     ]);
     fireEvent.keyDown(document.body, { key: "?" });
-    const all = screen.getByRole("dialog", { name: "All shortcuts" });
+    const all = await screen.findByRole("dialog", { name: "All shortcuts" });
     expect(all.textContent).toContain("Previous logs");
     expect(all.textContent).toContain("Switch the bottom dock between one pane and side by side");
     fireEvent.keyDown(all, { key: "Escape" });
@@ -352,7 +352,7 @@ describe("Console dock wiring", () => {
     expect(within(sessions).getAllByRole("tab")).toHaveLength(1);
     expect(document.activeElement).toBe(tab);
     fireEvent.keyDown(document.body, { key: "?" });
-    const dialog = screen.getByRole("dialog", { name: "All shortcuts" });
+    const dialog = await screen.findByRole("dialog", { name: "All shortcuts" });
     fireEvent.keyDown(dialog, { key: "ArrowDown" });
     expect(row.getAttribute("aria-selected")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);

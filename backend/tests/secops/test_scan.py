@@ -35,7 +35,7 @@ async def test_scan_finds_scores_and_closes(sec, app_for):
     repo = (await admin.get("/api/secops/repos")).json()["repos"][0]
     assert (repo["state"], repo["score"], repo["files_read"]) == ("checked", 65, 2)
     assert sec.hub.notices == [{"title": "Security: 1 new critical finding",
-                                "link": "/#/secops", "level": "warning"}]  # fmt: skip
+                                "link": "/#/secops", "level": "critical"}]  # fmt: skip
 
     # Fixed in one file, the other file deleted: fixed and gone, and nothing new to notify.
     sec.platform.files["acme/web"] = {"Dockerfile": "FROM node:22\n"}

@@ -333,6 +333,14 @@ describe("search across the apps", () => {
     fireEvent.change(input(), { target: { value: "zzzz" } });
     expect(await within(palette()!).findByText("Not read: Other apps.")).toBeTruthy();
   });
+  it("shows what this console knows at once, without waiting for the other apps", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<CommandPalette mode="all" kinds={[]} selection={null} placesOnly places={[{ id: "person:1", group: "People", label: "Zelda Fitz", keywords: ["Zelda Fitz"], run: () => {} }]} onKind={() => {}} onRowAction={() => {}} onAudit={() => {}} onClose={() => {}} />);
+    fireEvent.change(input(), { target: { value: "zelda" } });
+    expect(within(palette()!).getByText("Zelda Fitz")).toBeTruthy();
+    expect(await within(palette()!).findByText("Asking the other apps…")).toBeTruthy();
+    expect(within(palette()!).getByText("Zelda Fitz")).toBeTruthy();
+  });
   it("does not say 'Nothing matches' while the other apps are still asked", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     open();
