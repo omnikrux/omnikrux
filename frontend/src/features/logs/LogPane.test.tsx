@@ -140,6 +140,31 @@ describe("LogPane", () => {
     expect(screen.getByText("Showing the last 50,000 lines (50,000 older lines not kept)")).toBeTruthy();
   });
 
+  it("says the log opened at its last 1,000 lines when 500 + 500 old lines arrive in two frames", async () => {
+    render(<LogPane session={session()} />);
+    const old = (i: number) => ({ ...line(i), ts: new Date(Date.now() - 60_000 + i).toISOString() });
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => old(i)) });
+    });
+    expect(screen.queryByText(/Older lines are not shown/)).toBeNull();
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => old(500 + i)) });
+    });
+    await waitFor(() => expect(screen.getByText("This log opened at its last 1,000 lines. Older lines are not shown.")).toBeTruthy());
+  });
+
+  it("gives no note for 400 old lines then 700 live ones", async () => {
+    render(<LogPane session={session()} />);
+    const at = (i: number, ms: number) => ({ ...line(i), ts: new Date(ms).toISOString() });
+    act(() => {
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 400 }, (_, i) => at(i, Date.now() - 60_000 + i)) });
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 500 }, (_, i) => at(400 + i, Date.now() + 1000 + i)) });
+      FakeWebSocket.last.emit({ type: "lines", lines: Array.from({ length: 200 }, (_, i) => at(900 + i, Date.now() + 2000 + i)) });
+    });
+    await new Promise(r => setTimeout(r, 50));
+    expect(screen.queryByText(/Older lines are not shown/)).toBeNull();
+  });
+
   it("search counts matches, highlights them and moves with Enter", async () => {
     render(<LogPane session={session()} />);
     send([

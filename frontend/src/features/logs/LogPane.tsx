@@ -17,7 +17,7 @@ import k from "../chrome/key.module.css";
 import { LOG_CAPACITY, isMarker, type LogItem } from "./logBuffer";
 import { splitMatches, stepMatch, useLogSearch } from "./logSearch";
 import { formatTs } from "./logTime";
-import { useLogStream, type LogStreamStatus } from "./useLogStream";
+import { TAIL_LINES, useLogStream, type LogStreamStatus } from "./useLogStream";
 import s from "./LogPane.module.css";
 
 /** Row heights; keep in step with `.line` and `.sep` in LogPane.module.css. */
@@ -30,7 +30,6 @@ const BOTTOM_SLACK = LINE_HEIGHT / 2;
 const RAIL_SLOTS = 240;
 
 /** How many lines the server sends first (its `tail_lines` default). */
-const TAIL_LINES = 1000;
 
 const count = (n: number) => n.toLocaleString("en-US");
 
@@ -249,7 +248,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     setQuery(""); // the old pod's search would show 0 of 0 on the new pod
   }
 
-  const { buffer, status, message, retry } = useLogStream({
+  const { buffer, status, message, retry, tailFull } = useLogStream({
     cluster: session.clusterId,
     namespace: session.namespace,
     pod: session.pod,
@@ -263,12 +262,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   const total = buffer.length;
   const firstSeq = total > 0 ? buffer.get(0)!.seq : 0;
   const matches = useLogSearch(buffer, version, query, caseSensitive);
-  // The server sends the last 1,000 lines first: a log that opens at that size has more behind it.
-  const opening = useRef<{ key: string; lines: number } | null>(null);
-  const openingKey = `${targetKey}|${container}|${previous}`;
-  if (opening.current?.key !== openingKey) opening.current = { key: openingKey, lines: 0 };
-  if (opening.current.lines === 0 && total > 0) opening.current.lines = total;
-  const capped = opening.current.lines >= TAIL_LINES;
+  const capped = tailFull;
   const current = currentSeq !== null && currentSeq >= firstSeq ? currentSeq : null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -540,9 +534,9 @@ export function LogPane({ session, active = true, visible = true, note = null }:
       {/* Always there (empty, it takes no room), so a new note is announced. */}
       <p className={s.note} role="status">{note}</p>
 
-      {capped && (
+      {capped && buffer.evicted === 0 && (
         <div className={s.notice}>
-          {`Showing the last ${count(TAIL_LINES)} lines${session.selector ? " of each pod" : ""}.`}
+          {`This log opened at ${session.selector ? "the" : "its"} last ${count(TAIL_LINES)} lines${session.selector ? " of each pod" : ""}. Older lines are not shown.`}
         </div>
       )}
 

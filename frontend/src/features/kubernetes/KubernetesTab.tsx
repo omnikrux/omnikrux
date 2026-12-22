@@ -33,6 +33,7 @@ import {
   withDiscoveryFailures,
   type Filters,
   type Selection,
+  rowDeleted,
 } from "../../features/territories/model";
 import { ViewBoundary } from "../shell/lazyView";
 import type { RowRequest } from "../../features/territories/TerritoryTable";
@@ -283,7 +284,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
       return updated;
     }, mode);
   }, [cancelJump, filters, tabNav.navigate]);
-  const isDeleted = useCallback((c: string, u: string) => !all.some(t => t.cluster.id === c && t.rows.some(r => r.uid === u)), [all]);
+  const isDeleted = useCallback((c: string, u: string) => rowDeleted(all, watch.rows, watch.pending, c, u), [all, watch.rows, watch.pending]);
   const onMissingSelection = useCallback(() => {
     const id = selection.selected?.clusterId;
     if (id && (!Object.hasOwn(watch.rows, id) || Object.hasOwn(watch.pending, id))) return;

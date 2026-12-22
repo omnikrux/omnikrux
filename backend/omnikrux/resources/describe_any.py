@@ -225,7 +225,12 @@ def describe_resource(
         created_at=md.get("creationTimestamp"),
         fields=fields + extra_fields,
         sections=sections,
-        conditions=conditions_of(shown),
+        # FailureTarget only says the same as Failed, one step earlier.
+        conditions=[
+            c
+            for c in conditions_of(shown)
+            if not (c.type == "FailureTarget" and _failed_job(shown))
+        ],
         labels=md.get("labels") or {},
         annotations=md.get("annotations") or {},
         owner=owner,
@@ -773,6 +778,13 @@ def _event(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     return fields, []
 
 
+def _failed_job(obj: dict) -> bool:
+    return any(
+        isinstance(c, dict) and c.get("type") == "Failed" and c.get("status") == "True"
+        for c in (obj.get("status") or {}).get("conditions") or []
+    )
+
+
 def _job(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     spec, status = obj.get("spec") or {}, obj.get("status") or {}
     wanted = spec.get("completions")
@@ -810,7 +822,7 @@ def _job(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
         None,
     )
     if failed:  # the reason a person needs first
-        text = " ".join(x for x in (failed.get("reason"), failed.get("message")) if x)
+        text = ": ".join(x for x in (failed.get("reason"), failed.get("message")) if x)
         fields.insert(0, Field(label="Why it failed", value=text or None))
     pods = [p for p in ctx.items(PODS) if _owned_by(p, {_uid(obj)} - {""})]
     pods_section = Section(
@@ -903,6 +915,22 @@ def _hpa_metrics(spec: dict, status: dict) -> Section:
     )
 
 
+def _hpa_replicas(status: dict) -> str:
+    now, wanted = _count(status.get("currentReplicas")), _count(status.get("desiredReplicas"))
+    active = next(
+        (
+            c
+            for c in status.get("conditions") or []
+            if isinstance(c, dict) and c.get("type") == "ScalingActive"
+        ),
+        {},
+    )
+    # Until the autoscaler can work out a target, desiredReplicas is a 0 that wants nothing.
+    if wanted == 0 and active.get("status") != "True" and active.get("reason") != "ScalingDisabled":
+        return f"{now} now, wanted not worked out yet"
+    return f"{now} now, {wanted} wanted"
+
+
 def _hpa(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     spec, status = obj.get("spec") or {}, obj.get("status") or {}
     ref = spec.get("scaleTargetRef") or {}
@@ -911,7 +939,7 @@ def _hpa(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
         Field(label="Scales", value=target or None),
         Field(
             label="Replicas",
-            value=f"{_count(status.get('currentReplicas'))} now, {_count(status.get('desiredReplicas'))} wanted",
+            value=_hpa_replicas(status),
         ),
         Field(
             label="Range",
@@ -950,10 +978,6 @@ def _pdb(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     ], []
 
 
-def _labels_text(selector: object) -> str:
-    return _selector_text(selector) or "any"
-
-
 def _peer_text(peer: object) -> str:
     if not isinstance(peer, dict):
         return "Unknown peer"
@@ -963,13 +987,14 @@ def _peer_text(peer: object) -> str:
         gone = block.get("except") or []
         return f"{text} except {', '.join(gone)}" if gone else text
     pods, spaces = peer.get("podSelector"), peer.get("namespaceSelector")
-    if pods is not None and spaces is not None:  # both in one peer: AND
-        return f"Pods with {_labels_text(pods)} in namespaces with {_labels_text(spaces)}"
-    if spaces is not None:
-        return f"Every pod in namespaces with {_labels_text(spaces)}"
-    if pods is not None:
-        return f"Pods with {_labels_text(pods)} in this namespace"
-    return "Anywhere"
+    if pods is None and spaces is None:
+        return "Anywhere"
+    # An empty selector matches everything; both in one peer are ANDed.
+    who = f"Pods with {labels}" if (labels := _selector_text(pods)) else "Every pod"
+    if spaces is None:
+        return f"{who} in this namespace"
+    where = f"namespaces with {labels}" if (labels := _selector_text(spaces)) else "every namespace"
+    return f"{who} in {where}"
 
 
 def _port_text(port: object) -> str:

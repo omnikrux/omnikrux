@@ -23,12 +23,16 @@ export interface LogStreamParams {
 
 export type LogStreamStatus = "connecting" | "streaming" | "reconnecting" | "ended" | "error";
 
+export const TAIL_LINES = 1000; // what the server sends first
+
 export interface LogStreamState {
   /** Mutated in place; `buffer.version` says when it changed. */
   buffer: LogBuffer;
   status: LogStreamStatus;
   /** The server's words for an error (or an ended stream), or ours for a lost connection. */
   message: string | null;
+  /** True once 1,000 or more lines written before the stream opened came in from one pod: the log has more behind it. */
+  tailFull: boolean;
   /**
    * After an error that trying again could help: reopens the stream, keeping the lines shown and
    * resuming from the last stamp (the gap is marked). Null otherwise.
@@ -141,6 +145,8 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
     retryable: false,
   });
   const [retries, setRetries] = useState(0);
+  /** Lines older than the moment the stream opened, per pod: the server's tail. shortcut: trusts the pod and browser clocks to agree within the tail's age. */
+  const tailRef = useRef({ opened: 0, perPod: new Map<string, number>(), full: false });
   /** Where the stream got to, kept across retries of the same stream (new parameters start over). */
   const resumeRef = useRef<{ key: string; points: ResumePoints } | null>(null);
   const { cluster, namespace, pod, selector, container, previous, follow } = params;
@@ -154,7 +160,10 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
     const p: LogStreamParams = { cluster, namespace, pod, selector, container, previous, follow };
     const key = JSON.stringify(p);
     const again = resumeRef.current?.key === key; // a retry: keep the lines and resume
-    if (!again) resumeRef.current = { key, points: new ResumePoints() };
+    if (!again) {
+      resumeRef.current = { key, points: new ResumePoints() };
+      tailRef.current = { opened: Date.now(), perPod: new Map(), full: false };
+    }
     const resume = resumeRef.current!.points;
     let disposed = false;
     let socket: WebSocket | null = null;
@@ -189,6 +198,12 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
           gapFrom = null;
         }
         resume.shown(entry);
+        const tail = tailRef.current;
+        if (!tail.full && entry.ts !== null && Date.parse(entry.ts) < tail.opened) {
+          const n = (tail.perPod.get(entry.pod) ?? 0) + 1;
+          tail.perPod.set(entry.pod, n);
+          if (n >= TAIL_LINES) tail.full = true;
+        }
         out.push(entry);
       }
       buffer.push(out);
@@ -279,5 +294,5 @@ export function useLogStream(params: LogStreamParams): LogStreamState {
 
   const retry = useCallback(() => setRetries((n) => n + 1), []);
   const canRetry = state.status === "error" && state.retryable;
-  return { buffer, status: state.status, message: state.message, retry: canRetry ? retry : null };
+  return { buffer, status: state.status, message: state.message, tailFull: tailRef.current.full, retry: canRetry ? retry : null };
 }

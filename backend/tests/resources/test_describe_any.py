@@ -668,7 +668,7 @@ def test_failed_job_says_why_and_counts_pods():
         },
     }
     f = fields(describe_resource(_generic_of("batch", "jobs", "Job"), job, [], {}))
-    assert f["Why it failed"].startswith("BackoffLimitExceeded")
+    assert f["Why it failed"] == "BackoffLimitExceeded: Job has reached the specified backoff limit"
     assert f["Completions"] == "0 of 1"
     assert f["Pods"] == "0 running, 0 succeeded, 3 failed"
     assert f["Backoff limit"] == "2"
@@ -946,3 +946,54 @@ def test_statefulset_shows_service_and_volume_claims_and_cronjob_zone():
     del cj["spec"]["timeZone"]
     f = fields(describe_resource(_generic_of("batch", "cronjobs", "CronJob"), cj, [], {}))
     assert f["Time zone"] == "Cluster time"
+
+
+def test_failed_job_leaves_out_failure_target_condition():
+    cond = lambda t: {"type": t, "status": "True", "reason": "BackoffLimitExceeded"}
+    job = {
+        "metadata": {"name": "j", "namespace": "demo", "uid": "u"},
+        "status": {"conditions": [cond("FailureTarget"), cond("Failed")]},
+    }
+    kind = _generic_of("batch", "jobs", "Job")
+    assert [c.type for c in describe_resource(kind, job, [], {}).conditions] == ["Failed"]
+    job["status"]["conditions"] = [cond("FailureTarget")]
+    assert [c.type for c in describe_resource(kind, job, [], {}).conditions] == ["FailureTarget"]
+
+
+def test_network_policy_empty_selectors_read_as_everything():
+    def peer(**p):
+        return _np_rows({"podSelector": {}, "ingress": [{"from": [p]}]})[0][1]
+
+    web = {"matchLabels": {"app": "web"}}
+    team = {"matchLabels": {"team": "a"}}
+    assert peer(podSelector={}) == "Every pod in this namespace"
+    assert peer(namespaceSelector={}) == "Every pod in every namespace"
+    assert peer(podSelector=web, namespaceSelector={}) == "Pods with app=web in every namespace"
+    assert peer(podSelector={}, namespaceSelector=team) == "Every pod in namespaces with team=a"
+
+
+def _hpa_replicas_for(status: dict) -> str | None:
+    hpa = {
+        "metadata": {"name": "h", "namespace": "demo", "uid": "u"},
+        "spec": {"scaleTargetRef": {"kind": "Deployment", "name": "d"}, "maxReplicas": 4},
+        "status": status,
+    }
+    kind = _generic_of("autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler")
+    return fields(describe_resource(kind, hpa, [], {}))["Replicas"]
+
+
+def test_hpa_zero_wanted_is_not_worked_out_unless_scaling_is_disabled():
+    cond = lambda st, reason: [{"type": "ScalingActive", "status": st, "reason": reason}]
+    base = {"currentReplicas": 1, "desiredReplicas": 0}
+    assert (
+        _hpa_replicas_for({**base, "conditions": cond("False", "FailedGetScale")})
+        == "1 now, wanted not worked out yet"
+    )
+    assert (
+        _hpa_replicas_for({**base, "conditions": cond("False", "ScalingDisabled")})
+        == "1 now, 0 wanted"
+    )
+    assert (
+        _hpa_replicas_for({**base, "desiredReplicas": 3, "conditions": cond("False", "X")})
+        == "1 now, 3 wanted"
+    )
