@@ -5,7 +5,8 @@ import { failure, HttpError } from "../../api/http";
 import { importKubeconfig } from "../../api/useClusters";
 import s from "./CloudSettings.module.css";
 
-export function ImportKubeconfig() {
+/** The kubeconfig form; the page header (or the empty card) opens and closes it. */
+export function ImportKubeconfig({ open }: { open: boolean }) {
   const client = useQueryClient();
   const id = useId();
   const readId = useRef(0);
@@ -67,8 +68,10 @@ export function ImportKubeconfig() {
     setAdded(null);
   }
 
-  return <details className={s.import} onToggle={event => { if (!event.currentTarget.open) forget(); }}>
-    <summary>Add from a kubeconfig</summary>
+  useEffect(() => { if (!open) forget(); }, [open]);
+
+  if (!open) return null;
+  return <div className={s.import}>
     <form onSubmit={submit} autoComplete="off" className={s.importForm}>
       <label className={s.field} htmlFor={`${id}-file`}>Choose a kubeconfig file</label>
       <input id={`${id}-file`} type="file" disabled={busy} onChange={event => {
@@ -90,5 +93,5 @@ export function ImportKubeconfig() {
       {error && <p className={s.warning} role="alert">{error}</p>}
       {added && <p className={s.result} aria-live="polite">{added.length ? `Added ${added.join(", ")}.` : "No clusters were added."}</p>}
     </form>
-  </details>;
+  </div>;
 }

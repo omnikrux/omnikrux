@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-export type FindPage = { id: string; label: string; group: string };
+export type FindPage = { id: string; label: string; group: string; also?: string };
 
 /** "Find a setting": type a page or group name, arrows and Enter open one, Esc clears. `/` focuses it when nothing is being typed. */
 export function SettingsFind({ pages, onOpen }: { pages: FindPage[]; onOpen(id: string): void }) {
@@ -9,7 +9,7 @@ export function SettingsFind({ pages, onOpen }: { pages: FindPage[]; onOpen(id: 
   const input = useRef<HTMLInputElement>(null);
   const list = useId();
   const q = text.trim().toLowerCase();
-  const hits = q ? pages.filter(p => p.label.toLowerCase().includes(q) || p.group.toLowerCase().includes(q)) : [];
+  const hits = q ? pages.filter(p => p.label.toLowerCase().includes(q) || p.also?.toLowerCase().includes(q) || p.group.toLowerCase().includes(q)) : [];
   useEffect(() => {
     const slash = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;

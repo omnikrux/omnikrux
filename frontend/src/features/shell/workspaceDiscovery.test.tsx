@@ -436,7 +436,8 @@ it.each(["watch", "Settings"] as const)("closes matching dock sockets and forwar
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(await screen.findByRole("link", { name: "Connections" }));
     fireEvent.click(await screen.findByRole("link", { name: "Clusters" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Remove East" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More for East" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
     const dialog = screen.getByRole("alertdialog", { name: "Remove East from OmniKrux?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
   } else {
