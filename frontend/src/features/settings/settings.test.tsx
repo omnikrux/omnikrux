@@ -551,8 +551,8 @@ afterEach(() => {
 it("logins show found, missing and notes, and Windows Azure offers entered credentials", async () => {
   serve();
   show();
-  expect(await screen.findByText("AWS CLI login found")).toBeTruthy();
-  expect(screen.getByText(/No gcloud login yet/i)).toBeTruthy();
+  expect(await screen.findByText("Login found.")).toBeTruthy();
+  expect(within(screen.getByRole("list", { name: "CLI logins" })).getByText("gcloud").closest("[role=listitem]")!.textContent).toMatch(/No login yet\.Not found/);
   expect(screen.getByText(windowsNote)).toBeTruthy();
 
   const user = userEvent.setup();
@@ -577,7 +577,7 @@ it("connect with CLI login sends only the selected provider and source fields", 
   });
   serve({ write: post });
   show();
-  await screen.findByText("AWS CLI login found");
+  await screen.findByText("Login found.");
   const user = userEvent.setup();
   const form = await openConnect(user);
   const secret = await enterAwsCredentials(user, form);
@@ -746,7 +746,7 @@ it("connect conflict stays in the dialog in the server's words", async () => {
   const detail = "This AWS account is already connected.";
   serve({ write: () => json({ detail }, 409) });
   show();
-  await screen.findByText("AWS CLI login found");
+  await screen.findByText("Login found.");
   const user = userEvent.setup();
   const form = await openConnect(user);
   const secret = await enterAwsCredentials(user, form);
@@ -1021,7 +1021,7 @@ it.each([
 });
 
 it.each([
-  [0, /1,234 records, about 3 Mi of text\. Records are kept for ever\./],
+  [0, /1,234 records, about 3 MB of text\. Records are kept for ever\./],
   [365, /Finished records older than 365 days are deleted once a day/],
 ] as const)("the audit log section shows its size and how long it keeps records %#", async (keep_days, copy) => {
   asAuditor();

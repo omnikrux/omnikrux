@@ -16,7 +16,7 @@ export function MyAccount() {
   if (!user) return null;
   return <div id="my-account">
     <SettingsPage title="My account" hint="Who you are signed in as, and the ways you sign in.">
-      <SettingsSection title="You">
+      <SettingsSection title="Sign-in" hint="Your name and role, how you sign in, and the sessions you have open.">
         <SettingsCard padded={false}>
           <SettingsRow title={user.name} hint={`${user.email ? `${user.email}. ` : ""}${roleWords(grants)}`} />
           {(user.password || user.method === "sso") && <SettingsRow title="Password and authenticator" hint={!user.password && `You sign in with ${provider ?? "single sign-on"}. Change your password there.`}>

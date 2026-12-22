@@ -36,7 +36,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
   }
 
   return <SettingsPage title="Service tokens" hint="Keys for a script or a pipeline that calls OmniKrux. A token can never do more than the person who made it."
-    action={admin && tokens.data?.length !== 0 ? <button type="button" className={h.primary} onClick={() => setCreating(true)}>Create token</button> : undefined}>
+    action={admin && (tokens.data ? tokens.data.length > 0 : tokens.isError) ? <button type="button" className={h.primary} onClick={() => setCreating(true)}>Create token</button> : undefined}>
     {tokens.isError ? <p role="alert" className={h.err}>Service tokens could not be read. {failure(tokens.error)}</p>
       : !tokens.data ? <p className={s.notice} role="status">Reading service tokens…</p>
       : <SettingsCard padded={false}>

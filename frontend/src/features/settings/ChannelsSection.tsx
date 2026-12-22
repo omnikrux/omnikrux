@@ -73,9 +73,9 @@ export function ChannelsSection() {
     {q.isError && <p className={s.err} role="alert">{words(q.error)} <button type="button" className={s.btn} data-reads onClick={() => void q.refetch()}>Retry channels</button></p>}
     {q.data && <SettingsCard padded={false}><div role="list" aria-label="Channels">{q.data.channels.map(ch => <div key={ch.id} role="listitem" className={ps.row}>
       <div className={ps.label}>{channelName(ch)}
-        <small>{KIND_NAMES[ch.kind]}{ch.kind === "ntfy" && ch.settings.topic ? ` · ${ch.settings.server}/${ch.settings.topic}` : ""}</small>
-        <small><LastTest ch={ch} fresh={fresh[ch.id]} /></small></div>
+        <small>{KIND_NAMES[ch.kind]}{ch.kind === "ntfy" && ch.settings.topic ? ` · ${ch.settings.server}/${ch.settings.topic}` : ""}</small></div>
       <span className={ps.control}>
+        <LastTest ch={ch} fresh={fresh[ch.id]} />
         {ch.id === q.data.default_id ? <span className="okx-badge okx-badge--plain">Default</span>
           : <button type="button" className={s.btn} aria-label={`Make ${channelName(ch)} the default`} onClick={() => void makeDefault(ch.id)}>Make default</button>}
         <button type="button" className={s.btn} disabled={testing === ch.id} aria-label={`Send test to ${channelName(ch)}`} onClick={() => void test(ch)}>{testing === ch.id ? "Sending…" : "Send test"}</button>

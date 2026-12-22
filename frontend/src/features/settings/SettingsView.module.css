@@ -105,9 +105,10 @@ ul.group { margin: 0; list-style: none; }
 .name strong { display: block; font-size: 14px; font-weight: 600; }
 .key { display: block; margin-top: 3px; color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
 .hidden { margin: 7px 0 0; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
-.page button { padding: 0 12px; min-height: 28px; color: var(--okx-text); font: 500 13px var(--okx-font-ui); background: var(--okx-surface-3); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-sm); cursor: pointer; }
-.page button:hover:not(:disabled) { background: var(--okx-hover); }
-.page button:disabled { opacity: .35; cursor: default; }
+/* :where keeps this at zero weight, so a button's own class (primary, tile, more) wins. */
+:where(.page button) { padding: 0 12px; min-height: 28px; color: var(--okx-text); font: 500 13px var(--okx-font-ui); background: var(--okx-surface-3); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-sm); cursor: pointer; }
+:where(.page button:hover:not(:disabled)) { background: var(--okx-hover); }
+:where(.page button:disabled) { opacity: .35; cursor: default; }
 .page button:focus-visible, .add input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .footer { display: flex; align-items: start; gap: 12px; margin-top: 16px; }
 .add { position: relative; flex: 1; max-width: 340px; }

@@ -8,6 +8,18 @@ import { useCompliance, useReload, type Compliance } from "./data";
 
 type Value = string | number | boolean;
 const said = (v: Value) => v === true ? "yes" : v === false ? "no" : String(v);
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+type Setting = Compliance["settings"][number];
+/** The page says a setting in plain words: the unit goes with the value, not in the label ("60 minutes", "For ever"). The words from the hub are not changed. */
+function plain(x: Setting): { title: string; value: string; needs: string } {
+  const unit = /^(.*) in (minutes|hours|days)$/.exec(x.title.replace(/ \(0: for ever\)$/, ""));
+  const title = unit ? unit[1] : x.title.replace(/ \(0: for ever\)$/, "");
+  const v = x.value;
+  const value = x.id === "audit_retention" && v === 0 ? "For ever" : unit ? `${v} ${unit[2]}` : cap(v === true ? "yes" : v === false ? "no" : String(v));
+  const first = x.on_requires.replace(/^Required: /, "required; ");
+  const needs = `When on: ${/^[A-Z][a-z]/.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first}`;
+  return { title, value, needs };
+}
 const KIND = { mail: "Mail account", cluster: "Cluster" } as const;
 
 /** Compliance mode: what each setting is now and what turning it on requires. The Compliance app turns it on. */
@@ -25,13 +37,13 @@ function Body({ c, admin }: { c: Compliance; admin: boolean }) {
   return <>
     <SettingsSection title="State">
       <SettingsCard padded={false}>
-        <SettingsRow title={<><span className={`okx-badge ${c.on ? "okx-badge--success" : "okx-badge--plain"}`}>{c.on ? "On" : "Off"}</span></>}
+        <SettingsRow title={<><span style={{ display: "inline-block", marginBottom: 6 }} className={`okx-badge ${c.on ? "okx-badge--success" : "okx-badge--plain"}`}>{c.on ? "On" : "Off"}</span></>}
           hint={c.on ? `Turned on by ${c.changed_by} on ${when} after scan ${c.scan_id}.` : c.changed_by ? `Turned off by ${c.changed_by} on ${when}: ${c.reason}` : "Not turned on yet."} />
       </SettingsCard>
     </SettingsSection>
     <SettingsSection title="Settings" hint="What each setting is now, and what turning compliance mode on requires.">
       <SettingsCard padded={false}>
-        {c.settings.map(x => <SettingsRow key={x.id} title={x.title} hint={x.on_requires}><b className={a.value}>{x.id === "audit_retention" && x.value === 0 ? "for ever" : said(x.value)}</b></SettingsRow>)}
+        {c.settings.map(x => { const w = plain(x); return <SettingsRow key={x.id} title={w.title} hint={w.needs}><b className={a.value}>{w.value}</b></SettingsRow>; })}
       </SettingsCard>
     </SettingsSection>
     <SettingsSection title="Facts about this install">

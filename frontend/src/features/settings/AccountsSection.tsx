@@ -78,20 +78,21 @@ export function AccountsSection() {
   if (!allowed) return null; // the accounts are the hub Viewers'; nothing to say for others
   return <div id="cloud-accounts" role="group" aria-label="Cloud accounts" ref={heading} tabIndex={-1} className={ps.focus}>
     <SettingsPage title="Cloud accounts" hint="The Kubernetes app finds each account's clusters, and the Cloud app reads its resources so you can search, debug and write them as code."
-      action={<button type="button" className={h.primary} disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button>}>
+      action={(accounts.data ? accounts.data.length > 0 : accounts.isError) ? <button type="button" className={h.primary} disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button> : undefined}>
     {logins.isPending && <p className={s.muted}>Checking for CLI logins…</p>}
     {logins.isError && <p className={s.warning} role="alert">{failure(logins.error)} <button type="button" data-reads onClick={() => void logins.refetch()}>Retry CLI logins</button></p>}
     <LoginsSection logins={logins.data ?? []} />
     {accounts.isPending && <p className={s.muted}>Loading cloud accounts…</p>}
     {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" data-reads onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
-    <SettingsSection title="Connected accounts">
+    {accounts.data && <SettingsSection title="Connected accounts">
       <SettingsCard padded={false}>
-        {accounts.data?.length === 0 && <div className={ps.empty}><p>No cloud accounts yet. Connect one and the Kubernetes app finds its clusters.</p></div>}
+        {accounts.data.length === 0 && <div className={ps.empty}><p>No cloud accounts yet. Connect one and the Kubernetes app finds its clusters.</p>
+          <button type="button" className={h.primary} disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button></div>}
         {!!accounts.data?.length && <div role="list" aria-label="Connected accounts">
           {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}
         </div>}
       </SettingsCard>
-    </SettingsSection>
+    </SettingsSection>}
     {connecting && <ConnectAccountDialog logins={logins.data ?? []} onClose={() => setConnecting(false)} />}
     {accounts.data?.find(a => a.id === editing) && <EditAccountDialog account={accounts.data.find(a => a.id === editing)!} onClose={() => setEditing(null)} />}
     {target && <SettingsRemovalDialog provider={accountBadge(target)}

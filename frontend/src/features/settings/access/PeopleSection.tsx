@@ -1,3 +1,4 @@
+import { formatAgo } from "../../territories/model";
 import { Fragment, useState } from "react";
 import { deleteEmpty, failure, postJson } from "../../../api/http";
 import s from "../SettingsView.module.css";
@@ -36,7 +37,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
     sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"}${i.created_by ? ` by ${i.created_by}` : ""}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
-  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
+  const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? `last signed in ${formatAgo(u.last_seen_at, new Date())}` : "never signed in"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }
 
@@ -144,7 +145,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
       {sections.length === 0 && <div className={ps.empty}><p>{find ? "Nobody matches." : view === "groups" ? "No group has a grant yet. Add one with the group's name as your provider sends it." : "Nobody here yet."}</p></div>}
       {sections.map(([title, list]) => <Fragment key={title}>
         <div className={ps.subhead}>{title}</div>
-        {list.map(row => <div key={`${row.kind}-${row.id}`} className={ps.row}>
+        <div role="list" aria-label={title}>
+        {list.map(row => <div key={`${row.kind}-${row.id}`} role="listitem" className={ps.row}>
           <div className={ps.who}><span className={ps.avatar} data-kind={row.local ? "local" : row.kind}>{initials(row.name)}</span><div><b>{row.name}</b><small>{row.sub}</small></div></div>
           <span className={`${a.grants} ${a.rowGrants}`}>
             {row.local ? <GrantChip role="admin" words="all apps" /> : chips(row.grants).map(chip => <GrantChip key={chip.key} role={chip.role} words={scopeWords(chip.app, chip.scope, scopes.names)} onClick={admin && !row.invite ? () => setEditing({ subject: row, chip }) : undefined} />)}
@@ -152,6 +154,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
           </span>
           <span className={ps.control}><RowMenu name={row.name} items={menuOf(row)} /></span>
         </div>)}
+        </div>
       </Fragment>)}
     </SettingsCard>
     <p className={h.sm}>A person gets every grant of their groups plus their own.{admin && " Press a grant to edit it."}</p>

@@ -63,7 +63,7 @@ export function AppsSection() {
   const [removing, setRemoving] = useState<HubApp | null>(null);
   const data = hub.data;
 
-  return <div id="apps" ref={heading} tabIndex={-1} style={{ outline: "none" }}><SettingsPage title="Apps" hint="Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.">
+  return <div id="apps" ref={heading} tabIndex={-1} style={{ outline: "none" }}><SettingsPage title="Apps and versions" hint="Each app runs in its own container next to the hub. The rail shows the apps the hub can reach.">
     {hub.isPending && <p className={s.muted}>Loading apps…</p>}
     {hub.isError && <p className={s.warning} role="alert">{failure(hub.error)} <button type="button" data-reads onClick={() => void hub.refetch()}>Retry apps</button></p>}
     {data && <>
@@ -71,15 +71,15 @@ export function AppsSection() {
         <li className={a.row}>
           <span className={a.top}><span className={a.icon}><HubIcon /></span><span className="okx-badge okx-badge--success">Running</span></span>
           <span className={a.name}>OmniKrux</span>
-          <span className={a.meta}><span className={a.mono}>Version {data.hub.version}</span><br />Sign-in, clusters, cloud accounts, audit</span>
+          <span className={a.meta}><span>Version {data.hub.version}</span><br />Sign-in, clusters, cloud accounts, audit</span>
         </li>
         {data.apps.map(app => {
           const Icon = APPS.find(def => def.id === app.id)?.Icon;
           const chip = CHIP[app.state];
           return <li key={app.id} className={a.row}>
-            <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : <SparkIcon />}</span><span className={`okx-badge ${chip.tone}`}>{chip.text}</span>{app.state === "not_responding" && <RowMenu name={app.title} items={[{ id: "remove", label: "Remove from list", danger: true, onSelect: () => setRemoving(app) }]} />}</span>
+            <span className={a.top}><span className={a.icon}>{Icon ? <Icon /> : <SparkIcon />}</span><span className={a.tail}><span className={`okx-badge ${chip.tone}`}>{chip.text}</span>{app.state === "not_responding" && <RowMenu name={app.title} items={[{ id: "remove", label: "Remove from list", danger: true, onSelect: () => setRemoving(app) }]} />}</span></span>
             <span className={a.name}>{app.title}</span>
-            <span className={a.meta}><span className={a.mono}>Version {app.version}</span><br />
+            <span className={a.meta}><span>Version {app.version}</span><br />
               {app.state === "needs_newer_hub" ? `Needs OmniKrux ${app.needs_hub} or newer` : answerWords(app, now.getTime())}</span>
             {app.state === "needs_newer_hub" && <span className={a.why}>OmniKrux is {data.hub.version}. Update OmniKrux to load {app.title}; its data is safe in its own volume.</span>}
           </li>;

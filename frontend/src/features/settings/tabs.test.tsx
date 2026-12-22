@@ -110,9 +110,9 @@ it("an open form with edits asks before the page changes", async () => {
 it("mail accounts and channels each have one page under Connections", async () => {
   hub(); view();
   await waitFor(() => expect(groupNames()).toContain("App settings"));
-  expect(screen.queryByRole("heading", { name: "Mail and calendar accounts" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Mail and calendars" })).toBeNull();
   open("Connections", "Mail and calendars");
-  expect(await screen.findByRole("heading", { name: "Mail and calendar accounts" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Mail and calendars" })).toBeTruthy();
   open("Connections", "Channels");
   expect(await screen.findByRole("heading", { name: "Channels" })).toBeTruthy();
 });

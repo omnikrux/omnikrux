@@ -226,8 +226,8 @@ export function MailAccountsSection({ ret }: { ret?: { connected?: string; error
   const list = accounts.data;
   const guideClient = panel?.kind === "guide" ? clientFor(panel.provider) : undefined;
   return <div id="mail-accounts">
-    <SettingsPage title="Mail and calendar accounts" hint="Each account is connected once. The apps listed on it share it."
-      action={list && list.length > 0 ? <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button> : undefined}>
+    <SettingsPage title="Mail and calendars" hint="Each account is connected once. The apps listed on it share it."
+      action={(list ? list.length > 0 : accounts.isError) ? <button type="button" className={s.primary} onClick={() => show({ kind: "picker" })}>Add an account</button> : undefined}>
     {problem && <p className={s.err} role="alert">{problem}</p>}
     {ret?.connected && !problem && <p className={s.sm} role="status">Account connected.</p>}
     {outcome && <div className={s.status} role="status">

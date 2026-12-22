@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
 import { useSignedIn } from "../../api/session";
 import { useAnyGrant, useCan } from "../../api/useCan";
-import { MENU, HUB_ONLY, JOINED } from "./menu";
+import { MENU, HUB_ONLY, JOINED, FIND_ALSO } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
 import { PinnedKindsSection } from "./PinnedKindsSection";
@@ -163,7 +163,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     <button type="button" className={s.skipForm} onClick={() => scroller.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
     <PageTabs label="Settings sections" current={current} onGo={(id, e) => { e.preventDefault(); void go(id as SettingsTab); }}
       groups={menu.map(([name, items]) => ({ name, pages: items.map(([id, label]) => ({ id, label, href: settingsHash(id) })) }))}
-      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group })))} onOpen={id => void go(id as SettingsTab)} />} />
+      tools={<SettingsFind pages={menu.flatMap(([group, items]) => items.map(([id, label]) => ({ id, label, group, also: FIND_ALSO[id] })))} onOpen={id => void go(id as SettingsTab)} />} />
     <div className={`${s.island} ${s.panelIsland}`} ref={scroller}><div className={s.page}>
     <div className={s.panel}>
       {refused && <p className={s.notice} role="status">Your roles do not open {refused}. Ask an administrator.</p>}

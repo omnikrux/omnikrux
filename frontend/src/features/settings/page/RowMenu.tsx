@@ -8,7 +8,9 @@ export function RowMenu({ name, items }: { name: string; items: MenuItem[] }) {
   if (items.length === 0) return null;
   return <>
     <button type="button" className={s.more} aria-label={`More for ${name}`} aria-haspopup="menu" aria-expanded={anchor !== null}
-      onClick={e => setAnchor(menuAnchor(e.currentTarget))}>…</button>
+      onClick={e => setAnchor(menuAnchor(e.currentTarget))}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
+    </button>
     {anchor && <ContextMenu anchor={anchor} label={`Actions for ${name}`} items={items} onClose={() => setAnchor(null)} />}
   </>;
 }

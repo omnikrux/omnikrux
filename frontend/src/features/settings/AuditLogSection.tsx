@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure, getJson, HttpError, putJson } from "../../api/http";
 import { useMe } from "../../api/session";
-import { formatMemory } from "../metrics/format";
+
 import s from "./CloudSettings.module.css";
 import hub from "./HubSettings.module.css";
 import { SettingsCard, SettingsPage, SettingsSection } from "./page";
@@ -15,6 +15,14 @@ const KEEP_MAX = 36500;
 
 function keptFor(days: number): string {
   return days > 0 ? `Finished records older than ${days} days are deleted once a day.` : "Records are kept for ever.";
+}
+
+/** Plain units: KB, MB, GB (not the Kubernetes Ki, Mi, Gi). */
+function sizeWords(bytes: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let n = bytes, at = 0;
+  while (n >= 1024 && at < units.length - 1) { n /= 1024; at++; }
+  return `${at === 0 ? n : n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} ${units[at]}`;
 }
 
 /** How much the audit log holds and how long it keeps finished records (0: for ever). */
@@ -67,7 +75,7 @@ export function AuditLogSection() {
     {size.isError && <p className={s.warning} role="alert">{failure(size.error)} <button type="button" onClick={() => void size.refetch()}>Retry audit log size</button></p>}
     {data && <SettingsSection title="Size"><SettingsCard>
       <p role="status" style={{ margin: 0 }}>
-        {`${data.records.toLocaleString()} ${data.records === 1 ? "record" : "records"}, about ${formatMemory(data.bytes)} of text. `}
+        {`${data.records.toLocaleString()} ${data.records === 1 ? "record" : "records"}, about ${sizeWords(data.bytes)} of text. `}
         {keptFor(data.keep_days)}
         {fromEnv && " Set by OMNIKRUX_AUDIT_KEEP_DAYS in the environment, so it cannot be changed here."}
       </p>

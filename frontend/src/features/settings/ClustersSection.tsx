@@ -50,12 +50,14 @@ export function ClustersSection() {
   const clusters = useClusters();
   const heading = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<Cluster | null>(null);
+  const [importing, setImporting] = useState(false);
+  const toggle = <button type="button" className={h.primary} aria-expanded={importing} onClick={() => setImporting(v => !v)}>Add from a kubeconfig</button>;
 
   return <div id="clusters" role="group" aria-label="Clusters" ref={heading} tabIndex={-1} className={ps.focus}>
-    <SettingsPage title="Clusters" hint="The clusters OmniKrux can reach. Production clusters ask you to type a name before a change.">
+    <SettingsPage title="Clusters" hint="The clusters OmniKrux can reach. Production clusters ask you to type a name before a change." action={(clusters.data ? clusters.data.length > 0 : clusters.isError) ? toggle : undefined}>
     {clusters.isPending && <p className={s.muted}>Loading clusters…</p>}
     {clusters.isError && <p className={s.warning} role="alert">{failure(clusters.error)} <button type="button" data-reads onClick={() => void clusters.refetch()}>Retry clusters</button></p>}
-    {clusters.data?.length === 0 && <SettingsCard><div className={ps.empty}><p>No clusters in OmniKrux yet.</p><p className={ps.hint}>Add one from a kubeconfig below, or connect a cloud account and the Kubernetes app finds its clusters.</p></div></SettingsCard>}
+    {clusters.data?.length === 0 && <SettingsCard><div className={ps.empty}><p>No clusters in OmniKrux yet.</p><p className={ps.hint}>Add one from a kubeconfig, or connect a cloud account and the Kubernetes app finds its clusters.</p>{toggle}</div></SettingsCard>}
     {!!clusters.data?.length && <SettingsCard padded={false}>
       <div role="list" aria-label="Clusters in OmniKrux">
       {clusters.data.map(cluster => <div role="listitem" key={cluster.id} className={ps.row}>
@@ -77,7 +79,7 @@ export function ClustersSection() {
       </div>
     </SettingsCard>}
     <p className={ps.hint}>Who may change things on a cluster is set under <a href="#/settings/people">People and roles</a>.</p>
-    <ImportKubeconfig />
+    <ImportKubeconfig open={importing} />
     {removing && <RemoveClusterDialog cluster={removing} onClose={() => setRemoving(null)} focusAfterRemoval={heading}
       location={location(removing, true)} />}
     </SettingsPage>

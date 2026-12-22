@@ -111,6 +111,17 @@ describe("People and roles", () => {
     expect((await screen.findAllByRole("note")).map(n => n.textContent)).toContain("You have Viewer on OmniKrux. Changes here need Admin. Ask an administrator.");
   });
 
+  it("puts focus back on the row menu after Cancel in a question", async () => {
+    const sent = serve("admin");
+    const more = await screen.findByRole("button", { name: "More for bg-admin" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "End sessions" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Sign bg-admin out everywhere?" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(more));
+    expect(sent).toEqual([]);
+  });
+
   it("ends a person's sessions after a confirmation", async () => {
     const sent = serve("admin");
     fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));
@@ -124,7 +135,10 @@ describe("People and roles", () => {
   it("shows compliance mode as facts and turns it off only with the typed words and a reason", async () => {
     const sent = serve("admin");
     expect(await screen.findByText(/after scan scan-1/)).toBeTruthy();
-    expect(screen.getByText("for ever")).toBeTruthy();
+    expect(screen.getByText("For ever")).toBeTruthy();
+    expect(screen.getByText("Idle timeout")).toBeTruthy();
+    expect(screen.getByText("30 minutes")).toBeTruthy();
+    expect(screen.getByText("When on: 30 minutes or less")).toBeTruthy();
     expect(screen.getByText("ana@example.com")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Turn off compliance mode" });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "moving clusters" } });
