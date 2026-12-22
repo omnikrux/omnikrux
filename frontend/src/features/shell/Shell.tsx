@@ -12,7 +12,7 @@ import { useKeyboardZone } from "../chrome/useKeyboardZone";
 import { ShortcutBar } from "../chrome/ShortcutBar";
 import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
-import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
+import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { usePaletteKeys, type PaletteMode } from "../palette/usePaletteKeys";
@@ -84,8 +84,8 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 }
 
 // The bell loads after the first paint, so the startup bundle does not carry it.
-/** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
-const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
+/** Apps that draw their own islands on the floor. The shell gives every other app one island (Settings, Email, Calendar, Cloud, Compliance and Security all do now). */
+const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops", "settings"]);
 const loadPalette = () => import("../palette/CommandPalette");
 // Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
 const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
@@ -200,6 +200,8 @@ export function Shell() {
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
   const kind = kube && nav.view.page === "kind" ? nav.view.kind : undefined;
+  const dockShown = kube && !noAccess && active.view.page !== "home";
+  const keyBar = (kind && !noAccess) || zone === "logs" || zone === "shell";
   // The assistant's chip shows the app and page; Kubernetes' page is read here, the other apps say theirs with useAssistantContext.
   const page = kube ? tabLabel(active.view, { clusters, kinds }) : undefined;
   const visible = ws.split ? ws.split.map((id) => tabs.find((tab) => tab.id === id)!) : [active];
@@ -403,11 +405,11 @@ export function Shell() {
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {!monitoring && !email && !calendar && !infra && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {!monitoring && !email && !calendar && !infra && current !== "settings" && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
-          <main ref={main} className={s.main} tabIndex={-1} data-page-keys>
+          <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || keyBar || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
             {kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
@@ -448,10 +450,10 @@ export function Shell() {
           </main>
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
           {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow, and in every other app (X30: the dock belongs to Kubernetes). */}
-          <div style={{ display: kube && !noAccess && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
-            <Dock ref={dockRef} emptyHint={kube && (!kind || kind === "pods") ? EMPTY_DOCK : ""} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
+          <div style={{ display: dockShown ? "contents" : "none" }} data-testid="dock-slot">
+            <Dock ref={dockRef} emptyHint="" dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>
-          {((kind && !noAccess) || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
+          {keyBar && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
         </div>
       </div>

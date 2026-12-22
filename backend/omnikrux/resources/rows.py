@@ -186,7 +186,8 @@ def pod_row(pod: dict, cluster_id: str) -> ResourceRow:
         {
             "status": label,
             "status_class": status_class,
-            "ready": f"{sum(1 for cs in containers if cs.get('ready'))}/{len(containers)}",
+            # The total is the pod's own containers: before the kubelet reports any, "0/0" would lie.
+            "ready": f"{sum(1 for cs in containers if cs.get('ready'))}/{len((pod.get('spec') or {}).get('containers') or containers)}",
             "restarts": sum((cs.get("restartCount") or 0) for cs in containers),
             "node": (pod.get("spec") or {}).get("nodeName"),
             "last_restart_at": last_restart,

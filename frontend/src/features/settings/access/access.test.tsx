@@ -36,7 +36,7 @@ function serve(role: "admin" | "viewer", refuseDelete = false, user: Me["user"] 
     if (method === "DELETE" && refuseDelete) return new Response(JSON.stringify({ detail: "You may not do that." }), { status: 403 });
     return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answers[`${method} ${input}`] ?? answers[String(input)] ?? {}), { status: method === "POST" ? 201 : 200 });
   }));
-  render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}>{(["account", "people", "tokens", "sessions", "sign-in", "compliance"] as const).map(page => <AccessSettings key={page} page={page} />)}</SignedIn.Provider></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><SignedIn.Provider value={user}>{(["account", "people", "tokens", "sign-in", "compliance"] as const).map(page => <AccessSettings key={page} page={page} />)}</SignedIn.Provider></QueryClientProvider>);
   return sent;
 }
 
@@ -69,9 +69,9 @@ describe("People and roles", () => {
   it("shows everything read only to someone who is not an admin", async () => {
     serve("viewer");
     await screen.findByText("platform");
-    await screen.findByLabelText(/minutes of no use/);
+    await screen.findByLabelText(/Sign out when not used for/);
     expect(screen.queryByRole("button", { name: /Add grant|Invite a person|Create token|Set up|Save timeouts|More for/ })).toBeNull();
-    expect(screen.getByLabelText(/minutes of no use/)).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText(/Sign out when not used for/)).toHaveProperty("disabled", true);
   });
 
   it("saves an edited grant by adding the new one, then removing the old one", async () => {

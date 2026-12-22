@@ -25,14 +25,13 @@ function conditionLabel(type: string): string {
 const NODE_PROBLEMS = new Set(["MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable"]);
 const MARK = { ok: "✓", bad: "✕", warn: "?" };
 
+// Failing conditions go first; a node pressure that is True is failing, a False one is clear.
+const toneOf = (c: Condition, problem: boolean): keyof typeof MARK => (c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
+
 function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey: string }) {
   return (
     <ul className={d.conds} aria-label="Conditions">
-      {conditions.map((c) => {
-        const problem = kindKey === "nodes" && NODE_PROBLEMS.has(c.type);
-        const tone = c.status === "True" ? (problem ? "bad" : "ok")
-          : c.status === "False" ? (problem ? "ok" : "bad")
-          : "warn";
+      {conditions.map((c) => ({ c, problem: kindKey === "nodes" && NODE_PROBLEMS.has(c.type) })).map((x) => ({ ...x, tone: toneOf(x.c, x.problem) })).sort((a, b) => Number(a.tone === "ok") - Number(b.tone === "ok")).map(({ c, problem, tone }) => {
         const label = conditionLabel(c.type);
         // A clear pressure reads "No memory pressure", so a green tick is never read as the problem.
         const shown = !problem || tone !== "ok" ? label
@@ -45,7 +44,7 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
         return (
           <li
             key={c.type}
-            className={d.cond}
+            className={`${d.cond}${tone !== "ok" && why ? ` ${d.failing}` : ""}`}
             data-status={c.status}
             data-tone={tone}
             aria-label={problem ? `${label}: ${state}` : undefined}
@@ -53,6 +52,7 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
           >
             <span className={d.mark} aria-hidden="true">{MARK[tone]}</span>
             <span data-status={c.status}>{shown}</span>
+            {tone !== "ok" && why && <span className={d.why}>{why}</span>}
           </li>
         );
       })}

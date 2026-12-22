@@ -313,3 +313,12 @@ def test_parse_ts_naive_is_utc():
 
     assert parse_ts("2024-01-01") == datetime(2024, 1, 1, tzinfo=UTC)
     assert parse_ts("2024-01-01T10:00:00+02:00") == datetime(2024, 1, 1, 8, 0, tzinfo=UTC)
+
+
+def test_a_pod_that_has_not_started_says_zero_of_its_containers_not_zero_of_zero():
+    pod = {
+        "metadata": {"name": "p", "namespace": "ns"},
+        "spec": {"containers": [{"name": "a"}, {"name": "b"}]},
+        "status": {"phase": "Pending"},
+    }
+    assert pod_row(pod, "c1").columns["ready"] == "0/2"

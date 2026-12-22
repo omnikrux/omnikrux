@@ -9,6 +9,7 @@ import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
+import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
@@ -31,7 +32,7 @@ const isSecurity = (page: Page["page"]): page is (typeof SECURITY)[number] | typ
 function Iso({ id }: { id: string }) { return <span className={s.fw} data-fw="iso">A.{id}</span>; }
 function Soc({ id }: { id: string }) { return <span className={s.fw} data-fw="soc2">{id}</span>; }
 
-const title = <header className={s.top}><h1>Compliance</h1></header>;
+const title = <h1 className={s.sr}>Compliance</h1>;
 // The company's records that have no page of their own.
 const OWN_PAGE = new Set(["risk", "audit-period", "soa"]);
 
@@ -56,28 +57,19 @@ function Full() {
   const at = pageOf(hash);
   useAssistantContext({ app: "compliance", page: at.page });
   const { summary } = useSecops();
-  const here = (...pages: Page["page"][]) => pages.includes(at.page) ? "page" as const : undefined;
+  const link = (id: string, label: string, count?: number): TabPage => ({ id, label, href: id === "overview" ? "#/compliance" : `#/compliance/${id}`, count });
+  const groups: TabGroup[] = [
+    { name: "Overview", pages: [link("overview", "Overview")] },
+    { name: "Work", pages: [link("mine", "My tasks"), link("risks", "Risks"), link("records", "Records"), link("audits", "Audits")] },
+    { name: "Library", pages: [link("controls", "Controls", library.data?.controls.length), link("policies", "Policies"), link("soa", "Applicability"), link("evidence", "Evidence")] },
+    { name: "Security findings", pages: [...(summary ? [link(SUMMARY, "Summary")] : []), ...SECURITY.map(p => link(p, SECURITY_TITLE[p]))] },
+    ...(auditor || operator ? [{ name: "Who has access", pages: ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => link(p, ACCESS_TITLE[p])) }] : []),
+  ];
   return (
     <div className={s.app}>
       {title}
       <div className={s.body}>
-        <nav className={`${s.island} ${s.side}`} aria-label="Compliance menu">
-          <a href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
-          <a href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
-          <h3>Management system</h3>
-          <a href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b>{library.data.controls.length}</b>}</a>
-          <a href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
-          <a href="#/compliance/policies" aria-current={here("policies")}>Policies</a>
-          <a href="#/compliance/records" aria-current={here("records")}>Records</a>
-          <a href="#/compliance/soa" aria-current={here("soa")}>Applicability</a>
-          <a href="#/compliance/evidence" aria-current={here("evidence")}>Evidence</a>
-          <a href="#/compliance/audits" aria-current={here("audits")}>Audits</a>
-          <h3>Security</h3>
-          {summary && <a href={`#/compliance/${SUMMARY}`} aria-current={here(SUMMARY)}>Summary</a>}
-          {SECURITY.map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{SECURITY_TITLE[p]}</a>)}
-          {(auditor || operator) && <h3>Access</h3>}
-          {ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => <a key={p} href={`#/compliance/${p}`} aria-current={here(p)}>{ACCESS_TITLE[p]}</a>)}
-        </nav>
+        <PageTabs label="Compliance sections" current={at.page === "scan" ? "overview" : at.page === "control" ? "controls" : at.page} groups={groups} />
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
             : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine />

@@ -1,15 +1,19 @@
 /* Facts are wider than a pod's (values such as "2 desired, 2 updated, 2 ready" read on one line). */
 .grid.three {
-  grid-template-columns: 320px minmax(0, 1fr) 290px;
+  grid-template-columns: 320px minmax(0, 1fr) 380px;
 }
 
 /* Without sections the facts take the room the middle column would have had. */
 .grid.two {
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr) 380px;
 }
 
-@container (max-width: 920px) {
-  .grid.three, .grid.two { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 1120px) {
+  .grid.three { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 800px) {
+  .grid.two { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Fields wrap in pairs so a dt and its dd stay in the key/value grid. */
@@ -32,7 +36,7 @@
   margin: 0 0 8px;
   color: var(--ink);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .count {

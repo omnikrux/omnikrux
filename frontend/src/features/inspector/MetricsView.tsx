@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import type { CSSProperties } from "react";
 import { getJson } from "../../api/http";
 import type { ContainerUsage, NodeMetrics, PodMetrics } from "../../api/types";
 import { hiddenWhy, METRICS_POLL_MS, useJudged } from "../../api/useMetrics";
 import { formatCpu, formatMemory, formatWindow, fraction, HOT_AT } from "../metrics/format";
-import { Meter } from "../metrics/Meter";
 import { formatAge } from "../territories/model";
 import { ResizableInspectorTable } from "./ResizableInspectorTable";
 import { useCan } from "../../api/useCan";
@@ -33,40 +33,49 @@ function usePodMetrics(clusterId: string, ns: string, name: string) {
   });
 }
 
-function pair(request: number | null, limit: number | null, fmt: (n: number) => string): string {
-  const parts = [request ? `request ${fmt(request)}` : null, limit ? `limit ${fmt(limit)}` : null].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : "no request or limit";
+/**
+ * One resource: the number on the right, a 160px bar against the limit with a tick where the
+ * request sits, and the request and limit named under it. Without a limit there is nothing to
+ * measure against, so no bar, only the number and "No limit set".
+ */
+function Gauge({
+  used, request, limit, fmt, stale, title, limitWord = "limit", none = "No limit set",
+}: {
+  used: number; request: number | null; limit: number | null; fmt: (n: number) => string;
+  stale: boolean; title?: string; limitWord?: string; none?: string;
+}) {
+  const frac = fraction(used, limit);
+  const hot = frac !== null && frac >= HOT_AT;
+  const mark = request && limit ? Math.min(97, Math.round((request / limit) * 100)) : null;
+  const named = [request ? `request ${fmt(request)}` : null, limit ? `${limitWord} ${fmt(limit)}` : null].filter(Boolean).join(" · ");
+  return (
+    <div className={`${k.gauge}${hot ? ` ${k.hot}` : ""}${stale ? ` ${k.stale}` : ""}`} title={title}>
+      <div className={k.gaugeRow}>
+        <span className={k.num}>{fmt(used)}</span>
+        {frac === null ? (
+          <span className={k.none}>{none}</span>
+        ) : (
+          <i
+            className={k.bar}
+            style={{ "--v": `${Math.min(100, Math.round(frac * 100))}%`, "--m": mark === null ? undefined : `${mark}%` } as CSSProperties}
+            role={hot ? "img" : undefined}
+            aria-label={hot ? "near its limit" : undefined}
+            aria-hidden={hot ? undefined : true}
+          />
+        )}
+      </div>
+      {named && <div className={k.ctx}>{named}</div>}
+    </div>
+  );
 }
 
 function ContainerRow({ c, stale, staleTitle }: { c: ContainerUsage; stale: boolean; staleTitle: string }) {
-  const cpuBasis = c.cpu_limit_m ?? c.cpu_request_m;
-  const memBasis = c.memory_limit_b ?? c.memory_request_b;
-  const cpuFrac = fraction(c.cpu_m, cpuBasis);
-  const memFrac = fraction(c.memory_b, memBasis);
-  const bytes = (n: number) => formatMemory(n);
+  const title = stale ? staleTitle : undefined;
   return (
     <tr>
       <td className={k.name}>{c.name}</td>
-      <td>
-        <Meter
-          text={formatCpu(c.cpu_m)}
-          frac={cpuFrac}
-          hot={c.cpu_limit_m !== null && cpuFrac !== null && cpuFrac >= HOT_AT}
-          stale={stale}
-          title={stale ? staleTitle : undefined}
-        />
-        <div className={k.ctx}>{pair(c.cpu_request_m, c.cpu_limit_m, formatCpu)}</div>
-      </td>
-      <td>
-        <Meter
-          text={formatMemory(c.memory_b, c.memory_limit_b)}
-          frac={memFrac}
-          hot={c.memory_limit_b !== null && memFrac !== null && memFrac >= HOT_AT}
-          stale={stale}
-          title={stale ? staleTitle : undefined}
-        />
-        <div className={k.ctx}>{pair(c.memory_request_b, c.memory_limit_b, bytes)}</div>
-      </td>
+      <td><Gauge used={c.cpu_m} request={c.cpu_request_m} limit={c.cpu_limit_m} fmt={formatCpu} stale={stale} title={title} /></td>
+      <td><Gauge used={c.memory_b} request={c.memory_request_b} limit={c.memory_limit_b} fmt={(n) => formatMemory(n)} stale={stale} title={title} /></td>
     </tr>
   );
 }
@@ -93,16 +102,17 @@ export function MetricsView({ clusterId, ns, name, podStatus }: { clusterId: str
   const staleTitle = `Measured ${formatAge(m.at, new Date(now))} ago; metrics-server has nothing newer.`;
   return (
     <div className={k.mv}>
+      <div className={`${k.foot}${m.stale ? ` ${k.stale}` : ""}`} title={m.stale ? staleTitle : undefined}>
+        <b className={k.hd}>Usage</b>
+        Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
+        {m.stale && ". metrics-server has nothing newer."}
+        {explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>}
+      </div>
       <ResizableInspectorTable tableKey="inspector:pod-metrics" columns={POD_COLUMNS} className={k.t} view={`${clusterId}/${ns}/${name}`}>
         <tbody>
           {m.containers.map((c) => <ContainerRow key={c.name} c={c} stale={m.stale} staleTitle={staleTitle} />)}
         </tbody>
       </ResizableInspectorTable>
-      <div className={`${k.foot}${m.stale ? ` ${k.stale}` : ""}`} title={m.stale ? staleTitle : undefined}>
-        Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
-        {m.stale && ". metrics-server has nothing newer."}
-        {explore && <> <a href={podExploreHash(ns, name)}>Open in Monitoring</a></>}
-      </div>
     </div>
   );
 }
@@ -114,11 +124,6 @@ function useNodeMetrics(clusterId: string, name: string) {
     refetchInterval: METRICS_POLL_MS,
     retry: false,
   });
-}
-
-function capacityLine(allocatable: number | null, capacity: number | null, fmt: (n: number) => string): string {
-  const parts = [allocatable ? `allocatable ${fmt(allocatable)}` : null, capacity ? `capacity ${fmt(capacity)}` : null].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : "the node reports no allocatable amount";
 }
 
 /**
@@ -136,38 +141,31 @@ export function NodeMetricsView({ clusterId, name }: { clusterId: string; name: 
     return <div className={s.state} role="status"><span>{m.message ?? "Metrics aren't available for this node."}</span></div>;
   }
   const staleTitle = `Measured ${formatAge(m.at, new Date(now))} ago; metrics-server has nothing newer.`;
-  const cpuFrac = fraction(m.cpu_m, m.allocatable_cpu_m);
-  const memFrac = fraction(m.memory_b, m.allocatable_memory_b);
   return (
     <div className={k.mv}>
+      <div className={`${k.foot}${m.stale ? ` ${k.stale}` : ""}`} title={m.stale ? staleTitle : undefined}>
+        <b className={k.hd}>Usage</b>
+        Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
+        {m.stale && ". metrics-server has nothing newer."}
+      </div>
       <ResizableInspectorTable tableKey="inspector:node-metrics" columns={NODE_COLUMNS} className={k.t} view={`${clusterId}/${name}`}>
         <tbody>
           <tr>
             <td className={k.name}>CPU</td>
             <td>
-              <Meter text={formatCpu(m.cpu_m)} frac={cpuFrac} hot={cpuFrac !== null && cpuFrac >= HOT_AT} stale={m.stale} title={m.stale ? staleTitle : undefined} />
-              <div className={k.ctx}>{capacityLine(m.allocatable_cpu_m, m.capacity_cpu_m, formatCpu)}</div>
+              <Gauge used={m.cpu_m} request={null} limit={m.allocatable_cpu_m} limitWord="allocatable" none="The node reports no allocatable amount" fmt={formatCpu} stale={m.stale} title={m.stale ? staleTitle : undefined} />
+              <div className={k.ctx}>{m.capacity_cpu_m ? `capacity ${formatCpu(m.capacity_cpu_m)}` : ""}</div>
             </td>
           </tr>
           <tr>
             <td className={k.name}>Memory</td>
             <td>
-              <Meter
-                text={formatMemory(m.memory_b, m.allocatable_memory_b)}
-                frac={memFrac}
-                hot={memFrac !== null && memFrac >= HOT_AT}
-                stale={m.stale}
-                title={m.stale ? staleTitle : undefined}
-              />
-              <div className={k.ctx}>{capacityLine(m.allocatable_memory_b, m.capacity_memory_b, (n) => formatMemory(n))}</div>
+              <Gauge used={m.memory_b} request={null} limit={m.allocatable_memory_b} limitWord="allocatable" none="The node reports no allocatable amount" fmt={(n) => formatMemory(n)} stale={m.stale} title={m.stale ? staleTitle : undefined} />
+              <div className={k.ctx}>{m.capacity_memory_b ? `capacity ${formatMemory(m.capacity_memory_b)}` : ""}</div>
             </td>
           </tr>
         </tbody>
       </ResizableInspectorTable>
-      <div className={`${k.foot}${m.stale ? ` ${k.stale}` : ""}`} title={m.stale ? staleTitle : undefined}>
-        Measured {formatAge(m.at, new Date(now))} ago over {formatWindow(m.window_s)}
-        {m.stale && ". metrics-server has nothing newer."}
-      </div>
     </div>
   );
 }

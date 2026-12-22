@@ -53,8 +53,9 @@ interface Props {
   /** A change tool's key pressed on the row; run once, then `onIntentDone`. */
   intent?: ToolIntent | null;
   onIntentDone?: () => void;
-  onOpenLogs?: (row: ResourceRow) => void;
-  onOpenShell?: (row: ResourceRow) => void;
+  /** `previous` and `container` come from a container card; the rest open the row's default. */
+  onOpenLogs?: (row: ResourceRow, previous?: boolean, container?: string) => void;
+  onOpenShell?: (row: ResourceRow, container?: string) => void;
   /** A shell on the pod's node (the dock asks first, then starts a node-shell pod). */
   onNodeShell?: (row: ResourceRow, node: string) => void;
   /** Logs of every pod the owner selects. */
@@ -216,6 +217,9 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
             onLink={onLink}
             onNodeShell={onNodeShell && ((node) => onNodeShell(row, node))}
             onOwnerLogs={onOwnerLogs && ((owner) => onOwnerLogs(row, owner))}
+            onContainerLogs={onOpenLogs && ((container, previous) => onOpenLogs(row, previous, container))}
+            onContainerShell={onOpenShell && ((container) => onOpenShell(row, container))}
+            shellOff={shellDenied}
           />
           <Across from="kubernetes" object={acrossOf(row)} />
         </>
@@ -226,7 +230,7 @@ function PodInspector({ row, expectedUid, provider, verbs = NO_VERBS, intent, on
         <Loaded q={describe}>
           {(d) => (
             <div className={s.events}>
-              <EventsTable events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
+              <EventsTable wide events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
             </div>
           )}
         </Loaded>
@@ -316,7 +320,7 @@ function ResourceInspector({ row, provider, kindKey, verbs = NO_VERBS, intent, o
         <Loaded q={describe}>
           {(d) => (
             <div className={s.events}>
-              <EventsTable events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
+              <EventsTable wide events={d.events} error={d.events_error} view={JSON.stringify([row.cluster_id, row.uid])} />
             </div>
           )}
         </Loaded>
@@ -371,6 +375,25 @@ function Frame({
   const sectionRef = useRef<HTMLElement>(null);
   /** The element inside the details that last had focus, until focus moves elsewhere on the page. */
   const lastInside = useRef<Element | null>(null);
+
+  // When the table gets shorter (the dock opens or is dragged), the open row goes to the top so the details keep the room.
+  // shortcut: reads the first scrolling ancestor, a table that scrolls on its own would need its own hook.
+  useEffect(() => {
+    const open = sectionRef.current?.closest<HTMLElement>('[role="row"]');
+    let box = open?.parentElement ?? null;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!open || !box || typeof ResizeObserver === "undefined") return;
+    let height = box.clientHeight;
+    const watch = new ResizeObserver(() => {
+      // The details sit in the row after the object's own row; the sticky column heads take the first rows of the box.
+      const row = open.previousElementSibling ?? open;
+      const heads = box.querySelector<HTMLElement>('[role="rowgroup"]')?.offsetHeight ?? 0;
+      if (box.clientHeight < height) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - heads;
+      height = box.clientHeight;
+    });
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
 
   // Every render, two reads: focus that went with an element inside the details is put back.
   useLayoutEffect(() => {

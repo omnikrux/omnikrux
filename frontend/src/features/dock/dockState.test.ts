@@ -294,10 +294,12 @@ describe("follow and pinned logs", () => {
 describe("dock height", () => {
   it("dock height clamps and survives storage errors", () => {
     expect(clampHeight(50, 1000)).toBe(MIN_HEIGHT);
-    expect(clampHeight(900, 1000)).toBe(700);
+    expect(clampHeight(900, 1000)).toBe(550);
+    expect(clampHeight(0, 1000)).toBe(280); // not chosen: 28% of the window
+    expect(clampHeight(0, 500)).toBe(180); // at least 180 px
     expect(clampHeight(400, 1000)).toBe(400);
     expect(clampHeight(400, 100)).toBe(MIN_HEIGHT); // a tiny window still gets the minimum
-    expect(run(start(), { type: "resize", height: 5000, viewport: 800 }).height).toBe(560);
+    expect(run(start(), { type: "resize", height: 5000, viewport: 800 }).height).toBe(440);
     expect(run(start(), { type: "resize", height: 10, viewport: 800 }).height).toBe(MIN_HEIGHT);
 
     saveHeight(420);

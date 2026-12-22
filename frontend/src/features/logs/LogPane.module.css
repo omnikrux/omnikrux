@@ -16,12 +16,42 @@
   font-size: 13px;
 }
 
+/* Identity and toolbar: two rows, or one row from 1280 wide (path and container, search, buttons). */
+.top {
+  flex: none;
+  min-width: 0;
+}
+
+@media (min-width: 1280px) {
+  .top {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--rule);
+  }
+  .top .head {
+    flex: 0 1 38%;
+    padding-bottom: 0;
+  }
+  .top .bar {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+    border-bottom: 0;
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+  .top .search {
+    flex: 1 1 160px;
+  }
+}
+
 /* ---------- identity: provider, cluster / namespace / pod (container) ---------- */
 .head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
   padding: 7px 12px 0;
   white-space: nowrap;
@@ -29,13 +59,15 @@
 
 .where {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 220px;
 }
 
 .path {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -49,14 +81,32 @@
 .pick {
   flex: none;
   height: 26px;
-  max-width: 220px;
-  padding: 0 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 26px 0 8px;
   border: 1px solid var(--rule);
   border-radius: 7px;
-  background: var(--surf);
+  appearance: none;
+  background: var(--surf) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a93a6' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
   color: var(--ink);
   font: inherit;
+  text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.lvlErr {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.lvlWarn {
+  color: var(--warn);
+  font-weight: 700;
 }
 
 .btn {
@@ -148,13 +198,13 @@
   background: var(--surf-2);
   color: var(--ink-2);
   font: inherit;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 
 .case {
   padding: 0 5px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -229,7 +279,7 @@
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 /* Why the follow log still shows its last pod. Empty, it stays in the page (so the next note is
@@ -272,7 +322,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--log-ink);
 }
 
