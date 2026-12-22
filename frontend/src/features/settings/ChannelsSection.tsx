@@ -13,6 +13,8 @@ export const clock = (iso: string) => {
   const at = new Date(iso), time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 };
+/** A test time always carries its date, so a row never reads as "today" by omission. */
+const stamp = (iso: string) => { const at = new Date(iso); return `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}`; };
 export const channelName = (ch: Channel) => ch.builtin ? "OmniKrux (always on)" : ch.name;
 
 function RemoveChannel({ channel, onClose, onRemoved, focusAfter }: { channel: Channel; onClose: () => void; onRemoved: () => void; focusAfter: React.RefObject<HTMLElement | null> }) {
@@ -41,8 +43,8 @@ function LastTest({ ch, fresh }: { ch: Channel; fresh?: ChannelResult }) {
   const own = !!fresh && !(fresh.sent_at && ch.last_sent_at && ch.last_sent_at >= fresh.sent_at);
   const ok = own ? fresh!.ok : ch.last_ok, message = own ? fresh!.message : ch.last_message;
   const at = (own && fresh!.sent_at) || ch.last_sent_at;
-  if (ok === null || ok === undefined) return <span className={s.chip}>Never tested</span>;
-  return <><span className={`${s.chip} ${ok ? s.ok : s.bad}`}>{ok ? "Delivered" : "Failed"}</span> <span className={s.sm}>{at ? clock(at) : ""}{!ok && message ? ` ${message}` : ""}</span></>;
+  if (ok === null || ok === undefined) return <span className={s.chip}>Not tested yet</span>;
+  return <><span className={`${s.chip} ${ok ? s.ok : s.bad}`}>{ok ? "Delivered" : "Failed"}</span><span className={s.sm}>{at ? stamp(at) : ""}{!ok && message ? ` ${message}` : ""}</span></>;
 }
 
 /** Settings, Channels: where reminders and alerts go. One is the default; each can be tested. */
@@ -74,8 +76,8 @@ export function ChannelsSection() {
     {q.data && <SettingsCard padded={false}><div role="list" aria-label="Channels">{q.data.channels.map(ch => <div key={ch.id} role="listitem" className={ps.row}>
       <div className={ps.label}>{channelName(ch)}
         <small>{KIND_NAMES[ch.kind]}{ch.kind === "ntfy" && ch.settings.topic ? ` · ${ch.settings.server}/${ch.settings.topic}` : ""}</small></div>
-      <span className={ps.control}>
-        <LastTest ch={ch} fresh={fresh[ch.id]} />
+      <span className={s.chStatus}><LastTest ch={ch} fresh={fresh[ch.id]} /></span>
+      <span className={`${ps.control} ${s.chActs}`}>
         {ch.id === q.data.default_id ? <span className="okx-badge okx-badge--plain">Default</span>
           : <button type="button" className={s.btn} aria-label={`Make ${channelName(ch)} the default`} onClick={() => void makeDefault(ch.id)}>Make default</button>}
         <button type="button" className={s.btn} disabled={testing === ch.id} aria-label={`Send test to ${channelName(ch)}`} onClick={() => void test(ch)}>{testing === ch.id ? "Sending…" : "Send test"}</button>

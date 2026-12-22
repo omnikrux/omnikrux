@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { KindInfo } from "../../api/types";
-import { useSignedIn } from "../../api/session";
-import { useAnyGrant, useCan } from "../../api/useCan";
+import { useMe, useSignedIn } from "../../api/session";
+import { anyGrant, useAnyGrant, useCan } from "../../api/useCan";
 import { MENU, HUB_ONLY, JOINED, FIND_ALSO } from "./menu";
 import { parseHash, settingsHash, SETTINGS_TABS, type HubSection, type SettingsTab } from "../../route";
 import { useHubApps } from "../shell/hubApps";
@@ -99,7 +99,10 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
     if (p === "mail-accounts") return access || emails || calendars; // the hub lists accounts to these only
     return access || !HUB_ONLY.includes(p);
   };
-  const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => shown(id))] as const).filter(([, items]) => items.length);
+  // An app page is listed only to a person who has a role on that app; one asked for by address still shows its who-to-ask notice.
+  const grants = useMe().data?.grants;
+  const listed = (p: SettingsTab) => shown(p) && (!isAppPage(p) || !grants || anyGrant(grants, p) || p === asked);
+  const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => listed(id))] as const).filter(([, items]) => items.length);
   const current = asked && shown(asked) ? asked : menu[0][1][0][0];
   const panel = useRef<HTMLDivElement>(null);
   const locked = ADMIN_PAGES.includes(current) && !admin;

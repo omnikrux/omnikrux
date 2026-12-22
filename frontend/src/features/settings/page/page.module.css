@@ -54,3 +54,4 @@ button.more { display: inline-flex; align-items: center; justify-content: center
 .focus:focus { outline: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .full { flex-basis: 100%; }
+.field textarea { max-width: none; }
