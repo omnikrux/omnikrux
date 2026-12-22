@@ -113,7 +113,7 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
       {accounts.map((a) => (
         <div key={a.id} className={s.account}>
           <button type="button" className={`${s.nav} ${accountColour(accounts, a.id)}`} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })} {...target(a, a.folders.find((f) => f.role === "inbox"))}>
-            <span className={s.acct}><i className={s.dot} aria-hidden="true" /><span className={s.name} title={a.address}>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
+            <span className={s.acct}><i className={s.dot} data-bad={a.status.problem || a.status.stale || isExpired(a) ? "true" : undefined} aria-hidden="true" />{(a.status.problem || a.status.stale) && !isExpired(a) && <span className={s.srOnly}>Not reachable. </span>}<span className={s.name} title={a.address}>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
           </button>
           <span className={s.dim}>{updatedText(a, now) ?? ""}</span>
           {!isExpired(a) && systemFolders(a).map((f) => folderRow(a, f, s.sub))}

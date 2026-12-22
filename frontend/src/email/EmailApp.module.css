@@ -261,3 +261,8 @@
 .jobButtons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .jobButtons .discard { margin-left: auto; }
 .jobsHead { margin: 0 0 8px; color: var(--ink-3); }
+.searchWide { flex: 1 1 100%; }
+.chipX { margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--okx-text-muted); font: inherit; cursor: pointer; }
+.chipX:hover, .chipX:focus-visible { color: var(--okx-text); }
+.dot[data-bad] { background: transparent; box-shadow: inset 0 0 0 2px var(--okx-danger); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

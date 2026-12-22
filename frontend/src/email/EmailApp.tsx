@@ -31,7 +31,7 @@ const FIELD: Partial<Record<MailAction, ["unread" | "flagged", boolean]>> = { re
 const ARRIVE_MS = 120000;
 type Arrival = { c: Conversation; folder: string; at: number };
 const prefix = (p: string, subject: string) => `${p} ${subject.replace(/^((re|fwd?):\s*)+/i, "").trim()}`.trim();
-const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S+)/gi)].map((m) => `${m[1].toLowerCase()}: ${m[2].replace(/"/g, "")}`);
+const chips = (q: string) => [...q.matchAll(/\b(from|to|subject|has):("[^"]+"|\S+)/gi)].map((m) => ({ raw: m[0], label: `${m[1].toLowerCase()}: ${m[2].replace(/"/g, "")}` }));
 type Page = { conversations: Conversation[]; next: string | null; syncing?: boolean; problems: { account_id: string; code: string; message: string }[] };
 type ListData = InfiniteData<Page, string | undefined>;
 
@@ -509,6 +509,7 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
     );
     const name = view.kind === "folder" ? accounts.find((a) => a.id === view.account)?.folders.find((f) => f.folder_id === view.folder)?.name ?? "this folder" : view.kind === "inbox" ? "your inbox" : view.kind === "drafts" ? "Drafts" : view.kind === "flagged" ? "Flagged" : view.kind;
     if (syncing) return <div className={s.empty} role="status"><p>Syncing {name}…</p></div>;
+    if (searching && failedSearch.length) return <div className={s.empty}><p>Nothing found in the mailboxes that could be searched.</p></div>;
     return <div className={s.empty}><p>{searching ? "No conversation matches." : `No mail in ${name}`}</p></div>;
   };
 
@@ -545,22 +546,31 @@ export default function EmailApp({ onOpenSettings, onOpenAppSettings }: EmailApp
                   return <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}>{t === "all" ? "All" : t === "unread" ? `Unread${n ? ` ${n}` : ""}` : "Flagged"}</button>;
                 })}
               </div>
-              <form role="search" className={s.search} onSubmit={(e) => { e.preventDefault(); setSearch(typed.trim()); setSelected(null); }}>
+              <form role="search" className={searchFocus ? `${s.search} ${s.searchWide}` : s.search} onSubmit={(e) => { e.preventDefault(); setSearch(typed.trim()); setSelected(null); }}>
                 <input ref={box} onFocus={() => setSearchFocus(true)} onBlur={() => setSearchFocus(false)} type="search" aria-label="Search mail" placeholder="Search mail" value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setSearch(""); }} />
                 <kbd>/</kbd>
               </form>
             </div>}
             {searching && (
               <div className={s.chips}>
-                {chips(search).map((c) => <span key={c} className={s.chip}>{c}</span>)}
+                {chips(search).map((c) => (
+                  <span key={c.raw} className={s.chip}>{c.label}
+                    <button type="button" className={s.chipX} aria-label={`Remove ${c.label}`} onClick={() => { const q = search.replace(c.raw, " ").replace(/\s+/g, " ").trim(); setTyped(q); setSearch(q); }}>×</button>
+                  </span>
+                ))}
                 <span className={s.chip}>Account: {view.account ? accounts.find((a) => a.id === view.account)?.address : "all"}</span>
                 {rows.length > 0 && <span className={s.dim} role="status">{rows.length} {rows.length === 1 ? "conversation matches" : "conversations match"}</span>}
               </div>
             )}
             {searchFocus && !searching && typed === "" && <p className={s.hint}>Try from:, to:, subject:, has:attachment</p>}
-            {failedSearch.map((p) => <p key={p.account_id} className={s.error} role="alert">{p.message}</p>)}
+            {failedSearch.map((p) => (
+              <p key={p.account_id} className={s.error} role="alert">
+                {searching ? `${accounts.find((a) => a.id === p.account_id)?.address ?? "A mailbox"} could not be searched. ` : ""}{p.message}{" "}
+                <button type="button" className={s.link} onClick={() => void list.refetch()}>Try again</button>
+              </p>
+            ))}
             {rows.length === 0 ? empty() : (
-              <ConversationList accounts={accounts} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
+              <ConversationList accounts={accounts} snoozed={view.kind === "snoozed" && !searching} toColumn={view.kind === "drafts" || folderRole === "sent"} rows={rows} now={now} selected={selected ? keyOf(selected) : null}
                 mixed={!view.account && accounts.length > 1} onDrag={view.kind === "drafts" || needs ? undefined : setDragging}
                 onSelect={(c) => (view.kind === "drafts" ? void openDraft(c) : select(c))}
                 onMore={list.hasNextPage ? () => void list.fetchNextPage() : undefined} moreLoading={list.isFetchingNextPage} moreError={list.isFetchNextPageError ? words(list.error) : null} />

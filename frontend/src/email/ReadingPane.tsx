@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, type Conversation, type MailAccount, type MailAction, type MailMessage } from "./api";
+import { api, type Conversation, type MailAccount, type MailFolder, type MailAction, type MailMessage } from "./api";
 import { accountColour } from "./FolderPane";
 import type { Outgoing } from "./Compose";
 import { Confirm } from "./Confirm";
@@ -96,7 +96,16 @@ export function ReadingPane({ conversation, account, inTrash, inFolder, onBack, 
   // a mail to yourself sits in Inbox and Sent: the second copy with the same content is not shown again
   const messages = thread.data.messages.filter((m, i, all) => !all.slice(0, i).some((o) => o.from_addr === m.from_addr && o.sent_at === m.sent_at && o.text === m.text && o.html === m.html && o.to.join() === m.to.join()));
   const last = messages.at(-1)!;
-  const others = account.folders.filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts" && !(inFolder && f.folder_id === inFolder));
+  const all = account.folders, byId = new Map(all.map((f) => [f.folder_id, f]));
+  const pathOf = (f: MailFolder, seen = new Set<string>()): string => {
+    const up = f.parent && !seen.has(f.parent) ? byId.get(f.parent) : undefined;
+    return up ? `${pathOf(up, seen.add(f.folder_id))} / ${f.name}` : f.name;
+  };
+  // a folder inside another shows its parent ("Projects / Alpha") and stands right after it
+  const tree = (up: string | null, seen: string[]): MailFolder[] => all.filter((f) => (f.parent && byId.has(f.parent) ? f.parent : null) === up && !seen.includes(f.folder_id))
+    .flatMap((f) => [f, ...tree(f.folder_id, [...seen, f.folder_id])]);
+  const others = tree(null, []).filter((f) => f.role !== "label" && f.role !== "snoozed" && f.role !== "drafts" && !(inFolder && f.folder_id === inFolder))
+    .map((f) => ({ ...f, name: pathOf(f) }));
   // a sent mail the provider has not listed yet has no provider id: nothing can be done to it until it syncs
   const unsynced = conversation.message_ids.some((id) => id.startsWith("omnikrux-sent:"));
   const wait = unsynced ? "This mail has just been sent. It can be changed once it has synced." : undefined;
