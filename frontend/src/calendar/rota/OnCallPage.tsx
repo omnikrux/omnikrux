@@ -151,7 +151,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
     ...maint.map(w => ({ w, from: ms(w.starts_at), to: ms(w.ends_at) })),
     ...freezes.map(w => ({ w, from: dayStart(w.start_date), to: dayStart(addDays(w.end_date, 1)) })),
   ].sort((x, y) => x.from - y.from || y.to - x.to);
-  const winRows = packRows(winBars);
+  // A bar too short to hold its name keeps room for the name beside it, so two names never print over each other.
+  const winRows = packRows(winBars.map(x => ({ from: x.from, to: Math.max(x.to, x.from + (hi - lo) * 0.3) })));
   const WIN_LANES = 3;
   const hiddenWins = winBars.filter((_, i) => winRows[i] >= WIN_LANES).length;
   const winLanes = Math.max(1, Math.min(allLanes ? 99 : WIN_LANES, winRows.length ? Math.max(...winRows) + 1 : 1));
