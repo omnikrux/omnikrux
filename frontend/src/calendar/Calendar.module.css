@@ -75,14 +75,11 @@
 .cell[data-today="true"] span { background: var(--okx-accent); color: var(--okx-bg); font-weight: 700; }
 .cell[aria-current="date"]:not([data-today="true"]) span { box-shadow: inset 0 0 0 1px var(--okx-focus); }
 .grp { padding: 14px 6px 6px; font-size: 12px; font-weight: 600; color: var(--okx-text-faint); }
-.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .chip { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--okx-border-strong); background: none; font: 13px var(--okx-font-ui); color: var(--okx-text-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .chip:hover { color: var(--okx-text); }
 .chip[aria-pressed="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: 12px; }
 .chips .chip[aria-pressed="true"] { background: var(--okx-text); color: var(--okx-bg); border-color: transparent; }
-.sw { display: flex; align-items: center; gap: 10px; font-size: 13.5px; padding: 10px 6px 2px; color: var(--okx-text-muted); }
-.sw input { margin-left: auto; }
 .filterGroup { display: grid; gap: 2px; }
 .acc { font-size: 12px; color: var(--okx-text-faint); padding: 10px 6px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl { display: flex; align-items: center; gap: 10px; padding: 6px; font-size: 13.5px; border-radius: 8px; cursor: pointer; }
@@ -100,8 +97,6 @@
 .dayHead { padding: 0 8px 8px; display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 500; color: var(--okx-text-muted); }
 .dayHead b { font-size: 20px; font-weight: 600; color: var(--okx-text); font-variant-numeric: tabular-nums; }
 .dayHead[data-today="true"] b { color: var(--okx-bg); background: var(--okx-accent); border-radius: 50%; width: 32px; height: 32px; display: inline-grid; place-items: center; font-size: 16px; }
-.bandRow { display: grid; grid-template-columns: 56px repeat(var(--nd, 7), minmax(0, 1fr)); gap: 3px 4px; padding: 6px 0; border-top: 1px solid var(--okx-border); grid-auto-rows: minmax(22px, auto); align-items: start; }
-.bandRow:empty { display: none; }
 .rowLab { font-size: 11.5px; color: var(--okx-text-faint); text-align: right; padding-right: 8px; align-self: center; }
 .allDay { display: grid; grid-template-columns: 56px repeat(var(--nd, 7), minmax(0, 1fr)); border-top: 1px solid var(--okx-border); border-bottom: 1px solid var(--okx-border); }
 .allDay > div { padding: 5px 4px; display: grid; gap: 3px; align-content: start; min-height: 32px; min-width: 0; }
@@ -272,7 +267,7 @@
   .dn { display: none; }
   .dn2 { display: inline; }
   .allDay { max-height: 96px; }
-  .weekRow, .hours, .bandRow, .allDay { grid-template-columns: 36px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .weekRow, .hours, .allDay { grid-template-columns: 36px repeat(var(--nd, 7), minmax(0, 1fr)); }
   .row { flex-wrap: wrap; }
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 8px 8px; }
   .top .views { max-width: 100%; flex-wrap: wrap; overflow-x: visible; }
@@ -326,7 +321,7 @@
 
 /* The strip above the day columns: freezes, maintenance and on-call, two lines at most. */
 .strip { display: grid; grid-template-columns: 56px repeat(var(--nd, 7), minmax(0, 1fr)); grid-auto-rows: 24px; gap: 3px 4px; padding: 6px 0; border-top: 1px solid var(--okx-border); align-items: stretch; }
-.stripBar { display: block; height: 24px; line-height: 24px; padding: 0 8px; border: 0; border-radius: 6px; font: 600 12.5px var(--okx-font-ui); color: var(--okx-text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; box-sizing: border-box; }
+.stripBar { display: block; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; font: 600 12.5px/24px var(--okx-font-ui); color: var(--okx-text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; box-sizing: border-box; }
 button.stripBar { cursor: pointer; }
 button.stripBar:hover { filter: brightness(1.12); }
 button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
@@ -350,7 +345,8 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 .showRow:last-child { border-top: 1px solid var(--okx-border); border-radius: 0 0 8px 8px; margin-top: 4px; padding-top: 4px; }
 
 /* The event window: centred, the form on the left and that day on the right; the day goes below the form on a phone. */
-.panel.panelWide { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(900px, calc(100vw - 32px)); height: min(680px, calc(100vh - 32px)); box-shadow: var(--okx-shadow-lg), 0 0 0 100vmax rgba(0, 0, 0, .45); }
+.panel.panelWide { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(900px, calc(100vw - 32px)); height: min(680px, calc(100vh - 32px)); box-shadow: var(--okx-shadow-lg); }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .45); }
 .panelWide .panelForm { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
 .panelWide .panelBody { grid-column: 1; grid-row: 1; }
 .panelWide .dayPreview { grid-column: 2; grid-row: 1 / span 3; }

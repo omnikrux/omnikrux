@@ -106,11 +106,15 @@ export function nextSlot(at: Date, zone: string): { day: string; time: string } 
   return { day: iso(q.y, q.m, q.d), time: `${two(q.h)}:${two(q.min)}` };
 }
 
-/** The next full hour inside working hours (09:00 to 17:00): early on it is 09:00, after 16:00 it is 09:00 the next day. */
+/** The next full hour inside working hours (09:00 to 17:00): from 16:00 on, and at a weekend, it is 09:00 on the next working day (Monday to Friday). */
 export function nextWorkHour(at: Date, zone: string): { day: string; time: string } {
   const p = zonedParts(at, zone);
-  const day = iso(p.y, p.m, p.d);
-  if (p.h + 1 > 17) return { day: addDays(day, 1), time: "09:00" };
+  let day = iso(p.y, p.m, p.d);
+  const off = (d: string) => [0, 6].includes(utcDate(d).getUTCDay());
+  if (p.h >= 16 || off(day)) {
+    do day = addDays(day, 1); while (off(day));
+    return { day, time: "09:00" };
+  }
   return { day, time: `${two(Math.max(9, p.h + 1))}:00` };
 }
 

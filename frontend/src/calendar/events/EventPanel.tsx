@@ -229,7 +229,7 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
 
   return (
     <Panel label={event ? "Event" : "New event"} title={event ? (editable ? "Edit event" : "Event") : "New event"} error={error} busy={busy} dirty={noteDirty || guestsChanged} onClose={onClose} onSubmit={onSave} onEdit={() => setError(null)}
-      side={<DayPreview day={draftDay} from={stamp(start, "start")} to={stamp(end, "end")} title={title} allDay={allDay} zone={zone} selfKey={event?.key} />}
+      side={<DayPreview day={draftDay} from={stamp(start, "start")} to={stamp(end, "end")} title={title} allDay={allDay} zone={zone} selfKey={event?.key} draft={writes} calendars={calendars} />}
       footer={writes && (
         <>
           {notice && <span className={styles.footNote} role="status">{notice}</span>}

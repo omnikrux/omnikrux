@@ -38,6 +38,11 @@ describe("calendar time", () => {
     expect(nextWorkHour(new Date("2026-12-03T11:37:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "12:00" });
     expect(nextWorkHour(new Date("2026-12-03T05:10:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "09:00" });
     expect(nextWorkHour(new Date("2026-12-03T22:10:00Z"), "UTC")).toEqual({ day: "2026-12-04", time: "09:00" });
+    expect(nextWorkHour(new Date("2026-12-03T15:59:00Z"), "UTC")).toEqual({ day: "2026-12-03", time: "16:00" });
+    expect(nextWorkHour(new Date("2026-12-03T16:30:00Z"), "UTC")).toEqual({ day: "2026-12-04", time: "09:00" });
+    expect(nextWorkHour(new Date("2026-12-04T18:00:00Z"), "UTC")).toEqual({ day: "2026-12-07", time: "09:00" });
+    expect(nextWorkHour(new Date("2026-12-05T10:00:00Z"), "UTC")).toEqual({ day: "2026-12-07", time: "09:00" });
+    expect(nextWorkHour(new Date("2026-12-06T20:00:00Z"), "UTC")).toEqual({ day: "2026-12-07", time: "09:00" });
     expect(plusMinutes("2026-12-03", "12:00", 60)).toEqual({ day: "2026-12-03", time: "13:00" });
     expect(plusMinutes("2026-12-03", "23:30", 60)).toEqual({ day: "2026-12-04", time: "00:30" });
   });

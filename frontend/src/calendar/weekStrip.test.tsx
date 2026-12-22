@@ -86,4 +86,63 @@ describe("event window", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Connect a calendar" }));
     expect(open).toHaveBeenCalledWith("mail-accounts");
   });
+
+  const fieldBy = (dialog: HTMLElement, id: string) => dialog.querySelector<HTMLInputElement>(`input#${id}`)!;
+  const open = async () => { await userEvent.click(await screen.findByRole("button", { name: "New event" })); return screen.findByRole("dialog", { name: "New event" }); };
+
+  it("stays open and keeps the title when the start date is cleared", async () => {
+    serve([]);
+    show();
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Title" }), "Planning");
+    await userEvent.clear(fieldBy(dialog, "ev-start"));
+    await userEvent.tab();
+    expect(await within(dialog).findByText("Pick a start date to see that day.")).toBeTruthy();
+    expect((within(dialog).getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Planning");
+  });
+
+  it("checks every day of an event over several days", async () => {
+    const later = { ...freeze("f9", "Change freeze"), start_date: addDays(today, 2), end_date: addDays(today, 2) };
+    serve([later]);
+    show();
+    const dialog = await open();
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "All day" }));
+    const end = fieldBy(dialog, "ev-end");
+    await userEvent.clear(end);
+    await userEvent.type(end, addDays(today, 3));
+    await userEvent.tab();
+    expect(await within(dialog).findByText("Falls in Change freeze, a code freeze.")).toBeTruthy();
+    expect(within(dialog).queryByText(/No overlap/)).toBeNull();
+  });
+
+  it("is modal: a click on the dimmed page asks the same question as Close and nothing behind changes", async () => {
+    serve([]);
+    show();
+    const dialog = await open();
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Title" }), "Keep me");
+    const scrim = document.querySelector<HTMLElement>('[class*="scrim"]')!;
+    await userEvent.pointer({ keys: "[MouseLeft]", target: scrim });
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect((within(dialog).getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Keep me");
+  });
+
+  it("shows the day without the draft or an overlap line when no calendar can take events, and no empty button strip", async () => {
+    serve([], [{ ...cal, writable: false }]);
+    show();
+    await screen.findByRole("button", { name: "New event" });
+    await userEvent.keyboard("c");
+    const dialog = await screen.findByRole("dialog", { name: "New event" });
+    await within(dialog).findByText("Nothing else is planned.");
+    expect(within(dialog).queryByText(/No overlap/)).toBeNull();
+    expect(dialog.querySelector('[class*="dayPreview"] li[data-tone="draft"]')).toBeNull();
+    expect(dialog.querySelector('[class*="panelFoot"]')).toBeNull();
+  });
+
+  it("names a calendar that cannot be reached in what else is on", async () => {
+    serve([], [cal, { ...cal, key: "acc/work", name: "x110b work", state: "unreachable" }]);
+    show();
+    const dialog = await open();
+    expect(await within(dialog).findByText("x110b work can't be reached, so its events aren't listed.")).toBeTruthy();
+  });
 });

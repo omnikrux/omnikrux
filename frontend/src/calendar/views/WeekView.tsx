@@ -100,12 +100,12 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
             const blocks: Block[] = items[i].timed;
             const lanes = layoutLanes(blocks.map(b => b.part));
             return (
-              <div key={day} className={styles.col} data-today={day === d.today} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
+              <div key={day} className={styles.col} role="group" aria-label={`Events on ${dayName(day)}`} onClick={e => slot(day, e)}>
                 {blocks.map((b, k) => {
                   const px = (Math.max(b.part.height, MIN_BLOCK) / 60) * HOUR;
-                  const moving = b.event && drag?.key === b.event.key ? drag : null;
-                  const endsHere = !!b.event && b.part.top + b.part.height < 1440;
-                  const startsHere = !!b.event && b.part.top > 0;
+                  const moving = drag?.key === b.event.key ? drag : null;
+                  const endsHere = b.part.top + b.part.height < 1440;
+                  const startsHere = b.part.top > 0;
                   const dy = moving?.resize === "start" ? (moving.minutes / 60) * HOUR : 0;
                   const height = moving?.resize === "start" ? Math.max(px - dy, (MIN_MINUTES / 60) * HOUR) : moving?.resize ? Math.max(px + (moving.minutes / 60) * HOUR, (MIN_MINUTES / 60) * HOUR) : px;
                   const lift = moving && !moving.resize ? `translate(${moving.days * moving.width}px, ${(moving.minutes / 60) * HOUR}px)` : undefined;
@@ -113,12 +113,12 @@ export default function WeekView({ d, days }: { d: ViewData; days: string[] }) {
                   return (
                     <div key={b.event.key} className={styles.lane} data-dragging={moving ? true : undefined}
                       style={{ top: (b.part.top / 60) * HOUR + dy, height, "--lines": Math.max(1, Math.floor((height - 6) / LINE)), transform: lift, left: `calc(${(lanes[k].lane / lanes[k].lanes) * 100}% + 2px)`, width: `calc(${100 / lanes[k].lanes}% - 4px)` } as CSSProperties}
-                      onPointerDown={b.event ? e => down(e, b.event!, i, false) : undefined} onPointerMove={b.event ? move : undefined} onPointerUp={b.event ? up : undefined} onPointerCancel={b.event ? cancel : undefined} onLostPointerCapture={b.event ? cancel : undefined}
-                      onPointerLeave={b.event ? e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); } : undefined}
+                      onPointerDown={e => down(e, b.event, i, false)} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}
+                      onPointerLeave={e => { if (gesture.current && e.buttons === 1) e.currentTarget.setPointerCapture?.(e.pointerId); }}
                       onClickCapture={e => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
                       <EventChip d={d} e={b.event} timed keys="grid" />
-                      {movable && startsHere && <div className={`${styles.handle} ${styles.handleTop}`} title="Drag the top edge to change the start" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, "start"); }} />}
-                      {movable && endsHere && <div className={styles.handle} title="Drag the bottom edge to change the end" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event!, i, true); }} />}
+                      {movable && startsHere && <div className={`${styles.handle} ${styles.handleTop}`} title="Drag the top edge to change the start" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event, i, "start"); }} />}
+                      {movable && endsHere && <div className={styles.handle} title="Drag the bottom edge to change the end" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); e.currentTarget.parentElement!.setPointerCapture?.(e.pointerId); down(e, b.event, i, true); }} />}
                     </div>
                   );
                 })}

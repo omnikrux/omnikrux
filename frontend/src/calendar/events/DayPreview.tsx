@@ -3,7 +3,8 @@ import { isFreezeWin, KIND_NAMES } from "../api/kinds";
 import { useEvents, useOncall, useWindows } from "../api/hooks";
 import styles from "../Calendar.module.css";
 import { onCallOnDay, segments } from "../rota/oncall";
-import { addDays, fromZoned, placeEvent } from "../time";
+import type { CalendarOut } from "../api/types";
+import { addDays, fromZoned, placeEvent, zonedParts } from "../time";
 import { hhmm } from "../views/items";
 
 const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -16,10 +17,26 @@ interface Row { at: number; tone: "event" | "warn" | "call" | "draft"; text: Rea
  * warning for every freeze, maintenance window or on-call change it runs into. Nothing here blocks saving.
  * A list that could not be read is said so, never counted as "no overlap".
  */
-export default function DayPreview({ day, from, to, title, allDay, zone, selfKey }: { day: string; from: number | null; to: number | null; title: string; allDay: boolean; zone: string; selfKey?: string }) {
+interface Props { day: string; from: number | null; to: number | null; title: string; allDay: boolean; zone: string; selfKey?: string; /** False when nothing can be saved: the day is shown without the draft or an overlap line. */ draft?: boolean; calendars?: CalendarOut[] }
+
+export default function DayPreview(props: Props) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(props.day) && !Number.isNaN(Date.parse(props.day))
+    ? <Day {...props} />
+    : <aside className={styles.dayPreview} aria-label="That day"><p className={styles.hint}>Pick a start date to see that day.</p></aside>;
+}
+
+function Day({ day, from, to, title, allDay, zone, selfKey, draft = true, calendars = [] }: Props) {
+  const valid = draft && from !== null && to !== null && to > from;
+  // The draft may cover several days (all day, or past midnight): freezes, maintenance and on call are checked on each, up to a month.
+  const last = (() => {
+    if (!valid) return day;
+    const p = zonedParts(new Date(to - 1), zone);
+    const d = `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+    return d < day ? day : d > addDays(day, 31) ? addDays(day, 31) : d;
+  })();
   const events = useEvents(dayStart(day, zone).toISOString(), dayStart(addDays(day, 1), zone).toISOString());
-  const windows = useWindows(day, day);
-  const rota = useOncall(addDays(day, -1), addDays(day, 2));
+  const windows = useWindows(day, last);
+  const rota = useOncall(addDays(day, -1), addDays(last, 2));
   const heading = new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
   const rows: Row[] = [];
   const warns: string[] = [];
@@ -42,12 +59,11 @@ export default function DayPreview({ day, from, to, title, allDay, zone, selfKey
   const who = shifts ? onCallOnDay(shifts, day, zone) : [];
   if (who.length) rows.push({ at: -3, tone: "call", text: `On call: ${who.join(", then ")}` });
 
-  const valid = from !== null && to !== null && to > from;
   if (valid) {
     const top = allDay ? -1 : Math.max(0, Math.round((from - dayStart(day, zone).getTime()) / 60_000));
     rows.push({ at: top, tone: "draft", text: <>{allDay ? "All day" : `${hhmm(new Date(from), zone)} to ${hhmm(new Date(to), zone)}`} <b>{title.trim() || "New event"}</b></> });
     for (const w of windows.data ?? []) {
-      if (isFreezeWin(w)) { if (w.start_date <= day && day <= w.end_date) warns.push(`Falls in ${w.title}, a ${KIND_NAMES[w.kind].toLowerCase()}.`); }
+      if (isFreezeWin(w)) { if (w.start_date <= last && day <= w.end_date) warns.push(`Falls in ${w.title}, a ${KIND_NAMES[w.kind].toLowerCase()}.`); }
       else if (Date.parse(w.starts_at) < to && Date.parse(w.ends_at) > from) warns.push(`Overlaps maintenance: ${w.title}.`);
     }
     if (shifts) {
@@ -60,12 +76,13 @@ export default function DayPreview({ day, from, to, title, allDay, zone, selfKey
   return (
     <aside className={styles.dayPreview} aria-label="That day">
       <h3>{heading}, what else is on</h3>
+      {calendars.filter(c => c.state !== "ok").map(c => <p key={c.key} className={styles.overlap} data-tone="bad">{c.name} {c.state === "unreachable" ? "can't be reached" : "needs a new sign in"}, so its events aren't listed.</p>)}
       {loading && rows.length === 0 && <p className={styles.hint}>Loading the day...</p>}
       <ul>{rows.map((r, i) => <li key={i} data-tone={r.tone}>{r.text}</li>)}</ul>
       {rows.length === 0 && !loading && <p className={styles.hint}>Nothing else is planned.</p>}
       <div className={styles.previewNotes} role="status">
         {warns.map(w => <p key={w} className={styles.overlap} data-tone="warn">{w}</p>)}
-        {unread.length > 0 && <p className={styles.overlap} data-tone="bad">The {unread.join(" and ")} for this day could not be read, so overlaps were not checked.</p>}
+        {unread.length > 0 && <p className={styles.overlap} data-tone="bad">The {unread.join(" and ")} for {last > day ? "these days" : "this day"} could not be read, so overlaps were not checked.</p>}
         {valid && !loading && warns.length === 0 && unread.length === 0 && <p className={styles.hint}>No overlap with freezes, maintenance or on-call changes.</p>}
       </div>
     </aside>
