@@ -151,10 +151,12 @@ it("keeps the window mounted, hidden, while a dialog is open", async () => {
   setWin({ mode: "min" });
 });
 
-it("shows a person who cannot set it up one sentence, and an unready pill is not a button", async () => {
+it("shows a person who cannot set it up no pill, and the sentence where they look for the assistant", async () => {
   status = { configured: false }; admin = false;
   launcher();
-  expect(await screen.findByText("The assistant is not set up. Ask an admin.")).toBeTruthy();
+  expect(screen.queryByText("The assistant is not set up. Ask an admin.")).toBeNull();
+  // the key is pressed until the status answer is in
+  await waitFor(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "toggle" })); expect(screen.getByText("The assistant is not set up. Ask an admin.")).toBeTruthy(); });
   expect(screen.queryByRole("button")).toBeNull();
 });
 
