@@ -232,9 +232,9 @@
 .bcards { padding: 0 8px 10px; display: grid; gap: 8px; align-content: start; overflow: auto; flex: 1; min-height: 0; }
 .card { min-width: 0; overflow-wrap: anywhere; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: 12px; padding: 12px 12px 12px 14px; display: grid; gap: 10px; cursor: grab; }
 .card:hover { border-color: var(--okx-border-strong); }
-.cardTitle { display: flex; gap: 8px; align-items: flex-start; }
+.cardTitle { display: block; }
 .cardTitle .link { flex: 1; text-decoration: none; color: var(--okx-text); font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
-.cardMoves { display: flex; gap: 2px; margin: -4px -6px 0 0; }
+.cardMoves { display: flex; gap: 4px; margin-top: 8px; }
 .cardMoves .btnIcon { width: 36px; height: 36px; font-size: 16px; }
 /* The Board's move notice sits in the corner so it never covers + Add task. */
 .noticeCorner { left: auto; right: 16px; transform: none; }
@@ -246,6 +246,8 @@
 .cardDone { background: none; }
 .cardDone .link { color: var(--okx-text-muted); font-weight: 500; }
 .addt { margin: 0 8px 10px; height: 36px; border-radius: 10px; border: 1px dashed var(--okx-border-strong); background: none; color: var(--okx-text-muted); font: 14px var(--okx-font-ui); display: flex; gap: 6px; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.addt:disabled { opacity: .5; cursor: default; }
+.addt:disabled:hover { color: var(--okx-text-muted); background: none; }
 .addt:hover { color: var(--okx-text); background: var(--okx-hover); }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
 .wrap { flex-wrap: wrap; }

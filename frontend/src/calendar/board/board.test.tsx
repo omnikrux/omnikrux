@@ -278,6 +278,22 @@ describe("Workflow editing", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
   }
 
+  it("Escape closes an untouched editor and asks first when something changed", async () => {
+    tasks = [mk("t2", "Plain", "todo")];
+    await edit();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+    await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
+    await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+  });
+
   it("renames, adds before Done and removes Waiting, asking where its tasks go", async () => {
     tasks = [mk("t1", "On hold", "waiting"), mk("t2", "Plain", "todo")];
     await edit();

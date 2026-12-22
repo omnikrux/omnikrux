@@ -232,3 +232,10 @@ async def test_a_checklist_needs_at_least_one_step(cal):
     ).json()
     cleared = await cal.client.put(f"/api/calendar/checklists/{made['id']}", json=body)
     assert cleared.status_code == 422 and cleared.json()["detail"]["code"] == "no_steps"
+
+
+async def test_checklist_audit_holds_the_title_and_never_the_steps(cal):
+    body = {"title": "Rounds", "steps": [{"text": "SECRET step"}], "schedule": {"every": "day"}}
+    assert (await cal.client.post("/api/calendar/checklists", json=body)).status_code == 200
+    mine = [a for a in cal.hub.audits if a["action"] == "calendar_checklist_add"]
+    assert mine and mine[0]["name"] == "Rounds" and all("SECRET" not in str(a) for a in mine)
