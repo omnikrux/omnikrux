@@ -398,15 +398,15 @@ export function Shell() {
       <div className={s.shell}>
         {/* A button, not a link: the address is the router's. */}
         <button type="button" className={s.skip} onClick={() => main.current?.focus()}>Skip to main content</button>
-        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={canAudit} />
+        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={canAudit} assistant={!!appById("assistant")} />
         <div className={s.content}>
-          <TopBar appName={APPS.find((a) => a.id === current)?.title} clusters={activeScope}
+          <TopBar appName={APPS.find((a) => a.id === current)?.title} crumb={kube && active.view.page !== "home" ? page : undefined} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {!monitoring && !email && !calendar && !infra && current !== "settings" && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {kube && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}

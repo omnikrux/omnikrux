@@ -19,6 +19,10 @@ const PHONE = "(max-width: 767px)";
 /** The pill, and the window when it is not minimized. Admins see "Set up the assistant" until a provider exists; others see nothing until then (D3). */
 const watchPhone = (f: () => void) => { const m = window.matchMedia?.(PHONE); m?.addEventListener("change", f); return () => m?.removeEventListener("change", f); };
 const isPhone = () => window.matchMedia?.(PHONE).matches ?? false;
+// Where the apps are a bottom bar nothing floats over the page: the assistant is in its More sheet and the search page.
+const BAR = "(max-width: 720px)";
+const watchBar = (f: () => void) => { const m = window.matchMedia?.(BAR); m?.addEventListener("change", f); return () => m?.removeEventListener("change", f); };
+const isBar = () => window.matchMedia?.(BAR).matches ?? false;
 
 export default function Launcher({ app, page }: { app: string; page?: string }) {
   const win = useAssistant("win"), hold = useAssistant("hold"), ctx = useContext_(), count = useAssistant("proposals").length;
@@ -81,7 +85,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });
     return () => { watch.disconnect(); cancelAnimationFrame(frame); put({ hold: false }); };
   }, [open]);
-  const phone = useSyncExternalStore(watchPhone, isPhone);
+  const phone = useSyncExternalStore(watchPhone, isPhone), bar = useSyncExternalStore(watchBar, isBar);
   if (!(configured || status.isSuccess || (admin && status.isFetched))) return null;
   const framed = configured && win.mode !== "min";
   // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
@@ -90,7 +94,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
   return (<>
     {frame}
-    {(!framed || hold) && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+    {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
       aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
       <Icon name="assistant" /><span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
       {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}

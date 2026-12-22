@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Territory } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { capsOf } from "./shortcuts";
+import { ContextMenu, menuAnchor, type MenuAnchor } from "./ContextMenu";
 import k from "./key.module.css";
 import s from "./TopBar.module.css";
 
@@ -33,11 +34,13 @@ export function TopBar({
   account,
   onAudit,
   auditOpen = false,
-  onPalette, onHelp, appName, nav, onAppSettings,
+  onPalette, onHelp, appName, crumb, nav, onAppSettings,
   hint = "pods, deploy, svc, helm…", label = PALETTE_LABEL, prompt = capsOf("kinds")[0], keys = "Control+K :",
 }: {
   clusters: ScopeCluster[];
   appName?: string;
+  /** Where you are inside the app, drawn after its name: "Kubernetes / Pods · dev". Left out where it would only repeat the name. */
+  crumb?: string;
   /** Opens this app's tab in Settings; without it there is no button. */
   onAppSettings?: () => void;
   nav?: { back:()=>void; forward:()=>void; canBack:boolean; canForward:boolean };
@@ -60,14 +63,33 @@ export function TopBar({
   prompt?: string;
   keys?: string;
 }) {
+  // Up to four chips; the ones that do not fit the room become "+N", which lists them.
+  const room = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(4);
+  const [more, setMore] = useState<MenuAnchor | null>(null);
+  useLayoutEffect(() => {
+    const el = room.current;
+    if (el && el.scrollWidth > el.clientWidth && fit > 1) setFit(fit - 1);
+  });
+  useLayoutEffect(() => {
+    const el = room.current;
+    if (!el || !window.ResizeObserver) return;
+    let w = el.clientWidth;
+    const watch = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; setFit(4); } });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [clusters.length > 0]);
+  useLayoutEffect(() => setFit(4), [clusters.length]);
+  const shownClusters = clusters.slice(0, fit);
+  const hidden = clusters.slice(fit);
   return (
     <header className={s.top} data-page-keys>
-      <div className={s.title}>{appName ?? "OmniKrux"}</div>
+      <div className={s.title}>{appName ?? "OmniKrux"}{crumb && <><span className={s.sep} aria-hidden="true"> / </span><span className={s.crumb}>{crumb}</span></>}</div>
       {nav && <><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Back" title="Back (Alt ←)" disabled={!nav.canBack} onClick={nav.back}>←</button><button className="okx-btn okx-btn--ghost okx-btn--sm" aria-label="Forward" title="Forward (Alt →)" disabled={!nav.canForward} onClick={nav.forward}>→</button></>}
       {clusters.length > 0 && (
-        <div className={s.scope}>
+        <div className={s.scope} ref={room}>
           <span className={s.lbl}>Showing</span>
-          {clusters.slice(0,4).map((c) => (
+          {shownClusters.map((c) => (
             <span
               key={c.cluster.id}
               className={s.tok}
@@ -85,7 +107,9 @@ export function TopBar({
               )}
             </span>
           ))}
-          {clusters.length > 4 && <span className={s.tok} title={clusters.slice(4).map(c=>c.cluster.name).join(", ")}>+{clusters.length-4}</span>}
+          {hidden.length > 0 && <button type="button" className={`${s.tok} ${s.more}`} title={hidden.map((c) => c.cluster.name).join(", ")} aria-haspopup="menu" aria-expanded={more !== null} onClick={(e) => setMore(menuAnchor(e.currentTarget))}>+{hidden.length}</button>}
+          {more && <ContextMenu anchor={more} label="More clusters in view" onClose={() => setMore(null)}
+            items={hidden.map((c) => ({ id: c.cluster.id, label: c.failing > 0 ? `${c.cluster.name}, ${c.failing} failing` : c.cluster.name, onSelect: () => undefined }))} />}
         </div>
       )}
       {onPalette ? (

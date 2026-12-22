@@ -10,7 +10,10 @@
 }
 
 .title {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--okx-font-brand);
   font-size: 19px;
   font-weight: 600;
@@ -18,13 +21,17 @@
   white-space: nowrap;
 }
 
+.sep, .crumb { font-weight: 400; color: var(--ink-2); }
+.crumb { font-size: 14px; font-family: inherit; letter-spacing: 0; }
+.sep { color: var(--ink-3); }
+
 .scope {
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
 .lbl {
@@ -47,6 +54,10 @@
   color: var(--ink);
   white-space: nowrap;
 }
+
+.more { flex: none; padding: 0 10px; font: inherit; cursor: pointer; }
+.more:hover { border-color: var(--ink-3); }
+.more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .tok[data-state="syncing"],
 .tok[data-state="unknown"] {

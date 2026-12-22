@@ -23,3 +23,14 @@
 /* A live region that stays in the page for screen readers but takes no room while empty. */
 .live:empty { position: absolute; width: 0; height: 0; padding: 0; margin: 0; overflow: hidden; }
 .live.padded:not(:empty) { padding: 0 18px 12px; }
+
+/* A phone has no width for four columns: each row stacks, its text first and its button last. */
+@media (max-width: 720px) {
+  .stackRows thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .stackRows, .stackRows tbody, .stackRows tr, .stackRows tr td { display:block; }
+  .stackRows tr { padding:12px 18px; border-top:1px solid var(--rule); }
+  .stackRows tr:first-child { border-top:0; }
+  .stackRows tr td { padding:2px 0; border:0; overflow-wrap:anywhere; word-break:normal; }
+  .stackRows tr td[data-label]::before { content:attr(data-label) ": "; color:var(--ink-3); }
+  .stackRows tr td:last-child:not([data-label]) { margin-top:8px; }
+}

@@ -14,6 +14,11 @@
 .tip kbd { font-family:var(--okx-font-code); opacity:.7; margin-left:6px; }
 .item:hover .tip,.item:focus-visible .tip { display:block; }
 .dot { position:absolute; top:9px; right:9px; width:8px; height:8px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px var(--bg); }
+.dot[data-tone=critical] { background:var(--bad); }
+/* Could not be read: hollow grey, so a silent app never looks clean. */
+.dot[data-tone=unread] { background:var(--bg); box-shadow:inset 0 0 0 1.5px var(--ink-3), 0 0 0 2px var(--bg); }
+.count[data-tone=critical] { background:var(--bad); color:var(--bg); }
+.count { display:none; margin-left:auto; min-width:20px; padding:1px 6px; border-radius:10px; background:var(--surf-3); color:var(--ink); font-size:12px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
 
 /* The rail can show names: 200px wide, each item a row. */
 .rail[data-names] { width:200px; align-items:stretch; padding:14px 10px; }
@@ -21,19 +26,24 @@
 .rail[data-names] .item { width:auto; display:flex; align-items:center; gap:12px; padding:0 13px; }
 .rail[data-names] .label { position:static; width:auto; height:auto; overflow:visible; clip-path:none; font-size:14px; }
 .rail[data-names] .tip { display:none !important; }
+.rail[data-names] .count { display:block; }
+.rail[data-names] .item:has(.count) .dot { display:none; }
 .rail[data-names] .dot { top:50%; right:12px; transform:translateY(-50%); }
 .fold { flex:none; display:flex; align-items:center; justify-content:center; gap:8px; height:32px; margin-top:6px; border:0; border-radius:var(--okx-radius-sm); background:transparent; color:var(--ink-2); font:inherit; font-size:12px; cursor:pointer; }
 .fold:hover { background:var(--okx-hover); color:var(--ink); }
 .fold:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 
 /* At 720px and below the rail is a bar along the bottom: Today, Alerts, On call, Mail and More. */
-.glance { flex:1 1 0; min-width:0; height:44px; border:0; border-radius:12px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; padding:0 4px; }
+.glance { position:relative; flex:1 1 0; min-width:0; height:44px; border:0; border-radius:12px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; padding:0 4px; }
 .glance[aria-current=page] { background:var(--surf-2); color:var(--okx-accent); box-shadow:inset 0 0 0 1px var(--okx-border-strong); }
 .glance:focus-visible,.moreItem:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.glance .dot { top:6px; right:14px; }
 .more { position:absolute; left:8px; right:8px; bottom:calc(100% + 6px); max-height:60dvh; overflow:auto; display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:8px; background:var(--surf); border:1px solid var(--rule); border-radius:var(--okx-radius-xl); box-shadow:0 8px 24px rgb(0 0 0 / .25); z-index:60; }
 .moreItem { position:relative; display:flex; align-items:center; gap:10px; min-height:44px; padding:0 12px; border:0; border-radius:12px; background:transparent; color:var(--ink); font:inherit; cursor:pointer; text-align:left; }
 .moreItem[aria-current=page] { background:var(--surf-2); color:var(--okx-accent); }
 .moreItem .dot { top:50%; right:10px; transform:translateY(-50%); }
+.handle { grid-column:1 / -1; justify-self:center; width:36px; height:4px; margin:0 0 4px; border-radius:2px; background:var(--ink-3); opacity:.6; }
+.badge { margin-left:6px; padding:1px 6px; border-radius:10px; background:var(--bad); color:var(--bg); font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
 @media (max-width: 720px) {
   .rail { position:relative; flex-direction:row; justify-content:space-around; align-items:center; gap:0; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
 }
