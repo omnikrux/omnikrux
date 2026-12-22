@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { isFreezeWin } from "../api/kinds";
 import type { WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { packRows } from "../time";
 import { rotaSegments, type DayItems, type ViewData } from "./items";
 
 const LINES = 2;
@@ -26,13 +27,7 @@ export function stripSegments(d: ViewData, days: string[], items: DayItems[]): S
   if (d.show.windows && d.windowsFailed) all.push({ key: "bad-win", from: 0, span: days.length, text: "Freezes and maintenance could not be read, so none are shown.", tone: "bad", lane: 0 });
   if (d.show.oncall && !d.rota) all.push({ key: "bad-call", from: 0, span: days.length, text: "On call could not be read, so nobody is shown.", tone: "bad", lane: 0 });
   all.sort((a, b) => a.from - b.from || b.span - a.span);
-  const ends: number[] = [];
-  for (const s of all) {
-    let lane = ends.findIndex(e => e <= s.from);
-    if (lane < 0) lane = ends.length;
-    ends[lane] = s.from + s.span;
-    s.lane = lane;
-  }
+  packRows(all.map(s => ({ from: s.from, to: s.from + s.span }))).forEach((lane, i) => { all[i].lane = lane; });
   return all;
 }
 

@@ -199,3 +199,6 @@
 /* The name stays in view while a wide people table scrolls in its own frame. */
 .table td:first-child, .table th:first-child { position: sticky; left: 0; background: var(--okx-surface-1); z-index: 1; }
 .table tr[aria-current="true"] td:first-child { background: var(--okx-selected); }
+
+.moreWins { position: absolute; right: 6px; bottom: 2px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--okx-border-strong); background: var(--okx-surface-2); color: var(--okx-text); font: 600 12px var(--okx-font-ui); cursor: pointer; }
+.moreWins:hover { background: var(--okx-hover); }
