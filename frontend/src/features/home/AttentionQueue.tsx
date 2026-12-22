@@ -72,7 +72,7 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
       <button type="button" className={s.connection} data-attention-target={`cluster:${t.cluster.id}`} onClick={() => openCluster(t)}><ProviderBadge provider={knownProvider(t.cluster.provider)} /><b>{t.cluster.name}</b><span>{connectionProblem(t)}</span><span>Open cluster</span></button>
       {connectionDetails(t) && <details className={s.details}><summary>Details</summary><code>{connectionDetails(t)}</code></details>}
     </div>)}
-    {partial && ready.length > 0 && <p className={s.note}>Partial coverage: some clusters are updating or unavailable.</p>}
+    {unavailable.length > 0 && ready.length > 0 && <p className={s.note}>{unavailable.length} of {territories.length} clusters can't be reached. Counts cover the others.</p>}
     {count > 0 ? <>
       <button
         type="button"
