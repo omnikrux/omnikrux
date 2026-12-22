@@ -214,12 +214,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.kubernetes"]
 
 FROM python AS monitoring
+COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
+COPY --from=monitoring-tools /out/charts /app/charts
 COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
 # The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
 COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/monitoring /app/static
-COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
-COPY --from=monitoring-tools /out/charts /app/charts
 LABEL org.opencontainers.image.title="omnikrux-monitoring" \
       org.opencontainers.image.description="OmniKrux Monitoring app"
 # Bytecode at build time: the root filesystem is read-only at run time.
@@ -268,15 +268,15 @@ CMD ["python", "-m", "omnikrux.calendar"]
 FROM python AS infra
 # For code kept in the person's own Git repository.
 RUN apk add --no-cache git
+# Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
+# and reused from there.
+COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
 COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/infra /app/static
-# Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
-# and reused from there.
-COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
 LABEL org.opencontainers.image.title="omnikrux-infra" \
       org.opencontainers.image.description="OmniKrux Cloud app"
 # Bytecode at build time: the root filesystem is read-only at run time.
@@ -308,13 +308,13 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.compliance"]
 
 FROM python AS secops
+COPY --from=security-tools /out/trivy /out/cosign /out/kyverno /usr/local/bin/
 COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=compliance --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/secops /app/static
-COPY --from=security-tools /out/trivy /out/cosign /out/kyverno /usr/local/bin/
 LABEL org.opencontainers.image.title="omnikrux-secops" \
       org.opencontainers.image.description="OmniKrux Security app"
 # Bytecode at build time: the root filesystem is read-only at run time.
@@ -346,6 +346,7 @@ CMD ["python", "-m", "omnikrux.assistant"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
+COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
 COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
@@ -355,7 +356,6 @@ COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calenda
 COPY --from=frontend /ui/hub /app/static
 # Every app's screens run in the hub's origin, so the hub serves them from its own release
 COPY --from=frontend /ui /app/ui
-COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 # Where migrate-from-single finds the new volumes (owned by the user, so a fresh volume is too).
 RUN install -d -o omnikrux -g omnikrux /migrate /migrate/hub /migrate/monitoring
 LABEL org.opencontainers.image.title="omnikrux-hub" \
