@@ -120,7 +120,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   useEffect(() => { if (refusedNow) setKept(refusedNow); }, [refusedNow]);
   const refused = refusedNow ?? kept;
   // An address with a page name nobody knows says so, and is replaced by the page shown.
-  const unknown = () => { const m = /^#\/settings\/([^/?#]+)/.exec(location.hash); return m && !parseHash(location.hash) ? decodeURIComponent(m[1]) : undefined; };
+  const unknown = () => { const t = parseHash(location.hash); return t && "app" in t ? t.missing : undefined; };
   const [missing, setMissing] = useState<string | undefined>(unknown);
 
   // A reload or a link lands with the shell's own address; this page's address replaces it.
