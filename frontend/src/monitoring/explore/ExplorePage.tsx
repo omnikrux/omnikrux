@@ -50,6 +50,10 @@ import { clearTrail, pushTrail, readTrail, TRAIL_SHOWN, type TrailChips, type Tr
 import { EXPLORE_DEBOUNCE_MS, explorePanel, linesKey, useExploreRun, useLinesRun } from "./useExploreRun";
 import s from "./ExplorePage.module.css";
 
+const STOPPED_OLDER = "Stopped. The result below is from the query before.";
+const STOPPED_NONE = "Stopped before it answered.";
+
+
 const ChartView = lazy(() => import("../charts"));
 
 /** A run that answered and whose text stayed this long goes into the trail. */
@@ -491,6 +495,17 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   });
   const linesCurrent = lines.key === linesFor
     && (lines.window === null ? chosen === null : chosen !== null && lines.window.start === chosen.start && lines.window.end === chosen.end);
+  // Cancel: the answer left on screen may belong to an older text, so it is dimmed and says so. It
+  // goes away when a run starts or the text, range or place changes (the key no longer matches).
+  const runKey = kind === "logs" ? linesFor : `${expr}|${timeLabel(time)}`;
+  const [stopped, setStopped] = useState<string | null>(null);
+  const runStatus = kind === "logs" ? lines.status : state.status;
+  useEffect(() => { if (runStatus === "running") setStopped(null); }, [runStatus]);
+  const answerShown = kind === "logs" ? lines.shown === "done" : state.shown === "done";
+  const answerCurrent = kind === "logs" ? linesCurrent : state.expr === expr && state.timeText === timeLabel(time);
+  const stoppedNote = stopped === runKey && !(answerShown && answerCurrent)
+    ? (answerShown ? STOPPED_OLDER : STOPPED_NONE) : null;
+  const stopRun = () => { setStopped(runKey); (kind === "logs" ? cancelLines : cancel)(); };
   // A log query's lines that answered, with the text left alone for two seconds, go into the trail.
   const hasLines = lines.lines.length > 0;
   useEffect(() => {
@@ -601,7 +616,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     ) : (
       <>
         {state.data.state === "partial" && state.data.problems[0] && <p className={s.partial}>{state.data.problems[0]}</p>}
-        <div ref={chartBox} className={s.chartBox} data-explore-chart="" data-dim="false" tabIndex={-1}>
+        <div ref={chartBox} className={`${s.chartBox} ${stoppedNote ? s.dim : ""}`} data-explore-chart="" data-dim={stoppedNote ? "true" : "false"} tabIndex={-1}>
           <Suspense fallback={<p className={s.note}>{PANEL_COPY.loading}</p>}>
             <ChartView panel={drawPanel} data={state.data} range={state.range} animate={!reduced} changeId={state.runId}
               selection={linesOn ? chosen : undefined} onSelect={linesOn ? onSelectWindow : undefined} marks={linesShown ? marks : undefined}
@@ -792,7 +807,14 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
               {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
-            <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={kind === "logs" ? cancelLines : cancel} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+            <div className={stoppedNote && answerShown ? s.dim : undefined}>
+              <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={stopRun} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+            </div>
+            {/* Always there, like the notes around it, so the stop is read when it comes. */}
+            <div className={stoppedNote ? s.held : undefined} data-explore-stopped="">
+              <p className={s.heldText} role="status">{stoppedNote ?? ""}</p>
+              {stoppedNote && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
+            </div>
             {/* The live region is always there (empty while nothing is held), so the note is read when it comes. */}
             <div className={heldNote ? s.held : undefined} data-explore-held="">
               <p className={s.heldText} role="status">{heldNote ?? ""}</p>
@@ -802,11 +824,13 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               onDone={() => queryField.current?.focus()} />
             <div className={s.result}>{result}</div>
             {linesShown && linesSource && (
+              <div className={stoppedNote && kind === "logs" && answerShown ? s.dim : undefined}>
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
                 window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
+              </div>
             )}
           </div>
           <Trail entries={shown} currentKey={current} sourceId={source?.source_id ?? null} sourceNames={sourceNames} note={switched}
