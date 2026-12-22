@@ -966,8 +966,9 @@ describe("a key only Operator may use", () => {
     );
     fireEvent.click(podRow("pod-0"));
     fireEvent.keyDown(podRow("pod-0"), { key: "s" });
-    expect(screen.getByText("You have Viewer on n in c1. This needs Operator.")).toBeTruthy();
+    const refusal = () => screen.queryAllByRole("status").filter((n) => /This needs Operator/.test(n.textContent ?? ""));
+    expect(refusal()).toHaveLength(1);
     fireEvent.keyDown(podRow("pod-0"), { key: "ArrowDown" });
-    expect(screen.queryByText(/This needs Operator/)).toBeNull();
+    expect(refusal()).toHaveLength(0);
   });
 });

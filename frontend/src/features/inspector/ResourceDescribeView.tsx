@@ -26,7 +26,8 @@ const NODE_PROBLEMS = new Set(["MemoryPressure", "DiskPressure", "PIDPressure", 
 const MARK = { ok: "✓", bad: "✕", warn: "?" };
 
 // Failing conditions go first; a node pressure that is True is failing, a False one is clear.
-const toneOf = (c: Condition, problem: boolean): keyof typeof MARK => (c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
+// "Unused" on a volume claim is a fact, not a fault: False just means a pod is using it.
+const toneOf = (c: Condition, problem: boolean): keyof typeof MARK => (c.type === "Unused" && c.status !== "Unknown" ? "ok" : c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
 
 function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey: string }) {
   return (
@@ -72,6 +73,8 @@ function CellView({ cell, now, onLink }: { cell: Cell; now: Date; onLink?: OnLin
   if (cell.cls) return <Status label={cell.text} cls={cell.cls} />;
   if (cell.link && onLink) return <LinkButton link={cell.link} onLink={onLink}>{cell.text}</LinkButton>;
   if (ISO.test(cell.text)) return <When iso={cell.text} now={now} />;
+  // A multi-line value (a ConfigMap file) keeps its line breaks and scrolls instead of growing the column.
+  if (cell.text.includes("\n")) return <span className={s.multiline}>{cell.text}</span>;
   return <>{cell.text}</>;
 }
 

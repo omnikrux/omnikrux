@@ -735,6 +735,180 @@ def _event(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     return fields, []
 
 
+def _job(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    wanted = spec.get("completions")
+    done = _count(status.get("succeeded"))
+    fields = [
+        # No target: a work-queue Job is done when one pod succeeds.
+        Field(
+            label="Completions",
+            value=f"{done} of {wanted}" if wanted is not None else f"{done} succeeded",
+        ),
+        Field(label="Parallelism", value=_text(spec.get("parallelism"))),
+        Field(label="Backoff limit", value=_text(spec.get("backoffLimit"))),
+        Field(
+            label="Pods",
+            value=(
+                f"{_count(status.get('active'))} running, {done} succeeded, "
+                f"{_count(status.get('failed'))} failed"
+            ),
+        ),
+        Field(label="Started", value=_text(status.get("startTime"))),
+        Field(label="Finished", value=_text(status.get("completionTime"))),
+        Field(label="Images", value=_images(obj)),
+    ]
+    failed = next(
+        (
+            c
+            for c in status.get("conditions") or []
+            if c.get("type") == "Failed" and c.get("status") == "True"
+        ),
+        None,
+    )
+    if failed:  # the reason a person needs first
+        text = " ".join(x for x in (failed.get("reason"), failed.get("message")) if x)
+        fields.insert(0, Field(label="Why it failed", value=text or None))
+    return fields, []
+
+
+def _cronjob(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    active = [a.get("name") for a in status.get("active") or [] if isinstance(a, dict)]
+    return [
+        Field(label="Schedule", value=_text(spec.get("schedule"))),
+        Field(label="Suspended", value="Yes, no new runs" if spec.get("suspend") else "No"),
+        Field(label="Last run", value=_text(status.get("lastScheduleTime")) or "Never run"),
+        Field(label="Last success", value=_text(status.get("lastSuccessfulTime")) or "None yet"),
+        Field(label="Running now", value=", ".join(active) if active else "None"),
+        Field(label="Overlap", value=_text(spec.get("concurrencyPolicy"))),
+        Field(
+            label="Images",
+            value=_images({"spec": (spec.get("jobTemplate") or {}).get("spec") or {}}),
+        ),
+    ], []
+
+
+def _hpa(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    ref = spec.get("scaleTargetRef") or {}
+    target = f"{ref.get('kind') or ''} {ref.get('name') or ''}".strip()
+    return [
+        Field(label="Scales", value=target or None),
+        Field(
+            label="Replicas",
+            value=f"{_count(status.get('currentReplicas'))} now, {_count(status.get('desiredReplicas'))} wanted",
+        ),
+        Field(
+            label="Range",
+            value=f"{_text(spec.get('minReplicas')) or '1'} to {_text(spec.get('maxReplicas'))}",
+        ),
+    ], []
+
+
+def _pdb(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    keep = (
+        f"At least {spec['minAvailable']} must stay up"
+        if spec.get("minAvailable") is not None
+        else f"At most {spec['maxUnavailable']} may be down"
+        if spec.get("maxUnavailable") is not None
+        else None
+    )
+    return [
+        Field(label="Rule", value=keep),
+        Field(label="Selector", value=_selector_text(spec.get("selector"))),
+        Field(
+            label="Pods healthy",
+            value=(
+                f"{_count(status.get('currentHealthy'))} of {_count(status.get('expectedPods'))}, "
+                f"{_count(status.get('desiredHealthy'))} needed"
+            )
+            if "expectedPods" in status
+            else None,
+        ),
+        Field(
+            label="Disruptions allowed",
+            value=str(_count(status.get("disruptionsAllowed")))
+            if "expectedPods" in status
+            else None,
+        ),
+    ], []
+
+
+def _network_policy(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    spec = obj.get("spec") or {}
+    selector = _selector_text(spec.get("podSelector"))
+    # Kubernetes treats a policy with no types as Ingress, plus Egress when it has egress rules.
+    types = spec.get("policyTypes") or ["Ingress", *(["Egress"] if spec.get("egress") else [])]
+    rules = {k: spec.get(k.lower()) for k in ("Ingress", "Egress")}
+    parts = [
+        f"{k}: " + (f"{len(r)} rule(s)" if r else "everything blocked")
+        for k, r in rules.items()
+        if k in types
+    ]
+    return [
+        Field(label="Applies to", value=selector or "Every pod in the namespace"),
+        Field(label="Rules", value="; ".join(parts)),
+    ], []
+
+
+def _role(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    rows = [
+        [
+            Cell(text=", ".join(r.get("resources") or r.get("nonResourceURLs") or []) or None),
+            Cell(text=", ".join(r.get("verbs") or []) or None),
+            Cell(text=", ".join(g or "core" for g in r.get("apiGroups") or []) or None),
+        ]
+        for r in obj.get("rules") or []
+        if isinstance(r, dict)
+    ]
+    section = Section(
+        title="Rules",
+        columns=["Resources", "Verbs", "API groups"],
+        rows=rows,
+        note=None if rows else "No rules: this grants nothing.",
+    )
+    return [], [section]
+
+
+def _binding(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    ref = obj.get("roleRef") or {}
+    cluster_wide = ref.get("kind") == "ClusterRole"
+    role_key = (
+        "clusterroles.rbac.authorization.k8s.io"
+        if cluster_wide
+        else "roles.rbac.authorization.k8s.io"
+    )
+    namespace = None if cluster_wide else ctx.namespace
+    rows = [
+        [
+            Cell(text=_text(s.get("kind"))),
+            Cell(text=_text(s.get("name"))),
+            Cell(text=_text(s.get("namespace"))),
+        ]
+        for s in obj.get("subjects") or []
+        if isinstance(s, dict)
+    ]
+    section = Section(
+        title="Who gets it",
+        columns=["Kind", "Name", "Namespace"],
+        rows=rows,
+        note=None if rows else "No subjects: nobody gets this role.",
+    )
+    return [
+        Field(
+            label="Role",
+            value=f"{ref.get('kind') or ''} {ref.get('name') or ''}".strip() or None,
+            link=link_to(role_key, namespace, ref.get("name")) if ref.get("name") else None,
+        )
+    ], [section]
+
+
+def _namespace(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    return [Field(label="Phase", value=_text((obj.get("status") or {}).get("phase")))], []
+
+
 def _generic(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     md = obj.get("metadata") or {}
     fields = []
@@ -755,4 +929,14 @@ _DESCRIBERS = {
     ("networking.k8s.io", "ingresses"): _ingress,
     ("", "persistentvolumeclaims"): _pvc,
     ("", "events"): _event,
+    ("", "namespaces"): _namespace,
+    ("batch", "jobs"): _job,
+    ("batch", "cronjobs"): _cronjob,
+    ("autoscaling", "horizontalpodautoscalers"): _hpa,
+    ("policy", "poddisruptionbudgets"): _pdb,
+    ("networking.k8s.io", "networkpolicies"): _network_policy,
+    ("rbac.authorization.k8s.io", "roles"): _role,
+    ("rbac.authorization.k8s.io", "clusterroles"): _role,
+    ("rbac.authorization.k8s.io", "rolebindings"): _binding,
+    ("rbac.authorization.k8s.io", "clusterrolebindings"): _binding,
 }

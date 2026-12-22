@@ -627,3 +627,163 @@ def test_related_pods_are_capped():
     d = describe_resource(KINDS["nodes"], node(), [], {"pods": pods})
     s = section(d, "Pods")
     assert len(s.rows) == POD_ROWS and s.note == f"Showing {POD_ROWS} of 500 pods."
+
+
+def _generic_of(group: str, plural: str, kind: str, namespaced: bool = True):
+    return generic_spec(
+        ApiResource(
+            group=group,
+            version="v1",
+            plural=plural,
+            kind=kind,
+            namespaced=namespaced,
+            verbs=[],
+            short_names=(),
+        ),
+        None,
+    )
+
+
+def test_failed_job_says_why_and_counts_pods():
+    job = {
+        "metadata": {"name": "j", "namespace": "demo", "uid": "u"},
+        "spec": {
+            "completions": 1,
+            "backoffLimit": 2,
+            "template": {"spec": {"containers": [{"image": "busybox:1.36"}]}},
+        },
+        "status": {
+            "failed": 3,
+            "conditions": [
+                {
+                    "type": "Failed",
+                    "status": "True",
+                    "reason": "BackoffLimitExceeded",
+                    "message": "Job has reached the specified backoff limit",
+                }
+            ],
+        },
+    }
+    f = fields(describe_resource(_generic_of("batch", "jobs", "Job"), job, [], {}))
+    assert f["Why it failed"].startswith("BackoffLimitExceeded")
+    assert f["Completions"] == "0 of 1"
+    assert f["Pods"] == "0 running, 0 succeeded, 3 failed"
+    assert f["Backoff limit"] == "2"
+
+
+def test_cronjob_shows_schedule_suspend_and_never_run():
+    cj = {
+        "metadata": {"name": "c", "namespace": "demo", "uid": "u"},
+        "spec": {
+            "schedule": "*/5 * * * *",
+            "suspend": True,
+            "jobTemplate": {
+                "spec": {"template": {"spec": {"containers": [{"image": "busybox:1.36"}]}}}
+            },
+        },
+        "status": {},
+    }
+    f = fields(describe_resource(_generic_of("batch", "cronjobs", "CronJob"), cj, [], {}))
+    assert f["Schedule"] == "*/5 * * * *"
+    assert f["Suspended"] == "Yes, no new runs"
+    assert f["Last run"] == "Never run"
+    assert f["Images"] == "busybox:1.36"
+
+
+def test_role_lists_rules_and_binding_links_its_role():
+    role = {
+        "metadata": {"name": "r", "namespace": "demo", "uid": "u"},
+        "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]}],
+    }
+    d = describe_resource(_generic_of("rbac.authorization.k8s.io", "roles", "Role"), role, [], {})
+    assert texts(section(d, "Rules")) == [["pods", "get, list", "core"]]
+    rb = {
+        "metadata": {"name": "rb", "namespace": "demo", "uid": "u2"},
+        "roleRef": {"kind": "ClusterRole", "name": "view"},
+        "subjects": [{"kind": "User", "name": "ann"}],
+    }
+    d = describe_resource(
+        _generic_of("rbac.authorization.k8s.io", "rolebindings", "RoleBinding"), rb, [], {}
+    )
+    [role_field] = [f for f in d.fields if f.label == "Role"]
+    assert role_field.link == Link(
+        kind_key="clusterroles.rbac.authorization.k8s.io", namespace=None, name="view"
+    )
+    assert texts(section(d, "Who gets it")) == [["User", "ann", None]]
+
+
+def test_network_policy_pdb_and_hpa_are_described():
+    np = {
+        "metadata": {"name": "n", "namespace": "demo", "uid": "u"},
+        "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
+    }
+    f = fields(
+        describe_resource(
+            _generic_of("networking.k8s.io", "networkpolicies", "NetworkPolicy"), np, [], {}
+        )
+    )
+    assert f["Applies to"] == "Every pod in the namespace"
+    assert f["Rules"] == "Ingress: everything blocked"
+    pdb = {
+        "metadata": {"name": "p", "namespace": "demo", "uid": "u"},
+        "spec": {"minAvailable": 1},
+        "status": {
+            "currentHealthy": 1,
+            "expectedPods": 1,
+            "desiredHealthy": 1,
+            "disruptionsAllowed": 0,
+        },
+    }
+    f = fields(
+        describe_resource(
+            _generic_of("policy", "poddisruptionbudgets", "PodDisruptionBudget"), pdb, [], {}
+        )
+    )
+    assert f["Rule"] == "At least 1 must stay up"
+    assert f["Disruptions allowed"] == "0"
+    hpa = {
+        "metadata": {"name": "h", "namespace": "demo", "uid": "u"},
+        "spec": {
+            "scaleTargetRef": {"kind": "Deployment", "name": "d"},
+            "minReplicas": 1,
+            "maxReplicas": 4,
+        },
+        "status": {"currentReplicas": 2, "desiredReplicas": 3},
+    }
+    f = fields(
+        describe_resource(
+            _generic_of("autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler"),
+            hpa,
+            [],
+            {},
+        )
+    )
+    assert f["Scales"] == "Deployment d"
+    assert f["Range"] == "1 to 4"
+
+
+def test_untyped_egress_policy_and_unread_pdb_and_queue_job_say_only_what_is_known():
+    np = {
+        "metadata": {"name": "n", "namespace": "demo", "uid": "u"},
+        "spec": {"podSelector": {}, "egress": [{}]},
+    }
+    f = fields(
+        describe_resource(
+            _generic_of("networking.k8s.io", "networkpolicies", "NetworkPolicy"), np, [], {}
+        )
+    )
+    assert "Egress: 1 rule(s)" in f["Rules"]
+    pdb = {"metadata": {"name": "p", "namespace": "demo", "uid": "u"}, "spec": {"minAvailable": 1}}
+    f = fields(
+        describe_resource(
+            _generic_of("policy", "poddisruptionbudgets", "PodDisruptionBudget"), pdb, [], {}
+        )
+    )
+    assert f.get("Disruptions allowed") in (None, "—")
+    job = {
+        "metadata": {"name": "j", "namespace": "demo", "uid": "u"},
+        "spec": {"parallelism": 2},
+        "status": {"succeeded": 1},
+    }
+    f = fields(describe_resource(_generic_of("batch", "jobs", "Job"), job, [], {}))
+    assert f["Completions"] == "1 succeeded"
