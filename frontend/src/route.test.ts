@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHash, hashFor, dashboardHash, settingsHash } from "./route";
+import { parseHash, hashFor, dashboardHash, settingsHash, exploreHash } from "./route";
 
 describe("hash routing", () => {
   it("takes any Email address as Email", () => {
@@ -95,5 +95,21 @@ describe("dashboard address", () => {
     expect(parseHash("#/monitoring/tab-1")).toEqual({ app: "monitoring", tab: "tab-1" });
     expect(parseHash("#/monitoring/alerts/r1")).toEqual({ app: "monitoring", rule: "r1" });
     expect(parseHash("#/monitoring")).toEqual({ app: "monitoring" });
+  });
+
+  it('reads each part of an Explore address on its own', () => {
+    const link = '#/monitoring/explore?expr=up&project=abc123&source=s-1&from=now-6h&to=now';
+    expect(parseHash(link)).toEqual({ app: 'monitoring', tab: 'explore', query: { expr: 'up', project: 'abc123', source: 's-1', from: 'now-6h', to: 'now' } });
+    // a broken part is dropped, the rest stays
+    expect(parseHash('#/monitoring/explore?expr=up&project=a%20b&from=nope&to=now')).toEqual({ app: 'monitoring', tab: 'explore', query: { expr: 'up' } });
+    expect(parseHash('#/monitoring/explore?expr=up&from=now&to=now-1h')).toEqual({ app: 'monitoring', tab: 'explore', query: { expr: 'up' } });
+    // a broken percent code never throws
+    expect(() => parseHash('#/monitoring/explore?expr=%E0%A4%A&project=%')).not.toThrow();
+  });
+
+  it('writes the Explore address the same way it reads it', () => {
+    const view = { expr: 'sum(up{a="b"})', project: 'p1', source: 's1', time: { from: 'now-1h', to: 'now' } };
+    const parsed = parseHash(exploreHash(view));
+    expect(parsed).toMatchObject({ query: { expr: view.expr, project: 'p1', source: 's1', from: 'now-1h', to: 'now' } });
   });
 });
