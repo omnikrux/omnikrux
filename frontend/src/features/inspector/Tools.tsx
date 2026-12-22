@@ -130,6 +130,7 @@ export function useTools({
     if (!start || !paneActive) return false;
     const mine = generation.current;
     const current = () => generation.current === mine;
+    const pressed = document.activeElement;
     setBusy(tool);
     setError(null);
     try {
@@ -143,9 +144,23 @@ export function useTools({
       if (current()) setError(failure(err));
       return false;
     } finally {
-      if (current()) setBusy(null);
+      if (current()) {
+        refocus.current = pressed;
+        setBusy(null);
+      }
     }
   };
+
+  // The button that asked for a review is off while the review is open, so the review could not
+  // give focus back to it: once it is on again, it gets focus if nothing else has it.
+  const refocus = useRef<Element | null>(null);
+  useEffect(() => {
+    const back = refocus.current;
+    if (busy !== null || back === null) return;
+    refocus.current = null;
+    const active = document.activeElement;
+    if ((active === null || active === document.body) && back instanceof HTMLElement && back.isConnected && !(back as HTMLButtonElement).disabled) back.focus();
+  }, [busy]);
 
   // What a change did takes focus only when focus was lost with the dialog or form that went (the
   // button that started it is gone): never pulled from wherever you have moved since.

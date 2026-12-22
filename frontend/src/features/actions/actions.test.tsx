@@ -1315,6 +1315,23 @@ describe("focus after a tool closes", () => {
     expect(document.activeElement).toBe(button("Edit", tools()));
   });
 
+  it("Esc on the roll back review leaves focus on the form's Review button", async () => {
+    details({
+      [REVISIONS]: [ok([{ revision: 2, created_at: null, images: ["web:2"], current: true }, { revision: 1, created_at: null, images: ["web:1"], current: false }])],
+      "POST /api/actions/plan": [ok(plan({ action: "rollback", apply_label: "Roll back" }))],
+    });
+    fireEvent.click(button("Roll back", tools()));
+    await screen.findByRole("radio", { name: /Revision 1/ });
+    const review = button("Review");
+    review.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    notLost();
+    expect(screen.getByRole("form", { name: "Roll back web" }).contains(document.activeElement)).toBe(true);
+  });
+
   it("the YAML tab has no second Edit button, only the toolbar one", async () => {
     details();
     fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
