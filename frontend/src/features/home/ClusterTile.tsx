@@ -14,7 +14,7 @@ export interface TileActions {
   open: (t: Territory, kind?: string) => void;
   openFailing: (t: Territory) => void;
   openPod: (row: ResourceRow) => void;
-  retry: (t: Territory) => void;
+  retry: (t: Territory) => Promise<void>;
 }
 
 /** The worst Pods first: most restarts, then name. */
@@ -42,22 +42,24 @@ function Vitals({ t, now, go }: { t: Territory; now: Date; go: TileActions }) {
     <p className={s.muted}>{restarted > 0 ? `${restarted} Pods restarted today` : "No Pod restarted today"}</p>
     <div className={s.actions}>
       <button type="button" className={s.primary} data-attention-target={`cluster:${cluster.id}`} aria-label={`Open ${cluster.name}`} onClick={() => go.open(t)}>Open</button>
-      <button type="button" aria-label={`Nodes of ${cluster.name}`} onClick={() => go.open(t, "nodes")}>Nodes{cluster.node_count !== null && ` ${cluster.node_count}`}</button>
-      <button type="button" aria-label={`Events of ${cluster.name}`} onClick={() => go.open(t, "events")}>Events{typeof events === "number" && ` ${events}`}</button>
+      <button type="button" onClick={() => go.open(t, "nodes")}>Nodes{cluster.node_count !== null && ` ${cluster.node_count}`}</button>
+      <button type="button" onClick={() => go.open(t, "events")}>Events{typeof events === "number" && ` ${events}`}</button>
     </div>
   </>;
 }
 
 function Unreachable({ t, go }: { t: Territory; go: TileActions }) {
   const [details, setDetails] = useState(false);
+  const [retry, setRetry] = useState<"idle" | "busy" | "failed">("idle");
   const raw = connectionDetails(t);
   return <>
     <p className={s.reason}><span aria-hidden="true">◆ </span>{connectionProblem(t)}</p>
     <div className={s.actions}>
       <button type="button" data-attention-target={`cluster:${t.cluster.id}`} aria-label={`Open ${t.cluster.name}`} onClick={() => go.open(t)}>Open</button>
-      <button type="button" onClick={() => go.retry(t)}>Retry</button>
+      <button type="button" disabled={retry === "busy"} onClick={() => { setRetry("busy"); go.retry(t).then(() => setRetry("idle"), () => setRetry("failed")); }}>Retry</button>
       {raw && <button type="button" aria-expanded={details} onClick={() => setDetails(!details)}>Details</button>}
     </div>
+    {retry === "failed" && <p role="alert" className={s.reason}>Could not retry. Try again.</p>}
     {details && <code className={s.code}>{raw}</code>}
   </>;
 }
@@ -69,7 +71,6 @@ export function ClusterTile({ territory: t, now, go }: { territory: Territory; n
   const pools = clusterPoolSummary(cluster);
   const where = bandLocation(cluster);
   const version = cluster.kubernetes_version && `v${cluster.kubernetes_version.replace(/^v/, "")}`;
-  const loading = t.state !== "ready" && !down;
   return <article aria-label={cluster.name} className={`${s.tile} ${pc[provider]}${down || t.failing > 0 ? ` ${s.unhealthy}` : ""}`}>
     <header><b className={s.name}>{cluster.name}</b><ProviderBadge provider={provider} /></header>
     <p className={`${s.muted} ${s.meta}`}>
@@ -77,7 +78,7 @@ export function ClusterTile({ territory: t, now, go }: { territory: Territory; n
       {version && <span>{version}</span>}{pools && <span>{pools}</span>}{where && <span>{where}</span>}
     </p>
     {t.state === "ready" ? <Vitals t={t} now={now} go={go} /> : down ? <Unreachable t={t} go={go} />
-      : <><p role="status" className={s.muted}>{loading && t.state === "unknown" ? "Not checked yet" : "Connecting…"}</p>
+      : <><p role="status" className={s.muted}>{t.state === "unknown" ? "Not checked yet" : "Connecting…"}</p>
         <div className={s.actions}><button type="button" data-attention-target={`cluster:${cluster.id}`} aria-label={`Open ${cluster.name}`} onClick={() => go.open(t)}>Open</button></div></>}
   </article>;
 }

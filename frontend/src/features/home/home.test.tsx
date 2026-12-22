@@ -633,6 +633,15 @@ it("a cluster that can't be reached says so", async () => {
   expect(screen.getAllByText("certificate expired")).toHaveLength(1);
   expect(screen.queryByText(/Can't reach it/)).toBeNull();
 });
+it("Retry asks the hub to retry and says so when that fails", async () => {
+  const originalFetch = vi.mocked(fetch);
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url.endsWith("/retry") ? json({ detail: "no" }, 500) : originalFetch(url, init)));
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
+  act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message: "refused" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not retry");
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/api/clusters/c1/retry"))).toBe(true);
+});
 it("a cloud cluster's connection problem shows the backend's safe cause", async () => {
   // The backend words cloud watch errors without the endpoint (R48), so Home can say why.
   clusters = [{ ...cluster, source: "cloud", server: null }];

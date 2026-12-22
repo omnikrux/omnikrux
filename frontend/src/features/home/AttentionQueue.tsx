@@ -58,7 +58,7 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
     nav.navigate(v => ({ ...kindView(v, kind, [t.cluster.id]), filters: { ...NO_FILTER, status: failing ? "failing" : "all" } }), "push");
   };
   // The watch reports the cluster's new state; a failed request leaves the tile as it was.
-  const retry = (t: Territory) => { retryCluster(t.cluster.id).catch((err: unknown) => console.error(`Retry for cluster ${t.cluster.id} failed:`, err)) };
+  const retry = (t: Territory) => retryCluster(t.cluster.id).then(() => undefined);
   const openPod = (row: ResourceRow) => {
     remember(rowKey(row.cluster_id, row.uid), row.cluster_id);
     nav.navigate(v => ({ ...kindView(v, "pods", [row.cluster_id]), filters: { ...NO_FILTER, namespace: row.namespace }, selected: { clusterId: row.cluster_id, uid: row.uid }, open: true, fromAttention: { clusterId: row.cluster_id, uid: row.uid, namespace: row.namespace } }), "push");
