@@ -3,6 +3,7 @@ import { useState } from "react";
 import { failure, HttpError } from "../../api/http";
 import { answerEvent, createEvent, editEvent, getEvent, removeEvent, setReminder } from "../api/client";
 import { useReminder } from "../api/hooks";
+import { useNeeds } from "../../api/useNeeds";
 import type { Answer, CalendarOut, ChannelsOut, EventIn, EventOut, EventsOut, ReminderIn, Repeat, Scope } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
@@ -27,15 +28,17 @@ const split = (key: string): [string, string] => { const i = key.indexOf("/"); r
 
 interface Props {
   calendars: CalendarOut[]; event: EventOut | null; day: string; time?: string; zone: string; channels: ChannelsOut | undefined;
-  onOpenChannels(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut): void;
+  onOpenChannels(): void; onOpenSettings(): void; onClose(): void; onChanged(): void; onDeleted?(event: EventOut): void;
 }
 
-export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onClose, onChanged, onDeleted }: Props) {
+export default function EventPanel({ calendars, event: opened, day, time, zone, channels, onOpenChannels, onOpenSettings, onClose, onChanged, onDeleted }: Props) {
   // A new event that was saved but whose reminder was refused turns into an edit of the saved one.
   const [made, setMade] = useState<EventOut | null>(null);
   const event = opened ?? made;
   const client = useQueryClient();
   const writable = calendars.filter(c => c.state === "ok" && c.writable);
+  const needs = useNeeds("calendar", "operator", "Calendar");
+  const down = calendars.filter(c => c.state === "unreachable");
   const current = event ? calendars.find(c => c.key === event.calendar) : undefined;
   const writes = event === null ? writable.length > 0 : current?.writable === true;
   // Only the organizer changes an event; a guest reads it and answers.
@@ -225,7 +228,9 @@ export default function EventPanel({ calendars, event: opened, day, time, zone, 
           {event && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busy} onClick={() => setAsk(series ? "delete" : "confirm")}>Delete</button>}
         </>
       )}>
-        {event === null && writable.length === 0 && <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>}
+        {event === null && writable.length === 0 && (needs ? <p className={styles.err} role="alert">{needs}</p> : down.length > 0
+          ? <p className={styles.err} role="alert">{down.map(c => c.name).join(" and ")} can't be reached right now. <button type="button" className={styles.btn} onClick={onChanged}>Retry</button> <button type="button" className={styles.btn} onClick={onOpenSettings}>Open its settings</button></p>
+          : <p className={styles.err} role="alert">No connected calendar can take new events. Connect one in Settings.</p>)}
         {invited && (
           <AnswerBar organizer={organizer?.name || organizer?.address || "someone else"} mine={answered?.my_answer ?? event!.my_answer} sent={!!answered} busy={busy}
             blocked={dropped ? "Your answer: Declined. Outlook usually takes a declined meeting off the calendar; if it is still there later, you can answer again." : current?.state === "unreachable" ? "The calendar server is not reachable, so you cannot answer now" : !current?.writable ? "This calendar is read only, so you cannot answer here" : !current.invites ? "This calendar's server does not send invites, so you cannot answer here" : null}

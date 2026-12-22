@@ -178,7 +178,7 @@ async def fix_first(request: Request) -> dict:
     seen = {i["id"] for i in items}
     for f in found:
         if f.id not in seen:
-            add(6, finding_out(f, repos.get(f.repo_id), hide=hide), [])
+            add(6, finding_out(f, repos.get(f.repo_id), hide=hide, reason=True), [])
     items.sort(key=lambda i: (i["rank"], -(i["epss"] or 0), scanner.SEVERITY_ORDER.get(i["severity"], 9),
                               i["due"] or date.max.isoformat()))  # fmt: skip
     return {"items": items[:SHOWN], "exploit_data": data}

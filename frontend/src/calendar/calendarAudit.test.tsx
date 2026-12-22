@@ -91,7 +91,7 @@ describe("event panel", () => {
   it("keeps the original instants for an event inside the repeated hour of a clock change", async () => {
     serve([]);
     const e: EventOut = { ...ev(), start: "2026-10-25T01:30:00Z", end: "2026-10-25T02:30:00Z" } as EventOut; // 02:30 winter time to 03:30 in Berlin
-    render(wrap(<EventPanel calendars={[cal() as never]} event={e} day="2026-10-25" zone="Europe/Berlin" channels={undefined} onOpenChannels={vi.fn()} onClose={vi.fn()} onChanged={vi.fn()} />));
+    render(wrap(<EventPanel calendars={[cal() as never]} event={e} day="2026-10-25" zone="Europe/Berlin" channels={undefined} onOpenChannels={vi.fn()} onOpenSettings={vi.fn()} onClose={vi.fn()} onChanged={vi.fn()} />));
     await userEvent.type(await screen.findByLabelText("Title"), " later");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
@@ -115,7 +115,7 @@ describe("event panel", () => {
 describe("delete confirm", () => {
   it("says why it cannot delete when the server stops answering while it is open (R3)", async () => {
     serve([]);
-    const panel = (state: string) => wrap(<EventPanel calendars={[cal({ state, writable: state === "ok" }) as never]} event={ev() as unknown as EventOut} day="2026-12-03" zone={zone} channels={undefined} onOpenChannels={() => {}} onClose={() => {}} onChanged={() => {}} />);
+    const panel = (state: string) => wrap(<EventPanel calendars={[cal({ state, writable: state === "ok" }) as never]} event={ev() as unknown as EventOut} day="2026-12-03" zone={zone} channels={undefined} onOpenChannels={() => {}} onOpenSettings={() => {}} onClose={() => {}} onChanged={() => {}} />);
     const view = render(panel("ok"));
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     view.rerender(panel("unreachable"));

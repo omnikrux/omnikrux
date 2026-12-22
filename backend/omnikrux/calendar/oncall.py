@@ -22,8 +22,6 @@ BAD_RANGE = "The end must be after the start."
 MAX_SHIFT_DAYS = 366
 LIST_MAX = 2000
 HANDOVER = "09:00"
-PTO_DAYS = 25
-NATIONAL_DAYS = 10
 Role = Literal["primary", "secondary"]
 PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
@@ -33,8 +31,9 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
 class SettingsIn(BaseModel):
     handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    pto_days: int = Field(ge=0, le=366)
-    national_days: int = Field(ge=0, le=366)
+    # None until the person sets it: no invented allowance.
+    pto_days: int | None = Field(default=None, ge=0, le=366)
+    national_days: int | None = Field(default=None, ge=0, le=366)
 
 
 async def read_settings(session: AsyncSession) -> dict:
@@ -46,8 +45,8 @@ async def read_settings(session: AsyncSession) -> dict:
     }
     return {
         "handover": rows.get("handover", HANDOVER),
-        "pto_days": int(rows.get("pto_days", PTO_DAYS)),
-        "national_days": int(rows.get("national_days", NATIONAL_DAYS)),
+        "pto_days": int(rows["pto_days"]) if "pto_days" in rows else None,
+        "national_days": int(rows["national_days"]) if "national_days" in rows else None,
     }
 
 
@@ -59,12 +58,10 @@ async def get_settings(session: Session) -> dict:
 @router.put("/oncall-settings")
 async def put_settings(body: SettingsIn, request: Request, session: Session) -> dict:
     async def work() -> dict:
-        for key, value in (
-            ("handover", body.handover),
-            ("pto_days", str(body.pto_days)),
-            ("national_days", str(body.national_days)),
-        ):
-            await session.merge(Setting(key=key, value=value))
+        await session.merge(Setting(key="handover", value=body.handover))
+        for key, value in (("pto_days", body.pto_days), ("national_days", body.national_days)):
+            if value is not None:
+                await session.merge(Setting(key=key, value=str(value)))
         await session.flush()
         return await read_settings(session)
 

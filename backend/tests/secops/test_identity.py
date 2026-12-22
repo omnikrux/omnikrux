@@ -241,3 +241,28 @@ def test_gcp_owner_rows_and_unknown_key_use() -> None:
         "idn.cloud-owners"
     ].evidence
     assert ev.startswith("4 owners") and "(projA)" in ev
+
+
+def test_removed_people_are_left_out_of_the_omnikrux_checks():
+    gone = {"id": "u9", "kind": "removed", "email": "root@acme.test", "name": "Old", "totp": False,
+            "created_at": OLD, "last_seen_at": OLD}  # fmt: skip
+    users = [u for u in people()["users"] if u["id"] != "u2"] + [{**gone, "kind": "break_glass"}]
+    assert "idn.break-glass-no-totp" in {
+        h.check for h in idn.check_omnikrux(people(users=users), NOW)
+    }
+    users[-1]["kind"] = "removed"
+    assert "idn.break-glass-no-totp" not in {
+        h.check for h in idn.check_omnikrux(people(users=users), NOW)
+    }
+
+
+def test_a_reason_is_scrubbed_for_viewers_like_the_rest_of_an_identity_finding():
+    from omnikrux.secops.models import Finding
+    from omnikrux.secops.router import finding_out
+
+    f = Finding(id="f1", repo_id="idn:omnikrux", check_id="idn.no-mfa", area="identity",
+                system="omnikrux", severity="medium", title="t", path="", why="ada@acme.test has no MFA",
+                target_kind="cluster", target={}, evidence="", edits=[], steps="", status="open", first_seen=NOW, last_seen=NOW, place="")  # fmt: skip
+    assert "acme.test" not in finding_out(f, None, hide=True, reason=True)["reason"]
+    assert "ada@acme.test" in finding_out(f, None, hide=False, reason=True)["reason"]
+    assert "reason" not in finding_out(f, None)

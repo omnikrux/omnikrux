@@ -49,8 +49,10 @@ async def rule_config(session) -> tuple[set[str], dict[str, dict]]:
 
 def place_text(place: dict) -> str:
     where = place.get("cluster") or place.get("account") or "OmniKrux"
-    tail = "/".join(x for x in (place.get("namespace"), place.get("resource")) if x)
-    return f"{where} {tail}".strip()
+    tail = " / ".join(x for x in (place.get("namespace"), place.get("resource")) if x)
+    if not tail and place.get("cluster"):
+        return f"{where}, the cluster itself"
+    return f"{where}, {tail}" if tail else where
 
 
 def safe_place(d_source: str, place: dict) -> str:

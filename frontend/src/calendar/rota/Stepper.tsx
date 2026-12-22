@@ -4,11 +4,11 @@ import styles from "../Calendar.module.css";
 import css from "./OnCall.module.css";
 
 /** A whole number from 0 to 366 as `[ - ] 25 [ + ]`, with Save and Cancel. Blur does not save. */
-export default function Stepper({ label, value, onSave, onClose }: { label: string; value: number; onSave(v: number): Promise<void>; onClose(): void }) {
-  const [text, setText] = useState(String(value));
+export default function Stepper({ label, value, onSave, onClose }: { label: string; value: number | null; onSave(v: number): Promise<void>; onClose(): void }) {
+  const [text, setText] = useState(value === null ? "" : String(value));
   const [error, setError] = useState<string | null>(null);
   const num = Number(text);
-  const step = (n: number) => { setError(null); setText(String(Math.min(366, Math.max(0, (Number.isInteger(num) ? num : value) + n)))); };
+  const step = (n: number) => { setError(null); setText(String(Math.min(366, Math.max(0, (Number.isInteger(num) && text.trim() ? num : value ?? 0) + n)))); };
   const save = async () => {
     if (!/^\d+$/.test(text.trim()) || Number(text) > 366) return setError(`${label} is a whole number from 0 to 366.`);
     try { if (Number(text) !== value) await onSave(Number(text)); onClose(); } catch (err) { setError(failure(err)); }

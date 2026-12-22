@@ -149,7 +149,12 @@ class People:
                 "break_glass"
                 if glass
                 else "gone"
-                if read_at and u.get("kind") != "local" and not _after(u.get("created_at"), read_at)
+                if u.get("kind") == "removed"
+                or (
+                    read_at
+                    and u.get("kind") != "local"
+                    and not _after(u.get("created_at"), read_at)
+                )
                 else "unknown"
             )
             self.by[key] = {

@@ -35,8 +35,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const mine = me ? pto.filter(p => p.person_id === me.id).sort((a, b) => a.start_date.localeCompare(b.start_date)) : [];
   const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
-  const allowed = settings?.pto_days ?? 25;
-  const nationalAllowed = settings?.national_days ?? 10;
+  const allowed = settings?.pto_days ?? null;
+  const nationalAllowed = settings?.national_days ?? null;
   const allowanceOf = (k: PtoKind) => (k === "national" ? nationalAllowed : allowed);
   const comingUp = (id: string) => rota.filter(s => s.person_id === id && new Date(s.ends_at) > now).length;
 
@@ -96,8 +96,8 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const dropO = async (p: PtoOut) => { try { await removePto(p.id); setDropping(null); if (ptoId === p.id) resetO(); onChanged("pto"); } catch (err) { setOError(failure(err)); } };
 
   // Balance
-  const b = balance(mine, year, allowed, today);
-  const nb = balance(mine, year, nationalAllowed, today, "national");
+  const b = balance(mine, year, allowed ?? 0, today);
+  const nb = balance(mine, year, nationalAllowed ?? 0, today, "national");
   const [stepping, setStepping] = useState<"pto_days" | "national_days" | null>(null);
   const back = useRef<string | null>(null); // the pen to give focus back to when its stepper closes
   const saveAllowance = async (field: "pto_days" | "national_days", v: number) => {
@@ -105,9 +105,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     await putOncallSettings({ ...settings, pto_days: allowed, national_days: nationalAllowed, [field]: v });
     onChanged("oncall-settings");
   };
-  const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number) => stepping === field
+  const allowanceBox = (field: "pto_days" | "national_days", label: string, value: number | null) => stepping === field
     ? <div style={{ gridColumn: "1 / -1" }}><small>{label}</small><Stepper label={label} value={value} onSave={v => saveAllowance(field, v)} onClose={() => { back.current = field; setStepping(null); }} /></div>
-    : <div><small>{label}</small><b>{value}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
+    : <div><small>{label}</small><b>{value ?? "Not set"}<button type="button" ref={el => { if (el && back.current === field) { back.current = null; el.focus(); } }} className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Change ${label.toLowerCase()}`} title={`Change ${label.toLowerCase()}`} onClick={() => setStepping(field)}>{PEN}</button></b></div>;
   const taken = (k: PtoKind) => { const n = balance(mine, year, 0, today, k).taken; return `${n} ${n === 1 ? "day" : "days"}`; };
   const yearRows = mine.filter(p => p.start_date <= `${year}-12-31` && p.end_date >= `${year}-01-01`);
   const next = yearRows.find(p => p.end_date >= today); // none when the shown year has no coming days off (R18)
@@ -262,6 +262,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               </div>
             </div>
             <div className={ptoTone("vacation")}>
+              {allowed === null ? <><p className={css.muted}>Not set yet. Enter your days per year.</p><div className={css.boxes}>{allowanceBox("pto_days", "Days per year", allowed)}</div></> : <>
               <div className={css.big}><b>{b.left}</b><span className={css.muted}>vacation days left in {year}</span></div>
               <div className={css.meter} role="img" aria-label={`Vacation: ${b.taken} taken and ${b.planned} planned of ${b.allowed} days`} style={{ margin: "10px 0" }}>
                 <i style={{ width: `${Math.min(100, b.allowed ? (b.taken / b.allowed) * 100 : 0)}%` }} />
@@ -271,9 +272,10 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 {allowanceBox("pto_days", "Days per year", allowed)}
                 <div><small>Used</small><b>{b.used}</b><small>{b.taken} taken, {b.planned} planned</small></div>
                 <div><small>Left</small><b>{b.left}</b><small>after planned days</small></div>
-              </div>
+              </div></>}
             </div>
             <div className={`${css.sec3} ${ptoTone("national")}`}>
+              {nationalAllowed === null ? <><p className={css.muted}>Not set yet. Enter your national days per year.</p><div className={css.boxes}>{allowanceBox("national_days", "National days", nationalAllowed)}</div></> : <>
               <div className={css.big}><b>{nb.left}</b><span className={css.muted}>national days left in {year}</span></div>
               <div className={css.meter} role="img" aria-label={`National days: ${nb.taken} taken and ${nb.planned} planned of ${nb.allowed} days`}>
                 <i style={{ width: `${Math.min(100, nb.allowed ? (nb.taken / nb.allowed) * 100 : 0)}%` }} />
@@ -283,7 +285,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 {allowanceBox("national_days", "National days", nationalAllowed)}
                 <div><small>Used</small><b>{nb.used}</b><small>{nb.taken} taken, {nb.planned} planned</small></div>
                 <div><small>Left</small><b>{nb.left}</b><small>after planned days</small></div>
-              </div>
+              </div></>}
             </div>
             <p className={css.small} style={{ margin: 0 }}>
               <span className={ptoTone("sick")}><i className={css.kindDot} />Sick</span> {taken("sick")} taken. <span className={ptoTone("other")}><i className={css.kindDot} />Other</span> {taken("other")} taken.
@@ -316,7 +318,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               <div className={styles.alert} data-tone="ok" role="status">
                 <div>
                   <b>{workdays(from, to)} working {workdays(from, to) === 1 ? "day" : "days"}.</b>
-                  {kind === "sick" || kind === "other" ? `${PTO_NAMES[kind]} days have no allowance.` : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowanceOf(kind), today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowanceOf(kind), today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${from.slice(0, 4)}`}.`}
+                  {kind === "sick" || kind === "other" ? `${PTO_NAMES[kind]} days have no allowance.` : allowanceOf(kind) === null ? "Set your days per year to see how many are left." : `After this you have ${Object.keys(byYear).map(y => `${balance([...others, candidate], Number(y), allowanceOf(kind) ?? 0, today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${y}`).join(" and ") || `${balance(others, Number(from.slice(0, 4)), allowanceOf(kind) ?? 0, today, kind).left} ${kind === "national" ? "national days" : "days"} left in ${from.slice(0, 4)}`}.`}
                 </div>
               </div>
             )}

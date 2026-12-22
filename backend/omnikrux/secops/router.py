@@ -394,7 +394,12 @@ async def has_cloud(state) -> bool:
 
 
 def finding_out(
-    f: Finding, repo: Repo | None, fix: Fix | None = None, full: bool = False, hide: bool = False
+    f: Finding,
+    repo: Repo | None,
+    fix: Fix | None = None,
+    full: bool = False,
+    hide: bool = False,
+    reason: bool = False,
 ) -> dict:
     out = {"id": f.id, "check": f.check_id, "area": f.area, "system": f.system,
            "severity": f.severity, "title": f.title,
@@ -406,11 +411,23 @@ def finding_out(
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
            "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,
            "fixable": bool(f.edits)}  # fmt: skip
+    if reason:
+        out["reason"] = f.why  # scrubbed below with the rest
     if full:
         out |= {"why": f.why, "evidence": f.evidence, "steps": f.steps, "edits": masked_edits(f.edits),
                 "fix": fix_out(fix)}  # fmt: skip
     if hide and (f.area == "identity" or f.check_id in rules.identity.NAMING):
-        for key in ("title", "place", "path", "note", "why", "steps", "evidence", "owner"):
+        for key in (
+            "title",
+            "place",
+            "path",
+            "note",
+            "why",
+            "reason",
+            "steps",
+            "evidence",
+            "owner",
+        ):
             if key in out:
                 out[key] = out[key] and rules.identity.scrub(out[key])
         if "evidence" in out:

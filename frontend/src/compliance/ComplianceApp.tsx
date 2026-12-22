@@ -64,7 +64,7 @@ function Full() {
         <nav className={`${s.island} ${s.side}`} aria-label="Compliance menu">
           <a href="#/compliance" aria-current={here("overview", "scan")}>Overview</a>
           <a href="#/compliance/mine" aria-current={here("mine")}>My tasks</a>
-          <h3>Compliance</h3>
+          <h3>Management system</h3>
           <a href="#/compliance/controls" aria-current={here("controls", "control")}>Controls{library.data && <b>{library.data.controls.length}</b>}</a>
           <a href="#/compliance/risks" aria-current={here("risks")}>Risks</a>
           <a href="#/compliance/policies" aria-current={here("policies")}>Policies</a>

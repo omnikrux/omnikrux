@@ -64,7 +64,7 @@ export interface PersonOut extends PersonIn { id: string }
 export type PtoKind = "vacation" | "national" | "sick" | "other";
 export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string }
 export interface PtoOut extends PtoIn { id: string; person_id: string }
-export interface OncallSettings { handover: string; pto_days: number; national_days: number }
+export interface OncallSettings { handover: string; pto_days: number | null; national_days: number | null }
 
 export interface StatusOut {
   zone: string;

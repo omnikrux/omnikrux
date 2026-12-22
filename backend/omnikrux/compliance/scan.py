@@ -129,17 +129,68 @@ def _kept(facts: dict) -> dict:
     return facts | {"directory": read | {"people": len(read.get("people") or [])}}
 
 
+READS = (
+    "The hub's facts",
+    "The clusters",
+    "Security settings",
+    "Who can reach what",
+    "Alerting",
+    "Changes",
+    "Security app findings",
+)
+
+
+class Progress:
+    """What the running scan is reading, for the page to show: done of total and what is open now."""
+
+    def __init__(self, state: Any, started: datetime) -> None:
+        self.state, self.started, self.total, self.running, self.done = (
+            state,
+            started,
+            len(READS) + 1,
+            [],
+            0,
+        )
+        state.progress = self
+
+    async def read(self, label: str, work):
+        self.running.append(label)
+        try:
+            return await work
+        finally:
+            self.running.remove(label)
+            self.done += 1
+
+    def out(self) -> dict:
+        return {
+            "started_at": self.started.isoformat(),
+            "done": self.done,
+            "total": self.total,
+            "reading": list(self.running),
+        }
+
+
 async def _run(state: Any, actor: str) -> Scan:
     started = state.clock()
-    facts = await state.read_facts(state)
-    clusters = await read_clusters(state)
+    progress = Progress(state, started)
+    try:
+        return await _scan(state, actor, started, progress)
+    finally:
+        state.progress = None
+
+
+async def _scan(state: Any, actor: str, started: datetime, progress: Progress) -> Scan:
+    r = progress.read
+    facts = await r(READS[0], state.read_facts(state))
+    clusters = await r(READS[1], read_clusters(state))
     read, reach, alerts, changed, safe = await asyncio.gather(
-        security.read(state, clusters),
-        access.read(state, clusters, started),
-        alerting.read(state, started),
-        changes.read(state, started),
-        secops.read(state),
+        r(READS[2], security.read(state, clusters)),
+        r(READS[3], access.read(state, clusters, started)),
+        r(READS[4], alerting.read(state, started)),
+        r(READS[5], changes.read(state, started)),
+        r(READS[6], secops.read(state)),
     )
+    progress.running.append("Checking and saving the results")
     checked = read.pop("checked")
     async with state.sessionmaker() as session:
         before = await latest_read(session)
