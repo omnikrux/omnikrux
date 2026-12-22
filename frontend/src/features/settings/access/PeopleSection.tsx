@@ -9,7 +9,7 @@ import { useSignedIn } from "../../../api/session";
 import { useInvites, usePeople, useReload, useScopes, useSso } from "./data";
 import { InviteDrawer, LinkResult } from "./InviteDrawer";
 import { GrantChip, GrantPicker, Summary } from "./GrantPicker";
-import { ALL_APPS, chips, choiceOf, emptyChoice, initials, plan, removalOrder, scopeWords, specs, type Chip, type Choice, type GrantRow, type Invite, type MadeInvite, type People, type Person, type SubjectKind } from "./model";
+import { chips, choiceOf, emptyChoice, initials, plan, removalOrder, scopeWords, specs, type Chip, type Choice, type GrantRow, type Invite, type MadeInvite, type People, type Person, type SubjectKind } from "./model";
 
 type Row = { kind: SubjectKind; id: string; name: string; sub: string; grants: GrantRow[]; local?: boolean; password?: boolean; invite?: Invite };
 type Editing = { subject: Row | null; chip: Chip | null };
@@ -33,7 +33,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
-    sub: `${i.email}. ${i.reset ? "Sign-in reset" : "Invited"} by ${i.created_by}, the link works until ${day(i.expires_at)}` }));
+    sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"} by ${i.created_by}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
   const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on" : "password only"}, ${u.last_seen_at ? "used before" : "never used"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }
@@ -77,6 +77,19 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     setProblem(null);
     try { for (const id of removalOrder(row.grants.map(g => g.id), row.grants)) await removeGrant(id); }
     catch (e) { setProblem(failure(e)); }
+    await reload();
+  }
+
+  async function removePerson(row: Row) {
+    closeMore(row);
+    if (!await ask({ title: `Remove ${row.name} from OmniKrux?`, confirmLabel: "Remove person", danger: true,
+      text: "Goes: their sign-in and sessions, the service tokens they made, open invites and reset links, every grant of their own, and the mail and calendar accounts only they use. Stays: the audit history and the accounts they shared, still under their name. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
+    setProblem(null);
+    setEnded(null);
+    try {
+      await deleteEmpty(`/api/hub/people/${encodeURIComponent(row.id)}`);
+      setEnded(`${row.name} was removed.`);
+    } catch (e) { setProblem(failure(e)); }
     await reload();
   }
 
@@ -141,7 +154,8 @@ export function PeopleSection({ admin }: { admin: boolean }) {
                 {row.invite ? <button type="button" onClick={() => void cancelInvite(row)} autoFocus>Cancel invite</button> : <>
                 {row.kind === "user" && <button type="button" onClick={() => void endSessions(row)} autoFocus>End sessions</button>}
                 {row.password && row.id !== me?.id && <button type="button" onClick={() => void resetSignIn(row)}>Reset sign-in</button>}
-                {row.grants.length > 0 && <button type="button" onClick={() => void removeAll(row)} autoFocus={row.kind !== "user"}>Remove all grants</button>}</>}
+                {row.grants.length > 0 && <button type="button" onClick={() => void removeAll(row)} autoFocus={row.kind !== "user"}>Remove all grants</button>}
+                {row.kind === "user" && !row.local && row.id !== me?.id && <button type="button" className={a.danger} onClick={() => void removePerson(row)}>Remove person</button>}</>}
               </span>
               :<button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} autoFocus={back === `${row.kind}-${row.id}`} onClick={() => { setBack(null); setMore(`${row.kind}-${row.id}`); }}>…</button>)}</td>
           </tr>)}
@@ -214,7 +228,7 @@ function GrantDrawer({ subject, chip, data, scopes, onClose }: Editing & { data:
       <Summary subject={who.name} value={choice} scopes={scopes} />
       {problem && <p role="alert" className={h.err}>{problem}</p>}
       <div className={`${h.foot} ${a.stick}`}>
-        {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => void ask({ title: `Remove this grant from ${who.name}${chip.app === ALL_APPS ? " on all apps" : ""}?`, confirmLabel: "Remove grant", danger: true }).then(yes => { if (yes) void apply(() => remove(chip.ids)); })}>Remove grant</button> : <span />}
+        {chip ? <button type="button" className={`${h.btn} ${a.danger}`} disabled={busy} onClick={() => void ask({ title: `Remove this grant from ${who.name}${chip.app.startsWith("*") ? ` on ${scopeWords(chip.app, null, scopes.names)}` : ""}?`, confirmLabel: "Remove grant", danger: true }).then(yes => { if (yes) void apply(() => remove(chip.ids)); })}>Remove grant</button> : <span />}
         <button type="button" className={h.btn} onClick={onClose}>Cancel</button>
         <button type="submit" className={h.primary} disabled={busy || !who.id || wanted.length === 0}>{busy ? "Saving…" : "Save grant"}</button>
       </div>

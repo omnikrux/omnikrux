@@ -254,6 +254,7 @@ Action = Literal[
     "invite_revoke",
     "invite_accept",
     "sign_in_reset",
+    "person_remove",
     "compliance_on",
     "compliance_off",
     "assistant_provider_add",

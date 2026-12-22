@@ -3,7 +3,7 @@ import { useWatch } from "../../../api/useWatch";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import type { useScopes } from "./data";
-import { ALL_APPS, APPS, ROLES, roleName, scopeWords, specs, type Choice, type Held } from "./model";
+import { ALL_APPS, ALL_BUT_ASSISTANT, APPS, ROLES, roleName, scopeWords, specs, type Choice, type Held } from "./model";
 
 type Scopes = ReturnType<typeof useScopes>;
 
@@ -43,7 +43,7 @@ export function GrantPicker({ value, onChange, scopes, label = "" }: { value: Ch
   const { role, app, clusters, onlySome, namespaces, environments } = value;
   const set = (patch: Partial<Choice>) => onChange({ ...value, ...patch });
   // An existing grant may name an app, a cluster or an environment that is gone: it stays visible and removable.
-  const apps = [...new Set(["omnikrux", ...scopes.apps.filter(id => id in APPS), ...(app === ALL_APPS ? [] : [app])])];
+  const apps = [...new Set(["omnikrux", ...scopes.apps.filter(id => id in APPS), ...(app.startsWith("*") ? [] : [app])])];
   const clusterIds = [...new Set([...scopes.clusters.map(c => c.id), ...clusters])];
   const environmentIds = [...new Set([...scopes.environments.map(e => e.id), ...environments])];
   return <>
@@ -53,6 +53,7 @@ export function GrantPicker({ value, onChange, scopes, label = "" }: { value: Ch
     </label>)}</fieldset>
     <div className={a.group} role="group" aria-label={`App${label}`}><b>App</b><div className={a.pills}>
       {role !== "member" && <Pill on={app === ALL_APPS} onClick={() => set({ app: ALL_APPS })}>All apps</Pill>}
+      {app === ALL_BUT_ASSISTANT && <Pill on onClick={() => undefined}>All apps except Assistant</Pill>}
       {apps.filter(id => role !== "member" || id === "compliance").map(id => <Pill key={id} on={app === id} onClick={() => set({ app: id })}>{APPS[id] ?? id}</Pill>)}
     </div></div>
     {app === "kubernetes" && <div className={a.group} role="group" aria-label={`Clusters${label}`}><b>Clusters</b><div className={a.pills}>
@@ -70,13 +71,14 @@ export function GrantPicker({ value, onChange, scopes, label = "" }: { value: Ch
   </>;
 }
 
-/** The choice as a sentence: "platform-oncall will be an Operator in Kubernetes on prod-eu, all namespaces." */
+/** The choice as a sentence: "platform-oncall will be an Operator on Kubernetes, prod-eu, all namespaces." */
 export function Summary({ subject, value, scopes }: { subject: string; value: Choice; scopes: Scopes }) {
   const wanted = specs(value);
   if (!subject || wanted.length === 0) return null;
   const { role, app } = value;
   const name = roleName(role);
   const where = app === "kubernetes" || app === "infra"
-    ? ` on ${wanted.map(s => s.cluster ? scopes.names.cluster(s.cluster) + (s.namespace ? ` / ${s.namespace}` : ", all namespaces") : s.environment ? scopes.names.environment(s.environment) : app === "infra" ? "all environments" : "all clusters").join(" and ")}` : "";
-  return <p className={a.sum}>{subject} will be {/^[AEIOU]/.test(name) ? "an" : "a"} <b>{name}</b> in <b>{app === ALL_APPS ? "all apps" : APPS[app] ?? app}</b>{where}.</p>;
+    ? `, ${wanted.map(s => s.cluster ? scopes.names.cluster(s.cluster) + (s.namespace ? ` / ${s.namespace}` : ", all namespaces") : s.environment ? scopes.names.environment(s.environment) : app === "infra" ? "all environments" : "all clusters").join(" and ")}` : "";
+  const on = app.startsWith("*") ? scopeWords(app, null, scopes.names) : APPS[app] ?? app;
+  return <p className={a.sum}>{`${subject} will be ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} on ${on}${where}.`}</p>;
 }

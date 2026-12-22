@@ -7,13 +7,16 @@ export type SubjectKind = "user" | "group";
 export type GrantRow = Held & { id: string; subject_kind: SubjectKind; subject: string };
 export type Person = { id: string; kind: "sso" | "local" | "break_glass"; name: string; email: string | null; username?: string | null; groups: string[]; totp?: boolean; last_seen_at: string | null };
 export type People = { users: Person[]; grants: GrantRow[] };
-export type Invite = { id: string; email: string; name: string; grants: Held[]; reset: boolean; created_by: string; created_at: string; expires_at: string };
+export type Invite = { id: string; email: string | null; name: string; grants: Held[]; reset: boolean; created_by: string; created_at: string; expires_at: string };
 /** What the hub answers for a new invite or a reset: the link is shown once. */
 export type MadeInvite = { invite: Invite; link: string };
 
-export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security" };
+export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security", assistant: "Assistant" };
 /** One chip or one drawer choice for the same role everywhere: it is stored as one grant per app. */
 export const ALL_APPS = "*";
+/** Every app but the Assistant: what "all apps" meant before the Assistant could be granted. */
+export const ALL_BUT_ASSISTANT = "*-assistant";
+const appsIn = (app: string) => Object.keys(APPS).filter(a => app === ALL_APPS || a !== "assistant");
 
 export const ROLES: { id: Role; name: string; words: string }[] = [
   { id: "admin", name: "Admin", words: "Everything in the app, including who has access" },
@@ -24,19 +27,27 @@ export const ROLES: { id: Role; name: string; words: string }[] = [
 ];
 /** The three plain choices of the invite, each a set of grants. */
 export const PRESETS: { id: string; name: string; words: string; grants: Spec[] }[] = [
-  { id: "look", name: "Looks at everything", words: "Sees every app, changes nothing. For leads, PMs and auditors.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
-  { id: "change", name: "Makes changes", words: "Can apply reviewed changes in Kubernetes, Cloud and Monitoring, and approve another person's change. Every change is in the audit log.",
+  { id: "look", name: "Looks at everything", words: "Viewer on every app: sees everything, changes nothing. For leads and PMs. Reading the audit log also needs Auditor on OmniKrux.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
+  { id: "change", name: "Makes changes", words: "Operator in Kubernetes, Cloud and Monitoring, Viewer in the other apps: applies reviewed changes and approves another person's change. Every change is in the audit log.",
     grants: Object.keys(APPS).map(app => ({ role: ["kubernetes", "infra", "monitoring"].includes(app) ? "operator" : "viewer", app })) },
-  { id: "run", name: "Runs OmniKrux", words: "Everything above, plus people, sign-in and settings.", grants: Object.keys(APPS).map(app => ({ role: "admin", app })) },
+  { id: "run", name: "Runs OmniKrux", words: "Admin on every app: everything above, plus people, sign-in and settings.", grants: Object.keys(APPS).map(app => ({ role: "admin", app })) },
 ];
 
 export const roleName = (role: Role) => ROLES.find(r => r.id === role)?.name ?? role;
+
+/** Why a page or control is refused: "You have Viewer on OmniKrux. This needs Auditor." */
+export function refusal(grants: { role: Role; app: string }[], app: string, need: Role, needs = "This needs"): string {
+  const title = APPS[app] ?? app;
+  const held = ROLES.find(r => grants.some(g => g.app === app && g.role === r.id));
+  return `${held ? `You have ${held.name} on ${title}` : `You have no role on ${title}`}. ${needs} ${roleName(need)}.`;
+}
 
 /** Cluster and environment ids in words. */
 export type Names = { cluster(id: string): string; environment(id: string): string };
 
 export function scopeWords(app: string, scope: Scope | null, names: Names): string {
   if (app === ALL_APPS) return "all apps";
+  if (app === ALL_BUT_ASSISTANT) return "all apps except Assistant";
   const title = APPS[app] ?? app;
   if (app === "kubernetes") return `${title}, ${scope?.cluster ? names.cluster(scope.cluster) + (scope.namespace ? ` / ${scope.namespace}` : "") : "all clusters"}`;
   if (app === "infra" && scope?.environment) return `${title}, ${names.environment(scope.environment)}`;
@@ -47,16 +58,19 @@ export type Chip = { key: string; role: Role; app: string; scope: Scope | null; 
 
 const whole = (g: Held) => !g.scope?.cluster && !g.scope?.namespace && !g.scope?.environment;
 
-/** A role held unscoped on every app is one "all apps" chip; everything else is a chip per grant. */
+/** A role held unscoped on every app is one "all apps" chip (or "all apps except Assistant", as
+ * granted before the Assistant was in the list); everything else is a chip per grant. */
 export function chips(grants: (Held & { id?: string })[]): Chip[] {
   const out: Chip[] = [];
   const merged = new Set<Held>();
   for (const { id: role } of ROLES) {
-    const everywhere = Object.keys(APPS).map(app => grants.filter(g => g.role === role && g.app === app && whole(g)));
+    const held = (app: string) => grants.filter(g => g.role === role && g.app === app && whole(g));
+    const app = held("assistant").length ? ALL_APPS : ALL_BUT_ASSISTANT;
+    const everywhere = appsIn(app).map(held);
     if (everywhere.some(found => found.length === 0)) continue;
     const all = everywhere.flat();
     all.forEach(g => merged.add(g));
-    out.push({ key: `all-${role}`, role, app: ALL_APPS, scope: null, ids: all.flatMap(g => g.id ?? []) });
+    out.push({ key: `all-${role}`, role, app, scope: null, ids: all.flatMap(g => g.id ?? []) });
   }
   grants.forEach((g, i) => { if (!merged.has(g)) out.push({ key: g.id ?? String(i), role: g.role, app: g.app, scope: g.scope, ids: g.id ? [g.id] : [] }); });
   return out;
@@ -78,7 +92,7 @@ export const choiceOf = (chip: Chip): Choice => ({
 
 /** The grants a choice stands for. Empty while "Only some" has no namespace: never widen to all. */
 export function specs({ role, app, clusters, onlySome, namespaces, environments }: Choice): Spec[] {
-  if (app === ALL_APPS) return Object.keys(APPS).map(a => ({ role, app: a }));
+  if (app === ALL_APPS || app === ALL_BUT_ASSISTANT) return appsIn(app).map(a => ({ role, app: a }));
   if (app === "kubernetes" && clusters.length) {
     if (clusters.length === 1 && onlySome) return namespaces.map(namespace => ({ role, app, cluster: clusters[0], namespace }));
     return clusters.map(cluster => ({ role, app, cluster }));

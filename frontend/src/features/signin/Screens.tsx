@@ -185,7 +185,7 @@ export function InviteAccept({ me, token }: { me: Me; token: string }) {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   if (signedIn) {
     return (
-      <Frame title="Sign out to use this invite" intro={`This browser is signed in as ${me.user!.email ?? me.user!.name}. Sign out, and the invite opens here.`}>
+      <Frame title="Sign out to accept this invite" intro={`You are signed in as ${me.user!.email ?? me.user!.name}. Sign out to accept this invite. The sign-in belongs to the whole browser: signing out here signs out every OmniKrux tab in it.`}>
         <Alert text={gone} />
         <button type="button" className="okx-btn okx-btn--primary" autoFocus onClick={() => signOut(client).catch((e: Error) => setGone(e.message))}>Sign out</button>
         <div className={s.quiet}><a href="#/">Stay signed in</a></div>
@@ -202,10 +202,10 @@ export function InviteAccept({ me, token }: { me: Me; token: string }) {
   if (!invite) return <Frame title="Opening your invite"><p role="status">Checking the link…</p></Frame>;
   return (
     <Frame title={invite.reset ? "Set your sign-in again" : `Welcome, ${invite.name}`}
-      intro={`Set a password and an authenticator for ${invite.email}. Signing in takes both. This link works once.`}>
+      intro={`Set a password and an authenticator for ${invite.email}. Signing in takes both. This link works once. The sign-in belongs to the whole browser: every OmniKrux tab in it switches to this account.`}>
       <form className={s.form} onSubmit={join.submit}>
         <Alert text={join.error} />
-        <Field label="Password" type="password" first autoComplete="new-password" minLength={14} hint="At least 14 characters, and not the first part of your email." value={f.password} onChange={set("password")} />
+        <Field label="Password" type="password" first autoComplete="new-password" minLength={14} hint="At least 14 characters, and not the part of your email before the @." value={f.password} onChange={set("password")} />
         <Field label="Password again" type="password" autoComplete="new-password" minLength={14} value={f.again} onChange={set("again")} />
         <p>Add this key to an authenticator app on your phone, then enter the code it shows.</p>
         <KeyBlock k={invite} />

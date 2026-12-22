@@ -29,6 +29,7 @@ from omnikrux.security.identity import HUB_APP, SCOPE_FIELDS, Grant, Identity, c
 from omnikrux.security.secrets import SecretBox
 
 LOCAL_ISSUER = "local"  # the issuer of the break-glass administrator and of invited people
+REMOVED = "#removed-"  # added to a removed person's issuer
 SSO_KEY = "sso"
 TIMEOUTS_KEY = "session_timeouts"
 DEFAULT_TIMEOUTS = {"idle_minutes": 60, "absolute_hours": 12}
@@ -87,8 +88,8 @@ def invite_out(row: InviteRecord) -> dict[str, Any]:
 def locked(user: UserRecord, strict: bool) -> bool:
     """No authenticator where one is required: an invited person always, the break-glass
     administrator while compliance mode is on."""
-    return user.totp_enc is None and (
-        user.kind == "local" or (user.kind == "break_glass" and strict)
+    return user.kind == "removed" or (
+        user.totp_enc is None and (user.kind == "local" or (user.kind == "break_glass" and strict))
     )
 
 
@@ -112,7 +113,8 @@ def actor_of_user(user: UserRecord) -> str:
     """What the audit log records for this user's changes."""
     if user.kind == "break_glass":
         return f"{user.subject} (break-glass)"
-    if user.kind == "local":  # never the same words as an SSO person with that email
+    if user.kind == "local" or user.issuer.startswith(LOCAL_ISSUER + REMOVED):
+        # never the same words as an SSO person with that email
         return f"{user.subject} (password)"
     # Without a verified email the name is free text at many providers: add the subject.
     return user.email or f"{user.name or user.subject} (sso {user.subject})"
@@ -488,6 +490,36 @@ class People:
                 for u in rows
             ]
 
+    async def remove_person(self, user_id: str) -> None:
+        """Takes a person out: sessions, tokens, invites, reset links, grants and sign-in secrets
+        go. The row stays as a removed mark, so the audit history and what they shared still
+        name them; their SSO account or email comes back, if ever, as a new person."""
+        async with self._sessionmaker() as session:
+            user = await session.get(UserRecord, user_id)
+            if user is None or user.kind in ("break_glass", "removed"):
+                return
+            await session.execute(delete(SessionRecord).where(SessionRecord.user_id == user_id))
+            await session.execute(
+                update(TokenRecord)
+                .where(TokenRecord.created_by_id == user_id, TokenRecord.revoked_at.is_(None))
+                .values(revoked_at=self._clock())
+            )
+            await session.execute(
+                delete(InviteRecord).where(
+                    or_(InviteRecord.user_id == user_id, InviteRecord.email == (user.email or ""))
+                )
+            )
+            await session.execute(
+                delete(GrantRecord).where(
+                    GrantRecord.subject_kind == "user", GrantRecord.subject == user_id
+                )
+            )
+            # A new issuer frees (issuer, subject) for a new person; the subject stays for the audit.
+            user.kind, user.issuer = "removed", f"{user.issuer}{REMOVED}{user.id}"
+            user.password_hash, user.totp_enc, user.totp_step = None, None, 0
+            user.groups, user.directory_id = [], None
+            await session.commit()
+
     # Sessions
 
     async def timeouts(self) -> dict[str, int]:
@@ -859,7 +891,7 @@ class People:
             return None
         async with self._sessionmaker() as session:
             user = await session.get(UserRecord, user_id)
-        if user is None:
+        if user is None or user.kind == "removed":
             return None
         return Person(user.id, frozenset(user.groups or []), user.kind == "break_glass")
 
