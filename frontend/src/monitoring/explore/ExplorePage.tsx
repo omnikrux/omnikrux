@@ -43,6 +43,7 @@ import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
+import { withLabel, type LabelMode } from "./labelFilter";
 import { linkedLogSelector, logMarks } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
 import { Trail, trailKey } from "./Trail";
@@ -487,6 +488,17 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   // An emptied field (or one of only spaces) follows the chips again.
   const editLogs = (text: string) => setLogsText(text.trim() === "" ? null : text);
   const linesText = logsMode ? expr : fieldText;
+  // An opened line's label: narrow the query that listed it (a stream label inside the selector, any other behind it).
+  const labelLine = (key: string, value: string, mode: LabelMode) => {
+    const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
+    if (next === null || next === linesText.trim()) return;
+    if (!logsMode) { editLogs(next); return; }
+    if (source && endedDone(expr)) record({ expr, sourceId: source.source_id });
+    setSwitched(null);
+    setExpr(next);
+    followText(next);
+    runNow();
+  };
   // Only a held query in the Loki source's own field lists nothing (P24); under a Prometheus source
   // the Log lines box holds LogQL of its own, and runs the text it shows (Q15).
   const heldLines = holding && logsMode;
@@ -856,7 +868,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} onLabel={labelLine} />
               </div>
             )}
           </div>

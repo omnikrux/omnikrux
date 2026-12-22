@@ -8,6 +8,7 @@ import { forwardRef, lazy, Suspense, useCallback, useMemo, useState, type Ref } 
 import { useEmptyReason } from "../dashboards/emptyReason";
 import type { PanelData } from "../dashboards/runPanel";
 import { newPanel, type PanelSpec } from "../dashboards/schema";
+import type { LabelMode } from "./labelFilter";
 import { LINES_LIMIT, countWords, lineTone, windowLabel } from "./logLinks";
 // After a text that can't run: `✗ {message} Fix the query to run it again.`
 import { FIX_QUERY, type LinesRunState } from "./useExploreRun";
@@ -51,12 +52,14 @@ export interface LinkedLogsProps {
   range: Range;
   onShowAll(): void;
   onRetry(): void;
+  /** An opened line's label value, as a button: only this value, or not this value. */
+  onLabel?(key: string, value: string, mode: LabelMode): void;
   showAllRef: Ref<HTMLButtonElement>;
   headingRef: Ref<HTMLHeadingElement>;
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, onLabel, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -160,7 +163,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
-                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} />
+                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onLabel={onLabel} />
               </Suspense>
             </div>
           )}

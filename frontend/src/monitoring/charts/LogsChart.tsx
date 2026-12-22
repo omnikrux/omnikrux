@@ -52,9 +52,11 @@ export interface LogsChartProps {
   listKeyshortcuts?: string;
   /** The list's content height in px (its rows, measured), each time it changes. */
   onContentHeight?: (px: number) => void;
+  /** Explore: each label value of an opened line is a button that narrows the query (not on a dashboard). */
+  onLabel?: (key: string, value: string, mode: "only" | "not") => void;
 }
 
-export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight }: LogsChartProps) {
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onLabel }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -62,7 +64,7 @@ export default function LogsChart({ panel, logs, lineTone = levelTone, listKeysh
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onLabel={onLabel} />;
 }
 
 /** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
@@ -81,7 +83,7 @@ function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
   return narrow;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight">) {
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onLabel }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onLabel">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(scrollRef);
@@ -266,6 +268,12 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
                   <span key={k} className={styles.logLabel}>
                     <span className={styles.logKey}>{k}</span>
                     <span className={styles.logValue}>{val}</span>
+                    {onLabel && (
+                      <span className={styles.logActs}>
+                        <button type="button" className={styles.logAct} title="Only this value" aria-label={`Only ${k} ${val}`} onClick={() => onLabel(k, val, "only")}>only</button>
+                        <button type="button" className={styles.logAct} title="Not this value" aria-label={`Not ${k} ${val}`} onClick={() => onLabel(k, val, "not")}>not</button>
+                      </span>
+                    )}
                   </span>
                 ))}
             </div>

@@ -727,6 +727,31 @@
   color: var(--ink);
 }
 
+.logActs {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.logAct {
+  padding: 0 5px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.logAct:hover {
+  background: var(--surf-2);
+  color: var(--ink);
+}
+
+.logAct:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 /* The small chart in a preview card. */
 .miniBox {
   display: block;
