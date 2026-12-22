@@ -313,3 +313,25 @@ def test_parse_ts_naive_is_utc():
 
     assert parse_ts("2024-01-01") == datetime(2024, 1, 1, tzinfo=UTC)
     assert parse_ts("2024-01-01T10:00:00+02:00") == datetime(2024, 1, 1, 8, 0, tzinfo=UTC)
+
+
+def test_pending_pod_says_why_it_has_no_node():
+    pod = {
+        "metadata": {"name": "p", "uid": "u", "namespace": "n"},
+        "status": {
+            "phase": "Pending",
+            "conditions": [
+                {
+                    "type": "PodScheduled",
+                    "status": "False",
+                    "reason": "Unschedulable",
+                    "message": "0/1 nodes are available: 1 Too many pods.",
+                }
+            ],
+        },
+    }
+    cols = pod_row(pod, "c").columns
+    assert cols["status_reason"] == "too many pods"
+    assert "Too many pods" in cols["status_title"]
+    pod["status"]["phase"] = "Running"
+    assert "status_reason" not in pod_row(pod, "c").columns
