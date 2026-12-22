@@ -38,10 +38,12 @@ const MARK: Record<string, string> = { True: "✓", False: "✕" };
 
 function ConditionChip({ c }: { c: Condition }) {
   const why = [c.reason, c.message].filter(Boolean).join(": ");
+  const failing = c.status !== "True";
   return (
-    <li className={s.cond} data-status={c.status} title={why || `${c.type}: ${c.status}`}>
+    <li className={`${s.cond}${failing && why ? ` ${s.failing}` : ""}`} data-status={c.status} title={why || `${c.type}: ${c.status}`}>
       <span className={s.mark} aria-hidden="true">{MARK[c.status] ?? "?"}</span>
       <span data-status={c.status}>{conditionLabel(c.type)}</span>
+      {failing && why && <span className={s.why}>{why}</span>}
     </li>
   );
 }
@@ -120,7 +122,7 @@ function PodSection({ data, now, onNodeShell, onOwnerLogs, onLink }: { data: Pod
       </dl>
       {data.conditions.length > 0 && (
         <ul className={s.conds} aria-label="Conditions">
-          {data.conditions.map((c) => <ConditionChip key={c.type} c={c} />)}
+          {[...data.conditions].sort((a, b) => Number(a.status === "True") - Number(b.status === "True")).map((c) => <ConditionChip key={c.type} c={c} />)}
         </ul>
       )}
       {data.volumes.length > 0 && <Volumes volumes={data.volumes} onLink={onLink} />}
@@ -191,7 +193,8 @@ function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell
   // Healthy containers start folded to their header, as in the mockup; anything worth a look starts open.
   const troubled = c.state_class === "bad" || c.state_class === "warn" || c.restarts > 0 || c.limit_hit.length > 0;
   const [open, setOpen] = useState(troubled);
-  const lastBad = failedTermination(c.last_state);
+  // Old trouble stops shouting once the container runs and is ready again.
+  const lastBad = failedTermination(c.last_state) && !(c.state === "Running" && c.ready);
   const probes = Object.entries(c.probes);
   return (
     <article className={`${s.ctr}${open ? "" : ` ${s.mini}`}`} data-testid={`ctr-${c.name}`} aria-label={`Container ${c.name}`}>

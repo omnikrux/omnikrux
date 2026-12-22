@@ -188,10 +188,10 @@ it("an Explore address hands its query to Explore, also over a Monitoring tab op
   await open("up{job=\"a\"}");
   await open("rate(x[5m])"); // a second link replaces the query
 });
-it("the empty dock keeps the Kubernetes hint outside Monitoring", async () => {
+it("the empty dock shows no hint line", async () => {
   renderShell();
-  expect(await screen.findByText("Open logs (l) or a shell (s) from a pod")).toBeTruthy();
-  expect(screen.queryByText("Press ? to see all keys.")).toBeNull();
+  await screen.findByRole("main");
+  expect(screen.queryByText("Open logs (l) or a shell (s) from a pod")).toBeNull();
 });
 it("the dock is hidden outside Kubernetes and back, with its stream, in Kubernetes", async () => {
   await renderPods();

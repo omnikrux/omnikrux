@@ -28,7 +28,7 @@ const MARK = { ok: "✓", bad: "✕", warn: "?" };
 function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey: string }) {
   return (
     <ul className={d.conds} aria-label="Conditions">
-      {conditions.map((c) => {
+      {[...conditions].sort((a, b) => Number(a.status === "True") - Number(b.status === "True")).map((c) => {
         const problem = kindKey === "nodes" && NODE_PROBLEMS.has(c.type);
         const tone = c.status === "True" ? (problem ? "bad" : "ok")
           : c.status === "False" ? (problem ? "ok" : "bad")
@@ -45,7 +45,7 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
         return (
           <li
             key={c.type}
-            className={d.cond}
+            className={`${d.cond}${tone !== "ok" && why ? ` ${d.failing}` : ""}`}
             data-status={c.status}
             data-tone={tone}
             aria-label={problem ? `${label}: ${state}` : undefined}
@@ -53,6 +53,7 @@ function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey:
           >
             <span className={d.mark} aria-hidden="true">{MARK[tone]}</span>
             <span data-status={c.status}>{shown}</span>
+            {tone !== "ok" && why && <span className={d.why}>{why}</span>}
           </li>
         );
       })}

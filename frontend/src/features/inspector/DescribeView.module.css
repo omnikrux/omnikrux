@@ -1,7 +1,7 @@
 /* Three columns, as in the mockup: pod facts, containers, events. */
 .desc {
   display: grid;
-  grid-template-columns: 265px minmax(0, 1fr) 290px;
+  grid-template-columns: 320px minmax(0, 1fr) 380px;
 }
 
 .col {
@@ -15,7 +15,8 @@
   border-right: 0;
 }
 
-@container (max-width: 920px) {
+/* One column when the middle one would drop below 420px (320 + 380 + 420). */
+@container (max-width: 1120px) {
   .desc { grid-template-columns: minmax(0, 1fr); }
   .col { border-right: 0; }
   .col + .col { border-top: 1px solid var(--rule); }
@@ -87,6 +88,7 @@
 
 .conds {
   gap: 6px;
+  align-items: flex-start;
 }
 
 .cond {
@@ -100,6 +102,24 @@
   color: var(--ink-2);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* A failing chip says why under its name, in words. */
+.cond.failing {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  white-space: normal;
+}
+
+.why {
+  flex-basis: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .mark {
@@ -136,7 +156,7 @@
   background: var(--surf-2);
   color: var(--ink-2);
   font-family: var(--okx-font-code);
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -211,7 +231,7 @@
   border-radius: 5px;
   background: var(--surf-2);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -221,7 +241,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .ctrState {

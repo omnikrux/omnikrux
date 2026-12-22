@@ -12,7 +12,7 @@ import { useKeyboardZone } from "../chrome/useKeyboardZone";
 import { ShortcutBar } from "../chrome/ShortcutBar";
 import { allGroups, isEditable, pageKey, pressed } from "../chrome/shortcuts";
 import { TopBar, type ScopeCluster } from "../chrome/TopBar";
-import { Dock, EMPTY_DOCK, type DockHandle } from "../dock/Dock";
+import { Dock, type DockHandle } from "../dock/Dock";
 import { useDock } from "../dock/useDock";
 import type { KubernetesTabProps } from "../kubernetes/KubernetesTab";
 import { usePaletteKeys, type PaletteMode } from "../palette/usePaletteKeys";
@@ -449,7 +449,7 @@ export function Shell() {
           {/* A shell is in the dock: the dock keeps its outline, the bar says how to leave the terminal. */}
           {/* shortcut: one dock shared by all tabs, hidden on Home; key its sessions by tab id if users ask. Kept mounted (its sessions stay connected) but out of sight on a Kubernetes Home tab, which has no row to follow, and in every other app (X30: the dock belongs to Kubernetes). */}
           <div style={{ display: kube && !noAccess && active.view.page !== "home" ? "contents" : "none" }} data-testid="dock-slot">
-            <Dock ref={dockRef} emptyHint={kube && (!kind || kind === "pods") ? EMPTY_DOCK : ""} dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
+            <Dock ref={dockRef} emptyHint="" dock={dock} zoneActive={zone === "logs" || zone === "shell"} onFocusWorkspace={focusWorkspaceFromDock} />
           </div>
           {((kind && !noAccess) || zone === "logs" || zone === "shell") && <ShortcutBar kind={kind} zone={zone ?? "table"} onOpen={() => setHelp(true)} />}
           </div>
