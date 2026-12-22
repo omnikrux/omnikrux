@@ -203,7 +203,7 @@ async def related(request: Request) -> dict:
 
 @internal.get("/hub/search")
 async def search(request: Request, q: str = Query(max_length=100)) -> dict:
-    """Palette: the clusters the person may see whose name matches. Held in the registry, no cluster is asked."""
+    """Palette: the clusters the person may see whose name matches, and their pods by name (the 30 s shared read, at most READ_SECONDS wait)."""
     q = q.strip().lower()
     if not q:
         return {"items": [], "partial": []}

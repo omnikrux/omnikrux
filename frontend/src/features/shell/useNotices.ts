@@ -70,7 +70,9 @@ export function useNotices() {
   }, [load]);
 
   const markRead = useCallback(async (id: number) => {
-    const k = key(notices.find(n => n.id === id)!);
+    const hit = notices.find(n => n.id === id);
+    if (!hit) return; // already gone after a refresh
+    const k = key(hit);
     const ids = notices.filter(m => key(m) === k).map(m => m.id);
     newest.current++;
     setNotices(old => old.map(n => ids.includes(n.id) ? { ...n, read: true } : n));

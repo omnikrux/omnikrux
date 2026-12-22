@@ -16,7 +16,7 @@ export function installSessionWatch(client: QueryClient): void {
     const res = await current(...args);
     const url = String(args[0] instanceof Request ? args[0].url : args[0]);
     // Any 401 from our API means the session ended: ask who is signed in, the gate then shows sign-in and the same page comes back after.
-    if (res.status === 401 && url.includes("/api/") && !url.includes("/api/hub/me")) refetchMe();
+    if (res.status === 401 && new URL(url, location.href).pathname.startsWith("/api/") && !url.includes("/api/hub/me")) refetchMe();
     else if (res.status === 401 || res.status === 403 || res.status === 503) res.clone().json().then((b) => { if (CODES.includes(b?.detail?.code)) refetchMe(); }, () => {});
     return res;
   }) as typeof window.fetch & { watched?: true };
