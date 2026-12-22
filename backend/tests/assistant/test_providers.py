@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from omnikrux.assistant.egress import Egress, EgressRefused, check_address, split_url
+from omnikrux.assistant.egress import Egress, EgressRefused, check_address, reach, split_url
 
 SECRET = "sk-test-0123456789abcdef-LEAK"
 
@@ -338,3 +338,57 @@ async def test_status_is_configured_only_with_a_visible_enabled_provider(asst, a
         f"/api/assistant/providers/{made['id']}", json={"roles": None, "enabled": False}
     )
     assert (await admin.get(url)).json() == {"configured": False}  # disabled
+
+
+def free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+async def test_nothing_listening_is_a_sentence_that_says_what_to_type():
+    # X101 ai-R1, ai-R5: a plain sentence, and loopback is the container, not this computer
+    port = free_port()
+    with pytest.raises(EgressRefused) as refused:
+        await Egress().get_json(f"http://127.0.0.1:{port}/v1/models", on_network=True)
+    said = str(refused.value.args[0])
+    assert said.startswith(f"Nothing answered at 127.0.0.1:{port}.")
+    assert f"type host.docker.internal:{port}" in said and "Error" not in said
+
+    async def gateway(host):
+        return ["127.0.0.1"]
+
+    with pytest.raises(EgressRefused, match="host.docker.internal is this computer"):
+        await Egress(gateway).get_json(
+            f"http://host.docker.internal:{port}/v1/models", on_network=True
+        )
+
+
+def test_private_refusal_names_the_forms_own_box():
+    # X101 ai-R3: the words of the checkbox in Settings
+    with pytest.raises(EgressRefused, match='Tick "Runs on your own network"'):
+        check_address("127.0.0.1", on_network=False)
+
+
+@pytest.mark.parametrize(
+    ("url", "on_network", "where"),
+    [
+        ("http://127.0.0.1:11434", False, "machine"),
+        ("http://localhost:11434/v1", True, "machine"),
+        ("http://host.docker.internal:11434", True, "machine"),
+        ("http://[::1]:8080", False, "machine"),
+        ("http://192.168.1.9:11434", True, "network"),
+        ("http://ollama.lan:11434", True, "network"),
+        ("https://api.example.com/v1", False, "remote"),
+        ("https://93.184.216.34", True, "remote"),
+    ],
+)
+def test_reach_comes_from_the_address(url, on_network, where):
+    assert reach(url, on_network) == where
+
+
+async def test_card_shows_loopback_as_this_machine(asst, as_role):
+    made = await (await as_role()).post("/api/assistant/providers", json=body(asst))
+    assert made.json()["reach"] == "machine"  # llm_url is 127.0.0.1

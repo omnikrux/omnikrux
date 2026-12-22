@@ -23,6 +23,7 @@ from omnikrux.blocked_hosts import is_blocked_ip
 Resolver = Callable[[str], Awaitable[list[str]]]
 READ_LIMIT = 2_000_000  # a model list or a probe answer; a chat stream is read as it comes
 SECONDS = 30
+CONNECT_SECONDS = 8  # a server that is there answers a connect at once
 
 
 class EgressRefused(Exception):
@@ -84,8 +85,8 @@ def check_address(address: str, *, on_network: bool) -> None:
         raise EgressRefused("That address is not one OmniKrux connects to.")
     if not ip.is_global and not on_network:
         raise EgressRefused(
-            'That server is on a private network. Tick "This server is on our network" '
-            "if you mean it (an admin does this)."
+            'That server is on a private network or this machine. Tick "Runs on your own '
+            'network" if you mean it (an admin does this).'
         )
 
 
@@ -104,6 +105,45 @@ async def resolve(url: str, *, on_network: bool, resolver: Resolver = system_res
     for address in addresses:
         check_address(address, on_network=on_network)
     return Target(scheme, host, port, tuple(addresses))
+
+
+def reach(base_url: str, on_network: bool = False) -> str:
+    """Where the address points, from the address itself: machine, network or remote. A name
+    other than this machine's is network when the admin said so: unticked, only a public one works."""
+    try:
+        host = split_url(base_url)[1]
+    except EgressRefused:
+        return "remote"
+    if host in ("localhost", "host.docker.internal") or host.endswith(".localhost"):
+        return "machine"
+    try:
+        ip = _ip(host)
+    except ValueError:
+        return "network" if on_network else "remote"
+    return "machine" if ip.is_loopback else "remote" if ip.is_global else "network"
+
+
+def unreachable(target: Target, exc: BaseException) -> str:
+    """A plain sentence for a call that never got an answer, with what to type when it can tell."""
+    where = f"{target.host}:{target.port}"
+    if isinstance(exc, aiohttp.ClientSSLError):
+        return f"{where} answered, but its TLS certificate is not one OmniKrux trusts."
+    if isinstance(exc, aiohttp.ServerDisconnectedError):
+        return f"{where} closed the connection without answering."
+    if isinstance(exc, aiohttp.SocketTimeoutError):
+        return f"{where} stopped answering."
+    said = f"Nothing answered at {where}. Is the server running, and can OmniKrux reach it?"
+    if reach(f"{target.scheme}://{target.host}") == "machine":
+        if target.host == "host.docker.internal":
+            return (
+                f"{said} host.docker.internal is this computer: check the server listens on "
+                "that port (on Linux, also on the Docker bridge, for Ollama OLLAMA_HOST=0.0.0.0)."
+            )
+        return (
+            f"{said} {target.host} is the Assistant's own container, not this computer: "
+            f"to reach a server on this computer, type host.docker.internal:{target.port}."
+        )
+    return said
 
 
 class _Pinned(AbstractResolver):
@@ -156,7 +196,9 @@ class Egress:
         connector = aiohttp.TCPConnector(
             resolver=_Pinned(target.host, target.addresses), force_close=True
         )
-        timeout = aiohttp.ClientTimeout(total=None, connect=10, sock_read=seconds)
+        timeout = aiohttp.ClientTimeout(
+            total=None, connect=CONNECT_SECONDS, sock_read=seconds
+        )
         async with aiohttp.ClientSession(
             connector=connector, timeout=timeout, cookie_jar=aiohttp.DummyCookieJar()
         ) as session:
@@ -168,7 +210,7 @@ class Egress:
                         raise EgressRefused("The provider tried to send us somewhere else.")
                     yield response
             except (aiohttp.ClientError, TimeoutError, OSError) as exc:
-                raise EgressRefused(f"Can't reach {target.host} ({type(exc).__name__}).") from None
+                raise EgressRefused(unreachable(target, exc)) from None
 
     async def get_json(self, url: str, *, on_network: bool, headers=None) -> object:
         return await self.json("GET", url, on_network=on_network, headers=headers)
