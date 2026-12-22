@@ -1,5 +1,5 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useDiscovered } from "../../api/useCloud";
+import { useCloudAccounts, useDiscovered } from "../../api/useCloud";
 import { useClusters } from "../../api/useClusters";
 import { useKinds } from "../../api/useKinds";
 import { useWatch } from "../../api/useWatch";
@@ -65,6 +65,9 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
   const discoveryFocused = useRef(false);
   const discoveryId = useId();
   const sees = (useDiscovered().error as { status?: number } | null)?.status !== 403; // the hub answers 403 to people with no hub role: no section then
+  // Only a loaded, empty list says no account is connected; unknown shows neither the strip nor a claim.
+  const accounts = useCloudAccounts(sees);
+  const noAccount = sees && accounts.data?.length === 0;
   const section = nav.view.page === "home" ? nav.view.section : undefined;
   useEffect(() => {
     if (section !== "discovered") discoveryFocused.current = false;
@@ -133,14 +136,14 @@ export function KubernetesHome({ nav, closed, onReopen, loadProblem, onDismissLo
         {results.length === 0 && !catalogIncomplete && <p role="status" className={s.empty}>Nothing matches "{query.trim()}".</p>}
       </div>}
     </div>
-    <AttentionQueue territories={territories} nav={nav} paneActive={paneActive} searchRef={input} loading={clusters.data === undefined} now={now} sees={sees} />
+    <AttentionQueue territories={territories} nav={nav} paneActive={paneActive} searchRef={input} loading={clusters.data === undefined} now={now} connect={noAccount} />
     <Suspense fallback={null}><ApprovalRequests now={now} /></Suspense>
     {(clusters.data === undefined || clusters.data.length === 0) && <section aria-labelledby={`${listId}-clusters`}>
       <h2 id={`${listId}-clusters`}>Clusters</h2>
       {clusters.data === undefined ? clusters.isError ? <div role="alert" className={s.note}>Can't load clusters: {clusters.error.message} <button type="button" onClick={() => void clusters.refetch()}>Try again</button></div> : <p role="status" className={s.note}>Loading clusters…</p>
         : <p className={s.note}>No clusters yet. <a href="#/settings/clusters">Add a cluster in Settings</a>: paste a kubeconfig, or connect a cloud account to find yours. If you expected to see clusters, ask an administrator for access.</p>}
     </section>}
-    {sees && <section aria-labelledby={discoveryId}>
+    {sees && !noAccount && <section aria-labelledby={discoveryId}>
       <h2 id={discoveryId} ref={discoveryHeading} tabIndex={-1}>Discovered clusters</h2>
       <DiscoveryList />
     </section>}

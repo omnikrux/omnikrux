@@ -19,6 +19,7 @@ vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 const cluster: Cluster = { id: "c1", name: "prod-east", context_name: "prod", server: "https://east:6443", ...FILE_CLUSTER_METADATA, original_server: null, provider: "aks", region: "east", environment: "production", state: "ready", message: null };
 const pod: ResourceRow = { uid: "p1", cluster_id: "c1", name: "web-pod", kind: "Pod", namespace: "demo", created_at: null, columns: { status: "Running", status_class: "ok", restarts: 0 }, labels: {} };
 let clusters: Cluster[];
+let accounts: unknown[];
 const json = (value: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } }));
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
@@ -27,6 +28,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, top: 0, left: 0, right: 1200, bottom: 600, width: 1200, height: 600, toJSON: () => ({}) } as DOMRect);
   clusters = [cluster];
+  accounts = [{ id: "a1", name: "Azure engineering", provider: "azure", kube_provider: "aks", source: "entered", scope: "s", principal: "p", regions: [], profile: null, has_secret: true, has_state_key: false, check: { state: "ok", checked_at: new Date().toISOString(), message: null, problems: [] }, counts: { found: 0, added: 0, new: 0 } }];
   FakeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -34,6 +36,7 @@ beforeEach(() => {
     if (url === "/api/clusters") return json(clusters);
     if (url === "/api/settings") return json({ encryption: { source: "environment", path: null }, discovery_interval_s: 600 });
     if (url.includes("/describe")) return json(describeBody());
+    if (url === "/api/cloud/accounts") return json(accounts);
     if (url.startsWith("/api/metrics")) return json({ kind: "pods", clusters: {} });
     return json([]);
   }));
@@ -241,7 +244,7 @@ it("shows unreachable clusters before the others and preserves discovery", async
 it("says how many clusters are still loading, and that the counts cover the others", async () => {
   clusters = [cluster, { ...cluster, id: "c2", name: "prod-west" }];
   show(); await ready([failingPod]);
-  expect(await screen.findByText("Still loading 1 of 2 clusters. Counts cover the others.")).toBeTruthy();
+  expect(await screen.findByText(/Still loading 1 of 2 clusters\./)).toBeTruthy();
 });
 it("Home does not display retained or incomplete health", async () => {
   show(); await ready([failingPod]);
@@ -252,7 +255,7 @@ it("Home does not display retained or incomplete health", async () => {
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: false, rows: [failingPod] }));
   expect(screen.queryByRole("button", { name: /web-pod/ })).toBeNull();
   act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "c1", part: 0, last: true, rows: [] }));
-  expect(await screen.findByText("No failing Pods")).toBeTruthy();
+  expect(await screen.findByText("No failing Pods.")).toBeTruthy();
 });
 it("caps the Pod preview per cluster and offers the matched filter", async () => {
   show(); await screen.findByRole("button", { name: "Open prod-east" });
@@ -641,6 +644,48 @@ it("Retry asks the hub to retry and says so when that fails", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Could not retry");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/api/clusters/c1/retry"))).toBe(true);
+});
+it.each([
+  ["dial tcp: i/o timeout", "did not answer in time"],
+  ["connection refused", "refused the connection"],
+  ["no such host", "was not found by name"],
+  ["x509: certificate signed by unknown authority", "did not present a certificate we accept"],
+  ["401 Unauthorized", "refused the sign-in"],
+])("an unreachable kubeconfig cluster says why: %s", async (message, phrase) => {
+  clusters = [{ ...cluster, server: "https://kube.example.test:6443" }];
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
+  act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message }));
+  expect(await screen.findByText(`kube.example.test:6443 ${phrase}.`)).toBeTruthy();
+});
+it("an unknown failure says only that the connection failed", async () => {
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
+  act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: "c1", state: "error", message: "strange" }));
+  expect(await screen.findByText("The connection failed.")).toBeTruthy();
+});
+it("Connect an account is a strip shown only while no account is connected", async () => {
+  accounts = [];
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
+  expect(await screen.findByRole("link", { name: /Connect an account/ })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Discovered clusters" })).toBeNull();
+});
+it("with an account connected there is no strip", async () => {
+  show(); await screen.findByRole("button", { name: "Open prod-east" });
+  expect(await screen.findByRole("heading", { name: "Discovered clusters" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Connect an account/ })).toBeNull();
+});
+it("tiles are ordered by group then name, not by the failing count", async () => {
+  clusters = [{ ...cluster, id: "z", name: "zeta" }, { ...cluster, id: "a", name: "alpha" }, { ...cluster, id: "c1", name: "prod-east" }];
+  show(); await ready([failingPod]);
+  for (const id of ["z", "a"]) act(() => FakeWebSocket.last.emit({ type: "cluster_status", cluster_id: id, state: "ready", message: null }));
+  act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "z", part: 0, last: true, rows: [failingPod, { ...failingPod, uid: "p9", name: "other" }] }));
+  act(() => FakeWebSocket.last.emit({ type: "snapshot", cluster_id: "a", part: 0, last: true, rows: [{ ...failingPod, uid: "p8", name: "third", cluster_id: "a" }] }));
+  const names = () => screen.getAllByRole("article").map(t => t.getAttribute("aria-label"));
+  await waitFor(() => expect(names()).toEqual(["alpha", "prod-east", "zeta"]));
+});
+it("Production is marked in colour", async () => {
+  clusters = [{ ...cluster, environment: "production" }];
+  show(); const card = await screen.findByRole("article", { name: "prod-east" });
+  expect(within(card).getByText("Production").className).toMatch(/prod/);
 });
 it("a cloud cluster's connection problem shows the backend's safe cause", async () => {
   // The backend words cloud watch errors without the endpoint (R48), so Home can say why.

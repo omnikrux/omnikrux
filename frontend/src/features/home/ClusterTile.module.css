@@ -1,5 +1,7 @@
-.tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; padding:14px 16px 14px; border-radius:10px; background:var(--surf); border-top:3px solid var(--c); overflow-wrap:anywhere; }
+.tile { position:relative; display:flex; flex-direction:column; gap:6px; min-width:0; padding:14px 16px 14px; border-radius:10px; background:var(--surf); border:1px solid var(--rule); border-top:3px solid var(--c); overflow-wrap:anywhere; }
 .unhealthy { border-top-color:var(--bad); }
+.prod { color:var(--warn); font-weight:650; }
+.why { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
 .tile header { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .name { font-size:15px; }
 .muted { margin:0; color:var(--ink-2); font-size:13px; line-height:1.45; }
@@ -11,7 +13,7 @@
 .okBar { background:var(--ok); }
 .warnBar { background:var(--warn); }
 .badBar { background:var(--bad); }
-.reason { margin:14px 0 0; font-size:14px; font-weight:650; color:var(--bad); }
+.reason { margin:10px 0 0; font-size:14px; font-weight:650; color:var(--bad); }
 .code { display:block; padding:6px 0 0; color:var(--ink-3); font-size:12px; white-space:pre-wrap; }
 .pods { display:flex; flex-direction:column; border-top:1px solid var(--rule); }
 .pod { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 10px; align-items:baseline; text-align:left; padding:7px 0; border:0; border-bottom:1px solid var(--rule); background:none; color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }

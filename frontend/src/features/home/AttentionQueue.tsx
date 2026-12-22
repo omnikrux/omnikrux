@@ -10,8 +10,10 @@ import s from "./AttentionQueue.module.css";
 // Lazy: the tiles are kept out of the startup bundle (560 000 byte budget); the page frame shows at once.
 const ClusterTile = lazy(() => import("./ClusterTile").then(m => ({ default: m.ClusterTile })));
 
-export function AttentionQueue({ territories, nav, paneActive, searchRef, loading, now, sees }: {
-  territories: Territory[]; now: Date; sees: boolean; nav: TabNav<KubeView>; paneActive: boolean;
+const tilesFailing = (ts: Territory[]) => ts.filter(t => t.state === "ready" && t.failing > 0).length;
+
+export function AttentionQueue({ territories, nav, paneActive, searchRef, loading, now, connect }: {
+  territories: Territory[]; now: Date; connect: boolean; nav: TabNav<KubeView>; paneActive: boolean;
   searchRef: RefObject<HTMLInputElement | null>; loading: boolean;
 }) {
   const saved = nav.view.page === "home" ? nav.view.attention : undefined;
@@ -22,16 +24,22 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
   const id = useId();
   const { ready, tiles, count, unavailable } = useMemo(() => {
     const ready = territories.filter(t => t.state === "ready");
-    // Unhealthy first: unreachable, then most failing, then warnings, then the rest by name.
+    // Groups, then name: a live failing count never moves a tile under the pointer.
     const rank = (t: Territory) => connectionProblem(t) ? 0 : t.state === "ready" && t.failing > 0 ? 1 : t.state === "ready" && t.rows.some(r => statusClass(r) === "warn") ? 2 : t.state === "ready" ? 4 : 3;
     return {
       ready,
-      tiles: [...territories].sort((a, b) => rank(a) - rank(b) || (rank(a) === 1 ? b.failing - a.failing : 0) || a.cluster.name.localeCompare(b.cluster.name)),
+      tiles: [...territories].sort((a, b) => rank(a) - rank(b) || a.cluster.name.localeCompare(b.cluster.name)),
       count: ready.reduce((n, t) => n + t.failing, 0),
       unavailable: territories.filter(t => connectionProblem(t)),
     };
   }, [territories]);
   const partial = ready.length !== territories.length;
+  const loadingCount = territories.length - ready.length - unavailable.length;
+  const summary = [
+    count > 0 ? `${count} failing ${count === 1 ? "Pod" : "Pods"} in ${tilesFailing(territories)} ${tilesFailing(territories) === 1 ? "cluster" : "clusters"}.` : !partial ? "No failing Pods." : !ready.length && unavailable.length === territories.length ? "Pod status unavailable." : "Waiting for live pod status.",
+    unavailable.length > 0 && ready.length > 0 && `${unavailable.length} of ${territories.length} clusters can't be reached, so their Pods are not counted.`,
+    loadingCount > 0 && ready.length > 0 && `Still loading ${loadingCount} of ${territories.length} clusters.`,
+  ].filter(Boolean).join(" ");
   const returning = useRef(false);
   useLayoutEffect(() => {
     if (!paneActive) { restored.current = true; return; }
@@ -66,15 +74,10 @@ export function AttentionQueue({ territories, nav, paneActive, searchRef, loadin
   if (loading || !territories.length) return null;
   return <section ref={section} aria-labelledby={`${id}-heading`} className={s.queue} onFocusCapture={e => { focused.current = e.target as HTMLElement; }}>
     <h2 id={`${id}-heading`} ref={heading} className={s.heading} tabIndex={-1}>Clusters</h2>
-    {partial && ready.length > 0 && <p className={s.note}>{[
-      unavailable.length > 0 && `${unavailable.length} of ${territories.length} clusters can't be reached.`,
-      territories.length - ready.length - unavailable.length > 0 && `Still loading ${territories.length - ready.length - unavailable.length} of ${territories.length} clusters.`,
-      "Counts cover the others.",
-    ].filter(Boolean).join(" ")}</p>}
-    <p className={s.summary} role="status">{count > 0 ? `${count} failing Pods across ${tiles.filter(t => t.failing > 0).length} of ${territories.length} clusters` : !partial ? "No failing Pods" : !ready.length && unavailable.length === territories.length ? "Pod status unavailable" : "Waiting for live pod status"}</p>
+    <p className={s.summary} role="status">{summary}</p>
     <Suspense fallback={<p role="status" className={s.note}>Loading clusters…</p>}><div className={s.grid}>
       {tiles.map(t => <ClusterTile key={t.cluster.id} territory={t} now={now} go={{ open: openCluster, openFailing: t => openCluster(t, "pods", true), openPod, retry }} />)}
-      {sees && <a className={s.connect} href="#/settings/cloud-accounts"><b>Connect an account</b><span>Cloud clusters appear here once an account is connected.</span></a>}
     </div></Suspense>
+    {connect && <a className={s.connect} href="#/settings/cloud-accounts"><b>Connect an account</b><span>to find the clusters your cloud provider already runs.</span></a>}
   </section>;
 }

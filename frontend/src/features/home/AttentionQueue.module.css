@@ -3,7 +3,7 @@
 .queue h2:focus { outline:2px solid var(--focus); outline-offset:3px; }
 .summary { margin:0 0 10px; color:var(--ink-2); font-size:13px; }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:12px; }
-.connect { display:flex; flex-direction:column; justify-content:center; gap:4px; padding:14px 16px; border:1px dashed var(--rule); border-radius:10px; color:var(--ink-2); font-size:13px; text-decoration:none; }
+.connect { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin-top:12px; padding:10px 16px; border:1px dashed var(--rule); border-radius:10px; color:var(--ink-2); font-size:13px; text-decoration:none; }
 .connect b { color:var(--okx-accent); font-size:14px; }
 .connect:hover { background:var(--surf-2); }
 .connect:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
