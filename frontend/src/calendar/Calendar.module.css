@@ -439,3 +439,8 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
   .strip { grid-template-columns: 40px repeat(var(--nd, 7), minmax(0, 1fr)); }
   .stripMore { grid-column: 1 / -1; grid-row: 3; justify-self: end; margin-right: 8px; }
 }
+
+/* On a phone the tabs scroll sideways: the faded right edge shows there are more. */
+@container (max-width: 760px) {
+  .views { max-width: 100%; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+}

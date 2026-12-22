@@ -212,7 +212,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
 
   return (
     <div className={css.page} onScroll={() => pop && setPop(null)}>
-      <div className={styles.toolbar}>
+      <div className={`${styles.toolbar} ${css.tbar}`}>
         <h2>On call</h2>
         <div className={styles.seg} role="group" aria-label="Days shown">
           {(["week", "16", "quarter"] as Mode[]).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setMode(m); setOffset(0); }}>{m === "week" ? "Week" : m === "16" ? "16 days" : "Quarter"}</button>)}
@@ -222,8 +222,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
         <span className={styles.range} aria-live="polite">{dayText(first)} to {dayText(last)} {last.slice(0, 4)}</span>
         <button type="button" className={styles.btn} onClick={() => setOffset(0)}>Today</button>
         <span className={`${css.chip} ${styles.push}`}>Handover {handover}</span>
-        <button type="button" className={styles.btn} onClick={onPeople}>People and PTO</button>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
+        <button type="button" className={`${styles.btn} ${css.people}`} onClick={onPeople}>People and PTO</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${css.addShift}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
       </div>
 
       <div className={css.now}>
