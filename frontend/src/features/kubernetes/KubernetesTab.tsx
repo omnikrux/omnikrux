@@ -215,10 +215,11 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
   const { openPod, openFollow, openPinned, openOwnerLogs, openWorkloadLogs, askNodeShell } = dock;
   // L: the one follow log, on this pod; p: the run before the last restart, in a tab of its own.
   const onOpenLogs = useCallback(
-    (row: ResourceRow, previous?: boolean) => (previous ? openPod(row, "logs", { previous: true }) : openFollow(row)),
+    (row: ResourceRow, previous?: boolean, container?: string) =>
+      previous || container ? openPod(row, "logs", { previous, container }) : openFollow(row),
     [openPod, openFollow],
   );
-  const onOpenShell = useCallback((row: ResourceRow) => openPod(row, "shell"), [openPod]);
+  const onOpenShell = useCallback((row: ResourceRow, container?: string) => openPod(row, "shell", { container }), [openPod]);
   const onNodeShell = useCallback((row: ResourceRow, node: string) => askNodeShell(row.cluster_id, node), [askNodeShell]);
   const onOwnerLogs = useCallback((row: ResourceRow, owner: OwnerRef) => openOwnerLogs(row, owner), [openOwnerLogs]);
   const onWorkloadLogs = useCallback(

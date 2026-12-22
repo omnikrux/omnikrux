@@ -119,6 +119,22 @@ describe("describe view", () => {
     expect(sidecar.queryByTestId("env-POD_NAMESPACE")).toBeNull();
   });
 
+  it("a container card opens its own logs, the previous run after a restart, and a shell", () => {
+    const logs = vi.fn<(c: string, previous?: boolean) => void>();
+    const shell = vi.fn<(c: string) => void>();
+    const crashed = container({ name: "web", state: "Running", state_class: "bad", restarts: 3 });
+    const fresh = container({ name: "side", state: "Running", state_class: "bad", restarts: 0 });
+    render(<DescribeView data={describeBody({ containers: [crashed, fresh] })} onContainerLogs={logs} onContainerShell={shell} />);
+    const web = within(screen.getByRole("article", { name: "Container web" }));
+    fireEvent.click(web.getByRole("button", { name: "Previous logs" }));
+    expect(logs).toHaveBeenLastCalledWith("web", true);
+    fireEvent.click(web.getByRole("button", { name: "Logs" }));
+    expect(logs).toHaveBeenLastCalledWith("web");
+    fireEvent.click(web.getByRole("button", { name: "Shell" }));
+    expect(shell).toHaveBeenCalledWith("web");
+    expect(within(screen.getByRole("article", { name: "Container side" })).queryByRole("button", { name: "Previous logs" })).toBeNull();
+  });
+
   it("marks init and ephemeral containers and shows their own environment", () => {
     render(
       <DescribeView

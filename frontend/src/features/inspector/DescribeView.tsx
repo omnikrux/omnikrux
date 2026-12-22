@@ -49,6 +49,11 @@ function ConditionChip({ c }: { c: Condition }) {
 interface Actions {
   onNodeShell?: (node: string) => void;
   onOwnerLogs?: (owner: OwnerRef) => void;
+  /** A container card's own buttons: its logs (the run before the last restart when `previous`) and a shell in it. */
+  onContainerLogs?: (container: string, previous?: boolean) => void;
+  onContainerShell?: (container: string) => void;
+  /** Why the shell is off for this person (a Viewer), shown on the button. */
+  shellOff?: string | null;
   /** Jump to an object the pod points at; without it, names are plain text. */
   onLink?: (link: Link) => void;
 }
@@ -182,7 +187,7 @@ function Env({ e, onLink }: { e: EnvVar; onLink?: (link: Link) => void }) {
 type ContainerKind = "init" | "ephemeral" | null;
 const KIND_TAG: Record<Exclude<ContainerKind, null>, string> = { init: "Init", ephemeral: "Ephemeral" };
 
-function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: ContainerKind; now: Date; onLink?: (link: Link) => void }) {
+function ContainerCard({ c, kind, now, onLink, onContainerLogs, onContainerShell, shellOff }: { c: ContainerInfo; kind: ContainerKind; now: Date } & Pick<Actions, "onLink" | "onContainerLogs" | "onContainerShell" | "shellOff">) {
   // Healthy containers start folded to their header, as in the mockup; anything worth a look starts open.
   const troubled = c.state_class === "bad" || c.state_class === "warn" || c.restarts > 0 || c.limit_hit.length > 0;
   const [open, setOpen] = useState(troubled);
@@ -198,6 +203,17 @@ function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: Conta
       </button>
       {open && (
         <div className={s.ctrBody}>
+          {(onContainerLogs || onContainerShell) && (
+            <div className={`${s.wide} ${s.ctrActs}`}>
+              {onContainerLogs && <button type="button" className={s.ctrAct} onClick={() => onContainerLogs(c.name)}>Logs</button>}
+              {onContainerLogs && c.restarts > 0 && (
+                <button type="button" className={s.ctrAct} onClick={() => onContainerLogs(c.name, true)}>Previous logs</button>
+              )}
+              {onContainerShell && c.state === "Running" && (
+                <button type="button" className={s.ctrAct} disabled={!!shellOff} title={shellOff ?? undefined} onClick={() => onContainerShell(c.name)}>Shell</button>
+              )}
+            </div>
+          )}
           <dl className={`${s.kv} ${s.ctrKv}`}>
             <dt>Last state</dt>
             <dd title={c.last_state ?? undefined}>
@@ -252,7 +268,7 @@ function ContainerCard({ c, kind, now, onLink }: { c: ContainerInfo; kind: Conta
  * `onNodeShell` / `onOwnerLogs` add "Node shell" by the node and "All pods' logs" by the owner;
  * `onLink` makes the owner, node, service account, env sources and volumes links.
  */
-export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink }: { data: PodDescribe } & Actions) {
+export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink, onContainerLogs, onContainerShell, shellOff }: { data: PodDescribe } & Actions) {
   const now = useNow(60_000);
   const containers: [ContainerInfo, ContainerKind][] = [
     ...data.init_containers.map((c): [ContainerInfo, ContainerKind] => [c, "init"]),
@@ -267,7 +283,7 @@ export function DescribeView({ data, onNodeShell, onOwnerLogs, onLink }: { data:
         {containers.length === 0 ? (
           <p className={s.none}>No containers</p>
         ) : (
-          containers.map(([c, kind]) => <ContainerCard key={`${kind ?? "main"}:${c.name}`} c={c} kind={kind} now={now} onLink={onLink} />)
+          containers.map(([c, kind]) => <ContainerCard key={`${kind ?? "main"}:${c.name}`} c={c} kind={kind} now={now} onLink={onLink} onContainerLogs={onContainerLogs} onContainerShell={onContainerShell} shellOff={shellOff} />)
         )}
       </section>
       <section className={s.col} aria-label="Events">

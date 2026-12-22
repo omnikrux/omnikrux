@@ -1439,7 +1439,7 @@ it.each([
   grip.focus();
   expect(fireEvent.keyDown(grip, init)).toBe(false);
   expect(grip.getAttribute("aria-valuenow")).toBe(height);
-  expect(dock.state.height).toBe(Number(height));
+  expect(dock.state.height).toBe(0); // still not chosen
   expect(document.activeElement).toBe(row);
   // The grip's own keys still resize, and only without a modifier.
   grip.focus();
