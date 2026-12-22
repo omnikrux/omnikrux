@@ -61,6 +61,13 @@ describe("shortcut registry", () => {
     expect(barFor("pods", "shell", false).map((b) => [b.keys.join(" "), b.text])).toEqual([["Alt ↑", "back to the table"]]);
   });
 
+  it("a Viewer on a Secret is not shown reveal or delete (X111c)", () => {
+    const secret = (readOnly: boolean) => barFor("secrets", "table", false, readOnly).map((b) => b.id);
+    expect(secret(false)).toEqual(expect.arrayContaining(["reveal", "delete"]));
+    expect(secret(true)).not.toContain("reveal");
+    expect(secret(true)).not.toContain("delete");
+  });
+
   it("the bar keeps back the keys a person without Operator cannot use", () => {
     const ids = (readOnly: boolean) => barFor("pods", "table", false, readOnly).map((b) => b.id);
     expect(ids(false)).toContain("shell");

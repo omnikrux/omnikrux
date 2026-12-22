@@ -102,7 +102,7 @@ export function rowActions(kindKey: string, verbs: readonly string[], row: Resou
   if (operator && can.shell && keyed.has("shell")) out.push("shell");
   if (can.workloadLogs && keyed.has("workloadLogs")) out.push("workloadLogs");
   // A Secret's keys (Ruling R38): its details open on them; revealing one is the next step.
-  if (keyed.has("reveal")) out.push("reveal");
+  if (operator && keyed.has("reveal")) out.push("reveal");
   if (operator) out.push(...toolsFor(kindKey, verbs, row).filter((t) => can.change || t === "portForward"));
   return out;
 }

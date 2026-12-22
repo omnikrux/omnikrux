@@ -108,7 +108,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "detailTab", scope: "row", keys: ["1–4"], match: ["1", "2", "3", "4"], label: "While the details are open: Describe, YAML, Events or Metrics (y opens YAML too)" },
   { id: "edit", scope: "row", keys: ["e"], match: ["e"], label: "Edit the YAML" },
   { id: "reviewEdit", scope: "row", keys: ["Ctrl Enter"], macKeys: ["⌘ Enter"], match: ["Enter"], ctrl: true, label: "In the YAML editor: review the changes (Esc leaves the editor; ← → between Review changes and Discard)" },
-  { id: "delete", operator: true, scope: "row", keys: ["Ctrl Del"], macKeys: ["⌘ ⌫"], match: ["d", "D"], ctrl: true, label: "Delete" },
+  { id: "delete", operator: true, scope: "row", keys: ["Ctrl D"], match: ["d", "D"], ctrl: true, label: "Delete" },
   // Rows: what each kind's keys mean.
   { id: "logs", scope: "row", kinds: ["pods"], keys: ["l"], match: ["l"], label: "Logs of the selected pod (they follow the row you select)", bar: "logs" },
   { id: "pinLogs", scope: "row", kinds: ["pods"], keys: ["Shift L"], match: ["L", "l"], shift: true, label: "Pin the selected pod's log as its own tab", bar: "pin a log" },
@@ -125,7 +125,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "drain", operator: true, scope: "row", kinds: ["nodes"], keys: ["r"], match: ["r"], label: "Drain the node", bar: "drain" },
   { id: "nodeShell", operator: true, scope: "row", kinds: ["nodes"], keys: ["s"], match: ["s"], label: "Shell on the node", bar: "node shell" },
   // Ruling R38: on a secret's row, x opens the Describe tab on its first key; on a key, x reveals it.
-  { id: "reveal", scope: "row", kinds: ["secrets"], keys: ["x"], match: ["x"], label: "Go to the secret's keys, then reveal the focused one", bar: "reveal" },
+  { id: "reveal", operator: true, scope: "row", kinds: ["secrets"], keys: ["x"], match: ["x"], label: "Go to the secret's keys, then reveal the focused one", bar: "reveal" },
   // Anywhere outside a field, the editor or a terminal.
   { id: "kinds", scope: "global", keys: [":"], match: [":"], label: "Jump to any kind", bar: "kinds" },
   { id: "palette", scope: "global", keys: ["Ctrl K"], match: ["k", "K"], ctrl: true, label: "Commands: kinds, views and the selected row's actions", bar: "commands" },
