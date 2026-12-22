@@ -383,7 +383,8 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
     body = (
       <div className={s.state} role="alert">
         <span className={s.err}>{failed}</span>
-        {!(query.error instanceof HttpError && query.error.status === 403) && <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
+        {/* A refusal for lack of a role: retrying cannot help. */}
+        {query.error instanceof HttpError && query.error.status === 403 ? <span>Ask an administrator for the Auditor role.</span> : <button type="button" className={s.btn} onClick={() => void query.refetch()} disabled={query.isFetching}>
           Try again
         </button>}
       </div>

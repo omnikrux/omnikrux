@@ -534,7 +534,7 @@ async function enterAwsCredentials(user: ReturnType<typeof userEvent.setup>, for
 const asAuditor = () => grantsFixture.current.push({ app: "omnikrux", role: "auditor", scope: {} });
 
 beforeEach(() => {
-  grantsFixture.current.push({ app: "omnikrux", role: "viewer", scope: {} }); // the hub cards: Security, cloud accounts, channels
+  grantsFixture.current.push({ app: "omnikrux", role: "admin", scope: {} }); // the hub cards: Security, cloud accounts, channels
   serve();
 });
 afterEach(() => {

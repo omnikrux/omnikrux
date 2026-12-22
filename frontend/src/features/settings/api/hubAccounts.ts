@@ -40,7 +40,7 @@ export interface ChannelBody { kind: ChannelKind; name: string; settings: Record
 export interface ChannelResult { ok: boolean; message: string | null; sent_at?: string }
 export interface Notice {
   id: number; app: string; title: string; when: string | null; link: string | null;
-  level: "info" | "warning"; created_at: string; read: boolean;
+  level: "info" | "warning" | "critical"; created_at: string; read: boolean;
 }
 export type PasswordBody =
   | { provider: "imap"; address: string; name?: string; username: string; password: string; imap: Endpoint; smtp: Endpoint; cert_sha256?: string }

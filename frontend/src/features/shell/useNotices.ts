@@ -30,6 +30,15 @@ function showInBrowser(list: Notice[], first: boolean): void {
   if (news.length > MAX_BROWSER) new Notification(`${news.length - MAX_BROWSER} more in OmniKrux`, { tag: "omnikrux-notice-more" });
 }
 
+/** Two notices that say the same thing to the same place. */
+const key = (n: Notice) => [n.app, n.title, n.link].join("|");
+/** The list with repeats folded into the newest, and how many each stands for. */
+export function folded(list: Notice[]): { n: Notice; count: number }[] {
+  const out = new Map<string, { n: Notice; count: number }>();
+  for (const n of list) { const hit = out.get(key(n)); if (hit) { hit.count++; if (!n.read) hit.n = { ...hit.n, read: false }; } else out.set(key(n), { n, count: 1 }); }
+  return [...out.values()];
+}
+
 /** The hub's notices, newest first, refreshed every 20 s while the tab is visible, and when it gets focus or shows again. */
 export function useNotices() {
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -61,10 +70,14 @@ export function useNotices() {
   }, [load]);
 
   const markRead = useCallback(async (id: number) => {
+    const hit = notices.find(n => n.id === id);
+    if (!hit) return; // already gone after a refresh
+    const k = key(hit);
+    const ids = notices.filter(m => key(m) === k).map(m => m.id);
     newest.current++;
-    setNotices(old => old.map(n => n.id === id ? { ...n, read: true } : n));
-    try { await readNotice(id); } catch { void load(); }
-  }, [load]);
+    setNotices(old => old.map(n => ids.includes(n.id) ? { ...n, read: true } : n));
+    try { for (const i of ids) await readNotice(i); } catch { void load(); }
+  }, [load, notices]);
   const markAllRead = useCallback(async () => {
     newest.current++;
     setNotices(old => old.map(n => ({ ...n, read: true })));
@@ -84,7 +97,8 @@ export function useNotices() {
       void load();
     }
   }, [load]);
-  const dismiss = useCallback((n: Notice) => remove([n], () => dismissNotice(n.id), `dismiss "${n.title}"`), [remove]);
+  // The same notice repeated (one break-glass warning per sign-in) is shown once: dismissing it dismisses every repeat.
+  const dismiss = useCallback((n: Notice) => { const same = notices.filter(m => key(m) === key(n)); return remove(same, async () => { for (const m of same) await dismissNotice(m.id); }, `dismiss "${n.title}"`); }, [remove, notices]);
   const clearRead = useCallback(() => remove(notices.filter(n => n.read), clearReadNotices, "clear read notices"), [remove, notices]);
   const forgetProblem = useCallback(() => setProblem(""), []);
 

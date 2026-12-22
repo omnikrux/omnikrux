@@ -14,3 +14,6 @@
 .panel .items > a { color: var(--ink); }
 .items > button:hover, .items > a:hover { background: var(--okx-hover); }
 .items > button:focus-visible, .items > a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* On a phone the person is an avatar only, so the page title keeps its width. */
+@media (max-width: 480px) { .name > span:last-child { display: none; } }

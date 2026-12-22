@@ -24,16 +24,16 @@ const link = (name: string) => screen.queryByRole("link", { name });
 
 it.each(["cloud-accounts", "channels", "encryption", "address"] as const)("without a role on OmniKrux there is no %s page, and nothing is asked for", tab => {
   view(tab);
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(link(name)).toBeNull();
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(heading(name)).toBeNull();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeNull();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(heading(name)).toBeNull();
   for (const path of ["/api/hub/channels", "/api/hub/address", "/api/settings", "/api/cloud/logins"]) expect(asked()).not.toContain(path);
 });
 
 it("shows the hub pages to a Viewer on OmniKrux", () => {
   grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
   view("encryption");
-  for (const name of ["Cloud accounts", "Channels", "Public address", "Security"]) expect(link(name)).toBeTruthy();
-  expect(heading("Security")).toBeTruthy();
+  for (const name of ["Cloud accounts", "Channels", "Public address", "Secret key"]) expect(link(name)).toBeTruthy();
+  expect(heading("Secret key")).toBeTruthy();
 });
 
 it("a link to a hidden page says so, and Mail and calendars opens to a role on Email", () => {
@@ -44,4 +44,49 @@ it("a link to a hidden page says so, and Mail and calendars opens to a role on E
   grantsFixture.current = [{ app: "email", role: "viewer", scope: {} }];
   view("look");
   expect(link("Mail and calendars")).toBeTruthy();
+});
+
+it("a Viewer sees a changeable page read only, with the reason", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  const { container } = view("channels");
+  expect(screen.getByText(/Changing it needs Admin on OmniKrux/)).toBeTruthy();
+  expect(container.querySelector("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])")).toBeTruthy();
+  for (const e of container.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])")) expect(e.disabled).toBe(true);
+});
+
+it.each([["channels", "Retry channels", "/api/hub/channels"], ["address", "Retry address", "/api/hub/address"], ["encryption", "Retry encryption settings", "/api/settings"]] as const)("a Viewer can still retry a failed read on %s", async (tab, label, path) => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  fetched.mockImplementation((p: string) => Promise.resolve(new Response(p.startsWith(path) ? "{}" : "[]", { status: p.startsWith(path) ? 500 : 200, headers: { "content-type": "application/json" } })));
+  view(tab);
+  const retry = await screen.findByRole("button", { name: label }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(false);
+  fetched.mockImplementation(() => Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
+});
+
+const mine = (c: HTMLElement) => c.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button:not([data-reads])");
+
+it("roles arriving late as Admin leave the controls on", () => {
+  grantsFixture.current = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = () => <QueryClientProvider client={client}><SettingsView kinds={KINDS.kinds} tab="channels" /></QueryClientProvider>;
+  const { container, rerender } = render(ui());
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  rerender(ui());
+  expect([...mine(container)].some(e => e.disabled)).toBe(false);
+});
+
+it("a Viewer's button stays off after it was busy", async () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "viewer", scope: {} }];
+  const { container } = view("channels");
+  const b = mine(container)[0];
+  b.disabled = false;
+  await new Promise(r => setTimeout(r, 0));
+  expect(b.disabled).toBe(true);
+});
+
+it("an Admin gets the same page editable", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  const { container } = view("channels");
+  expect(screen.queryByText(/Changing it needs Admin on OmniKrux/)).toBeNull();
+  for (const e of container.querySelectorAll<HTMLButtonElement>("[class*=readOnly] select, [class*=readOnly] input, [class*=readOnly] button")) expect(e.disabled).toBe(false);
 });

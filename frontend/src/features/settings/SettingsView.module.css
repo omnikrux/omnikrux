@@ -114,7 +114,7 @@ ul.group { margin: 0; list-style: none; }
 .empty { padding: 18px 0; border-block: 1px solid var(--rule); color: var(--ink-2); }
 .problem { color: var(--warn); line-height: 1.5; }
 @media (max-width: 640px) { .footer { flex-wrap: wrap; } .add { min-width: 180px; } }
-.menu { position: sticky; top: 22px; display: flex; flex-direction: column; gap: 16px; max-height: calc(100vh - 165px); overflow-y: auto; font-size: 13.5px; }
+.menu { position: sticky; top: 22px; display: flex; flex-direction: column; gap: 16px; max-height: calc(100vh - 60px); overflow-y: auto; font-size: 13.5px; }
 .menuGroup p { margin: 0 0 4px; padding: 0 10px; color: var(--okx-text-faint); font-size: 12px; font-weight: 600; }
 .menuGroup a { display: block; padding: 6px 10px; border-radius: var(--okx-radius-sm); color: var(--okx-text-muted); text-decoration: none; white-space: nowrap; }
 .menuGroup a:hover { background: var(--okx-hover); color: var(--okx-text); }
@@ -131,3 +131,8 @@ ul.group { margin: 0; list-style: none; }
 .panel [role="alert"] > div { margin-top: 0; }
 .page .okx-help__btn { min-height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--okx-text-faint); }
 .page .okx-help__btn:hover:not(:disabled), .page .okx-help__btn[aria-expanded="true"] { background: var(--okx-hover); color: var(--okx-text); }
+
+.readOnly { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+.skipForm { position: absolute; left: -9999px; }
+.skipForm:focus { position: static; justify-self: start; }

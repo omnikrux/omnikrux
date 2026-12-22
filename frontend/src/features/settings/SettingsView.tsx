@@ -63,6 +63,9 @@ function AppSettings({ id, onOpen }: { id: Exclude<AppPage, "kubernetes">; onOpe
   }} />;
 }
 
+/** Pages whose changes the server allows to an Admin only. */
+const ADMIN_PAGES: SettingsTab[] = ["clusters", "cloud-accounts", "channels", "address", "encryption", "apps"];
+
 export function SettingsView({ kinds, saveProblem = null, section, tab, mailReturn }: {
   kinds: readonly KindInfo[] | undefined;
   saveProblem?: string | null;
@@ -77,6 +80,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const user = useSignedIn();
   const access = useCan("omnikrux", "viewer");
   const auditor = useCan("omnikrux", "auditor");
+  const admin = useCan("omnikrux", "admin");
   const emails = useCan("email", "viewer");
   const calendars = useCan("calendar", "viewer");
   const [asked, setAsked] = useState<SettingsTab | undefined>(tab ?? tabOf(section));
@@ -92,6 +96,18 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   };
   const menu = MENU.map(([group, items]) => [group, items.filter(([id]) => shown(id))] as const).filter(([, items]) => items.length);
   const current = asked && shown(asked) ? asked : menu[0][1][0][0];
+  const panel = useRef<HTMLDivElement>(null);
+  const locked = ADMIN_PAGES.includes(current) && !admin;
+  // The server refuses changes without Admin, so turn those controls off; buttons marked data-reads only read and stay on.
+  useEffect(() => {
+    const box = panel.current;
+    if (!box || !locked) return;
+    const lock = () => box.querySelectorAll<HTMLElement>("button:not([data-reads]), input, select, textarea").forEach(e => { if (!(e as HTMLButtonElement).disabled) (e as HTMLButtonElement).disabled = true; });
+    lock();
+    const watch = new MutationObserver(lock);
+    watch.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    return () => watch.disconnect();
+  }, [locked, current]);
   // A link to a page your roles hide says so, not just shows another page.
   const refused = asked && !shown(asked) && !isAppPage(asked) ? MENU.flatMap(([, items]) => items).find(([id]) => id === asked)?.[1] : undefined;
 
@@ -147,6 +163,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
 
   return <div className={s.viewport} ref={root}><div className={s.page}>
     <h1 className={s.sr}>Settings</h1>
+    <button type="button" className={s.skipForm} onClick={e => e.currentTarget.nextElementSibling?.nextElementSibling?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])")?.focus()}>Skip to the form</button>
     <nav className={s.menu} aria-label="Settings sections">
       {menu.map(([group, items]) => <div key={group} role="group" aria-label={group} className={s.menuGroup}>
         <p aria-hidden="true">{group}</p>
@@ -158,6 +175,8 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {(current === "account" || current === "people" || current === "tokens" || current === "sessions" || current === "sign-in" || current === "compliance")
         && <Suspense fallback={null}><AccessSettings page={current} /></Suspense>}
       {current === "look" && <Look saveProblem={saveProblem} />}
+      {locked && <p className={s.notice} role="status">You can look at this page. Changing it needs Admin on OmniKrux: ask an administrator.</p>}
+      <div key={locked ? "locked" : "open"} ref={panel} className={s.readOnly}>
       {current === "clusters" && <ClustersSection />}
       {current === "cloud-accounts" && <AccountsSection />}
       {current === "mail-accounts" && <MailAccountsSection ret={mailReturn} />}
@@ -166,6 +185,7 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
       {current === "encryption" && <EncryptionSection />}
       {current === "audit" && <AuditLogSection />}
       {current === "apps" && <AppsSection />}
+      </div>
       {current === "kubernetes" && <PinnedKindsSection kinds={kinds}/>}
       {isAppPage(current) && current !== "kubernetes" && <AppSettings id={current} onOpen={go} />}
     </div>

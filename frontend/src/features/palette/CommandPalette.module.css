@@ -196,3 +196,6 @@
     flex: 1;
   }
 }
+
+/* Keys mean nothing on a phone: the footer would only show a keyboard that is not there. */
+@media (max-width: 720px) { .foot { display: none; } }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TodayView } from "./TodayView";
-import { agendaParts, attentionRows, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
+import { agendaParts, attentionRows, groupByApp, gapsOf, localIso, setupOf, startOfDay, type AgendaItem, type AppAnswer, type AttentionItem } from "./today";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({ id, severity: "warning", label: "Alert", title: `Item ${id}`, detail: null, link: `#/monitoring/alerts/${id}`, at: null, ...over });
 const answer = <T,>(id: string, items: T[], over: Partial<AppAnswer<T>> = {}): AppAnswer<T> => ({ id, title: id[0].toUpperCase() + id.slice(1), state: "answered", why: null, partial: [], items, ...over });
@@ -123,5 +123,37 @@ describe("the Today page", () => {
     expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Team" })).toBeNull();
     expect(fetch.mock.calls.some(([u]) => String(u).startsWith("/api/audit") || String(u).startsWith("/api/hub/people"))).toBe(false);
+  });
+});
+
+describe("Today for a Viewer on OmniKrux", () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+  it("reads the people list but never calls what needs Admin or Auditor", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(String(url));
+      const body = url.startsWith("/api/hub/me") ? { setup: "done", user: { id: "u1", kind: "user", name: "Ana", email: null, method: "sso", actor: "Ana" }, grants: [{ role: "viewer", app: "omnikrux", scope: null }], sso: { configured: false } }
+        : url.startsWith("/api/hub/people") ? { users: [] } : url.startsWith("/api/hub/across") ? { read_at: new Date().toISOString(), apps: [] } : null;
+      return new Response(JSON.stringify(body), { status: body ? 200 : 403, headers: { "content-type": "application/json" } });
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TodayView /></QueryClientProvider>);
+    expect(await screen.findByText("Recent changes are shown to auditors and administrators.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    for (const refused of ["/api/audit", "/api/hub/invites", "/api/hub/accounts"]) expect(calls.some((u) => u.startsWith(refused))).toBe(false);
+  });
+});
+
+describe("grouping attention by app", () => {
+  it("takes one row from each app in turn, so one busy app cannot push the others out, and keeps the true count", () => {
+    const rows = attentionRows([
+      answer("monitoring", [item("a"), item("b"), item("c"), item("d")]),
+      answer("secops", [item("e")]),
+      answer("infra", [item("f")]),
+    ]);
+    const groups = groupByApp(rows, 3);
+    expect(groups.map((g) => g.app).sort()).toEqual(["infra", "monitoring", "secops"]);
+    expect(groups.find((g) => g.app === "monitoring")!.rows).toHaveLength(1);
+    expect(groups.find((g) => g.app === "monitoring")!.total).toBe(4);
+    expect(groupByApp(rows).reduce((n, g) => n + g.rows.length, 0)).toBe(6);
   });
 });
