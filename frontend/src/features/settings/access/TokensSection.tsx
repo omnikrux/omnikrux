@@ -25,6 +25,8 @@ export function TokensSection({ admin }: { admin: boolean }) {
   const reload = useReload();
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const revokedCount = tokens.data?.filter(t => t.revoked_at).length ?? 0;
 
   const [ask, sheet] = useConfirm();
 
@@ -44,7 +46,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
           <p>No service tokens yet. A token lets a script or a pipeline call OmniKrux without a person signing in.</p>
           {admin && <button type="button" className={h.primary} onClick={() => setCreating(true)}>Create token</button>}
         </div>}
-        {tokens.data.map(t => {
+        {tokens.data.filter(t => showRevoked || !t.revoked_at).map(t => {
           const [words, tone] = state(t);
           return <div key={t.id} className={ps.row}>
             <div className={ps.label}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {day(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
@@ -55,6 +57,7 @@ export function TokensSection({ admin }: { admin: boolean }) {
           </div>;
         })}
       </SettingsCard>}
+    {revokedCount > 0 && <button type="button" onClick={() => setShowRevoked(v => !v)}>{showRevoked ? "Hide revoked tokens" : `Show revoked (${revokedCount})`}</button>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {creating && <CreateToken scopes={scopes} onClose={() => setCreating(false)} />}
     {sheet}

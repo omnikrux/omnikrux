@@ -259,22 +259,12 @@
   composes: grid;
   position: relative;
   box-sizing: border-box;
-  height: 36px;
-  padding: 0 var(--audit-end) 0 var(--audit-start);
+  min-height: 40px;
+  padding: 6px var(--audit-end) 6px var(--audit-start);
   overflow: hidden;
   white-space: nowrap;
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
   cursor: pointer;
-}
-
-.row::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--c);
 }
 
 .row:hover {
@@ -302,20 +292,53 @@
   font-variant-numeric: tabular-nums;
 }
 
-.action {
+.what {
   font-weight: 600;
 }
 
-.where,
-.what,
-.outcome {
-  display: flex;
-  align-items: center;
+.where {
+  color: var(--ink-3);
 }
 
-.where,
-.what {
-  gap: 8px;
+.quiet {
+  color: var(--ink-3);
+}
+
+.failed {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.why {
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.day {
+  padding: 14px var(--audit-end) 6px var(--audit-start);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--rule);
+}
+
+.raw {
+  margin: 0 0 10px;
+  color: var(--ink-2);
+}
+
+.raw summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+.outcome {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .ellipsis {
@@ -358,7 +381,6 @@
   box-sizing: border-box;
   padding: 12px 18px 16px 22px;
   border-bottom: 1px solid var(--rule);
-  border-left: 4px solid var(--c);
   background: color-mix(in srgb, var(--bg) 40%, var(--surf));
 }
 
@@ -449,4 +471,13 @@
 
 @media (max-width: 1000px) {
   .scroll { padding: 0 8px; }
+}
+
+/* Phones: no header, two lines a row: the sentence, then when, who, where and outcome. */
+@media (max-width: 640px) {
+  .table { min-width: 0; }
+  .cols { display: none; }
+  .row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; padding: 8px 12px; }
+  .what { order: -1; flex: 1 0 100%; white-space: normal; overflow: visible; }
+  .outcome { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 }

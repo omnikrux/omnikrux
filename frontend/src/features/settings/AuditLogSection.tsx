@@ -51,7 +51,7 @@ export function AuditLogSection() {
     setError(null); setSaved(false);
     const n = keepForever ? 0 : Number(days);
     if (!keepForever && !(Number.isInteger(n) && n >= KEEP_MIN && n <= KEEP_MAX)) {
-      setError(`Keep records for at least ${KEEP_MIN} days, or for ever.`);
+      setError(`Enter a whole number of days between ${KEEP_MIN} and ${KEEP_MAX.toLocaleString()}, or choose for ever.`);
       return;
     }
     const current = data?.keep_days ?? 0;

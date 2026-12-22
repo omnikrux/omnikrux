@@ -10,11 +10,11 @@ import { useNow } from "../../hooks/useNow";
 import { ColumnResizeHandle } from "../tables/ColumnResizeHandle";
 import { fitColumnWidth, measureColumn } from "../tables/fitColumn";
 import { MAX_COLUMN_WIDTH, useColumnWidths } from "../tables/columnWidths";
-import { ProviderBadge, badgeProvider } from "../territories/ProviderBadge";
+import { badgeProvider } from "../territories/ProviderBadge";
 import { Status } from "../territories/Status";
 import { formatAgo } from "../territories/model";
 import { refusal } from "../settings/access/model";
-import { ACTION_GROUPS, changeOf, diffKind, messageOf, outcomeOf, recordActionLabel, whatOf } from "./labels";
+import { ACTION_GROUPS, beforeNow, changeOf, diffKind, messageOf, outcomeOf, sentenceOf, whereOf } from "./labels";
 import { auditExportUrl, auditQueryKey, useAudit, useAuditChain, type AuditFilters, type ExportFormat } from "./useAudit";
 import pc from "../territories/provider.module.css";
 import s from "./AuditView.module.css";
@@ -27,26 +27,25 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MAX_DIFF_LINES = 1500;
 
 const COLUMNS = [
-  { key: "when", label: "When", base: 160, min: 64 },
-  { key: "who", label: "Who", base: 150, min: 48 },
-  { key: "action", label: "Action", base: 190, min: 64 },
-  { key: "where", label: "Where", base: 170, min: 64, flex: 1.1 },
-  { key: "what", label: "What", base: 170, min: 64, flex: 1.2 },
-  { key: "outcome", label: "Outcome", base: 112, min: 64 },
-  { key: "message", label: "Message", base: 240, min: 64, flex: 2 },
+  { key: "when", label: "When", base: 120, min: 64 },
+  { key: "who", label: "Who", base: 130, min: 48 },
+  { key: "what", label: "What happened", base: 280, min: 120, flex: 3 },
+  { key: "where", label: "Where", base: 120, min: 64, flex: 0.6 },
+  { key: "outcome", label: "Outcome", base: 110, min: 64 },
 ];
-/** Narrow windows start with tighter columns so Outcome and Message are in view without a sideways scroll. */
-const COMPACT_BASE: Record<string, number> = { who: 116, action: 120, where: 84, what: 84, outcome: 84, message: 110 };
+/** Narrow windows start with tighter columns so nothing is cut off before the two-line layout takes over. */
+const COMPACT_BASE: Record<string, number> = { when: 96, who: 96, what: 170, where: 84, outcome: 84 };
 const NARROW = "(max-width: 1000px)";
 
-type Item = { type: "row"; record: AuditRecord } | { type: "detail"; record: AuditRecord };
+type Item = { type: "row"; record: AuditRecord; n: number } | { type: "detail"; record: AuditRecord } | { type: "day"; record: AuditRecord; label: string };
 
-const TIME = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const DAY_LONG = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** Apps with no cluster show their own name in Where. */
-const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", compliance: "Compliance", secops: "Security", hub: "OmniKrux" };
+const APP_NAMES: Record<string, string> = { monitoring: "Monitoring", infra: "Cloud", email: "Email", calendar: "Calendar", compliance: "Compliance", secops: "Security", assistant: "Assistant", hub: "OmniKrux" };
 
 function localTime(at: string | null, format: Intl.DateTimeFormat): string {
   if (!at) return "—";
@@ -92,12 +91,13 @@ const AuditRow = memo(function AuditRow({
   rowIndex: number;
   onToggle: (id: number) => void;
 }) {
-  const what = whatOf(record);
   const outcome = outcomeOf(record.outcome, record.message);
   const message = messageOf(record);
-  // an account is AWS, not an EKS cluster; the record keeps what the hash chain was written with
+  const failed = record.outcome === "failed";
   const provider = badgeProvider(record.kind === "cloud-account" && record.provider === "eks" ? "aws" : record.provider);
   const app = APP_NAMES[record.app] ?? null;
+  const where = whereOf(record, APP_NAMES);
+  const sentence = sentenceOf(record);
   return (
     <div
       role="row"
@@ -108,32 +108,24 @@ const AuditRow = memo(function AuditRow({
       className={`${s.row} ${app ? s.monitoring : pc[provider]}`}
       onClick={() => onToggle(record.id)}
     >
-      <span role="gridcell" className={s.when} title={formatAgo(record.started_at, now)}>
+      <span role="gridcell" className={s.when} title={`${localTime(record.started_at, FULL)}, ${formatAgo(record.started_at, now)}`}>
         {localTime(record.started_at, TIME)}
       </span>
-      <span role="gridcell" className={s.cell} title={record.actor}>{record.actor}</span>
-      <span role="gridcell" className={`${s.cell} ${s.action}`}>{recordActionLabel(record)}</span>
-      <span role="gridcell" className={`${s.cell} ${s.where}`}>
-        {app ? (
-          <span className={s.badge} aria-label={app}>{app}</span>
-        ) : (
-          <>
-            <ProviderBadge provider={provider} />
-            <span className={s.ellipsis}>{record.namespace ? `${record.cluster_name} / ${record.namespace}` : record.cluster_name}</span>
-          </>
-        )}
-      </span>
-      <span role="gridcell" className={`${s.cell} ${s.what}`}>
-        {what.kind && <span className={s.kind}>{what.kind}</span>}
-        <span className={s.ellipsis}>{what.name}</span>
-      </span>
+      <span role="gridcell" className={s.cell} title={record.actor}>{whoOf(record.actor)}</span>
+      <span role="gridcell" className={`${s.cell} ${s.what}`} title={sentence}>{sentence}</span>
+      <span role="gridcell" className={`${s.cell} ${s.where}`} title={where}>{where}</span>
       <span role="gridcell" className={`${s.cell} ${s.outcome}`} title={outcome.label}>
-        <Status label={outcome.label} cls={outcome.cls} />
+        {failed ? <span className={s.failed}>{outcome.label}</span> : outcome.label === "Succeeded" ? <span className={s.quiet}>Done</span> : <Status label={outcome.label} cls={outcome.cls} />}
+        {failed && message && <span className={s.why}>{message}</span>}
       </span>
-      <span role="gridcell" className={`${s.cell} ${s.message}`} title={message || undefined}>{message}</span>
     </div>
   );
 });
+
+/** The name of who did it; how they signed in ("(password)") is in the detail. */
+function whoOf(actor: string): string {
+  return actor.replace(/\s*\([^)]*\)\s*$/, "") || actor;
+}
 
 /** The environment a Cloud record names, if it still exists (records carry its id or "service/name"). */
 function BuildLink({ record }: { record: AuditRecord }) {
@@ -147,14 +139,17 @@ function Detail({ record }: { record: AuditRecord }) {
   const shown = lines.length > MAX_DIFF_LINES ? lines.slice(0, MAX_DIFF_LINES) : lines;
   const details = record.details && Object.keys(record.details).length > 0 ? JSON.stringify(record.details, null, 2) : null;
   const message = messageOf(record);
+  const change = beforeNow(record);
+  const how = record.actor !== whoOf(record.actor) ? `Signed in as ${record.actor}. ` : "";
   return (
     <div className={`${s.detail} ${APP_NAMES[record.app] ? s.monitoring : pc[badgeProvider(record.provider)]}`}>
       <p className={s.when2}>
-        Started {localTime(record.started_at, FULL)}
+        {how}Started {localTime(record.started_at, FULL)}
         {record.finished_at ? `, finished ${localTime(record.finished_at, FULL)}` : ", not finished"}
         {record.chained ? `. Record ${record.id}.` : `. Record ${record.id}, before the chain: written before tamper evidence started, so the chain check does not cover it.`}
       </p>
       {message && <p className={s.fullMessage}>{message}</p>}
+      {change && <p className={s.fullMessage}>{`Before: ${change.before}. Now: ${change.now}.`}</p>}
       {shown.length > 0 ? (
         <div className={s.diff} role="group" aria-label="Change">
           {shown.map((line, i) => (
@@ -164,15 +159,20 @@ function Detail({ record }: { record: AuditRecord }) {
             <div className={s.cut}>{`Showing the first ${shown.length} of ${lines.length} lines.`}</div>
           )}
         </div>
-      ) : (
+      ) : change ? null : (
         <p className={s.none}>
           {record.app === "monitoring" || record.app === "infra"
             ? (changeOf(record) ?? "Nothing stored to compare. The details below say what changed.")
-            : "This record has no diff: it did not change a stored object."}
+            : details ? "" : "This record has no diff: it did not change a stored object."}
         </p>
       )}
       {record.app === "infra" && record.kind === "environment" && <BuildLink record={record} />}
-      {details && <pre className={s.json} aria-label="Details">{details}</pre>}
+      {details && (
+        <details className={s.raw}>
+          <summary>Show the raw record</summary>
+          <pre className={s.json} aria-label="Details">{details}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -286,7 +286,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
       trackMin += width;
       return saved === undefined && flex !== undefined ? `minmax(${width}px, ${flex}fr)` : `${width}px`;
     });
-    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px`, "--audit-gap": narrow ? "8px" : "12px", "--audit-count": 6 } as CSSProperties;
+    return { "--audit-cols": tracks.join(" "), "--audit-track-min": `${trackMin}px`, "--audit-gap": narrow ? "8px" : "12px", "--audit-count": COLUMNS.length - 1 } as CSSProperties;
   }, [widths, narrow]);
   const now = useNow(60_000);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -315,10 +315,16 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
   }, [typed, filters]);
 
   const records = useMemo(() => query.data?.pages.flatMap((p) => p.records) ?? [], [query.data]);
-  const items = useMemo<Item[]>(
-    () => records.flatMap<Item>((record) => (record.id === expanded ? [{ type: "row", record }, { type: "detail", record }] : [{ type: "row", record }])),
-    [records, expanded],
-  );
+  const items = useMemo<Item[]>(() => {
+    let day = "";
+    return records.flatMap<Item>((record, n) => {
+      const d = record.started_at ? new Date(record.started_at) : null;
+      const label = d && !Number.isNaN(d.getTime()) ? DAY_LONG.format(d) : "";
+      const head: Item[] = label !== day ? [{ type: "day", record, label }] : [];
+      day = label;
+      return [...head, { type: "row", record, n }, ...(record.id === expanded ? [{ type: "detail", record } as Item] : [])];
+    });
+  }, [records, expanded]);
   const indexById = useMemo(() => {
     const m = new Map<number, number>();
     items.forEach((it, i) => it.type === "row" && m.set(it.record.id, i));
@@ -328,7 +334,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (i) => (items[i].type === "row" ? ROW_HEIGHT : DETAIL_ESTIMATE),
+    estimateSize: (i) => (items[i].type === "detail" ? DETAIL_ESTIMATE : ROW_HEIGHT),
     getItemKey: (i) => `${items[i].type}:${items[i].record.id}`,
     overscan: OVERSCAN,
     paddingEnd: 8,
@@ -372,6 +378,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
   });
 
   const tabId = focusId !== null && indexById.has(focusId) ? focusId : (records[0]?.id ?? null);
+  const total = useQuery({ queryKey: ["audit-size"], queryFn: () => getJson<{ records: number }>("/api/audit/size") }).data?.records;
   const filtered = filters.cluster !== "" || filters.action !== "" || filters.text.trim() !== "" || filters.outcome !== "";
   const loading = query.isPending;
   const failed = query.isError ? failure(query.error, "try again") : null;
@@ -409,6 +416,13 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
           <div role="rowgroup" className={s.body} style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((v) => {
               const it = items[v.index];
+              if (it.type === "day") {
+                return (
+                  <div key={v.key} ref={virtualizer.measureElement} data-index={v.index} role="presentation" className={s.item} style={{ transform: `translateY(${v.start}px)` }}>
+                    <div className={s.day}>{it.label}</div>
+                  </div>
+                );
+              }
               if (it.type === "detail") {
                 return (
                   <div
@@ -425,13 +439,13 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
                 );
               }
               return (
-                <div key={v.key} role="presentation" className={s.item} style={{ height: v.size, transform: `translateY(${v.start}px)` }}>
+                <div key={v.key} ref={virtualizer.measureElement} data-index={v.index} role="presentation" className={s.item} style={{ transform: `translateY(${v.start}px)` }}>
                   <AuditRow
                     record={it.record}
                     now={now}
                     expanded={it.record.id === expanded}
                     focusable={it.record.id === tabId}
-                    rowIndex={v.index + 2}
+                    rowIndex={it.n + 2}
                     onToggle={toggle}
                   />
                 </div>
@@ -498,7 +512,7 @@ function AuditLog({ filters, onFilters }: { filters: AuditFilters; onFilters: (f
       {body}
       {records.length > 0 && (
         <div className={s.foot}>
-          <span className={s.count}>{`${records.length} ${records.length === 1 ? "record" : "records"}`}</span>
+          <span className={s.count}>{!filtered && typeof total === "number" && total > records.length ? `${records.length.toLocaleString()} of ${total.toLocaleString()} records` : `${records.length} ${records.length === 1 ? "record" : "records"}`}</span>
           {query.data !== undefined && failed && <span className={s.err} role="alert">{failed}</span>}
           {query.hasNextPage ? (
             <button type="button" className={s.btn} onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>

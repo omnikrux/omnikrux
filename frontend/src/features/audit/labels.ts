@@ -204,6 +204,30 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["secops_detection_state", "Marked a detection"],
   ["secops_detection_rule_change", "Changed a detection rule"],
   ["secops_falco_plan", "Planned a Falco install"],
+  ["secops_registry_add", "Added a container registry"],
+  ["secops_registry_change", "Changed a container registry"],
+  ["secops_registry_remove", "Removed a container registry"],
+  ["secops_signing_change", "Changed image signing"],
+  ["secops_kyverno_turn_on", "Turned Kyverno on"],
+  ["secops_exposure_public", "Made a service public"],
+  ["secops_exposure_public_undo", "Took a service off the public internet"],
+  ["secops_siem_link", "Linked a SIEM"],
+  ["secops_siem_unlink", "Unlinked a SIEM"],
+  ["secops_siem_test", "Tested a SIEM link"],
+  ["secops_siem_install", "Installed a SIEM"],
+  ["secops_siem_agents", "Installed SIEM agents"],
+  ["secops_siem_source", "Changed what a SIEM reads"],
+  ["secops_siem_destination_add", "Added a SIEM destination"],
+  ["secops_siem_destination_change", "Changed a SIEM destination"],
+  ["secops_siem_destination_remove", "Removed a SIEM destination"],
+  ["secops_siem_destination_test", "Tested a SIEM destination"],
+  ["assistant_provider_add", "Added an Assistant model provider"],
+  ["assistant_provider_change", "Changed an Assistant model provider"],
+  ["assistant_provider_remove", "Removed an Assistant model provider"],
+  ["assistant_consent_change", "Changed the Assistant's consent"],
+  ["assistant_setting_change", "Changed an Assistant setting"],
+  ["assistant_connection_change", "Changed an Assistant connection"],
+  ["app_remove", "Removed an app"],
 ];
 
 const BY_ACTION = new Map(ACTION_LABELS);
@@ -212,7 +236,7 @@ const BY_ACTION = new Map(ACTION_LABELS);
 const GROUP_STARTS: Record<string, string> = {
   scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
   calendar_event_add: "Calendar", account_connect: "Console", sign_in: "Sign-in", infra_environment_add: "Cloud",
-  compliance_scan: "Compliance", secops_connection_add: "Security",
+  compliance_scan: "Compliance", secops_connection_add: "Security", assistant_provider_add: "Assistant",
 };
 export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
   if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });
@@ -330,4 +354,33 @@ export function diffKind(line: string, index: number): DiffKind {
   if (line.startsWith("+")) return "add";
   if (line.startsWith("-")) return "remove";
   return "context";
+}
+
+/** Plain words for the days a retention setting keeps records (0 is for ever). */
+const keepWords = (d: unknown) => (d === 0 ? "for ever" : `${String(d)} days`);
+
+/** The row's one sentence: the action in words with the object's name in it. */
+export function sentenceOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details">): string {
+  const name = whatOf(r).name;
+  if (r.action === "sign_in") return name ? `${name} signed in` : "Signed in";
+  if (r.action === "invite_accept") return name ? `${name} joined from an invite` : "Joined from an invite";
+  if (r.action === "audit_keep_change" && typeof r.details?.days === "number") return `Changed how long the audit log keeps records to ${keepWords(r.details.days)}`;
+  const label = recordActionLabel(r);
+  if (!name || r.kind === "Setting") return label;
+  // "Removed a cloud account" + "prod" reads "Removed the cloud account prod".
+  if (/ an? /.test(label)) return `${label.replace(/ an? /, " the ")} ${name}`;
+  const kind = whatOf(r).kind;
+  return kind && !label.toLowerCase().includes(kind.toLowerCase()) ? `${label} ${kind.toLowerCase()} ${name}` : `${label} ${name}`;
+}
+
+/** Where it happened, as quiet words: the app, or the cluster and namespace. */
+export function whereOf(r: Pick<AuditRecord, "app" | "cluster_name" | "namespace">, appNames: Record<string, string>): string {
+  return appNames[r.app] ?? (r.namespace ? `${r.cluster_name} / ${r.namespace}` : r.cluster_name);
+}
+
+/** Before and now in words, for the records that carry both. */
+export function beforeNow(r: Pick<AuditRecord, "action" | "details">): { before: string; now: string } | null {
+  const d = r.details ?? {};
+  if (r.action === "audit_keep_change" && typeof d.days === "number" && typeof d.was === "number") return { before: keepWords(d.was), now: keepWords(d.days) };
+  return null;
 }

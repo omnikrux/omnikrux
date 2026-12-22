@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, patchJson } from "../../api/http";
 import type { Cluster, Environment } from "../../api/types";
-import { CLUSTERS_QUERY_KEY, useClusters } from "../../api/useClusters";
+import { CLUSTERS_QUERY_KEY, retryCluster, useClusters } from "../../api/useClusters";
+import { useCan } from "../../api/useCan";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { ImportKubeconfig } from "./ImportKubeconfig";
 import { RemoveClusterDialog } from "./RemoveClusterDialog";
@@ -47,6 +48,8 @@ function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
 }
 
 export function ClustersSection() {
+  const queryClient = useQueryClient();
+  const mayOpenPeople = useCan("omnikrux", "viewer");
   const clusters = useClusters();
   const heading = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<Cluster | null>(null);
@@ -68,17 +71,18 @@ export function ClustersSection() {
             <small>{location(cluster)}</small>
             {cluster.kubernetes_version && <small>Kubernetes {cluster.kubernetes_version}</small>}
             {cluster.cloud_note && <small className={h.warnText}>{cluster.cloud_note}</small>}
-            {cluster.state === "error" && cluster.message && <small className={h.warnText}>{cluster.message}</small>}
+            {cluster.state === "error" && <small className={h.warnText}>{`Unreachable${cluster.message ? `: ${cluster.message}` : "."}`}</small>}
           </div>
         </div>
         <span className={ps.control}>
+          {cluster.state === "error" && <button type="button" onClick={() => void retryCluster(cluster.id).then(() => queryClient.invalidateQueries({ queryKey: CLUSTERS_QUERY_KEY }))}>Check again</button>}
           <EnvironmentSelect cluster={cluster} />
           <RowMenu name={cluster.name} items={[{ id: "remove", label: "Remove", danger: true, onSelect: () => setRemoving(cluster) }]} />
         </span>
       </div>)}
       </div>
     </SettingsCard>}
-    <p className={ps.hint}>Who may change things on a cluster is set under <a href="#/settings/people">People and roles</a>.</p>
+    <p className={ps.hint}>Who may change things on a cluster is set under {mayOpenPeople ? <a href="#/settings/people">People and roles</a> : "People and roles"}.</p>
     <ImportKubeconfig open={importing} />
     {removing && <RemoveClusterDialog cluster={removing} onClose={() => setRemoving(null)} focusAfterRemoval={heading}
       location={location(removing, true)} />}

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { FILE_CLUSTER_METADATA } from "../../test/clusters";
 // frontend/src/features/audit/audit.test.tsx
 import { useReducer } from "react";
@@ -6,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AuditChain, AuditRecord, Cluster } from "../../api/types";
 import { AuditView } from "./AuditView";
-import { ACTION_GROUPS, outcomeOf, recordActionLabel, whatOf } from "./labels";
+import { ACTION_GROUPS, ACTION_LABELS, beforeNow, outcomeOf, recordActionLabel, sentenceOf, whatOf } from "./labels";
 import { fakeColumnLayout } from "../../test/layout";
 import { defaultWorkspace, workspaceReducer } from "../shell/workspace";
 
@@ -43,12 +45,13 @@ const record = (id: number, over: Partial<AuditRecord> = {}): AuditRecord => ({
 
 const INTACT: AuditChain = { intact: true, broken_id: null, broken_at: null, checked_at: new Date().toISOString() };
 
-function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: number | null }, chain: AuditChain = INTACT) {
+function serve(pages: (url: URL) => { records: AuditRecord[]; next_before: number | null }, chain: AuditChain = INTACT, total = 0) {
   const urls: URL[] = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url === "/api/clusters") return json(CLUSTERS);
     if (url === "/api/audit/chain") return json(chain);
     if (url === "/api/audit/clusters") return json([]);
+    if (url === "/api/audit/size") return json({ records: total });
     if (url === "/api/hub/me") return json({ setup: false, user: { id: "u", name: "Ann" }, grants: [{ role: "auditor", app: "omnikrux" }], sso: false });
     const u = new URL(url, "http://x");
     urls.push(u);
@@ -84,7 +87,7 @@ function auditWidths(byRow: Record<string, number>, column = 80) {
 }
 
 describe("audit view", () => {
-  it("shows an Email or Calendar record with its app badge, not a cluster one", async () => {
+  it("shows an Email or Calendar record with its app name in Where, not a cluster", async () => {
     const event = record(1, { app: "calendar", action: "calendar_event_create", kind: "event", name: "Work", cluster_id: null as never,
       cluster_name: null as never, provider: null as never, namespace: null, message: null });
     vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -93,8 +96,9 @@ describe("audit view", () => {
       return json({ records: [event], next_before: null });
     }));
     render(<QueryClientProvider client={new QueryClient()}><AuditFixture View={AuditView} /></QueryClientProvider>);
-    const row = (await screen.findByText("Work")).closest("[role=row]") as HTMLElement;
-    expect(within(row).getByLabelText("Calendar")).toBeTruthy();
+    const row = (await screen.findByText("Calendar event create Work")).closest("[role=row]") as HTMLElement;
+    expect(within(row).getByText("Calendar")).toBeTruthy();
+    expect(within(row).queryByLabelText("Calendar")).toBeNull();
     expect(row.textContent).not.toContain("K8S");
   });
 
@@ -108,17 +112,16 @@ describe("audit view", () => {
       return json({ records: [cloud], next_before: null });
     }));
     render(<QueryClientProvider client={new QueryClient()}><AuditFixture View={AuditView} /></QueryClientProvider>);
-    const name = await screen.findByText("shop/dev");
+    const name = await screen.findByText("Applied the cloud change shop/dev");
     const row = name.closest("[role=row]") as HTMLElement;
-    expect(within(row).getByLabelText("Cloud")).toBeTruthy();
-    expect(within(row).getByText("Environment")).toBeTruthy();
+    expect(within(row).getByText("Cloud")).toBeTruthy();
     expect(row.textContent).not.toContain("K8S");
     fireEvent.click(row);
     expect(await screen.findByText("The plan: 1 to add, 2 to change.")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
     const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
-    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance", "Security"]);
-    expect(ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("compliance_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("secops_"))).toBe(true);
+    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance", "Security", "Assistant"]);
+    expect(ACTION_GROUPS.at(-3)!.actions.every(([a]) => a.startsWith("compliance_")) && ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("secops_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("assistant_") || a === "app_remove")).toBe(true);
   });
 
   it("reads an apply cancelled in its wait as Cancelled, not as done work", () => {
@@ -127,7 +130,7 @@ describe("audit view", () => {
     expect(whatOf({ app: "infra", action: "infra_codify", kind: "codify", name: "Write the code", details: null }).kind).toBe("Code");
   });
 
-  it("resizes and resets all seven columns without moving row focus or toggling details", async () => {
+  it("resizes and resets all five columns without moving row focus or toggling details", async () => {
     serve(() => ({ records: [record(2, { outcome: "failed", details: { replicas: 3 } }), record(1)], next_before: null }));
     show();
     const row = await screen.findByRole("row", { name: /web-2/ });
@@ -136,13 +139,13 @@ describe("audit view", () => {
     const template = () => grid.style.getPropertyValue("--audit-cols");
     const defaults = template();
     const tracks = / (?![^()]*\))/;
-    const labels = ["When", "Who", "Action", "Where", "What", "Outcome", "Message"];
+    const labels = ["When", "Who", "What happened", "Where", "Outcome"];
     for (const [index, label] of labels.entries()) {
       const header = within(grid).getByRole("columnheader", { name: label });
       const handle = within(header).getByRole("separator", { name: `Resize ${label}` });
       const measure = vi.spyOn(header, "getBoundingClientRect").mockReturnValue({ width: 200 } as DOMRect);
       act(() => handle.focus());
-      expect(handle.getAttribute("aria-valuemin")).toBe(label === "Who" ? "48" : "64");
+      expect(handle.getAttribute("aria-valuemin")).toBe({ Who: "48", "What happened": "120" }[label] ?? "64");
       fireEvent.keyDown(handle, { key: "ArrowRight" });
       const expectedTracks = defaults.split(tracks);
       expectedTracks[index] = "208px";
@@ -151,7 +154,7 @@ describe("audit view", () => {
         measure.mockReturnValue({ width: 70 } as DOMRect);
         fireEvent.keyDown(handle, { key: "ArrowLeft" });
         expect(template().split(tracks)[index]).toBe("64px");
-        expect(within(row).getByRole("gridcell", { name: "Failed" }).title).toBe("Failed");
+        expect(within(row).getByTitle("Failed")).toBeTruthy();
       }
       fireEvent.keyDown(handle, { key: "ArrowDown" });
       fireEvent.keyDown(handle, { key: " " });
@@ -168,7 +171,7 @@ describe("audit view", () => {
     serve(() => ({ records: [record(1)], next_before: null }));
     show();
     await screen.findByRole("row", { name: /web-1/ });
-    const handle = screen.getByRole("separator", { name: "Resize Action" });
+    const handle = screen.getByRole("separator", { name: "Resize What happened" });
     vi.spyOn(handle.closest("[role=columnheader]")!, "getBoundingClientRect").mockReturnValue({ width: 200 } as DOMRect);
     const press = (type: string, clientX: number) =>
       fireEvent(handle, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX }), { pointerId: 1 }));
@@ -184,7 +187,7 @@ describe("audit view", () => {
     serve(() => ({ records: [record(1)], next_before: null }));
     show();
     const row = await screen.findByRole("row", { name: /web-1/ });
-    const handle = screen.getByRole("separator", { name: "Resize Action" });
+    const handle = screen.getByRole("separator", { name: "Resize What happened" });
     vi.spyOn(handle.closest("[role=columnheader]")!, "getBoundingClientRect").mockReturnValue({ width: 200 } as DOMRect);
     const press = (type: string, clientX: number) =>
       fireEvent(handle, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX }), { pointerId: 1 }));
@@ -204,7 +207,7 @@ describe("audit view", () => {
     const defaults = grid.style.getPropertyValue("--audit-cols");
     // The header measures 80; the two rows' cells 150 and 210, so the widest cell must win.
     auditWidths({ "web-2": 210, "web-1": 150 });
-    const handle = within(grid).getByRole("separator", { name: "Resize Action" });
+    const handle = within(grid).getByRole("separator", { name: "Resize What happened" });
     fireEvent.doubleClick(handle);
     expect(grid.style.getPropertyValue("--audit-cols").split(/ (?![^()]*\))/)[2]).toBe("210px");
     fireEvent.keyDown(handle, { key: "Enter" });
@@ -218,13 +221,13 @@ describe("audit view", () => {
     const grid = screen.getByRole("grid");
     // A 400px column whose cells need 120 and 90: the header's free space is not content.
     auditWidths({ "web-2": 120, "web-1": 90 }, 400);
-    const handle = within(grid).getByRole("separator", { name: "Resize Action" });
+    const handle = within(grid).getByRole("separator", { name: "Resize What happened" });
     fireEvent.doubleClick(handle);
     expect(grid.style.getPropertyValue("--audit-cols").split(/ (?![^()]*\))/)[2]).toBe("120px");
     fireEvent.keyDown(handle, { key: "Enter" });
   });
 
-  it("persists the Message width from a drag while keeping filters, details, and the page cursor", async () => {
+  it("persists the Outcome width from a drag while keeping filters, details, and the page cursor", async () => {
     const key = "omnikrux.tableColumnWidths";
     localStorage.removeItem(key);
     vi.resetModules();
@@ -238,7 +241,7 @@ describe("audit view", () => {
     await waitFor(() => expect(urls.at(-1)!.searchParams.get("action")).toBe("scale"));
     const row = await screen.findByRole("row", { name: /web-2/ });
     fireEvent.click(row);
-    const handle = screen.getByRole("separator", { name: "Resize Message" });
+    const handle = screen.getByRole("separator", { name: "Resize Outcome" });
     vi.spyOn(handle.closest("[role=columnheader]")!, "getBoundingClientRect")
       .mockReturnValue({ width: 240 } as DOMRect);
     const pointer = (type: string, clientX: number) => {
@@ -253,7 +256,7 @@ describe("audit view", () => {
     expect(screen.getByText("+replicas: 3")).toBeTruthy();
     pointer("pointerup", 80);
     expect(grid.style.getPropertyValue("--audit-cols")).toMatch(/ 320px$/);
-    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, tables: { audit: { message: 320 } } });
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, tables: { audit: { outcome: 320 } } });
     expect(urls).toHaveLength(requestCount);
     expect(screen.getByText("+replicas: 3")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Load older" }));
@@ -267,46 +270,56 @@ describe("audit view", () => {
     show(ReloadedView);
     const reloaded = await screen.findByRole("grid");
     expect(reloaded.style.getPropertyValue("--audit-cols")).toMatch(/ 320px$/);
-    fireEvent.keyDown(within(reloaded).getByRole("separator", { name: "Resize Message" }), { key: "Enter" });
-    expect(reloaded.style.getPropertyValue("--audit-cols")).toMatch(/ minmax\(240px, 2fr\)$/);
+    fireEvent.keyDown(within(reloaded).getByRole("separator", { name: "Resize Outcome" }), { key: "Enter" });
+    expect(reloaded.style.getPropertyValue("--audit-cols")).toMatch(/ 110px$/);
     localStorage.removeItem(key);
   });
 
-  it("audit view lists newest first with cluster badge", async () => {
+  it("audit view lists newest first with one sentence and the cluster in Where", async () => {
     serve(() => ({ records: [record(3, { action: "restart" }), record(2, { cluster_id: "c2", cluster_name: "dev-aks", provider: "aks", action: "rollback" }), record(1)], next_before: null }));
     show();
     const rows = await screen.findAllByRole("row", { name: /web-/ });
     expect(rows.map((r) => /web-(\d)/.exec(r.textContent!)![1])).toEqual(["3", "2", "1"]);
-    expect(within(rows[0]).getByText("Restarted")).toBeTruthy();
-    expect(within(rows[1]).getByText("Rolled back")).toBeTruthy();
-    expect(within(rows[0]).getByText("GKE")).toBeTruthy();
-    expect(within(rows[1]).getByText("AKS")).toBeTruthy();
+    expect(within(rows[0]).getByText("Restarted deployment web-3")).toBeTruthy();
+    expect(within(rows[1]).getByText("Rolled back deployment web-2")).toBeTruthy();
+    expect(within(rows[0]).queryByText("GKE")).toBeNull();
+    expect(within(rows[1]).queryByText("AKS")).toBeNull();
     expect(within(rows[0]).getByText("prod-gke / payments")).toBeTruthy();
-    expect(within(rows[0]).getByText("web-3")).toBeTruthy();
+    expect(within(rows[1]).getByText("dev-aks / payments")).toBeTruthy();
+    expect(within(rows[0]).getByText("Done")).toBeTruthy();
   });
 
-  it("outcomes: ended reads as ok, failed as a diamond, started as a ring", async () => {
+  it("outcomes: ended reads as ok, failed in words with its message, started as a ring, succeeded as Done", async () => {
     serve(() => ({
       records: [
         record(4, { outcome: "ended", action: "shell", message: null }),
         record(3, { outcome: "failed", message: "Nothing was changed." }),
         record(2, { outcome: "started", finished_at: null, message: null }),
         record(1, { outcome: "unknown", message: "The console stopped before this finished." }),
+        record(0, { outcome: "succeeded" }),
       ],
       next_before: null,
     }));
     show();
     const rows = await screen.findAllByRole("row", { name: /web-/ });
-    const shape = (r: HTMLElement) => r.querySelector("[data-shape]")!.getAttribute("data-shape");
-    expect(rows.map(shape)).toEqual(["dot", "diamond", "ring", "ring"]);
-    expect(within(rows[3]).getByText("The console stopped before this finished.")).toBeTruthy();
+    const shape = (r: HTMLElement) => r.querySelector("[data-shape]")?.getAttribute("data-shape") ?? null;
+    // Failed and succeeded are plain words, not pills.
+    expect(rows.map(shape)).toEqual(["dot", null, "ring", "ring", null]);
+    expect(within(rows[1]).getByText("Failed")).toBeTruthy();
+    expect(within(rows[1]).getByText("Nothing was changed.")).toBeTruthy();
+    expect(within(rows[4]).getByText("Done")).toBeTruthy();
+    expect(within(rows[0]).getByText("Ended")).toBeTruthy();
+    // Only a failure shows its message in the row; the others say it in the detail.
+    expect(within(rows[3]).queryByText("The console stopped before this finished.")).toBeNull();
+    fireEvent.click(rows[3]);
+    expect(await screen.findByText("The console stopped before this finished.")).toBeTruthy();
   });
 
   it("node shell rows show the node", async () => {
     serve(() => ({ records: [record(1, { action: "node_shell", kind: "pods", name: "node-shell-x", details: { node: "kind-worker" } })], next_before: null }));
     show();
-    const row = await screen.findByRole("row", { name: /Started a node shell/ });
-    expect(within(row).getByText("Node kind-worker")).toBeTruthy();
+    const row = await screen.findByRole("row", { name: /Started the node shell Node kind-worker/ });
+    expect(within(row).getByText("Started the node shell Node kind-worker")).toBeTruthy();
   });
 
   it("audit row expands to diff", async () => {
@@ -539,14 +552,15 @@ it("audit shows cluster and account verbs", async () => {
   ], next_before: null }));
   show();
 
-  for (const verb of ["Added a cluster", "Removed a cluster", "Connected a cloud account", "Removed a cloud account"]) {
-    expect(await screen.findByRole("row", { name: new RegExp(verb) })).toBeTruthy();
+  for (const sentence of ["Added the cluster prod-gke", "Removed the cluster prod-gke", "Connected the cloud account Engineering", "Removed the cloud account Engineering"]) {
+    expect(await screen.findByRole("row", { name: new RegExp(sentence) })).toBeTruthy();
   }
-  const connected = await screen.findByRole("row", { name: /Connected a cloud account/ });
-  expect(within(connected).getByText("Cloud account")).toBeTruthy();
-  expect(within(connected).getByText("AWS")).toBeTruthy();
+  const connected = await screen.findByRole("row", { name: /Connected the cloud account Engineering/ });
+  // Where is plain words: the account's name, with no provider badge.
+  expect(within(connected).getByText("Engineering")).toBeTruthy();
+  expect(within(connected).queryByText("AWS")).toBeNull();
   expect(within(connected).queryByText("EKS")).toBeNull();
-  expect(within(screen.getByRole("row", { name: /Removed a cluster/ })).getByText("EKS")).toBeTruthy();
+  expect(within(screen.getByRole("row", { name: /Removed the cluster/ })).queryByText("EKS")).toBeNull();
 });
 
 describe("monitoring entries", () => {
@@ -558,10 +572,9 @@ describe("monitoring entries", () => {
   it("a monitoring entry reads as Monitoring", async () => {
     serve(() => ({ records: [monitoring()], next_before: null }));
     show();
-    const row = await screen.findByRole("row", { name: /Added a source/ });
+    const row = await screen.findByRole("row", { name: /Added the source Prometheus main/ });
     expect(within(row).getAllByText("Monitoring")).toHaveLength(1);
-    expect(within(row).getByText("Source")).toBeTruthy();
-    expect(within(row).getByText("Prometheus main")).toBeTruthy();
+    expect(within(row).queryByLabelText("monitoring")).toBeNull();
     expect(within(row).queryByText("K8S")).toBeNull();
   });
 
@@ -572,11 +585,11 @@ describe("monitoring entries", () => {
       monitoring({ id: 1, action: "source_add", kind: "source", name: "Metrics", details: { type: "prometheus" } }),
     ], next_before: null }));
     show();
-    fireEvent.click(await screen.findByRole("row", { name: /Added a source/ }));
+    fireEvent.click(await screen.findByRole("row", { name: /Added the source Metrics/ }));
     expect(await screen.findByText("Nothing stored to compare. The details below say what changed.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("row", { name: /Removed a Grafana connection/ }));
+    fireEvent.click(screen.getByRole("row", { name: /Removed the Grafana connection Main/ }));
     expect(await screen.findByText("Its imported dashboards were handed to Backup.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("row", { name: /Shop/ }));
+    fireEvent.click(screen.getByRole("row", { name: /Changed the project Shop/ }));
     expect(await screen.findByText("Linked Metrics with no filter.")).toBeTruthy();
   });
 
@@ -597,7 +610,7 @@ describe("monitoring entries", () => {
     serve(() => ({ records: [record(1, { app: "kubernetes" })], next_before: null }));
     show();
     const row = await screen.findByRole("row", { name: /web-1/ });
-    expect(within(row).getByText("GKE")).toBeTruthy();
+    expect(within(row).queryByText("GKE")).toBeNull();
     expect(within(row).getByText("prod-gke / payments")).toBeTruthy();
     expect(within(row).queryByText("Monitoring")).toBeNull();
     expect(row.className).toMatch(/gke/);
@@ -611,11 +624,11 @@ describe("monitoring entries", () => {
       monitoring({ id: 1, action: "dashboard_add", kind: "dashboard", name: "Errors" }),
     ], next_before: null }));
     show();
-    for (const [label, name] of [["Restored a dashboard version", "API latency"], ["Removed a dashboard", "Errors"],
-      ["Saved a dashboard", "API latency"], ["Added a dashboard", "Errors"]]) {
-      const row = await screen.findByRole("row", { name: new RegExp(label) });
-      expect(within(row).getByText("Dashboard")).toBeTruthy();
-      expect(within(row).getByText(name)).toBeTruthy();
+    for (const sentence of ["Restored the dashboard version API latency", "Removed the dashboard Errors",
+      "Saved the dashboard API latency", "Added the dashboard Errors"]) {
+      const row = await screen.findByRole("row", { name: new RegExp(sentence) });
+      expect(within(row).getByText(sentence)).toBeTruthy();
+      expect(within(row).getByText("Monitoring")).toBeTruthy();
     }
     const select = screen.getByRole("combobox", { name: "Action" }) as HTMLSelectElement;
     const labels = Array.from(select.options).map((o) => o.textContent);
@@ -633,7 +646,9 @@ describe("monitoring entries", () => {
     ];
     serve(() => ({ records: pairs.map(([action, kind], i) => monitoring({ id: i + 1, action, kind, name: `Thing ${i + 1}` })), next_before: null }));
     show();
-    for (const [, , label] of pairs) expect(await screen.findByRole("row", { name: new RegExp(label) })).toBeTruthy();
+    for (const [i, [, , label]] of pairs.entries()) {
+      expect(await screen.findByRole("row", { name: new RegExp(`${label.replace(/ an? /, " the ")} Thing ${i + 1}`) })).toBeTruthy();
+    }
     const select = screen.getByRole("combobox", { name: "Action" }) as HTMLSelectElement;
     const labels = Array.from(select.options).map((o) => o.textContent);
     for (const [, , label] of pairs) expect(labels).toContain(label);
@@ -643,7 +658,8 @@ describe("monitoring entries", () => {
     serve(() => ({ records: [monitoring({ id: 3, action: "silence_add", kind: "constructor", name: "odd" })], next_before: null }));
     show();
     const row = await screen.findByRole("row", { name: /odd/ });
-    expect(within(row).getByText("constructor")).toBeTruthy();
+    expect(within(row).getByText("Added the silence odd")).toBeTruthy();
+    expect(whatOf({ app: "monitoring", action: "silence_add", kind: "constructor", name: "odd", details: null })).toEqual({ kind: "constructor", name: "odd" });
   });
 
   it("removing an expired silence has its own words", async () => {
@@ -652,10 +668,10 @@ describe("monitoring entries", () => {
       monitoring({ id: 1, action: "silence_remove", kind: "silence", name: 'alertname="b"', details: { matchers: 'alertname="b"' } }),
     ], next_before: null }));
     show();
-    const removed = await screen.findByRole("row", { name: /Removed an expired silence/ });
-    expect(within(removed).getByText('alertname="a"')).toBeTruthy();
-    const expired = screen.getByRole("row", { name: /Expired a silence/ });
-    expect(within(expired).getByText('alertname="b"')).toBeTruthy();
+    const removed = await screen.findByRole("row", { name: /Removed the expired silence alertname="a"/ });
+    expect(within(removed).getByText('Removed the expired silence alertname="a"')).toBeTruthy();
+    const expired = screen.getByRole("row", { name: /Expired the silence alertname="b"/ });
+    expect(within(expired).getByText('Expired the silence alertname="b"')).toBeTruthy();
   });
 
   it("install and uninstall read in words", async () => {
@@ -664,30 +680,31 @@ describe("monitoring entries", () => {
       record(1, { action: "install", namespace: null, kind: "namespaces", name: "monitoring", cluster_name: "kind-dev", provider: "kind", message: null }),
     ], next_before: null }));
     show();
-    expect(await screen.findByRole("row", { name: /Uninstalled/ })).toBeTruthy();
+    expect(await screen.findByRole("row", { name: /Uninstalled namespace monitoring/ })).toBeTruthy();
     const installed = screen.getAllByRole("row").filter((r) => /Installed/.test(r.textContent ?? "") && !/Uninstalled/.test(r.textContent ?? ""));
     expect(installed).toHaveLength(1);
-    expect(within(installed[0]).getByText("monitoring")).toBeTruthy();
+    expect(within(installed[0]).getByText("Installed namespace monitoring")).toBeTruthy();
+    expect(within(installed[0]).getByText("kind-dev")).toBeTruthy();
     const select = screen.getByRole("combobox", { name: "Action" }) as HTMLSelectElement;
     const labels = Array.from(select.options).map((o) => o.textContent);
     expect(labels.slice(labels.indexOf("Created"), labels.indexOf("Created") + 4)).toEqual(["Created", "Installed", "Uninstalled", "Deleted"]);
   });
 
   it("import and export entries read in words", async () => {
-    const rows: [string, string, string, string][] = [
-      ["dashboard_import", "dashboard", "Node overview", "Imported a dashboard"],
-      ["dashboard_update", "dashboard", "API latency", "Updated a dashboard from its source"],
-      ["monitoring_export", "project", "shop", "Exported from Monitoring"],
-      ["grafana_add", "grafana", "Team Grafana", "Connected a Grafana"],
-      ["grafana_change", "grafana", "Ops Grafana", "Changed a Grafana connection"],
-      ["grafana_remove", "grafana", "Old Grafana", "Removed a Grafana connection"],
+    // [action, kind, name, the action's label, the sentence the row reads]
+    const rows: [string, string, string, string, string][] = [
+      ["dashboard_import", "dashboard", "Node overview", "Imported a dashboard", "Imported the dashboard Node overview"],
+      ["dashboard_update", "dashboard", "API latency", "Updated a dashboard from its source", "Updated the dashboard from its source API latency"],
+      ["monitoring_export", "project", "shop", "Exported from Monitoring", "Exported from Monitoring project shop"],
+      ["grafana_add", "grafana", "Team Grafana", "Connected a Grafana", "Connected the Grafana Team Grafana"],
+      ["grafana_change", "grafana", "Ops Grafana", "Changed a Grafana connection", "Changed the Grafana connection Ops Grafana"],
+      ["grafana_remove", "grafana", "Old Grafana", "Removed a Grafana connection", "Removed the Grafana connection Old Grafana"],
     ];
     serve(() => ({ records: rows.map(([action, kind, name], i) => monitoring({ id: i + 1, action, kind, name })), next_before: null }));
     show();
-    for (const [, kind, name, label] of rows) {
-      const row = await screen.findByRole("row", { name: new RegExp(label) });
-      expect(within(row).getByText({ dashboard: "Dashboard", project: "Project", grafana: "Grafana connection" }[kind]!)).toBeTruthy();
-      expect(within(row).getByText(name)).toBeTruthy();
+    for (const [, , , , sentence] of rows) {
+      const row = await screen.findByRole("row", { name: new RegExp(sentence) });
+      expect(within(row).getByText(sentence)).toBeTruthy();
     }
     const exported = screen.getAllByRole("row").filter((r) => /Exported from Monitoring/.test(r.textContent ?? ""));
     expect(exported).toHaveLength(1);
@@ -753,8 +770,65 @@ describe("audit as proof", () => {
     }));
     show();
     const row = await screen.findByRole("row", { name: /Started the audit chain/ });
-    expect(within(row).getByLabelText("OmniKrux")).toBeTruthy();
-    fireEvent.click(screen.getByText("web-1"));
+    expect(within(row).getByText("OmniKrux")).toBeTruthy();
+    expect(within(row).queryByLabelText("OmniKrux")).toBeNull();
+    fireEvent.click(screen.getByText("Scaled deployment web-1"));
     expect(await screen.findByText(/Record 1, before the chain/)).toBeTruthy();
+  });
+});
+
+describe("audit sentences and layout", () => {
+  it("every action the backend writes has a label", () => {
+    const source = readFileSync(path.resolve(__dirname, "../../../../backend/omnikrux/audit/store.py"), "utf-8");
+    const block = /Action = Literal\[([\s\S]*?)\n\]/.exec(source)?.[1] ?? "";
+    const actions = Array.from(block.matchAll(/"([a-z0-9_]+)"/g), (m) => m[1]);
+    expect(actions.length).toBeGreaterThan(50);
+    const labelled = new Set(ACTION_LABELS.map(([a]) => a));
+    expect(actions.filter((a) => !labelled.has(a))).toEqual([]);
+  });
+
+  it("sentenceOf reads each case as one sentence", () => {
+    const base = { app: "kubernetes" as const, kind: "x", name: "", details: null };
+    expect(sentenceOf({ ...base, action: "sign_in", name: "Ann" })).toBe("Ann signed in");
+    expect(sentenceOf({ ...base, action: "sign_in" })).toBe("Signed in");
+    expect(sentenceOf({ ...base, action: "invite_accept", name: "Bo" })).toBe("Bo joined from an invite");
+    expect(sentenceOf({ ...base, action: "invite_accept" })).toBe("Joined from an invite");
+    expect(sentenceOf({ ...base, action: "audit_keep_change", details: { days: 0, was: 90 } })).toBe("Changed how long the audit log keeps records to for ever");
+    expect(sentenceOf({ ...base, action: "audit_keep_change", details: { days: 30 } })).toBe("Changed how long the audit log keeps records to 30 days");
+    expect(sentenceOf({ ...base, action: "secops_connection_remove", name: "GitHub main" })).toBe("Removed the code platform connection GitHub main");
+    expect(sentenceOf({ ...base, action: "scale", kind: "deployments.apps", name: "web" })).toBe("Scaled deployment web");
+    expect(sentenceOf({ ...base, action: "secops_connection_remove" })).toBe("Removed a code platform connection");
+  });
+
+  it("beforeNow says days 0 as for ever, and only for the retention change", () => {
+    expect(beforeNow({ action: "audit_keep_change", details: { days: 30, was: 0 } })).toEqual({ before: "for ever", now: "30 days" });
+    expect(beforeNow({ action: "audit_keep_change", details: { days: 0, was: 400 } })).toEqual({ before: "400 days", now: "for ever" });
+    expect(beforeNow({ action: "scale", details: { days: 1, was: 2 } })).toBeNull();
+  });
+
+  it("shows who by name only, and the sign-in in the detail", async () => {
+    serve(() => ({ records: [record(1, { actor: "ann@example.test (password)" })], next_before: null }));
+    show();
+    const row = await screen.findByRole("row", { name: /web-1/ });
+    expect(within(row).getByText("ann@example.test")).toBeTruthy();
+    fireEvent.click(row);
+    expect(await screen.findByText(/^Signed in as ann@example.test \(password\)\. Started/)).toBeTruthy();
+  });
+
+  it("separates days and counts the whole log in the footer", async () => {
+    serve(() => ({ records: [record(2, { started_at: "2026-11-08T10:00:00Z" }), record(1)], next_before: null }), INTACT, 500);
+    show();
+    await screen.findByRole("row", { name: /web-2/ });
+    expect(screen.getAllByRole("presentation").filter((el) => el.querySelector("[class*=day]")).length).toBe(2);
+    expect(await screen.findByText("2 of 500 records")).toBeTruthy();
+  });
+
+  it("explains a record with a before and now sentence and keeps the raw record folded", async () => {
+    serve(() => ({ records: [record(1, { action: "audit_keep_change", kind: "Setting", name: "Audit", app: "hub", details: { days: 0, was: 400 } })], next_before: null }));
+    show();
+    fireEvent.click(await screen.findByRole("row", { name: /Changed how long the audit log keeps records to for ever/ }));
+    expect(await screen.findByText("Before: 400 days. Now: for ever.")).toBeTruthy();
+    expect(screen.getByText("Show the raw record").closest("details")!.open).toBe(false);
+    expect(screen.queryByText(/This record has no diff/)).toBeNull();
   });
 });

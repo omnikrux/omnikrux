@@ -23,6 +23,9 @@ function Form({ saved, admin }: { saved: Timeouts; admin: boolean }) {
   const [state, setState] = useState<{ busy?: boolean; done?: boolean; problem?: string }>({});
   const dirty = idle !== String(saved.idle_minutes) || absolute !== String(saved.absolute_hours);
   async function save() {
+    const i = Number(idle), a = Number(absolute);
+    if (!Number.isInteger(i) || i < 5 || i > saved.max_idle_minutes) return setState({ problem: `Sign out when not used for: enter a whole number of minutes between 5 and ${saved.max_idle_minutes}.` });
+    if (!Number.isInteger(a) || a < 1 || a > saved.max_absolute_hours) return setState({ problem: `Always sign out after: enter a whole number of hours between 1 and ${saved.max_absolute_hours}.` });
     setState({ busy: true });
     try {
       await putJson("/api/hub/session-settings", { idle_minutes: Number(idle), absolute_hours: Number(absolute) });
@@ -30,7 +33,7 @@ function Form({ saved, admin }: { saved: Timeouts; admin: boolean }) {
       setState({ done: true });
     } catch (e) { setState({ problem: failure(e) }); }
   }
-  return <form data-unsaved={dirty || undefined} onSubmit={e => { e.preventDefault(); void save(); }} onChange={() => setState({})}>
+  return <form noValidate data-unsaved={dirty || undefined} onSubmit={e => { e.preventDefault(); void save(); }} onChange={() => setState({})}>
     <SettingsCard footer={admin ? <SaveFooter label="Save timeouts" dirty={dirty} busy={state.busy} done={state.done} problem={state.problem} /> : undefined}>
       <SettingsField label="Sign out when not used for" unit="minutes" hint={`Between 5 and ${saved.max_idle_minutes}.`}>
         <input type="number" required min={5} max={saved.max_idle_minutes} disabled={!admin} value={idle} onChange={e => setIdle(e.target.value)} />

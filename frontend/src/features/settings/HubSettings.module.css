@@ -38,7 +38,7 @@
 .keep input[type="number"] { width: 96px; box-sizing: border-box; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-variant-numeric: tabular-nums; }
 .keep input:disabled { opacity: .5; }
 .keep input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.keep small { color: var(--okx-text-muted); font-size: 12.5px; line-height: 1.45; }
+.keep small { color: var(--okx-text-muted); font-size: 13px; line-height: 1.45; }
 
 .form { display: grid; gap: 14px; margin-top: 18px; }
 .field { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
@@ -55,14 +55,14 @@
 .tile > span:last-child { min-width: 0; }
 .tile .avatar { width: 32px; height: 32px; border-radius: 9px; font-size: 13px; }
 .tile:hover { border-color: var(--okx-border-strong); background: var(--okx-surface-3); }
-.tile b { display: block; font-size: 13.5px; }
+.tile b { display: block; font-size: 14px; }
 .tile small { display: block; margin-top: 2px; color: var(--okx-text-muted); font-size: 12px; line-height: 1.4; }
 
 .overlay { position: fixed; inset: 0; z-index: 40; background: var(--okx-overlay); }
 .drawer { position: fixed; z-index: 41; top: 10px; right: 10px; bottom: 10px; width: min(480px, calc(100% - 20px)); box-sizing: border-box; padding: 24px; overflow: auto; background: var(--surf); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-xl); box-shadow: var(--okx-shadow-lg); animation: slide 160ms ease-out; }
 .drawer[data-wide] { width: min(900px, calc(100% - 20px)); }
 @media (max-width: 720px) { .drawer, .drawer[data-wide] { top: 40px; left: 0; right: 0; bottom: 0; width: auto; border-radius: 20px 20px 0 0; } }
-.drawer h2 { margin: 0 0 4px; font-size: 18px; }
+.drawer h2 { margin: 0 0 4px; font-size: 20px; }
 .bar { position: sticky; top: -24px; z-index: 2; display: flex; justify-content: space-between; margin: -24px -24px 12px; padding: 12px 24px; background: var(--surf); }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
@@ -104,6 +104,6 @@
 .tg { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 14px; }
 
 /* Settings lists: a label with its select on one line, a fixed width so rows line up. */
-.envPick { display: inline-flex; align-items: center; gap: 8px; color: var(--okx-text-muted); font-size: 12.5px; }
+.envPick { display: inline-flex; align-items: center; gap: 8px; color: var(--okx-text-muted); font-size: 13px; }
 .envPick select { width: 140px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-size: 13px; }
 .warnText { color: var(--okx-warning); }
