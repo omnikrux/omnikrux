@@ -16,7 +16,15 @@ from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_dateti
 from typing import Literal as Lit
 
 from omnikrux import blocked_hosts, tlspin
-from omnikrux.email.providers import Changes, Endpoints, Folder, Header, ProviderError, Query
+from omnikrux.email.providers import (
+    MESSAGES,
+    Changes,
+    Endpoints,
+    Folder,
+    Header,
+    ProviderError,
+    Query,
+)
 from omnikrux.email.providers.imapclient import (
     AuthError,
     ImapConnection,
@@ -306,8 +314,10 @@ class ImapProvider:
                     changed = (
                         error.text == "certificate"
                     )  # the pinned certificate is not the one presented
+                    hint = blocked_hosts.loopback_hint(self._creds["imap"]["host"])
                     raise ProviderError(
-                        "unreachable", tlspin.CHANGED if changed else None
+                        "unreachable",
+                        tlspin.CHANGED if changed else MESSAGES["unreachable"] + hint,
                     ) from None
                 raise ProviderError("rejected") from None
             except ProviderError:

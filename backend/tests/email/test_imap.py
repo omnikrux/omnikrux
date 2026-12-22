@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from omnikrux.config import Settings
 from omnikrux.email.providers import Endpoints, ProviderError, Query
 from omnikrux.email.providers.imap import ImapProvider, LoginGate
 from omnikrux.email.providers.imapclient import AuthError
@@ -167,7 +168,18 @@ async def test_login_and_connection_errors(imap):
     gone = {**imap.creds(), "imap": {"host": "127.0.0.1", "port": 1, "security": "none"}}
     with pytest.raises(ProviderError) as down:
         await ImapProvider(gone, Endpoints(), None).folders()
-    assert down.value.code == "unreachable"
+    assert down.value.code == "unreachable" and "host.docker.internal" not in down.value.message
+
+
+async def test_loopback_in_a_container_says_what_to_type(imap, monkeypatch):
+    # X101 work-R3: the same words in Email as in the hub's Test
+    monkeypatch.setattr("omnikrux.config.get_settings", lambda: Settings(in_container=True))
+    gone = {**imap.creds(), "imap": {"host": "127.0.0.1", "port": 1, "security": "none"}}
+    with pytest.raises(ProviderError) as down:
+        await ImapProvider(gone, Endpoints(), None).folders()
+    assert down.value.code == "unreachable" and down.value.message.endswith(
+        "127.0.0.1 is OmniKrux's own container, not this computer: to reach this computer, use host.docker.internal."
+    )
 
 
 async def test_yahoo_wording_keeps_the_capabilities(imap):
