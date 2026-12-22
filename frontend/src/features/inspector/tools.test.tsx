@@ -13,7 +13,7 @@ const user = { id: "u1", kind: "user" as const, name: "Pat", email: null, method
 
 function Details() {
   const tools = useTools({ row: pod, kindKey: "pods", verbs: ["get"], onEditing: () => {} });
-  return <div tabIndex={0} onKeyDown={tools.onKey} data-testid="details">{tools.strip}</div>;
+  return <div tabIndex={0} onKeyDown={tools.onKey} data-testid="details">{tools.buttons}{tools.strip}</div>;
 }
 
 function show(grants: Grant[]) {
@@ -26,4 +26,13 @@ function show(grants: Grant[]) {
 it("a Viewer pressing a tool's key is told why nothing happens", () => {
   show([{ app: "kubernetes", role: "viewer", scope: null }]);
   expect(screen.getByRole("status").textContent).toBe("You have Viewer on payments in prod-eu. This needs Operator.");
+});
+
+it("an off button keeps its label and points at one visible line saying why", () => {
+  show([{ app: "kubernetes", role: "viewer", scope: null }]);
+  const button = screen.getByRole("button", { name: /Port-forward/ });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(button.textContent).toMatch(/^Port-forward/);
+  const why = document.getElementById(button.getAttribute("aria-describedby")!);
+  expect(why?.textContent).toBe("You have Viewer on payments in prod-eu. This needs Operator.");
 });

@@ -2,7 +2,8 @@
   position: fixed;
   z-index: 60;
   display: grid;
-  min-width: 180px;
+  min-width: 200px;
+  font-size: 13px;
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow: auto;
@@ -14,7 +15,11 @@
 }
 
 .menu button {
-  padding: 7px 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 6px 10px;
   border: 0;
   border-radius: var(--okx-radius-sm);
   background: transparent;
@@ -30,7 +35,30 @@
 }
 
 .menu button[data-danger] { color: var(--bad); }
-.menu button:disabled { opacity: .45; cursor: default; }
+.menu button:disabled { color: var(--ink-2); cursor: default; }
+.menu button[data-danger]:disabled { color: var(--ink-2); }
+
+.heading {
+  padding: 6px 10px 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.heading[data-divider] {
+  margin-top: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.keys { color: var(--ink-3); font-size: 12px; }
+
+.note {
+  padding: 2px 10px 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .menu button:not(:disabled):hover,
 .menu button:focus-visible {
   outline: none;

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { failure, HttpError } from "../../api/http";
 import type { ActionName, ForwardOut, ResourceRow } from "../../api/types";
 import { ScaleForm, RollbackForm, previousRevision } from "../actions/forms";
@@ -75,6 +75,9 @@ export function useTools({
   // A deployment with one revision has nothing to roll back to: say so on the button, not after opening it.
   const revisions = useRevisions(row.cluster_id, row.namespace ?? "", row.name, kindKey === "deployments.apps");
   const noEarlier = Array.isArray(revisions.data) && previousRevision(revisions.data) === null;
+  // Why a button is off, said once in a visible line under the toolbar and tied to each off button.
+  const whyId = useId();
+  const why = denied ?? (noEarlier && tools.includes("rollback") ? "No earlier revision to roll back to." : null);
   const [open, setOpen] = useState<"edit" | "scale" | "rollback" | "forward" | null>(null);
   const forwardGeneration = useRef(0);
   const [busy, setBusy] = useState<ToolId | null>(null);
@@ -270,7 +273,7 @@ export function useTools({
         type="button"
         className={`${s.btn}${tool === "delete" || tool === "evict" ? ` ${s.danger}` : ""}`}
         disabled={denied !== null || (busy !== null && !reviewingDelete) || (tool === "rollback" && noEarlier)}
-        title={denied ?? (tool === "rollback" && noEarlier ? "No earlier revision to roll back to." : undefined)}
+        aria-describedby={why !== null && (denied !== null || (tool === "rollback" && noEarlier)) ? whyId : undefined}
         aria-disabled={reviewingDelete || undefined}
         aria-pressed={open === tool ? true : undefined}
         onClick={() => run(tool)}
@@ -384,6 +387,7 @@ export function useTools({
     buttons,
     strip: (
       <>
+        {why !== null && <p id={whyId} className={s.why}>{why}</p>}
         {strip}
         {dialog}
       </>

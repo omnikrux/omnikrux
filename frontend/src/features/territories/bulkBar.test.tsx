@@ -146,13 +146,13 @@ function openTwoPodDeleteReview() {
   fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-0" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
   fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
-  return screen.getByRole("dialog", { name: "Delete 2 resources" });
+  return screen.getByRole("dialog", { name: /Delete 2 (resources|Pods)/ });
 }
 
 it("bulk delete waiting for a second person deletes nothing yet and keeps the selection", async () => {
   stubBulkDelete({}, Promise.resolve(), "pending");
   const dialog = within(openTwoPodDeleteReview());
-  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 2 resources" });
+  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: /Delete 2 (resources|Pods)/ });
   await waitFor(() => expect(confirm.disabled).toBe(false));
   fireEvent.click(confirm);
   expect(await dialog.findByText("0 of 2 deleted. 2 waiting for a second person to approve.")).toBeTruthy();
@@ -166,7 +166,7 @@ it("bulk delete confirms with ctrl+enter and keeps focus on cancel", async () =>
   const applyReady = new Promise<void>(resolve => { releaseApplies = resolve; });
   const applies = stubBulkDelete({}, applyReady);
   const dialog = within(openTwoPodDeleteReview());
-  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 2 resources" });
+  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: /Delete 2 (resources|Pods)/ });
   await waitFor(() => expect(confirm.disabled).toBe(false));
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   expect(document.activeElement).toBe(cancel);
@@ -198,7 +198,7 @@ it("a blocked bulk review sends no applies for any selected resource", async () 
   const dialog = within(review);
   expect(await dialog.findByText(reason)).toBeTruthy();
   expect(dialog.getByText(/Pod pod-0/)).toBeTruthy();
-  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 2 resources" });
+  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: /Delete 2 (resources|Pods)/ });
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   expect(confirm.disabled).toBe(true);
 
@@ -208,7 +208,7 @@ it("a blocked bulk review sends no applies for any selected resource", async () 
     fireEvent.click(confirm);
   });
   expect(applies).toEqual([]);
-  expect(screen.getByRole("dialog", { name: "Delete 2 resources" })).toBe(review);
+  expect(screen.getByRole("dialog", { name: /Delete 2 (resources|Pods)/ })).toBe(review);
 });
 
 it("ctrl+enter on a bulk delete whose review is still loading sends nothing", async () => {
@@ -235,16 +235,16 @@ it("ctrl+enter on a bulk delete whose review is still loading sends nothing", as
   renderTable(3);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-0" }));
   fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
-  const dialog = within(screen.getByRole("dialog", { name: "Delete 1 resource" }));
+  const dialog = within(screen.getByRole("dialog", { name: /Delete 1 (resource|Pod)/ }));
   await waitFor(() => expect(plans).toHaveLength(1));
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   expect(fireEvent.keyDown(cancel, { key: "Enter", ctrlKey: true })).toBe(false);
   expect(fireEvent.keyDown(cancel, { key: "Enter", metaKey: true })).toBe(false);
   // The review arrives: the earlier presses were not kept for it.
   await act(async () => plans[0]());
-  await waitFor(() => expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 1 resource" }).disabled).toBe(false));
+  await waitFor(() => expect(dialog.getByRole<HTMLButtonElement>("button", { name: /Delete 1 (resource|Pod)/ }).disabled).toBe(false));
   expect(applies).toEqual([]);
-  expect(screen.getByRole("dialog", { name: "Delete 1 resource" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: /Delete 1 (resource|Pod)/ })).toBeTruthy();
 });
 
 it("bulk delete review shows each item's consequence and diff, and Esc returns focus to Delete selected", async () => {

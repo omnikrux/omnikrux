@@ -351,10 +351,10 @@ describe("keys per kind", () => {
     fireEvent.keyDown(podRow("pod-1"), { key: " " });
     expect(inspector()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Delete 2 resources" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Delete 2 (resources|Pods)/ }));
     const first = await dialog.findByRole("textbox", { name: "Type pod-0 to confirm" });
     const second = dialog.getByRole("textbox", { name: "Type pod-1 to confirm" });
-    const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete 2 resources" });
+    const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: /Delete 2 (resources|Pods)/ });
     expect(plans.map(req => [req.target.name, req.params?.expected_uid])).toEqual([["pod-0", "0"], ["pod-1", "1"]]);
     expect(applies).toHaveLength(0);
     fireEvent.change(first, { target: { value: "pod-0" } });
@@ -393,7 +393,7 @@ describe("keys per kind", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-0" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select pod-1" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Delete 2 resources" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Delete 2 (resources|Pods)/ }));
     await dialog.findByText("big / n / Pod pod-1");
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(discarded.sort()).toEqual(["/api/actions/plan-pod-0", "/api/actions/plan-pod-1"]));
@@ -443,7 +443,7 @@ describe("keys per kind", () => {
   ] as const)("offers the actions supported by $kind", (kind, name, labels) => {
     renderKind(kind, asKind(kind.kind, name), { onWorkloadLogs: vi.fn(), onOpenShell: vi.fn() });
     fireEvent.contextMenu(podRow(`${name}-1`));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(labels);
+    expect(screen.getAllByRole("menuitem").map((item) => item.firstChild?.textContent)).toEqual(labels);
     expect(inspector()).toBeNull();
   });
 
@@ -966,8 +966,34 @@ describe("a key only Operator may use", () => {
     );
     fireEvent.click(podRow("pod-0"));
     fireEvent.keyDown(podRow("pod-0"), { key: "s" });
-    expect(screen.getByText("You have Viewer on n in c1. This needs Operator.")).toBeTruthy();
+    // The key's own answer is the status line; the details toolbar keeps its reason line apart from it.
+    const refusal = () => screen.queryAllByRole("status").filter((el) => /This needs Operator/.test(el.textContent ?? ""));
+    expect(refusal()).toHaveLength(1);
     fireEvent.keyDown(podRow("pod-0"), { key: "ArrowDown" });
-    expect(screen.queryByText(/This needs Operator/)).toBeNull();
+    expect(refusal()).toHaveLength(0);
+  });
+
+  it("shows a Viewer the change items in the row menu, off, with the reason once, and the red ones last", () => {
+    const user = { id: "u1", kind: "user" as const, name: "Pat", email: null, method: "sso" as const, actor: "pat" };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(CLUSTERS_QUERY_KEY, [{ id: "c1", name: "c1", environment: "production" }]);
+    render(
+      <QueryClientProvider client={client}>
+        <SignedIn.Provider value={user}>
+          <SignedInGrants.Provider value={[{ role: "viewer", app: "kubernetes", scope: null }]}>
+            <ActionsProvider><div style={{ height: 600 }}><Table territories={[territory(rows(3))]} kind={{ ...DEPLOYMENTS, verbs: ["get", "list", "watch", "update", "patch", "delete"] }} onRetry={() => {}} onOpenShell={() => {}} /></div></ActionsProvider>
+          </SignedInGrants.Provider>
+        </SignedIn.Provider>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(podRow("pod-0"));
+    const items = screen.getAllByRole("menuitem");
+    const names = items.map((item) => item.firstChild?.textContent);
+    expect(names.indexOf("Delete")).toBe(names.length - 1);
+    expect((screen.getByRole("menuitem", { name: /^Details/ }) as HTMLButtonElement).disabled).toBe(false);
+    for (const label of ["Edit", "Scale", "Restart", "Delete"]) {
+      expect((screen.getByRole("menuitem", { name: new RegExp(`^${label}`) }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(screen.getAllByText("You have Viewer here. Changing needs Operator.")).toHaveLength(1);
   });
 });

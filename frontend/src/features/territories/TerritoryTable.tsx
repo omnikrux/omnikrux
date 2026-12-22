@@ -23,7 +23,7 @@ import { BulkDeleteDialog, type DeleteSelection } from "../actions/BulkDeleteDia
 import { canDelete, rowActions, TOOL_LABEL, type RowAction, type ToolId } from "../actions/tools";
 import { useOperatorDenied } from "../actions/access";
 import { useStartAction } from "../actions/useActions";
-import { isDeleteKey, isEditable, pageKey, pressed, rowShortcut, type ShortcutId } from "../chrome/shortcuts";
+import { capsOf, isDeleteKey, isEditable, pageKey, pressed, rowShortcut, type ShortcutId } from "../chrome/shortcuts";
 import { routesKindKeys, routesPageKeys } from "../chrome/pageKeys";
 import { ContextMenu, isMenuKey, menuAnchor, type MenuAnchor, type MenuItem } from "../chrome/ContextMenu";
 import { Inspector, type WorkloadLogs } from "../inspector/Inspector";
@@ -110,6 +110,12 @@ function sameRef(a: RowRef | null, b: RowRef): boolean {
 
 /** A cluster in one of these states hides its rows until it's live again; they're not gone. */
 const NOT_LIVE: ReadonlySet<ClusterState> = new Set(["syncing", "error", "unknown"]);
+
+/** The row menu's groups: what changes something, and (last, in red) what destroys or empties. */
+const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["shell", "nodeShell", "portForward", "edit", "scale", "restart", "rollback", "cordon", "uncordon"]);
+const RED_ACTIONS: ReadonlySet<string> = new Set(["drain", "evict", "delete"]);
+/** Actions with no key of their own. */
+const MENU_KEYLESS: ReadonlySet<string> = new Set(["rollback", "evict"]);
 
 const ROW_MENU_LABELS: Partial<Record<RowAction, string>> = {
   details: "Details", yaml: "YAML", logs: "Logs", pinLogs: "Pin logs", previousLogs: "Previous logs",
@@ -378,24 +384,50 @@ export const TerritoryTable = memo(function TerritoryTable({
   const menuMatchesView = rowMenu?.view === menuView && rowMenu?.kind === kind.key;
   const menuItems: MenuItem[] = [];
   if (rowMenu && menuRow && menuMatchesView && paneActive) {
-    for (const action of rowActions(kind.key, verbsFor(kind, menuRow), menuRow, rowCan(menuRow))) {
-      menuItems.push({
+    // Look, then Change, then the red ones last. A Viewer sees the change items too, off, with the reason once.
+    const verbs = verbsFor(kind, menuRow);
+    const reason = denied(menuRow.cluster_id, menuRow.namespace);
+    const allowed = new Set<string>(rowActions(kind.key, verbs, menuRow, rowCan(menuRow)));
+    const every = reason === null ? [...allowed] : rowActions(kind.key, verbs, menuRow, { ...rowCan(menuRow), operator: true });
+    const groupOf = (a: string) => (RED_ACTIONS.has(a) ? 2 : CHANGE_ACTIONS.has(a) ? 1 : 0);
+    const ordered: string[] = [0, 1, 2].flatMap((g) => {
+      const members = every.filter((a) => groupOf(a) === g);
+      return g === 0 && onOpenSplit ? [...members, "open-split"] : members;
+    });
+    const noteAt = [...ordered].reverse().find((a) => groupOf(a) === 1) ?? [...ordered].reverse().find((a) => groupOf(a) === 2);
+    let previous = -1;
+    for (const action of ordered) {
+      const group = groupOf(action);
+      const first = group !== previous;
+      previous = group;
+      const common = {
         id: action,
-        label: ROW_MENU_LABELS[action] ?? TOOL_LABEL[action as ToolId],
-        danger: action === "delete" || action === "drain" || action === "evict",
+        heading: first && group < 2 ? (group === 0 ? "Look" : "Change") : undefined,
+        divider: first && group > 0 ? true : undefined,
+        note: action === noteAt && reason !== null ? "You have Viewer here. Changing needs Operator." : undefined,
+      };
+      if (action === "open-split") {
+        menuItems.push({
+          ...common, label: "Open in new split tab", restoreFocus: false,
+          onSelect: () => {
+            const current = rowAt(rowMenu.key);
+            if (current && rowMenu.anchor.trigger.isConnected) onOpenSplit?.(current);
+          },
+        });
+        continue;
+      }
+      menuItems.push({
+        ...common,
+        label: ROW_MENU_LABELS[action as RowAction] ?? TOOL_LABEL[action as ToolId],
+        danger: group === 2,
+        disabled: !allowed.has(action),
+        keys: MENU_KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
         onSelect: () => {
           const current = rowAt(rowMenu.key);
-          if (current && rowMenu.anchor.trigger.isConnected) act(current, action, "menu");
+          if (current && rowMenu.anchor.trigger.isConnected) act(current, action as RowAction, "menu");
         },
       });
     }
-    if (onOpenSplit) menuItems.push({
-      id: "open-split", label: "Open in new split tab", divider: menuItems.length > 0, restoreFocus: false,
-      onSelect: () => {
-        const current = rowAt(rowMenu.key);
-        if (current && rowMenu.anchor.trigger.isConnected) onOpenSplit(current);
-      },
-    });
   }
   useLayoutEffect(() => {
     if (!rowMenu) return;

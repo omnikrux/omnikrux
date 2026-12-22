@@ -102,10 +102,27 @@
   border-color: var(--ink-3);
 }
 
+/* Off, but readable: the text keeps full strength (4.5:1), the border and ground go quiet. */
 .btn:disabled, .btn[aria-disabled="true"] {
-  color: var(--ink-3);
+  background: transparent;
+  color: var(--ink-2);
   cursor: not-allowed;
-  opacity: 0.55;
+}
+
+/* Why a button is off: one line under the toolbar. */
+.why {
+  margin: 0;
+  padding: 6px 16px 6px 18px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* A narrow screen: no key hints, and Delete alone on the last row, well apart from the rest. */
+@media (max-width: 639px) {
+  .tools .k { display: none; }
+  .tools > .danger:last-child { margin: 10px 100% 0 0; }
 }
 
 .quiet {
