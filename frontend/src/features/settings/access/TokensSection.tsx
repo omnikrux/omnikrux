@@ -4,6 +4,7 @@ import { deleteEmpty, failure, getJson, postJson } from "../../../api/http";
 import s from "../SettingsView.module.css";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
+import { RowMenu, SettingsCard, SettingsPage, pageStyles as ps } from "../page";
 import { clock } from "../ChannelsSection";
 import { CopyButton } from "../../inspector/CopyButton";
 import { Drawer } from "../Drawer";
@@ -34,23 +35,30 @@ export function TokensSection({ admin }: { admin: boolean }) {
     await reload();
   }
 
-  return <section aria-labelledby="tokens-heading" className={s.section}>
-    <div className={s.sh}><h2 id="tokens-heading">Service tokens</h2>{admin && <button type="button" className={s.push} onClick={() => setCreating(true)}>Create token</button>}</div>
+  return <SettingsPage title="Service tokens" hint="Keys for a script or a pipeline that calls OmniKrux. A token can never do more than the person who made it."
+    action={admin && tokens.data?.length !== 0 ? <button type="button" className={h.primary} onClick={() => setCreating(true)}>Create token</button> : undefined}>
     {tokens.isError ? <p role="alert" className={h.err}>Service tokens could not be read. {failure(tokens.error)}</p>
       : !tokens.data ? <p className={s.notice} role="status">Reading service tokens…</p>
-      : tokens.data.length === 0 ? <p className={s.notice}>No service tokens. Create one for a script or a pipeline that calls OmniKrux.</p>
-      : <ul className={s.group}>{tokens.data.map(t => {
-        const [words, tone] = state(t);
-        return <li key={t.id} className={s.line}>
-          <div className={s.lab}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {day(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
-          <span className={`${h.chip} ${tone}`}>{words}</span>
-          {admin && words === "Active" && <button type="button" aria-label={`Revoke ${t.name}`} onClick={() => void revoke(t)}>Revoke</button>}
-        </li>;
-      })}</ul>}
+      : <SettingsCard padded={false}>
+        {tokens.data.length === 0 && <div className={ps.empty}>
+          <p>No service tokens yet. A token lets a script or a pipeline call OmniKrux without a person signing in.</p>
+          {admin && <button type="button" className={h.primary} onClick={() => setCreating(true)}>Create token</button>}
+        </div>}
+        {tokens.data.map(t => {
+          const [words, tone] = state(t);
+          return <div key={t.id} className={ps.row}>
+            <div className={ps.label}>{t.name}<small>Made by {t.created_by}. {words === "Expired" ? "Expired" : "Expires"} {day(t.expires_at)}. {t.last_used_at ? `Last used ${clock(t.last_used_at)}.` : "Never used."}</small><Chips grants={t.grants} names={scopes.names} /></div>
+            <span className={ps.control}>
+              <span className={`${h.chip} ${tone}`}>{words}</span>
+              {admin && words === "Active" && <RowMenu name={t.name} items={[{ id: "revoke", label: "Revoke", danger: true, onSelect: () => void revoke(t) }]} />}
+            </span>
+          </div>;
+        })}
+      </SettingsCard>}
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {creating && <CreateToken scopes={scopes} onClose={() => setCreating(false)} />}
     {sheet}
-  </section>;
+  </SettingsPage>;
 }
 
 function CreateToken({ scopes, onClose }: { scopes: ReturnType<typeof useScopes>; onClose(): void }) {

@@ -16,10 +16,9 @@ import { AuditLogSection } from "./AuditLogSection";
 import { AddressSection } from "./AddressSection";
 import { MailAccountsSection } from "./MailAccountsSection";
 import { ChannelsSection } from "./ChannelsSection";
-import { HelpTip } from "../chrome/HelpTip";
 import { ThemeSection } from "./ThemeSection";
 import { AppSettingsEntry } from "../shell/AppEntry";
-import { SettingsPage } from "./page";
+import { SettingsPage, SettingsSection } from "./page";
 import { PageTabs } from "../../design/PageTabs";
 import { SettingsFind } from "./SettingsFind";
 import { useConfirm } from "../shell/ReviewSheet";
@@ -40,14 +39,14 @@ const LEAVE = { title: "Leave without saving?", text: "What you typed in the ope
 
 function Look({ saveProblem }: { saveProblem: string | null }) {
   const pinned = usePinnedKinds();
+  const problem = saveProblem || pinned.saveProblem || pinned.loadProblem;
   return <>
     <ThemeSection />
-    <section id="this-browser" aria-labelledby="browser-heading" className={s.section}>
-      <div className={s.sh}><h2 id="browser-heading">This browser</h2><HelpTip label="About this browser">Tabs and pinned kinds are saved in this browser only, not shared with anyone.</HelpTip></div>
+    {/* Said only when something is wrong; when all is well there is nothing to read. */}
+    {problem && <SettingsSection id="this-browser" title="This browser" hint="Tabs and pinned kinds are saved in this browser only, not shared with anyone.">
       {pinned.loadProblem && <div role="alert" className={s.problem}>{pinned.loadProblem} <button type="button" aria-label="Dismiss pinned kinds notice" onClick={pinned.dismissLoadProblem}>Dismiss</button></div>}
       <StorageSaveNotices workspaceProblem={saveProblem} className={s.problem}/>
-      {!saveProblem && !pinned.saveProblem && !pinned.loadProblem && <p className={s.notice}>Tabs and pinned kinds are saved in this browser.</p>}
-    </section>
+    </SettingsSection>}
   </>;
 }
 

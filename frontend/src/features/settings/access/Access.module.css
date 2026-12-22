@@ -38,6 +38,7 @@
 .grants button.grant:hover { border-color: var(--okx-border-strong); }
 .grant em { font-style: normal; color: var(--okx-text-muted); }
 .grants button.addGrant { background: none; border: 1px dashed var(--okx-border-strong); border-radius: 8px; color: var(--okx-text-faint); font-weight: 400; font-size: 12.5px; }
+.rowGrants { flex: 2 1 260px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--okx-blue); }
 .dot[data-role="admin"] { background: var(--okx-danger); }
 .dot[data-role="operator"] { background: var(--okx-warning); }
@@ -65,6 +66,9 @@
 
 .timeouts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; padding: 16px 18px; margin-bottom: 10px; }
 .wide { flex-basis: 100%; margin: 0; color: var(--okx-text-muted); font-size: 13px; line-height: 1.5; }
+.warn { margin-bottom: 0; border-left: 3px solid var(--okx-warning); }
+.warn .wide { color: var(--okx-text); }
+.value { font-size: 13px; font-weight: 600; }
 .muted { color: var(--okx-text-muted); font-size: 13px; }
 
 /* Compliance mode: the state first, as a word with its fact line. */

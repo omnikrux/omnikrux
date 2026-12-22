@@ -13,7 +13,8 @@ import { LoginsSection } from "./LoginsSection";
 import { SettingsRemovalDialog } from "./RemoveClusterDialog";
 import { CLOUD_PROVIDERS } from "./cloudProviders";
 import s from "./CloudSettings.module.css";
-import settings from "./SettingsView.module.css";
+import h from "./HubSettings.module.css";
+import { RowMenu, SettingsCard, SettingsPage, SettingsSection, pageStyles as ps } from "./page";
 
 // an AWS account is not an EKS cluster
 const accountBadge = (a: CloudAccount) => a.provider === "aws" ? "aws" : a.kube_provider;
@@ -38,25 +39,28 @@ function AccountCard({ account, now, onEdit, onRemove }: { account: CloudAccount
     }
   }
 
-  return <li className={s.item}>
-    <div className={s.details}>
-      <div className={s.identity}><ProviderBadge provider={accountBadge(account)} /><strong>{account.name}</strong></div>
-      <p>{account.principal}</p>
-      <p>{source}</p>
-      {account.regions?.length ? <p className={s.muted}>Regions: {account.regions.join(", ")}</p> : null}
-      <p>{check.checked_at ? <time dateTime={check.checked_at} title={new Date(check.checked_at).toLocaleString()}>Checked {formatAgo(check.checked_at, now)}</time> : "Never checked"}</p>
-      {!(account.provider in CLOUD_NAME) && <p>{counts.found} clusters{check.state === "error" && counts.found > 0 && " at the last check that worked"} · {counts.added} in OmniKrux</p>}
-      {error && <p className={s.warning} role="alert">{error}</p>}
-      {check.message && <p className={s.warning}>{check.message}</p>}
-      {check.problems.map((problem, index) => <p className={s.warning} key={`${index}:${problem}`}>{problem}</p>)}
+  return <div role="listitem" className={ps.row}>
+    <div className={ps.who}>
+      <ProviderBadge provider={accountBadge(account)} />
+      <div>
+        <b>{account.name}</b>
+        <small>{[account.principal, source, account.regions?.length ? `Regions: ${account.regions.join(", ")}` : null].filter(Boolean).join(" · ")}</small>
+        <small>{check.checked_at ? <time dateTime={check.checked_at} title={new Date(check.checked_at).toLocaleString()}>Checked {formatAgo(check.checked_at, now)}</time> : "Never checked"}
+          {!(account.provider in CLOUD_NAME) && ` · ${counts.found} clusters${check.state === "error" && counts.found > 0 ? " at the last check that worked" : ""} · ${counts.added} in OmniKrux`}</small>
+        {error && <small className={h.warnText} role="alert">{error}</small>}
+        {check.message && <small className={h.warnText}>{check.message}</small>}
+        {check.problems.map((problem, index) => <small className={h.warnText} key={`${index}:${problem}`}>{problem}</small>)}
+      </div>
     </div>
-    <div className={s.controls}>
+    <span className={ps.control}>
       {/* aria-disabled, not disabled: a disabled button drops the keyboard focus to the page. */}
       <button type="button" data-reads aria-disabled={checking} aria-label={checking ? undefined : `Check now for ${account.name}`} onClick={() => { if (!checking) void checkNow(); }}>{checking ? "Checking…" : "Check now"}</button>
-      <button type="button" disabled={checking} aria-label={`Edit ${account.name}`} onClick={onEdit}>Edit</button>
-      <button type="button" disabled={checking} aria-label={`Remove ${account.name}`} onClick={onRemove}>Remove</button>
-    </div>
-  </li>;
+      <RowMenu name={account.name} items={[
+        { id: "edit", label: "Edit", disabled: checking, onSelect: onEdit },
+        { id: "remove", label: "Remove", danger: true, divider: true, disabled: checking, onSelect: onRemove },
+      ]} />
+    </span>
+  </div>;
 }
 
 export function AccountsSection() {
@@ -72,21 +76,22 @@ export function AccountsSection() {
   const target = accounts.data?.find(account => account.id === removing?.id) ?? removing;
 
   if (!allowed) return null; // the accounts are the hub Viewers'; nothing to say for others
-  return <section className={settings.section} id="cloud-accounts" aria-labelledby="cloud-accounts-heading">
-    <div className={s.sectionHead}>
-      <h2 id="cloud-accounts-heading" ref={heading} tabIndex={-1}>Cloud accounts</h2>
-      <button type="button" disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button>
-    </div>
-    {!!accounts.data?.length && <p className={s.muted}>The Kubernetes app finds each account's clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
+  return <div id="cloud-accounts" role="group" aria-label="Cloud accounts" ref={heading} tabIndex={-1} className={ps.focus}>
+    <SettingsPage title="Cloud accounts" hint="The Kubernetes app finds each account's clusters, and the Cloud app reads its resources so you can search, debug and write them as code."
+      action={<button type="button" className={h.primary} disabled={logins.isPending} onClick={() => setConnecting(true)}>Connect an account</button>}>
     {logins.isPending && <p className={s.muted}>Checking for CLI logins…</p>}
     {logins.isError && <p className={s.warning} role="alert">{failure(logins.error)} <button type="button" data-reads onClick={() => void logins.refetch()}>Retry CLI logins</button></p>}
     <LoginsSection logins={logins.data ?? []} />
     {accounts.isPending && <p className={s.muted}>Loading cloud accounts…</p>}
     {accounts.isError && <p className={s.warning} role="alert">{failure(accounts.error)} <button type="button" data-reads onClick={() => void accounts.refetch()}>Retry accounts</button></p>}
-    {accounts.data?.length === 0 && <p className={s.muted}>No cloud accounts yet. Connect one: the Kubernetes app finds its clusters, and the Cloud app reads its resources so you can search, debug and write them as code.</p>}
-    {!!accounts.data?.length && <ul className={s.items} aria-label="Connected accounts">
-      {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}
-    </ul>}
+    <SettingsSection title="Connected accounts">
+      <SettingsCard padded={false}>
+        {accounts.data?.length === 0 && <div className={ps.empty}><p>No cloud accounts yet. Connect one and the Kubernetes app finds its clusters.</p></div>}
+        {!!accounts.data?.length && <div role="list" aria-label="Connected accounts">
+          {accounts.data.map(account => <AccountCard key={account.id} account={account} now={now} onEdit={() => setEditing(account.id)} onRemove={() => setRemoving(account)} />)}
+        </div>}
+      </SettingsCard>
+    </SettingsSection>
     {connecting && <ConnectAccountDialog logins={logins.data ?? []} onClose={() => setConnecting(false)} />}
     {accounts.data?.find(a => a.id === editing) && <EditAccountDialog account={accounts.data.find(a => a.id === editing)!} onClose={() => setEditing(null)} />}
     {target && <SettingsRemovalDialog provider={accountBadge(target)}
@@ -95,5 +100,6 @@ export function AccountsSection() {
       {target.counts.added > 0 && <p>Its {target.counts.added} {target.counts.added === 1 ? "cluster leaves" : "clusters leave"} OmniKrux too.</p>}
       <p>The Cloud app forgets this account's resources and change history. Environments in Build, their code and final snapshots stay, but cannot be planned or removed until you add this account again. Nothing changes in {CLOUD_PROVIDERS[target.provider].cloud}.</p>
     </SettingsRemovalDialog>}
-  </section>;
+    </SettingsPage>
+  </div>;
 }

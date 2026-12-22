@@ -102,3 +102,8 @@
 @media (max-width: 520px) { .btn, .primary { min-height: 40px; } }
 .toggles { display: grid; gap: 2px; padding-top: 8px; border-top: 1px solid var(--okx-border); }
 .tg { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 14px; }
+
+/* Settings lists: a label with its select on one line, a fixed width so rows line up. */
+.envPick { display: inline-flex; align-items: center; gap: 8px; color: var(--okx-text-muted); font-size: 12.5px; }
+.envPick select { width: 140px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-1); color: var(--okx-text); font: inherit; font-size: 13px; }
+.warnText { color: var(--okx-warning); }

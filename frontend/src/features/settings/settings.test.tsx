@@ -488,6 +488,11 @@ const fixtureSecret = (label: string) => `fixtureSecret${label}`.padEnd(40, "x")
 const envSettings: SettingsInfo = { encryption: { source: "environment", path: null }, discovery_interval_s: 600 };
 const fileSettings: SettingsInfo = { encryption: { source: "file", path: "/data/fixture.key" }, discovery_interval_s: 600 };
 
+async function viaMenu(user: ReturnType<typeof userEvent.setup>, name: string, item: string, scope: { findByRole: typeof screen.findByRole } = screen) {
+  await user.click(await scope.findByRole("button", { name: `More for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+}
+
 function serve({ accounts = [], clusters = [], settings = envSettings, auditSize = { records: 1234, bytes: 3 * 1024 ** 2, keep_days: 0 }, write, me, auditRefused }: {
   accounts?: CloudAccount[];
   auditSize?: { records: number; bytes: number; keep_days: number; keep_source?: string };
@@ -804,7 +809,7 @@ it("remove account confirms with its added cluster count", async () => {
   serve({ accounts: [account] });
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: /^Remove(?: Engineering)?$/ }));
+  await viaMenu(user, "Engineering", "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/Remove the AWS account Engineering\?/i)).toBeTruthy();
   expect(dialog.getByText(/Its 2 clusters leave OmniKrux too\./)).toBeTruthy();
@@ -829,17 +834,18 @@ it("removing an account replaces a pending initial cluster read and moves focus 
   serve({ accounts, clusters, write: remove });
   const client = show();
   const user = userEvent.setup();
-  const trigger = await screen.findByRole("button", { name: `Remove ${account.name}` });
-  await user.click(trigger);
+  const trigger = await screen.findByRole("button", { name: `More for ${account.name}` });
+  const openRemove = async () => { await user.click(trigger); await user.click(await screen.findByRole("menuitem", { name: "Remove" })); };
+  await openRemove();
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
   expect(document.activeElement).toBe(trigger);
 
-  await user.click(trigger);
+  await openRemove();
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
-  expect(await screen.findByText(/No cloud accounts yet\. Connect one: the Kubernetes app/)).toBeTruthy();
+  expect(await screen.findByText(/No cloud accounts yet\./)).toBeTruthy();
   expect(remove).toHaveBeenCalledTimes(1);
   expect(clusters).toHaveBeenCalledTimes(2);
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Cloud accounts" }));
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Cloud accounts" }));
 
   await act(async () => reads[0](json([cluster])));
   expect(client.getQueryData(CLUSTERS_QUERY_KEY)).toBeUndefined();
@@ -852,7 +858,7 @@ it("remove file cluster says it comes back and initially focuses Cancel", async 
   serve({ clusters: [fileCluster] });
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: /^Remove(?: Local East)?$/ }));
+  await viaMenu(user, "Local East", "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/Remove Local East from OmniKrux\?/)).toBeTruthy();
   expect(dialog.getByText("kubeconfig file · Context local-east")).toBeTruthy();
@@ -866,8 +872,8 @@ it("identifies the uploaded kubeconfig when cluster names and contexts match", a
   show();
   const user = userEvent.setup();
   const list = within(await screen.findByRole("list", { name: "Clusters in OmniKrux" }));
-  const uploaded = list.getByText(/uploaded kubeconfig/).closest("li")!;
-  await user.click(within(uploaded).getByRole("button", { name: "Remove Local East" }));
+  const uploaded = list.getByText(/uploaded kubeconfig/).closest<HTMLElement>("[role=listitem]")!;
+  await viaMenu(user, "Local East", "Remove", within(uploaded));
   const confirmation = within(screen.getByRole("alertdialog", { name: "Remove Local East from OmniKrux?" }));
   expect(confirmation.getByText("uploaded kubeconfig · Context local-east")).toBeTruthy();
   expect(confirmation.queryByText(/comes back on the next start/)).toBeNull();
@@ -882,8 +888,8 @@ it("identifies the chosen account and region when cloud clusters share a name", 
   show();
   const user = userEvent.setup();
   const list = within(await screen.findByRole("list", { name: "Clusters in OmniKrux" }));
-  const westRow = list.getByText("West team · us-west-2").closest("li")!;
-  await user.click(within(westRow).getByRole("button", { name: "Remove Production" }));
+  const westRow = list.getByText("West team · us-west-2").closest<HTMLElement>("[role=listitem]")!;
+  await viaMenu(user, "Production", "Remove", within(westRow));
   const confirmation = within(screen.getByRole("alertdialog", { name: "Remove Production from OmniKrux?" }));
   expect(confirmation.getByText("West team · us-west-2")).toBeTruthy();
   expect(confirmation.queryByText("East team · us-east-1")).toBeNull();
@@ -901,13 +907,13 @@ it("evicts the removed cluster from the shared cache before the next registry re
   serve({ clusters, write: remove });
   const client = show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
+  await viaMenu(user, fileCluster.name, "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   await user.click(dialog.getByRole("button", { name: "Remove" }));
   expect(await screen.findByText("No clusters in OmniKrux yet.")).toBeTruthy();
   expect(client.getQueryData(CLUSTERS_QUERY_KEY)).toEqual([]);
   expect(remove).toHaveBeenCalledTimes(1);
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Clusters" }));
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Clusters" }));
   expect(registryRefresh).toBeTypeOf("function");
   await act(async () => registryRefresh?.(json([])));
 });
@@ -923,7 +929,7 @@ it("the removal review lists what each app keeps on the cluster", async () => {
   }));
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
+  await viaMenu(user, fileCluster.name, "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(await dialog.findByText("Monitoring uses this cluster:")).toBeTruthy();
   expect(dialog.getByText("project Shop: 2 sources")).toBeTruthy();
@@ -940,7 +946,7 @@ it("the removal review says which apps could not be checked", async () => {
   }));
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
+  await viaMenu(user, fileCluster.name, "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(await dialog.findByText("Could not check Monitoring, so it may use this cluster too.")).toBeTruthy();
 });
@@ -956,7 +962,7 @@ it("the removal review is unchanged when no app uses the cluster", async () => {
   }));
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: `Remove ${fileCluster.name}` }));
+  await viaMenu(user, fileCluster.name, "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText(/This doesn't change the cluster/)).toBeTruthy();
   await waitFor(() => expect(dialog.queryByText(/uses this cluster|Could not check/)).toBeNull());
@@ -1083,7 +1089,7 @@ it("names a bad region before sending, and keeps the typed secret", async () => 
   serve({ accounts: [account], write: post });
   show();
   const user = userEvent.setup();
-  expect(await screen.findByText(`Regions: ${account.regions.join(", ")}`)).toBeTruthy();
+  expect(await screen.findByText(new RegExp(`Regions: ${account.regions.join(", ")}`))).toBeTruthy();
   const form = await openConnect(user);
   const secret = await enterAwsCredentials(user, form);
   fireEvent.change(secret, { target: { value: "fixture-secret" } });
@@ -1099,7 +1105,7 @@ it("edits an account's name and regions in place, and only entered accounts can 
   serve({ accounts: [account], write: (path, init) => { sent.push({ path, method: init.method, body: readBody(init) }); return json({ ...account, name: "Platform" }); } });
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  await viaMenu(user, "Engineering", "Edit");
   const form = within(await screen.findByRole("dialog"));
   expect(form.queryByRole("button", { name: /Replace keys/ })).toBeNull();
   await user.clear(form.getByLabelText("Name"));
@@ -1120,7 +1126,7 @@ it("replaces keys with the entered fields, keeps the old ones on a refusal and n
   serve({ accounts: [entered], write: (path, init) => { expect(path).toBe(`/api/cloud/accounts/${entered.id}/keys`); expect(init.method).toBe("PUT"); sent.push(readBody(init)); return answer; } });
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  await viaMenu(user, "Engineering", "Edit");
   const form = within(await screen.findByRole("dialog"));
   await user.click(form.getByRole("button", { name: /Replace keys/ }));
   expect(document.activeElement).toBe(form.getByLabelText(/Access key ID/i)); // the button is gone, the first field has the focus
@@ -1150,10 +1156,10 @@ it("keeps an Oracle Customer Secret Key, shows only that it is set, and replaces
   serve({ accounts: [oracle, account], write: (path, init) => { sent.push({ path, method: init.method, body: init.body ? readBody(init) : null }); return answer; } });
   show();
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit Engineering" }));
+  await viaMenu(user, "Engineering", "Edit");
   expect(within(await screen.findByRole("dialog")).queryByRole("region", { name: "Customer Secret Key" })).toBeNull(); // Oracle only
   await user.keyboard("{Escape}");
-  await user.click(await screen.findByRole("button", { name: "Edit Shop" }));
+  await viaMenu(user, "Shop", "Edit");
   const form = within(await screen.findByRole("dialog"));
   expect(form.getByText("Needed only to keep OpenTofu state in an Oracle bucket.")).toBeTruthy();
   const key = within(form.getByRole("form", { name: "Customer Secret Key" }));

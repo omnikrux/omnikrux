@@ -1,6 +1,8 @@
 import { Fragment, useState } from "react";
 import { deleteEmpty, failure, postJson } from "../../../api/http";
 import s from "../SettingsView.module.css";
+import { RowMenu, SettingsCard, SettingsPage, pageStyles as ps } from "../page";
+import type { MenuItem } from "../../chrome/ContextMenu";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
 import { Drawer } from "../Drawer";
@@ -48,8 +50,6 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   const [view, setView] = useState<(typeof VIEWS)[number][0]>("all");
   const [find, setFind] = useState("");
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [more, setMore] = useState<string | null>(null);
-  const [back, setBack] = useState<string | null>(null); // whose "…" takes focus back after Escape
   const [problem, setProblem] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [ask, sheet] = useConfirm();
@@ -68,11 +68,7 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     ["Local account", view === "all" ? all.local : []],
   ] as [string, Row[]][]).map(([title, list]) => [title, list.filter(match)] as const).filter(([, list]) => list.length > 0);
 
-  // The "…" takes focus back once the question is answered.
-  const closeMore = (row: Row) => { setBack(`${row.kind}-${row.id}`); setMore(null); };
-
   async function removeAll(row: Row) {
-    closeMore(row);
     if (!await ask({ title: `Remove every grant of ${row.name}?`, text: `Access through groups stays.${row.kind === "user" && !row.local ? " To take them out of OmniKrux, use Remove person." : ""}`, confirmLabel: "Remove all grants", danger: true })) return;
     setProblem(null);
     try { for (const id of removalOrder(row.grants.map(g => g.id), row.grants)) await removeGrant(id); }
@@ -81,7 +77,6 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function removePerson(row: Row) {
-    closeMore(row);
     if (!await ask({ title: `Remove ${row.name} from OmniKrux?`, confirmLabel: "Remove person", danger: true,
       text: "Goes: their sign-in and sessions, the service tokens they made, invites and reset links (also the ones they made), every grant of their own, and the mail and calendar accounts only they use. A shared account goes to someone who already uses it and can open Accounts, or else goes too. Stays: the audit history, under their name. Email alert channels they set up stop sending until someone picks another account. If they sign in again through single sign-on, they start with no roles of their own; their groups' grants still count." })) return;
     setProblem(null);
@@ -94,7 +89,6 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function endSessions(row: Row) {
-    closeMore(row);
     if (!await ask({ title: `Sign ${row.name} out everywhere?`, text: "Their open pages need a new sign-in, and the service tokens they made stop working.", confirmLabel: "End sessions", danger: true })) return;
     setProblem(null);
     setEnded(null);
@@ -106,7 +100,6 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function resetSignIn(row: Row) {
-    closeMore(row);
     if (!await ask({ title: `Reset the sign-in of ${row.name}?`, text: "Their password and authenticator stop working and they are signed out. You get a new one-time link for them.", confirmLabel: "Reset sign-in", danger: true })) return;
     setProblem(null);
     try {
@@ -117,7 +110,6 @@ export function PeopleSection({ admin }: { admin: boolean }) {
   }
 
   async function cancelInvite(row: Row) {
-    closeMore(row);
     if (!await ask({ title: `Cancel the invite for ${row.name}?`, text: "The link stops working.", confirmLabel: "Cancel invite", cancelLabel: "Keep it", danger: true })) return;
     setProblem(null);
     try { await deleteEmpty(`/api/hub/invites/${encodeURIComponent(row.id)}`); }
@@ -125,44 +117,45 @@ export function PeopleSection({ admin }: { admin: boolean }) {
     await reload();
   }
 
+  const menuOf = (row: Row): MenuItem[] => {
+    if (!admin || !(row.kind === "user" || row.grants.length > 0)) return [];
+    if (row.invite) return [{ id: "cancel", label: "Cancel invite", onSelect: () => void cancelInvite(row), danger: true }];
+    return [
+      ...(row.kind === "user" ? [{ id: "end", label: "End sessions", onSelect: () => void endSessions(row) }] : []),
+      ...(row.password && row.id !== me?.id ? [{ id: "reset", label: "Reset sign-in", onSelect: () => void resetSignIn(row) }] : []),
+      ...(row.grants.length > 0 ? [{ id: "all", label: "Remove all grants", onSelect: () => void removeAll(row), danger: true }] : []),
+      ...(row.kind === "user" && !row.local && row.id !== me?.id ? [{ id: "person", label: "Remove person", onSelect: () => void removePerson(row), danger: true, divider: true }] : []),
+    ];
+  };
+
   return <>
+    <SettingsPage title="People and roles" hint="Who can sign in, and what each person or group can do."
+      action={admin ? <>
+        <button type="button" className={h.btn} onClick={() => setEditing({ subject: null, chip: null })}>Add grant</button>
+        <button type="button" className={h.primary} onClick={() => setInviting(true)}>Invite a person</button>
+      </> : undefined}>
     <div className={a.bar}>
       <div className={a.seg} role="group" aria-label="Show">{VIEWS.map(([id, words]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{words}</button>)}</div>
       <input className={a.find} aria-label="Find a person or group" placeholder="Find a person or group" value={find} onChange={e => setFind(e.target.value)} />
-      {admin && <span className={`${a.grants} ${s.push}`}>
-        <button type="button" className={h.btn} onClick={() => setInviting(true)}>Invite a person</button>
-        <button type="button" className={a.primary} onClick={() => setEditing({ subject: null, chip: null })}>Add grant</button>
-      </span>}
     </div>
     {problem && <p role="alert" className={h.err}>{problem}</p>}
     {ended && <p role="status" className={h.sm}>{ended}</p>}
-    <div className={a.tableCard}><table className={a.table}>
-      <thead><tr><th>Who</th><th>What they can do</th><th><span className={s.sr}>Actions</span></th></tr></thead>
-      <tbody>
-        {sections.length === 0 && <tr><td colSpan={3}>{find ? "Nobody matches." : view === "groups" ? "No group has a grant yet. Add one with the group's name as your provider sends it." : "Nobody here yet."}</td></tr>}
-        {sections.map(([title, list]) => <Fragment key={title}>
-          <tr className={a.sep}><td colSpan={3}>{title}</td></tr>
-          {list.map(row => <tr key={`${row.kind}-${row.id}`}>
-            <td><div className={a.who}><span className={a.avatar} data-kind={row.local ? "local" : row.kind}>{initials(row.name)}</span><div><b>{row.name}</b><small>{row.sub}</small></div></div></td>
-            <td><span className={a.grants}>
-              {row.local ? <GrantChip role="admin" words="all apps" /> : chips(row.grants).map(chip => <GrantChip key={chip.key} role={chip.role} words={scopeWords(chip.app, chip.scope, scopes.names)} onClick={admin && !row.invite ? () => setEditing({ subject: row, chip }) : undefined} />)}
-              {admin && !row.local && !row.invite && <button type="button" className={a.addGrant} aria-label={`Add grant for ${row.name}`} onClick={() => setEditing({ subject: row, chip: null })}>Add grant</button>}
-            </span></td>
-            <td className={a.last}>{admin && (row.kind === "user" || row.grants.length > 0) && (more === `${row.kind}-${row.id}`
-              ? <span onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMore(null); }}
-                onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setBack(more); setMore(null); } }}>
-                {row.invite ? <button type="button" onClick={() => void cancelInvite(row)} autoFocus>Cancel invite</button> : <>
-                {row.kind === "user" && <button type="button" onClick={() => void endSessions(row)} autoFocus>End sessions</button>}
-                {row.password && row.id !== me?.id && <button type="button" onClick={() => void resetSignIn(row)}>Reset sign-in</button>}
-                {row.grants.length > 0 && <button type="button" onClick={() => void removeAll(row)} autoFocus={row.kind !== "user"}>Remove all grants</button>}
-                {row.kind === "user" && !row.local && row.id !== me?.id && <button type="button" className={a.danger} onClick={() => void removePerson(row)}>Remove person</button>}</>}
-              </span>
-              :<button type="button" aria-label={`More for ${row.name}`} aria-expanded={false} autoFocus={back === `${row.kind}-${row.id}`} onClick={() => { setBack(null); setMore(`${row.kind}-${row.id}`); }}>…</button>)}</td>
-          </tr>)}
-        </Fragment>)}
-      </tbody>
-    </table></div>
+    <SettingsCard padded={false}>
+      {sections.length === 0 && <div className={ps.empty}><p>{find ? "Nobody matches." : view === "groups" ? "No group has a grant yet. Add one with the group's name as your provider sends it." : "Nobody here yet."}</p></div>}
+      {sections.map(([title, list]) => <Fragment key={title}>
+        <div className={ps.subhead}>{title}</div>
+        {list.map(row => <div key={`${row.kind}-${row.id}`} className={ps.row}>
+          <div className={ps.who}><span className={ps.avatar} data-kind={row.local ? "local" : row.kind}>{initials(row.name)}</span><div><b>{row.name}</b><small>{row.sub}</small></div></div>
+          <span className={`${a.grants} ${a.rowGrants}`}>
+            {row.local ? <GrantChip role="admin" words="all apps" /> : chips(row.grants).map(chip => <GrantChip key={chip.key} role={chip.role} words={scopeWords(chip.app, chip.scope, scopes.names)} onClick={admin && !row.invite ? () => setEditing({ subject: row, chip }) : undefined} />)}
+            {admin && !row.local && !row.invite && <button type="button" className={a.addGrant} aria-label={`Add grant for ${row.name}`} onClick={() => setEditing({ subject: row, chip: null })}>Add grant</button>}
+          </span>
+          <span className={ps.control}><RowMenu name={row.name} items={menuOf(row)} /></span>
+        </div>)}
+      </Fragment>)}
+    </SettingsCard>
     <p className={h.sm}>A person gets every grant of their groups plus their own.{admin && " Press a grant to edit it."}</p>
+    </SettingsPage>
     {inviting && <InviteDrawer onClose={() => setInviting(false)} onGrant={() => { setInviting(false); setEditing({ subject: null, chip: null }); }} />}
     {link && <Drawer title="Sign-in reset" keep onClose={() => setLink(null)}><LinkResult {...link} onClose={() => setLink(null)} /></Drawer>}
     {editing && <GrantDrawer {...editing} data={people.data} scopes={scopes} onClose={() => setEditing(null)} />}

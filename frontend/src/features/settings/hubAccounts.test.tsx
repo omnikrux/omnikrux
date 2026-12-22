@@ -16,6 +16,11 @@ const account = (over: Partial<Account> = {}): Account => ({
   id: "acc_1", provider: "microsoft", address: "anna@contoso.example", name: "Microsoft 365", state: "connected",
   needs: ["mail.read", "mail.send"], missing: [], used_by: [{ id: "email", title: "Email" }], last_used_at: null, last_error: null, server: null, signin: "microsoft", mine: true, owner: "Anna", shared_with: [], ...over,
 });
+async function menuPick(user: ReturnType<typeof userEvent.setup>, scope: { findByRole: typeof screen.findByRole }, item: string) {
+  await user.click(await scope.findByRole("button", { name: /^More for/ }));
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+}
+
 const list = (accounts: Account[], clients = [client("microsoft"), client("google")]) => ({
   "GET /accounts": { accounts }, "GET /oauth-clients": clients,
 });
@@ -125,7 +130,7 @@ it("remove asks first with focus on Cancel, then lists apps that did not answer"
   });
   wrap(<MailAccountsSection />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Remove anna@contoso.example" }));
+  await menuPick(user, screen, "Remove");
   const dialog = within(await screen.findByRole("alertdialog"));
   await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
   expect(calls(f, "DELETE /accounts/acc_1")).toHaveLength(0);
@@ -271,25 +276,25 @@ it("a mailbox and its calendar saved with one app password are one card: rename,
   const cards = await screen.findAllByRole("listitem");
   expect(cards).toHaveLength(2);
   const card = within(cards[0]);
-  expect(card.getByText("Email")).toBeTruthy();
-  expect(card.getByText("Calendar")).toBeTruthy();
+  expect(card.getByText(/Email: in use/)).toBeTruthy();
+  expect(card.getByText(/Calendar: in use/)).toBeTruthy();
   expect(card.getByText(/Used by Email and Calendar/)).toBeTruthy();
 
-  await user.click(card.getByRole("button", { name: "Rename" }));
+  await menuPick(user, card, "Rename");
   await user.clear(card.getByLabelText("Account name"));
   await user.type(card.getByLabelText("Account name"), "Yahoo");
   await user.click(card.getByRole("button", { name: "Save name" }));
   await waitFor(() => expect(calls(f, "PATCH /accounts/acc_c")).toHaveLength(1));
   expect(calls(f, "PATCH /accounts/acc_m")).toHaveLength(1);
 
-  await user.click(card.getByRole("button", { name: "Edit connection" }));
+  await menuPick(user, card, "Edit connection");
   const form = within(await screen.findByRole("dialog"));
   await user.type(form.getByLabelText("App password"), "new-one");
   await user.click(form.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls(f, "POST /accounts/password")).toHaveLength(2));
   expect(JSON.parse(String(calls(f, "POST /accounts/password")[1][1]!.body))).toMatchObject({ provider: "caldav", password: "new-one", caldav: { url: "https://caldav.calendar.yahoo.com" } });
 
-  await user.click(card.getByRole("button", { name: "Remove ana@yahoo.com" }));
+  await menuPick(user, card, "Remove");
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove account" }));
   expect((await screen.findByText(/Email and Calendar dropped its data/)).textContent).toBeTruthy();
   expect(calls(f, "DELETE /accounts/acc_m")).toHaveLength(1);
@@ -318,7 +323,7 @@ it("Edit connection on a CalDAV account is an edit: URL and user filled in, a Sa
   fakeHub(list([cal]));
   wrap(<MailAccountsSection />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit connection" }));
+  await menuPick(user, screen, "Edit connection");
   const form = within(await screen.findByRole("dialog", { name: /^Edit connection/ }));
   expect((form.getByLabelText(/^CalDAV URL/) as HTMLInputElement).value).toBe("https://dav.example.org/cal/");
   expect((form.getByLabelText(/^User name/) as HTMLInputElement).value).toBe("ana");
@@ -345,7 +350,7 @@ it("the owner shares with a person and a group, then hands the account over", as
   const user = userEvent.setup();
   const card = await screen.findByRole("listitem", { name: /anna@contoso.example/ });
   expect(within(card).getByText("Yours. Only you can use it.")).toBeTruthy();
-  await user.click(within(card).getByRole("button", { name: "Share anna@contoso.example" }));
+  await menuPick(user, within(card), "Share");
   const drawer = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
   const pick = within(drawer).getByLabelText("Add a person or group");
   await waitFor(() => expect(within(pick).getAllByRole("option").length).toBe(3)); // Anna owns it: not offered
@@ -358,7 +363,7 @@ it("the owner shares with a person and a group, then hands the account over", as
   await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/shares")).toHaveLength(1));
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo" }, { kind: "group", id: "ops" }] });
 
-  await user.click(within(card).getByRole("button", { name: "Share anna@contoso.example" }));
+  await menuPick(user, within(card), "Share");
   const again = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
   await waitFor(() => expect(within(within(again).getByLabelText(/Hand over to/)).getAllByRole("option").length).toBe(2));
   await user.selectOptions(within(again).getByLabelText(/Hand over to/), "u-bo");

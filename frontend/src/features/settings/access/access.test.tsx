@@ -93,11 +93,11 @@ describe("People and roles", () => {
     ];
     const sent = serve("admin", false, { id: "u", kind: "user", name: "Me", email: null, method: "sso", actor: "me" }, { "/api/hub/people": { users, grants: ["a1", "u"].map(id => ({ id: `g-${id}`, subject_kind: "user", subject: id, role: "viewer", app: "monitoring", scope: null })) } });
     fireEvent.click(await screen.findByRole("button", { name: "More for Me" }));
-    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove person" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More for bg-admin" }));
-    expect(screen.queryByRole("button", { name: "Remove person" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove person" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More for Ana" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove person" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove person" }));
     const dialog = screen.getByRole("alertdialog", { name: "Remove Ana from OmniKrux?" });
     expect(dialog.textContent).toMatch(/Goes: .*sessions.*tokens.*invites and reset links \(also the ones they made\).*grant.*accounts only they use\. A shared account goes to someone who already uses it and can open Accounts, or else goes too\. Stays: the audit history.*alert channels/);
     expect(sent).toEqual([]);
@@ -114,7 +114,7 @@ describe("People and roles", () => {
   it("ends a person's sessions after a confirmation", async () => {
     const sent = serve("admin");
     fireEvent.click(await screen.findByRole("button", { name: "More for bg-admin" }));
-    fireEvent.click(screen.getByRole("button", { name: "End sessions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "End sessions" }));
     expect(sent).toEqual([]);
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Sign bg-admin out everywhere?" })).getByRole("button", { name: "End sessions" }));
     await screen.findByText("bg-admin is signed out everywhere.");

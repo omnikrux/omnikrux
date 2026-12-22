@@ -13,3 +13,4 @@
 .addBody { padding: 0 18px 16px; color: var(--okx-text-muted); font-size: 13px; line-height: 1.55; }
 .addBody p { margin: 6px 0; }
 .addBody pre { margin: 6px 0 10px; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-md); padding: 9px 11px; color: var(--okx-text); font-size: 12px; overflow-x: auto; }
+.top :global(.okx-badge) { white-space: nowrap; }
