@@ -35,6 +35,7 @@ import type { MonitoringPageProps } from "../MonitoringApp";
 import { isQueryable } from "../sources/sourceLabels";
 import { keyboardIsFree } from "../pages/Gone";
 import { equalMonitoringView, type ExploreView, type MonitoringView } from "../shell/tabState";
+import { CopyLink } from "../dashboards/page/DashboardHeader";
 import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, exploreTime } from "./exploreDefaults";
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
 import { BROAD_QUERY, broadSelector } from "./broadQuery";
@@ -137,10 +138,24 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const showAll = useRef<HTMLButtonElement>(null);
 
   // --- project and source ---------------------------------------------------------------------
-  const project = tree.data ? defaultExploreProject({ project: projectId }, tree.data, recent) : null;
+  // Opened from an address: a project or source it names that can't be found is said, never swapped for another.
+  const [fromLink] = useState(explore.linked === true);
+  const projectGone = fromLink && !!projectId && tree.data !== undefined && !tree.data.projects.some((p) => p.id === projectId);
+  const project = tree.data && !projectGone ? defaultExploreProject({ project: projectId }, tree.data, recent) : null;
   const projectQuery = useQuery({ queryKey: projectKey(project ?? ""), queryFn: () => getProject(project as string), enabled: project !== null });
   const projectOut = project !== null && projectQuery.data?.id === project ? projectQuery.data : null;
-  const source = projectOut ? defaultExploreSource(projectOut, sourceId, keepType) : null;
+  const sourceGone = fromLink && !!sourceId && projectOut !== null && !projectOut.links.some((l) => l.source_id === sourceId && isQueryable(l.source_type));
+  const source = projectOut && !sourceGone ? defaultExploreSource(projectOut, sourceId, keepType) : null;
+  // A link that names no source: the first source of the project that reads its language runs it.
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!fromLink || fitted.current || !projectOut || explore.source) return;
+    fitted.current = true;
+    const from = textLanguage(expr);
+    if (from === null || (source && languageOf(source.source_type) === from)) return;
+    const fit = projectOut.links.find((l) => isQueryable(l.source_type) && languageOf(l.source_type) === from);
+    if (fit) setSourceId(fit.source_id);
+  }, [fromLink, projectOut, explore.source, expr, source]);
   const language: Language = source ? languageOf(source.source_type) : "PromQL";
   // A text in the other language is held (C1): nothing runs or is kept until it fits.
   const languageHold = useLanguageHold(source, expr);
@@ -692,6 +707,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                   setAdded(null);
                   setSwitched(null);
                 }}>
+                {projectGone && <option value="" disabled>Pick a project</option>}
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
@@ -699,6 +715,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <label className={s.field}>
                 <span className={s.fieldLabel}>Source</span>
                 <select className={s.select} value={source?.source_id ?? ""} onChange={(e) => { setSourceId(e.target.value); setBuilder(EMPTY_BUILDER); setSwitched(null); }}>
+                  {sourceGone && <option value="" disabled>Pick a source</option>}
                   {queryable.map((l) => (
                     <option key={l.source_id} value={l.source_id}>{`${l.source_name} · ${SOURCE_WORDS[l.source_type]}`}</option>
                   ))}
@@ -711,6 +728,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onClose={(restore) => { setTimeOpen(false); if (restore) timeButton.current?.focus(); }}
                 onPick={(t) => { setTime(t); setTimeOpen(false); timeButton.current?.focus(); }} />
             )}
+            {working && <CopyLink title="Copy a link to this view: the query, project, source and time range" />}
             {operator && working && (
               <button ref={addButton} type="button" className={s.add} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
                 title={canAdd ? undefined : ADD_FIRST} onClick={() => openAdd.current()}>
@@ -763,6 +781,15 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           <button type="button" className={s.primary} onClick={() => nav.navigate({ page: "project", id: projectOut.id }, "push")}>
             {`Open ${projectOut.name}`}
           </button>
+        </div>
+      )}
+
+      {(projectGone || sourceGone) && (
+        <div className={s.empty} role="alert" data-link-missing="">
+          <p className={s.emptyText}>{projectGone
+            ? "The project in this link is gone, or you can't open it. The query is kept here. Pick a project to run it."
+            : "The source in this link is gone, or this project doesn't link it any more. The query is kept here. Pick a source to run it."}</p>
+          {expr && <pre className={s.heldQuery}>{expr}</pre>}
         </div>
       )}
 

@@ -433,6 +433,16 @@
   color: var(--ink-2);
 }
 
+.heldQuery {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font: 12px/1.5 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .primary {
   padding: 6px 14px;
   border: 0;

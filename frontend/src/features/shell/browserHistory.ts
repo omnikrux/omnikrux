@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { dashboardHash, hashFor, parseHash } from "../../route";
+import { dashboardHash, exploreHash, hashFor, parseHash } from "../../route";
 import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
@@ -46,6 +46,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     if (state.app === "monitoring") {
       const view = state.monitoring.tabs.find((t) => t.id === state.monitoring.active)?.view;
       if (view?.page === "dashboard") return dashboardHash(view);
+      if (view?.page === "explore") return exploreHash(view);
     }
     return hashFor(state.app, state.app === "monitoring" ? state.monitoring.active : state.kubernetes.active);
   }, []);
@@ -106,8 +107,12 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
       else if (page === "sources" || page === "alerts" || page === "explore") {
         const { tabs, active } = current.current.monitoring;
         // The query is view state, so a push onto Explore would be ignored: a new query on an open Explore replaces.
-        const onExplore = !!target.query?.expr && tabs.find((t) => t.id === active)?.view.page === "explore";
-        move({ type: "navigate", id: active, view: page === "explore" && target.query?.expr ? { page, expr: target.query.expr } : { page }, mode: onExplore ? "replace" : "push" });
+        const q = target.query;
+        const onExplore = !!q && tabs.find((t) => t.id === active)?.view.page === "explore";
+        const view: MonitoringView = page === "explore" && q
+          ? { page, linked: true, ...(q.expr && { expr: q.expr }), ...(q.project && { project: q.project }), ...(q.source && { source: q.source }), ...(q.from && q.to && { time: { from: q.from, to: q.to } }) }
+          : { page };
+        move({ type: "navigate", id: active, view, mode: onExplore ? "replace" : "push" });
       }
     }
   }, [dispatch]);

@@ -64,6 +64,27 @@ export function dashboardHash(view: { id: string; time?: { from: string; to: str
   const text = q.toString();
   return `#/monitoring/dashboard/${encodeURIComponent(view.id)}${text ? `?${text}` : ""}`;
 }
+const ID_PART = /^[A-Za-z0-9_-]{1,64}$/;
+/** The parts of an Explore address that read: a query up to 10000 characters, a project and a source id, a range that runs forwards. */
+function exploreQuery(text: string): Record<string, string> {
+  const q = new URLSearchParams(text);
+  const out: Record<string, string> = {};
+  const expr = q.get("expr");
+  if (expr && expr.length <= 10000) out.expr = expr;
+  for (const key of ["project", "source"]) { const v = q.get(key); if (v !== null && ID_PART.test(v)) out[key] = v; }
+  const from = q.get("from"), to = q.get("to");
+  if (from !== null && to !== null && readTime(from) && readTime(to) && endMs(from) < endMs(to)) { out.from = from; out.to = to; }
+  return out;
+}
+/** The address of Explore as it is now: the query, project, source and range (relative ranges stay relative). */
+export function exploreHash(view: { expr?: string; project?: string; source?: string; time?: { from: string; to: string } }): string {
+  const q = new URLSearchParams();
+  if (view.expr) q.set("expr", view.expr);
+  if (view.project) q.set("project", view.project);
+  if (view.source) q.set("source", view.source);
+  if (view.time) { q.set("from", view.time.from); q.set("to", view.time.to); }
+  return `#/monitoring/explore?${q.toString()}`;
+}
 export function parseHash(hash: string): HashTarget {
   if (hash === "#audit" || hash === "#/audit") return { app: "audit" };
   if (hash === "#/today") return { app: "today" };
@@ -85,9 +106,9 @@ export function parseHash(hash: string): HashTarget {
   // Email, Calendar, Cloud, Compliance and Security read their own part of the address (#/email/folder/<path>); the shell accepts any of them.
   const own = /^#\/(email|calendar|infra|compliance|secops)(\/|$)/.exec(hash);
   if (own) return { app: own[1] as "email" };
-  // #/monitoring/explore?expr=<query>: Explore with the query filled in; an empty or over-long one is dropped.
+  // #/monitoring/explore?expr=&project=&source=&from=&to=: Explore as it was; each part is read on its own and a part that does not read is dropped.
   const explore = /^#\/monitoring\/explore\?(.*)$/.exec(hash);
-  if (explore) { const expr = new URLSearchParams(explore[1]).get("expr"); return { app: "monitoring", tab: "explore", ...(expr && expr.length <= 10000 ? { query: { expr } } : {}) }; }
+  if (explore) { const query = exploreQuery(explore[1]); return { app: "monitoring", tab: "explore", ...(Object.keys(query).length > 0 ? { query } : {}) }; }
   const tab = /^#\/(kubernetes|monitoring)\/([^/]+)$/.exec(hash);
   if (tab) { try { return { app: tab[1] as "kubernetes" | "monitoring", tab: decodeURIComponent(tab[2]) }; } catch { return null; } }
   const kind = /^#kind=([^?]+)(?:\?(.*))?$/.exec(hash);
