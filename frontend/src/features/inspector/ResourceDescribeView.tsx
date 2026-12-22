@@ -26,7 +26,7 @@ const NODE_PROBLEMS = new Set(["MemoryPressure", "DiskPressure", "PIDPressure", 
 const MARK = { ok: "✓", bad: "✕", warn: "?" };
 
 // Failing conditions go first; a node pressure that is True is failing, a False one is clear.
-const toneOf = (c: Condition, problem: boolean) => (c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
+const toneOf = (c: Condition, problem: boolean): keyof typeof MARK => (c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
 
 function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey: string }) {
   return (
