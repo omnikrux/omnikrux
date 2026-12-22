@@ -85,7 +85,9 @@ function KubePane({ Entry, tab, title, history, active, split, zoneActive, onFoc
 // The bell loads after the first paint, so the startup bundle does not carry it.
 /** Apps that draw their own islands on the floor. The shell gives every other app one island (X14: Settings, Email and Calendar join in steps 2 to 4). */
 const OWN_ISLANDS: ReadonlySet<AppId> = new Set<AppId>(["email", "calendar", "infra", "compliance", "secops"]);
-const CommandPalette = lazy(() => import("../palette/CommandPalette").then(m => ({ default: m.CommandPalette })));
+const loadPalette = () => import("../palette/CommandPalette");
+// Fetched once the shell is up, so the first Ctrl K finds it ready and keeps the letters typed at once.
+const CommandPalette = lazy(() => loadPalette().then(m => ({ default: m.CommandPalette })));
 const AccountMenu = lazy(() => import("../chrome/AccountMenu").then(m => ({ default: m.AccountMenu })));
 const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.NoticeBell })));
 // The pill and the window load after the first paint: the startup bundle holds only the stores, the hook and the key.
@@ -188,6 +190,7 @@ export function Shell() {
   // Outside Kubernetes no view holds a watch. Dock sessions and forwards still learn of a removed
   // cluster from clusterLifecycle: the registry poll (useClusters, every 15 s, Kubernetes only: elsewhere the list is read again
   // when a view mounts) and removals made here; the server closes the removed cluster's sockets itself.
+  useEffect(() => { loadPalette().catch(() => undefined); }, []);
   useEffect(() => clusterLifecycle(client).subscribe(id => void forgetClusterForwards(client, id)), [client]);
   const activeScope = kube && scope?.id === activeId ? scope.value : [];
   const activeTarget = kube && target?.id === activeId ? target.value : null;
