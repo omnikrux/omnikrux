@@ -112,6 +112,7 @@ export function Cell({
   nowMs?: number;
 }) {
   const v = row.columns[col.key];
+  const podLimit = typeof row.columns.allocatable_pods === "number" ? row.columns.allocatable_pods : null;
   const right = isNumeric(col) ? ` ${s.right}` : "";
   // A `{key}_title` column carries the details for this one's tooltip (Ruling R23: node taints).
   const detail = textColumn(row, `${col.key}_title`) || undefined;
@@ -132,9 +133,9 @@ export function Cell({
       const containers = podStatus && isContainerStates(row.columns.containers)
         ? row.columns.containers : null;
       return (
-        <span role="gridcell" className={`${s.cell} ${s.status}`}>
+        <span role="gridcell" className={`${s.cell} ${s.status}`} title={podStatus ? detail : undefined}>
           {containers && <ContainerBullets containers={containers} />}
-          <Status label={label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
+          <Status label={podStatus && label === "Pending" && typeof row.columns.status_reason === "string" ? `Pending: ${row.columns.status_reason}` : label ?? "Unknown"} cls={columnClass(row, col.key)} showShape={!podStatus} />
         </span>
       );
     }
@@ -156,7 +157,7 @@ export function Cell({
     case "pods":
       return (
         <span role="gridcell" className={`${s.cell} ${s.num}${right}${podsOnNode === null ? ` ${s.zero}` : ""}`}>
-          {podsOnNode ?? UNKNOWN}
+          {podsOnNode === null ? UNKNOWN : podLimit === null ? podsOnNode : <span className={podsOnNode >= podLimit * 0.95 ? s.hot : undefined} title={`${podsOnNode} pods of ${podLimit} the node allows`}>{podsOnNode} / {podLimit}</span>}
         </span>
       );
     case "number":
