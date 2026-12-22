@@ -111,7 +111,8 @@ const REFUSED_RUN = `${REFUSED} ${FIX_QUERY}`;
 /** The panel Explore runs and draws: full width, one query on the chosen source. */
 export function explorePanel(id: string, expr: string, source: Pick<LinkOut, "source_id" | "source_type"> | null, kind: ExploreKind): PanelSpec {
   const panel = newPanel(kind === "logs" ? "logs" : "timeseries", id, { x: 0, y: 0, w: GRID_COLUMNS, h: 8 });
-  panel.title = "Query result";
+  // A series without labels is named by its query (the legend cuts it and shows the whole on hover).
+  panel.title = expr.replace(/\s+/g, " ").trim() || "Query result";
   panel.queries[0] = {
     ...panel.queries[0],
     expr,
