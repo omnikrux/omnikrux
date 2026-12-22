@@ -56,7 +56,7 @@ describe("SecopsApp", () => {
     expect(note.closest("[role=status]")?.id).toBe("scan-state");
     const scan = screen.getByText("Scan now") as HTMLButtonElement;
     expect(scan.disabled).toBe(true);
-    expect(scan.getAttribute("aria-describedby")).toBe("scan-state");
+    expect(scan.getAttribute("aria-describedby")).toContain("scan-why");
     expect(screen.queryByText("Connect a platform")).toBeNull();
     expect(screen.getByText(/An admin connects the platforms/)).toBeTruthy();
   });

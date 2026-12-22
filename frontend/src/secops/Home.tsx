@@ -57,13 +57,13 @@ export function Strip({ findings, truncated, chips }: { findings?: { severity: S
   );
 }
 
-const SHOWN = 4;
+const MOST_LINES = 4;
 const KINDS: Record<string, string> = { unreachable: "unreachable", failed: "could not be read", never: "not read yet", partly: "partly read" };
 
 /** Why a source is not whole, one line per place and reason, naming the sources it touches. The chips above are the count. */
 export function Reasons({ gaps }: { gaps: Gap[] }) {
   const rows = new Map<string, { place: string; why: string; href?: string; areas: Source[] }>();
-  for (const g of gaps.filter(x => !x.unlisted)) {
+  for (const g of gaps) {
     const place = /^(?:Identity|Exposure|Images), (.*)$/.exec(g.name)?.[1] ?? g.name, why = g.why || KINDS[g.kind], key = `${place}|${why}`;
     const r = rows.get(key) ?? { place, why: why.replace(/\.$/, ""), href: g.href, areas: [] };
     const a = sourceOf(g);
@@ -76,8 +76,8 @@ export function Reasons({ gaps }: { gaps: Gap[] }) {
   if (!list.length) return null;
   return (
     <div className={s.reasons}>
-      <ul>{list.slice(0, SHOWN).map(line)}</ul>
-      {list.length > SHOWN && <details><summary>{list.length - SHOWN} more</summary><ul>{list.slice(SHOWN).map(line)}</ul></details>}
+      <ul>{list.slice(0, MOST_LINES).map(line)}</ul>
+      {list.length > MOST_LINES && <details><summary>{list.length - MOST_LINES} more</summary><ul>{list.slice(MOST_LINES).map(line)}</ul></details>}
     </div>
   );
 }

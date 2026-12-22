@@ -236,3 +236,10 @@ async def test_fix_first_counts_equal_findings_as_one_row_and_keeps_every_one(se
         assert len(items) == 5 and len(items[0]["members"]) == 12  # 12 equal + 3 + 1 image = 5 rows
         assert all("members" not in i for i in items[1:])
         assert {m["id"] for m in items[0]["members"]} == {f"f{n}" for n in range(12)}
+
+
+def test_grouping_leaves_images_and_cloud_alone():
+    from omnikrux.secops.exposureapi import grouped
+
+    img = lambda n: {"id": f"i{n}", "check": "img.vulnerable", "title": "Same", "severity": "high", "why": [], "place": "ghcr.io/org/team/app" + str(n)}  # noqa: E731, E501  # fmt: skip
+    assert len(grouped([img(1), img(2)])) == 2

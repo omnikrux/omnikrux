@@ -9,6 +9,7 @@
 
 .scanline { min-width: 0; font-size: 12px; color: var(--okx-text-faint); line-height: 1.4; text-align: right; }
 .scanline b { display: block; color: var(--okx-text-muted); font-weight: 600; }
+.scanline span { display: block; }
 .scanline progress { width: 140px; }
 
 .sh { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; margin-bottom: 14px; }
