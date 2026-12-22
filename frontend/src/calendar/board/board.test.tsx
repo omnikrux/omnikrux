@@ -53,6 +53,16 @@ beforeEach(() => { cols = FOUR_COLUMNS; localStorage.clear(); tasks = [mk("t1", 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
 
 describe("Board", () => {
+  it("keeps the keyboard in a task a Viewer opens, so Escape closes it", async () => {
+    grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    const dialog = await screen.findByRole("dialog", { name: "Task" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Task" })).toBeNull());
+  });
+
   it("tells a Viewer once why nothing can be changed and turns the actions off", async () => {
     grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
     await board();

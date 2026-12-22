@@ -18,7 +18,7 @@ let lastButton: HTMLElement | null = null;
 if (typeof document !== "undefined") document.addEventListener("click", e => { lastButton = (e.target as HTMLElement).closest?.("button") ?? null; }, true);
 if (typeof document !== "undefined") document.addEventListener("keydown", () => { lastButton = null; }, true);
 
-const FIELDS = "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])";
+const FIELDS = "input:not(:disabled):not([type=hidden]), select:not(:disabled), textarea:not(:disabled)";
 
 interface Props {
   label: string;
