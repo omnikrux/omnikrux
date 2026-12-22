@@ -174,7 +174,7 @@ export function useTools({
     if (busy !== null || back === null) return;
     refocus.current = null;
     const active = document.activeElement;
-    if ((active === null || active === document.body) && back instanceof HTMLElement && back.isConnected && !(back as HTMLButtonElement).disabled) back.focus();
+    if (active === document.body && back instanceof HTMLButtonElement && back.isConnected && !back.disabled) back.focus();
   }, [busy]);
 
   // What a change did takes focus only when focus was lost with the dialog or form that went (the

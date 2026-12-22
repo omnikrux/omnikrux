@@ -71,3 +71,11 @@
   background: var(--okx-hover);
   box-shadow: inset 2px 0 var(--okx-accent);
 }
+
+/* A heading or note already carries the divider above its item. */
+.menu .heading + button,
+.menu .note + button,
+.heading + .note {
+  margin-top: 0;
+  border-top: 0;
+}

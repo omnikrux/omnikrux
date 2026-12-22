@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef } from "react";
 import { ProviderBadge } from "../territories/ProviderBadge";
-import forms from "../actions/forms.module.css";
 import { DialogShell } from "./ConfirmDialog";
 import s from "./ConfirmDialog.module.css";
 import field from "./ShellContainerDialog.module.css";
@@ -31,8 +30,8 @@ export function ShellContainerDialog({ choice, onCancel }: { choice: ShellChoice
       <h2 id={`${id}-title`} className={s.title}>Open shell</h2>
       {choice.stage === "loading" && <p className={s.body} role="status">Reading the pod’s containers…</p>}
       {choice.stage === "choose" && (
-        <div className={forms.row}>
-          <label className={forms.field} htmlFor={`${id}-container`}>Container</label>
+        <div className={field.row}>
+          <label className={field.label} htmlFor={`${id}-container`}>Container</label>
           <select key={choice.request} id={`${id}-container`} ref={container} className={field.select} defaultValue={choice.selected}>
             {choice.containers.map((option) => (
               <option key={option.name} value={option.name}>{option.name} · {option.state}</option>

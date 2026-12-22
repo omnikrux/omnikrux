@@ -434,32 +434,23 @@ export const TerritoryTable = memo(function TerritoryTable({
       const group = groupOf(action);
       const first = group !== previous;
       previous = group;
-      const common = {
+      const split = action === "open-split";
+      menuItems.push({
         id: action,
-        heading: first && group < 2 ? (group === 0 ? "Look" : "Change") : undefined,
+        heading: first && group < 2 ? (group ? "Change" : "Look") : undefined,
         divider: first && group > 0 ? true : undefined,
         note: action === noteAt ? reason ?? undefined : undefined,
-      };
-      if (action === "open-split") {
-        menuItems.push({
-          ...common, label: "Open in new split tab", restoreFocus: false,
-          onSelect: () => {
-            const current = rowAt(rowMenu.key);
-            if (current && rowMenu.anchor.trigger.isConnected) onOpenSplit?.(current);
-          },
-        });
-        continue;
-      }
-      menuItems.push({
-        ...common,
-        label: ROW_MENU_LABELS[action as RowAction] ?? TOOL_LABEL[action as ToolId],
+        label: split ? "Open in new split tab" : ROW_MENU_LABELS[action as RowAction] ?? TOOL_LABEL[action as ToolId],
+        restoreFocus: split ? false : undefined,
         danger: group === 2,
-        disabled: !allowed.has(action),
-        describedBy: reason && !allowed.has(action) ? noteAt : undefined,
-        keys: MENU_KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
+        disabled: !allowed.has(action) && !split,
+        describedBy: reason && !allowed.has(action) && !split ? noteAt : undefined,
+        keys: split || MENU_KEYLESS.has(action) ? undefined : capsOf(action as ShortcutId).join(" "),
         onSelect: () => {
           const current = rowAt(rowMenu.key);
-          if (current && rowMenu.anchor.trigger.isConnected) act(current, action as RowAction, "menu");
+          if (!current || !rowMenu.anchor.trigger.isConnected) return;
+          if (split) onOpenSplit?.(current);
+          else act(current, action as RowAction, "menu");
         },
       });
     }

@@ -50,13 +50,10 @@ export function ContextMenu({ anchor, label, items, onClose }: {
 
   useLayoutEffect(() => {
     const menu = ref.current!;
-    const margin = 8;
     // Beside the pointer (4px below and right of it); at an edge the menu flips to the other side of it.
-    const gap = 4;
-    const right = anchor.x + gap + menu.offsetWidth + margin > window.innerWidth;
-    const below = anchor.y + gap + menu.offsetHeight + margin > window.innerHeight;
-    const left = Math.max(margin, right ? anchor.x - gap - menu.offsetWidth : anchor.x + gap);
-    const top = Math.max(margin, below ? anchor.y - gap - menu.offsetHeight : anchor.y + gap);
+    const at = (a: number, size: number, max: number) => Math.max(8, a + 12 + size > max ? a - 4 - size : a + 4);
+    const left = at(anchor.x, menu.offsetWidth, window.innerWidth);
+    const top = at(anchor.y, menu.offsetHeight, window.innerHeight);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
     menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
@@ -99,14 +96,11 @@ export function ContextMenu({ anchor, label, items, onClose }: {
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onClose(); }}>
       {items.map((item) => (
         <Fragment key={item.id}>
-          {item.heading && <div role="presentation" className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
-          {item.note && (
-            <div role="presentation" id={`${uid}-${item.id}`} className={s.note}
-              data-divider={(!item.heading && item.divider) || undefined}>{item.note}</div>
-          )}
+          {item.heading && <div className={s.heading} data-divider={item.divider || undefined}>{item.heading}</div>}
+          {item.note && <div id={`${uid}-${item.id}`} className={s.note} data-divider={item.divider || undefined}>{item.note}</div>}
           <button role="menuitem" type="button" disabled={item.disabled}
             aria-describedby={item.describedBy ? `${uid}-${item.describedBy}` : undefined}
-            data-divider={(!item.heading && !item.note && item.divider) || undefined} data-danger={item.danger || undefined}
+            data-divider={item.divider || undefined} data-danger={item.danger || undefined}
             onClick={() => { close(item.restoreFocus !== false); item.onSelect(); }}>
             {item.label}
             {item.keys && <span className={s.keys} aria-hidden="true">{item.keys}</span>}
