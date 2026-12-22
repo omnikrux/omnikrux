@@ -1000,12 +1000,16 @@ async def save_draft(
             try:
                 head = await asyncio.to_thread(mail.parse, await provider.draft(draft_id))
                 if head["In-Reply-To"]:
-                    thread = (str(head["In-Reply-To"]), str(head["References"] or ""))
+                    thread = (
+                        str(head["In-Reply-To"]),
+                        str(head["References"] or head["In-Reply-To"]),
+                    )
             except ProviderError as problem:
                 if problem.code == "not_found":  # another tab already replaced or removed it
                     raise fail(
                         409, "draft_changed", "This draft was changed in another tab."
                     ) from None
+                raise  # any other error must not silently drop the thread
             except mail.Unreadable:
                 pass  # an unreadable old draft has no thread to keep
         original = None
@@ -1238,7 +1242,7 @@ async def schedule(body: ScheduleIn, request: Request) -> dict:
     state = request.app.state
     try:
         head = mail.parse(await state.sync.use(body.account_id, lambda p: p.draft(body.draft_id)))
-    except (ProviderError, mail.Unreadable):
+    except (ProviderError, AccountProblem, mail.Unreadable):
         head = None  # the job below reports a draft that is gone
     name, details = mail_facts(
         address,

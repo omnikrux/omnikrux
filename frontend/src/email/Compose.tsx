@@ -159,7 +159,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   const trySend = () => noSubjectOr("send", send);
   const openLater = () => { setError(null); setLater(true); };  // an old failure never stands under the picker
   const keepMine = async () => {  // another tab replaced the draft: this text becomes a draft of its own
-    draft.current = undefined; setChanged(false); setError(null);
+    draft.current = undefined; setKept([]); setChanged(false); setError(null);  // its saved files went with the replaced draft
     try { await save(); } catch (e) { setError(`Draft not saved: ${words(e, "Something went wrong.")}`); }
   };
   // the box hands the mail over at once and the draft saves meanwhile; if that save fails, nothing
@@ -226,7 +226,7 @@ export function Compose({ init, accounts, templates, limit = DEFAULT_LIMIT, onMa
   return (
     <Dialog label={title} onSubmit={trySend} onClose={() => { if (picker) { setPicker(false); tplBtn.current?.focus(); } else void close(); }} wide>
       <h2 className={s.dialogTitle}>{title}{saveFailed ? <span className={s.dim} role="status"> Draft not saved</span> : saved && <span className={s.dim}> Draft saved {saved}</span>}</h2>
-      {(error || changed) && <p ref={errorBox} className={s.errorTop} role="alert">{changed ? "This draft was changed in another tab." : error}{changed && <> <button type="button" className={s.link} onClick={() => void keepMine()}>Keep mine as a new draft</button></>}</p>}
+      {(error || changed) && <p ref={errorBox} className={s.errorTop} role="alert">{changed ? `This draft was changed in another tab.${kept.length ? " A new draft keeps your text but not the files saved with the old one." : ""}` : error}{changed && <> <button type="button" className={s.link} onClick={() => void keepMine()}>Keep mine as a new draft</button></>}</p>}
       <div className={s.form}>
         <label className={s.field}>From
           <select value={account} disabled={Boolean(draft.current)} onChange={(e) => { setAccount(e.target.value); touch(); }}>

@@ -48,8 +48,8 @@ async def test_replacing_a_message_that_is_not_a_draft_is_refused(graph_app):
     answer = await graph_app.post(
         "/api/email/drafts", data={"account_id": "acc_1", "draft_id": mid, "body": "x"}
     )
-    assert answer.status_code == 404
-    assert answer.json()["detail"]["message"] == "That draft does not exist."
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "draft_changed"
     assert mid in graph_app.graph.messages and not drafts(graph_app)
 
 
@@ -64,7 +64,7 @@ async def test_overlapping_saves_of_one_draft_leave_one_copy(graph_app):
 
     first, second = await asyncio.gather(save("one"), save("two"))
     # the second save names a draft the first already replaced: refused, never duplicated
-    assert sorted([first.status_code, second.status_code]) == [200, 404]
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
     assert len(drafts(graph_app)) == 1
 
 
