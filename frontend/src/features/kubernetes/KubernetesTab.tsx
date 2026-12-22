@@ -283,6 +283,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
       return updated;
     }, mode);
   }, [cancelJump, filters, tabNav.navigate]);
+  const isDeleted = useCallback((c: string, u: string) => !all.some(t => t.cluster.id === c && t.rows.some(r => r.uid === u)), [all]);
   const onMissingSelection = useCallback(() => {
     const id = selection.selected?.clusterId;
     if (id && (!Object.hasOwn(watch.rows, id) || Object.hasOwn(watch.pending, id))) return;
@@ -443,6 +444,7 @@ function KindView({ nav: tabNav, dock, onEditPinned, onOpenView, paneActive }: P
                 initialScrollTop={initialScrollTop}
                 onScroll={tabNav.setScroll}
                 onMissingSelection={onMissingSelection}
+                isDeleted={isDeleted}
                 territories={held && landing.state !== "missing" ? shown.map(t => ({ ...t, rows: [] })) : shown}
                 columnFilters={filters.columns}
                 sort={filters.sort}

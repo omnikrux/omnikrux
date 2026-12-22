@@ -29,6 +29,9 @@ const BOTTOM_SLACK = LINE_HEIGHT / 2;
 /** The match rail draws at most this many ticks, however many lines match. */
 const RAIL_SLOTS = 240;
 
+/** How many lines the server sends first (its `tail_lines` default). */
+const TAIL_LINES = 1000;
+
 const count = (n: number) => n.toLocaleString("en-US");
 
 function downloadUrl(session: LogSession, container: string | null, previous: boolean): string | null {
@@ -217,7 +220,7 @@ function targetOf(session: LogSession): string {
  * `note`: why the follow log still shows its last pod, announced under the header.
  *
  * Retargeted in place (the follow log moving to another pod), it reads the new pod's container
- * from the start, following, and keeps the reader's search, wrap and timestamps (and the focus).
+ * from the start, following, clears the search, and keeps wrap and timestamps (and the focus).
  */
 export function LogPane({ session, active = true, visible = true, note = null }: {
   session: LogSession;
@@ -243,6 +246,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
     setPrevious(session.previous ?? false);
     setFollow(true);
     setCurrentSeq(null);
+    setQuery(""); // the old pod's search would show 0 of 0 on the new pod
   }
 
   const { buffer, status, message, retry } = useLogStream({
@@ -259,6 +263,12 @@ export function LogPane({ session, active = true, visible = true, note = null }:
   const total = buffer.length;
   const firstSeq = total > 0 ? buffer.get(0)!.seq : 0;
   const matches = useLogSearch(buffer, version, query, caseSensitive);
+  // The server sends the last 1,000 lines first: a log that opens at that size has more behind it.
+  const opening = useRef<{ key: string; lines: number } | null>(null);
+  const openingKey = `${targetKey}|${container}|${previous}`;
+  if (opening.current?.key !== openingKey) opening.current = { key: openingKey, lines: 0 };
+  if (opening.current.lines === 0 && total > 0) opening.current.lines = total;
+  const capped = opening.current.lines >= TAIL_LINES;
   const current = currentSeq !== null && currentSeq >= firstSeq ? currentSeq : null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -494,7 +504,7 @@ export function LogPane({ session, active = true, visible = true, note = null }:
             <span className={`${k.k} ${s.k}`} aria-hidden="true">{capsOf("searchLogs")[0]}</span>
           ) : (
             <>
-              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}`}</span>
+              <span className={s.hits} role="status">{`${count(position)} of ${count(matches.length)}${capped ? " in the lines shown" : ""}`}</span>
               <button
                 type="button"
                 className={s.case}
@@ -529,6 +539,12 @@ export function LogPane({ session, active = true, visible = true, note = null }:
       </div>
       {/* Always there (empty, it takes no room), so a new note is announced. */}
       <p className={s.note} role="status">{note}</p>
+
+      {capped && (
+        <div className={s.notice}>
+          {`Showing the last ${count(TAIL_LINES)} lines${session.selector ? " of each pod" : ""}.`}
+        </div>
+      )}
 
       {buffer.evicted > 0 && (
         <div className={s.notice}>

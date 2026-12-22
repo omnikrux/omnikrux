@@ -30,6 +30,7 @@ from omnikrux.exec.sweep import LIVE
 from omnikrux.kube.connections import ClusterConnections, kube_error_message
 from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kube.pods import (
+    FINISHED_PHASES,
     SLOW_REQUEST_TIMEOUT,
     any_container_names,
     container_names,
@@ -71,6 +72,10 @@ def running_container(found: dict, pod: str, container: str | None) -> str:
     elif container not in any_container_names(found):
         raise ExecRefused(f"Container {container} isn't in pod {pod}.")
     state = container_status(found, container).get("state") or {}
+    if "running" not in state and (found.get("status") or {}).get("phase") in FINISHED_PHASES:
+        raise ExecRefused(
+            "Can't open a shell: this pod has finished, so there is nothing running to open one in."
+        )
     if "running" not in state:
         raise ExecRefused(
             f"Can't open a shell: container {container} isn't running ({state_words(state)}). "

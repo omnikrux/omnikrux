@@ -477,6 +477,20 @@ describe("resource inspector", () => {
     expect(screen.getByText(/a=1/).tagName).toBe("SPAN");
   });
 
+  it("shows a failed Job as bad, a completed one as ok, and leaves Events out of an Event", () => {
+    const job = (type: string, status: string, kind_key = "jobs.batch") => resourceDescribe({
+      kind_key, kind: "Job", conditions: [{ type, status, reason: null, message: null }],
+    });
+    const { container: root, rerender } = render(<ResourceDescribeView clusterId="c1" data={job("Failed", "True")} />);
+    expect(root.querySelector('li[data-tone="bad"]')).not.toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Complete", "True")} />);
+    expect(root.querySelector('li[data-tone="bad"]')).toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Suspended", "True")} />);
+    expect(root.querySelector('li[data-tone="warn"]')).not.toBeNull();
+    rerender(<ResourceDescribeView clusterId="c1" data={job("Complete", "True", "events")} />);
+    expect(screen.queryByText("ScalingReplicaSet")).toBeNull();
+  });
+
   it("shows clear, active, and unknown Node pressure conditions", () => {
     const { rerender } = render(<ResourceDescribeView clusterId="c1" data={resourceDescribe({
       kind_key: "nodes", kind: "Node", namespace: null,

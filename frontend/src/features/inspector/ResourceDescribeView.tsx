@@ -23,16 +23,33 @@ function conditionLabel(type: string): string {
 }
 
 const NODE_PROBLEMS = new Set(["MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable"]);
+// Per kind, conditions that are a fault when True, and ones that only warrant a look.
+const BAD_WHEN_TRUE: Record<string, ReadonlySet<string>> = {
+  nodes: NODE_PROBLEMS,
+  "jobs.batch": new Set(["Failed", "FailureTarget"]),
+  "deployments.apps": new Set(["ReplicaFailure"]),
+};
+const WARN_WHEN_TRUE: Record<string, ReadonlySet<string>> = {
+  "jobs.batch": new Set(["Suspended"]),
+  "horizontalpodautoscalers.autoscaling": new Set(["ScalingLimited"]),
+};
 const MARK = { ok: "✓", bad: "✕", warn: "?" };
 
 // Failing conditions go first; a node pressure that is True is failing, a False one is clear.
 // "Unused" on a volume claim is a fact, not a fault: False just means a pod is using it.
-const toneOf = (c: Condition, problem: boolean): keyof typeof MARK => (c.type === "Unused" && c.status !== "Unknown" ? "ok" : c.status === "True" ? (problem ? "bad" : "ok") : c.status === "False" ? (problem ? "ok" : "bad") : "warn");
+const toneOf = (c: Condition, kindKey: string): keyof typeof MARK => {
+  if (c.type === "Unused" && c.status !== "Unknown") return "ok";
+  if (c.status === "Unknown") return "warn";
+  const bad = BAD_WHEN_TRUE[kindKey]?.has(c.type) ?? false;
+  const warn = WARN_WHEN_TRUE[kindKey]?.has(c.type) ?? false;
+  if (c.status === "True") return bad ? "bad" : warn ? "warn" : "ok";
+  return bad || warn ? "ok" : "bad";
+};
 
 function Conditions({ conditions, kindKey }: { conditions: Condition[]; kindKey: string }) {
   return (
     <ul className={d.conds} aria-label="Conditions">
-      {conditions.map((c) => ({ c, problem: kindKey === "nodes" && NODE_PROBLEMS.has(c.type) })).map((x) => ({ ...x, tone: toneOf(x.c, x.problem) })).sort((a, b) => Number(a.tone === "ok") - Number(b.tone === "ok")).map(({ c, problem, tone }) => {
+      {conditions.map((c) => ({ c, problem: kindKey === "nodes" && NODE_PROBLEMS.has(c.type) })).map((x) => ({ ...x, tone: toneOf(x.c, kindKey) })).sort((a, b) => Number(a.tone === "ok") - Number(b.tone === "ok")).map(({ c, problem, tone }) => {
         const label = conditionLabel(c.type);
         // A clear pressure reads "No memory pressure", so a green tick is never read as the problem.
         const shown = !problem || tone !== "ok" ? label
@@ -203,10 +220,12 @@ export function ResourceDescribeView({
           {data.sections.map((sec, i) => <SectionView key={`${sec.title}\u0000${i}`} section={sec} kindKey={data.kind_key} view={view} now={now} onLink={onLink} />)}
         </section>
       )}
-      <section className={d.col} aria-label="Events">
-        <h5 className={d.h}>Events</h5>
-        <EventsTable events={data.events} error={data.events_error} view={view} />
-      </section>
+      {!/^events(\.|$)/.test(data.kind_key) && (
+        <section className={d.col} aria-label="Events">
+          <h5 className={d.h}>Events</h5>
+          <EventsTable events={data.events} error={data.events_error} view={view} />
+        </section>
+      )}
     </div>
   );
 }

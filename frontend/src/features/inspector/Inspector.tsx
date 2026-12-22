@@ -472,7 +472,7 @@ function Frame({
           )}
         </div>
       </div>
-      {denied && <p className={s.roleNote} role="note">{denied}</p>}
+      {denied && row.kind !== "Event" && <p className={s.roleNote} role="note">{denied}</p>}
       {strip}
       <div
         role="tabpanel"

@@ -287,7 +287,7 @@ it("arrow, page, home and end keys move the log", async () => {
   expect(screen.queryByRole("button", { name: /Jump to live/ })).toBeNull();
 });
 
-it("a retargeted pane streams the new pod and keeps wrap and the query", () => {
+it("a retargeted pane streams the new pod and keeps wrap and clears the query", () => {
   const { rerender } = render(<LogPane session={session()} />);
   const first = FakeWebSocket.last;
   fireEvent.click(screen.getByRole("button", { name: "Wrap" }));
@@ -308,18 +308,18 @@ it("a retargeted pane streams the new pod and keeps wrap and the query", () => {
   expect(fresh[0].params.get("follow")).toBe("true");
   expect(screen.getByRole("button", { name: "Wrap" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "Previous" }).getAttribute("aria-pressed")).toBe("false");
-  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" }).value).toBe("panic");
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" }).value).toBe("");
   expect(screen.getByRole("region", { name: "Logs for payments-api-77c9d" })).toBeTruthy();
 });
 
-it("a retarget keeps focus and text in the log search", () => {
+it("a retarget keeps focus in the log search and clears the old text", () => {
   const { rerender } = render(<LogPane session={session()} />);
   const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search logs" });
   search.focus();
   fireEvent.change(search, { target: { value: "timeout" } });
   rerender(<LogPane session={session({ pod: "payments-api-77c9d" })} />);
   expect(document.activeElement).toBe(search);
-  expect(search.value).toBe("timeout");
+  expect(search.value).toBe("");
   expect(FakeWebSocket.last.params.get("pod")).toBe("payments-api-77c9d");
 });
 

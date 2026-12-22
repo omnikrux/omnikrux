@@ -158,7 +158,7 @@ def related_lists(spec: KindSpec, obj: dict) -> list[RelatedList]:
     md = obj.get("metadata") or {}
     namespace, name = md.get("namespace") or "", md.get("name") or ""
     resource = _resource(spec)
-    if resource in WORKLOADS:
+    if resource in WORKLOADS or resource == ("batch", "jobs"):
         selector = full_selector(obj)
         if selector is None:  # never every pod of the namespace for an object that selects none
             return []
@@ -373,8 +373,38 @@ def _workload(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
         Field(label="Selector", value=_selector_text(spec.get("selector"))),
         Field(label="Images", value=_images(obj)),
     ]
+    if ctx.resource == ("apps", "statefulsets"):
+        fields += [
+            Field(label="Service name", value=_text(spec.get("serviceName"))),
+            Field(label="Pod management", value=_text(spec.get("podManagementPolicy"))),
+        ]
     sections = []
     owners = {_uid(obj)} - {""}
+    if ctx.resource == ("apps", "statefulsets"):
+        claims = [
+            [
+                Cell(text=_text((c.get("metadata") or {}).get("name"))),
+                Cell(
+                    text=_text(
+                        (((c.get("spec") or {}).get("resources") or {}).get("requests") or {}).get(
+                            "storage"
+                        )
+                    )
+                ),
+                Cell(text=_text((c.get("spec") or {}).get("storageClassName"))),
+            ]
+            for c in spec.get("volumeClaimTemplates") or []
+            if isinstance(c, dict)
+        ]
+        if claims:
+            sections.append(
+                Section(
+                    title="Volume claims",
+                    columns=["Name", "Size", "Storage class"],
+                    rows=claims,
+                    note=None,
+                )
+            )
     if ctx.resource == ("apps", "deployments"):  # its pods belong to its replica sets
         sets = sorted(
             (rs for rs in ctx.items(REPLICASETS) if _owned_by(rs, owners)),
@@ -499,6 +529,14 @@ def _node(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     return fields, sections
 
 
+def _no_endpoints_why(spec: dict) -> str:
+    if spec.get("type") == "ExternalName":
+        return "An ExternalName service has no endpoints: it points at another name."
+    if not spec.get("selector"):
+        return "This service has no selector, so endpoints are added by hand."
+    return "No pod matches the selector, or none is ready."
+
+
 def _service(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     md, spec, status = obj.get("metadata") or {}, obj.get("spec") or {}, obj.get("status") or {}
     ips = spec.get("clusterIPs") or ([spec["clusterIP"]] if spec.get("clusterIP") else [])
@@ -547,7 +585,7 @@ def _service(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             title="Endpoints",
             columns=["Address", "Ready", "Pod", "Node", "Ports"],
             rows=endpoints,
-            note=None if endpoints else ctx.note(ENDPOINT_SLICES, "No endpoints."),
+            note=None if endpoints else ctx.note(ENDPOINT_SLICES, _no_endpoints_why(spec)),
         ),
     ]
     return fields, sections
@@ -754,6 +792,11 @@ def _job(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
                 f"{_count(status.get('failed'))} failed"
             ),
         ),
+        *(
+            [Field(label="Suspended", value="Yes, no pods run until it is resumed")]
+            if spec.get("suspend")
+            else []
+        ),
         Field(label="Started", value=_text(status.get("startTime"))),
         Field(label="Finished", value=_text(status.get("completionTime"))),
         Field(label="Images", value=_images(obj)),
@@ -769,7 +812,14 @@ def _job(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     if failed:  # the reason a person needs first
         text = " ".join(x for x in (failed.get("reason"), failed.get("message")) if x)
         fields.insert(0, Field(label="Why it failed", value=text or None))
-    return fields, []
+    pods = [p for p in ctx.items(PODS) if _owned_by(p, {_uid(obj)} - {""})]
+    pods_section = Section(
+        title="Pods",
+        columns=["Name", "Status", "Ready", "Restarts", "Node"],
+        rows=_pod_rows(pods, namespace_column=False),
+        note=_pods_note(pods, ctx.note(PODS, "No pods.")),
+    )
+    return fields, [pods_section]
 
 
 def _cronjob(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
@@ -777,6 +827,7 @@ def _cronjob(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     active = [a.get("name") for a in status.get("active") or [] if isinstance(a, dict)]
     return [
         Field(label="Schedule", value=_text(spec.get("schedule"))),
+        Field(label="Time zone", value=_text(spec.get("timeZone")) or "Cluster time"),
         Field(label="Suspended", value="Yes, no new runs" if spec.get("suspend") else "No"),
         Field(label="Last run", value=_text(status.get("lastScheduleTime")) or "Never run"),
         Field(label="Last success", value=_text(status.get("lastSuccessfulTime")) or "None yet"),
@@ -787,6 +838,69 @@ def _cronjob(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             value=_images({"spec": (spec.get("jobTemplate") or {}).get("spec") or {}}),
         ),
     ], []
+
+
+_METRIC_KEYS = {
+    "Resource": "resource",
+    "ContainerResource": "containerResource",
+    "Pods": "pods",
+    "Object": "object",
+    "External": "external",
+}
+
+
+def _metric_name(entry: dict) -> str:
+    key = _METRIC_KEYS.get(entry.get("type") or "")
+    body = entry.get(key) if key else None
+    if not isinstance(body, dict):
+        return _text(entry.get("type")) or "Unknown"
+    name = body.get("name") or (body.get("metric") or {}).get("name") or ""
+    if key == "containerResource":
+        name = f"{body.get('container') or ''} {name}".strip()
+    if key == "object":
+        target = body.get("describedObject") or {}
+        name = f"{target.get('kind') or ''} {target.get('name') or ''}: {name}".strip()
+    return name or entry.get("type") or "Unknown"
+
+
+def _metric_value(value: object) -> str | None:
+    """One side of a metric ("Now" or "Target"): a percentage, an average or a plain value."""
+    if not isinstance(value, dict):
+        return None
+    if value.get("averageUtilization") is not None:
+        return f"{value['averageUtilization']}%"
+    if value.get("averageValue") is not None:
+        return f"{value['averageValue']} average"
+    return _text(value.get("value"))
+
+
+def _hpa_metrics(spec: dict, status: dict) -> Section:
+    current = {
+        (m.get("type"), _metric_name(m)): m
+        for m in status.get("currentMetrics") or []
+        if isinstance(m, dict)
+    }
+    rows = []
+    for m in spec.get("metrics") or []:
+        if not isinstance(m, dict):
+            continue
+        key = _METRIC_KEYS.get(m.get("type") or "")
+        wanted = (m.get(key) or {}).get("target") if key else None
+        seen = current.get((m.get("type"), _metric_name(m)))
+        now = _metric_value(((seen or {}).get(key) or {}).get("current")) if key else None
+        rows.append(
+            [
+                Cell(text=_metric_name(m)),
+                Cell(text=now or "Not reported"),
+                Cell(text=_metric_value(wanted)),
+            ]
+        )
+    return Section(
+        title="Metrics",
+        columns=["Metric", "Now", "Target"],
+        rows=rows,
+        note=None if rows else "No metrics are set.",
+    )
 
 
 def _hpa(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
@@ -803,7 +917,7 @@ def _hpa(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
             label="Range",
             value=f"{_text(spec.get('minReplicas')) or '1'} to {_text(spec.get('maxReplicas'))}",
         ),
-    ], []
+    ], [_hpa_metrics(spec, status)]
 
 
 def _pdb(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
@@ -836,40 +950,89 @@ def _pdb(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     ], []
 
 
+def _labels_text(selector: object) -> str:
+    return _selector_text(selector) or "any"
+
+
+def _peer_text(peer: object) -> str:
+    if not isinstance(peer, dict):
+        return "Unknown peer"
+    block = peer.get("ipBlock")
+    if isinstance(block, dict):
+        text = f"IP block {block.get('cidr')}"
+        gone = block.get("except") or []
+        return f"{text} except {', '.join(gone)}" if gone else text
+    pods, spaces = peer.get("podSelector"), peer.get("namespaceSelector")
+    if pods is not None and spaces is not None:  # both in one peer: AND
+        return f"Pods with {_labels_text(pods)} in namespaces with {_labels_text(spaces)}"
+    if spaces is not None:
+        return f"Every pod in namespaces with {_labels_text(spaces)}"
+    if pods is not None:
+        return f"Pods with {_labels_text(pods)} in this namespace"
+    return "Anywhere"
+
+
+def _port_text(port: object) -> str:
+    if not isinstance(port, dict):
+        return "All ports"
+    number, end = port.get("port"), port.get("endPort")
+    where = f"{number}-{end}" if end is not None else f"{number}"
+    return f"{where}/{port.get('protocol') or 'TCP'}" if number is not None else "All ports"
+
+
 def _network_policy(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
     spec = obj.get("spec") or {}
     selector = _selector_text(spec.get("podSelector"))
     # Kubernetes treats a policy with no types as Ingress, plus Egress when it has egress rules.
     types = spec.get("policyTypes") or ["Ingress", *(["Egress"] if spec.get("egress") else [])]
-    rules = {k: spec.get(k.lower()) for k in ("Ingress", "Egress")}
-    parts = [
-        f"{k}: " + (f"{len(r)} rule(s)" if r else "everything blocked")
-        for k, r in rules.items()
-        if k in types
-    ]
+    rows = []
+    for direction, key, peers_key, nothing in (
+        ("Ingress", "ingress", "from", "Nothing allowed in"),
+        ("Egress", "egress", "to", "Nothing allowed out"),
+    ):
+        if direction not in types:
+            continue
+        rules = [r for r in spec.get(key) or [] if isinstance(r, dict)]
+        if not rules:
+            rows.append([Cell(text=direction), Cell(text=nothing), Cell(text=None)])
+        for rule in rules:
+            peers = [_peer_text(x) for x in rule.get(peers_key) or []] or ["Anywhere"]
+            ports = [_port_text(x) for x in rule.get("ports") or []] or ["All ports"]
+            rows.append(
+                [Cell(text=direction), Cell(text="; ".join(peers)), Cell(text=", ".join(ports))]
+            )
     return [
         Field(label="Applies to", value=selector or "Every pod in the namespace"),
-        Field(label="Rules", value="; ".join(parts)),
-    ], []
+    ], [Section(title="Rules", columns=["Direction", "From or to", "Ports"], rows=rows, note=None)]
 
 
 def _role(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
+    rules = [r for r in obj.get("rules") or [] if isinstance(r, dict)]
     rows = [
         [
             Cell(text=", ".join(r.get("resources") or r.get("nonResourceURLs") or []) or None),
             Cell(text=", ".join(r.get("verbs") or []) or None),
             Cell(text=", ".join(g or "core" for g in r.get("apiGroups") or []) or None),
+            Cell(text=", ".join(r.get("resourceNames") or []) or None),
         ]
-        for r in obj.get("rules") or []
-        if isinstance(r, dict)
+        for r in rules
     ]
-    section = Section(
-        title="Rules",
-        columns=["Resources", "Verbs", "API groups"],
-        rows=rows,
-        note=None if rows else "No rules: this grants nothing.",
-    )
-    return [], [section]
+    columns = ["Resources", "Verbs", "API groups", "Only these names"]
+    if not any(r.get("resourceNames") for r in rules):  # a column of empty cells says nothing
+        columns, rows = columns[:3], [row[:3] for row in rows]
+    fields = []
+    selectors = ((obj.get("aggregationRule") or {}).get("clusterRoleSelectors")) or []
+    if selectors:
+        text = " or ".join(_selector_text(x) or "any" for x in selectors)
+        fields.append(Field(label="Collected from other roles", value=f"Roles with {text}"))
+    note = None
+    if not rows:
+        note = (
+            "Its rules are collected from other roles."
+            if selectors
+            else "No rules: this grants nothing."
+        )
+    return fields, [Section(title="Rules", columns=columns, rows=rows, note=note)]
 
 
 def _binding(obj: dict, ctx: _Context) -> tuple[list[Field], list[Section]]:
