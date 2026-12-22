@@ -4,7 +4,7 @@
 .top h1 { margin: 0; font-family: var(--okx-font-brand); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 10px; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); min-height: 0; overflow: auto; }
-.menu { align-self: stretch; }
+.island.menu { align-self: stretch; padding-bottom: 18px; }
 .panelIsland { scrollbar-gutter: stable; }
 .page, .page * { box-sizing: border-box; }
 .page { max-width: 1120px; padding: 22px 28px 56px; }
@@ -125,7 +125,7 @@ ul.group { margin: 0; list-style: none; }
 /* On a phone the menu is one strip above the page (the strip itself is .okx-menu). */
 @media (max-width: 720px) {
   .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .menu { align-self: start; padding-right: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .island.menu { align-self: start; padding-right: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
   .page { padding: 16px 14px 48px; }
 }
 .panel [role="alert"] > div { margin-top: 0; }
@@ -134,5 +134,5 @@ ul.group { margin: 0; list-style: none; }
 
 .readOnly { border: 0; margin: 0; padding: 0; min-width: 0; }
 
-.skipForm { position: absolute; left: -9999px; }
-.skipForm:focus { position: static; justify-self: start; }
+.skipForm { position: absolute; left: -9999px; top: 8px; }
+.skipForm:focus { left: 8px; top: 8px; z-index: 5; }

@@ -49,7 +49,7 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
 
   return wrap(<>
     <SettingsCard padded={false}>
-      <SettingsRow title="Directory" hint={d.read_at ? `${needs.name}, read ${clock(d.read_at)}` : `Reads ${needs.name}'s people and groups, never changes them.`}>
+      <SettingsRow title={needs.name} hint={d.read_at ? `Read ${clock(d.read_at)}` : `Reads its people and groups, never changes them.`}>
         <span className={`${h.chip} ${tone}`}>{chip}</span>
         {admin && d.settings && <button type="button" disabled={busy || d.reading} onClick={() => void readNow()}>{busy || d.reading ? "Reading…" : "Read now"}</button>}
         {admin && d.settings && <button type="button" onClick={() => setOpen(true)}>Edit</button>}
