@@ -1,16 +1,17 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { isFreezeWin, KIND_NAMES } from "../api/kinds";
 import { useEvents, useOncall, useWindows } from "../api/hooks";
 import styles from "../Calendar.module.css";
 import { onCallOnDay, segments } from "../rota/oncall";
 import type { CalendarOut } from "../api/types";
 import { addDays, fromZoned, placeEvent, zonedParts } from "../time";
+import { distinctColours } from "../colours";
 import { hhmm } from "../views/items";
 
 const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const dayStart = (day: string, zone: string) => { const [y, m, d] = day.split("-").map(Number); return fromZoned(y, m, d, 0, 0, zone); };
 
-interface Row { at: number; tone: "event" | "warn" | "call" | "draft"; text: ReactNode }
+interface Row { at: number; tone: "event" | "warn" | "call" | "draft"; text: ReactNode; colour?: string | null }
 
 /**
  * The day an event is being planned for: what is already on it, the new event drawn in at its time, and a
@@ -38,6 +39,7 @@ function Day({ day, from, to, title, allDay, zone, selfKey, draft = true, calend
   const windows = useWindows(day, last);
   const rota = useOncall(addDays(day, -1), addDays(last, 2));
   const heading = new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+  const colours = distinctColours(calendars);
   const rows: Row[] = [];
   const warns: string[] = [];
   const unread = [events.isError && "events", windows.isError && "freezes and maintenance", rota.isError && "on call"].filter(Boolean) as string[];
@@ -45,7 +47,7 @@ function Day({ day, from, to, title, allDay, zone, selfKey, draft = true, calend
 
   for (const e of events.data?.events ?? []) {
     if (e.key === selfKey || e.status === "declined" || e.status === "cancelled") continue;
-    for (const p of placeEvent(e, zone)) if (p.day === day) rows.push({ at: e.all_day ? -1 : p.top, tone: "event", text: <>{e.all_day ? "All day" : hhmm(new Date(e.start), zone)} {e.title}</> });
+    for (const p of placeEvent(e, zone)) if (p.day === day) rows.push({ at: e.all_day ? -1 : p.top, tone: "event", colour: colours[e.calendar], text: <>{e.all_day ? "All day" : hhmm(new Date(e.start), zone)} {e.title}</> });
   }
   for (const w of windows.data ?? []) {
     if (isFreezeWin(w)) {
@@ -78,7 +80,7 @@ function Day({ day, from, to, title, allDay, zone, selfKey, draft = true, calend
       <h3>{heading}, what else is on</h3>
       {calendars.filter(c => c.state !== "ok").map(c => <p key={c.key} className={styles.overlap} data-tone="bad">{c.name} {c.state === "unreachable" ? "can't be reached" : "needs a new sign in"}, so its events aren't listed.</p>)}
       {loading && rows.length === 0 && <p className={styles.hint}>Loading the day...</p>}
-      <ul>{rows.map((r, i) => <li key={i} data-tone={r.tone}>{r.text}</li>)}</ul>
+      <ul>{rows.map((r, i) => <li key={i} data-tone={r.tone} style={r.colour ? ({ "--c": r.colour } as CSSProperties) : undefined}>{r.text}</li>)}</ul>
       {rows.length === 0 && !loading && <p className={styles.hint}>Nothing else is planned.</p>}
       <div className={styles.previewNotes} role="status">
         {warns.map(w => <p key={w} className={styles.overlap} data-tone="warn">{w}</p>)}

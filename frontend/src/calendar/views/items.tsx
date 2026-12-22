@@ -4,7 +4,7 @@ import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/type
 import styles from "../Calendar.module.css";
 import { PTO_NAMES, ptoTone } from "../rota/bits";
 import { onCallOnDay } from "../rota/oncall";
-import { clocksOf, placeEvent, type Placed, type Resize, snapResize, snapStep, zonedParts } from "../time";
+import { clocksOf, dayOf, longDay, placeEvent, type Placed, type Resize, snapResize, snapStep, zonedParts } from "../time";
 
 export interface ViewData {
   zone: string;
@@ -84,6 +84,8 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
   if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date);
+  // By time of day, so the rest of an event that began the day before comes first.
+  out.timed.sort((a, b) => a.part.top - b.part.top);
   for (const p of out.pto) if (lead || day === p.start_date || weekdayIndex(day) === 0) out.ptoNamed.add(p.id);
   return out;
 }
@@ -98,8 +100,12 @@ const range = (d: ViewData, e: EventOut) => (e.all_day ? "All day" : `${hhmm(new
 
 /** `detail` adds the end time, an "All day" label and the calendar's name (the agenda has the room).
  *  `keys` lets Alt and the arrow keys move the event: "grid" to the next :00 or :30 and by a day, "days" by a day and a week. */
-export function EventChip({ d, e, timed, detail, keys, drag, day }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; day?: string; keys?: "grid" | "days"; drag?: boolean }) {
-  const meta = detail ? `${range(d, e)}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
+export function EventChip({ d, e, timed, detail, keys, drag, day, part }: { d: ViewData; e: EventOut; timed?: boolean; detail?: boolean; day?: string; keys?: "grid" | "days"; drag?: boolean; part?: Placed }) {
+  // The day after midnight of an event that began the day before says it goes on, not the time it began.
+  const goesOn = !!part && !e.all_day && part.top === 0 && dayOf(new Date(e.start), d.zone) !== part.day;
+  const till = goesOn && part ? (part.top + part.height < 1440 ? `until ${clock(part.top + part.height)}` : "continues") : null;
+  const when = till ?? range(d, e);
+  const meta = detail ? `${when}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}` : null;
   const movable = !!d.onShift && d.writable[e.calendar] === true && !e.guests?.length;
   // An all-day event over several days is one chip per cell, so each says which day of it this is.
   const length = day && e.all_day ? daysBetween(e.start, e.end) : 1;
@@ -122,8 +128,9 @@ export function EventChip({ d, e, timed, detail, keys, drag, day }: { d: ViewDat
   const hint = movable && keys ? (keys === "days" ? " Alt with the arrow keys moves it." : " Alt with the arrow keys moves it, and Alt with Shift and Up or Down changes its length.") : "";
   return (
     <button type="button" className={`${styles.item} ${e.status ? styles.faded : ""}`} style={colourOf(d, e)} data-ekey={e.key} draggable={movable && drag ? true : undefined}
+      aria-label={`${e.title}, ${e.all_day ? longDay(part?.day ?? e.start.slice(0, 10)) : longDay(part?.day ?? dayOf(new Date(e.start), d.zone))}, ${when}${d.names[e.calendar] ? `, ${d.names[e.calendar]}` : ""}`}
       title={`${e.title}, ${range(d, e)}${e.location ? `, ${e.location}` : ""}${e.status ? `, ${e.status}` : ""}.${hint}`} onClick={() => d.onEvent(e)} onKeyDown={onKeyDown}>
-      {timed && !detail && <time>{hhmm(new Date(e.start), d.zone)}</time>}
+      {timed && !detail && <time>{till ?? hhmm(new Date(e.start), d.zone)}</time>}
       {e.title}
       {nth && <span className={styles.nth}> ({nth})</span>}
       {e.status && detail && <span className={styles.chipMeta}>{e.status === "declined" ? "Declined" : "Cancelled"}</span>}
@@ -153,7 +160,7 @@ export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: numbe
 
 /** The on-call name for a day, for the views that have no row of their own for it. */
 export function RotaNote({ d, day }: { d: ViewData; day: string }) {
-  const who = onCallLine(d, day);
+  const who = d.query.trim() ? "" : onCallLine(d, day);
   return who ? <span className={styles.rotaNote}>On call: {who}</span> : null;
 }
 
@@ -179,14 +186,15 @@ export const PtoChip = ({ p, named = true }: { p: PtoOut; named?: boolean }) => 
 
 /** Everything that has no time of day, for one day. `grid` leaves maintenance windows out: the hour grid draws them at their time. */
 
-export function AllDayCell({ d, items, grid, detail, keys, drag }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean }) {
-  return (
-    <>
-      {!grid && items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />)}
-      {items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />)}
-      {items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />)}
-      {items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />)}
-      {!grid && items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />)}
-    </>
-  );
+export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d: ViewData; items: DayItems; grid?: boolean; detail?: boolean; keys?: "grid" | "days"; drag?: boolean; cap?: number; day?: string }) {
+  const nodes = [
+    ...(!grid ? items.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />) : []),
+    ...items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />),
+    ...items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />),
+    ...items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
+    ...(!grid ? items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />) : []),
+  ];
+  // A phone gives the all-day row two lines: what does not fit is one chip that opens the day.
+  if (cap && nodes.length > cap) return <>{nodes.slice(0, cap - 1)}<button type="button" className={`${styles.item} ${styles.moreChip}`} onClick={() => day && d.onPickDay?.(day)}>{nodes.length - cap + 1} more</button></>;
+  return <>{nodes}</>;
 }

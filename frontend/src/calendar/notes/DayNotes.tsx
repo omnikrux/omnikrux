@@ -52,13 +52,26 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
 export default function DayNotes({ day, tasks, onTask }: { day: string; tasks: TaskOut[]; onTask(t: TaskOut): void }) {
   const long = new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
   const due = tasks.filter(t => t.due_date === day);
+  const [open, setOpen] = useState(false);
+  // The grid gets the room: the note is one line with its first words, and opens on a click.
+  const saved = useQuery({ queryKey: ["calendar", "note", "day", day], queryFn: () => getNote("day", day) });
+  const first = (saved.data?.text ?? "").trim().replace(/\s+/g, " ");
   return (
-    <section className={styles.notes} aria-label="Day notes">
-      <NoteBox kind="day" noteKey={day} label={`Notes for ${long}`} hint="Stays attached to this day. Only you see it." />
-      <div className={styles.stack} style={{ gap: 6 }}>
-        <span className={styles.label}>Due {long}</span>
-        {due.length === 0 ? <span className={styles.hint}>No tasks due on {long}.</span> : due.map(t => <button key={t.id} type="button" className={styles.link} onClick={() => onTask(t)}>{t.title}</button>)}
-      </div>
+    <section className={styles.notes} aria-label="Day notes" data-open={open}>
+      <button type="button" className={styles.noteLine} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <b>Notes for {long}</b>
+        <span className={styles.noteFirst}>{first || "Add a note"}</span>
+        <span className={styles.noteDue}>{due.length === 0 ? "No tasks due" : `${due.length} due`}</span>
+      </button>
+      {open && (
+        <>
+          <NoteBox kind="day" noteKey={day} label={`Notes for ${long}`} hint="Stays attached to this day. Only you see it." />
+          <div className={styles.stack} style={{ gap: 6 }}>
+            <span className={styles.label}>Due {long}</span>
+            {due.length === 0 ? <span className={styles.hint}>No tasks due on {long}.</span> : due.map(t => <button key={t.id} type="button" className={styles.link} onClick={() => onTask(t)}>{t.title}</button>)}
+          </div>
+        </>
+      )}
     </section>
   );
 }
