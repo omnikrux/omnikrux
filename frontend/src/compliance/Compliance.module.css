@@ -9,7 +9,7 @@
 p.hint { margin: 6px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .plain { list-style: none; margin: 0; padding: 0; }
-.app a:not(.okx-menu__item) { color: inherit; }
+.app a:not(:global(.okx-menu__item)) { color: inherit; }
 .app a:focus-visible, .app button:focus-visible, .app input:focus-visible, .app select:focus-visible, .app textarea:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }
 
 /* The left menu look is .okx-menu in okx-theme.css; this only makes it an island that scrolls on its own. */
