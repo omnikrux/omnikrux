@@ -680,6 +680,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  width: 100%;
   max-width: 820px;
   margin-inline: auto;
   box-sizing: border-box;
