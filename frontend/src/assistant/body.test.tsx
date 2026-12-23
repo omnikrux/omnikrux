@@ -1,31 +1,34 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { put } from "../features/shell/assistant";
 import type { Draft, TurnEvent } from "./api";
 import Body from "./Body";
+import { fill, query } from "./review";
 
 let operator = true;
 let served: unknown[] = [];
 let stream: (signal?: AbortSignal) => AsyncGenerator<TurnEvent | { event: "id"; data: string }> = async function* () {};
-const post = vi.fn();
+const post = vi.fn(), write = vi.fn(), marked = vi.fn();
+let turns: { text: string; conversation_id?: string }[] = [];
 const provider = { id: "p1", kind: "openai_compatible", name: "Fake", base_url: "http://fake:1/v1", scope: "team", owner: null, roles: null, has_key: false, key_last4: "", local: true, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [{ id: "m", tools: "native", context: 8000, found_tools: "native", found_context: 8000, overridden: false }], usage: { used: 1200, cap: null, level: "ok" } };
 let shownProvider: typeof provider = provider;
 vi.mock("../api/http", () => ({
   getJson: vi.fn(async (url: string) => url.endsWith("/providers") ? { personal_keys: false, providers: [shownProvider] } : url.endsWith("/conversations") ? [] : url.includes("/conversations/") ? { messages: [] } : { proposals: served }),
   postJson: (...a: unknown[]) => post(...a), putJson: vi.fn(), patchJson: vi.fn(), deleteEmpty: vi.fn(async () => {}),
+  writeJson: (...a: unknown[]) => write(...a), postEmpty: async (...a: unknown[]) => marked(...a),
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => operator }));
 vi.mock("../features/shell/apps", async (orig) => ({ ...(await orig<typeof import("../features/shell/apps")>()), appName: (id: string) => id }));
 vi.mock("../features/actions/useActions", () => ({ useStartAction: () => null }));
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), streamTurn: (_b: unknown, signal: AbortSignal) => stream(signal) }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), streamTurn: (b: { text: string }, signal: AbortSignal) => { turns.push(b); return stream(signal); } }));
 
-const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], ...extra });
+const draft = (id: string, extra: Partial<Draft> = {}): Draft => ({ id, app: "monitoring", kind: "dashboard_save", title: `Change ${id}`, args: { id: "d1", title: "x" }, destructive: false, production: false, confirm: null, prepared_after: [{ source: "monitoring__dashboards", at: new Date().toISOString() }], conversation_id: "c1", created_at: `2026-12-20T10:0${id}:00Z`, expires_at: "2026-12-21T10:00:00Z", changes: [{ path: "title", before: "a", after: "b" }], route: { plan: "/api/monitoring/dashboards/{id}/plan", method: "PUT", path: "/api/monitoring/dashboards/{id}" }, ...extra });
 const wrap = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
 const body = () => render(<Body />, { wrapper: wrap });
-beforeEach(() => { shownProvider = provider; operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
+beforeEach(() => { shownProvider = provider; operator = true; served = []; localStorage.clear(); localStorage.setItem("omnikrux.assistant.conversation", "c1"); post.mockReset(); write.mockReset(); marked.mockReset(); turns = []; put({ base: { app: "monitoring" }, detail: null, proposals: [], win: { mode: "normal" }, hold: false }); });
 afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
@@ -216,4 +219,123 @@ it("says so when the model ends without any answer, and keeps the question", asy
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("The model sent no answer. Ask again, or pick another model.")).toBeTruthy();
   await waitFor(() => expect(box.value).toBe("Hello?"));
+});
+
+const planned = (extra: Record<string, unknown> = {}) => post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Plan", changes: [{ path: "name", before: "Old", after: "New" }], ...extra });
+const via = (method: "POST" | "PATCH" | "DELETE", path: string) => ({ route: { plan: `${path}/plan`, method, path } });
+const apply = async (name = "Review and apply") => { fireEvent.click(await screen.findByRole("button", { name })); fireEvent.click(await screen.findByRole("button", { name: "Apply" })); };
+
+it("fills a route only inside the draft's own app, each value one quoted segment", () => {
+  expect(fill("calendar", "/api/calendar/t/{id}", { id: "a b", name: "n" })).toEqual({ path: "/api/calendar/t/a%20b", rest: { name: "n" } });
+  for (const id of ["a/b", "..", ".", "", "a\\b"]) expect(fill("calendar", "/api/calendar/t/{id}", { id })).toBeNull();
+  expect(fill("calendar", "/api/calendar/t/{id}", { id: { x: 1 } })).toBeNull();
+  expect(fill("calendar", "/api/monitoring/dashboards", {})).toBeNull();
+  expect(fill("calendar", "/api/calendarx/y", {})).toBeNull();
+  expect(fill("calendar", "/api/calendar/../hub/x", {})).toBeNull();
+  expect(fill("kubernetes", "/api/kubernetes/x", {})).toBeNull();
+  expect(() => query({ nested: { a: 1 } })).toThrow();
+  expect(() => query(["a"])).toThrow();
+  expect(query({})).toBe("");
+});
+
+it("applies a third app's POST, PATCH and DELETE through the routes its pack named", async () => {
+  planned({ changes: [{ path: "notes", before: null, after: "first line\nsecond line" }, { path: "labels", before: [], after: ["a", "b"] }], affects: { tasks: 3 } });
+  write.mockResolvedValue({ id: "t9", title: "New", secret: "never relayed" });
+  put({ proposals: [draft("1", { app: "calendar", kind: "board_create", args: { name: "New" }, ...via("POST", "/api/calendar/boards") })] });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  expect(post).toHaveBeenCalledWith("/api/calendar/boards/plan", { name: "New" });
+  const sheet = await screen.findByRole("list", { name: "What changes" });
+  expect(screen.getByText("What it affects")).toBeTruthy();
+  const blocks = [...sheet.querySelectorAll("pre")].map(p => p.textContent);
+  expect(blocks).toContain("first line\nsecond line");
+  expect(blocks).toContain(JSON.stringify(["a", "b"], null, 2));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(marked).toHaveBeenCalledWith("/api/assistant/proposals/1/applied", { id: "t9", name: "New" }));
+  expect(write).toHaveBeenCalledWith("POST", "/api/calendar/boards", { name: "New" });
+  cleanup();
+
+  planned();
+  put({ proposals: [draft("2", { app: "calendar", kind: "task_rename", args: { board: "b 1", task: "t1", name: "Renamed" }, ...via("PATCH", "/api/calendar/boards/{board}/tasks/{task}") })] });
+  body();
+  await apply();
+  expect(post).toHaveBeenCalledWith("/api/calendar/boards/b%201/tasks/t1/plan", { name: "Renamed" });
+  await waitFor(() => expect(write).toHaveBeenCalledWith("PATCH", "/api/calendar/boards/b%201/tasks/t1", { name: "Renamed" }));
+  cleanup();
+
+  planned({ apply: { version: 4, source_id: "s 1&x", force: false } });
+  put({ proposals: [draft("3", { app: "calendar", kind: "task_delete", destructive: true, confirm: "Old", args: { board: "b1", task: "t1" }, ...via("DELETE", "/api/calendar/boards/{board}/tasks/{task}") })] });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  const go = await screen.findByRole("button", { name: "Apply" }) as HTMLButtonElement;
+  expect(go.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Type Old to confirm"), { target: { value: "Ol" } });
+  expect(go.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Type Old to confirm"), { target: { value: "Old" } });
+  fireEvent.click(go);
+  await waitFor(() => expect(write).toHaveBeenCalledWith("DELETE", "/api/calendar/boards/b1/tasks/t1?version=4&source_id=s+1%26x&force=false"));
+  cleanup();
+
+  planned();
+  put({ proposals: [draft("4", { app: "calendar", kind: "task_delete", args: { board: "b1", task: "t2" }, ...via("DELETE", "/api/calendar/boards/{board}/tasks/{task}") })] });
+  body();
+  await apply();
+  await waitFor(() => expect(write).toHaveBeenCalledWith("DELETE", "/api/calendar/boards/b1/tasks/t2"));
+});
+
+it("offers no apply for another app's path, a value that leaves its segment, or no route", async () => {
+  put({ proposals: [
+    draft("1", { app: "calendar", ...via("POST", "/api/monitoring/dashboards") }),
+    draft("2", { app: "calendar", args: { id: "../x" }, ...via("DELETE", "/api/calendar/t/{id}") }),
+    draft("3", { app: "calendar", route: null }),
+  ] });
+  body();
+  expect(await screen.findAllByRole("article")).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Review and apply" })).toBeNull();
+});
+
+it("carries on once after an applied draft with a next step", async () => {
+  stream = async function* () { yield { event: "text", data: { text: "On it." } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  planned({ changes: [] });
+  write.mockResolvedValue({ id: "b7", name: "Launch" });
+  put({ proposals: [draft("1", { app: "calendar", title: "Make the board", then: "Add the first task to it.", args: { name: "Launch" }, ...via("POST", "/api/calendar/boards") })] });
+  body();
+  expect(await screen.findByText("Next: Add the first task to it.")).toBeTruthy();
+  await apply();
+  await waitFor(() => expect(turns).toHaveLength(1));
+  expect(turns[0].text).toBe('The change "Make the board" was applied. It made "Launch", id b7. The next step you planned, in your words: "Add the first task to it." Prepare only that step, and only if it still fits what I asked for.');
+  expect((await screen.findAllByText("On it.")).length).toBeGreaterThan(0);
+  expect(turns).toHaveLength(1);
+});
+
+it("never carries on after a dismiss, a failed apply, or for another conversation", async () => {
+  planned();
+  write.mockRejectedValue(new Error("The board name is taken."));
+  const next = { app: "calendar", then: "Go on.", ...via("POST", "/api/calendar/boards") };
+  put({ proposals: [draft("1", { ...next, title: "A" }), draft("2", { ...next, title: "B" }), draft("3", { ...next, title: "C", conversation_id: "c2" })] });
+  body();
+  fireEvent.click(within(await screen.findByRole("article", { name: "A" })).getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(within(screen.getByRole("article", { name: "B" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  expect(await screen.findByText("The board name is taken.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  write.mockResolvedValue({ id: "x" });
+  fireEvent.click(await screen.findByRole("tab", { name: /Changes/ }));
+  fireEvent.click(within(screen.getByRole("article", { name: "C" })).getByRole("button", { name: "Review and apply" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(marked).toHaveBeenCalledWith("/api/assistant/proposals/3/applied", { id: "x" }));
+  expect(marked).toHaveBeenCalledTimes(1);
+  expect(turns).toHaveLength(0);
+});
+
+it("applies a Monitoring dashboard save as before, through PUT", async () => {
+  put({ proposals: [draft("1")] });
+  planned({ title: "Change 1", affects: { alerts: 2, rules: [1] } });
+  write.mockResolvedValue({ id: "d1", title: "x" });
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
+  expect(await screen.findByText("2 firing alerts, 1 rules")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith("PUT", "/api/monitoring/dashboards/d1", { title: "x" }));
+  expect(await screen.findByText("Applied: Change 1.")).toBeTruthy();
 });

@@ -7,12 +7,12 @@ import asyncio
 import yaml
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, literal_column, select
 
-from omnikrux.assistant.loop import draft_out, iso, purge
+from omnikrux.assistant.loop import draft_out, iso, purge, utcnow
 from omnikrux.assistant.models import Conversation, Draft, Message
 from omnikrux.assistant.router import fail, refuse_cross_origin, signed_in
-from omnikrux.assistant.wrapper import mask
+from omnikrux.assistant.wrapper import mask, mask_text
 from omnikrux.security.identity import can, identity_of
 
 router = APIRouter(
@@ -23,11 +23,13 @@ NEWEST = 3  # titles named in the Today entry
 
 
 async def waiting(request: Request, session) -> list[Draft]:
+    """The person's drafts still waiting, oldest first: in the order they were made."""
     await purge(session, request.app.state)
     await session.commit()
     rows = await session.execute(
-        select(Draft).where(Draft.person == identity_of(request).person)
-        .order_by(Draft.created_at.desc(), Draft.id)
+        select(Draft).where(Draft.person == identity_of(request).person,
+                            Draft.state == "waiting", Draft.expires_at > utcnow(request.app.state))
+        .order_by(Draft.created_at, literal_column("rowid"))
     )  # fmt: skip
     return list(rows.scalars())
 
@@ -38,15 +40,37 @@ async def proposals(request: Request) -> list[dict]:
         return [draft_out(d) for d in await waiting(request, session)]
 
 
-@router.delete("/proposals/{draft_id}", status_code=204)
-async def drop_proposal(draft_id: str, request: Request) -> Response:
-    """Dismissed, or applied in the window: either way no longer waiting."""
-    async with request.app.state.sessionmaker() as session:
+class Made(BaseModel):
+    """What applying made, from the write's answer: its id and name only."""
+
+    id: str | None = Field(default=None, max_length=200)
+    name: str | None = Field(default=None, max_length=200)
+
+
+async def _settle(request: Request, draft_id: str, state: str, made: dict | None) -> None:
+    """A waiting draft becomes applied or dismissed, kept for its 24 hours so the person's own
+    agent can ask what became of it (`change_status`)."""
+    async with request.app.state.writing, request.app.state.sessionmaker() as session:
         d = await session.get(Draft, draft_id)
         if d is None or d.person != identity_of(request).person:
             raise fail(404, "not_found", "No such proposal.")
-        await session.delete(d)
-        await session.commit()
+        if d.state == "waiting":
+            d.state, d.made = state, made
+            await session.commit()
+
+
+@router.delete("/proposals/{draft_id}", status_code=204)
+async def drop_proposal(draft_id: str, request: Request) -> Response:
+    """Dismissed: no longer waiting."""
+    await _settle(request, draft_id, "dismissed", None)
+    return Response(status_code=204)
+
+
+@router.post("/proposals/{draft_id}/applied", status_code=204)
+async def applied(draft_id: str, body: Made, request: Request) -> Response:
+    """Applied in the window, by the person, through the app's own write."""
+    made = {k: mask_text(" ".join(v.split())) for k, v in body.model_dump().items() if v}
+    await _settle(request, draft_id, "applied", made or None)
     return Response(status_code=204)
 
 
@@ -119,9 +143,9 @@ async def attention(request: Request) -> dict:
         "severity": "info",
         "label": "Review",
         "title": f"{said} prepared by the OmniKrux assistant, waiting for your review",
-        "detail": ", ".join(d.title for d in drafts[:NEWEST])[:300] or None,
+        "detail": ", ".join(d.title for d in drafts[::-1][:NEWEST])[:300] or None,
         "link": "#/assistant",
-        "at": iso(drafts[0].created_at),
+        "at": iso(drafts[-1].created_at),
     }
     return {"items": [item], "partial": []}
 

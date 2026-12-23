@@ -20,3 +20,16 @@
 @media (max-width:420px) { .diff { grid-template-columns:1fr; } .card button { min-height:44px; } }
 
 .what { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* The next step the assistant takes once this one is applied. */
+.next { margin: 0; padding-left: 10px; border-left: 2px solid var(--okx-border-strong); font-size: 12.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+
+/* The review sheet: every change as its path, then before and after, long values kept readable. */
+.changes { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.changes li { display: grid; gap: 4px; min-width: 0; }
+.changes .old, .changes .new { max-height: 260px; }
+.block { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text { font-family: var(--okx-font-ui); overflow-wrap: anywhere; }
+.typed { display: grid; gap: 6px; margin-top: 12px; color: var(--ink-2); font-weight: 600; }
+.input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
+.input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
