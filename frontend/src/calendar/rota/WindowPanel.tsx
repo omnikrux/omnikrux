@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
 import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
@@ -30,6 +31,8 @@ export const readable = (value: string, original: string | undefined, zone: stri
 
 interface Props {
   window: WindowOut | null;
+  /** The saved copy now, from the lists the page keeps fresh; undefined when they do not hold it. */
+  live?: WindowOut;
   kind: WindowKind;
   day: string;
   zone: string;
@@ -41,28 +44,49 @@ interface Props {
   onChanged(): void;
 }
 
-export default function WindowPanel({ window: opened, kind, day, zone, rota, tasks, channels, onOpenChannels, onClose, onChanged }: Props) {
+export default function WindowPanel({ window: opened, live, kind, day, zone, rota, tasks, channels, onOpenChannels, onClose, onChanged }: Props) {
   const [made, setMade] = useState<WindowOut | null>(null);
   const w = opened ?? made;
   const freeze = isFreeze(kind);
   const kindName = KIND_NAMES[kind];
   const m = w?.kind === "maintenance" ? w : null;
-  const f = w && isFreezeWin(w) ? w : null;
-  const [title, setTitle] = useState(w?.title ?? "");
-  const [start, setStart] = useState(m ? local(m.starts_at, zone) : f ? f.start_date : freeze ? day : `${day}T22:00`);
-  const [end, setEnd] = useState(m ? local(m.ends_at, zone) : f ? f.end_date : freeze ? addDays(day, 6) : `${day}T23:00`);
+  const seed = (x: WindowOut | null) => {
+    const mm = x?.kind === "maintenance" ? x : null;
+    const ff = x && isFreezeWin(x) ? x : null;
+    return {
+      title: x?.title ?? "",
+      start: mm ? local(mm.starts_at, zone) : ff ? ff.start_date : freeze ? day : `${day}T22:00`,
+      end: mm ? local(mm.ends_at, zone) : ff ? ff.end_date : freeze ? addDays(day, 6) : `${day}T23:00`,
+      changeRef: mm?.change_ref ?? "", systems: mm?.systems ?? [], appliesTo: ff?.applies_to ?? "", exceptions: ff?.exceptions ?? "", notes: x?.notes ?? "", linked: mm?.linked_task_id ?? "",
+    };
+  };
+  const first = seed(w);
+  const [title, setTitle] = useState(first.title);
+  const [start, setStart] = useState(first.start);
+  const [end, setEnd] = useState(first.end);
   // The end keeps its distance from the start when the start moves.
   const moveStart = (v: string) => {
     const [a, b, c] = [readValue(start), readValue(end), readValue(v)];
     if (a && b && c && b >= a) setEnd(writeValue(new Date(c.getTime() + b.getTime() - a.getTime()), freeze ? "date" : "datetime"));
     setStart(v);
   };
-  const [changeRef, setChangeRef] = useState(m?.change_ref ?? "");
-  const [systems, setSystems] = useState(m?.systems ?? []);
-  const [appliesTo, setAppliesTo] = useState(f?.applies_to ?? "");
-  const [exceptions, setExceptions] = useState(f?.exceptions ?? "");
-  const [notes, setNotes] = useState(w?.notes ?? "");
-  const [linked, setLinked] = useState(m?.linked_task_id ?? "");
+  const [changeRef, setChangeRef] = useState(first.changeRef);
+  const [systems, setSystems] = useState(first.systems);
+  const [appliesTo, setAppliesTo] = useState(first.appliesTo);
+  const [exceptions, setExceptions] = useState(first.exceptions);
+  const [notes, setNotes] = useState(first.notes);
+  const [linked, setLinked] = useState(first.linked);
+  // The saved version this form started from: the opened copy never moves, so a refresh behind typed text changes nothing here.
+  const [version, setVersion] = useState(w?.version);
+  const [refused, setRefused] = useState<unknown>(null);
+  const attempt = useRef<WindowIn | null>(null);
+  // shortcut: found out when a save finds nothing (404), not from the lists, which cover only part of the calendar; upgrade with a read of the one window.
+  const gone = isGone(refused);
+  const load = (x: WindowOut) => {
+    const v = seed(x);
+    setTitle(v.title); setStart(v.start); setEnd(v.end); setChangeRef(v.changeRef); setSystems(v.systems); setAppliesTo(v.appliesTo); setExceptions(v.exceptions); setNotes(v.notes); setLinked(v.linked);
+    setVersion(x.version); setRefused(null);
+  };
   const [error, setError] = useState<FormError | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,6 +102,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const run = async (work: () => Promise<WindowOut | void>, withReminder = false) => {
     setBusy(true);
     setError(null);
+    setRefused(null);
     try {
       const saved = await work();
       if (saved && !w) setMade(saved);
@@ -86,7 +111,12 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
       }
       onChanged();
       onClose();
-    } catch (err) { setError({ text: failure(err) }); setConfirm(false); } finally { setBusy(false); }
+    } catch (err) {
+      setRefused(err);
+      if (!isChanged(err) && !isGone(err)) setError({ text: failure(err) });
+      if (isChanged(err)) onChanged(); // so "Load the saved one" has it
+      setConfirm(false);
+    } finally { setBusy(false); }
   };
   const save = () => {
     const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
@@ -103,7 +133,8 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
       ? { kind, title: title.trim(), start_date: start, end_date: end, applies_to: appliesTo.trim() || null, exceptions: exceptions.trim() || null, notes }
       : { kind, title: title.trim(), starts_at: instant(start, m?.starts_at, zone), ends_at: instant(end, m?.ends_at, zone), change_ref: changeRef.trim() || null,
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
-    return run(() => (w ? updateWindow(w.id, body) : createWindow(body)), true);
+    attempt.current = body;
+    return run(() => (w ? updateWindow(w.id, { ...body, version }) : createWindow(body)), true);
   };
   // An error about the title or a date shows right under that field, not at the foot of the panel.
   const own = error?.field?.startsWith("w-") ? error : null;
@@ -116,8 +147,8 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
       error={own ? null : error} locked={!!needs} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)}
       footer={(
         <>
-          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save {noun}</button>
-          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete {noun}</button>}
+          <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs || gone} title={needs ?? undefined}>Save {noun}</button>
+          {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs || gone} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete {noun}</button>}
         </>
       )}>
         {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as an orange striped band on every calendar view and the rota keeps running.</p>}
@@ -155,6 +186,9 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
         <p className={styles.hint} style={{ margin: 0 }}>On call {freeze ? "at the start" : "then"}: {then ? then.name : "nobody on the rota"}</p>
         <ReminderPicker value={reminder} channels={channels} anchor="window" hasDate zone={zone} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />
         <div className={styles.field}><label htmlFor="w-notes">Notes</label><textarea id="w-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
+        <ChangedNotice error={refused} busy={busy} onLoad={() => { if (live) load(live); }}
+          onKeep={() => void run(() => updateWindow(w!.id, { ...attempt.current!, version: live?.version }), true)} />
+        <GoneNotice on={gone} onClose={onClose} />
         {confirm && w && (
           <div className={styles.dialog} role="alertdialog" aria-label={`Delete ${noun}`}>
             <span>Delete this {noun}? Its reminder goes with it.</span>

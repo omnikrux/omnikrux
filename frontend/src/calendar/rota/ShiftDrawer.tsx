@@ -96,7 +96,7 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
     const times = { starts_at: a.toISOString(), ends_at: b.toISOString() };
     setBusy(true);
     try {
-      if (editing) await updateShift(editing.id, { person_id: named[0].id, role, ...times });
+      if (editing) await updateShift(editing.id, { person_id: named[0].id, role, ...times, version: editing.version }); // a 409 shows the server's words; the typed times stay on screen
       else await addShifts({ person_ids: named.map(p => p.id), role, ...times, repeat: many ? { cycle_days: repeat === "daily" ? 1 : repeat === "weekly" ? 7 : cycle, count } : null });
       onSaved();
     } catch (err) { setError(failure(err)); } finally { setBusy(false); }

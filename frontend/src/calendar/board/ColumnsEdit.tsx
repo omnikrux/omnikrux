@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { saveColumns } from "../api/client";
 import type { BoardColumn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -18,6 +19,9 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const [move, setMove] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState<string | null>(null); // the draft id being removed, waiting for where its tasks go
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<unknown>(null);
+  const [version, setVersion] = useState(columns[0]?.version); // from when this opened; a refresh behind the edits never moves it
+  const sent = useRef<{ columns: { key: string | null; name: string }[]; move: Record<string, string> } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
@@ -67,11 +71,20 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
     const fallback = draft.find(c => c.key)?.key ?? "";
     const moves: Record<string, string> = {};
     for (const c of columns) if (!keep.has(c.key)) moves[c.key] = keep.has(move[c.key]) ? move[c.key] : fallback;
+    await send({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves }, version);
+  }
+  async function send(body: NonNullable<typeof sent.current>, v: string | undefined) {
+    setBusy(true);
+    setRefused(null);
+    sent.current = body;
     try {
-      await saveColumns({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves });
+      await saveColumns({ ...body, version: v });
       await client.invalidateQueries({ queryKey: ["calendar"] });
       onClose();
-    } catch (err) { setError(failure(err)); setBusy(false); }
+    } catch (err) {
+      if (isChanged(err)) { setRefused(err); void client.invalidateQueries({ queryKey: ["calendar"] }); } else setError(failure(err));
+      setBusy(false);
+    }
   }
 
   const remaining = (c: Draft) => draft.filter(x => x.key && x.id !== c.id);
@@ -91,6 +104,9 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
         <button type="button" className={styles.btn} onClick={cancel} disabled={busy}>Cancel</button>
         <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void save()} disabled={busy || !!problem}>Save workflow</button>
       </div>
+      <ChangedNotice error={refused} busy={busy}
+        onLoad={() => { setDraft(columns.map(c => ({ id: c.key, key: c.key, name: c.name }))); setMove({}); setVersion(columns[0]?.version); setRefused(null); }}
+        onKeep={() => { if (sent.current) void send(sent.current, columns[0]?.version); }} />
       {discarding && (
         <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
           <span>Close without saving? Your changes to the workflow will be lost.</span>

@@ -383,7 +383,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-handover">
             <h3 id="oc-handover"><label htmlFor="oc-handover-time">Handover time</label></h3>
-            <DateField id="oc-handover-time" mode="time" zone={zone} value={handover} onChange={v => { if (v && settings && v !== settings.handover) void run(() => putOncallSettings({ ...settings, handover: v })); }} />
+            <DateField id="oc-handover-time" mode="time" zone={zone} value={handover} onChange={v => { if (v && settings && v !== settings.handover) void run(() => putOncallSettings({ handover: v })); }} />
             <p className={styles.hint} style={{ margin: 0 }}>One day runs from handover to handover, so it is 24 h, not two full days. A new handover time is used for shifts you add from now on. Shifts already planned keep their times.</p>
           </section>
         </div>

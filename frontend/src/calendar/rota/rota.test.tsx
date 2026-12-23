@@ -334,7 +334,7 @@ describe("People and PTO", () => {
     expect(screen.queryByRole("textbox", { name: "Days per year" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Change days per year" }));
     await user.keyboard("{ArrowDown}{Enter}");
-    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toEqual({ handover: "09:00", pto_days: 24, national_days: 10 }));
+    await waitFor(() => expect(calls.find(c => c.method === "PUT" && c.url === "/api/calendar/oncall-settings")?.body).toEqual({ pto_days: 24 }));
   });
 
   it("invents no days per year: empty until the person sets them (work-R7)", async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChangedNotice, GoneNotice, isChanged, isGone, useLastSeen } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
@@ -11,6 +12,7 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 const EVERY: [ChecklistIn["schedule"]["every"], string][] = [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["quarter", "Every 3 months"], ["custom", "Custom"]];
 const SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const UNITS: [string, string][] = [["day", "days"], ["week", "weeks"], ["month", "months"], ["weekdays", "chosen weekdays"]];
+const formOf = (c: ChecklistOut): ChecklistIn => ({ title: c.title, label: c.label, steps: c.steps, schedule: c.schedule, during_freeze: c.during_freeze });
 const blank = (): ChecklistIn => ({ title: "", label: null, steps: [], schedule: { every: "week", day: 0, due_after_days: 0 }, during_freeze: false });
 const repeatText = (s: ChecklistIn["schedule"]) =>
   s.every === "day" ? "Daily"
@@ -27,6 +29,7 @@ export default function Checklists({ checklists, onChanged }: Props) {
   const needs = useNeeds("calendar", "operator", "Calendar");
   const [selected, setSelected] = useState<string | null>(null);
   const current = checklists.find(c => c.id === selected) ?? null;
+  const { seen, gone } = useLastSeen(current, !!selected); // someone else may delete it while it is open
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
       <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { if (selected !== "") orAsk(() => setSelected("")); }}>New</button></div>
@@ -39,16 +42,20 @@ export default function Checklists({ checklists, onChanged }: Props) {
           ))}
           {checklists.length === 0 && <span className={styles.hint}>No checklists yet. A checklist creates a task on the board each time it comes due, with its steps filled in.</span>}
         </div>
-        {selected !== null && <Editor key={selected} existing={current} onChanged={onChanged} onDone={() => setSelected(null)} />}
+        {selected !== null && <Editor key={selected} existing={seen} gone={gone} onChanged={onChanged} onDone={() => setSelected(null)} />}
       </div>
     </div>
   );
 }
 
-function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null; onChanged(): void; onDone(): void }) {
+function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut | null; gone: boolean; onChanged(): void; onDone(): void }) {
   const needs = useNeeds("calendar", "operator", "Calendar");
-  const [form, setForm] = useState<ChecklistIn>(existing ? { title: existing.title, label: existing.label, steps: existing.steps, schedule: existing.schedule, during_freeze: existing.during_freeze } : blank());
+  const [form, setForm] = useState<ChecklistIn>(existing ? formOf(existing) : blank());
   const [error, setError] = useState<FormError | null>(null);
+  // The saved version this form started from: a refresh behind typed text never moves it or puts old text back.
+  const [version, setVersion] = useState(existing?.version);
+  const [refused, setRefused] = useState<unknown>(null);
+  const attempt = useRef<ChecklistIn>(form);
   const first = useRef(JSON.stringify(form));
   const guard = useDiscardGuard(JSON.stringify(form) !== first.current, onDone);
   const top = useRef<HTMLFormElement>(null);
@@ -66,7 +73,13 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
-    try { await work(); onChanged(); onDone(); } catch (err) { setError({ text: failure(err) }); setConfirm(false); } finally { setBusy(false); }
+    setRefused(null);
+    try { await work(); onChanged(); onDone(); } catch (err) {
+      setRefused(err);
+      if (!isChanged(err) && !isGone(err)) setError({ text: failure(err) });
+      if (isChanged(err)) onChanged(); // so "Load the saved one" has it
+      setConfirm(false);
+    } finally { setBusy(false); }
   };
   const save = () => {
     const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
@@ -79,7 +92,8 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
     const empty = form.steps.findIndex(x => !x.text.trim());
     if (empty >= 0) return problem(`cl-step-${empty}`, `Step ${empty + 1} is empty. Type it or remove it.`);
     const body = { ...form, title: form.title.trim(), label: form.label?.trim() || null, steps: form.steps.filter(x => x.text.trim()).map(x => ({ text: x.text.trim(), done: false })) };
-    return run(() => (existing ? updateChecklist(existing.id, body) : createChecklist(body)));
+    attempt.current = body;
+    return run(() => (existing ? updateChecklist(existing.id, { ...body, version }) : createChecklist(body)));
   };
 
   return (
@@ -142,6 +156,10 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         </div>
       )}
       <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do{s.due_after_days === 0 ? ", with no reminder (due the day they are made)" : ", reminder 1 day before the due date, 09:00"}</p>
+      <ChangedNotice error={refused} busy={busy}
+        onLoad={() => { const f = formOf(existing!); setForm(f); first.current = JSON.stringify(f); setVersion(existing!.version); setRefused(null); }}
+        onKeep={() => void run(() => updateChecklist(existing!.id, { ...attempt.current, version: existing!.version }))} />
+      <GoneNotice on={gone || isGone(refused)} onClose={onDone} />
       {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
       {confirm && (
         <div className={styles.dialog} role="alertdialog" aria-label="Delete checklist">
@@ -164,8 +182,8 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         </div>
       )}
       <div className={`${styles.row} ${styles.wrap}`}>
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save checklist</button>
-        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs || gone} title={needs ?? undefined}>Save checklist</button>
+        {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs || gone} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
         <button type="button" className={styles.btn} onClick={guard.close}>Close</button>
       </div>
     </form>

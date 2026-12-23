@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { HttpError } from "./http";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import s from "./Changed.module.css";
 
 /** The server refused a save because the thing was changed since the form was opened (409 `changed`). */
-export const isChanged = (e: unknown) => e instanceof HttpError && e.status === 409 && e.code === "changed";
+// Duck typed so Email's own error class (same status and code) works too.
+const coded = (e: unknown) => (e && typeof e === "object" ? (e as { status?: number; code?: string }) : {});
+export const isChanged = (e: unknown) => coded(e).status === 409 && coded(e).code === "changed";
 
 /**
  * Put inside the form. Shows when `error` is a `changed` refusal: the form keeps what was typed,
@@ -41,6 +42,48 @@ export function ChangedNotice({ error, onLoad, onKeep, busy }: { error: unknown;
         facts={[["What changes", onKeep ? "What you typed is replaced by the saved version." : "The saved version is shown."]]} />}
       {asked === "keep" && onKeep && <ReviewSheet title="Save yours over the saved one?" confirmLabel="Save mine" cancelLabel="Keep editing" onConfirm={() => go(onKeep)} onCancel={() => setAsked(undefined)}
         facts={[["What changes", "The other person’s change is replaced by your text."]]} />}
+    </div>
+  );
+}
+
+/** The thing was deleted while the form was open (the save found nothing, 404). */
+export const isGone = (e: unknown) => coded(e).status === 404;
+
+/** The last copy of a thing a form was opened on, and whether it has vanished from the list since. */
+export function useLastSeen<T>(found: T | null | undefined, expected: boolean) {
+  const last = useRef<T | null>(null);
+  if (found) last.current = found;
+  return { seen: found ?? last.current, gone: expected && !found && !!last.current };
+}
+
+/**
+ * Rows of a list, plus the ones someone else deleted after text was typed in them: those stay
+ * (marked `gone`, in their place) until `release`d. Put `typed(id)` on the row's onChange.
+ */
+export function useKept<T extends { id: string }>(items: T[] | undefined) {
+  const last = useRef<T[]>([]);
+  const touched = useRef(new Set<string>());
+  const [, again] = useState(0);
+  const now = items ?? [];
+  const rows: (T & { gone?: boolean })[] = [...now];
+  last.current.forEach((r, i) => { if (items && touched.current.has(r.id) && !now.some(x => x.id === r.id)) rows.splice(Math.min(i, rows.length), 0, { ...r, gone: true }); });
+  if (items) last.current = rows.map(({ gone: _gone, ...r }) => r as unknown as T);
+  return {
+    rows,
+    typed: (id: string) => { touched.current.add(id); },
+    release: (id: string) => { touched.current.delete(id); last.current = last.current.filter(r => r.id !== id); again(n => n + 1); },
+  };
+}
+
+/** Put inside the form of a thing someone else deleted: what was typed stays on screen until closed. */
+export function GoneNotice({ on, onClose }: { on: boolean; onClose?: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (on) box.current?.focus(); }, [on]);
+  if (!on) return null;
+  return (
+    <div ref={box} className={s.notice} role="alert" tabIndex={-1}>
+      <p>This was deleted by someone else. Your text is still here, copy it if you need it.</p>
+      {onClose && <button type="button" onClick={onClose}>Close</button>}
     </div>
   );
 }

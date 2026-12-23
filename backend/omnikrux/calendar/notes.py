@@ -15,6 +15,7 @@ from omnikrux.calendar.models import Note, now, utc
 from omnikrux.calendar.reminders import in_reach
 from omnikrux.calendar.status import add_dropped, iso
 from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 Kind = Literal["day", "event"]
@@ -24,6 +25,7 @@ class NoteIn(BaseModel):
     kind: Kind
     key: str = Field(min_length=1, max_length=400)
     text: str = Field(max_length=20_000)
+    version: str | None = None
 
 
 def checked(kind: str, key: str) -> None:
@@ -45,27 +47,40 @@ async def read_note(kind: Kind, key: str, request: Request, session: Session) ->
     checked(kind, key)
     await in_reach(request, kind, key)
     note = await note_of(session, kind, key)
-    return {"text": note.text if note else "", "updated_at": iso(note.updated_at) if note else None}
+    return {
+        "text": note.text if note else "",
+        "updated_at": iso(note.updated_at) if note else None,
+        "version": stamp(note.text if note else ""),
+    }
 
 
 @router.put("/notes")
 async def save_note(body: NoteIn, request: Request, session: Session) -> dict:
     checked(body.kind, body.key)
     await in_reach(request, body.kind, body.key)
-    note = await note_of(session, body.kind, body.key)
+    async with guard(f"note:{body.kind}:{body.key}"):
+        note = await note_of(session, body.kind, body.key)
+        check(body.version, stamp(note.text if note else ""))
+        return await _write(request, session, body, note)
 
+
+async def _write(request: Request, session: AsyncSession, body: NoteIn, note: Note | None) -> dict:
     async def work() -> dict:
         nonlocal note
         if not body.text.strip():
             if note is not None:
                 await session.delete(note)
-            return {"text": "", "updated_at": None}
+            return {"text": "", "updated_at": None, "version": stamp("")}
         if note is None:
             note = Note(id=new_id("n"), target_kind=body.kind, target_key=body.key)
             session.add(note)
         note.text, note.updated_at = body.text, now()
         await session.flush()
-        return {"text": note.text, "updated_at": iso(utc(note.updated_at))}
+        return {
+            "text": note.text,
+            "updated_at": iso(utc(note.updated_at)),
+            "version": stamp(note.text),
+        }
 
     name = body.key if body.kind == "day" else "event"
     try:

@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from omnikrux.calendar.audit import run_audited
 from omnikrux.calendar.models import BoardColumn, Task, now
 from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.stamp import check as check_version
+from omnikrux.stamp import guard, stamp
 
 router = APIRouter()
 
@@ -39,23 +41,33 @@ class ColumnIn(BaseModel):
 class ColumnsIn(BaseModel):
     columns: list[ColumnIn] = Field(min_length=1, max_length=12)
     move: dict[str, str] = Field(default_factory=dict)  # removed key -> key its tasks go to
+    version: str | None = None
 
 
-def column_out(c: BoardColumn) -> dict:
-    return {"key": c.key, "name": c.name}
+def columns_out(rows: list[BoardColumn]) -> list[dict]:
+    """Each column carries the one version of the whole list: the board is saved as one."""
+    version = stamp([(c.key, c.name) for c in rows])
+    return [{"key": c.key, "name": c.name, "version": version} for c in rows]
 
 
 @router.get("/columns")
 async def list_columns(session: Session) -> list[dict]:
-    return [column_out(c) for c in await all_columns(session)]
+    return columns_out(await all_columns(session))
 
 
 @router.put("/columns")
 async def save_columns(body: ColumnsIn, request: Request, session: Session) -> list[dict]:
+    async with guard("columns"):
+        return await _save_columns(body, request, session)
+
+
+async def _save_columns(body: ColumnsIn, request: Request, session: Session) -> list[dict]:
     names = [c.name.strip() for c in body.columns]
     if "" in names or len({n.lower() for n in names}) != len(names):
         raise fail(422, "bad_columns", "Every column needs its own name.")
-    current = {c.key: c for c in await all_columns(session)}
+    stored = await all_columns(session)
+    check_version(body.version, columns_out(stored)[0]["version"])
+    current = {c.key: c for c in stored}
     keys = [c.key for c in body.columns if c.key is not None]
     if len(set(keys)) != len(keys) or not set(keys) <= set(current):
         raise fail(422, "bad_columns", "The board changed. Reload it and try again.")
@@ -89,7 +101,7 @@ async def save_columns(body: ColumnsIn, request: Request, session: Session) -> l
                     updated_at=now(),
                 )
             )
-        return [column_out(r) for r in rows]
+        return columns_out(rows)
 
     return await run_audited(
         request, session, "calendar_task_change", "task", "board columns", None, work

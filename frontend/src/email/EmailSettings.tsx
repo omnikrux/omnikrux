@@ -3,19 +3,22 @@ import { useNeeds } from "../api/useNeeds";
 import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Confirm } from "./Confirm";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../api/Changed";
 import { SaveFooter, SettingsCard, SettingsField, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
 import a from "../features/settings/appPages.module.css";
 
 function SignatureEditor({ account }: { account: MailAccount }) {
   const [text, setText] = useState<string | null>(null);
   const [base, setBase] = useState("");
+  const [version, setVersion] = useState<string | undefined>();
+  const [refused, setRefused] = useState<unknown>(null);
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     setFailed(false); setText(null);
-    void api.signature(account.id).then((r) => { if (live) { setText(r.text); setBase(r.text); } }, () => { if (live) setFailed(true); });
+    void api.signature(account.id).then((r) => { if (live) { setText(r.text); setBase(r.text); setVersion(r.version); } }, () => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [account.id, again]);
   if (failed) {
@@ -24,13 +27,15 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   if (text === null) {
     return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
   }
-  const save = () => api.setSignature(account.id, text).then(() => { setBase(text); setNote("Saved"); }, (e) => setNote(words(e, "That did not work. Try again.")));
+  const save = (v = version) => { setRefused(null); return api.setSignature(account.id, text, v).then((r) => { setBase(text); setVersion(r.version); setNote("Saved"); }, (e) => { if (isChanged(e)) setRefused(e); else setNote(words(e, "That did not work. Try again.")); }); };
+  const load = () => { setRefused(null); setAgain(again + 1); }; // reads the saved one again and puts it in the box
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <SettingsCard footer={<SaveFooter label="Save signature" name={`Save signature for ${account.address}`} dirty={text !== base} done={note === "Saved"} problem={note && note !== "Saved" ? note : null} />}>
         <SettingsField label={`Signature for ${account.address}`} hint="Used by everyone who writes from this mailbox. Added under every message.">
           <textarea value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
         </SettingsField>
+        <ChangedNotice error={refused} onLoad={load} onKeep={() => void api.signature(account.id).then((r) => save(r.version), () => setNote("That did not work. Try again."))} />
       </SettingsCard>
     </form>
   );
@@ -45,6 +50,7 @@ export function EmailSettings() {
   const accounts: MailAccount[] = accountsQ.data?.accounts ?? [];
   const onChanged = () => void client.invalidateQueries({ queryKey: ["email", "templates"] });
   const [editing, setEditing] = useState<Template | null>(null);
+  const [refused, setRefused] = useState<unknown>(null);
   const [name, setName] = useState("");
   const [shortcut, setShortcut] = useState("/");
   const [body, setBody] = useState("");
@@ -53,15 +59,20 @@ export function EmailSettings() {
   const needs = useNeeds("email", "admin", "Email");  // why templates cannot be changed, or null
   const [open, setOpen] = useState(false);  // the form is only there while a template is added or changed
   const newBtn = useRef<HTMLButtonElement>(null);
-  const edit = (t: Template | null) => { setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
+  const edit = (t: Template | null) => { setRefused(null); setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
   const close = () => { edit(null); setOpen(false); window.setTimeout(() => newBtn.current?.focus(), 0); };
-  const save = async () => {
+  const live = editing ? templates.find((t) => t.id === editing.id) : undefined;
+  const gone = !!editing && templatesQ.isSuccess && !live;  // someone else deleted it; the typed text stays
+  const save = async (version = editing?.version) => {
     if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("That shortcut does not follow the rule above."); return; }
+    setRefused(null);
     try {
       const fields = { name, shortcut, body };
-      if (editing) await api.changeTemplate(editing.id, fields); else await api.addTemplate(fields);
+      if (editing) await api.changeTemplate(editing.id, { ...fields, version }); else await api.addTemplate(fields);
       close(); onChanged();
-    } catch (e) { setError(words(e)); }
+    } catch (e) {
+      if (isChanged(e) || isGone(e)) { setRefused(e); onChanged(); } else setError(words(e));
+    }
   };
   const remove = async (t: Template) => {
     setRemoving(null);
@@ -88,9 +99,11 @@ export function EmailSettings() {
         {open && <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <SettingsCard footer={<>
             <button type="button" onClick={close}>Cancel</button>
-            <SaveFooter label={editing ? "Save template" : "Add template"} dirty={!!name.trim()} problem={error} />
+            <SaveFooter label={editing ? "Save template" : "Add template"} dirty={!!name.trim() && !gone} problem={error} />
           </>}>
             <p className={a.subtitle}>{editing ? `Edit ${editing.name}` : "New template"}</p>
+            <ChangedNotice error={refused} onLoad={() => { if (live) { edit(live); } }} onKeep={() => void save(live?.version)} />
+            <GoneNotice on={gone || isGone(refused)} onClose={close} />
             <SettingsField label="Template name"><input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></SettingsField>
             <SettingsField label="Shortcut" hint={<span id="shortcut-rule">Starts with / and then 1 to 20 letters, digits or dashes, for example /thanks.</span>}>
               <input aria-label="Shortcut" aria-describedby="shortcut-rule" value={shortcut} maxLength={21} onChange={(e) => setShortcut(e.target.value)} />
