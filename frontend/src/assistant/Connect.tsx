@@ -14,21 +14,11 @@ import { HelpTip } from "../features/chrome/HelpTip";
 import { SettingsCard, SettingsField, SettingsSection } from "../features/settings/page";
 import { pageStyles as pg } from "../features/settings/page/parts";
 import x from "./Settings.module.css";
+import { setup, type Client } from "./mcpSetup";
 
-type Client = "claude-code" | "codex" | "vscode" | "other";
 const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
 interface Conn { token_id: string; client: string; groups: string[]; version?: string }
 interface Tok { id: string; name: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: { app: string }[] }
-
-/** The setup for one client with the address and token filled in, and the one line on where it goes. */
-export function setup(client: Client, url: string, token: string): { where: string; text: string } {
-  switch (client) {
-    case "claude-code": return { where: "Run this in a terminal on the computer where you use Claude Code.", text: `claude mcp add --scope user --transport http omnikrux ${url} --header "Authorization: Bearer ${token}"` };
-    case "codex": return { where: "Add the entry to ~/.codex/config.toml, and set the variable in the shell that starts Codex.", text: `[mcp_servers.omnikrux]\nurl = "${url}"\nbearer_token_env_var = "OMNIKRUX_TOKEN"\n\n# in your shell:\nexport OMNIKRUX_TOKEN=${token}` };
-    case "vscode": return { where: "Save this as .vscode/mcp.json in your project, then start the server in Copilot agent mode.", text: JSON.stringify({ servers: { omnikrux: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2) };
-    default: return { where: "Any MCP client that speaks streamable HTTP takes the address and this header.", text: `${url}\nAuthorization: Bearer ${token}` };
-  }
-}
 
 // What an agent can be given: a read switch per app, and one for preparing changes (X86 names them).
 const APPS: [string, string][] = [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["infra", "Cloud"], ["secops", "Security"], ["compliance", "Compliance"], ["email", "Email"], ["calendar", "Calendar"]];
@@ -101,7 +91,7 @@ function RunInside() {
   return <SettingsCard>
     <div className={pg.row}>
       <div className={pg.label}><strong>Run it inside OmniKrux</strong>
-        <p className={x.sub}>{running ? "Claude Code or Codex runs on the server, in a terminal only you can use. No setup on your own computer." : "The agent terminal is off. Turn it on next to your OmniKrux install with this command:"}</p>
+        <p className={x.sub}>{running ? "Codex runs on the server, in a terminal only you can use, and so does a plain shell. Claude Code does not run there: use it on your own computer, connected below." : "The agent terminal is off. Turn it on next to your OmniKrux install with this command:"}</p>
         {!running && <code>{cmd}</code>}</div>
       {running ? <button type="button" className={pg.save} onClick={() => { location.hash = "#/agents"; }}>Open</button> : <CopyButton text={cmd} />}
     </div>

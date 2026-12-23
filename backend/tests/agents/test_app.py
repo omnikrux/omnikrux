@@ -108,7 +108,7 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
 
         status, out = await api(s, "GET", "status")
         assert out["mine"] and out["unlocked"] and out["owner"] == {"name": owner}
-        assert [a["id"] for a in out["agents"]] == ["claude-code", "codex"]
+        assert [a["id"] for a in out["agents"]] == ["codex"]
 
         status, out = await api(s, "POST", "sessions", json={"agent": "shell"})
         assert status == 201, out
@@ -188,7 +188,26 @@ async def test_the_page_shows_the_text_the_shell_writes(tmp_path, monkeypatch):
         await unlock(s)
         status, out = await api(s, "GET", "instructions")
         assert status == 200 and out["text"] == INSTRUCTIONS
-        assert out["files"] == {"claude-code": "~/.claude/CLAUDE.md", "codex": "~/.codex/AGENTS.md"}
+        assert out["files"] == {"codex": "~/.codex/AGENTS.md"}
+
+
+async def test_claude_code_is_never_installed_started_or_connected(tmp_path, monkeypatch):
+    async with agents(tmp_path, monkeypatch) as (s, shell):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        asked = len(shell.asks)
+        calls = [
+            ("claude-code/install", {}),
+            ("claude-code/connect", {"token": "d" * 20, "token_id": "k1"}),
+            ("sessions", {"agent": "claude-code"}),
+        ]
+        for path, body in calls:
+            status, out = await api(s, "POST", path, json=body)
+            assert status == 409 and out["detail"]["code"] == "claude_code_not_offered", path
+            assert "Commercial Terms" in out["detail"]["message"]
+        assert len(shell.asks) == asked and not shell.sessions and not shell.tokens  # nothing ran
+        # Codex and a plain shell are unchanged.
+        assert (await api(s, "POST", "sessions", json={"agent": "shell"}))[0] == 201
 
 
 async def test_another_admin_gets_nothing_until_taking_over(tmp_path, monkeypatch):
@@ -351,11 +370,7 @@ async def test_connect_again_names_the_old_token_only_after_the_new_one_is_writt
         shell.connect_error = None
         again = await api(s, "POST", "codex/connect", json={"token": "c" * 20, "token_id": "t3"})
         assert again[1]["replaces"] == "t1"
-        # Another program and a call without an id (a hand made token) never name anyone.
-        other = await api(
-            s, "POST", "claude-code/connect", json={"token": "d" * 20, "token_id": "k1"}
-        )
-        assert other[1]["replaces"] is None
+        # A call without an id (a hand made token) never names anyone.
         bare = await api(s, "POST", "codex/connect", json={"token": "e" * 20})
         assert bare[1]["replaces"] is None
         assert (await api(s, "POST", "codex/connect", json={"token": "f" * 20, "token_id": "t4"}))[

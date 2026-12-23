@@ -1,5 +1,5 @@
 """The agent terminal (X155): one OmniKrux admin owns a home in the `agents-shell` container,
-installs Claude Code or Codex there with the vendor's own installer and runs them in a
+installs Codex there with the vendor's own installer and runs it, or a plain shell, in a
 terminal in the browser. This app checks the person, audits and relays; the shell itself holds
 nothing of OmniKrux's. What is typed and printed is never logged or audited."""
 
@@ -44,9 +44,15 @@ PORT = 8090
 NEEDS_HUB = "0.2.0"
 PREFIXES = ["/api/agents"]
 UNLOCK_HEADER = "x-omnikrux-unlocked-until"  # set by the hub only (`hub/agents.py`)
-TITLES = {"claude-code": "Claude Code", "codex": "Codex"}
+TITLES = {"codex": "Codex"}
 SETTLE_SECONDS = 60
 Program = Literal["claude-code", "codex"]
+# Anthropic asks products that install or run Claude Code to accept its Commercial Terms. OmniKrux
+# has not, so it never installs, starts or connects it; the page explains the alternative.
+NOT_OFFERED = (
+    "Anthropic asks products that install or run Claude Code to accept its Commercial Terms. "
+    "OmniKrux has not accepted them, so it can't start Claude Code here."
+)
 
 SHELL_REFUSALS = {
     "too_many": (409, "At most 6 sessions run at once. End one first."),
@@ -69,6 +75,11 @@ async def no_audit(request: Request, exc: AuditUnavailable):
     return await http_exception_handler(
         request, fail(503, "audit_unavailable", no_audit_message(exc))
     )
+
+
+def _offered(agent: str) -> None:
+    if agent == "claude-code":
+        raise fail(409, "claude_code_not_offered", NOT_OFFERED)
 
 
 def _refused(exc: ShellRefused) -> HTTPException:
@@ -289,6 +300,7 @@ async def _start(request: Request, agent: str, *, install: bool) -> str:
 
 @router.post("/api/agents/{agent}/install", status_code=201)
 async def install(agent: Program, request: Request) -> dict:
+    _offered(agent)
     _owner(request)
     _need_unlocked(request)
     return {"session": await _start(request, agent, install=True)}
@@ -304,6 +316,7 @@ class ConnectIn(BaseModel):
 @router.post("/api/agents/{agent}/connect")
 async def connect(agent: Program, body: ConnectIn, request: Request) -> dict:
     """OmniKrux's MCP address and the person's own token into the program's user settings."""
+    _offered(agent)
     _owner(request)
     state = request.app.state
     record = await _begin(request, "agents_connect", "agent", agent)
@@ -331,6 +344,7 @@ class SessionIn(BaseModel):
 
 @router.post("/api/agents/sessions", status_code=201)
 async def start_session(body: SessionIn, request: Request) -> dict:
+    _offered(body.agent)
     _owner(request)
     _need_unlocked(request)
     return {"id": await _start(request, body.agent, install=False)}

@@ -3,6 +3,7 @@ import { HttpError, failure } from "../api/http";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { MAKER, isLocked, useActions, useStatus, useTold, type AgentsStatus, type Program } from "./api";
+import { useClaudeNotice } from "./ClaudeNotice";
 import { Panes } from "./Panes";
 import { PROGRAMS, close, fresh, focus, next, panesOf, setRatio, show, split, empty, MAX_PANES, type Layout } from "./layout";
 import { Session } from "./Session";
@@ -160,6 +161,17 @@ function ProgramCard({ p, act, open }: { p: Program; act: ReturnType<typeof useA
   );
 }
 
+/** Claude Code stays on the list, but its one button only explains: OmniKrux never installs or starts it. */
+function ClaudeCard({ onUse }: { onUse: () => void }) {
+  return (
+    <article className={css.program}>
+      <h3>Claude Code</h3>
+      <p>It doesn't run in this terminal. You can use it on your own computer and connect it to OmniKrux.</p>
+      <div className={css.row}><button type="button" className="okx-btn okx-btn--primary" onClick={onUse}>Use Claude Code</button></div>
+    </article>
+  );
+}
+
 type Tab = { id: string; agent: string };
 const loadLayout = (): Layout => {
   try {
@@ -206,7 +218,8 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
     }, UNDO_MS));
   };
   const undo = (t: Tab) => { clearTimeout(timers.current.get(t.id)); timers.current.delete(t.id); setUndoing((u) => u.filter((x) => x.id !== t.id)); choose(t.id); };
-  const start = (agent: "shell" | "claude-code" | "codex") => void run(() => act.start(agent)).then((id) => id && choose(id));
+  const claude = useClaudeNotice();
+  const start = (agent: "shell" | "codex") => void run(() => act.start(agent)).then((id) => id && choose(id));
   const full = st.sessions.length >= MAX_SESSIONS;
   const intoTerminal = () => (root.current?.querySelector<HTMLElement>("[data-current] .xterm-helper-textarea") ?? root.current?.querySelector<HTMLElement>("[data-current] button"))?.focus();
   const toTabs = useCallback(() => tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(), []);
@@ -229,9 +242,9 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
         {tab ? (
           <Session key={tab.id} id={tab.id} onPrograms={() => setLayout((l) => show({ ...l, cur: id }, PROGRAMS))} onLeave={toTabs} onKey={keys}
             onEnded={() => setEnded((e) => (e.some((x) => x.id === tab.id) ? e : [...e, { id: tab.id, agent: known.current.get(tab.id) ?? tab.agent }]))}
-            onAgain={() => start(tab.agent === "shell" ? "shell" : (tab.agent as "claude-code" | "codex"))} />
+            onAgain={() => (tab.agent === "claude-code" ? claude.show() : start(tab.agent === "shell" ? "shell" : "codex"))} />
         ) : s === PROGRAMS || (s === null && !tabs.length && panes.length === 1) ? (
-          <div className={css.stepsScroll}><div className={css.steps}>{st.agents.map((p) => <ProgramCard key={p.id} p={p} act={act} open={choose} />)}</div></div>
+          <div className={css.stepsScroll}><div className={css.steps}><ClaudeCard onUse={claude.show} />{st.agents.map((p) => <ProgramCard key={p.id} p={p} act={act} open={choose} />)}</div></div>
         ) : (
           <div className={css.pick}>
             <h3>Show a session here</h3>
@@ -248,6 +261,7 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
   };
   const cur = tabs.find((t) => t.id === current.s);
   return (
+    <>
     <div className={css.work} ref={root} onKeyDown={(e) => { const k = paneKey(e); if (k) { e.preventDefault(); doKey(k); } }}>
       <div className={css.bar}>
         <div className={css.tabs} role="tablist" aria-label="Open sessions" ref={tablist} onKeyDown={tabKeys}>
@@ -273,6 +287,8 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
       <div className={css.panes} data-multi={panes.length > 1 || undefined}><Panes layout={layout} node={layout.root} pane={view} onRatio={(id, r) => setLayout((l) => setRatio(l, id, r))} /></div>
       <p className={css.hint}>Press Alt and Up Arrow in a terminal to go to the tabs. Ctrl and the backquote key shows or hides the window. Ctrl Shift Backslash splits right, Ctrl Shift Enter splits down, Ctrl Shift backquote goes to the next pane.</p>
     </div>
+    {claude.notice}
+    </>
   );
 }
 
@@ -295,7 +311,7 @@ export default function AgentsApp({ place = "page", where = "page", canWindow = 
   return (
     <div className={css.app} data-place={place}>
       {place === "page" && <header className={css.head}>
-        <p>Run Claude Code or Codex on the server. What an agent prepares waits for your review in the assistant window.</p>
+        <p>Run Codex or a shell on the server. What an agent prepares waits for your review in the assistant window.</p>
       </header>}
       {place === "page" && <p className={css.small}>This page works best on a larger screen.</p>}
       {body}

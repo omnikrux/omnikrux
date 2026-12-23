@@ -2,7 +2,6 @@
 wipe on take-over. Standard library only, no pty, so it is tested on every system."""
 
 import contextlib
-import json
 import os
 import re
 import shutil
@@ -41,7 +40,7 @@ BEGIN = (
 )
 END = "<!-- omnikrux:end -->"
 # Each program's own user instructions file, in the person's home.
-INSTRUCTION_FILES = {"claude-code": (".claude", "CLAUDE.md"), "codex": (".codex", "AGENTS.md")}
+INSTRUCTION_FILES = {"codex": (".codex", "AGENTS.md")}
 INSTRUCTIONS = """\
 You run in the agent terminal of OmniKrux, a console for Kubernetes, monitoring, cloud, security,
 mail, calendar and compliance. The person who started you owns this terminal.
@@ -107,9 +106,6 @@ def write_instructions(home: Path, agent: str) -> bool:
 
 def connected(home: Path, agent: str) -> bool:
     try:
-        if agent == "claude-code":
-            data = json.loads(_read(home / ".claude.json"))
-            return isinstance(data, dict) and "omnikrux" in (data.get("mcpServers") or {})
         return "[mcp_servers.omnikrux]" in _read(home / ".codex" / "config.toml")
     except (OSError, ValueError, TypeError):
         return False
@@ -131,20 +127,7 @@ def write_mcp(home: Path, agent: str, token: str) -> None:
     never on a command line, never echoed back."""
     if not TOKEN.fullmatch(token):
         raise Refused("bad_token")
-    if agent == "claude-code":
-        path = home / ".claude.json"
-        try:
-            data = json.loads(_read(path))
-        except FileNotFoundError:
-            data = {}
-        except (OSError, ValueError):
-            raise Refused("unreadable_settings") from None
-        if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
-            raise Refused("unreadable_settings")
-        server = {"type": "http", "url": MCP_URL, "headers": {"Authorization": f"Bearer {token}"}}
-        data.setdefault("mcpServers", {})["omnikrux"] = server
-        _write_private(path, json.dumps(data, indent=2))
-    elif agent == "codex":
+    if agent == "codex":
         path = home / ".codex" / "config.toml"
         try:
             text = _read(path)

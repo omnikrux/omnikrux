@@ -58,3 +58,7 @@
 .split[data-dir="row"] > .divider { width: 6px; cursor: col-resize; }
 .split[data-dir="col"] > .divider { height: 6px; cursor: row-resize; }
 .divider:hover, .divider:focus-visible { background: var(--okx-accent); }
+.noticeSteps { margin: 0; padding-left: var(--okx-space-5); display: flex; flex-direction: column; gap: var(--okx-space-3); }
+.noticeSteps li { display: flex; flex-direction: column; gap: var(--okx-space-2); }
+.noticeSteps li p { margin: 0; }
+.noticeSteps .cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
