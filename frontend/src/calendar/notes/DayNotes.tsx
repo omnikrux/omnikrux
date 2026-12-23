@@ -13,28 +13,33 @@ export function NoteBox(props: Parameters<typeof Box>[0]) {
   return <Box key={props.noteKey} {...props} />;
 }
 
+// A refused note outlives its box: leaving the day must not drop the words or the notice.
+const held = new Map<string, { text: string; version: string | undefined; error: unknown }>();
+
 function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; noteKey: string; label: string; hint: string; onDirty?(dirty: boolean): void }) {
   const client = useQueryClient();
   const saved = useQuery({ queryKey: ["calendar", "note", kind, noteKey], queryFn: () => getNote(kind, noteKey) });
   // Null until the person types: the box shows the stored text itself, so an untouched box can never save over it.
-  const [draft, setDraft] = useState<string | null>(null);
+  const id = `${kind}:${noteKey}`;
+  const [draft, setDraft] = useState<string | null>(() => held.get(id)?.text ?? null);
   // The stamp of the note when typing began: a refresh behind the typed words must not move it.
-  const base = useRef<string | undefined>(undefined);
-  const [refused, setRefused] = useState<unknown>(null);
+  const base = useRef<string | undefined>(held.get(id)?.version);
+  const [refused, setRefused] = useState<unknown>(() => held.get(id)?.error ?? null);
   const text = draft ?? saved.data?.text ?? "";
   const [state, setState] = useState<"idle" | "saving" | "saved" | string>("idle");
   const save = async (version = base.current, words = text) => {
     setState("saving");
     setRefused(null);
+    held.delete(id);
     try {
       const out = await saveNote(kind, noteKey, words, version);
       client.setQueryData(["calendar", "note", kind, noteKey], out);
       // Words typed during the save stay.
       setDraft(d => (d === words ? null : d));
-      base.current = undefined;
+      base.current = out.version; // words typed during the save are still unsaved: they start from this stamp
       setState("saved");
     } catch (err) {
-      if (isChanged(err)) { setRefused(err); setState("idle"); void client.invalidateQueries({ queryKey: ["calendar", "note", kind, noteKey] }); } else setState(failure(err));
+      if (isChanged(err)) { held.set(id, { text: words, version, error: err }); setRefused(err); setState("idle"); void client.invalidateQueries({ queryKey: ["calendar", "note", kind, noteKey] }); } else setState(failure(err));
     }
   };
   const dirty = saved.data !== undefined && text !== saved.data.text;
@@ -49,7 +54,7 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
       <span className={styles.hint}>{hint}</span>
       <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onBlur={leave} onChange={e => { e.stopPropagation(); if (draft === null) base.current = saved.data?.version; setDraft(e.target.value); setState("idle"); }} />
       <ChangedNotice error={refused} busy={state === "saving"}
-        onLoad={() => { setDraft(null); base.current = undefined; setRefused(null); }}
+        onLoad={() => { held.delete(id); setDraft(null); base.current = undefined; setRefused(null); }}
         onKeep={() => void save(saved.data?.version, text)} />
       <div className={styles.row}>
         <button type="button" className={styles.btn} disabled={!dirty || state === "saving"} onClick={() => void save()}>Save note</button>

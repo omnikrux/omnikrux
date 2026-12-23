@@ -440,7 +440,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
 
       {drawer && (
         <ShiftDrawer people={people} rota={rota} pto={pto} windows={windows} handover={handover} zone={zone} now={now} editing={drawer.editing} prefill={drawer.prefill}
-          onPeople={() => { setDrawer(null); onPeople(); }} onClose={() => setDrawer(null)} onSaved={() => { setDrawer(null); onChanged(); }} />
+          onPeople={() => { setDrawer(null); onPeople(); }} onClose={() => setDrawer(null)} onSaved={() => { setDrawer(null); onChanged(); }} onRefresh={onChanged} />
       )}
     </div>
   );

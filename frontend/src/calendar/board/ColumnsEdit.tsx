@@ -21,7 +21,6 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<unknown>(null);
   const [version, setVersion] = useState(columns[0]?.version); // from when this opened; a refresh behind the edits never moves it
-  const sent = useRef<{ columns: { key: string | null; name: string }[]; move: Record<string, string> } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
@@ -60,7 +59,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   // The last column is the done role. Another column taking it reopens the tasks now in it.
   // shortcut: counts the tasks the board has loaded (older done ones only when "Show older" was used), when the server can count them.
   const reopen = last && draft.at(-1)?.key !== last && draft.some(c => c.key === last) ? count(last) : 0;
-  async function save(sure = false) {
+  async function save(sure = false, v = version) {
     if (problem) return setError(problem);
     if (reopen > 0 && !sure) return setConfirming(true);
     setConfirming(false);
@@ -71,12 +70,11 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
     const fallback = draft.find(c => c.key)?.key ?? "";
     const moves: Record<string, string> = {};
     for (const c of columns) if (!keep.has(c.key)) moves[c.key] = keep.has(move[c.key]) ? move[c.key] : fallback;
-    await send({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves }, version);
+    await send({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves }, v);
   }
-  async function send(body: NonNullable<typeof sent.current>, v: string | undefined) {
+  async function send(body: { columns: { key: string | null; name: string }[]; move: Record<string, string> }, v: string | undefined) {
     setBusy(true);
     setRefused(null);
-    sent.current = body;
     try {
       await saveColumns({ ...body, version: v });
       await client.invalidateQueries({ queryKey: ["calendar"] });
@@ -106,7 +104,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
       </div>
       <ChangedNotice error={refused} busy={busy}
         onLoad={() => { setDraft(columns.map(c => ({ id: c.key, key: c.key, name: c.name }))); setMove({}); setVersion(columns[0]?.version); setRefused(null); }}
-        onKeep={() => { if (sent.current) void send(sent.current, columns[0]?.version); }} />
+        onKeep={() => void save(true, columns[0]?.version)} />
       {discarding && (
         <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
           <span>Close without saving? Your changes to the workflow will be lost.</span>

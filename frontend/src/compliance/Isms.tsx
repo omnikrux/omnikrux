@@ -117,9 +117,9 @@ function RecordList({ kind }: { kind: RecordKind }) {
               <details className={s.issue}>
                 <summary>{risk ? (score(r) ? <span className={s.badge} data-g={tone} title="Likelihood times impact">{word}</span> : <span className={s.badge}>Not rated</span>) : <span className={s.badge}>{status ? cap(status) : "Record"}</span>}<span><b>{r.fields.title}</b>{(glance || late) && <span className={s.count}>{glance}{late && <> <span data-late className={s.late}>(overdue)</span></>}</span>}</span><span className={s.r}>Changed {when(r.updated_at)}</span></summary>
                 <div className={s.fix}>
-                  {operator ? <RecordForm kind={kind} record={r} gone={r.gone} onClose={() => kept.release(r.id)} extra={r.gone ? null : <Delete kind={kind.id} record={r} />} />
+                  {operator ? <RecordForm kind={kind} record={r} gone={r.gone} onClose={() => kept.release(r.id)} extra={r.gone ? null : <Delete kind={kind.id} record={r} done={() => kept.release(r.id)} />} />
                     : <dl className={s.facts}>{kind.fields.filter(f => f.name !== "title" && r.fields[f.name]).map(f => <div key={f.name}><dt>{f.label}</dt><dd>{shown(f.type, r.fields[f.name])}</dd></div>)}</dl>}
-                  {!operator && !r.gone && <Delete kind={kind.id} record={r} />}
+                  {!operator && !r.gone && <Delete kind={kind.id} record={r} done={() => kept.release(r.id)} />}
                 </div>
               </details>
             </li>
@@ -387,7 +387,7 @@ function PolicyRow({ policy: p, people, open, gone, typed, onClose }: { policy: 
             <div className={s.act}>
               <button type="button" className={s.btn} onClick={() => { del.reset(); setAsked("delete"); }}>Delete draft</button>
               {asked === "delete" && <ReviewSheet title={`Delete “${p.title}”?`} busy={del.isPending} confirmLabel="Delete it" cancelLabel="Keep it" danger
-                onConfirm={() => del.mutate(p.id, { onSuccess: () => setAsked(undefined) })} onCancel={() => setAsked(undefined)} error={del.error && failure(del.error)}
+                onConfirm={() => del.mutate(p.id, { onSuccess: () => { setAsked(undefined); onClose?.(); } })} onCancel={() => setAsked(undefined)} error={del.error && failure(del.error)}
                 facts={[["What changes", "The draft is deleted. It was never published."], ["Can it be undone", "No. The audit trail keeps that it was deleted."]]} />}
             </div>
           )}

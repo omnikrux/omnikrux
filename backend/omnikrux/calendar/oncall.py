@@ -177,7 +177,7 @@ async def add_person(body: PersonIn, request: Request, session: Session) -> dict
 
 @router.put("/people/{person_id}")
 async def change_person(person_id: str, body: PersonIn, request: Request, session: Session) -> dict:
-    async with guard(f"person:{person_id}"):
+    async with _names:
         p = await find_person(session, person_id)
         check(body.version, _person_version(p))
 
@@ -187,11 +187,10 @@ async def change_person(person_id: str, body: PersonIn, request: Request, sessio
             await session.execute(update(Shift).where(Shift.person_id == p.id).values(name=p.name))
             return person_out(p)
 
-        async with _names:
-            await fill_person(session, p, body)
-            return await run_audited(
-                request, session, "calendar_person_change", "person", p.name, None, work
-            )
+        await fill_person(session, p, body)
+        return await run_audited(
+            request, session, "calendar_person_change", "person", p.name, None, work
+        )
 
 
 @router.delete("/people/{person_id}", status_code=204)

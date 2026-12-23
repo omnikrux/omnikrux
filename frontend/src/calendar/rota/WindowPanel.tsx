@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
@@ -79,7 +79,6 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
   // The saved version this form started from: the opened copy never moves, so a refresh behind typed text changes nothing here.
   const [version, setVersion] = useState(w?.version);
   const [refused, setRefused] = useState<unknown>(null);
-  const attempt = useRef<WindowIn | null>(null);
   // shortcut: found out when a save finds nothing (404), not from the lists, which cover only part of the calendar; upgrade with a read of the one window.
   const gone = isGone(refused);
   const load = (x: WindowOut) => {
@@ -106,6 +105,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
     try {
       const saved = await work();
       if (saved && !w) setMade(saved);
+      if (saved && w) setVersion(saved.version); // a failed reminder below must not make the retry look like a conflict
       if (withReminder && saved && picked !== undefined) {
         try { await setReminder("window", saved.id, picked); } catch (err) { onChanged(); throw new Error(`Saved, but the reminder was not: ${failure(err)}`); }
       }
@@ -118,7 +118,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
       setConfirm(false);
     } finally { setBusy(false); }
   };
-  const save = () => {
+  const save = (v = version) => {
     const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
     if (!title.trim()) return problem("w-title", "Give it a title.");
     if (!start) return problem("w-start", "Pick when it starts.");
@@ -133,8 +133,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
       ? { kind, title: title.trim(), start_date: start, end_date: end, applies_to: appliesTo.trim() || null, exceptions: exceptions.trim() || null, notes }
       : { kind, title: title.trim(), starts_at: instant(start, m?.starts_at, zone), ends_at: instant(end, m?.ends_at, zone), change_ref: changeRef.trim() || null,
           systems: systems.filter(s => s.name.trim()).map(s => ({ name: s.name.trim(), impact: s.impact.trim() })), linked_task_id: linked || null, notes };
-    attempt.current = body;
-    return run(() => (w ? updateWindow(w.id, { ...body, version }) : createWindow(body)), true);
+    return run(() => (w ? updateWindow(w.id, { ...body, version: v }) : createWindow(body)), true);
   };
   // An error about the title or a date shows right under that field, not at the foot of the panel.
   const own = error?.field?.startsWith("w-") ? error : null;
@@ -187,7 +186,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
         <ReminderPicker value={reminder} channels={channels} anchor="window" hasDate zone={zone} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />
         <div className={styles.field}><label htmlFor="w-notes">Notes</label><textarea id="w-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
         <ChangedNotice error={refused} busy={busy} onLoad={() => { if (live) load(live); }}
-          onKeep={() => void run(() => updateWindow(w!.id, { ...attempt.current!, version: live?.version }), true)} />
+          onKeep={() => void save(live?.version)} />
         <GoneNotice on={gone} onClose={onClose} />
         {confirm && w && (
           <div className={styles.dialog} role="alertdialog" aria-label={`Delete ${noun}`}>

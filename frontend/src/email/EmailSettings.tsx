@@ -12,6 +12,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   const [base, setBase] = useState("");
   const [version, setVersion] = useState<string | undefined>();
   const [refused, setRefused] = useState<unknown>(null);
+  const sending = useRef(false); // a second click while a save is on its way does nothing
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
   const [again, setAgain] = useState(0);
@@ -27,7 +28,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   if (text === null) {
     return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
   }
-  const save = (v = version) => { setRefused(null); return api.setSignature(account.id, text, v).then((r) => { setBase(text); setVersion(r.version); setNote("Saved"); }, (e) => { if (isChanged(e)) setRefused(e); else setNote(words(e, "That did not work. Try again.")); }); };
+  const save = (v = version) => { if (sending.current) return; sending.current = true; setRefused(null); return api.setSignature(account.id, text, v).then((r) => { setBase(text); setVersion(r.version); setNote("Saved"); }, (e) => { if (isChanged(e)) setRefused(e); else setNote(words(e, "That did not work. Try again.")); }).finally(() => { sending.current = false; }); };
   const load = () => { setRefused(null); setAgain(again + 1); }; // reads the saved one again and puts it in the box
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -59,12 +60,15 @@ export function EmailSettings() {
   const needs = useNeeds("email", "admin", "Email");  // why templates cannot be changed, or null
   const [open, setOpen] = useState(false);  // the form is only there while a template is added or changed
   const newBtn = useRef<HTMLButtonElement>(null);
+  const sending = useRef(false); // a second click while a save is on its way does nothing
   const edit = (t: Template | null) => { setRefused(null); setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
   const close = () => { edit(null); setOpen(false); window.setTimeout(() => newBtn.current?.focus(), 0); };
   const live = editing ? templates.find((t) => t.id === editing.id) : undefined;
   const gone = !!editing && templatesQ.isSuccess && !live;  // someone else deleted it; the typed text stays
   const save = async (version = editing?.version) => {
     if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("That shortcut does not follow the rule above."); return; }
+    if (sending.current) return;
+    sending.current = true;
     setRefused(null);
     try {
       const fields = { name, shortcut, body };
@@ -72,7 +76,7 @@ export function EmailSettings() {
       close(); onChanged();
     } catch (e) {
       if (isChanged(e) || isGone(e)) { setRefused(e); onChanged(); } else setError(words(e));
-    }
+    } finally { sending.current = false; }
   };
   const remove = async (t: Template) => {
     setRemoving(null);

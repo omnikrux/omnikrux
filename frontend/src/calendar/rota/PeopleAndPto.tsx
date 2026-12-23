@@ -56,7 +56,6 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [removing, setRemoving] = useState<PersonOut | null>(null);
   const [pError, setPError] = useState<string | null>(null);
   const [pRefused, setPRefused] = useState<unknown>(null); // a 409 or 404 on save: shown as a notice, the typed text stays
-  const pAttempt = useRef<PersonIn | null>(null);
   const editP = (p: PersonOut | null) => { setForm({ id: p?.id ?? null, version: p?.version, body: p ? { name: p.name, email: p.email, phone: p.phone, pager: p.pager, role: p.role, is_me: p.is_me } : { ...EMPTY, is_me: !me } }); setPError(null); setPRefused(null); setRemoving(null); setRError(null); };
   const setP = (patch: Partial<PersonIn>) => { setForm(f => f && { ...f, body: { ...f.body, ...patch } }); setPError(null); };
   const [busyP, setBusyP] = useState(false);
@@ -64,16 +63,15 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const sendP = async (id: string | null, body: PersonIn, version?: string) => {
     if (sending.current) return;
     sending.current = true; setBusyP(true); setPRefused(null);
-    pAttempt.current = body;
     try { await (id ? updatePerson(id, { ...body, version }) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) {
       if (isChanged(err) || isGone(err)) { setPRefused(err); onChanged("people"); } else setPError(failure(err));
     } finally { sending.current = false; setBusyP(false); }
   };
-  const saveP = async () => {
+  const saveP = async (version = form?.version) => {
     if (!form) return;
     const body = { ...form.body, name: form.body.name.trim(), email: form.body.email.trim(), phone: form.body.phone.trim(), pager: form.body.pager.trim(), role: form.body.role.trim() };
     if (!body.name) return setPError("Type the person's name.");
-    await sendP(form.id, body, form.version);
+    await sendP(form.id, body, version);
   };
   const dropP = async (p: PersonOut) => { try { await removePerson(p.id); setRemoving(null); setForm(null); onChanged("people"); addBtn.current?.focus({ preventScroll: true }); } catch (err) { setRError(failure(err)); } };
   const editing = form?.id ? people.find(p => p.id === form.id) : undefined;
@@ -87,7 +85,6 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const [ptoId, setPtoId] = useState<string | null>(null);
   const [ptoVersion, setPtoVersion] = useState<string | undefined>();
   const [oRefused, setORefused] = useState<unknown>(null);
-  const oAttempt = useRef<{ kind: PtoKind; start_date: string; end_date: string; note: string } | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [pickEnd, setPickEnd] = useState(false);
   const [dropping, setDropping] = useState<PtoOut | null>(null);
@@ -108,18 +105,17 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
   const clash = candidate && !overlap ? ptoClashes(rota, [candidate], me!.id, zone).filter(c => c.end > now)[0] : undefined;
   const [busyO, setBusyO] = useState(false);
   const sendingO = useRef(false);
-  const sendO = async (body: NonNullable<typeof oAttempt.current>, version?: string) => {
+  const sendO = async (body: { kind: PtoKind; start_date: string; end_date: string; note: string }, version?: string) => {
     if (sendingO.current) return;
     sendingO.current = true; setBusyO(true); setORefused(null);
-    oAttempt.current = body;
     try { await (ptoId ? updatePto(ptoId, { ...body, version }) : addPto(body)); resetO(); onChanged("pto"); } catch (err) {
       if (isChanged(err) || isGone(err)) { setORefused(err); onChanged("pto"); } else setOError(failure(err));
     } finally { sendingO.current = false; setBusyO(false); }
   };
-  const saveO = async () => {
+  const saveO = async (version = ptoVersion) => {
     if (!me) return setOError("Mark yourself as Me in the people list first.");
     if (!range) return setOError("Pick the first and the last day off.");
-    await sendO({ kind, start_date: from, end_date: to, note: note.trim() }, ptoVersion);
+    await sendO({ kind, start_date: from, end_date: to, note: note.trim() }, version);
   };
   const livePto = ptoId ? pto.find(x => x.id === ptoId) : undefined;
   const oGone = !!ptoId && !livePto;
@@ -205,7 +201,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
           </section>
 
           {form && !needs && (
-            <Panel label={form.id ? "Edit person" : "Add person"} title={form.id ? "Edit person" : "Add person"} onClose={() => setForm(null)} onSubmit={() => void saveP()} onEdit={() => setPError(null)} busy={busyP || pGone} error={pError ? { text: pError } : null}
+            <Panel label={form.id ? "Edit person" : "Add person"} title={form.id ? "Edit person" : "Add person"} onClose={() => setForm(null)} onSubmit={() => void saveP()} onEdit={() => setPError(null)} busy={busyP} error={pError ? { text: pError } : null}
               footer={<>
                 {editing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} data-keep onClick={() => { setRError(null); setForm(null); setRemoving(editing); }}>Remove person</button>}
                 <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={() => setForm(null)}>Cancel</button>
@@ -213,7 +209,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
               </>}>
               <ChangedNotice error={pRefused} busy={busyP}
                 onLoad={() => { if (editing) editP(editing); }}
-                onKeep={() => { if (form.id && pAttempt.current) void sendP(form.id, pAttempt.current, editing?.version); }} />
+                onKeep={() => void saveP(editing?.version)} />
               <GoneNotice on={pGone || isGone(pRefused)} onClose={() => setForm(null)} />
               <div className={css.grid2}>
                 <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={80} value={form.body.name} onChange={e => setP({ name: e.target.value })} /></div>
@@ -330,14 +326,14 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
 
 
           {offOpen && !needs && (
-            <Panel label={ptoId ? "Edit days off" : "Add days off"} title={ptoId ? "Edit days off" : "Add days off"} onClose={resetO} onSubmit={() => void saveO()} onEdit={() => setOError(null)} busy={busyO || oGone} error={oError ? { text: oError } : null}
+            <Panel label={ptoId ? "Edit days off" : "Add days off"} title={ptoId ? "Edit days off" : "Add days off"} onClose={resetO} onSubmit={() => void saveO()} onEdit={() => setOError(null)} busy={busyO} error={oError ? { text: oError } : null}
               footer={<>
                 <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={resetO}>Cancel</button>
                 <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me || busyO || oGone}>{ptoId ? "Save days off" : "Add days off"}</button>
               </>}>
             <ChangedNotice error={oRefused} busy={busyO}
               onLoad={() => { if (livePto) editO(livePto); }}
-              onKeep={() => { if (oAttempt.current) void sendO(oAttempt.current, livePto?.version); }} />
+              onKeep={() => void saveO(livePto?.version)} />
             <GoneNotice on={oGone || isGone(oRefused)} onClose={resetO} />
             {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">

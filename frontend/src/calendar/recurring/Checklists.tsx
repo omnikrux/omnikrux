@@ -55,7 +55,6 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
   // The saved version this form started from: a refresh behind typed text never moves it or puts old text back.
   const [version, setVersion] = useState(existing?.version);
   const [refused, setRefused] = useState<unknown>(null);
-  const attempt = useRef<ChecklistIn>(form);
   const first = useRef(JSON.stringify(form));
   const guard = useDiscardGuard(JSON.stringify(form) !== first.current, onDone);
   const top = useRef<HTMLFormElement>(null);
@@ -81,7 +80,7 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
       setConfirm(false);
     } finally { setBusy(false); }
   };
-  const save = () => {
+  const save = (v = version) => {
     const problem = (field: string, text: string) => { setError({ field, text }); focusField(field); };
     if (!form.title.trim()) return problem("cl-title", "Give the checklist a name.");
     if (!Number.isInteger(s.due_after_days) || s.due_after_days < 0 || s.due_after_days > 90) return problem("cl-due", "Due after has to be a whole number from 0 to 90 days.");
@@ -92,8 +91,7 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
     const empty = form.steps.findIndex(x => !x.text.trim());
     if (empty >= 0) return problem(`cl-step-${empty}`, `Step ${empty + 1} is empty. Type it or remove it.`);
     const body = { ...form, title: form.title.trim(), label: form.label?.trim() || null, steps: form.steps.filter(x => x.text.trim()).map(x => ({ text: x.text.trim(), done: false })) };
-    attempt.current = body;
-    return run(() => (existing ? updateChecklist(existing.id, { ...body, version }) : createChecklist(body)));
+    return run(() => (existing ? updateChecklist(existing.id, { ...body, version: v }) : createChecklist(body)));
   };
 
   return (
@@ -158,7 +156,7 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
       <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do{s.due_after_days === 0 ? ", with no reminder (due the day they are made)" : ", reminder 1 day before the due date, 09:00"}</p>
       <ChangedNotice error={refused} busy={busy}
         onLoad={() => { const f = formOf(existing!); setForm(f); first.current = JSON.stringify(f); setVersion(existing!.version); setRefused(null); }}
-        onKeep={() => void run(() => updateChecklist(existing!.id, { ...attempt.current, version: existing!.version }))} />
+        onKeep={() => void save(existing!.version)} />
       <GoneNotice on={gone || isGone(refused)} onClose={onDone} />
       {error && <p id="panel-error" className={styles.err} role="alert">{error.text}</p>}
       {confirm && (

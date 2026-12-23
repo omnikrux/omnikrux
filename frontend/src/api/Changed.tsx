@@ -53,7 +53,7 @@ export const isGone = (e: unknown) => coded(e).status === 404;
 export function useLastSeen<T>(found: T | null | undefined, expected: boolean) {
   const last = useRef<T | null>(null);
   if (found) last.current = found;
-  return { seen: found ?? last.current, gone: expected && !found && !!last.current };
+  return { seen: found ?? (expected ? last.current : null), gone: expected && !found && !!last.current };
 }
 
 /**

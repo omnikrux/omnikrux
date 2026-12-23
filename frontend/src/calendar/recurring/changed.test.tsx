@@ -87,4 +87,11 @@ describe("Checklists and other people's changes", () => {
     expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Patch Tuesday mine");
     expect((screen.getByRole("button", { name: "Save checklist" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("New after looking at one starts empty, not from the one last seen", async () => {
+    await open();
+    await screen.findByLabelText("Checklist name");
+    await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+    await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe(""));
+  });
 });
