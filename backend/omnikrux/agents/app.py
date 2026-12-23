@@ -20,6 +20,7 @@ from fastapi.exceptions import HTTPException
 from pydantic import BaseModel, Field
 from starlette.requests import HTTPConnection
 
+from omnikrux.agents.home import BEGIN, END, INSTRUCTION_FILES, INSTRUCTIONS
 from omnikrux.agents.shell import Shell, ShellRefused, ShellUnreachable
 from omnikrux.appkit import (
     AppIdentity,
@@ -48,7 +49,7 @@ SETTLE_SECONDS = 60
 Program = Literal["claude-code", "codex"]
 
 SHELL_REFUSALS = {
-    "too_many": (409, "At most 3 sessions run at once. End one first."),
+    "too_many": (409, "At most 6 sessions run at once. End one first."),
     "not_installed": (409, "Install the program first."),
     "unknown_agent": (404, "There is no such program."),
     "not_found": (404, "That session has ended."),
@@ -196,6 +197,18 @@ async def status(request: Request) -> dict:
         out["agents"] = [{"id": a, "title": TITLES[a], **answer["agents"][a]} for a in TITLES]
         out["sessions"] = answer["sessions"]
     return out
+
+
+@router.get("/api/agents/instructions")
+async def instructions(request: Request) -> dict:
+    """What a program is told at the start: the one text the shell writes into its file."""
+    _admin(request)
+    return {
+        "text": INSTRUCTIONS,
+        "begin": BEGIN,
+        "end": END,
+        "files": {a: f"~/{'/'.join(INSTRUCTION_FILES[a])}" for a in TITLES},
+    }
 
 
 @router.post("/api/agents/claim", status_code=201)

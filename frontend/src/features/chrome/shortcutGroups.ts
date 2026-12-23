@@ -6,6 +6,10 @@ import { appliesTo, SHORTCUTS, type Shortcut, type ShortcutId } from "./shortcut
 const LABELS: Record<ShortcutId, string> = {
   apps: `Switch app (${APPS.filter(a=>a.key).map(a=>`${a.label} ${a.key}`).join(", ")})`,
   assistant: "Open or minimize the OmniKrux assistant",
+  terminal: "Open or minimize the agent terminal window",
+  splitRight: "Agent terminal: split the pane to the right",
+  splitDown: "Agent terminal: split the pane downward",
+  nextPane: "Agent terminal: go to the next pane",
   newTab: "New tab",
   closeTab: "Close tab",
   nextTab: "Next tab",
@@ -108,7 +112,7 @@ const LABELS: Record<ShortcutId, string> = {
 
 export type ShortcutGroup = readonly [title: string, rows: readonly (Shortcut & { label: string })[]];
 
-const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts", email: "Email", calendar: "Calendar" };
+const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs", row: "Table", global: "Anywhere", logs: "Logs", dock: "Dock", monitoring: "Monitoring", dashboard: "Dashboards", explore: "Explore", alerts: "Alerts", email: "Email", calendar: "Calendar", agents: "Agent terminal" };
 
 /**
  * The "?" sheet: every group, each with its shortcuts; `kindKey` narrows the row keys to that kind's.
@@ -121,10 +125,10 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
   const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "audit", "settings"].includes(app!);
-  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
+  const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : app === "agents" ? ["shell", "agents", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
-  const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
-    ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
+  const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (s.id !== "terminal" || !installed || installed.includes("agents")) && (plain
+    ? scope === "email" || scope === "calendar" || scope === "agents" || s.id === "terminal" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
     : !monitoring || !["moveKind", "kinds", "palette", "filter", "newYaml", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
   const label = (s: Shortcut) => ({ ...s, label: s.id === "apps" && installed ? `Switch app (${APPS.filter((a) => a.key && (!HUB_RUN.has(a.id) || installed.includes(a.id))).map((a) => `${a.label} ${a.key}`).join(", ")})` : LABELS[s.id] });

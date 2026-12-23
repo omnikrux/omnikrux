@@ -80,3 +80,8 @@ def test_the_shell_image_holds_no_omnikrux_code_but_its_server():
     assert "JOIN_KEY" not in shell
     assert "USER 10001:10001" in shell
     assert "JOIN_KEY" not in stage("agents")
+
+
+def test_the_app_image_holds_the_text_it_serves():
+    # app.py imports home.py for the instructions text, so the image must carry it.
+    assert "agents/home.py" not in stage("agents")

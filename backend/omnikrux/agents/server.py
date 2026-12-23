@@ -30,16 +30,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 try:  # the image runs this file next to home.py; tests import the package
-    from home import RELAY_PORT, Refused, connected, wipe_home, write_mcp
+    from home import RELAY_PORT, Refused, connected, wipe_home, write_instructions, write_mcp
 except ImportError:
-    from omnikrux.agents.home import RELAY_PORT, Refused, connected, wipe_home, write_mcp
+    from omnikrux.agents.home import (
+        RELAY_PORT,
+        Refused,
+        connected,
+        wipe_home,
+        write_instructions,
+        write_mcp,
+    )
 
 log = logging.getLogger("agents-shell")
 
 PORT = 7681
 HOME = Path(os.environ.get("HOME", "/home/agent"))
 KEEP_BYTES = 256 * 1024
-MAX_SESSIONS = 3
+MAX_SESSIONS = 6
 # shortcut: a free-space floor, not a quota on agents-home; a real quota needs xfs pquota
 DISK_FLOOR = 1024**3
 LEFT_FOR = 8 * 3600  # seconds a session runs on with nobody watching
@@ -205,6 +212,8 @@ class Server:
         command = ["sh", "-c", spec["install"]] if install else spec["run"]
         if not install and shutil.which(command[0], path=_env()["PATH"]) is None:
             raise Refused("not_installed")
+        if not install and agent != "shell":
+            write_instructions(HOME, agent)
         session = Session(agent, command)
         self.sessions[session.id] = session
         try:

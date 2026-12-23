@@ -29,6 +29,7 @@ import { anyGrant, canDo, useAnyGrant, useCan } from "../../api/useCan";
 import { HUB_ONLY, wantsPage } from "../settings/pages";
 import { usePeople } from "../settings/access/data";
 import { useHubApps, type HubApp } from "./hubApps";
+import { setTermWin, toggleTerminal, usePhone, useTermWin } from "./terminalWin";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
@@ -96,6 +97,7 @@ const NoticeBell = lazy(() => import("./NoticeBell").then(m => ({ default: m.Not
 // Alt+A and the palette tell the pill by event, so the stores load with it and not at startup.
 const askAssistant = (what: "toggle" | "open") => window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: what }));
 const Assistant = lazy(() => import("../../assistant/Launcher"));
+const TerminalWindow = lazy(() => import("./TerminalLauncher"));
 const AuditView = lazy(() => import("../audit/AuditView").then(m => ({ default: m.AuditView })));
 const TodayView = lazy(() => import("../today/TodayView").then(m => ({ default: m.TodayView })));
 const SettingsView = lazy(() => import("../settings/SettingsView").then(m => ({ default: m.SettingsView })));
@@ -117,6 +119,7 @@ export function Shell() {
   const [palette, setPalette] = useState<PaletteMode | null>(null);
   const clusters = useClusters(ws.app === "kubernetes" || palette !== null).data ?? [];
   const isAdmin = useCan("omnikrux", "admin");
+  const termWin = useTermWin(), phoneTerm = usePhone();
   const hub = useHubApps();
   const ids = hub.data?.apps.map(a => a.id);
   const kindsQuery = useKinds(ws.app === "kubernetes", !!ids?.includes("kubernetes"));
@@ -358,6 +361,8 @@ export function Shell() {
     // Monitoring's tab keys work from its search box too (it is focused on a new Home tab).
     const tabKey = monitoring && (["newTab", "closeTab", "nextTab", "previousTab"] as const).some((id) => pressed(id, e));
     const app = appForKey(e);
+    // Ctrl and the backquote key reach the agent terminal from anywhere, a terminal's own keyboard included.
+    if (isAdmin && appById("agents") && !phoneTerm && !e.shiftKey && pressed("terminal", e)) { e.preventDefault(); toggleTerminal(); return; }
     // The app keys work from an input too (Monitoring's search box holds focus on a new Home tab), but
     // not when the key types a character, as Mac Option+digit does. Editors keep every key.
     if (!pageKey(e, tabKey || (app !== undefined && /^\d$/.test(e.key) && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)))) return;
@@ -442,7 +447,7 @@ export function Shell() {
                         ))}
                       </div>
                     </>
-                  ) : infra ? (() => { const Infra = Entry as ComponentType<Record<string, never>>; return <Infra />; })() : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
+                  ) : infra ? (() => { const Infra = Entry as ComponentType<Record<string, unknown>>; return <Infra {...(current === "agents" && { place: "page", where: phoneTerm ? "page" : termWin.where, canWindow: !phoneTerm, onWhere: (where: "page" | "window") => setTermWin({ where, mode: "normal" }), onShow: () => setTermWin({ mode: "normal" }) })} />; })() : calendar ? (() => { const Calendar = Entry as ComponentType<{ onOpenSettings(section?: "mail-accounts" | "channels"): void }>; return <Calendar onOpenSettings={openSettings} />; })() : monitoring ? (() => { const Monitoring = Entry as ComponentType<MonitoringAppProps>; return <Monitoring {...monitoringProps} />; })() : (() => { const Email = Entry as ComponentType<{ onOpenSettings(section?: string): void; onOpenAppSettings(): void }>; return <Email onOpenSettings={openSettings} onOpenAppSettings={() => openAppSettings("email")} />; })()} />
               )
             ) : current === "today" ? (
               <ViewBoundary key="today" label="Today">
@@ -467,6 +472,7 @@ export function Shell() {
           </div>
         </div>
       </div>
+      {!!appById("agents") && isAdmin && termWin.where === "window" && !phoneTerm && <Suspense fallback={null}><TerminalWindow app={appById("agents")!} stack={listedApp("assistant")} onRetry={() => retryApp("agents")} /></Suspense>}
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <Suspense fallback={null}><AllShortcuts kind={kind} app={current} installed={hubApps?.map(a => a.id)} onClose={() => setHelp(false)} /></Suspense>}
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
