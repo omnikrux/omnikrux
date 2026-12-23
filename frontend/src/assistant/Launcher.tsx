@@ -48,16 +48,20 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     refetchInterval: q => (q.state.status === "success" && !q.state.data?.configured ? 30_000 : false) });
   const configured = status.data?.configured === true;
   const waiting = useQuery({
-    queryKey: ["assistant", "proposals"], enabled: configured, retry: false, refetchInterval: 30_000,
+    queryKey: ["assistant", "proposals"], enabled: status.isSuccess, retry: false, refetchInterval: 30_000,
     queryFn: ({ signal }) => getJson<Proposal[] | { proposals: Proposal[] }>("/api/assistant/proposals", signal),
   });
   useEffect(() => {
     const d = waiting.data;
-    put({ proposals: configured && d ? (Array.isArray(d) ? d : d.proposals) : [] });
-  }, [waiting.data, configured]);
+    put({ proposals: d ? (Array.isArray(d) ? d : d.proposals) : [] });
+  }, [waiting.data]);
+  // Changes prepared by the person's own agent can be reviewed with no model connected. The window then stays until it is closed, even after the last change is applied.
+  const latch = useRef(false);
+  latch.current = count > 0 || (latch.current && win.mode !== "min");
+  const usable = configured || latch.current;
   // Alt+A and the palette entry (Shell) arrive as an event; until a provider exists an admin goes to its setup and others get nothing.
   const ready = useRef(0);
-  ready.current = configured ? 1 : admin ? 2 : 0;
+  ready.current = usable ? 1 : admin ? 2 : 0;
   // A person who cannot set it up is told once, where they look for it (the key or the search entry), not by a pill that stays.
   const [told, setTold] = useState(false);
   const answered = useRef(false);
@@ -81,7 +85,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     return () => window.removeEventListener("hashchange", open);
   }, []);
   // A dialog or review sheet is open: the window waits as its pill (D26), then comes back. Throttled to a frame.
-  const open = configured && win.mode !== "min";
+  const open = usable && win.mode !== "min";
   useEffect(() => {
     if (!open) return;
     let frame = 0;
@@ -94,17 +98,17 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   }, [open]);
   const phone = useSyncExternalStore(watchPhone, isPhone), bar = useSyncExternalStore(watchBar, isBar);
   if (!(configured || status.isSuccess || (admin && status.isFetched))) return null;
-  const framed = configured && win.mode !== "min";
+  const framed = usable && win.mode !== "min";
   // A held window stays mounted but hidden, so a running answer and the typed text survive a dialog.
   // A person with the grant but no provider and no admin role can only be told to ask one.
-  if (!configured && !admin) return !told ? null : <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
+  if (!usable && !admin) return !told ? null : <p className={s.pill} role="status" data-phone={phone || undefined}><Icon name="assistant" /><span className={s.name}>The assistant is not set up. Ask an admin.</span></p>;
   const frame = framed && <Suspense fallback={null}><div hidden={hold}><Frame phone={phone} /></div></Suspense>;
   return (<>
     {frame}
-    {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={configured ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
-      aria-label={configured ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
-      <Icon name="assistant" /><span className={s.name}>{configured ? "Assistant" : "Set up the assistant"}</span>
-      {configured && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
+    {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={usable ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
+      aria-label={usable ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
+      <Icon name="assistant" /><span className={s.name}>{usable ? "Assistant" : "Set up the assistant"}</span>
+      {usable && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
       {count > 0 && <span className={s.wait} role="status"><i className={s.dot} aria-hidden="true" />{count} {count === 1 ? "change" : "changes"} waiting</span>}
     </button>}
   </>);

@@ -45,7 +45,8 @@ it("shows the connection token once, with the setup filled in", async () => {
   fireEvent.change(await screen.findByRole("textbox", { name: /^Name/ }), { target: { value: "Laptop Claude Code" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   const setup = await screen.findByLabelText("Setup");
-  expect(setup.textContent).toContain("claude mcp add --transport http omnikrux");
+  expect(setup.textContent).toContain("claude mcp add --scope user --transport http omnikrux");
+  expect(screen.getByText(/Using omnikrux, which pods are failing\?/)).toBeTruthy();
   expect(setup.textContent).toContain("Bearer okx_secret_value");
   expect(post).toHaveBeenCalledWith("/api/hub/my-tokens", { name: "Laptop Claude Code", expires_in_days: 90 });
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -187,4 +188,26 @@ it("someone who is not an administrator is told who can add a server on your own
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Add a provider" }));
   expect(await screen.findByText(/only an administrator can add one on your own network/)).toBeTruthy();
+});
+
+it("an admin adding Ollama for only me still sends where it runs", async () => {
+  broken.personal = true;
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Ollama/);
+  fireEvent.change(dlg.getByRole("combobox", { name: /^For/ }), { target: { value: "personal" } });
+  expect(dlg.getByRole("radio", { name: /On this machine/ })).toBeTruthy();
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ scope: "personal", local: true, on_network: true })));
+});
+
+it("a member who is not an admin is told an administrator is needed and sends no network reach", async () => {
+  can.mockReturnValue(false); broken.personal = true;
+  post.mockResolvedValue({});
+  page();
+  const dlg = await open(/Ollama/);
+  expect(dlg.getByText(/has to be added by an administrator/)).toBeTruthy();
+  expect(dlg.queryByRole("radio", { name: /On this machine/ })).toBeNull();
+  fireEvent.click(dlg.getByRole("button", { name: "Add and check" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/assistant/providers", expect.objectContaining({ local: false, on_network: false })));
 });

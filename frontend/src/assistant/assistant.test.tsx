@@ -10,9 +10,11 @@ import { parseHash } from "../route";
 
 let status: { configured: boolean } | Error = { configured: true };
 let admin = true;
+const one = { id: "p1", app: "kubernetes", kind: "x", title: "Scale" };
+let waiting: unknown[] = [one];
 vi.mock("../api/http", () => ({ HttpError: class extends Error {}, getJson: vi.fn(async (url: string) => {
   if (url.endsWith("/status")) { if (status instanceof Error) throw status; return status; }
-  return { proposals: [{ id: "p1", app: "kubernetes", kind: "x", title: "Scale" }] };
+  return { proposals: waiting };
 }) }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [] } }) }));
 vi.mock("../api/useCan", () => ({ canDo: () => admin }));
@@ -20,7 +22,7 @@ vi.mock("./Body", () => ({ default: () => null }));
 vi.mock("../features/shell/apps", () => ({ appName: (id: string) => id }));
 
 const reset = () => { put({ base: null, detail: null, proposals: [], win: { mode: "min" }, hold: false }); localStorage.clear(); location.hash = ""; };
-beforeEach(() => { reset(); status = { configured: true }; admin = true; });
+beforeEach(() => { reset(); status = { configured: true }; admin = true; waiting = [one]; });
 afterEach(() => { cleanup(); reset(); });
 
 const pr = (id: string, app: string, ref?: Proposal["ref"]): Proposal => ({ id, app, kind: "k", title: id, ref });
@@ -66,7 +68,7 @@ it("routes #/settings/assistant", () => {
 });
 
 it("shows admins 'Set up the assistant' when nothing is configured, others nothing", async () => {
-  status = { configured: false };
+  status = { configured: false }; waiting = [];
   launcher();
   expect(await screen.findByRole("button", { name: "Set up the assistant" })).toBeTruthy();
   cleanup();
@@ -77,7 +79,7 @@ it("shows admins 'Set up the assistant' when nothing is configured, others nothi
 });
 
 it("sends an admin to the setup page when Alt+A or the palette asks before a provider exists", async () => {
-  status = { configured: false };
+  status = { configured: false }; waiting = [];
   launcher();
   await screen.findByRole("button", { name: "Set up the assistant" });
   location.hash = "";
@@ -152,7 +154,7 @@ it("keeps the window mounted, hidden, while a dialog is open", async () => {
 });
 
 it("shows a person who cannot set it up no pill, and the sentence where they look for the assistant", async () => {
-  status = { configured: false }; admin = false;
+  status = { configured: false }; admin = false; waiting = [];
   launcher();
   expect(screen.queryByText("The assistant is not set up. Ask an admin.")).toBeNull();
   // the key is pressed until the status answer is in
@@ -184,4 +186,29 @@ it("a change card compares by position, and says where the change sits", () => {
   // identical, and a create
   expect(differing("same", "same")).toMatchObject({ removed: [], added: [] });
   expect(differing("", "a\nb")).toMatchObject({ removed: [], added: ["a", "b"] });
+});
+
+it("with no model and changes waiting, the pill counts them for anyone and opens the window; it stays after the last one is gone", async () => {
+  status = { configured: false }; admin = false; waiting = [one, { ...one, id: "p2" }];
+  launcher();
+  const pill = await screen.findByRole("button", { name: /Open the assistant/ });
+  expect((await screen.findByText("2 changes waiting"))).toBeTruthy();
+  fireEvent.click(pill);
+  expect(get("win").mode).toBe("normal");
+  expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
+  act(() => { put({ proposals: [] }); });
+  expect(screen.getByRole("dialog", { name: "Assistant" })).toBeTruthy();
+});
+
+it("with no model and nothing waiting, an admin is still sent to setup and a link to #/assistant shows no window", async () => {
+  status = { configured: false }; waiting = [];
+  launcher();
+  await screen.findByRole("button", { name: "Set up the assistant" });
+  expect(screen.queryByRole("dialog", { name: "Assistant" })).toBeNull();
+});
+
+it("opens from #/assistant when no model is connected and a change waits", async () => {
+  status = { configured: false }; admin = false; waiting = [one]; location.hash = "#/assistant";
+  launcher();
+  expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
 });

@@ -22,7 +22,7 @@ interface Tok { id: string; name: string; expires_at: string; revoked_at: string
 /** The setup for one client with the address and token filled in, and the one line on where it goes. */
 export function setup(client: Client, url: string, token: string): { where: string; text: string } {
   switch (client) {
-    case "claude-code": return { where: "Run this in a terminal on the computer where you use Claude Code.", text: `claude mcp add --transport http omnikrux ${url} --header "Authorization: Bearer ${token}"` };
+    case "claude-code": return { where: "Run this in a terminal on the computer where you use Claude Code.", text: `claude mcp add --scope user --transport http omnikrux ${url} --header "Authorization: Bearer ${token}"` };
     case "codex": return { where: "Add the entry to ~/.codex/config.toml, and set the variable in the shell that starts Codex.", text: `[mcp_servers.omnikrux]\nurl = "${url}"\nbearer_token_env_var = "OMNIKRUX_TOKEN"\n\n# in your shell:\nexport OMNIKRUX_TOKEN=${token}` };
     case "vscode": return { where: "Save this as .vscode/mcp.json in your project, then start the server in Copilot agent mode.", text: JSON.stringify({ servers: { omnikrux: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2) };
     default: return { where: "Any MCP client that speaks streamable HTTP takes the address and this header.", text: `${url}\nAuthorization: Bearer ${token}` };
@@ -33,6 +33,10 @@ export function setup(client: Client, url: string, token: string): { where: stri
 const APPS: [string, string][] = [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["infra", "Cloud"], ["secops", "Security"], ["compliance", "Compliance"], ["email", "Email"], ["calendar", "Calendar"]];
 /** Mail, calendar and changes start off, as the server gives them to a new agent. */
 const STARTING = APPS.filter(([a]) => a !== "email" && a !== "calendar").map(([a]) => `read:${a}`);
+
+/** A first question for the first app this person can read, so the agent is never sent to an app they do not have. */
+const FIRST: Record<string, string> = { kubernetes: "which pods are failing?", monitoring: "which alerts are firing?", infra: "what cloud resources do I have?", secops: "what are the most serious security findings?", compliance: "which controls are failing?", email: "what mail came in today?", calendar: "what is on my calendar today?" };
+export const firstQuestion = (grants: Parameters<typeof canDo>[0]) => { const a = APPS.find(([k]) => canDo(grants, k, "viewer")); return `Using omnikrux, ${a ? FIRST[a[0]] : "what can you read for me?"}`; };
 
 /** The new switches after one is flipped, in the form the server stores them. */
 export function flipped(groups: string[], key: string, on: boolean): string[] {
@@ -113,6 +117,7 @@ export function Connect() {
       {guide ? <div role="status">
         <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
         <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
+        <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{firstQuestion(me?.grants ?? [])}</q> <CopyButton className={h.btn} text={firstQuestion(me?.grants ?? [])} label="Copy question" /></p>
         <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
       </div> : <form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
         <fieldset className={x.seg} role="radiogroup"><legend>Agent <HelpTip label="About the agent sign-in">It signs in to your own account on your own computer. OmniKrux never sees that sign-in.</HelpTip></legend>
