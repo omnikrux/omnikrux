@@ -1,20 +1,24 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { Head } from "../parts";
 import s from "../Secops.module.css";
 import i from "./Images.module.css";
 import type { SigningView } from "./model";
 
-type Props = { value: SigningView; canEdit: boolean; busy: boolean; error: string | null; onSave: (next: Pick<SigningView, "identities" | "keys">, done?: () => void) => void };
+type Save = Pick<SigningView, "identities" | "keys"> & { version?: string };
+/** `changed` is the raw save error: a "changed by someone else" refusal shows its notice, and `onLoad` shows the saved list. */
+type Props = { value: SigningView; canEdit: boolean; busy: boolean; error: string | null; changed?: unknown; onLoad?: () => void; onSave: (next: Save, done?: () => void) => void };
 
 /** Who counts as "ours" when an image is signed. The defaults come from the connected orgs and cannot be removed. */
-export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) {
+export function SigningSettings({ value, canEdit, busy, error, changed, onLoad, onSave }: Props) {
   const [issuer, setIssuer] = useState("");
   const [identity, setIdentity] = useState("");
   const [name, setName] = useState("");
   const [pem, setPem] = useState("");
   const [bad, setBad] = useState<string | null>(null);
-  const save = (n: Partial<Pick<SigningView, "identities" | "keys">>, done?: () => void) => onSave({ identities: value.identities, keys: value.keys, ...n }, done);
+  const save = (n: Partial<Pick<SigningView, "identities" | "keys">>, done?: () => void) => // The list as it was read goes back with its stamp: if someone changed it meanwhile the save is refused, not merged.
+    onSave({ identities: value.identities, keys: value.keys, ...(value.version !== undefined ? { version: value.version } : {}), ...n }, done);
   const addIdentity = () => {
     try { new RegExp(identity); } catch { setBad("That identity is not a valid pattern."); return; }
     setBad(null); save({ identities: [...value.identities, { name: identity.trim().slice(0, 100), issuer: issuer.trim(), identity: identity.trim() }] }, () => { setIssuer(""); setIdentity(""); });
@@ -30,6 +34,11 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
     setGone({ ...gone, tried: true });
     save(gone.kind === "keys" ? { keys: value.keys.filter(k => k.name !== gone.id) } : { identities: value.identities.filter(d => d.identity + d.issuer !== gone.id) }, () => setGone(null));
   };
+  const notice = useRef<HTMLDivElement>(null);
+  // The sheet gives focus back to its Remove button when it closes: the notice is where the person must look.
+  useEffect(() => { if (isChanged(changed)) { setGone(null); setTimeout(() => notice.current?.querySelector<HTMLElement>("[role=alert]")?.focus(), 0); } }, [changed]);
+  // After loading the saved list the notice is gone: focus goes back into the forms.
+  const load = () => { onLoad?.(); setTimeout(() => { const f = notice.current?.parentElement?.querySelector<HTMLElement>("form input"); if (!document.activeElement || document.activeElement === document.body) f?.focus(); }, 400); };
   const off = !canEdit || busy;
   return (
     <>
@@ -67,6 +76,7 @@ export function SigningSettings({ value, canEdit, busy, error, onSave }: Props) 
           <div><button type="submit" className="okx-btn okx-btn--sm" disabled={off || !name.trim() || !pem.trim()}>Add key</button></div>
         </form>
       )}
+      <div ref={notice}><ChangedNotice error={changed} busy={busy} onLoad={load} /></div>
       {(bad || error) && <p className={s.err} role="alert">{bad ?? error}</p>}
       {gone && <ReviewSheet title={gone.title} busy={busy} confirmLabel={gone.button} danger error={gone.tried && error} onConfirm={remove} onCancel={() => setGone(null)}
         facts={[["What changes", gone.what], ["Can it be undone", "Yes. Add it again."]]} />}

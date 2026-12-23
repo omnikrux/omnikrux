@@ -74,7 +74,7 @@ describe("Grafana connections on the Sources page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const patch = api.requests.find((r) => r.method === "PATCH");
     expect(patch?.url).toBe("/api/monitoring/grafana/g1");
-    expect(patch?.body).toEqual({ name: "Main Grafana", url: "http://grafana.example.invalid:3000", auth: { type: "bearer" } });
+    expect(patch?.body).toEqual({ name: "Main Grafana" }); // only what changed: the address and the token are left alone
     expect(api.state.transfer.grafana[0].auth.has_token).toBe(true);
     // Back on the Edit button it came from.
     await frame();

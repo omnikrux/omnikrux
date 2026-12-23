@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HttpError } from "../../api/http";
 import { CodePage } from "../code/CodePage";
 import { codeRows, imageDetail, imageRows, noFixDetail, searchView, signing } from "./fixtures";
 import { ImagePage } from "./ImagePage";
@@ -121,6 +122,26 @@ describe("RegistryForm", () => {
   });
 });
 
+describe("RegistryForm edit", () => {
+  it("sends only what was changed, and the token only when typed", () => {
+    const onSave = vi.fn();
+    render(<RegistryForm busy={false} error={null} initial={{ kind: "harbor", name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci" }} onSave={onSave} onCancel={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("User name"), { target: { value: "robot$new" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    expect(onSave).toHaveBeenCalledWith({ username: "robot$new", token: undefined });
+  });
+  it("a refresh behind the form does not change what counts as changed", () => {
+    const onSave = vi.fn();
+    const first = { kind: "harbor" as const, name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci" };
+    const props = { busy: false, error: null, onSave, onCancel: vi.fn() };
+    const { rerender } = render(<RegistryForm {...props} initial={first} />);
+    rerender(<RegistryForm {...props} initial={{ ...first, username: "robot$other" }} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "acme 2" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    expect(onSave).toHaveBeenCalledWith({ name: "acme 2", token: undefined });
+  });
+});
+
 describe("SigningSettings", () => {
   it("lists defaults without a remove button and removes an added identity", () => {
     const onSave = vi.fn();
@@ -130,6 +151,25 @@ describe("SigningSettings", () => {
     expect(onSave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Remove identity" }));
     expect(onSave).toHaveBeenCalledWith({ identities: [], keys: signing.keys }, expect.any(Function));
+  });
+  it("sends the list's stamp with a save, and shows the notice (and keeps typed text) when someone changed it first", () => {
+    const onSave = vi.fn(), onLoad = vi.fn();
+    const stamped = { ...signing, version: "abc123" };
+    const { rerender } = render(<SigningSettings value={stamped} canEdit busy={false} error={null} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("Issuer"), { target: { value: "https://gitlab.com" } });
+    fireEvent.change(screen.getByLabelText("Identity pattern"), { target: { value: "^https://gitlab.com/acme/" } });
+    // a background refresh with the same list does not clear what was typed or move the stamp
+    rerender(<SigningSettings value={{ ...stamped }} canEdit busy={false} error={null} onSave={onSave} />);
+    expect((screen.getByLabelText("Identity pattern") as HTMLInputElement).value).toBe("^https://gitlab.com/acme/");
+    fireEvent.click(screen.getByRole("button", { name: "Add identity" }));
+    expect(onSave.mock.calls[0][0].version).toBe("abc123");
+    const gone = new HttpError(409, "This was changed by someone else since you opened it.", "changed");
+    rerender(<SigningSettings value={stamped} canEdit busy={false} error={null} changed={gone} onLoad={onLoad} onSave={onSave} />);
+    expect(screen.getByText(/changed by someone else/)).toBeTruthy();
+    expect((screen.getByLabelText("Identity pattern") as HTMLInputElement).value).toBe("^https://gitlab.com/acme/");
+    fireEvent.click(screen.getByRole("button", { name: "Load the saved one" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load it" }));
+    expect(onLoad).toHaveBeenCalled();
   });
   it("rejects a bad pattern or a pasted private key, and hides the forms from non-admins", () => {
     const onSave = vi.fn();

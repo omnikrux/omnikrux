@@ -62,6 +62,8 @@ export interface SourcePatch {
   auth?: AuthIn | null;
   headers?: HeaderIn[] | null;
   ca_pem?: string | null;
+  /** What the form opened with; the server checks it only when `headers` is sent. */
+  version?: string;
 }
 
 export interface AuthOut {
@@ -113,6 +115,8 @@ export interface SourceOut {
   created_by_project_id: string | null;
   used_by: ProjectRefOut[];
   health: HealthOut;
+  /** The stamp of the header names, to send back with a change of the headers. */
+  version?: string;
   created_at: string;
   updated_at: string;
   /** Whether OmniKrux installed the tool it reaches (Monitoring tools); left out reads as no. */
@@ -230,6 +234,8 @@ export interface GroupOut {
   id: string;
   name: string;
   project_ids: string[];
+  /** The project list's stamp: sent back with a save so a change made meanwhile is noticed. */
+  version?: string;
   created_at: string;
   updated_at: string;
 }
@@ -243,6 +249,7 @@ export interface GroupIn {
 export interface GroupPatch {
   name?: string | null;
   project_ids?: string[] | null;
+  version?: string | null;
 }
 
 /** A saved dashboard, or (`ready_made`) a project's ready-made view, generated on request. */

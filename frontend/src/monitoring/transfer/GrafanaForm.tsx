@@ -145,7 +145,17 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
         reach: "cluster", ...(typed ? { name: typed } : {}), cluster_id, namespace, service, port, scheme,
         ...(preset?.path_prefix ? { path_prefix: preset.path_prefix } : {}), auth: { type: "none" },
       };
-      const patch: GrafanaPatch = { ...(typed ? { name: typed } : {}), cluster_id, namespace, service, port, scheme };
+      // Only what was changed goes, so a save never puts back what someone else saved meanwhile.
+      const all = !initial || plain.reach !== start.reach;
+      const differs = (now: string | boolean, was: string | boolean) => all || now !== was;
+      const patch: GrafanaPatch = {
+        ...(typed ? { name: typed } : {}), ...(all ? { reach: "cluster" as const } : {}),
+        ...(differs(plain.clusterId, start.clusterId) ? { cluster_id } : {}),
+        ...(differs(plain.namespace.trim(), start.namespace) ? { namespace } : {}),
+        ...(differs(plain.service.trim(), start.service) ? { service } : {}),
+        ...(differs(plain.port.trim(), start.port) ? { port } : {}),
+        ...(differs(plain.https, start.https) ? { scheme } : {}),
+      };
       return { body, patch };
     }
     const url = plain.url.trim();
@@ -165,7 +175,13 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
       ...(preset?.path_prefix ? { path_prefix: preset.path_prefix } : {}), auth,
     };
     // A secret left out keeps the stored one while the sign-in stays the same.
-    const patch: GrafanaPatch = { ...(typed ? { name: typed } : {}), url, auth };
+    const all = !initial || plain.reach !== start.reach;
+    const authSame = !all && password === "" && token === "" && authType === start.authType
+      && plain.username.trim() === start.username;
+    const patch: GrafanaPatch = {
+      ...(typed ? { name: typed } : {}), ...(all ? { reach: "url" as const } : {}),
+      ...(all || url !== start.url ? { url } : {}), ...(authSame ? {} : { auth }),
+    };
     return { body, patch };
   }
 

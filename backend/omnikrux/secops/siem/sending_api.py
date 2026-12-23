@@ -19,6 +19,7 @@ from omnikrux.secops.models import SiemDestination, SiemQueued, new_id
 from omnikrux.secops.router import WRITE, audited, fail, refuse_cross_origin
 from omnikrux.secops.siem import sending
 from omnikrux.security.identity import role_check
+from omnikrux.stamp import guard
 
 ADDRESS = frozenset({"url", "dce_url", "host", "port", "tenant_id"})
 ADMIN = frozenset({"/api/secops/siem/destinations", "/api/secops/siem/destinations/{dest_id}",
@@ -43,10 +44,17 @@ class DestBody(BaseModel):
     secret: dict[str, Value] = {}
 
 
+class SendPatch(BaseModel):
+    findings: bool | None = None
+    audit: bool | None = None
+
+
 class DestPatch(BaseModel):
+    """Only what the person changed: what is left out keeps what is stored (X150c)."""
+
     name: Name | None = None
     enabled: bool | None = None
-    send: Send | None = None
+    send: SendPatch | None = None
     config: dict[str, str | int | None] | None = None
     secret: dict[str, Value] | None = None
 
@@ -92,6 +100,13 @@ async def add(request: Request, body: DestBody) -> dict:
 
 @router.patch("/{dest_id}", dependencies=WRITE)
 async def change(request: Request, dest_id: str, body: DestPatch) -> dict:
+    async with guard(
+        f"destination:{dest_id}"
+    ):  # the merge with what is stored and the write are one step
+        return await _change(request, dest_id, body)
+
+
+async def _change(request: Request, dest_id: str, body: DestPatch) -> dict:
     state = request.app.state
     async with state.sessionmaker() as session:
         row = await stored(session, dest_id)
@@ -120,7 +135,10 @@ async def change(request: Request, dest_id: str, body: DestPatch) -> dict:
                 if body.enabled:
                     row.retry_at = None  # turned on again: try at once
             if body.send is not None:
-                row.send_findings, row.send_audit = body.send.findings, body.send.audit
+                if body.send.findings is not None:
+                    row.send_findings = body.send.findings
+                if body.send.audit is not None:
+                    row.send_audit = body.send.audit
             await session.commit()
             return await sending.out(session, row)
 

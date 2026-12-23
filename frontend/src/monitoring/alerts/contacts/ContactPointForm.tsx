@@ -9,10 +9,11 @@
 
 import { Swap } from "../../../design/Swap";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { failure } from "../../../api/http";
+import { ChangedNotice } from "../../../api/Changed";
+import { failure, HttpError } from "../../../api/http";
 import { pressed } from "../../../features/chrome/shortcuts";
 import {
-  createContactPoint, testContactPoint, testUnsavedContactPoint, updateContactPoint, useRefreshAfterContactPoint,
+  createContactPoint, listContactPoints, testContactPoint, testUnsavedContactPoint, updateContactPoint, useRefreshAfterContactPoint,
   type AlertChangeOut, type AlertRequestError, type ContactPointIn, type ContactPointOut, type ContactPointPatch, type ContactPointType,
 } from "../api";
 import { DiscardDialog, useLeaveGuard, type LeaveRef } from "../leave";
@@ -92,7 +93,14 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   const ids = useId();
   const refresh = useRefreshAfterContactPoint();
   const reviews = useToolReviews();
-  const start = useRef(plainOf(initial)).current;
+  // What the form opened with: a refresh behind the form never changes what counts as changed.
+  // Only "Load the saved one" starts again from a fresher copy.
+  const startRef = useRef(plainOf(initial));
+  const baseRef = useRef(initial);
+  const versionRef = useRef(initial?.version);
+  const start = startRef.current;
+  const base = baseRef.current;
+  const [changedErr, setChangedErr] = useState<HttpError | null>(null);
   const [plain, setPlain] = useState<Plain>(start);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
@@ -166,7 +174,20 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       if (bad) return { key: `secrets.${address}`, text: bad };
     }
 
-    return { body: { name, type, settings, secrets: sent }, patch: { name, settings, secrets: sent } };
+    // Only what was changed goes, so a save never puts back what someone else saved meanwhile.
+    const was = base?.settings ?? {};
+    // An empty text and a missing value are the same thing here.
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b) || (a === "" && (b === undefined || b === null));
+    const changedSettings = Object.fromEntries(Object.entries(settings).filter(([k, v]) => !same(v, was[k])));
+    return {
+      body: { name, type, settings, secrets: sent },
+      patch: {
+        ...(name !== base?.name ? { name } : {}),
+        ...(Object.keys(changedSettings).length ? { settings: changedSettings } : {}),
+        ...("to" in changedSettings ? { version: versionRef.current } : {}),
+        ...(Object.keys(sent).length ? { secrets: sent } : {}),
+      },
+    };
   };
 
   /** The email field the server's words are about (From or To), when it is on the form. */
@@ -184,6 +205,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     if (secret && fields.current.has(secret)) fail(secret, e.message);
     else if (address && ADDRESS_WORDS.includes(e.message) && fields.current.has(`secrets.${address}`)) fail(`secrets.${address}`, e.message);
     else if (email) fail(email, e.message);
+    else if (e.code === "changed") setChangedErr(new HttpError(409, e.message, "changed"));
     else if (e.status === 409) fail("name", e.message); // the only conflict a save can answer is a name already taken
     else setFormError(failure(err, "try again"));
   };
@@ -193,6 +215,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     if (busyRef.current) return;
     setFormError(null);
     setErrors({});
+    setChangedErr(null);
     const built = build();
     if ("key" in built) return fail(built.key, built.text);
     busyRef.current = true;
@@ -219,6 +242,45 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       busyRef.current = false;
       setBusy(false);
     }
+  };
+
+  /** The saved copy, read again (the form's own copy stays what it opened with until it is used). */
+  const fetchSaved = async () => {
+    const fresh = (await listContactPoints()).find((c) => c.id === initial?.id);
+    if (!fresh) throw new Error("This contact point is gone.");
+    return fresh;
+  };
+  const loadSaved = async () => {
+    setBusy(true);
+    try {
+      const fresh = await fetchSaved();
+      baseRef.current = fresh;
+      startRef.current = plainOf(fresh);
+      versionRef.current = fresh.version;
+      setPlain(startRef.current);
+      setSecrets({});
+      setRemoved({});
+      setChangedErr(null);
+      await refresh();
+    } catch (err) {
+      setChangedErr(null);
+      setFormError(failure(err, "try again"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const keepMine = async () => {
+    setBusy(true);
+    try {
+      versionRef.current = (await fetchSaved()).version;
+    } catch (err) {
+      setChangedErr(null);
+      setFormError(failure(err, "try again"));
+      return;
+    } finally {
+      setBusy(false);
+    }
+    await save();
   };
 
   const test = async () => {
@@ -360,6 +422,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
         </>
       )}
 
+      {changedErr && <ChangedNotice error={changedErr} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
       {formError && <p className={s.formError} role="alert">{formError}</p>}
       {result && <p className={result.ok ? s.ok : s.formError} role="status">{result.text}</p>}
       {initial && changed && <p className={s.hint}>Send a test tries what is saved. Save your changes first to test them.</p>}

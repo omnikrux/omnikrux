@@ -210,7 +210,8 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
     state.silences.filter((x) => x.where.kind === "omnikrux" && splitMatchers(x.matchers).includes(`project=${JSON.stringify(name)}`));
   const usedBy = (sourceId: string) => state.projects.filter((p) => p.links.some((l) => l.source_id === sourceId)).map((p) => ({ id: p.id, name: p.name }));
   const refreshUsedBy = () => state.sources.forEach((s) => { s.used_by = usedBy(s.id); });
-  const groupOut = (g: GroupOut): GroupOut => ({ ...g, project_ids: byName(g.project_ids) });
+  const groupVersion = (g: GroupOut) => [...g.project_ids].sort().join(",");
+  const groupOut = (g: GroupOut): GroupOut => ({ ...g, project_ids: byName(g.project_ids), version: groupVersion(g) });
   const syncGroupIds = () => state.projects.forEach((p) => { p.group_ids = state.groups.filter((g) => g.project_ids.includes(p.id)).map((g) => g.id); });
 
   function addSource(body: SourceIn, createdBy: string | null): SourceOut | Response {
@@ -751,6 +752,7 @@ export function installFakeMonitoringApi(seed: FakeMonitoringSeed = {}, fallback
           g.name = name;
         }
         if (Array.isArray(patch.project_ids)) {
+          if (typeof patch.version === "string" && patch.version !== groupVersion(g)) return refuse({ code: "changed", message: "This was changed by someone else since you opened it." }, 409);
           if ((patch.project_ids as string[]).some((i) => !project(i))) return refuse("One of the chosen projects no longer exists. Reload and pick again.", 422);
           g.project_ids = [...new Set(patch.project_ids as string[])];
           syncGroupIds();

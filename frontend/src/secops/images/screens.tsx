@@ -1,5 +1,6 @@
 import { SiemSettings } from "../siem/SiemSettings";
 import { useState } from "react";
+import { isChanged } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useOpenFix, useRepos } from "../api";
 import { Empty } from "../parts";
@@ -66,7 +67,8 @@ export function SettingsScreen({ admin }: { admin: boolean }) {
   const siem = <SiemSettings onGo={() => { location.hash = "#/secops/siem"; }} />;
   if (q.isPending) return <><Loading />{siem}</>;
   if (q.error || !q.data) return <><Down e={q.error} />{siem}</>;
-  return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={(n, done) => save.mutate(n, { onSuccess: done })} />{siem}</>;
+  return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error && !isChanged(save.error) ? failure(save.error) : null} changed={save.error}
+    onLoad={() => { save.reset(); void q.refetch(); }} onSave={(n, done) => save.mutate(n, { onSuccess: done })} />{siem}</>;
 }
 
 /** The registries under Setup, Connections. The token is never read back: only its kind and name show. */
