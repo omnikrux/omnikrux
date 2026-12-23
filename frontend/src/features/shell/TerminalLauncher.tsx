@@ -1,6 +1,6 @@
 // The agent terminal as a floating window over every page, and its pill. A lazy chunk: the shell mounts it only for an
 // administrator on a hub that runs the terminal, and it asks the server nothing while the terminal is a page.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/http";
 import { AppEntry } from "./AppEntry";
@@ -38,6 +38,12 @@ export default function TerminalLauncher({ app, stack, onRetry }: { app: HubApp;
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });
     return () => { watch.disconnect(); cancelAnimationFrame(frame); setHold(false); };
   }, [shown]);
+  // Showing the window again (pill, Ctrl and backquote) puts the cursor back in the terminal; the first show after a page load does not take focus.
+  const now = shown && !hold, was = useRef(now);
+  useEffect(() => {
+    if (now && !was.current) setTimeout(() => document.querySelector<HTMLElement>('section[aria-label="Agent terminal"] textarea.xterm-helper-textarea')?.focus(), 50);
+    was.current = now;
+  }, [now]);
   if (!ready) return null;
   const pill = t.mode === "min" || (t.mode === "closed" && sessions > 0);
   return (<>

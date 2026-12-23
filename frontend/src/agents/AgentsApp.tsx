@@ -214,7 +214,7 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
   const intoTerminal = () => root.current?.querySelector<HTMLElement>("[data-current] .xterm-helper-textarea")?.focus();
   const toTabs = useCallback(() => tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(), []);
   const doKey = (k: "right" | "down" | "next") => { if (k === "next") setLayout(next); else setLayout((l) => split(l, l.cur, k === "right" ? "row" : "col")); setTimeout(intoTerminal, 0); };
-  const keys = useCallback((e: KeyboardEvent) => { const k = paneKey(e); if (k) { doKey(k); return true; } return false; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const keys = (e: KeyboardEvent) => { const k = paneKey(e); if (k) { doKey(k); return true; } return false; }; // not memoized: Session reads it through a ref, and a stale copy would act on an unmounted Workspace
   const tabKeys = (e: ReactKey) => {
     const tabsNow = [...(tablist.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
     const at = tabsNow.indexOf(document.activeElement as HTMLElement);
@@ -234,7 +234,7 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
             onEnded={() => setEnded((e) => (e.some((x) => x.id === tab.id) ? e : [...e, { id: tab.id, agent: known.current.get(tab.id) ?? tab.agent }]))}
             onAgain={() => start(tab.agent === "shell" ? "shell" : (tab.agent as "claude-code" | "codex"))} />
         ) : s === PROGRAMS || (s === null && !tabs.length && panes.length === 1) ? (
-          <div className={css.steps}>{st.agents.map((p) => <ProgramCard key={p.id} p={p} act={act} open={choose} />)}</div>
+          <div className={css.stepsScroll}><div className={css.steps}>{st.agents.map((p) => <ProgramCard key={p.id} p={p} act={act} open={choose} />)}</div></div>
         ) : (
           <div className={css.pick}>
             <h3>Show a session here</h3>

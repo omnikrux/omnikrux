@@ -20,6 +20,7 @@
 .cmd { font-family: var(--okx-font-mono, ui-monospace, Consolas, monospace); background: var(--okx-surface-3); padding: var(--okx-space-2) var(--okx-space-3); border-radius: var(--okx-radius-sm); overflow-x: auto; }
 
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--okx-space-4); }
+.stepsScroll { flex: 1; min-height: 0; overflow: auto; }
 .program { background: var(--okx-surface-2); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); padding: var(--okx-space-5); display: flex; flex-direction: column; gap: var(--okx-space-3); }
 .program h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .program p { margin: 0; line-height: 1.5; color: var(--okx-text-muted); }

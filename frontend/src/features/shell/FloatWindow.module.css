@@ -18,3 +18,4 @@
 .edge[data-dir="ne"] { top:0; right:0; cursor:nesw-resize; } .edge[data-dir="sw"] { bottom:0; left:0; cursor:nesw-resize; }
 .edge[data-dir="nw"] { top:0; left:0; cursor:nwse-resize; } .edge[data-dir="se"] { bottom:0; right:0; cursor:nwse-resize; }
 @media (max-width:640px), (pointer:coarse) { .bar button { width:44px; height:44px; } }
+.win[hidden] { display: none; }
