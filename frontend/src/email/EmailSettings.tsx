@@ -29,7 +29,8 @@ function SignatureEditor({ account }: { account: MailAccount }) {
     return <SettingsCard><p className={a.note}>Loading…</p></SettingsCard>;
   }
   const save = (v = version) => { if (sending.current) return; sending.current = true; setRefused(null); return api.setSignature(account.id, text, v).then((r) => { setBase(text); setVersion(r.version); setNote("Saved"); }, (e) => { if (isChanged(e)) setRefused(e); else setNote(words(e, "That did not work. Try again.")); }).finally(() => { sending.current = false; }); };
-  const load = () => { setRefused(null); setAgain(again + 1); }; // reads the saved one again and puts it in the box
+  // Reads the saved one first, so a failed read leaves the typed text in the box.
+  const load = () => { void api.signature(account.id).then((r) => { setRefused(null); setText(r.text); setBase(r.text); setVersion(r.version); setNote(""); }, () => setNote("That did not work. Try again.")); };
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <SettingsCard footer={<SaveFooter label="Save signature" name={`Save signature for ${account.address}`} dirty={text !== base} done={note === "Saved"} problem={note && note !== "Saved" ? note : null} />}>

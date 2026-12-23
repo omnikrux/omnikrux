@@ -370,8 +370,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const settings = () => onOpenSettings("mail-accounts");
-  // A list that failed to load is said so, never drawn as an empty one ("Nobody on call").
-  const loadProblems = (lists: [string, { isError: boolean; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError).map(([name, q]) => (
+  // A list that failed to load (and has nothing older to show, so a form on screen keeps its typed text) is said so, never drawn as an empty one ("Nobody on call").
+  const loadProblems = (lists: [string, { isError: boolean; data: unknown; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError && q.data === undefined).map(([name, q]) => (
     <div key={name} className={styles.alert} data-tone="bad" role="alert"><div><b>{name} could not be loaded</b>{failure(q.error)}</div><button type="button" className={styles.btn} onClick={() => void q.refetch()}>Try again</button></div>
   ));
   const rotaProblems = loadProblems([["On-call shifts", oncall], ["People", people]]);

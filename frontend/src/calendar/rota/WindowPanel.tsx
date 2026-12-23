@@ -106,7 +106,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
     setRefused(null);
     try {
       const saved = await work();
-      if (saved && !w) setMade(saved);
+      if (saved && !w) { setMade(saved); setVersion(saved.version); } // a retry after a failed reminder is an update with a stamp
       if (saved && w) setVersion(saved.version); // a failed reminder below must not make the retry look like a conflict
       if (withReminder && saved && picked !== undefined) {
         try { await setReminder("window", saved.id, picked); } catch (err) { onChanged(); throw new Error(`Saved, but the reminder was not: ${failure(err)}`); }

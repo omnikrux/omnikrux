@@ -25,6 +25,7 @@ export function ChangedNotice({ error, onLoad, onKeep, busy, reread, ready = tru
   const read = () => {
     if (!again.current) return;
     setReading("reading");
+    box.current?.focus(); // the Try again button is gone now; keep focus in the notice
     // the extra tick lets the lists that were just read reach the form before the choices appear
     again.current().then(() => new Promise(r => setTimeout(r, 0))).then(() => setReading("done"), () => setReading("failed"));
   };
@@ -49,14 +50,16 @@ export function ChangedNotice({ error, onLoad, onKeep, busy, reread, ready = tru
   const go = (run: () => void) => {
     // back into the form once the sheet has closed: the notice goes away with the choice
     // (the form may start again from the saved text, so look it up after, from the part that stays)
-    const around = box.current?.closest("form")?.parentElement;
+    const form = box.current?.closest("form");
+    const around = form?.parentElement ?? box.current?.parentElement;
+    const fields = form ? "form input,form textarea,form select" : "input,textarea,select";
     setAsked(undefined);
     run();
     // shortcut: looks for 2 seconds, only while focus is on the page itself, so a refresh that starts the form
     // again from the saved text gets its focus back; upgrade if a save ever takes longer than that to settle.
     let tries = 0;
     const back = () => {
-      if (!document.activeElement || document.activeElement === document.body) around?.querySelector<HTMLElement>("form input,form textarea,form select")?.focus();
+      if (!document.activeElement || document.activeElement === document.body) around?.querySelector<HTMLElement>(fields)?.focus();
       if (++tries < 20) setTimeout(back, 100);
     };
     setTimeout(back, 0);
