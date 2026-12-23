@@ -13,9 +13,11 @@ from omnikrux.infra import replicate, rules
 from omnikrux.infra.engine.runs import Busy
 from omnikrux.infra.engine.tofu import TofuFailed
 from omnikrux.infra.environments import (
+    CHANGED,
     KEY,
     account_providers,
     begin,
+    definitions_version,
     environment_or_404,
     environment_out,
     finish,
@@ -26,6 +28,7 @@ from omnikrux.infra.environments import (
     of_state,
     plan_out,
     problems_of,
+    saving,
     state_of,
     unread_regions,
     vanished,
@@ -253,6 +256,7 @@ async def rebuild(
                    "Plan it again to bring back what is gone.")  # fmt: skip
     runs = request.app.state.runs
     moving = _moves(environment, body)
+    seen = definitions_version(environment.definitions)
     gone = await vanished(request, session, environment)
     if not gone:
         raise fail(409, "nothing_gone", "Nothing it made is gone from the cloud, so there is "
@@ -281,12 +285,21 @@ async def rebuild(
             where = target["region"] if moving else environment.region
             record = await begin(request, "infra_environment_change", "environment",
                                  label(environment), {"rebuild": where})  # fmt: skip
-            if moving:
-                environment.definitions = made.definitions
-                environment.account_ids = [target["account_id"]]
-                environment.region = target["region"]
-            environment.state, environment.applied, environment.last_apply_at = None, None, None
-            await session.commit()
+            try:
+                async with saving(environment.id):  # the look, the writes and the commit in one
+                    await session.refresh(environment)
+                    if moving and definitions_version(environment.definitions) != seen:
+                        raise fail(409, "changed", CHANGED)
+                    if moving:
+                        environment.definitions = made.definitions
+                        environment.account_ids = [target["account_id"]]
+                        environment.region = target["region"]
+                    environment.state, environment.applied = None, None
+                    environment.last_apply_at = None
+                    await session.commit()
+            except BaseException:
+                await finish(request, record, False, "It was not rebuilt.")
+                raise
             await finish(request, record, True)
         finally:
             runs.release(environment.id)

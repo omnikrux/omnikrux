@@ -227,3 +227,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Phone: every tap target is at least 44px tall. */
+@media (max-width: 640px) {
+  .input,
+  .primary,
+  .secondary {
+    min-height: 44px;
+  }
+}

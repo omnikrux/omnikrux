@@ -44,6 +44,8 @@ export interface TimeSeriesChartProps {
   marks?: ChartMark[];
   /** Explore: the run's step in seconds; a chosen window snaps to it (else to the samples' spacing). */
   step?: number;
+  /** The rule chart: the step is exact, so one missed sample breaks the line (dashboards and Explore bridge it). */
+  exactStep?: boolean;
   /** An alert rule's threshold band, drawn under the series. */
   alert?: AlertBand | null;
 }
@@ -166,7 +168,7 @@ function nearestIndex(samples: number[], t: number): number {
 }
 
 export default function TimeSeriesChart({
-  panel, series, range, animate, changeId, editId, selection = null, onSelect, marks = NO_MARKS as ChartMark[], step: runStep, alert = null,
+  panel, series, range, animate, changeId, editId, selection = null, onSelect, marks = NO_MARKS as ChartMark[], step: runStep, exactStep, alert = null,
 }: TimeSeriesChartProps) {
   const opts = panel.options;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -233,9 +235,9 @@ export default function TimeSeriesChart({
   // The columns are built without the highlight, so a legend hover only paints again.
   const built = useMemo(
     () => (size.width > 0 && size.height > 0
-      ? buildFrame(series, opts, { ...size, dpr }, { start: range.start, end: range.end }, hidden, alert, runStep)
+      ? buildFrame(series, opts, { ...size, dpr }, { start: range.start, end: range.end }, hidden, alert, runStep, null, exactStep)
       : null),
-    [series, opts, size, dpr, range.start, range.end, hidden, alert, runStep],
+    [series, opts, size, dpr, range.start, range.end, hidden, alert, runStep, exactStep],
   );
   const frame = useMemo(
     () => (built && highlighted !== null && built.series.some((s) => s.key === highlighted) ? { ...built, highlight: highlighted } : built),

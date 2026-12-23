@@ -88,6 +88,7 @@ async def test_silences_in_omnikrux_and_alertmanager(
 
     listed = (await http.get(SILENCES)).json()
     assert listed["problems"] == []
+    assert listed["answered"] >= 1
     # Newest first: the one that starts in an hour, then OmniKrux's.
     assert [(s["where"]["kind"], s["id"]) for s in listed["silences"]] == [
         ("alertmanager", held["id"]),
@@ -139,6 +140,7 @@ async def test_unreachable_alertmanager_is_a_problem_not_a_failure(monitoring_ap
     [problem] = body["problems"]
     assert problem["source_name"] == "Gone AM"
     assert problem["message"].startswith("Can't reach Gone AM")
+    assert body["answered"] == 0  # counts Alertmanagers that answered; the only one did not
 
 
 @pytest.mark.parametrize(
@@ -524,3 +526,22 @@ async def test_many_instances_are_counted_off_the_loop_with_the_same_counts(
     listed = (await http.get(SILENCES)).json()["silences"]
     assert time.monotonic() - started < 5
     assert sorted(s["affects"] for s in listed) == [1, 611, 1500]
+
+
+async def test_fresh_skips_the_short_alertmanager_cache(
+    monitoring_app, linked_project, fake_alertmanager
+):
+    http, _ = monitoring_app
+    await link_alertmanager(http, linked_project.project_id, fake_alertmanager.url)
+
+    def reads() -> int:
+        return len(
+            [r for r in fake_alertmanager.requests if r.method == "GET" and "silences" in r.path]
+        )
+
+    await http.get(SILENCES)
+    first = reads()
+    await http.get(SILENCES)
+    assert reads() == first  # the second list came from the cache
+    await http.get(SILENCES, params={"fresh": "1"})
+    assert reads() == first + 1

@@ -475,3 +475,17 @@
     width: 100%;
   }
 }
+
+/* Phone: buttons and text buttons are a finger tall. */
+@media (max-width: 640px) {
+  .primary,
+  .secondary {
+    min-height: 44px;
+  }
+
+  .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

@@ -344,3 +344,13 @@
     justify-content: flex-start;
   }
 }
+
+/* Phone: every tap target is at least 44px tall. */
+@media (max-width: 640px) {
+  .primary,
+  .secondary,
+  .small,
+  .input {
+    min-height: 44px;
+  }
+}

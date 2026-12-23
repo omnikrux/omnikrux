@@ -142,7 +142,7 @@ async def evidence(request: Request) -> dict:
                 source_id="", source_name="Alertmanager", message="did not answer in time",
                 unreachable=True,
             )  # fmt: skip
-            return SilencesOut(silences=[], problems=[late])
+            return SilencesOut(silences=[], problems=[late], answered=0)
 
     # together: one after the other would pass the relay's own limit
     delivered, silences = await asyncio.gather(read_delivery(), read_silences())

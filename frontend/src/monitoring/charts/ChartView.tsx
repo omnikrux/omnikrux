@@ -32,6 +32,8 @@ export interface ChartViewProps {
   marks?: ChartMark[];
   /** Time series only (Explore): the run's step in seconds, which a chosen window snaps to. */
   step?: number;
+  /** Time series only: the step is exact (the rule chart), so a missed sample is a gap. */
+  exactStep?: boolean;
   /** Logs only: each line's tone for the level column (default: its level label, else its words). */
   lineTone?: (line: ChartLogLine) => ChartMark["tone"];
   /** Logs only (Explore): the list's content height in px, measured, each time it changes. */
@@ -69,7 +71,7 @@ function usePanelBand(panel: PanelSpec): AlertBand | null {
 const NO_LOGS: ChartLogLine[] = [];
 
 export default function ChartView({
-  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel, labelWhy,
+  panel, data, range, animate, changeId, selection, onSelect, marks, step, exactStep, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel, labelWhy,
 }: ChartViewProps) {
   // A panel that couldn't answer draws nothing, whatever its type: never the old answer.
   const answered = data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery";
@@ -80,7 +82,7 @@ export default function ChartView({
     case "timeseries":
       return (
         <TimeSeriesChart panel={panel} series={series} range={range} animate={animate} changeId={changeId} editId={data.editId}
-          selection={selection} onSelect={onSelect} marks={marks} step={step} alert={band} />
+          selection={selection} onSelect={onSelect} marks={marks} step={step} exactStep={exactStep} alert={band} />
       );
     case "stat":
       return <StatChart panel={panel} series={series} animate={animate} changeId={changeId} editId={data.editId} />;

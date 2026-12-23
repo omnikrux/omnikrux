@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { useCanChange } from "../roles";
 import { useCan } from "../../api/useCan";
 import { useQueryClient } from "@tanstack/react-query";
-import { failure, getJson } from "../../api/http";
+import { failure, getJson, HttpError } from "../../api/http";
 import { useNow } from "../../hooks/useNow";
 import { ago, type Account } from "../api";
 import { chooseDrift, countsText, goneText, patchEnvironment, removeEnvironment, saveDefinitions, startPlan, useDrift, useEnvironment, useEnvironmentCost, useHistory, type Definition, type DefType, type Drift, type Environment, type Saved } from "./api";
@@ -163,7 +163,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying", "approval"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
   const [asked, setAsked] = useState(false);
-  const openPlan = (id: string) => { setAsked(true); setPlanId(id); };
+  const openPlan = (id: string) => { if (conflicted.current) { setNote(CHANGED); return; } setAsked(true); setPlanId(id); }; // a plan view would rebuild the page on Back and drop the refused work
   const lastPlan = useRef<HTMLButtonElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   // Back from a plan the page is rebuilt, so the button that led there is focused here.
@@ -178,6 +178,11 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const unsent = useRef<Definition[] | null>(null);
   const latest = useRef(env.definitions);
   const inFlight = useRef(0);
+  // The stamp of the saved list this one grew from. It moves only with an answered save, never with a page refresh: that would hide a conflict.
+  const stamp = useRef(env.version);
+  const conflicted = useRef(false);
+  const [conflict, setConflict] = useState<{ theirs: Environment | null } | null>(null);
+  const [arm, setArm] = useState<"load" | "mine" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drift = useDrift(env.id, env.last_apply_at !== null);
   const now = useNow(30_000);
@@ -185,19 +190,33 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   // An apply cannot be stopped, and what it works from must not change under it.
   const applying = env.status === "applying";
 
+  const readTheirs = () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(env.id)}`).then(
+    theirs => { if (conflicted.current) setConflict({ theirs }); },
+    err => { if (conflicted.current) setNote(failure(err)); }, // the buttons stay: pressing one reads again
+  );
+
   /** Sends what is unsent, one write at a time, so an older list can never land after a newer one. */
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const list = unsent.current;
-    if (!list) return queue.current;
+    if (!list || conflicted.current) return queue.current; // after a refused save nothing is sent until the person chooses
     unsent.current = null;
     setPending(n => n + 1);
     inFlight.current++;
-    queue.current = queue.current.then(() => saveDefinitions(env.id, list)).then(
+    queue.current = queue.current.then(() => (conflicted.current ? Promise.reject(new HttpError(409, CHANGED, "changed")) : saveDefinitions(env.id, list, stamp.current))).then(
       // A changed list cancels a ready plan on the server: ask again which plan still matters.
-      r => { baseline.current ??= r.code; setSaved(r); setSaveError(null); onRun(); return r; },
+      r => { stamp.current = r.version; baseline.current ??= r.code; setSaved(r); setSaveError(null); onRun(); return r; },
       // Only the newest list is ever sent again: a failed older one must not overwrite a newer one.
-      err => { if (list === latest.current) { unsent.current = list; setSaveError(failure(err)); } return null; },
+      err => {
+        if (list === latest.current) unsent.current = list;
+        if (err instanceof HttpError && err.code === "changed") {
+          conflicted.current = true;
+          setConflict(c => c ?? { theirs: null });
+          // What is stored now, so Load and Save mine both know what they replace.
+          void readTheirs();
+        } else if (list === latest.current) setSaveError(failure(err));
+        return null;
+      },
     ).finally(() => { inFlight.current--; setPending(n => n - 1); });
     return queue.current;
   }, [env.id]);
@@ -217,7 +236,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   // Leaving the page must not lose the last keystrokes.
   useEffect(() => () => { void flush(); }, [flush]);
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (unsent.current || inFlight.current) e.preventDefault(); };
+    const warn = (e: BeforeUnloadEvent) => { if (unsent.current || inFlight.current || conflicted.current) e.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
@@ -274,6 +293,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
 
   const act = (fn: () => Promise<void>) => { setActing(true); setNote(null); fn().catch(err => setNote(failure(err))).finally(() => setActing(false)); };
   const review = () => act(async () => {
+    if (conflicted.current) throw new Error(CHANGED);
     await flush();
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
@@ -282,6 +302,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     openPlan((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
+    if (conflicted.current) throw new Error(CHANGED);
     await flush();
     if (unsent.current) throw new Error("The last change is not saved yet. Save it first, then choose.");
     const r = await chooseDrift(env.id, key, choice);
@@ -290,7 +311,27 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     if (r.plan) { onEnv(r.environment); openPlan(r.plan.id); }
     else onEnv(r.environment, true);
   });
-  const back = () => { returned.current = true; setPlanId(null); onEnv(env, true); };
+  const theirs = conflict?.theirs;
+  /** Blocks that are not the same on screen and in what the other save stored. */
+  const differ = theirs ? new Set([...defs, ...theirs.definitions].map(d => d.key)).size - [...defs].filter(d => JSON.stringify(theirs.definitions.find(t => t.key === d.key)) === JSON.stringify(d)).length : 0;
+  const loadSaved = () => {
+    if (!theirs) { void readTheirs(); return; }
+    if (arm !== "load") { setArm("load"); return; }
+    unsent.current = null;
+    clearTimeout(timer.current);
+    onEnv(theirs, true); // the page is built again from what is stored
+  };
+  const saveMine = () => {
+    if (!theirs) { void readTheirs(); return; }
+    if (arm !== "mine") { setArm("mine"); return; }
+    stamp.current = theirs.version; // only now, after the yes
+    conflicted.current = false;
+    setConflict(null);
+    setArm(null);
+    unsent.current = latest.current;
+    void flush();
+  };
+  const back = () => { returned.current = true; setPlanId(null); if (!conflicted.current) onEnv(env, true); };
 
   // Until the first save answers, what came with the environment holds for the list as it was opened.
   const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
@@ -328,7 +369,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       <section className={`${shared.island} ${styles.envbar}`} aria-label="Environment">
         <span className={styles.crumb}><a href="#/infra/build">Services</a> / {env.service}</span>
         <nav className={styles.seg} aria-label={`Environments of ${env.service}`}>
-          {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined}>{s.name}</a>)}
+          {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined} onClick={e => { if (conflicted.current && !window.confirm("Your last change is not saved. Leave anyway?")) e.preventDefault(); }}>{s.name}</a>)}
         </nav>
         {!planId && (
           <span className={styles.seg} role="group" aria-label="View">
@@ -371,6 +412,17 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {replica && <Suspense fallback={null}>{replica === "template" ? <SaveTemplate env={env} onClose={() => setReplica(null)} /> : replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
       {note && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{note}</p>}
+      {conflict && (
+        <p className={shared.alert} data-tone="bad" role="alert">
+          <span><b>Not saved.</b> {CHANGED}</span>
+          <button type="button" className={`${shared.btn} ${arm === "load" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={loadSaved}>
+            {arm === "load" ? `Press again: ${plural(differ, "block")} differ, yours will be dropped` : "Load the saved version"}
+          </button>
+          <button type="button" className={`${shared.btn} ${arm === "mine" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={saveMine}>
+            {arm === "mine" ? "Press again: this replaces what the other person saved" : "Save mine over it"}
+          </button>
+        </p>
+      )}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
       {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/cloud-accounts">Add the login in Settings</a></span></p>}
       {!planId && !lost && [...reasons].filter(([, blocks]) => blocks.size > 1).map(([message, blocks]) => (
@@ -436,6 +488,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
 }
 
 const FIX_FIRST = "Fix the marked fields first.";
+const CHANGED = "This environment was saved from another window or by someone else since you opened it. Your last change is not saved.";
 
 export default function Editor({ id, plan, accounts, environments, onResource }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[]; onResource(id: string): void }) {
   const q = useEnvironment(id);

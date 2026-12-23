@@ -392,6 +392,10 @@ async def test_names_are_unique(monitoring_app, fake_webhook):
             {"name": "P", "type": "pagerduty", "settings": {"events_url": "x"}},
             "Use an http or https address.",
         ),
+        (
+            {"name": "W", "type": "webhook", "secrets": {"url": "http://169.254.169.254/hook"}},
+            types_module.URL_BLOCKED,
+        ),
     ],
 )
 async def test_contact_point_validation_copy(monitoring_app, body, detail):
@@ -428,6 +432,7 @@ def email_body(**settings) -> dict:
             "Send to at most 20 addresses.",
         ),
         (email_body(host=""), "Enter the mail server's host name, without spaces."),
+        (email_body(host="169.254.169.254"), types_module.HOST_BLOCKED),
         (email_body(security="ssl"), "Use one of: starttls, tls, none."),
         (
             {**email_body(), "secrets": {"password": "pw-SECRET"}},
