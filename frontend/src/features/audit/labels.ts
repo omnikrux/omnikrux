@@ -239,6 +239,9 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["agents_install", "Installed an agent"],
   ["agents_session", "Opened an agent terminal session"],
   ["agents_connect", "Connected an agent to OmniKrux"],
+  ["agents_program_add", "Added a program to the agent terminal"],
+  ["agents_program_change", "Changed a program of the agent terminal"],
+  ["agents_program_remove", "Removed a program from the agent terminal"],
   ["app_remove", "Removed an app"],
 ];
 

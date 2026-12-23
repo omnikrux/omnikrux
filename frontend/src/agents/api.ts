@@ -1,9 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getJson, postJson, deleteEmpty, HttpError } from "../api/http";
+import { getJson, postJson, deleteEmpty, HttpError, putJson, patchJson } from "../api/http";
 
-export type ProgramId = "codex";
+export type ProgramId = "codex" | "opencode";
 export interface Program { id: ProgramId; title: string; installed: boolean; version: string | null; connected: boolean }
-export interface AgentSession { id: string; agent: string; started_at: string; attached: boolean }
+export interface AgentSession { id: string; agent: string; name: string | null; number: number; position: number; started_at: string; attached: boolean; ended?: boolean }
+/** A program the owner added: started as a command in a terminal, never run by OmniKrux itself. */
+export interface CustomProgram { id: string; name: string; command: string; install: string }
+export interface ProgramInput { name: string; command: string; install: string }
 export interface AgentsStatus {
   shell: "ready" | "unreachable";
   owner: { name: string } | null;
@@ -11,6 +14,7 @@ export interface AgentsStatus {
   unlocked: boolean;
   agents: Program[];
   sessions: AgentSession[];
+  programs: CustomProgram[];
 }
 
 export const STATUS_KEY = ["agents", "status"] as const;
@@ -18,6 +22,7 @@ export const STATUS_KEY = ["agents", "status"] as const;
 /** Where each program's maker explains the program and its terms. */
 export const MAKER: Record<ProgramId, { page: string; name: string }> = {
   codex: { page: "https://developers.openai.com/codex", name: "OpenAI" },
+  opencode: { page: "https://opencode.ai", name: "the OpenCode project" },
 };
 
 /** The server's state, read again every 5 s while the page is open (a session that ended by itself shows up); slowly while the window is closed. */
@@ -38,8 +43,13 @@ export function useActions() {
     unlock: (password: string, code: string) => done(postJson<{ unlocked_until: string }>("/api/agents/unlock", { password, code })),
     claim: () => done(postJson<unknown>("/api/agents/claim")),
     takeOver: (confirm: string) => done(postJson<unknown>("/api/agents/take-over", { confirm })),
-    install: (id: ProgramId) => done(postJson<{ session: string }>(`/api/agents/${id}/install`).then((r) => r.session)),
-    start: (agent: ProgramId | "shell") => done(postJson<{ id: string }>("/api/agents/sessions", { agent }).then((r) => r.id)),
+    install: (id: string) => done(postJson<{ session: string }>(`/api/agents/${id}/install`).then((r) => r.session)),
+    start: (agent: string) => done(postJson<{ id: string }>("/api/agents/sessions", { agent }).then((r) => r.id)),
+    rename: (id: string, name: string) => done(patchJson<unknown>(`/api/agents/sessions/${encodeURIComponent(id)}`, { name })),
+    move: (id: string, position: number) => done(patchJson<unknown>(`/api/agents/sessions/${encodeURIComponent(id)}`, { position })),
+    addProgram: (p: ProgramInput) => done(postJson<CustomProgram>("/api/agents/programs", p)),
+    changeProgram: (id: string, p: ProgramInput) => done(putJson<CustomProgram>(`/api/agents/programs/${encodeURIComponent(id)}`, p)),
+    removeProgram: (id: string) => done(deleteEmpty(`/api/agents/programs/${encodeURIComponent(id)}`)),
     end: (id: string) => done(deleteEmpty(`/api/agents/sessions/${encodeURIComponent(id)}`).catch((e) => { if (!(e instanceof HttpError && e.status === 404)) throw e; })), // 404: it already ended
     /**
      * Makes the person's own 90 day token and hands it to the server, which writes it into the program's settings.

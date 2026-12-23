@@ -1,0 +1,38 @@
+#!/bin/sh
+# `apk` for the agent terminal: the same package tool, on the person's own folder (~/.omnikrux/pkg), no root.
+root="$HOME/.omnikrux/pkg"
+case "${1:-}" in
+  add|del|update|upgrade|search|info|list) ;;
+  *) echo "apk here works on your own packages: add, del, update, upgrade, search, info and list." >&2; exit 1 ;;
+esac
+mkdir -p "$root" "$HOME/.cache/apk" || exit 1
+cmd=$1; shift
+# only add makes the package database; the other commands need it to exist first
+if [ "$cmd" != add ] && [ "$cmd" != search ] && [ ! -d "$root/lib/apk/db" ]; then
+  /sbin/apk --root "$root" --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
+    --cache-dir "$HOME/.cache/apk" add --initdb --usermode >/dev/null 2>&1
+fi
+# apk 3 starts a database and works without root only through these two options of add
+[ "$cmd" = add ] && set -- --initdb --usermode "$@"
+/sbin/apk --root "$root" --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
+  --cache-dir "$HOME/.cache/apk" "$cmd" "$@"
+code=$?
+[ "$code" -eq 0 ] || exit "$code"
+case "$cmd" in add|del|upgrade) ;; *) exit 0 ;; esac
+# A program from the folder needs the folder's libraries: a small wrapper per program sets them for that program only.
+# the version stamp moves only on upgrade (or the first time), so old packages keep the warning
+if [ "$cmd" = upgrade ] || [ ! -e "$root/.alpine" ]; then
+  cut -d. -f1,2 /etc/alpine-release > "$root/.alpine" 2>/dev/null
+fi
+wrap="$root/wrap"
+rm -rf "$wrap"; mkdir -p "$wrap"
+for dir in usr/bin bin usr/sbin sbin; do
+  for file in "$root/$dir"/*; do
+    [ -f "$file" ] && [ -x "$file" ] || continue
+    name=${file##*/}
+    [ -e "$wrap/$name" ] && continue
+    printf '#!/bin/sh\nLD_LIBRARY_PATH="%s/usr/lib:%s/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "%s" "$@"\n' "$root" "$root" "$file" > "$wrap/$name"
+    chmod 755 "$wrap/$name"
+  done
+done
+exit 0

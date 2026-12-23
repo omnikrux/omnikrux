@@ -1,0 +1,33 @@
+# The agent terminal's bash start file (read with --rcfile). OmniKrux owns this file in the image and
+# never writes to the person's home for it; the person's own ~/.bashrc is read last, so it wins.
+[ -r /etc/bash/bashrc ] && . /etc/bash/bashrc 2>/dev/null
+[ -r /usr/share/bash-completion/bash_completion ] && . /usr/share/bash-completion/bash_completion
+
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+alias ll='ls -lA'
+
+__okx_branch() { local b; b=$(git symbolic-ref --short -q HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null) && printf ' (%s)' "$b"; }
+PS1='\[\e[36m\]\W\[\e[0m\]\[\e[33m\]$(__okx_branch)\[\e[0m\] \$ '
+
+# History is shared by every terminal and kept in OmniKrux's own folder, not in a dot file of the person.
+mkdir -p "$HOME/.omnikrux" 2>/dev/null
+HISTFILE="$HOME/.omnikrux/history"
+HISTSIZE=5000
+HISTFILESIZE=5000
+HISTCONTROL=ignoreboth
+shopt -s histappend checkwinsize
+PROMPT_COMMAND='history -a'
+
+command_not_found_handle() {
+  printf 'bash: %s: command not found\nTry: apk search %s\n' "$1" "$1" >&2
+  return 127
+}
+
+# Packages made for an older Alpine can stop working: say so once, in the terminal.
+if [ -r "$HOME/.omnikrux/pkg/.alpine" ] && [ -r /etc/alpine-release ]; then
+  [ "$(cut -d. -f1,2 /etc/alpine-release)" = "$(cat "$HOME/.omnikrux/pkg/.alpine")" ] ||
+    echo "Packages were installed for an older version. Run apk upgrade to renew them."
+fi
+
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
