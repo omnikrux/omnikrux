@@ -26,5 +26,6 @@
 .actions button { padding:5px 10px; border:1px solid var(--rule); border-radius:6px; background:none; color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
 .actions button:hover { background:var(--surf-2); }
 .actions .primary { background:var(--okx-accent); border-color:transparent; color:var(--okx-text-on-accent); }
+.actions .primary:hover { background:var(--okx-accent-hover); }
 .tile button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .meta { display:flex; flex-wrap:wrap; gap:0 14px; }

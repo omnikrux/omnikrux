@@ -6,6 +6,9 @@
   flex-direction: column;
   gap: 10px;
   max-width: 1080px;
+  width: 100%;
+  margin-inline: auto;
+  box-sizing: border-box;
 }
 
 .toolbar {

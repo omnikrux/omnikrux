@@ -26,7 +26,7 @@
 .frow:focus-visible, .erow:focus-visible { outline: 2px solid var(--okx-focus, currentColor); outline-offset: -2px; }
 .item { border-bottom: 1px solid var(--okx-border); }
 .sub { display: block; font-size: 12.5px; color: var(--okx-text-muted); overflow-wrap: anywhere; }
-.mono { font: 12px var(--okx-font-code); overflow-wrap: break-word; }
+.mono { font: 12px var(--okx-font-code); overflow-wrap: anywhere; }
 .t { display: block; font-weight: 550; overflow-wrap: anywhere; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .crumbs > span:not([aria-hidden]) { border: 1px solid var(--okx-border-strong); border-radius: 8px; padding: 3px 9px; font-size: 12.5px; }
@@ -37,7 +37,7 @@
 .det { padding: 12px 14px 16px 24px; background: var(--okx-surface-2); display: grid; gap: 10px; font-size: 13.5px; border-radius: 0 0 10px 10px; }
 .det ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .det li { display: flex; gap: 10px; align-items: center; }
-@media (max-width: 900px) { .fcols, .frow, .ecols, .erow { grid-template-columns: 80px 1fr; } .fcols > :nth-child(n+3), .ecols > :nth-child(n+3) { display: none; } .erow > :nth-child(n+3) { grid-column: 2; } .erow { row-gap: 6px; } .ecols { display: none; } .frow > :nth-child(n+3) { grid-column: 2; text-align: left; } .frow { row-gap: 6px; } }
+@media (max-width: 900px) { .fcols, .frow, .ecols, .erow { grid-template-columns: 80px minmax(0, 1fr); } .fcols > :nth-child(n+3), .ecols > :nth-child(n+3) { display: none; } .erow > :nth-child(n+3) { grid-column: 2; } .erow { row-gap: 6px; } .ecols { display: none; } .frow > :nth-child(n+3) { grid-column: 2; text-align: left; } .frow { row-gap: 6px; } }
 
 .member { border-top: 1px solid var(--okx-border); margin-left: 18px; }
 

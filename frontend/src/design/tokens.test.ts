@@ -39,6 +39,7 @@ describe("theme pieces stay in step", () => {
     const v = (n: string) => block.match(new RegExp(String.raw`${n}:\s*(#[0-9a-f]{6})`))![1];
     const min = t === "hc" ? 7 : 4.5;
     expect(ratio(v("--okx-accent"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min);
+    expect(ratio(v("--okx-accent-hover"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min); // the hover of a primary button
     const surface = themes.match(new RegExp(String.raw`\[data-theme="${t}"\]\s*{[^}]*--okx-surface-1:\s*(#[0-9a-f]{6})`)) ?? themes.match(/:root, \[data-theme="dark"\] {[^}]*--okx-surface-1:\s*(#[0-9a-f]{6})/);
     expect(ratio(v("--okx-accent-text"), surface![1])).toBeGreaterThanOrEqual(min);
   });
