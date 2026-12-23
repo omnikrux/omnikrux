@@ -130,7 +130,7 @@ describe("contact points", () => {
     await user.click(screen.getByRole("button", { name: "Save contact point" }));
     await waitFor(() => expect(requests(api, "PATCH", "/contact-points/c1")).toHaveLength(1));
     const body = requests(api, "PATCH", "/contact-points/c1")[0].body as Record<string, unknown>;
-    expect(body).toEqual({ name: "Ops hook 2", settings: {}, secrets: {} });
+    expect(body).toEqual({ name: "Ops hook 2" }); // only what changed: no settings, no secrets
     expect(await screen.findByText("Ops hook 2")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit Ops hook 2" }));
   });

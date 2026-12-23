@@ -13,11 +13,18 @@ export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null;
   const [v, setV] = useState({ manager_url: initial?.manager_url ?? "", manager_user: initial?.manager_user ?? "", manager_password: "", indexer_url: initial?.indexer_url ?? "", indexer_user: initial?.indexer_user ?? "", indexer_password: "", ca_pem: "", agent_address: initial?.agent_address ?? "" });
   const test = useTestLink(), save = useSaveLink(), set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { test.reset(); setV({ ...v, [k]: e.target.value }); };
   const body = (): LinkBody => ({ ...v, ca_pem: v.ca_pem || undefined, agent_address: v.agent_address || undefined, manager_password: v.manager_password || undefined, indexer_password: v.indexer_password || undefined });
+  // A link that exists is saved with only the fields that were changed, so a save never puts back what another Admin set meanwhile.
+  const changed = (): LinkBody => {
+    if (!initial) return body();
+    const all = body(), out: LinkBody = {};
+    for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user", "agent_address"] as const) if (all[k] !== undefined && all[k] !== (initial[k] ?? "")) out[k] = all[k];
+    return { ...out, ca_pem: all.ca_pem, manager_password: all.manager_password, indexer_password: all.indexer_password };
+  };
   const filled = v.manager_url.trim() && v.manager_user.trim() && v.indexer_url.trim() && v.indexer_user.trim() && (initial || (v.manager_password && v.indexer_password));
   const r = test.data, passed = !!r?.ok || (!!initial && !!initial.manager_password_set && !v.manager_password && !v.indexer_password);
   const pw = (stored: boolean | undefined) => (stored ? "Set. Leave empty to keep it." : "");
   return (
-    <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); save.mutate(body(), { onSuccess: onDone }); }}>
+    <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); save.mutate(changed(), { onSuccess: onDone }); }}>
       <Field label="Server API address (port 55000)"><input className="okx-input" value={v.manager_url} placeholder="https://wazuh.example.com:55000" onChange={set("manager_url")} /></Field>
       <Field label="API user"><input className="okx-input" value={v.manager_user} autoComplete="off" onChange={set("manager_user")} /></Field>
       <Field label="API password"><input className="okx-input" type="password" autoComplete="off" value={v.manager_password} placeholder={pw(initial?.manager_password_set)} onChange={set("manager_password")} /></Field>

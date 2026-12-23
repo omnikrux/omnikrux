@@ -12,12 +12,14 @@ let items: object[] = [];
 let calls: string[] = [];
 let urls: string[] = [];
 let failing = "";
+let sent: Record<string, unknown> = {};
 beforeEach(() => {
-  items = [det, low]; calls = []; urls = []; failing = "";
+  items = [det, low]; calls = []; urls = []; failing = ""; sent = {};
   grantsFixture.current = [{ app: "secops", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
     calls.push(key); urls.push(url);
+    if (init?.body) sent[key] = JSON.parse(String(init.body));
     const body: Record<string, unknown> = {
       "GET /api/secops/detections": { items, cursor: null },
       "GET /api/secops/detections/d1": { ...det, why: "A shell can run anything.", check: "Who opened it?", fields: { user: "root" } },
@@ -104,10 +106,18 @@ describe("DetectionsScreen", () => {
     const sw = await screen.findByRole("switch", { name: "Sign-in at night" });
     fireEvent.click(sw);
     await vi.waitFor(() => expect(calls).toContain("PUT /api/secops/detections/rules/det.night"));
+    expect(sent["PUT /api/secops/detections/rules/det.night"]).toEqual({ on: false }); // only what changed
     cleanup();
     show(true, false);
     fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     expect(((await screen.findByRole("switch", { name: "Sign-in at night" })) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("a changed setting sends only that setting", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Production only" }));
+    await vi.waitFor(() => expect(calls).toContain("PUT /api/secops/detections/rules/det.night"));
+    expect(sent["PUT /api/secops/detections/rules/det.night"]).toEqual({ settings: { production_only: false } });
   });
   it("offers Install Falco for a cluster without it", async () => {
     show();

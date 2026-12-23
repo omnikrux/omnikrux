@@ -230,6 +230,8 @@ export interface GroupOut {
   id: string;
   name: string;
   project_ids: string[];
+  /** The project list's stamp: sent back with a save so a change made meanwhile is noticed. */
+  version?: string;
   created_at: string;
   updated_at: string;
 }
@@ -243,6 +245,7 @@ export interface GroupIn {
 export interface GroupPatch {
   name?: string | null;
   project_ids?: string[] | null;
+  version?: string | null;
 }
 
 /** A saved dashboard, or (`ready_made`) a project's ready-made view, generated on request. */

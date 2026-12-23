@@ -236,9 +236,18 @@ export function SourceForm(props: SourceFormProps) {
       ...(auth ? { auth } : {}), ...(hdrs ? { headers: hdrs } : {}), ...(ca.trim() ? { ca_pem: ca } : {}),
     };
     const caPatch = removeCa ? { ca_pem: "" } : ca.trim() ? { ca_pem: ca } : {};
+    // Only what was changed goes: a save never puts back what someone else saved in the meantime.
+    const typedSecret = Object.values(secrets).some((v) => v !== "");
+    const authSame = !!initial && !typedSecret && authType === initial.auth.type
+      && username === (initial.auth.username ?? "") && headerName === (initial.auth.header_name ?? "");
+    const headersSame = !!initial && JSON.stringify(headers.map((h) => [h.name, h.value !== ""]))
+      === JSON.stringify(initial.headers.map((h) => [h.name, false]));
     const patch: SourcePatch = {
-      ...(typed ? { name: typed } : {}),
-      ...(byCluster ? {} : { url: url.trim(), auth, headers: hdrs }), ...caPatch,
+      ...(typed && typed !== initial?.name ? { name: typed } : {}),
+      ...(byCluster ? {} : {
+        ...(url.trim() !== initial?.url ? { url: url.trim() } : {}),
+        ...(authSame ? {} : { auth }), ...(headersSame ? {} : { headers: hdrs }),
+      }), ...caPatch,
     };
     return { body, patch };
   }

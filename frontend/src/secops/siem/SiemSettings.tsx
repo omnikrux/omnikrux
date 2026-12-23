@@ -5,7 +5,7 @@ import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import s from "../Secops.module.css";
 import { Dialog } from "./Dialog";
 import { LinkForm } from "./SetUp";
-import { ago, KINDS, useAddDest, useChangeDest, useDestinations, useLink, useRemoveDest, useStatus, useTestDest, useUnlink, useTestLink, type Destination, type DestinationBody, type Kind } from "./api";
+import { ago, KINDS, useAddDest, useChangeDest, useDestinations, useLink, useRemoveDest, useStatus, useTestDest, useUnlink, useTestLink, type Destination, type DestinationBody, type DestinationChange, type Kind } from "./api";
 import i from "./Siem.module.css";
 
 // Fields per kind: [key, label, secret?, optional?]. Secrets are write-only: the server only says whether one is set.
@@ -32,7 +32,14 @@ function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean
       if (sec) { if (vals[k]) secrets[k] = vals[k]; } else if (x) config[k] = k === "port" ? Number(x) : x;
     }
     const body: DestinationBody = { kind, name: name.trim(), ...(d ? {} : { enabled: true }), send, config, ...(Object.keys(secrets).length ? { secret: secrets } : {}) };
-    (d ? change.mutateAsync({ id: d.id, body }) : add.mutateAsync(body)).then(onClose, () => undefined);
+    // An existing destination is saved with only what was changed, so a save never puts back what another Admin set meanwhile.
+    const changed: DestinationChange = !d ? body : {
+      ...(body.name !== d.name ? { name: body.name } : {}),
+      config: Object.fromEntries(fields.filter(([k, , sec]) => !sec && String(config[k] ?? "") !== String(d.config[k] ?? "")).map(([k]) => [k, config[k] ?? ""])),
+      send: { ...(send.findings !== d.send.findings ? { findings: send.findings } : {}), ...(send.audit !== d.send.audit ? { audit: send.audit } : {}) },
+      ...(body.secret ? { secret: body.secret } : {}),
+    };
+    (d ? change.mutateAsync({ id: d.id, body: changed }) : add.mutateAsync(body)).then(onClose, () => undefined);
   };
   return (
     <Dialog title={d ? `Edit ${d.name}` : "Add destination"} onClose={onClose}>

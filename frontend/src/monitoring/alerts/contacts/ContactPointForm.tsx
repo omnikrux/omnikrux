@@ -166,7 +166,17 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       if (bad) return { key: `secrets.${address}`, text: bad };
     }
 
-    return { body: { name, type, settings, secrets: sent }, patch: { name, settings, secrets: sent } };
+    // Only what was changed goes, so a save never puts back what someone else saved meanwhile.
+    const was = initial?.settings ?? {};
+    const changedSettings = Object.fromEntries(Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])));
+    return {
+      body: { name, type, settings, secrets: sent },
+      patch: {
+        ...(name !== initial?.name ? { name } : {}),
+        ...(Object.keys(changedSettings).length ? { settings: changedSettings } : {}),
+        ...(Object.keys(sent).length ? { secrets: sent } : {}),
+      },
+    };
   };
 
   /** The email field the server's words are about (From or To), when it is on the form. */

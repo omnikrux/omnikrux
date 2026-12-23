@@ -33,6 +33,7 @@ from omnikrux.secops.rules import siem as checks
 from omnikrux.secops.siem import plans, scan, sources
 from omnikrux.secops.siem.wazuh import SiemError, link_dict, reader_for, test_link, tls_context
 from omnikrux.security.identity import refuse_assistant
+from omnikrux.stamp import guard
 
 router = APIRouter(prefix="/api/secops/siem", dependencies=DEPENDS)
 Text = Annotated[str, Field(max_length=2000)]
@@ -41,11 +42,11 @@ COLUMNS = ("id", "timestamp", "level", "rule_id", "description", "agent", "locat
 
 
 class LinkBody(BaseModel):
-    manager_url: Text = ""
-    manager_user: Text = ""
+    manager_url: Text | None = None
+    manager_user: Text | None = None
     manager_password: Secret | None = None
-    indexer_url: Text = ""
-    indexer_user: Text = ""
+    indexer_url: Text | None = None
+    indexer_user: Text | None = None
     indexer_password: Secret | None = None
     ca_pem: Annotated[str, Field(max_length=20000)] | None = None
     agent_address: Text | None = None
@@ -109,8 +110,9 @@ async def merged(request: Request, body: LinkBody, row: SiemLink | None) -> dict
     """The full logins from a body, an empty password meaning the stored one; checked."""
     box = request.app.state.box
     old = link_dict(row, box) if row is not None and row.mode == "linked" else {}
+    # a field the form did not send keeps the stored one (only what was changed is sent, X150c)
     out = {
-        k: (getattr(body, k) or "").strip()
+        k: (getattr(body, k) if getattr(body, k) is not None else old.get(k, "")).strip()
         for k in ("manager_url", "manager_user", "indexer_url", "indexer_user")
     }
     for k in ("manager_password", "indexer_password"):
@@ -177,6 +179,11 @@ async def link_get(request: Request) -> dict:
 
 @router.put("/link", dependencies=WRITE)
 async def link_put(body: LinkBody, request: Request) -> dict:
+    async with guard("siem-link"):  # the merge with what is stored and the write are one step
+        return await _link_put(body, request)
+
+
+async def _link_put(body: LinkBody, request: Request) -> dict:
     row = await stored(request)
     if row is not None and row.mode != "linked":
         raise fail(

@@ -33,7 +33,13 @@ export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
       if (!ok) return;
       const body = { name: name.trim(), base_url: needUrl ? url.trim() : undefined, username: needUser ? user.trim() : undefined };
       // An empty token on an edit keeps the stored one: it is not sent.
-      if (p.initial) p.onSave({ ...body, token: token.trim() || undefined });
+      // An edit sends only what was changed, so a save never puts back what another Admin set meanwhile.
+      if (p.initial) p.onSave({
+        ...(body.name !== was?.name ? { name: body.name } : {}),
+        ...(body.base_url !== undefined && body.base_url !== (was?.base_url ?? "") ? { base_url: body.base_url } : {}),
+        ...(body.username !== undefined && body.username !== (was?.username ?? "") ? { username: body.username } : {}),
+        token: token.trim() || undefined,
+      });
       else p.onSave({ ...body, kind, token: token.trim(), mode: "all" });
     }}>
       <b>{was ? `Edit ${was.name}` : "Connect a registry"}</b>

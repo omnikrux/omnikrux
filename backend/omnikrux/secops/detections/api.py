@@ -15,6 +15,7 @@ from omnikrux.audit.store import actor_of
 from omnikrux.secops.detections import rules as R
 from omnikrux.secops.detections import store
 from omnikrux.secops.models import Detection, DetectionRule, DetectionState, utc
+from omnikrux.stamp import guard
 from omnikrux.secops.router import WRITE, audited, fail, names_hidden, refuse_cross_origin
 from omnikrux.secops.siem import plans
 from omnikrux.security.identity import role_check
@@ -85,7 +86,9 @@ async def rules_out(request: Request) -> list[dict]:
 
 
 class RuleBody(BaseModel):
-    on: bool
+    """Only what the person changed: `on` and each setting left out keep what is stored."""
+
+    on: bool | None = None
     settings: dict = {}
 
 
@@ -122,16 +125,20 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
     state = request.app.state
 
     async def work() -> dict:
-        async with state.sessionmaker() as session:
-            row = await session.get(DetectionRule, rule_id) or DetectionRule(id=rule_id)
-            row.enabled, row.settings = body.on, settings
+        async with guard(f"rule:{rule_id}"), state.sessionmaker() as session:
+            # read and written in one step, so two savers of different fields both stay (X150c)
+            row = await session.get(DetectionRule, rule_id) or DetectionRule(
+                id=rule_id, enabled=True, settings={}
+            )
+            row.enabled = row.enabled if body.on is None else body.on
+            row.settings = {**row.settings, **settings}
             session.add(row)
             await session.commit()
-        return {
-            "id": rule_id,
-            "on": body.on,
-            "settings": {**R.defaults(rule), **settings},
-        }
+            return {
+                "id": rule_id,
+                "on": row.enabled,
+                "settings": {**R.defaults(rule), **row.settings},
+            }
 
     return await audited(request, "secops_detection_rule_change", "detection rule", rule.title,
                          {"on": body.on, "settings": settings}, work)  # fmt: skip
