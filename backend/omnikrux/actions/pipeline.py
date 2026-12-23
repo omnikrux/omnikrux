@@ -113,6 +113,7 @@ TYPED_ACTIONS = frozenset({"delete", "drain"})
 _TEST_FAILED = re.compile(r"\btest(?:ing value \S+)? failed")
 
 ActionName = Literal[
+    "create",
     "edit",
     "scale",
     "restart",

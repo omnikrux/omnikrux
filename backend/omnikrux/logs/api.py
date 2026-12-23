@@ -637,3 +637,61 @@ async def download(
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+ASSISTANT_LINES = 200  # the most lines the assistant reads at once
+ASSISTANT_BYTES = 64 << 10  # and the most text, whatever the lines hold
+
+
+@router.get("/api/clusters/{cluster_id}/assistant/logs/{namespace}/{name}")
+async def assistant_logs(
+    cluster_id: str,
+    namespace: str,
+    name: str,
+    request: Request,
+    container: str | None = None,
+    previous: bool = False,
+    lines: Annotated[int, Query(ge=1, le=ASSISTANT_LINES)] = 100,
+) -> dict:
+    """The last `lines` of a container's log as text, for the assistant (X170): the same right as
+    reading the log in the app, nothing followed, cut at `ASSISTANT_BYTES`. The hub masks secrets
+    in what the assistant is given."""
+    await authz.require_read(request, cluster_id, namespace)
+    try:
+        api = await request.app.state.connections.open_api(cluster_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown cluster") from exc
+    except Exception as exc:  # e.g. a missing exec plugin, said in words
+        detail = kube_error_message(exc, f"read logs for pod {namespace}/{name}")
+        raise HTTPException(status_code=502, detail=detail) from exc
+    resp = None
+    try:
+        if not container:
+            names = container_names(
+                await read_pod(api, namespace, name, timeout=SLOW_REQUEST_TIMEOUT)
+            )
+            if not names:
+                raise HTTPException(
+                    status_code=404, detail=f"Pod {namespace}/{name} has no containers."
+                )
+            container = names[0]
+        resp = await open_log(api, namespace, name, container, previous=previous, tail_lines=lines)
+        raw, cut = bytearray(), False
+        while chunk := await resp.content.readany():
+            raw += chunk
+            if len(raw) > ASSISTANT_BYTES:  # the end of a log says why it stopped: keep that
+                del raw[:-ASSISTANT_BYTES]
+                cut = True
+    except KUBE_ERRORS as exc:
+        code = exc.status if isinstance(exc, ApiException) else None
+        detail = log_error_message(exc, namespace, name, container or "", previous)
+        raise HTTPException(status_code=code if code in (400, 404) else 502, detail=detail) from exc
+    finally:
+        if resp is not None:
+            resp.close()
+        await api.close()
+    rows = raw.decode("utf-8", errors="replace").splitlines()
+    if cut:
+        rows = rows[1:]  # the first line was cut in half
+    rows = rows[-lines:]
+    return {"container": container, "previous": previous, "lines": rows, "cut": cut}
