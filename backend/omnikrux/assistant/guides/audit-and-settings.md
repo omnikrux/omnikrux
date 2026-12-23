@@ -7,7 +7,7 @@ Two pages sit at the bottom of the left rail: Audit (`Alt 8`) and Settings (`Alt
 
 ## Audit
 
-The audit log records what was done, on which cluster, when and how it ended. The Who column names the signed-in person or the service token; the fields are listed in the [Audit log reference](compliance/audit-log.md). The log is kept in the data volume next to your clusters. Finished records older than 400 days are deleted once a day and at start; Settings, **Audit log** shows how many records there are, about how much text they hold, and lets you keep them for ever or for any number of days from 90; lowering it asks you to confirm first, because older records are then deleted. Set `OMNIKRUX_AUDIT_KEEP_DAYS` (for example `-e OMNIKRUX_AUDIT_KEEP_DAYS=365`, or `0` for ever) to fix it from the environment instead: it then wins over Settings, which says so. A value under 90 is raised to 90, with a notice in the bell. Records still open are never deleted.
+The audit log records what was done, on which cluster, when and how it ended. The Who column names the signed-in person or the service token; the fields are listed in the [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). The log is kept in the data volume next to your clusters. Finished records older than 400 days are deleted once a day and at start; Settings, **Audit log** shows how many records there are, about how much text they hold, and lets you keep them for ever or for any number of days from 90; lowering it asks you to confirm first, because older records are then deleted. Set `OMNIKRUX_AUDIT_KEEP_DAYS` (for example `-e OMNIKRUX_AUDIT_KEEP_DAYS=365`, or `0` for ever) to fix it from the environment instead: it then wins over Settings, which says so. A value under 90 is raised to 90, with a notice in the bell. Records still open are never deleted.
 
 ### What is recorded
 
@@ -19,7 +19,7 @@ The audit log records what was done, on which cluster, when and how it ended. Th
 
 The diff stored with an edit hides the value of any env var whose name contains PASS, TOKEN, SECRET, KEY, CRED, PWD or AUTH, so the log never keeps it. Other values, including ConfigMap data, are kept as they were.
 
-A change is written before it is applied. If the log cannot be written, nothing is applied (see [Changing things](kubernetes.md#changing-things)). If OmniKrux stops while a record is still open, the record is marked "Unknown" on the next start.
+A change is written before it is applied. If the log cannot be written, nothing is applied (see [Changing things](https://omnikrux.com/docs/user/kubernetes#changing-things)). If OmniKrux stops while a record is still open, the record is marked "Unknown" on the next start.
 
 ### Reading the log
 
@@ -63,13 +63,13 @@ Each channel shows when it was last tested, with the date, and the reason when i
 
 ### Cloud accounts
 
-Connected accounts come first, then the command line logins OmniKrux found (one line while it found none). You can connect accounts, check an account now and remove accounts. Each account shows its principal, how it signs in, when it was last checked and how many clusters were found and added. See [Cloud accounts and clusters](cloud.md).
+Connected accounts come first, then the command line logins OmniKrux found (one line while it found none). You can connect accounts, check an account now and remove accounts. Each account shows its principal, how it signs in, when it was last checked and how many clusters were found and added. See [Cloud accounts and clusters](https://omnikrux.com/docs/user/cloud).
 
 ### Clusters
 
 Lists every cluster in OmniKrux with where it came from (a kubeconfig file, an uploaded kubeconfig or a cloud account), its server and Kubernetes version. **Remove** takes a cluster out of OmniKrux (nothing changes in the cluster itself). A cluster that came from the mounted kubeconfig file comes back on the next start unless its context is gone from the file.
 
-**Add from a kubeconfig** imports contexts from a file you choose or from pasted text. The text is kept only while that section is open, and a kubeconfig can contain tokens and keys, so import only ones you trust. Only the known cloud login tools run from it, and only for their own cloud's clusters (see [Cloud accounts](cloud.md)); file paths in it are refused, so paste the `-data` fields instead. A kubeconfig over 4 MB is refused. Clusters imported this way are marked as uploaded.
+**Add from a kubeconfig** imports contexts from a file you choose or from pasted text. The text is kept only while that section is open, and a kubeconfig can contain tokens and keys, so import only ones you trust. Only the known cloud login tools run from it, and only for their own cloud's clusters (see [Cloud accounts](https://omnikrux.com/docs/user/cloud)); file paths in it are refused, so paste the `-data` fields instead. A kubeconfig over 4 MB is refused. Clusters imported this way are marked as uploaded.
 
 ### Look (General)
 

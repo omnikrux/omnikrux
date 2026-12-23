@@ -3,17 +3,17 @@ title: "Audit log reference"
 ---
 # Audit log reference
 
-How to read the log on screen is in [Audit and Settings](../audit-and-settings.md#audit). This page is the reference for reviewers.
+How to read the log on screen is in [Audit and Settings](https://omnikrux.com/docs/user/audit-and-settings#audit). This page is the reference for reviewers.
 
 ## What gets a record
 
 - Changes (with the exceptions below): in Kubernetes, Monitoring, Email, Calendar and Cloud, and to clusters, cloud accounts, mail accounts, notification channels, grants, tokens, single sign-on and settings.
 - Sensitive reads: secret reveals (the key name, never the value), shells, debug containers, node shells, port-forwards, audit exports and Monitoring data exports.
 - Sign-ins: successful and failed ones, the first setup and a reset of the local administrator account.
-- [Backups](backup-and-restore.md): every backup, restore, restore test and secret key export (`backup`, `restore`, `restore_test`, `key_export`). The actor is `command line`, with the name given with `--by`.
+- [Backups](https://omnikrux.com/docs/user/compliance/backup-and-restore): every backup, restore, restore test and secret key export (`backup`, `restore`, `restore_test`, `key_export`). The actor is `command line`, with the name given with `--by`.
 - The log itself: the start of the chain, retention changes and pruning.
 
-A recorded change is written before it is applied, and refused if the log cannot be written. Records hold no reason for a change and no second approver, unless [compliance mode](../sign-in.md#compliance-mode) asked for a reason: it is then in `details`.
+A recorded change is written before it is applied, and refused if the log cannot be written. Records hold no reason for a change and no second approver, unless [compliance mode](https://omnikrux.com/docs/user/sign-in#compliance-mode) asked for a reason: it is then in `details`.
 
 Not recorded:
 

@@ -1,19 +1,23 @@
 ---
-title: "Assistant"
+title: "OmniKrux assistant"
 ---
-# Assistant
+# OmniKrux assistant
 
-The assistant is a window you open from any app with Alt+A, or from the command palette. It knows the app you are in and what is on the page, and it can prepare changes for you. It never applies a change itself. Every change waits in the window until you review it and apply it.
+The OmniKrux assistant is a window you open from any app with Alt+A, or from the command palette. It knows the app you are in and what is on the page, and it can prepare changes for you. It never applies a change itself. Every change waits in the window until you review it and apply it.
+
+It also knows these guides. Ask it how to do something in OmniKrux and it looks the answer up in the guides on its own copy, with no internet needed, tells you the menu path and links the page it used. The link shows under the answer as the source. If the guides do not cover your question, it says so instead of guessing. This works for everyone who can open the window, whatever apps they may read. Your own agent (see below) gets the same two read-only tools, `docs_search` and `docs_read`.
 
 ## Set up a provider
 
-The assistant needs a model. Open **Settings**, then **Assistant**, and pick a tile under **Turn the assistant on** (or choose **Add a provider** once one exists). A provider is the service the assistant's questions go to. Choose its kind:
+The assistant needs a model. Open **Settings**, then **OmniKrux assistant**, and pick a tile under **Turn the OmniKrux assistant on** (or choose **Add a provider** once one exists). A provider is the service the assistant's questions go to. Choose its kind:
 
 - **OpenAI compatible**, for any server with the OpenAI API, hosted or your own gateway;
 - **Anthropic**;
 - **Ollama**, **LM Studio** or **llama.cpp**, for models that run on a machine or network you control.
 
-Give it a name and an address. For a model on the machine OmniKrux runs on, the address is already filled in as `http://host.docker.internal:11434` for Ollama (and the same host for LM Studio and llama.cpp), not `localhost`, which would be OmniKrux itself. A wrong or unreachable address fails with a plain reason that says what to type. The key is stored encrypted and shown only by its last four characters. Leave the key empty for a model that needs none.
+Each kind shows its steps in the form: where to get a key, and which address to type. Give it a name and an address. For a model on the machine OmniKrux runs on, the address is already filled in as `http://host.docker.internal:11434` for Ollama (and the same host for LM Studio and llama.cpp), not `localhost`, which would be OmniKrux itself. A wrong or unreachable address fails with a plain reason that says what to type. The key is stored encrypted and shown only by its last four characters. Leave the key empty for a model that needs none.
+
+For Ollama, set the context length to 16k: in the Ollama app open **Settings** and move **Context length** to 16k, or start the server with `OLLAMA_CONTEXT_LENGTH=16384`. 16k is enough, and a very large value fills memory. When Ollama has a model loaded with far more context than that, or too little for the assistant's tools, the model's row says so in one sentence.
 
 When you add a provider, OmniKrux checks it. It lists the models and says what each one can do: use native tools, use tools through the prompt, or use no tools. You can change the tools setting of a model yourself. A failed check shows its reason, and **Check again** tries once more. You can turn a provider off, or remove it. Conversations stay when a provider is removed.
 
@@ -63,7 +67,7 @@ You can let an agent you already use, such as Claude Code, Codex CLI or VS Code 
 
 Everyone who has access to the Assistant can connect their own agent. The agent's token holds at most your own role in the Assistant, so it is never more than you can do: Operator if you are an operator, otherwise Viewer. You can have up to 10 connected agents. Administrators see every token under **Settings**, then **Access**.
 
-1. Open **Settings**, then **Assistant**, and go to **Connect your own agent**.
+1. Open **Settings**, then **OmniKrux assistant**, and go to **Connect your own agent**. The same four steps are listed there.
 2. Choose the client, give the connection a name, and select **Connect**.
 3. Select **Copy setup** now. The token is shown once. It lasts 90 days.
 4. Paste the setup where the note above it says. The copied command for a terminal agent uses `--scope user`, so it works from any folder, not only the one where you ran it.

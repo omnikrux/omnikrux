@@ -3,7 +3,7 @@ title: "Policies, records and audits"
 ---
 # Policies, records and audits
 
-Besides checking OmniKrux itself ([the compliance process](./process.md)), the Compliance app keeps the company's side of ISO 27001 and SOC 2: policies people accept, records, evidence files and audit periods. It helps you meet the controls. Only an accredited auditor certifies a company.
+Besides checking OmniKrux itself ([the compliance process](https://omnikrux.com/docs/user/compliance/process)), the Compliance app keeps the company's side of ISO 27001 and SOC 2: policies people accept, records, evidence files and audit periods. It helps you meet the controls. Only an accredited auditor certifies a company.
 
 ## Policies
 
@@ -13,11 +13,11 @@ An Admin can also add a **company policy** of your own: a title, a text, an owne
 
 Each control's page lists the uploaded files and the policies mapped to it, with their dates.
 
-People accept the published version under **My tasks**. A new version asks them again. The count, such as "Accepted by 3 of 5 people", is over the people in your sign-in directory who count, once a [directory read](../sign-in.md#directory) is set up: someone who has never signed in is in it and sees the policy under My tasks after their first sign-in. Without a directory read the count is over the people who have signed in at least once. The page always says which list it counts over and when the directory was read, and says so when that read is more than two days old or the last read failed.
+People accept the published version under **My tasks**. A new version asks them again. The count, such as "Accepted by 3 of 5 people", is over the people in your sign-in directory who count, once a [directory read](https://omnikrux.com/docs/user/sign-in#directory) is set up: someone who has never signed in is in it and sees the policy under My tasks after their first sign-in. Without a directory read the count is over the people who have signed in at least once. The page always says which list it counts over and when the directory was read, and says so when that read is more than two days old or the last read failed.
 
 ## Records
 
-**Records** holds access review records, incidents, changes, restore tests, management reviews, internal audits, corrective actions, training and suppliers. **Risks** holds the company's risk register, with the accepted check issues below it. An Operator adds and changes records, an Admin deletes them. Audit periods take an Admin for both. A deleted record stays readable in the [audit log](./audit-log.md).
+**Records** holds access review records, incidents, changes, restore tests, management reviews, internal audits, corrective actions, training and suppliers. **Risks** holds the company's risk register, with the accepted check issues below it. An Operator adds and changes records, an Admin deletes them. Audit periods take an Admin for both. A deleted record stays readable in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
 **Applicability** is the Statement of Applicability: for each Annex A control, whether it applies and why. The controls are grouped by Annex A theme and can be filtered to **Not answered**, **Applies** or **Excluded**. **Reopen** (Admin) clears an answer, and the audit log keeps what it said.
 

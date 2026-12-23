@@ -3,7 +3,7 @@ title: "Cloud"
 ---
 # Cloud
 
-The Cloud app shows what runs in your cloud accounts, across AWS, Azure, Google Cloud, Oracle Cloud, Hetzner, DigitalOcean, Cloudflare, Proxmox VE and VMware vSphere, in one place. Open it with `Alt 5`. It uses the cloud logins you keep in Settings, Cloud accounts, the same ones that find Kubernetes clusters (see [Cloud accounts and clusters](cloud.md)). With no login yet, the app says so and links there.
+The Cloud app shows what runs in your cloud accounts, across AWS, Azure, Google Cloud, Oracle Cloud, Hetzner, DigitalOcean, Cloudflare, Proxmox VE and VMware vSphere, in one place. Open it with `Alt 5`. It uses the cloud logins you keep in Settings, Cloud accounts, the same ones that find Kubernetes clusters (see [Cloud accounts and clusters](https://omnikrux.com/docs/user/cloud)). With no login yet, the app says so and links there.
 
 Reading, searching and debugging only read. Something in a cloud account is created, changed or deleted only when you apply a plan in [Build](#build).
 
@@ -34,7 +34,7 @@ The login needs read access:
 - Google Cloud: Viewer on the projects it should see.
 - Oracle Cloud: a policy that lets the user `inspect all-resources` in the tenancy.
 - Hetzner: a **Read** API token of the project.
-- DigitalOcean: a personal access token with the read scopes, and a Spaces key for buckets (see [Cloud accounts](cloud.md#connect-an-account)).
+- DigitalOcean: a personal access token with the read scopes, and a Spaces key for buckets (see [Cloud accounts](https://omnikrux.com/docs/user/cloud#connect-an-account)).
 
 ## Hetzner
 
@@ -292,7 +292,7 @@ Oracle Cloud runs use a session token the hub makes for each plan and apply from
 
 - Environments named `prod` or `production`, or starting with `prod-` or `production-`, start protected, and every environment has a **Protected** switch. In a protected environment, a plan that replaces or deletes anything is applied only after you type the environment's name.
 - Deletes and replacements wait 10 minutes. Until then, **Cancel the delete** stops them.
-- With [compliance mode](sign-in.md#compliance-mode) on, an apply in a protected environment, from Build or the versioned API, waits for a second person: the button says **Ask for approval** and the environment shows **Waiting for approval**. Another person with Operator on that environment (not the one who asked, not a service token) approves it, with an optional reason, or rejects it with a reason, in the plan. Approving runs the saved plan as an apply by the requester, with who approved it in the audit log; if the state moved on meanwhile, OpenTofu refuses the stale plan. Approving checks again that the requester still has Operator there, with their roles as they are now: if not, the request ends as **The requester no longer has access**, the audit log records it and nothing runs. An approval from a break-glass sign-in is allowed, and the plan and its audit record say so. **Cancel** withdraws a request. A request expires after 24 hours. A break-glass sign-in applies at once, with a warning notice.
+- With [compliance mode](https://omnikrux.com/docs/user/sign-in#compliance-mode) on, an apply in a protected environment, from Build or the versioned API, waits for a second person: the button says **Ask for approval** and the environment shows **Waiting for approval**. Another person with Operator on that environment (not the one who asked, not a service token) approves it, with an optional reason, or rejects it with a reason, in the plan. Approving runs the saved plan as an apply by the requester, with who approved it in the audit log; if the state moved on meanwhile, OpenTofu refuses the stale plan. Approving checks again that the requester still has Operator there, with their roles as they are now: if not, the request ends as **The requester no longer has access**, the audit log records it and nothing runs. An approval from a break-glass sign-in is allowed, and the plan and its audit record say so. **Cancel** withdraws a request. A request expires after 24 hours. A break-glass sign-in applies at once, with a warning notice.
 - When a plan deletes a database or a disk, it says whether a final snapshot or backup is taken first, with its name and the day it is removed, for example: a final snapshot named orders-db-final is taken before the delete and removed on 14 Dec. AWS disks and databases, Google Cloud disks and databases, and Azure disks get one; Azure databases don't. For an Azure disk OmniKrux takes the snapshot itself, and if that fails the delete does not happen.
 - Final snapshots are kept 7 days, then OmniKrux removes them. They are listed under **Final snapshots** on the environment page, with what each was, when it was taken, when it is removed and its state, and the environment card counts them. **Keep** stops the removal for good: the snapshot is then yours to delete in the cloud console. OmniKrux removes only a snapshot it recorded and tagged; if the tag or the id no longer match, it leaves the snapshot alone and the row says why. A removal that fails is tried again, with the reason on the row. Removed rows stay listed for 30 days. An environment cannot be removed while its final snapshots still wait for removal: keep them, or remove it after that day.
 - Google Cloud removes its database backup after 7 days itself; OmniKrux lists it but never removes it.
@@ -358,7 +358,7 @@ Each environment page lists its plans, applies, automatic checks and state moves
 
 ### Scripts and the API
 
-Scripts, CI and tools such as Terraform providers use the versioned API at `/api/infra/v1`, with a [service token](sign-in.md#service-tokens) or a signed-in browser. It does what Build does, with the same rules: every change is a plan and then an apply, deletes and replacements wait 10 minutes, a protected environment needs its name typed (`confirm_name`) to apply a destructive plan, to remove it or to turn its protection off, and every change goes to the audit log as `token <name>`.
+Scripts, CI and tools such as Terraform providers use the versioned API at `/api/infra/v1`, with a [service token](https://omnikrux.com/docs/user/sign-in#service-tokens) or a signed-in browser. It does what Build does, with the same rules: every change is a plan and then an apply, deletes and replacements wait 10 minutes, a protected environment needs its name typed (`confirm_name`) to apply a destructive plan, to remove it or to turn its protection off, and every change goes to the audit log as `token <name>`.
 
 | Route | Does | Role |
 | --- | --- | --- |
@@ -379,7 +379,7 @@ A token granted on one environment sees and changes only that environment; other
 
 ### The omnikrux provider
 
-The `omnikrux/omnikrux` provider for Terraform and OpenTofu manages environments through the same API, so code and clicks agree. It is not published to a registry yet: build it from the `provider/` folder of the repository (see the [developer guide](../developer/cloud.md#the-omnikrux-provider)) and point your CLI at the binary with a `dev_overrides` block.
+The `omnikrux/omnikrux` provider for Terraform and OpenTofu manages environments through the same API, so code and clicks agree. It is not published to a registry yet: build it from the `provider/` folder of the repository (see the [developer guide](https://omnikrux.com/docs/developer/cloud#the-omnikrux-provider)) and point your CLI at the binary with a `dev_overrides` block.
 
 ```hcl
 terraform {
@@ -411,7 +411,7 @@ resource "omnikrux_environment" "shop" {
 }
 ```
 
-The token is a [service token](sign-in.md#service-tokens) with the Operator role on Cloud. Each `definition` block is one resource in OmniKrux's neutral form (`core` and `extras` are JSON; a nested `link` block has `to` and `kind`). An apply saves the definitions, asks OmniKrux for a plan and applies exactly that plan, then waits for it. If OmniKrux's plan would delete or replace anything that `terraform plan` did not show as removed, the apply stops with an error and changes nothing. Deleting resources waits the usual 10 minutes. `terraform destroy` empties the environment and removes it, passing the environment's name as the confirmation when it is protected. The `omnikrux_account` and `omnikrux_environment` data sources read an account by name and an environment by service and name.
+The token is a [service token](https://omnikrux.com/docs/user/sign-in#service-tokens) with the Operator role on Cloud. Each `definition` block is one resource in OmniKrux's neutral form (`core` and `extras` are JSON; a nested `link` block has `to` and `kind`). An apply saves the definitions, asks OmniKrux for a plan and applies exactly that plan, then waits for it. If OmniKrux's plan would delete or replace anything that `terraform plan` did not show as removed, the apply stops with an error and changes nothing. Deleting resources waits the usual 10 minutes. `terraform destroy` empties the environment and removes it, passing the environment's name as the confirmation when it is protected. The `omnikrux_account` and `omnikrux_environment` data sources read an account by name and an environment by service and name.
 
 ## Cost
 

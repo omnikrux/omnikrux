@@ -190,4 +190,4 @@ A source that cannot be read is shown as not read, never as clean.
 | Operator | Also start scans, set owners, accept findings, open fix pull requests and mark an entry point public on purpose |
 | Admin | Also add, change and remove connections and registries, set the signing trust, turn checks off and manage SIEM destinations |
 
-Roles are granted per app in Settings, like the other apps; see [Sign-in and access](sign-in.md). New and changed connections and registries, signing settings, owners, acceptances, checks turned off and opened pull requests are all in the audit log.
+Roles are granted per app in Settings, like the other apps; see [Sign-in and access](https://omnikrux.com/docs/user/sign-in). New and changed connections and registries, signing settings, owners, acceptances, checks turned off and opened pull requests are all in the audit log.

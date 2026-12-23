@@ -9,7 +9,7 @@ A backup is made while the app runs. It is a folder such as `hub-20261213T020000
 
 Backups are not encrypted. Mail headers, calendar data, inventory and the audit log can be read by whoever holds one, so store them encrypted and limit who can reach them.
 
-Every backup, restore, restore test and key export is written to the [audit log](audit-log.md). Add `--by <name>` to any command to say who ran it. A command refused before it reaches the app's database or the audit log, for example a wrong folder or another app's backup, is not recorded.
+Every backup, restore, restore test and key export is written to the [audit log](https://omnikrux.com/docs/user/compliance/audit-log). Add `--by <name>` to any command to say who ran it. A command refused before it reaches the app's database or the audit log, for example a wrong folder or another app's backup, is not recorded.
 
 ## Back up
 

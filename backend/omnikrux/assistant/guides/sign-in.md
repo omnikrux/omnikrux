@@ -20,7 +20,7 @@ kubectl -n <namespace> logs deploy/<release>-hub | grep "Setup code"
 ```
 
 1. Open OmniKrux and type the setup code.
-2. Choose the administrator's user name and a password of at least 14 characters that does not contain the user name.
+2. Choose the administrator's user name and a password of at least 14 characters that does not contain the user name, and type the password a second time. The setup code step says it proves you own this server.
 3. Optionally, scan the QR code with an authenticator app, or type the key, then enter the 6-digit code it shows. Leave the code empty to sign in with the password only; you can add an authenticator later in Settings, **My account**, **Add an authenticator**. [Compliance mode](#compliance-mode) makes one required.
 
 The code is used up once the administrator exists. Upgrading an install keeps all its data; it still asks for a setup code once, because older versions had no administrator.
@@ -41,7 +41,7 @@ With Helm: `kubectl -n <namespace> exec -it deploy/<release>-hub -- python -m om
 
 With single sign-on off, an Admin on OmniKrux opens Settings, **People and roles** and chooses **Invite a person**. Enter their email and name and pick what they can do: **Looks at everything** (Viewer on every app, the Assistant included; reading the audit log also needs Auditor on OmniKrux), **Makes changes** (Operator on Kubernetes, Cloud and Monitoring, Viewer elsewhere), **Runs OmniKrux** (Admin everywhere), or one grant of your choice. **Create invite link** shows a link to send them yourself; it is shown only then, works once and expires after 48 hours. Open invites are listed under **Invited** until used, and the row's menu cancels one.
 
-A browser holds one sign-in for all its tabs: opening the link in a browser that is already signed in asks to sign out first. With the link they set a password of at least 14 characters and add an authenticator app; they get in only with both, and every later sign-in asks for both, with their email as the user name. Wrong tries count as for the local administrator sign-in. Lost the password or the phone? An administrator chooses **Reset sign-in** in that person's row: their password and authenticator stop working at once, their sessions and service tokens end, and a new one-time link is shown. Every invite, cancel, use and reset is in the [audit log](./compliance/audit-log.md).
+A browser holds one sign-in for all its tabs: opening the link in a browser that is already signed in asks to sign out first. With the link they set a password of at least 14 characters and add an authenticator app; they get in only with both, and every later sign-in asks for both, with their email as the user name. Wrong tries count as for the local administrator sign-in. Lost the password or the phone? An administrator chooses **Reset sign-in** in that person's row: their password and authenticator stop working at once, their sessions and service tokens end, and a new one-time link is shown. Every invite, cancel, use and reset is in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
 Single sign-on is still the better way for a team: with it on, invites are refused and people come through your provider.
 
@@ -49,7 +49,7 @@ Single sign-on is still the better way for a team: with it on, invites are refus
 
 OmniKrux works with Microsoft Entra ID, Google, Okta, Keycloak, Authentik and any OpenID Connect provider.
 
-1. In your provider, register a web app with the redirect address `<public address>/api/hub/signin/callback` (see [Public address](accounts-and-notifications.md#public-address)).
+1. In your provider, register a web app with the redirect address `<public address>/api/hub/signin/callback` (see [Public address](https://omnikrux.com/docs/user/accounts-and-notifications#public-address)).
 2. In OmniKrux, open Settings, **Sign-in** and choose **Set up single sign-on**. Pick the provider and enter the issuer, client ID and client secret. The callback URL is shown there to copy. For Google you can limit sign-in to one email domain; for another OpenID Connect provider you can name the sign-in button.
 3. After saving, **Test sign-in** opens a new tab that shows the name, email and groups your provider sends. Nothing changes and you stay signed in as before.
 
@@ -59,7 +59,7 @@ The secret is never shown again; leave it empty to keep it. **Turn off** in the 
 
 With a directory read set up, OmniKrux reads the list of people and groups from your sign-in provider, so the Compliance app counts everyone in the company, not only the people who have signed in. It only reads: it never adds, changes, disables or invites anyone, and never changes a group.
 
-An Admin on OmniKrux opens Settings, **Sign-in** and chooses **Set up directory read** under the single sign-on card. OmniKrux reads once a day and when you press **Read now**. For each person it keeps the provider's id, the email, the name, whether the account is active, and the groups; for each group, its id and name. A failed read is shown as failed with its time, and the list from the last good read is kept. Every change to these settings and every read is in the [audit log](./compliance/audit-log.md). The credentials are stored encrypted and never shown again; leave the field empty to keep them.
+An Admin on OmniKrux opens Settings, **Sign-in** and chooses **Set up directory read** under the single sign-on card. OmniKrux reads once a day and when you press **Read now**. For each person it keeps the provider's id, the email, the name, whether the account is active, and the groups; for each group, its id and name. A failed read is shown as failed with its time, and the list from the last good read is kept. Every change to these settings and every read is in the [audit log](https://omnikrux.com/docs/user/compliance/audit-log). The credentials are stored encrypted and never shown again; leave the field empty to keep them.
 
 Who counts: the active people in the directory, or only the members of one group you pick. Guests are not read. Someone disabled in the provider drops out at the next read.
 
@@ -99,7 +99,7 @@ In Monitoring, Viewer opens dashboards, Explore and alerts; Operator also create
 
 A person with a grant on one Cloud environment does not see the others at all, in lists, search, counts or links, and can act only where their role covers. Account-wide parts of Cloud (accounts, coverage, scans, settings) and rules that hide a kind of drift in every environment need the role on the whole app. The environment in a grant is the environment's id from `GET /api/infra/environments`, not its name. Cloud scopes are only as strong as the separation between your cloud accounts: code written for one environment runs with the credentials of its account.
 
-Email and Calendar check roles. In Email a Viewer reads mail, an Operator also sends, replies, moves, deletes and keeps drafts and rules, and an Admin also changes the templates. In Calendar a Viewer sees events and tasks, an Operator also creates, edits and deletes them, and an Admin also changes the time zone and the invite calendar. An Auditor is a Viewer there. In both apps a person sees only the [accounts they may use](accounts-and-notifications.md#who-sees-an-account). Adding or changing a mail or calendar account in Settings takes Operator on Email or Calendar, or Admin on OmniKrux.
+Email and Calendar check roles. In Email a Viewer reads mail, an Operator also sends, replies, moves, deletes and keeps drafts and rules, and an Admin also changes the templates. In Calendar a Viewer sees events and tasks, an Operator also creates, edits and deletes them, and an Admin also changes the time zone and the invite calendar. An Auditor is a Viewer there. In both apps a person sees only the [accounts they may use](https://omnikrux.com/docs/user/accounts-and-notifications#who-sees-an-account). Adding or changing a mail or calendar account in Settings takes Operator on Email or Calendar, or Admin on OmniKrux.
 
 ## Service tokens
 

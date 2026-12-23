@@ -61,18 +61,31 @@ def words(text: str) -> list[str]:
 
 
 def slug(heading: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
+    """The anchor VitePress gives a heading: apostrophes vanish, other marks become dashes."""
+    plain = re.sub(r"[`*_]|\[([^\]]*)\]\([^)]*\)", lambda m: m.group(1) or "", heading)
+    return re.sub(r"[^a-z0-9]+", "-", re.sub(r"['\u2019]", "", plain.lower())).strip("-")
+
+
+def fenced(body: str) -> str:
+    """The body with code blocks blanked out (same length), so a `# comment` in one is no heading."""
+    return re.sub(
+        r"^```.*?^```",
+        lambda m: re.sub(r"[^\n]", " ", m.group()),
+        body,
+        flags=re.MULTILINE | re.DOTALL,
+    )
 
 
 @cache
 def sections() -> tuple[Section, ...]:
     out: list[Section] = []
+    used: Counter = Counter()
     for path in sorted(GUIDES.rglob("*.md")):
         page = path.relative_to(GUIDES).with_suffix("").as_posix()
         raw = path.read_text(encoding="utf-8")
         title = (re.search(r'^title: "(.*)"', raw, re.MULTILINE) or [None, page])[1]
         body = raw.split("\n---\n", 1)[-1]
-        marks = [*HEADING.finditer(body)]
+        marks = [*HEADING.finditer(fenced(body))]
         for i, m in enumerate(marks):
             end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
             text = body[m.end() : end].strip()
@@ -80,6 +93,10 @@ def sections() -> tuple[Section, ...]:
                 continue
             heading = m.group(2)
             anchor = "" if m.group(1) == "#" else "#" + slug(heading)
+            seen = used[page + anchor]
+            used[page + anchor] += 1
+            if seen:  # VitePress numbers a repeated heading: x, x-1, x-2
+                anchor += f"-{seen}"
             label = title if m.group(1) == "#" else heading
             hw = frozenset(words(f"{title} {label}"))
             out.append(Section(page + anchor, page, title, label, text,
@@ -95,16 +112,20 @@ def search(query: str, small: bool = False) -> list[dict]:
     every = sections()
     scored = []
     for sec in every:
-        score = 0.0
+        score, hit = 0.0, 0
         for t in terms:
             seen = sum(1 for s in every if t in s.words)
             if not seen:
                 continue
             idf = math.log(1 + len(every) / seen)
             tf = sec.words.get(t, 0)
-            score += idf * idf * (math.log(1 + tf) + (3 if t in sec.heading_words else 0))
-        if score:
-            scored.append((score / (1 + math.log(1 + sum(sec.words.values()) / 200)), sec))
+            hit += bool(tf or t in sec.heading_words)
+            score += idf * idf * (2 * tf / (tf + 1) + (3 if t in sec.heading_words else 0))
+        if (
+            score
+        ):  # a section that has every word of the question beats one that repeats a single word
+            score *= (hit / len(terms)) ** 2
+            scored.append((score / (1 + sum(sec.words.values()) / 150) ** 0.5, sec))
     scored.sort(key=lambda p: -p[0])
     return [{"id": s.id, "page": s.title, "section": s.heading, "link": s.url,
              "text": s.text[:chars].rsplit(" ", 1)[0] if len(s.text) > chars else s.text}

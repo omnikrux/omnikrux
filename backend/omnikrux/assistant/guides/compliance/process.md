@@ -47,7 +47,7 @@ Open **Compliance**, then **Overview**, and press **Run the scan**. A window say
 
 Every scan reads the whole install, every mail account included, whoever runs it. A check whose facts this hub does not share yet says so, as a warning that never passes.
 
-Each connected cluster also gets its own checks: vulnerabilities, configuration checks, certificates and credential ages (see [Cluster and cloud security](security.md)). The Access area adds a leaver check and a quarterly access review for each area (see [Who reaches what](access.md)). When a fact cannot be read, the check says so and counts as not passed. It never guesses.
+Each connected cluster also gets its own checks: vulnerabilities, configuration checks, certificates and credential ages (see [Cluster and cloud security](https://omnikrux.com/docs/user/compliance/security)). The Access area adds a leaver check and a quarterly access review for each area (see [Who reaches what](https://omnikrux.com/docs/user/compliance/access)). When a fact cannot be read, the check says so and counts as not passed. It never guesses.
 
 Each check links to the OmniKrux controls it covers. One control maps to both ISO 27001 Annex A ids and SOC 2 criteria, so one result is evidence for each id it maps to.
 
@@ -65,7 +65,7 @@ Open an issue to see what was found, the steps, and what you can do:
 
 Once nothing blocks compliance mode, every blocker either passed or accepted as a risk, the Overview offers **Turn compliance mode on**. It says what compliance mode sets, then **Turn it on** scans once more and asks the hub to turn it on for you. The hub refuses while a blocker is open, or when the public address in Settings does not start with `https://`, and the Overview shows why.
 
-The hub writes the change to the audit log and keeps the scan it was turned on with. The scan after it is kept too, as evidence that the settings changed. What compliance mode sets, and how to turn it off again, is in [Sign-in and access](../sign-in.md#compliance-mode).
+The hub writes the change to the audit log and keeps the scan it was turned on with. The scan after it is kept too, as evidence that the settings changed. What compliance mode sets, and how to turn it off again, is in [Sign-in and access](https://omnikrux.com/docs/user/sign-in#compliance-mode).
 
 ## The risk register
 
@@ -101,7 +101,7 @@ Each scan keeps the counts and ids behind these checks. The auditor export holds
 
 ## Evidence
 
-Every scan is kept as it ran: what the hub said about itself and every result. The Overview lists the scans, and each control page shows the latest results for that control. Running the scan, making a task, attesting, accepting a risk, ending one and turning compliance mode on are each written to the [audit log](./audit-log.md).
+Every scan is kept as it ran: what the hub said about itself and every result. The Overview lists the scans, and each control page shows the latest results for that control. Running the scan, making a task, attesting, accepting a risk, ending one and turning compliance mode on are each written to the [audit log](https://omnikrux.com/docs/user/compliance/audit-log).
 
 ## Change records
 

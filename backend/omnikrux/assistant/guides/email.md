@@ -43,7 +43,7 @@ An account that was only granted read access shows a **Read only** badge. Its ma
 
 Archive, Move and Delete (to Trash) wait five seconds before they reach the provider, with an **Undo** button in the notice (press `z` to undo from the keyboard). The mail shows in its new folder at once. The address bar follows the folder you are in (`#/email/folder/Projects`), so a reload or a bookmark comes back to it; a folder that no longer exists opens All inboxes with a notice. In Drafts and Sent the list shows who the mail went **To** instead of the sender, and a conversation in Snoozed says when it comes back. Image mail from a plain http address shows after you choose to show pictures, the same as https. Pictures that point at this computer or your local network never show, even after you choose to show pictures. A message built with thousands of parts or nested very deeply is not opened: it shows a short note in its place, and the rest of the conversation still shows.
 
-Reply, Reply all and Forward open the composer filled in; Forward lists the files it takes along. The open mail is part of the page address, so the browser's Back closes it and a reload keeps it open. Move to Trash and Delete for good ask the provider to do it, and are recorded in the [audit log](./audit-and-settings.md).
+Reply, Reply all and Forward open the composer filled in; Forward lists the files it takes along. The open mail is part of the page address, so the browser's Back closes it and a reload keeps it open. Move to Trash and Delete for good ask the provider to do it, and are recorded in the [audit log](https://omnikrux.com/docs/user/audit-and-settings).
 
 ## Folders
 

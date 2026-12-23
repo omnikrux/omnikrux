@@ -14,15 +14,15 @@ Home is where a new tab starts.
   - A tile shows how many Pods are failing, up to three of the worst ones (most restarts first), **View all N failing Pods**, how many Pods restarted today, and **Open**, **Nodes** and **Events** with their counts. A count that can't be read is left out, never shown as 0.
   - A cluster that can't be reached says why in one sentence, with **Open**, **Retry** and **Details** for the full message.
   - Opening a Pod from a tile selects that exact Pod and shows its details. If the Pod has been replaced, OmniKrux does not open a same-name replacement. **Back** returns to Home.
-  - **Connect an account** appears while no cloud account is connected. See [Cloud accounts](cloud.md).
-- **Discovered clusters.** See [Cloud accounts](cloud.md).
+  - **Connect an account** appears while no cloud account is connected. See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
+- **Discovered clusters.** See [Cloud accounts](https://omnikrux.com/docs/user/cloud).
 - **Recently closed.** Reopen a tab you closed.
 
 ## Kinds and tables
 
 Every kind a cluster serves is listed, custom resources included, under its fully qualified name such as `pods`, `deployments.apps` or `widgets.example.omnikrux.dev`. A kind a cluster does not serve says "This cluster doesn't serve {kind}." instead of showing an empty table.
 
-- The row of kind tabs shows your pinned kinds. Change them in [Settings](audit-and-settings.md#pinned-kinds) or from a kind tab's menu (right-click it, or press the menu key or `Shift F10`). Each other tab shows how many objects of its kind the scoped clusters hold; a tab shows no number while it is loading, when a cluster cannot be reached, or for Helm releases.
+- The row of kind tabs shows your pinned kinds. Change them in [Settings](https://omnikrux.com/docs/user/audit-and-settings#pinned-kinds) or from a kind tab's menu (right-click it, or press the menu key or `Shift F10`). Each other tab shows how many objects of its kind the scoped clusters hold; a tab shows no number while it is loading, when a cluster cannot be reached, or for Helm releases.
 - `:` jumps to any kind. `Ctrl K` opens the command palette: kinds, views, apps, clusters and the actions of the selected row. `:` does not work while you type in a field; `Ctrl K` does, except in the YAML editor or a terminal. In the other apps `Ctrl K` goes to apps and clusters.
 - `←` `→` move between kind tabs.
 
@@ -85,7 +85,7 @@ Logs and shells open in the dock at the bottom of the page. The dock is one row 
 - `s` on a Pod opens a shell in one of its containers. If a container cannot run a shell, start a debug container next to it. Debug containers and node shells use `busybox:1.36` unless you set `-e OMNIKRUX_DEBUG_IMAGE=your/image:tag` (the image needs a shell). An ephemeral debug container stays in the Pod until the Pod is deleted.
 - `s` on a node opens a node shell. It creates a privileged Pod in the `default` namespace on that node, with full access to the node. OmniKrux deletes the Pod when you close the session. If the session is never closed, the Pod stops by itself after one hour but is not deleted; remove it with `kubectl -n default delete pod <name>`.
 - A shell that gets no input for 30 minutes is closed, and says so. A node shell's Pod is deleted when that happens.
-- Every open of a shell, debug container or node shell is written to the [audit log](audit-and-settings.md#audit).
+- Every open of a shell, debug container or node shell is written to the [audit log](https://omnikrux.com/docs/user/audit-and-settings#audit).
 
 ### Keyboard zones
 
@@ -114,7 +114,7 @@ On a production cluster the review says so. Deleting or draining on a production
 
 OmniKrux guesses a cluster's environment when it first adds it, from its name (cloud tags can raise a cluster to production). An administrator sets it in Settings, per cluster: **Not set**, **Development** or **Production**.
 
-With [compliance mode](sign-in.md#compliance-mode) on, a change to a production cluster waits for a second person. The review's button says **Ask for approval**; confirming writes the request to the audit log and changes nothing yet. The Kubernetes home lists it under **Waiting for approval**, and a bell notice goes to the people who can see that cluster or namespace. Another person with Operator there (never the one who asked, never a service token) chooses **Approve**, with an optional reason, and the change runs exactly as reviewed, recorded as the requester's change with who approved it. Approving checks the requester's access again, with their roles as they are now: if they lost it meanwhile, the request ends as **The requester no longer has access**, the audit log records it and nothing runs. After approving a drain, the approver follows its progress in the list, without **Cancel**. An approval from a break-glass sign-in is allowed, and the request and its audit record say so. If the object changed meanwhile, it fails as any stale review does. **Reject** needs a reason; the requester can **Withdraw**. A request expires after 24 hours, and a decided one stays listed for an hour so the requester sees the outcome. A break-glass sign-in applies at once: its audit record says so and a warning notice goes out. Waiting requests are kept in memory: a restart of the Kubernetes app drops them, and the requester asks again. So does deleting a namespace, PersistentVolume, PersistentVolumeClaim or custom resource definition, or deleting or draining a node, on any cluster.
+With [compliance mode](https://omnikrux.com/docs/user/sign-in#compliance-mode) on, a change to a production cluster waits for a second person. The review's button says **Ask for approval**; confirming writes the request to the audit log and changes nothing yet. The Kubernetes home lists it under **Waiting for approval**, and a bell notice goes to the people who can see that cluster or namespace. Another person with Operator there (never the one who asked, never a service token) chooses **Approve**, with an optional reason, and the change runs exactly as reviewed, recorded as the requester's change with who approved it. Approving checks the requester's access again, with their roles as they are now: if they lost it meanwhile, the request ends as **The requester no longer has access**, the audit log records it and nothing runs. After approving a drain, the approver follows its progress in the list, without **Cancel**. An approval from a break-glass sign-in is allowed, and the request and its audit record say so. If the object changed meanwhile, it fails as any stale review does. **Reject** needs a reason; the requester can **Withdraw**. A request expires after 24 hours, and a decided one stays listed for an hour so the requester sees the outcome. A break-glass sign-in applies at once: its audit record says so and a warning notice goes out. Waiting requests are kept in memory: a restart of the Kubernetes app drops them, and the requester asks again. So does deleting a namespace, PersistentVolume, PersistentVolumeClaim or custom resource definition, or deleting or draining a node, on any cluster.
 
 ### By kind
 
@@ -168,7 +168,7 @@ While a forward runs, any program or web page on this computer can send requests
 
 With Compose, the Kubernetes app already publishes the range on `127.0.0.2` and makes the forwards listen on every interface inside its container (`OMNIKRUX_PORT_FORWARD_BIND=0.0.0.0`), so nothing more is needed. It uses `127.0.0.2` because Docker Desktop lets every container reach the host's `127.0.0.1`, so other containers could use an open forward there. Do not drop the address from the `ports` line in `docker-compose.yml`: that would expose the forwarded service to your network.
 
-On macOS, `127.0.0.2` does not exist until you add it once with `sudo ifconfig lo0 alias 127.0.0.2` (it is gone after a restart), or Compose fails to start the Kubernetes app. Setting `OMNIKRUX_PORT_FORWARD_HOST=127.0.0.1` in your `.env` avoids that, and lets other containers on the machine reach open forwards. `OMNIKRUX_PORT_FORWARD_BIND` must be an IP address or OmniKrux refuses to start. In a cluster (Helm) a forward is not reachable from your machine, see [Getting started](getting-started.md#install-with-helm).
+On macOS, `127.0.0.2` does not exist until you add it once with `sudo ifconfig lo0 alias 127.0.0.2` (it is gone after a restart), or Compose fails to start the Kubernetes app. Setting `OMNIKRUX_PORT_FORWARD_HOST=127.0.0.1` in your `.env` avoids that, and lets other containers on the machine reach open forwards. `OMNIKRUX_PORT_FORWARD_BIND` must be an IP address or OmniKrux refuses to start. In a cluster (Helm) a forward is not reachable from your machine, see [Getting started](https://omnikrux.com/docs/user/getting-started#install-with-helm).
 
 ## Workspace tabs and split view
 

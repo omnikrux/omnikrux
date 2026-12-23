@@ -12,7 +12,7 @@ The Compliance app only reads for this. It never changes a cluster's RBAC, a clo
 Each compliance scan reads, through the hub, from the apps that hold the credentials:
 
 - **OmniKrux**: every person who has signed in, their grants, the grants of their provider groups, and service tokens (their names and grants, never the token itself).
-- **The sign-in directory**, when its read is set up (see [Sign-in and access](../sign-in.md)): who is in it, who is disabled, and which groups they are in.
+- **The sign-in directory**, when its read is set up (see [Sign-in and access](https://omnikrux.com/docs/user/sign-in)): who is in it, who is disabled, and which groups they are in.
 - **Each cluster**: every RoleBinding and ClusterRoleBinding with its subjects, read by the Kubernetes app with the cluster connection's credentials. Each role gets flags for what is risky in it: cluster admin, reads Secrets, exec into pods. The cluster's own `system:` users and groups and the built-in bindings are left out.
 - **Each Cloud account**: the IAM principals in the Cloud app's inventory. AWS, Google Cloud, Azure and Oracle Cloud are read; for other providers the page says IAM is not read yet. An inventory older than two days counts as not read, and so does one that could not read IAM in full (see [What is read from Azure and Oracle Cloud](#what-is-read-from-azure-and-oracle-cloud)).
 

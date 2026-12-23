@@ -90,4 +90,4 @@ The bell shows only what your roles cover: a notice about one Cloud environment 
 
 An email channel sends from a mail account on behalf of the person who set it up. If that account is no longer shared with them, the channel stops sending and says so as its last message; pick another account to fix it.
 
-See also [Audit and Settings](audit-and-settings.md).
+See also [Audit and Settings](https://omnikrux.com/docs/user/audit-and-settings).

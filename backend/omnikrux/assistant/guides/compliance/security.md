@@ -37,7 +37,7 @@ Each cluster gets one result per check:
 
 K2 counts from the vulnerability's published date. K7 looks at Secrets that hold credentials: service account tokens, basic auth, SSH keys, registry logins, bootstrap tokens, and Opaque Secrets whose name says password, token, key, credential, secret, auth or api. K7 reads every Secret in the cluster; when the read is cut short (an error or a time limit), it is not checked and says so.
 
-A finding you cannot fix yet can be accepted as a risk with a reason and an end date, as for any other check (see [The compliance process](process.md)).
+A finding you cannot fix yet can be accepted as a risk with a reason and an end date, as for any other check (see [The compliance process](https://omnikrux.com/docs/user/compliance/process)).
 
 ## The Security app's checks
 

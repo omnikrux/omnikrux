@@ -17,7 +17,7 @@ Into a Kubernetes cluster, in one namespace (`monitoring` unless you change it),
 - The cluster pulls the container images itself, from their public registries. A first install can take several minutes while it does.
 - Grafana isn't installed: OmniKrux draws the dashboards itself.
 - For metrics, OmniKrux writes the Prometheus Operator's resource definitions (`monitoring.coreos.com`) itself before Helm runs, because Helm never updates them. A newer one the cluster already has is kept.
-- The charts' own alert rules aren't added. Your alert rules are your own (see [Alerts](alerts.md)).
+- The charts' own alert rules aren't added. Your alert rules are your own (see [Alerts](https://omnikrux.com/docs/user/monitoring/alerts)).
 
 ## Where to start an install
 
@@ -83,7 +83,7 @@ When a newer OmniKrux ships newer charts than the ones installed, the page offer
 
 ## Contact points and OmniKrux's own Alertmanager
 
-When OmniKrux installed the tools, their Alertmanager is OmniKrux's own, so a rule that runs in that Prometheus can notify OmniKrux's [contact points](alerts.md#contact-points). The rule form, and the Alert tab of a dashboard panel, then show **Notify** with the contact points ("These contact points are sent from the Alertmanager OmniKrux installed; saving asks you to review that change."). A rule whose projects use both kinds of tools shows both the contact points and a **Channel** for the Prometheus you run.
+When OmniKrux installed the tools, their Alertmanager is OmniKrux's own, so a rule that runs in that Prometheus can notify OmniKrux's [contact points](https://omnikrux.com/docs/user/monitoring/alerts#contact-points). The rule form, and the Alert tab of a dashboard panel, then show **Notify** with the contact points ("These contact points are sent from the Alertmanager OmniKrux installed; saving asks you to review that change."). A rule whose projects use both kinds of tools shows both the contact points and a **Channel** for the Prometheus you run.
 
 - Saving such a rule, or changing or deleting a contact point it uses, opens a review of the contact points in that Alertmanager, for example "Send alerts to 2 contact points from monitoring's Alertmanager" (or an update, or a removal when nothing is left to send). It names each contact point and the rules that use it, and says that the secret values are held in a Secret and never shown. Nothing changes in the cluster until you confirm.
 - The Monitoring tools page shows **Contact points**: "Up to date · 2 contact points for 3 rules", or "Changed since the last review" with **Review** (for example after you cancelled a review), or "Couldn't be updated: …" with **Try again**.

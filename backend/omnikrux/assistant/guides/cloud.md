@@ -3,7 +3,7 @@ title: "Cloud accounts and clusters"
 ---
 # Cloud accounts and clusters
 
-OmniKrux can find the managed Kubernetes clusters of a cloud account and add them next to the clusters from your kubeconfig. It supports nine providers. Hetzner, DigitalOcean, Cloudflare, Proxmox and VMware accounts are used by the [Cloud app](cloud-resources.md) only: OmniKrux does not look for clusters in them.
+OmniKrux can find the managed Kubernetes clusters of a cloud account and add them next to the clusters from your kubeconfig. It supports nine providers. Hetzner, DigitalOcean, Cloudflare, Proxmox and VMware accounts are used by the [Cloud app](https://omnikrux.com/docs/user/cloud-resources) only: OmniKrux does not look for clusters in them.
 
 | Provider | Account is a | Clusters |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ OmniKrux can find the managed Kubernetes clusters of a cloud account and add the
 | Proxmox VE | Proxmox server or cluster | not searched |
 | VMware vSphere | vCenter | not searched |
 
-Discovery only reads from your provider. OmniKrux reads account and cluster metadata and uses short-lived tokens to talk to clusters you add. Operations on Kubernetes objects use the usual [review flow](kubernetes.md#changing-things).
+Discovery only reads from your provider. OmniKrux reads account and cluster metadata and uses short-lived tokens to talk to clusters you add. Operations on Kubernetes objects use the usual [review flow](https://omnikrux.com/docs/user/kubernetes#changing-things).
 
 ## Connect an account
 
@@ -52,7 +52,7 @@ A **DigitalOcean** account is one team and a personal access token. Make it in D
 
 A **Cloudflare** account is one account ID (32 letters and digits, shown in the dashboard) and an API token. Make the token in Cloudflare: **My Profile**, **API Tokens**, **Create Token**. To scan and plan, give it read access to `Zone`, `DNS`, `SSL and Certificates` and `Workers R2 Storage`, and `Account Settings` read for the drift watch. Applying changes needs `Zone Edit`, `DNS Edit`, `SSL and Certificates Edit` and `Workers R2 Storage Edit`. When a permission is missing, the error names it.
 
-Connecting, removing and each cluster you add are written to the [audit log](audit-and-settings.md#audit).
+Connecting, removing and each cluster you add are written to the [audit log](https://omnikrux.com/docs/user/audit-and-settings#audit).
 
 A **Proxmox** account is one server or cluster, on your own network:
 

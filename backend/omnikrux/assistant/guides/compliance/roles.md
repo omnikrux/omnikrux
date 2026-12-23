@@ -3,7 +3,7 @@ title: "Roles and permissions"
 ---
 # Roles and permissions
 
-A grant gives a person or a provider group one role in one app. How to add grants is in [Sign-in and access](../sign-in.md#roles-and-grants). Every request is checked on the server.
+A grant gives a person or a provider group one role in one app. How to add grants is in [Sign-in and access](https://omnikrux.com/docs/user/sign-in#roles-and-grants). Every request is checked on the server.
 
 ## Roles
 
@@ -30,7 +30,7 @@ Each column also has what the one to its left has.
 
 The OmniKrux app's Auditor reads and exports the audit log of every app.
 
-In [Compliance](./isms.md), Viewer reads, Operator adds records, policy drafts and evidence files, Admin publishes policies and deletes records, Auditor also downloads the export of an audit period, and Member sees only their own tasks.
+In [Compliance](https://omnikrux.com/docs/user/compliance/isms), Viewer reads, Operator adds records, policy drafts and evidence files, Admin publishes policies and deletes records, Auditor also downloads the export of an audit period, and Member sees only their own tasks.
 
 Adding or changing a mail or calendar account needs Operator on Email or Calendar, or Admin on OmniKrux.
 
@@ -42,7 +42,7 @@ Adding or changing a mail or calendar account needs Operator on Email or Calenda
 | Cloud | One environment |
 | OmniKrux, Monitoring, Email, Calendar | Nothing: the grant covers the whole app |
 
-Node shells and other objects outside a namespace need a grant on the whole cluster. In [compliance mode](../sign-in.md#compliance-mode) a node shell needs Admin there. An Operator of one namespace can still reach the node through privileged Pods unless the cluster enforces Pod Security admission.
+Node shells and other objects outside a namespace need a grant on the whole cluster. In [compliance mode](https://omnikrux.com/docs/user/sign-in#compliance-mode) a node shell needs Admin there. An Operator of one namespace can still reach the node through privileged Pods unless the cluster enforces Pod Security admission.
 
 ## Local administrator
 

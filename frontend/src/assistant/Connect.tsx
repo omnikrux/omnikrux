@@ -75,7 +75,10 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
     catch (e) { setProblem(new Error(`The saved switches could not be read, nothing was changed. ${failure(e)}`)); return null; }
   }
   async function loadSaved() { const now = await fresh(); if (now === null) return; setProblem(null); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); set.current?.querySelector("input")?.focus(); }
-  async function keepMine() { const now = await fresh(); if (!now || !last) return; setProblem(null); setShown(flipped(now.groups, last[0], last[1])); queue(last[0], last[1], now); }
+  async function keepMine() {
+    const now = await fresh(); if (now === null || !last) return;
+    if (!now) { setShown(null); setProblem(new Error("This agent is no longer in the list, so nothing was changed. The list is refreshed.")); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); return; }
+    setProblem(null); setShown(flipped(now.groups, last[0], last[1])); queue(last[0], last[1], now); }
   const box = (key: string, label: string, off?: boolean, why?: string) => <label key={key} className={c.sw}>
     <input type="checkbox" checked={!off && groups.includes(key)} disabled={off} onChange={e => flip(key, e.target.checked)} />{label}{why && <small>{why}</small>}</label>;
   return <fieldset ref={set} className={c.set}><legend>What {name} may do</legend>

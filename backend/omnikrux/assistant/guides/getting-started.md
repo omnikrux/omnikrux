@@ -10,19 +10,19 @@ This guide takes you from nothing to a running console that shows your clusters.
 - Docker with Compose (or a Kubernetes cluster and Helm, see [Install with Helm](#install-with-helm)).
 - A kubeconfig with at least one working context (usually `~/.kube/config`).
 
-At first start OmniKrux prints a setup code to the hub's log; the first screen asks for it and creates the administrator (see [Sign-in and access](sign-in.md)). The commands below publish the console on `127.0.0.1` only, and the Helm chart gives it a `ClusterIP` Service. Reach it from other machines only over HTTPS.
+At first start OmniKrux prints a setup code to the hub's log; the first screen asks for it and creates the administrator (see [Sign-in and access](https://omnikrux.com/docs/user/sign-in)). The commands below publish the console on `127.0.0.1` only, and the Helm chart gives it a `ClusterIP` Service. Reach it from other machines only over HTTPS.
 
 ## How it is put together
 
 OmniKrux is a hub plus apps, each in its own container. The hub holds the shell, your clusters, cloud accounts, settings and the audit log, and it is the only part you open in the browser. You start the apps you want, and the hub shows them in the left rail. An app that is not started simply does not appear. The apps are:
 
-- [Kubernetes](kubernetes.md): clusters, resources, logs, shells and safe changes.
-- [Monitoring](monitoring/index.md): dashboards, metrics, logs and alerts.
-- [Email](email.md): your Microsoft 365, Gmail and IMAP mail.
-- [Calendar](calendar.md): events, a task board, on-call and change windows.
-- [Cloud](cloud-resources.md): what runs in your cloud accounts, and changes through plans.
-- [Compliance](compliance/process.md): checks of your installation against ISO 27001 and SOC 2 controls.
-- [Security](security.md): risks in pipelines, images, code and clusters, and security events.
+- [Kubernetes](https://omnikrux.com/docs/user/kubernetes): clusters, resources, logs, shells and safe changes.
+- [Monitoring](https://omnikrux.com/docs/user/monitoring): dashboards, metrics, logs and alerts.
+- [Email](https://omnikrux.com/docs/user/email): your Microsoft 365, Gmail and IMAP mail.
+- [Calendar](https://omnikrux.com/docs/user/calendar): events, a task board, on-call and change windows.
+- [Cloud](https://omnikrux.com/docs/user/cloud-resources): what runs in your cloud accounts, and changes through plans.
+- [Compliance](https://omnikrux.com/docs/user/compliance/process): checks of your installation against ISO 27001 and SOC 2 controls.
+- [Security](https://omnikrux.com/docs/user/security): risks in pipelines, images, code and clusters, and security events.
 
 ## Install with Compose
 
@@ -81,7 +81,7 @@ Clusters, cloud accounts and the audit log go to the hub's volume and the Monito
 - Host port 8080 busy? Change the hub's `ports` line in `docker-compose.yml`, for example to `127.0.0.1:8090:8080`.
 - OmniKrux only answers to `localhost`, `127.0.0.1`, `[::1]` and `*.localhost`. To use another name, add `OMNIKRUX_ALLOWED_HOSTS: omnikrux.example,localhost` under the hub's `environment`.
 - A kubeconfig server on `127.0.0.1` or `localhost` (kind, minikube, k3d) points at the container itself, so OmniKrux rewrites it to `host.docker.internal` and says so on the cluster's band.
-- Port-forwards use the range `docker-compose.yml` publishes for the Kubernetes app (30000 to 30019). See [port-forwards](kubernetes.md#port-forwards).
+- Port-forwards use the range `docker-compose.yml` publishes for the Kubernetes app (30000 to 30019). See [port-forwards](https://omnikrux.com/docs/user/kubernetes#port-forwards).
 - Cloud logins: uncomment the read-only mounts under the hub in `docker-compose.yml`, or enter them in Settings.
 - Each app sits on its own network with the hub, so the apps cannot reach each other.
 - Every container runs as uid 10001 with a read-only root filesystem and no Linux capabilities; only `/data` and `/tmp` are writable. Volumes from earlier versions already belong to uid 10001, so upgrading needs no step.
@@ -94,7 +94,7 @@ Clusters, cloud accounts and the audit log go to the hub's volume and the Monito
   mkdir -p ~/.omnikrux-kube && install -m 644 ~/.kube/config ~/.omnikrux-kube/config
   ```
 
-- kind publishes its API server on the host's `127.0.0.1`, which `host.docker.internal` cannot reach on Linux. Create the kind cluster with an `apiServerAddress` the containers can reach, or run OmniKrux from source (see [Setup](../developer/setup.md)).
+- kind publishes its API server on the host's `127.0.0.1`, which `host.docker.internal` cannot reach on Linux. Create the kind cluster with an `apiServerAddress` the containers can reach, or run OmniKrux from source (see [Setup](https://omnikrux.com/docs/developer/setup)).
 
 ## Install with Helm
 
@@ -118,7 +118,7 @@ Open http://localhost:8080 and add your clusters in Settings with Add from a kub
 
 ## How clusters get in
 
-On every start OmniKrux imports the contexts in `/kube/config`. A context that is no longer in the file is removed again, but only when every configured file was read; a missing or unreadable mount never removes clusters. You can also add a kubeconfig from Settings (see [Audit and Settings](audit-and-settings.md)) or connect a cloud account (see [Cloud accounts](cloud.md)).
+On every start OmniKrux imports the contexts in `/kube/config`. A context that is no longer in the file is removed again, but only when every configured file was read; a missing or unreadable mount never removes clusters. You can also add a kubeconfig from Settings (see [Audit and Settings](https://omnikrux.com/docs/user/audit-and-settings)) or connect a cloud account (see [Cloud accounts](https://omnikrux.com/docs/user/cloud)).
 
 If Home says "No clusters yet", add one in Settings: paste a kubeconfig, or connect a cloud account to find yours. To use a file instead, the kubeconfig must be found at `/kube/config` in the hub: check the hub's `volumes` line in `docker-compose.yml` and restart.
 
@@ -158,10 +158,10 @@ From a cluster you can press `:` to jump to any kind, `Ctrl K` for the command p
 `Ctrl K` works in every app, not only Kubernetes. Type two letters or more and it also asks the other apps: clusters, people, mail subjects, calendar events, findings and controls, plus the settings pages and "Go to Today". An app that cannot answer is listed as not read, never as nothing found. The rail's chevron shows the app names, and `Alt 1` to `Alt 9` open the apps even while a field has focus. On a narrow screen the bar at the bottom holds Today, Alerts (with its count), On call, Mail and More; the More sheet also holds the assistant, and wide tables and logs scroll sideways.
 
 
-Next: [Kubernetes](kubernetes.md).
+Next: [Kubernetes](https://omnikrux.com/docs/user/kubernetes).
 
 ## Stopping and resetting
 
-Run `docker compose --profile all down` (add `-v` only to also delete the data volumes). Port-forwards stop with it, and a node shell that was never closed stops by itself after one hour (see [Kubernetes](kubernetes.md#logs-and-shells)).
+Run `docker compose --profile all down` (add `-v` only to also delete the data volumes). Port-forwards stop with it, and a node shell that was never closed stops by itself after one hour (see [Kubernetes](https://omnikrux.com/docs/user/kubernetes#logs-and-shells)).
 
 Tabs and pinned kinds are saved in the browser, not on the server. Clearing this site's data in your browser resets them; it does not touch the clusters in the data volume.

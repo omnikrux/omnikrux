@@ -13,7 +13,7 @@ OmniKrux serves plain HTTP and has no TLS of its own. Keep it on `127.0.0.1`, or
 - Send `X-Forwarded-Proto: https`, so the session cookie is marked Secure. OmniKrux believes this header from whoever connects, so let only the proxy reach its port.
 - Add `Strict-Transport-Security` at the proxy. OmniKrux does not send it.
 - Allow WebSocket upgrades.
-- Save the https address under [Public address](../accounts-and-notifications.md#public-address).
+- Save the https address under [Public address](https://omnikrux.com/docs/user/accounts-and-notifications#public-address).
 
 ## The secret key
 
@@ -50,13 +50,13 @@ The chart runs every pod as a non-root user with a read-only root filesystem, no
 
 - NetworkPolicies are on by default. They control incoming traffic only, and only work if your network plugin enforces them.
 - List in `networkPolicy.hubIngressFrom` only your ingress controller.
-- Restrict outgoing traffic with your own policies to the systems in [Data and subprocessors](subprocessors.md).
+- Restrict outgoing traffic with your own policies to the systems in [Data and subprocessors](https://omnikrux.com/docs/user/compliance/subprocessors).
 - Limit who can read Secrets in the namespace.
 
 ## Sign-in
 
-- Turn on [single sign-on](../sign-in.md#single-sign-on) and require MFA at your provider.
-- Give grants to provider groups, with the least [role](roles.md) that works.
+- Turn on [single sign-on](https://omnikrux.com/docs/user/sign-in#single-sign-on) and require MFA at your provider.
+- Give grants to provider groups, with the least [role](https://omnikrux.com/docs/user/compliance/roles) that works.
 - Keep the local administrator password and authenticator offline, held by named people.
 - Shorten sessions if your policy asks for it (Settings, **Sessions**).
 - Give service tokens short lifetimes and only the grants they need.
@@ -72,11 +72,11 @@ A change to someone's groups at the provider applies at their next sign-in. A pe
 
 ## Audit
 
-Set the retention your policy needs, export on a schedule and keep the files where OmniKrux cannot change them. See [Audit log reference](audit-log.md). Set `OMNIKRUX_AUDIT_KEEP_DAYS` only to `0` or to 90 or more: the variable is not held to the 90-day minimum that Settings enforces.
+Set the retention your policy needs, export on a schedule and keep the files where OmniKrux cannot change them. See [Audit log reference](https://omnikrux.com/docs/user/compliance/audit-log). Set `OMNIKRUX_AUDIT_KEEP_DAYS` only to `0` or to 90 or more: the variable is not held to the 90-day minimum that Settings enforces.
 
 ## Backups
 
-Back up every app's volume on a schedule, keep the secret keys apart from the backups and run a restore test at least once a year. See [Backup and restore](backup-and-restore.md).
+Back up every app's volume on a schedule, keep the secret keys apart from the backups and run a restore test at least once a year. See [Backup and restore](https://omnikrux.com/docs/user/compliance/backup-and-restore).
 
 ## Updates
 
