@@ -24,7 +24,7 @@ async def until(channel, text: bytes) -> bytes:
     return seen
 
 
-async def test_a_session_runs_on_between_viewers_and_six_at_most(monkeypatch, tmp_path):
+async def test_a_session_runs_on_between_viewers_and_ten_at_most(monkeypatch, tmp_path):
     from omnikrux.agents import server
 
     monkeypatch.setattr(server, "HOME", tmp_path)
@@ -42,7 +42,7 @@ async def test_a_session_runs_on_between_viewers_and_six_at_most(monkeypatch, tm
         again = await shell.attach(sid)
         await until(again, b"hello")  # what it printed while nobody watched
         assert [s["id"] for s in (await shell.call("status"))["sessions"]] == [sid]
-        for _ in range(5):
+        for _ in range(9):
             await shell.call("start", agent="shell", install=False)
         with pytest.raises(ShellRefused, match="too_many"):
             await shell.call("start", agent="shell", install=False)
@@ -55,6 +55,37 @@ async def test_a_session_runs_on_between_viewers_and_six_at_most(monkeypatch, tm
                 await asyncio.sleep(0.02)
         with pytest.raises(ShellRefused, match="not_found"):
             await shell.attach(sid)
+    finally:
+        for session in list(state.sessions.values()):
+            await session.end()
+        listening.close()
+
+
+async def test_names_numbers_order_and_a_program_of_your_own(monkeypatch, tmp_path):
+    from omnikrux.agents import server
+
+    monkeypatch.setattr(server, "HOME", tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = server.Server()
+    listening = await asyncio.start_server(state.handle, "127.0.0.1", 0)
+    shell = Shell("127.0.0.1", listening.sockets[0].getsockname()[1])
+    try:
+        ids = [(await shell.call("start", agent="shell", install=False))["id"] for _ in range(3)]
+        await shell.call("end", id=ids[1])
+        again = (await shell.call("start", agent="shell", install=False))["id"]
+        sessions = (await shell.call("status"))["sessions"]
+        assert [(s["id"], s["number"]) for s in sessions] == [(ids[0], 1), (ids[2], 3), (again, 2)]
+        await shell.call("patch", id=again, name="Build", position=0)
+        first = (await shell.call("status"))["sessions"][0]
+        assert (first["id"], first["name"]) == (again, "Build")
+        for bad in ({"name": ""}, {"name": "x" * 41}, {"position": -1}):
+            with pytest.raises(ShellRefused):
+                await shell.call("patch", id=again, **bad)
+        custom = {"command": "echo own-prog-ok", "install": None}
+        sid = (await shell.call("start", agent="custom:ab12cd34", install=False, program=custom))[
+            "id"
+        ]
+        await until(await shell.attach(sid), b"own-prog-ok")
     finally:
         for session in list(state.sessions.values()):
             await session.end()

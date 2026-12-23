@@ -95,6 +95,7 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
             "unlocked": False,
             "agents": [],
             "sessions": [],
+            "programs": [],
         }
         assert (await api(s, "POST", "claim"))[1]["detail"]["code"] == "locked"
         wrong = {"password": "not it", "code": totp_now(TOTP_KEY)}
@@ -108,7 +109,7 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
 
         status, out = await api(s, "GET", "status")
         assert out["mine"] and out["unlocked"] and out["owner"] == {"name": owner}
-        assert [a["id"] for a in out["agents"]] == ["codex"]
+        assert [a["id"] for a in out["agents"]] == ["codex", "opencode"]
 
         status, out = await api(s, "POST", "sessions", json={"agent": "shell"})
         assert status == 201, out
@@ -134,11 +135,11 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
         assert all(TYPED not in json.dumps(ask) for ask in shell.asks)
 
 
-async def test_six_sessions_at_most(tmp_path, monkeypatch):
+async def test_ten_sessions_at_most(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
         await unlock(s)
         await api(s, "POST", "claim")
-        for _ in range(6):
+        for _ in range(10):
             assert (await api(s, "POST", "sessions", json={"agent": "shell"}))[0] == 201
         status, out = await api(s, "POST", "sessions", json={"agent": "shell"})
         assert status == 409 and out["detail"]["code"] == "too_many"
@@ -188,7 +189,10 @@ async def test_the_page_shows_the_text_the_shell_writes(tmp_path, monkeypatch):
         await unlock(s)
         status, out = await api(s, "GET", "instructions")
         assert status == 200 and out["text"] == INSTRUCTIONS
-        assert out["files"] == {"codex": "~/.codex/AGENTS.md"}
+        assert out["files"] == {
+            "codex": "~/.codex/AGENTS.md",
+            "opencode": "~/.config/opencode/AGENTS.md",
+        }
 
 
 async def test_claude_code_is_never_installed_started_or_connected(tmp_path, monkeypatch):
@@ -376,3 +380,116 @@ async def test_connect_again_names_the_old_token_only_after_the_new_one_is_writt
         assert (await api(s, "POST", "codex/connect", json={"token": "f" * 20, "token_id": "t4"}))[
             1
         ]["replaces"] == "t3"
+
+
+async def test_names_positions_and_numbers(tmp_path, monkeypatch):
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        ids = [
+            (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"] for _ in range(3)
+        ]
+        await api(s, "DELETE", f"sessions/{ids[1]}")
+        again = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
+        sessions = (await api(s, "GET", "status"))[1]["sessions"]
+        assert [(x["id"], x["number"]) for x in sessions] == [(ids[0], 1), (ids[2], 3), (again, 2)]
+        assert (await api(s, "PATCH", f"sessions/{again}", json={"name": "Build", "position": 0}))[
+            0
+        ] == 200
+        sessions = (await api(s, "GET", "status"))[1]["sessions"]
+        assert sessions[0]["id"] == again and sessions[0]["name"] == "Build"
+        for bad in ({"name": ""}, {"name": "x" * 41}, {"name": "a\nb"}, {"position": -1}):
+            assert (await api(s, "PATCH", f"sessions/{again}", json=bad))[0] == 422, bad
+        assert (await api(s, "PATCH", "sessions/nope", json={"name": "A"}))[0] == 404
+
+
+async def test_own_programs(tmp_path, monkeypatch):
+    async with agents(tmp_path, monkeypatch) as (s, shell):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        status, made = await api(
+            s, "POST", "programs", json={"name": "Top", "command": "top-secret-cmd"}
+        )
+        assert status == 201
+        pid = made["id"]
+        assert (await api(s, "GET", "status"))[1]["programs"][0]["name"] == "Top"
+        assert (await api(s, "PUT", f"programs/{pid}", json={"name": "Top 2", "command": "top"}))[
+            0
+        ] == 200
+        sid = (await api(s, "POST", "sessions", json={"agent": f"custom:{pid}"}))[1]["id"]
+        assert any(a.get("program", {}).get("command") == "top" for a in shell.asks)
+        assert (await api(s, "POST", "sessions", json={"agent": "custom:00000000"}))[0] == 404
+        assert (await api(s, "POST", f"custom:{pid}/install"))[1]["detail"]["code"] == "no_install"
+        assert (await api(s, "POST", "shell/install"))[0] == 404
+        assert (await api(s, "DELETE", f"programs/{pid}"))[0] == 200
+        assert (await api(s, "GET", "status"))[1]["programs"] == []
+        await api(s, "DELETE", f"sessions/{sid}")
+        records = await audit_records(s)
+        assert {"agents_program_add", "agents_program_change", "agents_program_remove"} <= {
+            r.action for r in records
+        }
+        assert "top-secret-cmd" not in repr(records) and "top" not in {
+            r.name for r in records if r.kind == "agent_program"
+        } - {"Top", "Top 2"}
+
+
+@pytest.mark.parametrize(
+    "command", ["claude", "npm i -g @anthropic-ai/claude-code", "x; claude --help"]
+)
+async def test_a_program_that_runs_claude_code_is_refused(tmp_path, monkeypatch, command):
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        status, out = await api(s, "POST", "programs", json={"name": "X", "command": command})
+        assert status == 409 and out["detail"]["code"] == "claude_code_not_offered"
+        status, _ = await api(
+            s, "POST", "programs", json={"name": "X", "command": "ls", "install": command}
+        )
+        assert status == 409
+
+
+async def test_program_limits_and_checks(tmp_path, monkeypatch):
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        for body in (
+            {"name": "", "command": "ls"},
+            {"name": "A", "command": "a\nb"},
+            {"name": "A", "command": "x" * 501},
+        ):
+            assert (await api(s, "POST", "programs", json=body))[0] == 422
+        for i in range(20):
+            assert (await api(s, "POST", "programs", json={"name": f"P{i}", "command": "ls"}))[
+                0
+            ] == 201
+        assert (await api(s, "POST", "programs", json={"name": "P", "command": "ls"}))[0] == 409
+
+
+async def test_new_routes_need_the_owner_unlocked_and_the_same_origin(tmp_path, monkeypatch):
+    async with agents(tmp_path, monkeypatch) as (s, _):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        sid = (await api(s, "POST", "sessions", json={"agent": "shell"}))[1]["id"]
+        other = await sso_person(s, "admin", "u2", "Cy")
+        unlocked_at(s, other)
+        calls = (
+            ("PATCH", f"sessions/{sid}", {"name": "A"}),
+            ("POST", "programs", {"name": "A", "command": "ls"}),
+            ("PUT", "programs/abcd1234", {"name": "A", "command": "ls"}),
+            ("DELETE", "programs/abcd1234", None),
+        )
+        for method, path, body in calls:
+            assert (await api(s, method, path, other, json=body))[0] == 403, path
+        s.hub.state.unlocks.give(digest(s.session), utcnow() - timedelta(hours=100))
+        for method, path, body in calls:
+            status, out = await api(s, method, path, json=body)
+            assert status == 403 and out["detail"]["code"] == "locked", path
+        await unlock(s)
+        for method, path, body in calls:
+            status, _ = await call(
+                method,
+                f"{s.public}/api/agents/{path}",
+                headers=browser(s, origin="https://evil.example"),
+                json=body,
+            )
+            assert status == 403, path

@@ -366,16 +366,19 @@ CMD ["python", "-m", "omnikrux.agents"]
 
 # The agent terminal's shell: the person's own home and the vendors' programs, nothing of
 # OmniKrux's but the small terminal server (standard library only). bash, curl and git for the
-# vendors' installers and the agents' work; libgcc, libstdc++ and ripgrep for the vendors' programs on musl.
+# vendors' installers and the agents' work; nano, vim, jq, less, ssh, make, node, npm and pip for
+# everyday work (X173); libgcc, libstdc++ and ripgrep for the vendors' programs on musl.
 FROM ${PYTHON_IMAGE} AS agents-shell
 RUN set -eu; \
     apk upgrade --no-cache; \
-    apk add --no-cache tini bash curl git ripgrep libgcc libstdc++ ca-certificates; \
-    rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
+    apk add --no-cache tini bash curl git ripgrep libgcc libstdc++ ca-certificates \
+        nano vim jq less openssh-client make nodejs npm bash-completion unzip tar procps; \
     addgroup -g 10001 -S agent; \
     adduser -u 10001 -G agent -S -D -h /home/agent -s /bin/bash agent; \
     chmod 700 /home/agent
-COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py /opt/agents/
+COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc /opt/agents/
+# The person's own `apk`: first on PATH, works on a folder in their home, never on the system.
+COPY --chmod=755 backend/omnikrux/agents/apk /opt/agents/bin/apk
 ENV HOME=/home/agent \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
