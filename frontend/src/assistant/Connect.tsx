@@ -14,7 +14,7 @@ import { HelpTip } from "../features/chrome/HelpTip";
 import { SettingsCard, SettingsField, SettingsSection } from "../features/settings/page";
 import { pageStyles as pg } from "../features/settings/page/parts";
 import x from "./Settings.module.css";
-import { setup, type Client } from "./mcpSetup";
+import { setup, type Client } from "../api/mcpSetup";
 
 const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
 interface Conn { token_id: string; client: string; groups: string[]; version?: string }
