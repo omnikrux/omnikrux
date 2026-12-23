@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import uvicorn
 from fastapi import FastAPI
 
+from omnikrux.agents.app import create_app as create_agents
 from omnikrux.assistant.app import create_app as create_assistant
 from omnikrux.calendar.app import create_app as create_calendar
 from omnikrux.compliance.app import create_app as create_compliance
@@ -31,6 +32,7 @@ KEYS = {
     "compliance": "g" * 40,
     "secops": "s" * 40,
     "assistant": "a" * 40,
+    "agents": "n" * 40,
 }
 KEY = KEYS["kubernetes"]
 HUB_KEYS = {f"join_key_{app}": key for app, key in KEYS.items()}
@@ -113,6 +115,7 @@ async def split(
             "compliance": create_compliance,
             "secops": create_secops,
             "assistant": create_assistant,
+            "agents": create_agents,
         }
         for app_id in apps:
             sock = bind()

@@ -231,6 +231,12 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["assistant_consent_change", "Changed the Assistant's consent"],
   ["assistant_setting_change", "Changed an Assistant setting"],
   ["assistant_connection_change", "Changed an Assistant connection"],
+  ["agents_unlock", "Unlocked the agent terminal"],
+  ["agents_claim", "Set up the agent terminal"],
+  ["agents_take_over", "Took over the agent terminal"],
+  ["agents_install", "Installed an agent"],
+  ["agents_session", "Opened an agent terminal session"],
+  ["agents_connect", "Connected an agent to OmniKrux"],
   ["app_remove", "Removed an app"],
 ];
 
@@ -372,7 +378,7 @@ export const VERBS: Record<string, string> = {
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",
   "Dismissed": "dismiss", "Reopened": "reopen", "Committed": "commit", "Disconnected": "disconnect", "Tested": "test", "Pulled": "pull", "Linked": "link", "Unlinked": "unlink", "Uploaded": "upload",
-  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard",
+  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard", "Unlocked": "unlock",
 };
 
 /** The same sentence when the action failed ("Could not remove ...") or its end is not known ("Tried to remove ..."). */

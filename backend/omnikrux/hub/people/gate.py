@@ -8,6 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket
 
+from omnikrux.hub import ADMIN_APPS
 from omnikrux.hub.address import is_local
 from omnikrux.hub.apps import AppDirectory
 from omnikrux.hub.people.store import People
@@ -36,6 +37,10 @@ HSTS = (b"strict-transport-security", b"max-age=31536000")
 NO_ACCESS = {
     "code": "no_access",
     "message": "Your account has no OmniKrux access. Ask an administrator to add you.",
+}
+BROWSER_ONLY = {
+    "code": "browser_only",
+    "message": "The agent terminal opens only in a browser signed in here, not with a token.",
 }
 # Paths anyone may reach: the health check, who-am-I, signing in and out, first setup.
 OPEN = ("/api/health", "/api/hub/me", "/api/hub/signout")
@@ -92,6 +97,8 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     """(app, role) the caller needs for this path, or `SIGNED_IN` for anyone signed in. For an
     app's path any grant on that app passes here; the app checks the scope itself."""
     owner = directory.owner(path)
+    if owner is not None and owner.id in ADMIN_APPS:
+        return HUB_APP, "admin"
     if owner is not None:
         # Compliance also takes its Members (their own tasks; the app's routes ask Viewer).
         return owner.id, "member" if owner.id == "compliance" else "viewer"
@@ -111,6 +118,12 @@ def needs(method: str, path: str, directory: AppDirectory) -> tuple[str, str]:
     if any(_under(path, p) for p in SETTINGS_READS):
         return HUB_APP, "viewer"
     return SIGNED_IN
+
+
+def browser_session(identity: Identity) -> bool:
+    """A person in their own browser session: never a token, never the Assistant."""
+    cred = identity.credential
+    return identity.kind == "user" and cred is not None and cred[0] == "session"
 
 
 def cookie_of(scope: Scope, name: str) -> str | None:
@@ -204,5 +217,9 @@ class SignInGate:
         if not allowed:
             where = "Email or Calendar" if app == ACCOUNTS else None
             await _refuse(scope, receive, send, 403, forbidden(app, role, where).detail, 4403)
+            return
+        owner = state.directory.owner(path)
+        if owner is not None and owner.id in ADMIN_APPS and not browser_session(identity):
+            await _refuse(scope, receive, send, 403, BROWSER_ONLY, 4403)
             return
         await self.app(scope, receive, send)

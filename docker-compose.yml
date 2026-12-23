@@ -8,8 +8,10 @@
 #   docker compose --profile compliance up -d   the hub and Compliance only
 #   docker compose --profile secops up -d       the hub and Security only
 #   docker compose --profile assistant up -d    the hub and the Assistant only
+#   docker compose --profile agents up -d       the hub and the agent terminal (not part of all)
 # Needs a join key for each app you start, in a .env file next to this one (see the README):
-# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA, _COMPLIANCE, _SECOPS and _ASSISTANT, each different.
+# OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA, _COMPLIANCE, _SECOPS and _ASSISTANT, each different
+# (and _AGENTS for the agent terminal).
 # Only the hub's port is published; the apps are reached through it. At first start the hub
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
 # browser. Keep it on 127.0.0.1, or use HTTPS in front of it for any other address.
@@ -52,13 +54,14 @@ x-keys:
   compliance: &key-compliance "${OMNIKRUX_JOIN_KEY_COMPLIANCE:-}"
   secops: &key-secops "${OMNIKRUX_JOIN_KEY_SECOPS:-}"
   assistant: &key-assistant "${OMNIKRUX_JOIN_KEY_ASSISTANT:-}"
+  agents: &key-agents "${OMNIKRUX_JOIN_KEY_AGENTS:-}"
 
 services:
   hub:
     <<: [*host, *app]
     build: {context: ., target: hub}
     image: omnikrux-hub:dev
-    profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, all]
+    profiles: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, agents, all]
     ports:
       - 127.0.0.1:8080:8080
     environment:
@@ -70,12 +73,14 @@ services:
       OMNIKRUX_JOIN_KEY_COMPLIANCE: *key-compliance
       OMNIKRUX_JOIN_KEY_SECOPS: *key-secops
       OMNIKRUX_JOIN_KEY_ASSISTANT: *key-assistant
+      OMNIKRUX_JOIN_KEY_AGENTS: *key-agents
       # Proxmox or vCenter on your own network: its host names or IPs, comma-separated.
       OMNIKRUX_ONPREM_HOSTS: ${OMNIKRUX_ONPREM_HOSTS:-}
       # A TLS proxy in front of the hub: its IPs or networks, comma-separated. Only these may
       # say the browser came over HTTPS (X-Forwarded-Proto) and from which address.
       OMNIKRUX_TRUSTED_PROXIES: ${OMNIKRUX_TRUSTED_PROXIES:-}
-    networks: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant]
+    # agents-out: the agent terminal's shell reaches the hub's public port there, for MCP.
+    networks: [kubernetes, monitoring, email, calendar, infra, compliance, secops, assistant, agents, agents-out]
     volumes:
       - ~/.kube:/kube:ro
       - hub-data:/data
@@ -206,6 +211,41 @@ services:
     volumes:
       - assistant-data:/data
 
+  # The agent terminal: an OmniKrux admin runs Claude Code or Codex in a shell in the browser.
+  # Off unless asked for: `--profile agents`. The app checks the person, audits and relays; the
+  # shell below holds the person's home and nothing of OmniKrux's.
+  agents:
+    <<: *app
+    build: {context: ., target: agents}
+    image: omnikrux-agents:dev
+    profiles: [agents]
+    networks: [agents, agents-shell]
+    environment:
+      OMNIKRUX_JOIN_KEY: *key-agents
+      OMNIKRUX_HUB_URL: http://hub:8081
+      OMNIKRUX_APP_URL: http://agents:8090
+      OMNIKRUX_AGENTS_SHELL: agents-shell:7681
+    volumes:
+      - agents-data:/data
+
+  # No join key, no OmniKrux data, no Docker socket and no host files: only the person's home
+  # (/home) and the internet. Docker can't keep it off the host's own network (LAN): anything the
+  # host reaches, a program here can try to reach too, and on Docker Desktop that includes ports
+  # the host serves only on 127.0.0.1.
+  agents-shell:
+    <<: *app
+    build: {context: ., target: agents-shell}
+    image: omnikrux-agents-shell:dev
+    profiles: [agents]
+    networks: [agents-shell, agents-out]
+    environment:
+      AGENTS_HUB_HOST: hub
+    mem_limit: ${OMNIKRUX_AGENTS_MEMORY:-4g}
+    cpus: ${OMNIKRUX_AGENTS_CPUS:-2}
+    pids_limit: ${OMNIKRUX_AGENTS_PIDS:-512}
+    volumes:
+      - agents-home:/home
+
   # Once, from the single-image OmniKrux: copies the old volume into the hub's and Monitoring's.
   #   docker compose --profile migrate run --rm migrate
   # The old volume is mounted read-only and never changed. OMNIKRUX_OLD_VOLUME: its name.
@@ -229,6 +269,10 @@ networks:
   compliance:
   secops:
   assistant:
+  agents:
+  agents-shell:
+    internal: true  # the app and its shell only: no way out from here
+  agents-out:
 
 volumes:
   hub-data:
@@ -239,6 +283,8 @@ volumes:
   compliance-data:
   secops-data:
   assistant-data:
+  agents-data:
+  agents-home:
   old-data:
     external: true
     name: ${OMNIKRUX_OLD_VOLUME:-omnikrux-data}

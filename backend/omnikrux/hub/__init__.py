@@ -17,7 +17,11 @@ KNOWN_APPS = {
     "compliance": "Compliance",
     "secops": "Security",
     "assistant": "Assistant",
+    "agents": "Agent terminal",
 }
+# Apps for OmniKrux administrators only: no grants of their own (an admin on OmniKrux opens them),
+# never offered as a role, and not listed as missing while their compose profile is off.
+ADMIN_APPS = {"agents"}
 
 # What each app may ask of accounts and which browser paths it may serve; a heartbeat outside
 # these is refused, so a compromised app can't borrow or route what isn't its own.
@@ -30,6 +34,7 @@ APP_NEEDS = {
     "compliance": set(),
     "secops": set(),
     "assistant": set(),
+    "agents": set(),
 }
 APP_PREFIXES = {
     "kubernetes": (
@@ -51,6 +56,7 @@ APP_PREFIXES = {
     "compliance": ("/api/compliance",),
     "secops": ("/api/secops",),
     "assistant": ("/api/assistant",),
+    "agents": ("/api/agents",),
 }
 # What each app answers when the hub asks for a person (`omnikrux.hub.across`, the X71 contract).
 # Static, so an app that is down still counts and shows as not answered, never as having nothing.
@@ -64,7 +70,15 @@ APP_SHARES = {
     "compliance": {"attention", "agenda", "search", "related"},
     "secops": {"attention", "search", "related"},
     "assistant": {"attention"},
+    "agents": set(),
 }
+
+
+def grant_app(app_id: str) -> str:
+    """The app whose grants open `app_id`: OmniKrux itself for an admin-only app."""
+    return "omnikrux" if app_id in ADMIN_APPS else app_id
+
+
 # The apps the hub lends cloud credentials to (`/internal/cloud/...`).
 CLOUD_APPS = {"infra"}
 
