@@ -82,9 +82,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     };
     open();
     window.addEventListener("hashchange", open);
-    // The shell's popstate handler rewrites an address it does not know; capture sees #/assistant first.
-    window.addEventListener("popstate", open, true);
-    return () => { window.removeEventListener("hashchange", open); window.removeEventListener("popstate", open, true); };
+    return () => window.removeEventListener("hashchange", open);
   }, []);
   // A dialog or review sheet is open: the window waits as its pill (D26), then comes back. Throttled to a frame.
   const open = usable && win.mode !== "min";
