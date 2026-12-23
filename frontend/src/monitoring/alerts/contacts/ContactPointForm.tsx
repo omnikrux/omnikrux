@@ -247,7 +247,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   /** The saved copy, read again (the form's own copy stays what it opened with until it is used). */
   const fetchSaved = async () => {
     const fresh = (await listContactPoints()).find((c) => c.id === initial?.id);
-    if (!fresh) throw new Error("gone");
+    if (!fresh) throw new Error("This contact point is gone.");
     return fresh;
   };
   const loadSaved = async () => {

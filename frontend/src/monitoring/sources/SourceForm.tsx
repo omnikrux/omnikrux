@@ -296,7 +296,7 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
       release();
       await props.onSaved?.(saved, { failedTest: !initial && result !== null && !result.ok });
     } catch (caught) {
-      if (isChanged(caught)) setChangedErr(caught);
+      if (isChanged(caught)) { setChangedErr(caught); void invalidateMonitoring(client); }
       else setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
     } finally {
       busyRef.current = false;
