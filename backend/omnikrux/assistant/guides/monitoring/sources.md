@@ -6,6 +6,7 @@ title: "Add a source by hand"
 Use **Add a source by hand** in the setup, or **Add a source** on the **Sources** page. Fill in:
 
 - **Type**: Prometheus-compatible, Loki or Alertmanager (see [Alertmanager sources and channels](https://omnikrux.com/docs/user/monitoring/alerts#alertmanager-sources-and-channels)).
+- **How to get this**: the form opens with numbered steps for the chosen type, a command to check the address from a terminal and a link to the maker's page. The Grafana and alert contact forms have the same box.
 - **Address**: the tool's URL, for example `http://prometheus.example:9090`. Use `https://` for a tool with TLS. If the tool is served under a path prefix, include it.
 - **Name**: optional. Left empty, OmniKrux names the source after its type and host.
 - **Authentication**: how OmniKrux signs in.

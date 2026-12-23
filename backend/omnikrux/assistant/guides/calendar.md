@@ -27,6 +27,10 @@ The Board starts with four columns: To do, Doing, Waiting and Done, and the colu
 
 Give a task or event a reminder (1 day before, 1 hour before, 15 minutes before, at the due time, or a date you pick) and choose the channels. Reminders go through the channels set up in Settings, Channels. A reminder that fired late or failed is shown at the top of the Calendar. Reminders and notes stay with an event when an edit changes its ID, and a reminder links to its event or task.
 
+### Tasks from Compliance and Security
+
+A task given to a person in Compliance, and a Security finding with an owner, show in the Calendar without being copied. On the Board they sit in the first column while open and in the last for 14 days after they are done, with a small Compliance or Security mark and the owner's name when it is not yours. They cannot be dragged: the Board says "Finish this in Security." or "Finish this in Compliance." A button above the columns hides or shows them. In the month, week, day and agenda views they show on their due day, overdue ones marked; one without a due date shows on the Board only. Click one to read its details and open it in its own app. You see only what you may open in that app, and one line in the Calendar says so when an app did not answer or its list was too long to show in full.
+
 ## Recurring checklists
 
 A recurring checklist creates a task on the board each time it comes due, with its steps already filled in. Repeat it daily, weekly, monthly, every three months, or on a custom cycle: every N days, weeks or months, or on chosen weekdays. By default no task is created during a change freeze; turn on "Also create the task during a change freeze" to change that.

@@ -45,7 +45,7 @@ If the page can't read the states for a moment, it keeps what it showed, says ho
 
 ## The Alerts page
 
-**Alerts** opens the page. Its header has the views **Rules**, **Silences** and **Contact points**, and **New alert rule**. Press `1`, `2` or `3` to change view. A note under the title says whether OmniKrux's own checks are on time ("Last check 14:02:11"), running late or turned off.
+**Alerts** opens the page. Its header has the views **Rules**, **Silences** and **Contact points**, and **New alert rule**. Press `1`, `2` or `3` to change view. The list groups the rules under their project or group: a heading with the word **Project** or **Group**, the name, the number of rules and, when some fire, a red **firing** count. Click a heading (or press Enter on it) to close or open its rules; closed groups are remembered in this browser, and a closed group opens when you move to a rule in it. A note under the title says whether OmniKrux's own checks are on time ("Last check 14:02:11"), running late or turned off.
 
 In **Rules**:
 
@@ -116,7 +116,7 @@ A failed send is tried again (right away, after 5 and after 30 seconds) and reco
 
 ## Silences
 
-A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). Open **Silences** (or `2`) and press **New silence**.
+A **silence** mutes the notifications of what it matches; it never changes what the checks find (a silenced alert is still Firing, and its row says silenced). A silence carries the name of the person who made it, in OmniKrux and in Alertmanager (older ones say OmniKrux). Open **Silences** (or `2`) and press **New silence**.
 
 - **Where.** **OmniKrux** silences the rules OmniKrux checks. Each linked Alertmanager is a choice of its own (listed under its name) and silences what it sends, which is how you silence a rule that runs in the tool. A rule's **Silence** button picks the right one and fills in the matchers. The list shows them as **In OmniKrux** and **In Alertmanager**.
 - **Matchers.** Written like `alertname="API latency high"` or `project="shop", team=~"web|api"`. Use `=`, `!=`, `=~` and `!~`; regular expressions must match the whole value. At least one matcher must name something. While you type, a line says how many alerts it silences now and names the first rules.

@@ -47,7 +47,7 @@ Single sign-on is still the better way for a team: with it on, invites are refus
 
 ## Single sign-on
 
-OmniKrux works with Microsoft Entra ID, Google, Okta, Keycloak, Authentik and any OpenID Connect provider.
+OmniKrux works with Microsoft Entra ID, Google, Okta, Keycloak, Authentik and any OpenID Connect provider. The sign-in and directory forms in Settings have a **How to get this** box with the steps in your provider.
 
 1. In your provider, register a web app with the redirect address `<public address>/api/hub/signin/callback` (see [Public address](https://omnikrux.com/docs/user/accounts-and-notifications#public-address)).
 2. In OmniKrux, open Settings, **Sign-in** and choose **Set up single sign-on**. Pick the provider and enter the issuer, client ID and client secret. The callback URL is shown there to copy. For Google you can limit sign-in to one email domain; for another OpenID Connect provider you can name the sign-in button.
