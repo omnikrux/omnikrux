@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useInstalled } from "../../features/shell/installedApps";
 import { failure } from "../../api/http";
 import { Coverage, type Gap, type GapKind } from "../../design/Coverage";
@@ -30,7 +30,7 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
   const refresh = () => void qc.invalidateQueries({ queryKey: KEY });
   const sub = { detections: "What the built-in rules found in your audit logs, cloud logs, Kubernetes Events and Falco alerts.", rules: "The rules OmniKrux applies to those sources. Turn each on or off.", sources: "Where detections come from, and what is left to connect." }[view];
   return (
-    <>
+    <div className={d.root}>
       <div className={d.acts} style={{ justifyContent: "space-between", marginBottom: 12 }}>
         <div className={s.seg} role="group" aria-label="Detections view">{VIEWS.map(([v, l]) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
         <button className="okx-btn okx-btn--sm" onClick={refresh}>Refresh</button>
@@ -40,7 +40,7 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
       {view === "detections" && <List operator={operator} rows={src.data} onView={setView} />}
       {view === "rules" && <Rules admin={admin} />}
       {view === "sources" && <Sources rows={src.data} error={src.error} admin={admin} />}
-    </>
+    </div>
   );
 }
 
@@ -75,6 +75,9 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
   const [f, setF] = useState<Filters>(NO_FILTER);
   const [range, setRange] = useState("7d");
   const [open, setOpen] = useState<string | null>(null);
+  // After a state change the keyboard stays on the row it was on, or on the list when that row is gone.
+  const [back, setBack] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const q = useDetections(f);
   const rules = useRules();
   const shown = (q.data?.pages.flatMap(p => p.items) ?? []).filter(x => f.state !== "open" || x.state !== "dismissed");
@@ -83,6 +86,7 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
   // "Not dismissed" is filtered here, so an all-dismissed page must not hide the next one.
   useEffect(() => { if (f.state === "open" && !shown.length && hasNextPage && !isFetchingNextPage) void fetchNextPage(); }, [f.state, shown.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  useEffect(() => { if (!back || q.isFetching) return; (document.querySelector<HTMLElement>(`[data-gid="${CSS.escape(back)}"]`) ?? listRef.current)?.focus(); setBack(null); }, [back, q.isFetching]);
   const set = (p: Partial<Filters>) => { setF({ ...f, ...p }); setOpen(null); };
   const pickRange = (r: string) => { setRange(r); set({ hours: RANGES.find(x => x[0] === r)![2] }); };
   const read = rows && sourceCoverage(rows);
@@ -110,7 +114,7 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
         : (
           <div>
             <div className={d.cols} aria-hidden="true"><span>Time</span><span>Detection</span><span>Source</span><span>Who</span><span>Where</span><span>State</span><span /></div>
-            <div role="list">{groups.map(([k, g]) => <Row key={k} g={g} more={!!hasNextPage} open={open === k} operator={operator} onToggle={() => setOpen(open === k ? null : k)} />)}</div>
+            <div role="list" ref={listRef} tabIndex={-1}>{groups.map(([, g]) => <Row key={g[0].id} g={g} more={!!hasNextPage} open={open === g[0].id} operator={operator} onToggle={() => setOpen(open === g[0].id ? null : g[0].id)} onSettled={() => setBack(g[0].id)} />)}</div>
             <p className={s.tiny}>Showing {q.hasNextPage ? "the newest " : ""}{shown.length}{groups.length < shown.length ? ` in ${groups.length} rows` : ""}, newest first.{groups.length < shown.length && hasNextPage && " Counts are of what is loaded."}{q.hasNextPage && <> <button className="okx-btn okx-btn--sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Show more</button></>}</p>
           </div>
         )}
@@ -125,11 +129,11 @@ const OpenIn = ({ app, href, children }: { app: string; href: string; children: 
 /** A break point after each : / @ - so a long name wraps between words, never in the middle of one. */
 const soft = (t: string) => t.split(/(?<=[:/@-])/).flatMap((p, k) => (k ? [<wbr key={k} />, p] : [p]));
 
-function Row({ g, more, open, operator, onToggle }: { g: Detection[]; more: boolean; open: boolean; operator: boolean; onToggle: () => void }) {
+function Row({ g, more, open, operator, onToggle, onSettled }: { g: Detection[]; more: boolean; open: boolean; operator: boolean; onToggle: () => void; onSettled: () => void }) {
   const x = g[0], at = new Date(x.time);
   return (
     <div className={i.item} role="listitem" style={{ borderBottom: "1px solid var(--okx-border)" }}>
-      <button className={d.row} aria-expanded={open} onClick={onToggle} data-hot={x.severity === "critical" && x.state === "new" ? "" : undefined} data-dim={x.state === "dismissed" ? "" : undefined}>
+      <button className={d.row} data-gid={x.id} aria-expanded={open} onClick={onToggle} data-hot={x.severity === "critical" && x.state === "new" ? "" : undefined} data-dim={x.state === "dismissed" ? "" : undefined}>
         <span className={d.sub}><span className={d.nw}>{at.toLocaleDateString([], { month: "short", day: "numeric" })}</span><span className={d.nw}>{at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></span>
         <span><b style={{ fontWeight: 550, display: "block" }}>{x.rule_title}</b><Sev v={x.severity} />{g.length > 1 && <span className={d.sub}>{more ? "At least " : "Found "}{g.length} times{more ? " in what is loaded" : ""}, newest shown</span>}</span>
         <span className={d.sub}>{SOURCE_NAME[x.source]}</span>
@@ -138,7 +142,7 @@ function Row({ g, more, open, operator, onToggle }: { g: Detection[]; more: bool
         <span className={d.pill} data-t={x.state === "new" ? "info" : ""}>{STATE_NAME[x.state]}</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
       </button>
-      {open && <Detail g={g} more={more} operator={operator} />}
+      {open && <Detail g={g} more={more} operator={operator} onSettled={onSettled} />}
     </div>
   );
 }
@@ -146,7 +150,7 @@ function Row({ g, more, open, operator, onToggle }: { g: Detection[]; more: bool
 const DONE: Record<DetState, string> = { looked: "marked as looked at", dismissed: "dismissed", new: "reopened" };
 const BATCH = 5;
 
-function Detail({ g, more, operator }: { g: Detection[]; more: boolean; operator: boolean }) {
+function Detail({ g, more, operator, onSettled }: { g: Detection[]; more: boolean; operator: boolean; onSettled: () => void }) {
   const [pick, setPick] = useState<string | null>(null);
   const [run, setRun] = useState<{ done: number; msg: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,10 +166,10 @@ function Detail({ g, more, operator }: { g: Detection[]; more: boolean; operator
       await Promise.all(g.slice(n, n + BATCH).map(y => set.mutateAsync({ id: y.id, state }).then(() => { ok++; }, e => { bad.push(failure(e)); })));
       setRun({ done: ok + bad.length, msg: null });
     }
-    setBusy(false);
-    setRun(bad.length ? { done: g.length, msg: g.length === 1 ? bad[0] : `${ok} of ${g.length} were ${DONE[state]}. ${bad.length} were not: ${[...new Set(bad)].join("; ")} Try again.` } : null);
+    setBusy(false); onSettled();
+    setRun(bad.length ? { done: g.length, msg: g.length === 1 ? bad[0] : `${ok} of ${g.length} ${ok === 1 ? "was" : "were"} ${DONE[state]}. ${bad.length} ${bad.length === 1 ? "was" : "were"} not: ${[...new Set(bad)].join("; ")} Try again.` } : null);
   };
-  const btn = (state: DetState, label: string, ghost = false) => <button className={`okx-btn okx-btn--sm${ghost ? " okx-btn--ghost" : ""}`} disabled={!operator || busy} title={operator ? undefined : "Only a Security Operator changes the state"} onClick={() => void change(state)}>{label}</button>;
+  const btn = (state: DetState, label: string, ghost = false) => <button className={`okx-btn okx-btn--sm${ghost ? " okx-btn--ghost" : ""}`} disabled={!operator} aria-disabled={busy || undefined} title={operator ? undefined : "Only a Security Operator changes the state"} onClick={() => { if (!busy) void change(state); }}>{label}</button>;
   const list = g.length > 1 && (
     <div role="group" aria-label="Every time it was found">
       <h4>Found {more ? "at least " : ""}{g.length} times{more ? " in what is loaded" : ""}</h4>
@@ -173,25 +177,26 @@ function Detail({ g, more, operator }: { g: Detection[]; more: boolean; operator
       <div className={d.acts} style={{ flexWrap: "wrap" }}>{g.map(y => <button key={y.id} type="button" className="okx-chip" aria-pressed={y.id === x.id} onClick={() => setPick(y.id)}>{when(y.time)}{y.finding_id ? ", a finding" : ""}</button>)}</div>
     </div>
   );
-  if (q.error) return <><p className={s.err} role="alert">{failure(q.error)}</p>{list}</>;
-  if (!f) return <p role="status" className={s.tiny} style={{ padding: 12 }}>Loading...</p>;
-  const fields = Object.entries(f.fields).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n").slice(0, 3000);
-  const high = f.severity === "critical" || f.severity === "high";
+  const fields = f && Object.entries(f.fields).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n").slice(0, 3000);
+  const high = x.severity === "critical" || x.severity === "high";
   const found = g.filter(y => y.finding_id).length;
+  // The list of times and the state buttons stay put while one event loads or fails: only the event part swaps.
   return (
     <div className={d.det}>
       <div className={d.stack}>
         {list}
-        <div><h4>Why this matters</h4><p>{f.why}</p></div>
-        <div><h4>What to check</h4><p>{f.check}</p></div>
-        <div><h4>Event as read from {SOURCE_NAME[f.source]}</h4><pre className={d.pre}>{fields || "No fields were kept."}</pre></div>
+        {q.error ? <p className={s.err} role="alert">{failure(q.error)}</p> : !f ? <p role="status" className={s.tiny}>Loading...</p> : <>
+          <div><h4>Why this matters</h4><p>{f.why}</p></div>
+          <div><h4>What to check</h4><p>{f.check}</p></div>
+          <div><h4>Event as read from {SOURCE_NAME[f.source]}</h4><pre className={d.pre}>{fields || "No fields were kept."}</pre></div>
+        </>}
       </div>
       <div className={d.stack}>
         {g.length > 1 && <span className={d.sub}>A state change applies to all {g.length}{more ? " loaded" : ""}{more ? ", not to older ones not loaded yet" : ""}.{found > 0 && ` ${found} of them ${found === 1 ? "is a finding" : "are findings"}.`}</span>}
-        <dl className={d.dl}><dt>Time</dt><dd>{when(f.time)}</dd><dt>Who</dt><dd className={d.mono}>{f.actor ?? "unknown"}</dd><dt>Where</dt><dd>{where(f.place)}</dd><dt>Resource</dt><dd className={d.mono}>{f.place.resource ?? "none"}</dd><dt>Rule</dt><dd>{f.rule_title}</dd></dl>
-        {f.finding_id ? <div className={d.box}><span><b>Also a finding.</b> A bell notice was raised for it.</span><div><a className="okx-btn okx-btn--sm" href={`#/secops/finding/${encodeURIComponent(f.finding_id)}`}>Open finding</a></div></div>
+        {f && <dl className={d.dl}><dt>Time</dt><dd>{when(f.time)}</dd><dt>Who</dt><dd className={d.mono}>{f.actor ?? "unknown"}</dd><dt>Where</dt><dd>{where(f.place)}</dd><dt>Resource</dt><dd className={d.mono}>{f.place.resource ?? "none"}</dd><dt>Rule</dt><dd>{f.rule_title}</dd></dl>}
+        {x.finding_id ? <div className={d.box}><span><b>Also a finding.</b> A bell notice was raised for it.</span><div><a className="okx-btn okx-btn--sm" href={`#/secops/finding/${encodeURIComponent(x.finding_id)}`}>Open finding</a></div></div>
           : <span className={d.sub}>{high ? "The finding for this detection is made on the next read." : "Medium and low detections stay on this page. They do not become findings or notices."}</span>}
-        <div className={d.acts}>{f.state !== "looked" && btn("looked", "Mark as looked at")}{f.state !== "dismissed" ? btn("dismissed", "Dismiss", true) : btn("new", "Reopen")}</div>
+        <div className={d.acts}>{x.state !== "looked" && btn("looked", "Mark as looked at")}{x.state !== "dismissed" ? btn("dismissed", "Dismiss", true) : btn("new", "Reopen")}</div>
         {busy && run && <p className={s.tiny} role="status">Working, {run.done} of {g.length} done.</p>}
         {!busy && run?.msg && <p className={s.err} role="alert">{run.msg}</p>}
       </div>

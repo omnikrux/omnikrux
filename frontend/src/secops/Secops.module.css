@@ -187,3 +187,5 @@ a.repoCard:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 
 p.tiny + button { margin-top: 8px; }
 .crumb a, .crumb button { flex: none; white-space: nowrap; }
 .crumb span:last-child { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) { .seg button { min-height: 44px; } }

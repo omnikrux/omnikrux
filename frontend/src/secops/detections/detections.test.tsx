@@ -87,8 +87,39 @@ describe("DetectionsScreen", () => {
     show();
     fireEvent.click(await screen.findByText("Shell opened in a container"));
     fireEvent.click(await screen.findByText("Dismiss"));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/2 of 3 were dismissed\. 1 were not: .*Try again\./);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/2 of 3 were dismissed\. 1 was not: .*Try again\./);
     expect(screen.getByRole("button", { name: /Mark as looked at/ })).toBeTruthy();
+  });
+  it("says 1 of 3 was dismissed in the singular", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }, { ...det, id: "d4", time: "2026-12-15T02:06:00Z", finding_id: null }];
+    failing = "/state";
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Dismiss"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/0 of 3 were dismissed\. 3 were not/);
+    failing = "";
+  });
+  it("keeps the list of times and the state buttons while another event loads", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }];
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    await screen.findByText("Why this matters");
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => String(url).endsWith("/detections/d3") ? new Promise<Response>(() => {}) : real(url, init));
+    const chip = screen.getAllByRole("button", { pressed: false }).find(b => b.className.includes("okx-chip"))!;
+    chip.focus();
+    fireEvent.click(chip);
+    expect(await screen.findByText("Loading...")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    expect(document.activeElement).toBe(chip);
+    vi.stubGlobal("fetch", real);
+  });
+  it("never drops the keyboard to the top of the page after a state change", async () => {
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Mark as looked at"));
+    await vi.waitFor(() => expect(calls).toContain("POST /api/secops/detections/d1/state"));
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
   });
   it("lists every time of a group and opens one event's own fields", async () => {
     items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z", finding_id: null }];
