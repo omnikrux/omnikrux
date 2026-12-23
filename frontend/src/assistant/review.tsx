@@ -9,7 +9,7 @@ import { WhyPrepared } from "./WhyPrepared";
 import s from "./Card.module.css";
 
 type Change = { path: string; before: unknown; after: unknown };
-interface AppPlan { title?: string; changes?: Change[]; affects?: unknown; apply?: Record<string, unknown>; warnings?: string[] | null; confirm_text?: string | null; blocked?: unknown }
+interface AppPlan { title?: string; changes?: Change[]; before?: unknown; after?: unknown; affects?: unknown; apply?: Record<string, unknown>; warnings?: string[] | null; confirm_text?: string | null; blocked?: unknown }
 export type Method = "POST" | "PUT" | "PATCH" | "DELETE";
 const METHODS = new Set<string>(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -47,12 +47,52 @@ export function query(apply: unknown): string {
   const q = new URLSearchParams(flat.map(([k, v]) => [k, String(v)])).toString();
   return q ? `?${q}` : "";
 }
+/** A field's path in words ("time.from" is "Time from"); the raw path stays in the title attribute. */
+export function label(path: string): string {
+  const w = path.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[._\[\]\s]+/).filter(Boolean).join(" ").toLowerCase();
+  return w ? w[0].toUpperCase() + w.slice(1) : path;
+}
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/;
+const utc = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
 /** A value as it reads best: several lines and lists or objects as a block, never one endless line of JSON. */
 function Value({ v }: { v: unknown }) {
   if (v == null) return <span className={s.sub}>(none)</span>;
   if (typeof v === "object") return <pre className={s.block}>{JSON.stringify(v, null, 2)}</pre>;
   if (typeof v === "string" && v.includes("\n")) return <pre className={s.block}>{v}</pre>;
+  if (typeof v === "string" && ISO.test(v) && !Number.isNaN(Date.parse(v))) return <time className={s.text} dateTime={v} title={v}>{utc.format(Date.parse(v))} UTC</time>;
   return <span className={typeof v === "string" ? s.text : s.mono}>{String(v)}</span>;
+}
+/** Both sides of one change, or only the new one when the change creates something. */
+function Sides({ before, after, created }: { before: ReactNode; after: ReactNode; created: boolean }) {
+  return <div className={s.diff} data-new-only={created || undefined}>{!created && <div className={s.old} aria-label="Before">{before}</div>}<div className={s.new} aria-label="After">{after}</div></div>;
+}
+type Panel = { id?: string; title?: string; queries?: { expr?: string }[] };
+/** A dashboard document's panels, or null when the value is not one. */
+const panelsOf = (doc: unknown): Panel[] | null => { const p = (doc as { panels?: unknown } | null | undefined)?.panels; return Array.isArray(p) ? p as Panel[] : null; };
+const shownOf = (p: Panel | undefined) => p && <><strong className={s.text}>{p.title || "Untitled panel"}</strong>{p.queries?.map((q, i) => <pre key={i} className={s.block}>{q.expr}</pre>)}</>;
+/** Every change as before and after; a dashboard's panels read as title and query, with the whole document one step away. */
+function Changes({ plan }: { plan: AppPlan }) {
+  const changes = plan.changes ?? [];
+  const created = plan.before === null || (changes.length > 0 && changes.every(c => c.before == null));
+  const now = panelsOf(plan.after), was = panelsOf(plan.before) ?? [];
+  const byId = (list: Panel[]) => new Map(list.map((p, i) => [p.id ?? String(i), p]));
+  const a = byId(was), b = byId(now ?? []);
+  const face = (p?: Panel) => JSON.stringify(p && [p.title, p.queries?.map(q => q.expr)]);
+  const panels = now ? [...new Set([...a.keys(), ...b.keys()])].filter(id => face(a.get(id)) !== face(b.get(id))) : [];
+  // The panel rows cover title and query; any other field of a panel that stays keeps its own row.
+  const rows = !now ? changes : changes.filter(c => {
+    const m = /^panels(?:\[(.+?)\](?:\.(.+))?)?$/.exec(c.path);
+    return !m || (!!m[2] && !["id", "title", "queries"].includes(m[2]) && a.has(m[1]) && b.has(m[1]));
+  });
+  return <>
+    <ul aria-label="What changes" className={s.changes}>
+      {rows.map(c => <li key={c.path}><span className={s.field} title={c.path}>{label(c.path)}</span>
+        <Sides created={created} before={<Value v={c.before} />} after={<Value v={c.after} />} /></li>)}
+      {panels.map(id => <li key={`panel ${id}`}><span className={s.field} title={`panels[${id}]`}>Panel</span>
+        <Sides created={created} before={shownOf(a.get(id)) ?? <Value v={null} />} after={shownOf(b.get(id)) ?? <Value v={null} />} /></li>)}
+    </ul>
+    {now && <details className={s.whole}><summary>Show the whole dashboard</summary><pre className={s.block}>{JSON.stringify(plan.after, null, 2)}</pre></details>}
+  </>;
 }
 /** The server compares the plan made now with the one prepared (both masked alike); a failed call warns, as the safe side. */
 const differs = (d: Draft, body: { diff?: unknown; changes?: Change[] | null }) =>
@@ -137,10 +177,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
       facts={open.plan.affects != null ? [affects(open.plan.affects)] : undefined}
       pinned={need !== null && <label className={s.typed}><span>Type {need} to confirm</span>
         <input className={s.input} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></label>}>
-      <ul aria-label="What changes" className={s.changes}>
-        {(open.plan.changes ?? []).map(c => <li key={c.path}><code className={s.mono}>{c.path}</code>
-          <div className={s.diff}><div className={s.old} aria-label="Before"><Value v={c.before} /></div><div className={s.new} aria-label="After"><Value v={c.after} /></div></div></li>)}
-      </ul>
+      <Changes plan={open.plan} />
     </ReviewSheet>
   );
   return { review, sheet };

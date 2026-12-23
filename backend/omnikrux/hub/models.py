@@ -201,3 +201,20 @@ class TokenRecord(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A personal agent's own switches (X172): set means "Ask me before applying changes" is off
+    # since then, so only drafts made after it may apply; None is on, the default.
+    applies_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    asks_delete: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+
+
+class AgentApplyRecord(Base):
+    """A draft a personal agent applied without the click: one row per draft, so each is applied
+    at most once, and the rows of the last hour are its rate."""
+
+    __tablename__ = "hub_agent_applies"
+
+    draft_id: Mapped[str] = mapped_column(String, primary_key=True)
+    token_id: Mapped[str] = mapped_column(String, index=True)
+    app: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    outcome: Mapped[str] = mapped_column(String, default="started")  # applied, refused, failed

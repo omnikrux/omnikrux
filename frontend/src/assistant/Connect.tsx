@@ -18,7 +18,8 @@ import { setup, type Client } from "./mcpSetup";
 
 const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
 interface Conn { token_id: string; client: string; groups: string[]; version?: string }
-interface Tok { id: string; name: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: { app: string }[] }
+interface Tok { id: string; name: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: { app: string }[]; asks_apply?: boolean; asks_delete?: boolean }
+type Ask = ReturnType<typeof useConfirm>[0];
 
 // What an agent can be given: a read switch per app, and one for preparing changes (X86 names them).
 const APPS: [string, string][] = [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["infra", "Cloud"], ["secops", "Security"], ["compliance", "Compliance"], ["email", "Email"], ["calendar", "Calendar"]];
@@ -34,7 +35,30 @@ export function flipped(groups: string[], key: string, on: boolean): string[] {
   return [...new Set(on ? [...groups, key] : groups.filter(g => g !== key))].sort();
 }
 
-function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?: Conn; viewer: boolean }) {
+/** The warning before an agent may change things by itself (X172), in the brief's words. */
+export const WITHOUT_ASKING = "This agent will change things in OmniKrux as you, without asking. You find every change in the audit log.";
+
+/** Whether the agent asks before applying what it prepares, and before deleting (X172). Only the
+ * person turns these, here in the browser; turning one off asks first. */
+function Asks({ t, ask }: { t: Tok; ask: Ask }) {
+  const qc = useQueryClient(), [problem, setProblem] = useState<unknown>(null), [busy, setBusy] = useState(false);
+  const asksApply = t.asks_apply !== false, asksDelete = t.asks_delete !== false;
+  async function save(apply: boolean, del: boolean, title: string | null) {
+    if (title && !await ask({ title, text: WITHOUT_ASKING, confirmLabel: "Turn off asking", danger: true })) return;
+    setBusy(true); setProblem(null);
+    try { await putJson(`/api/hub/my-tokens/${encodeURIComponent(t.id)}/asks`, { apply, delete: del }); await qc.invalidateQueries({ queryKey: ["assistant", "agents"] }); }
+    catch (e) { setProblem(e); }
+    setBusy(false);
+  }
+  return <>
+    <label className={c.sw}><input type="checkbox" checked={asksApply} disabled={busy} onChange={e => void save(e.target.checked, asksDelete, e.target.checked ? null : `Let ${t.name} apply changes without asking?`)} />Ask me before applying changes
+      {!asksApply && <small>It applies what it prepares, as you. Production clusters and changes that need an approval still wait for you.</small>}</label>
+    {!asksApply && <label className={c.sw}><input type="checkbox" checked={asksDelete} disabled={busy} onChange={e => void save(false, e.target.checked, e.target.checked ? null : `Let ${t.name} delete without asking?`)} />Ask me before deleting</label>}
+    {!!problem && <p role="alert" className={h.err}>{failure(problem)}</p>}
+  </>;
+}
+
+function Switches({ id, name, conn, viewer, t, ask }: { id: string; name: string; conn?: Conn; viewer: boolean; t: Tok; ask: Ask }) {
   const qc = useQueryClient(), [problem, setProblem] = useState<unknown>(null), [saving, setSaving] = useState(false);
   const [last, setLast] = useState<[string, boolean] | null>(null), set = useRef<HTMLFieldSetElement>(null);
   // A flip shows at once (`shown`) and the saves go out one after another, each on the stamp the one before returned.
@@ -75,6 +99,7 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
   return <fieldset ref={set} className={c.set}><legend>What {name} may do</legend>
     {APPS.map(([a, l]) => box(`read:${a}`, `Read ${l}`))}
     {box("changes", "Prepare changes", viewer, viewer ? "Your role only reads, so an agent cannot prepare changes for you." : undefined)}
+    {!viewer && groups.includes("changes") && <Asks t={t} ask={ask} />}
     <GoneNotice on={isGone(problem)} />
     {!!problem && !isChanged(problem) && !isGone(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
     <ChangedNotice error={problem} busy={saving} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
@@ -154,7 +179,7 @@ export function Connect() {
       : mine.length > 0 && <SettingsCard padded={false}><ul className={x.agents} aria-label="Your connected agents">{mine.map(t => <li key={t.id} className={pg.row}>
         <div className={pg.label}>{t.name}<small>{byToken.get(t.id) ? `${byToken.get(t.id)!.client}. ` : ""}{t.last_used_at ? `Last used ${ago(t.last_used_at, Date.now())}.` : "Never used."}</small></div>
         <button type="button" className={h.btn} aria-label={`Remove ${t.name}`} onClick={() => void remove(t)}>Remove</button>
-        {conns.isSuccess ? <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} />
+        {conns.isSuccess ? <Switches id={t.id} name={t.name} conn={byToken.get(t.id)} viewer={viewer} t={t} ask={ask} />
           : conns.isError ? <p role="alert" className={h.err}>The switches could not be read. <button type="button" className={h.btn} onClick={() => void conns.refetch()}>Retry</button></p>
           : <p className={h.sm} role="status">Reading the switches…</p>}</li>)}</ul></SettingsCard>}
     {sheet}

@@ -6,13 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from yarl import URL
 
 from omnikrux.hub.people.credentials import digest
 from omnikrux.joinkey import HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
-from omnikrux.security.identity import Grant, Identity
+from omnikrux.security.identity import Grant, Identity, can
 from tests.hub.split import KEYS, bind, serving
 from tests.hub.split import split as split_hub
 from tests.hub.test_split import call, heartbeat
@@ -308,7 +308,7 @@ async def test_a_personal_agent_reads_each_app_as_its_maker_at_the_tokens_role(t
             "email": (Grant("viewer", "email"),),
             "calendar": (Grant("member", "calendar"),),
         }
-        # an Operator token: each grant cut to operator, an auditor reads as a viewer
+        # an Operator token reads and plans with its maker's grants as they are, Admin included
         _, made = await people.create_token(
             "desk agent",
             Identity("user", user_id, "Ana", "Ana", "sso"),
@@ -321,8 +321,8 @@ async def test_a_personal_agent_reads_each_app_as_its_maker_at_the_tokens_role(t
         for app in apps:
             assert (await ask(s, "GET", f"{app}/{app}/things", operator))[0] == 200
         assert dict(seen) == {
-            "kubernetes": (Grant("operator", "kubernetes", cluster="c1"),),
-            "monitoring": (Grant("viewer", "monitoring"),),
+            "kubernetes": (Grant("admin", "kubernetes", cluster="c1"),),
+            "monitoring": (Grant("auditor", "monitoring"),),
             "email": (Grant("operator", "email"),),
             "calendar": (Grant("member", "calendar"),),
         }
@@ -351,3 +351,52 @@ def test_relay_waits_longer_than_an_app_search():
     from omnikrux.hub.internal import ASSISTANT_SECONDS
 
     assert SEARCH_LIMIT < ASSISTANT_SECONDS < HUB_SECONDS
+
+
+async def test_an_admins_operator_connection_plans_admin_things_and_no_other_does(tmp_path):
+    """X172 point 9: an Operator connection plans with its maker's grants as they are now, Admin
+    included; a Viewer connection stays a viewer, and a lost Admin is refused at once."""
+    api = FastAPI()
+
+    @api.post("/api/monitoring/setup/plan")
+    async def setup(request: Request):
+        who = Identity.decode(request.headers[IDENTITY_HEADER])
+        if not can(who, "monitoring", "admin"):  # as Monitoring's own route checks it
+            return JSONResponse({"detail": "You need Admin on Monitoring."}, status_code=403)
+        return {"title": "Set up Checkout"}
+
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        beat = heartbeat("monitoring", f"http://127.0.0.1:{sock.getsockname()[1]}")
+        url = f"{s.internal}/internal/apps/heartbeat"
+        assert (await call("POST", url, json=beat, headers={HEADER: KEYS["monitoring"]}))[0] == 200
+        people = s.hub.state.people
+        _, _, user_id = await signed_in(
+            s, Grant("admin", "monitoring"), Grant("operator", "assistant")
+        )
+        maker = Identity("user", user_id, "Ana", "Ana", "sso")
+        connections = {}
+        for role in ("operator", "viewer"):
+            _, made = await people.create_token(
+                f"{role} agent", maker, datetime.now(UTC) + timedelta(days=1),
+                [Grant(role, "assistant")],
+            )  # fmt: skip
+            token = await people.token_by_id(made["id"])
+            connections[role] = replace(
+                token.for_app("assistant"), ref=people.ref_of(("token", made["id"]))
+            )
+        plan = "monitoring/monitoring/setup/plan"
+        assert await ask(s, "POST", plan, connections["operator"], json={}) == (
+            200,
+            {"title": "Set up Checkout"},
+        )
+        assert (await ask(s, "POST", plan, connections["viewer"], json={}))[0] == 403
+        # still only reads and plans
+        status, body = await ask(s, "POST", "monitoring/monitoring/setup", connections["operator"],
+                                 json={})  # fmt: skip
+        assert (status, body["detail"]["code"]) == (403, "assistant_not_allowed")
+        # the maker is an Operator now: the same connection is refused at its next call
+        (admin,) = [g for g in await people.grants() if g["app"] == "monitoring"]
+        await people.remove_grant(admin["id"])
+        await people.add_grant("user", user_id, Grant("operator", "monitoring"))
+        assert (await ask(s, "POST", plan, connections["operator"], json={}))[0] == 403

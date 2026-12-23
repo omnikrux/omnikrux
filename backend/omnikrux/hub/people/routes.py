@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
@@ -1247,6 +1247,28 @@ async def create_my_token(body: MyTokenIn, request: Request) -> dict[str, Any]:
 async def revoke_my_token(token_id: str, request: Request) -> Response:
     mine = await _my_tokens(_people(request), _person(request))
     return await _revoke(request, next((t for t in mine if t["id"] == token_id), None))
+
+
+class AsksIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    apply: bool
+    delete: bool
+
+
+@router.put("/api/hub/my-tokens/{token_id}/asks")
+async def set_my_token_asks(token_id: str, body: AsksIn, request: Request) -> dict[str, Any]:
+    """Whether the person's own agent asks before it applies a change (X172): only the person, in
+    their own browser session, never a token or the Assistant; every turn is audited."""
+    who, _ = _session_caller(request)
+    people = _people(request)
+    token = next((t for t in await _my_tokens(people, who) if t["id"] == token_id), None)
+    if token is None:
+        raise _fail(404, "not_found", "No such agent connection.")
+    details = {"token": token_id, "asks_apply": body.apply, "asks_delete": body.delete}
+    async with audited_change(request, "token_asks_change", "Token", token["name"], details):
+        await people.set_agent_switches(token_id, body.apply, body.delete)
+    return next(t for t in await _my_tokens(people, who) if t["id"] == token_id)
 
 
 # Invites: with single sign-on off, an administrator invites a person with a one-time link

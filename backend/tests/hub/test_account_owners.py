@@ -1,6 +1,7 @@
 """X45: mail and calendar accounts are personal. The owner sees and lends them; others only once
 shared; accounts from before sign-in belong to the break-glass administrator."""
 
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from omnikrux.hub.people.gate import SESSION_COOKIE
@@ -218,3 +219,33 @@ def test_notices_about_an_account_reach_only_its_users(hub):
     _as(hub, bo)
     titles = {n["title"] for n in hub.get("/api/hub/notices").json()["notices"]}
     assert "For all" in titles and "Not sent" not in titles
+
+
+def test_a_persons_own_agent_reaches_that_persons_mailbox_and_calendar_only(hub):
+    """X172: Email and Calendar find the account for a change through the identity the hub sends
+    an applying agent's write, so a draft or a task lands with the agent's maker, never anyone
+    else and never the token's own."""
+    hub.register("email", ["mail.read", "mail.send", "calendar"])
+    hub.register("calendar", ["calendar"])
+    people = hub.app.state.people
+    ana, bo = _person(hub, "ana"), _person(hub, "bo")
+    _as(hub, ana)
+    account = _caldav(hub)["id"]
+
+    def acting(user):
+        hub.run(people.add_grant("user", user.id, Grant("operator", "assistant")))
+        maker = Identity("user", user.id, user.name, user.id, "sso")
+        ends = datetime.now(UTC) + timedelta(days=1)
+        _, made = hub.run(
+            people.create_token("laptop agent", maker, ends, [Grant("operator", "assistant")])
+        )
+        hub.run(people.set_agent_switches(made["id"], False, True))
+        return hub.run(people.agent_acting(made["id"]))
+
+    for user, expected in ((ana, [account]), (bo, [])):
+        who = acting(user)
+        assert who.person == user.id
+        for app in ("email", "calendar"):
+            headers = {KEY_HEADER: KEYS[app], HEADER: who.for_app(app).encode()}
+            listed = hub.get(f"{INTERNAL}/internal/accounts?app={app}", headers=headers)
+            assert [a["id"] for a in listed.json()["accounts"]] == expected
