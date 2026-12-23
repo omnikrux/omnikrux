@@ -14,7 +14,7 @@ vi.mock("../api/http", () => ({
   failure: (e: unknown) => (e as Error).message, HttpError: class extends Error {},
 }));
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants: [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }] } }) }));
-vi.mock("../api/useCan", () => ({ canDo: () => true }));
+vi.mock("../api/useCan", () => ({ canDo: () => true, anyGrant: () => true }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: () => <button type="button">Copy</button> }));
 afterEach(cleanup);
 

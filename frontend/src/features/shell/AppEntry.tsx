@@ -19,6 +19,7 @@ const sources: Record<string, () => Promise<Module>> = import.meta.env.DEV ? {
   compliance: () => import("../../apps/compliance/entry") as never,
   secops: () => import("../../apps/secops/entry") as never,
   assistant: () => import("../../apps/assistant/entry") as never,
+  agents: () => import("../../apps/agents/entry") as never,
 } : {};
 
 const keyOf = (app: HubApp) => `${app.ui_entry}?v=${encodeURIComponent(app.version)}`;

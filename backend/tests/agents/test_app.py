@@ -323,3 +323,30 @@ async def test_connect_hands_the_token_on_and_never_shows_it(tmp_path, monkeypat
         assert ("agents_connect", "succeeded") in {(r.action, r.outcome) for r in records}
         assert all(token not in repr(r) for r in records)
         assert token not in caplog.text
+
+
+async def test_connect_again_names_the_old_token_only_after_the_new_one_is_written(
+    tmp_path, monkeypatch
+):
+    async with agents(tmp_path, monkeypatch) as (s, shell):
+        await unlock(s)
+        await api(s, "POST", "claim")
+        first = await api(s, "POST", "codex/connect", json={"token": "a" * 20, "token_id": "t1"})
+        assert first[0] == 200 and first[1]["replaces"] is None
+        # The write fails: the old token stays the one on record and nothing is handed back to revoke.
+        shell.connect_error = "unreadable_settings"
+        failed = await api(s, "POST", "codex/connect", json={"token": "b" * 20, "token_id": "t2"})
+        assert failed[0] == 409
+        shell.connect_error = None
+        again = await api(s, "POST", "codex/connect", json={"token": "c" * 20, "token_id": "t3"})
+        assert again[1]["replaces"] == "t1"
+        # Another program and a call without an id (a hand made token) never name anyone.
+        other = await api(
+            s, "POST", "claude-code/connect", json={"token": "d" * 20, "token_id": "k1"}
+        )
+        assert other[1]["replaces"] is None
+        bare = await api(s, "POST", "codex/connect", json={"token": "e" * 20})
+        assert bare[1]["replaces"] is None
+        assert (await api(s, "POST", "codex/connect", json={"token": "f" * 20, "token_id": "t4"}))[
+            1
+        ]["replaces"] == "t3"

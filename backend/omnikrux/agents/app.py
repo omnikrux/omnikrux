@@ -21,7 +21,15 @@ from pydantic import BaseModel, Field
 from starlette.requests import HTTPConnection
 
 from omnikrux.agents.shell import Shell, ShellRefused, ShellUnreachable
-from omnikrux.appkit import AppIdentity, HubClient, RemoteAudit, heartbeat, own_url, secure_app
+from omnikrux.appkit import (
+    AppIdentity,
+    HubClient,
+    RemoteAudit,
+    heartbeat,
+    mount_ui,
+    own_url,
+    secure_app,
+)
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.exec.session import BROWSER_GONE, CLOSE_SECONDS, ExecBridge
@@ -111,11 +119,14 @@ class Store:
             data = {}
         self.owner: dict | None = data.get("owner")
         self.open: dict[str, int] = data.get("open", {})
+        # The id of the token this terminal last wrote into each program, so a new connection
+        # can replace it. Only ids the terminal was told about are here: never a hand made token.
+        self.tokens: dict[str, str] = data.get("tokens", {})
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps({"owner": self.owner, "open": self.open}))
+        temp.write_text(json.dumps({"owner": self.owner, "open": self.open, "tokens": self.tokens}))
         os.replace(temp, self.path)
 
 
@@ -230,6 +241,7 @@ async def take_over(body: TakeOverIn, request: Request) -> dict:
             raise _unreachable() from None
         for sid in list(state.store.open):
             await state.audit.finish(state.store.open.pop(sid), "ended", "Taken over.")
+        state.store.tokens = {}  # the old home is gone; its tokens are the old owner's to remove
         state.store.owner = {"id": identity.id, "name": identity.name}
         state.store.save()
     await state.audit.finish(record, "succeeded", f"The home of {owner['name']} was deleted.")
@@ -271,6 +283,9 @@ async def install(agent: Program, request: Request) -> dict:
 
 class ConnectIn(BaseModel):
     token: str = Field(min_length=16, max_length=512, repr=False)
+    token_id: str | None = Field(
+        default=None, max_length=128
+    )  # the new token's id, to replace it next time
 
 
 @router.post("/api/agents/{agent}/connect")
@@ -287,8 +302,14 @@ async def connect(agent: Program, body: ConnectIn, request: Request) -> dict:
     except ShellUnreachable:
         await state.audit.finish(record, "failed", "The agent shell did not answer.")
         raise _unreachable() from None
+    # Only now, with the new token written, may the old one go: the caller revokes `replaces`.
+    replaces = None
+    if body.token_id:
+        replaces = state.store.tokens.get(agent)
+        state.store.tokens[agent] = body.token_id
+        state.store.save()
     await state.audit.finish(record, "succeeded")
-    return {"connected": True}
+    return {"connected": True, "replaces": replaces if replaces != body.token_id else None}
 
 
 class SessionIn(BaseModel):
@@ -390,6 +411,7 @@ def create_app(
     secure_app(app, settings)
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(router)
+    mount_ui(app, me.id, settings.static_dir)
     return app
 
 

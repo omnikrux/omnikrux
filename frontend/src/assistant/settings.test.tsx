@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AssistantSettings, Steps } from "./Settings";
+import { hubApp, hubFixture } from "../test/hubApps";
 
 const put = vi.fn(), post = vi.fn(), patch = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
@@ -14,7 +15,7 @@ vi.mock("../api/http", () => ({
 const grants = [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }];
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
-vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
+vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a), anyGrant: (g: { app: string; role: string }[]) => g.some((x) => x.app === "omnikrux" && x.role === "admin") }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
 afterEach(() => { tokenRows.length = 0; broken.connections = false; broken.personal = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
@@ -262,4 +263,24 @@ it("an admin sets where an existing provider runs from its menu, and a web servi
   expect(screen.queryByRole("menuitem", { name: "Runs on this machine" })).toBeNull();
   fireEvent.click(await screen.findByRole("menuitem", { name: "Runs on your own network" }));
   await waitFor(() => expect(patch).toHaveBeenCalledWith(expect.stringContaining("/providers/p1"), { local: false, on_network: true }));
+});
+
+it("offers to open the agent terminal when it runs, and shows the command to turn it on when it does not", async () => {
+  page();
+  expect(await screen.findByText("docker compose --profile agents up -d")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  cleanup();
+  hubFixture.current!.apps.push(hubApp("agents"));
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+  expect(location.hash).toBe("#/agents");
+});
+
+it("shows the agent terminal card to a hub administrator only", async () => {
+  const admin = grants.splice(0, grants.length, { role: "admin", app: "assistant", scope: null });
+  try {
+    page();
+    await screen.findByText("Connect your own agent");
+    expect(screen.queryByText("Run it inside OmniKrux")).toBeNull();
+  } finally { grants.splice(0, grants.length, ...admin); }
 });

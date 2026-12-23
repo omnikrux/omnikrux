@@ -21,6 +21,8 @@ export function canDoSomewhere(grants: Grant[], app: string, role: Role, cluster
 
 /** Any grant on the app, whatever its scope: what the hub asks before serving the app's files. */
 export function anyGrant(grants: Grant[], app: string): boolean {
+  // The agent terminal has no grants of its own: the hub lets in the administrators of OmniKrux itself.
+  if (app === "agents") return grants.some((g) => g.app === "omnikrux" && g.role === "admin");
   return grants.some((g) => g.app === app);
 }
 
