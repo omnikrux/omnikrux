@@ -5,6 +5,7 @@ import s from "../Secops.module.css";
 import { Empty, Head } from "../parts";
 import { HostsView } from "./Hosts";
 import { AgentPlanDialog, KubePlanDialog } from "./PlanDialogs";
+import { FoundWazuh } from "./Found";
 import { InstallFlow, LinkForm } from "./SetUp";
 import { SourcesView } from "./Sources";
 import { Dialog } from "./Dialog";
@@ -33,7 +34,7 @@ function Line({ st }: { st: Status }) {
   if (!w) return null;
   return (
     <div className={i.line}>
-      <b>Wazuh{w.version ? ` ${w.version}` : ""} {st.mode === "linked" ? "linked" : st.mode === "installing" ? "installing" : "installed"}</b>
+      <b>Wazuh{w.version ? ` ${w.version}` : ""} {st.mode === "linked" || st.mode === "found" ? "linked" : st.mode === "installing" ? "installing" : "installed"}</b>
       {c && <span>{c.machines} machines, {c.covered} covered, {c.disconnected} disconnected</span>}
       <span>Last read {clock(w.last_read ?? st.read_at)}</span>
     </div>
@@ -42,7 +43,7 @@ function Line({ st }: { st: Status }) {
 
 export function SiemPage({ admin }: { admin: boolean }) {
   const st = useStatus(), [view, setView] = useState<"hosts" | "sources">("hosts"), [setup, setSetup] = useState<"" | "link" | "install">("");
-  const mode = st.data?.mode, on = mode === "linked" || mode === "installed";
+  const mode = st.data?.mode, on = mode === "linked" || mode === "found" || mode === "installed";
   const hosts = useHosts(on && view === "hosts"), sources = useSources(on && view === "sources"), read = useReadNow();
   const agents = useAgentPlan(), nodes = useNodesPlan(), reset = useUnlink();
   const [agentPlan, setAgentPlan] = useState<AgentPlan | null>(null), [kube, setKube] = useState<{ plan: Plan; done: string; abandon?: boolean } | null>(null), [add, setAdd] = useState<Source | null>(null);
@@ -59,8 +60,11 @@ export function SiemPage({ admin }: { admin: boolean }) {
         {mode === "installing" && <Empty title="Wazuh is installing">It shows here when it answers. Open the Kubernetes app to follow the pods. Changed your mind, or closed the plan without applying it? Start over forgets OmniKrux's record only. It removes nothing from the cluster.
           <div className={i.acts}><button className="okx-btn" disabled={!admin || reset.isPending} onClick={() => reset.mutate(undefined)}>Start over</button></div>
           {reset.error && <p className={s.err} role="alert">{failure(reset.error)}</p>}</Empty>}
-        {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh you run, or install one in a cluster.
-          <div className={i.acts}><button className="okx-btn okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin links a SIEM"} onClick={() => setSetup("link")}>Link my Wazuh</button><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div>{!admin && <p className={s.tiny} style={{ marginTop: 8 }}>Only an Admin links or installs a SIEM.</p>}</Empty>}
+        {mode === "none" && !setup && <FoundWazuh admin={admin} />}
+        {mode === "none" && !setup && <Empty title="No SIEM linked">Findings, Exposure and Identity keep working without one. Link a Wazuh you run by its addresses, or install one in a cluster.
+          <div className={i.acts}><button className="okx-btn okx-btn--primary" disabled={!admin} title={admin ? undefined : "Only an Admin links a SIEM"} onClick={() => setSetup("link")}>Link my Wazuh</button></div>
+          <p className={s.lbl} style={{ marginTop: 12 }}>No Wazuh yet? Install it</p>
+          <div className={i.acts}><button className="okx-btn" disabled={!admin} title={admin ? undefined : "Only an Admin installs a SIEM"} onClick={() => setSetup("install")}>Install Wazuh</button></div>{!admin && <p className={s.tiny} style={{ marginTop: 8 }}>Only an Admin links or installs a SIEM.</p>}</Empty>}
         {mode === "none" && setup === "link" && <LinkForm onDone={() => setSetup("")} onCancel={() => setSetup("")} />}
         {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read.", abandon: true })} />}
         {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onAbandon={kube.abandon ? () => reset.mutate(undefined) : undefined} onClose={() => setKube(null)} />}

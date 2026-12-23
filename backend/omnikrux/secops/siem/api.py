@@ -2,6 +2,8 @@
 agents. Every change writes the audit record first.
 
 GET    /siem                      mode, the Wazuh in use, coverage and source counts
+GET    /siem/found                a Wazuh already running on a connected cluster
+POST   /siem/link/found           link it: its logins are read from the cluster's Secrets (Admin)
 GET    /siem/link                 the stored link without its logins (Admin)
 PUT    /siem/link                 link an existing Wazuh (logins are write only)
 POST   /siem/link/test            test the logins, given or stored
@@ -31,7 +33,14 @@ from omnikrux.secops.models import SiemLink, SiemState
 from omnikrux.secops.router import DEPENDS, WRITE, audited, checked_url, fail
 from omnikrux.secops.rules import siem as checks
 from omnikrux.secops.siem import plans, scan, sources
-from omnikrux.secops.siem.wazuh import SiemError, link_dict, reader_for, test_link, tls_context
+from omnikrux.secops.siem.wazuh import (
+    RelayReader,
+    SiemError,
+    link_dict,
+    reader_for,
+    test_link,
+    tls_context,
+)
 from omnikrux.security.identity import refuse_assistant
 from omnikrux.stamp import guard
 
@@ -51,6 +60,19 @@ class LinkBody(BaseModel):
     ca_pem: Annotated[str, Field(max_length=20000)] | None = None
     agent_address: Text | None = None
     enrollment_password: Secret | None = None
+
+
+class FoundBody(BaseModel):
+    """Which Wazuh to link, and only what the cluster's Secrets did not hold."""
+
+    cluster_id: Annotated[str, Field(min_length=1, max_length=200)]
+    namespace: Annotated[str, Field(min_length=1, max_length=63)]
+    manager_user: Text | None = None
+    manager_password: Secret | None = None
+    indexer_user: Text | None = None
+    indexer_password: Secret | None = None
+    ca_pem: Annotated[str, Field(max_length=20000)] | None = None
+    reason: Annotated[str, Field(max_length=500)] | None = None
 
 
 class InstallBody(BaseModel):
@@ -89,7 +111,7 @@ def link_out(row: SiemLink) -> dict:
             "manager_user": row.manager_user, "manager_password_set": bool(row.manager_password),
             "indexer_url": row.indexer_url, "indexer_user": row.indexer_user,
             "indexer_password_set": bool(row.indexer_password), "ca_pem_set": bool(row.ca_pem),
-            "agent_address": row.agent_address,
+            "agent_address": row.agent_address, "place": row.place,
             "enrollment_password_set": bool(row.enrollment_password)}  # fmt: skip
 
 
@@ -109,7 +131,9 @@ def need_mode(row: SiemLink | None, *modes: str) -> SiemLink:
 async def merged(request: Request, body: LinkBody, row: SiemLink | None) -> dict:
     """The full logins from a body, an empty password meaning the stored one; checked."""
     box = request.app.state.box
-    old = link_dict(row, box) if row is not None and row.mode == "linked" else {}
+    old = (
+        link_dict(row, box) if row is not None and row.mode == "linked" else {}
+    )  # a found one is replaced
     # a field the form did not send keeps the stored one (only what was changed is sent, X150c)
     out = {
         k: (getattr(body, k) if getattr(body, k) is not None else old.get(k, "")).strip()
@@ -185,7 +209,7 @@ async def link_put(body: LinkBody, request: Request) -> dict:
 
 async def _link_put(body: LinkBody, request: Request) -> dict:
     row = await stored(request)
-    if row is not None and row.mode != "linked":
+    if row is not None and row.mode not in ("linked", "found"):
         raise fail(
             409,
             "already_installed",
@@ -199,7 +223,7 @@ async def _link_put(body: LinkBody, request: Request) -> dict:
             cur = await session.get(SiemLink, "wazuh") or SiemLink(id="wazuh", created_at=state.clock(),
                                                                    created_by=actor_of(request))  # fmt: skip
             enc = state.box.encrypt
-            cur.mode, cur.cluster_id = "linked", None
+            cur.mode, cur.cluster_id, cur.place = "linked", None, None
             cur.manager_url, cur.manager_user = link["manager_url"], link["manager_user"]
             cur.indexer_url, cur.indexer_user = link["indexer_url"], link["indexer_user"]
             cur.manager_password, cur.indexer_password = (enc(link["manager_password"].encode()),
@@ -224,6 +248,82 @@ async def _link_put(body: LinkBody, request: Request) -> dict:
     return await audited(request, "secops_siem_link", "siem", "wazuh",
                          {"manager": urlsplit(link["manager_url"]).hostname,
                           "indexer": urlsplit(link["indexer_url"]).hostname}, work)  # fmt: skip
+
+
+@router.get("/found")
+async def found(request: Request) -> dict:
+    """A Wazuh already running on the clusters this person may read, found by its Services. Names
+    only. A cluster that could not be looked at is named, so nothing reads as "no Wazuh"."""
+    got = await plans.forward(request, plans.KUBE + "find", {})
+    return {"items": got.get("items") or [], "not_checked": got.get("not_checked") or []}
+
+
+@router.post("/link/found", dependencies=WRITE)
+async def link_found(body: FoundBody, request: Request) -> dict:
+    refuse_assistant(request)  # this reads Secrets and stores what it read
+    async with guard("siem-link"):
+        return await _link_found(body, request)
+
+
+async def _link_found(body: FoundBody, request: Request) -> dict:
+    state, row = request.app.state, await stored(request)
+    if row is not None and row.mode in ("installing", "installed"):
+        raise fail(409, "already_installed", "OmniKrux installed this Wazuh. Remove it before linking another.")  # fmt: skip
+    seen = await plans.forward(request, plans.KUBE + "find", {})
+    place = next((i for i in seen.get("items") or []
+                  if i["cluster_id"] == body.cluster_id and i["namespace"] == body.namespace), None)  # fmt: skip
+    if place is None:
+        raise fail(404, "not_found", "That Wazuh is no longer found. Look again.")
+    got = await plans.forward(request, plans.KUBE + "credentials",
+                              {"cluster_id": body.cluster_id, "namespace": body.namespace,
+                               "manager_service": place["manager_service"],
+                               "indexer_service": place["indexer_service"], "reason": body.reason})  # fmt: skip
+    read, logins = got.get("read") or [], got.get("logins") or {}
+    given = {"api_user": body.manager_user, "api": body.manager_password,
+             "indexer_user": body.indexer_user, "indexer": body.indexer_password}  # fmt: skip
+    logins = {**logins, **{k: v.strip() for k, v in given.items() if v and v.strip()}}
+    ca = (body.ca_pem or got.get("ca_pem") or "").strip()
+    if ca:
+        try:
+            tls_context(ca)
+        except (ssl.SSLError, ValueError, SiemError):
+            raise fail(422, "bad_ca", "The certificate could not be read. Paste a PEM certificate.") from None  # fmt: skip
+    known = {"cluster": got.get("cluster"), "cluster_id": body.cluster_id, "namespace": body.namespace,
+             "manager_user": logins.get("api_user"), "indexer_user": logins.get("indexer_user")}  # fmt: skip
+    missing = [t for k, t in (("api", "the manager password"), ("indexer", "the indexer password"))
+               if not logins.get(k)] + ([] if ca else ["the certificate"])  # fmt: skip
+    if missing:
+        return {"linked": False, "problem": "Wazuh is here, but " + " and ".join(missing) + " could not be read from its Secrets.",
+                "missing": missing, "known": known}  # fmt: skip
+    target = {k: place[k] for k in ("namespace", "manager_service", "indexer_service")} | {
+        "ca_pem": ca, "logins": {k: logins[k] for k in given}}  # fmt: skip
+    reader = RelayReader(state.hub, body.cluster_id, target)
+    try:  # the link is tested before it is saved, each part on its own
+        await reader.state()
+        await reader.alerts(state.clock() - checks.FIRING, 0, 1)
+    except SiemError as exc:
+        return {"linked": False, "problem": str(exc), "missing": [], "known": known}
+
+    async def work() -> dict:
+        async with state.sessionmaker() as session:
+            cur = await session.get(SiemLink, "wazuh") or SiemLink(
+                id="wazuh", created_at=state.clock(), created_by=actor_of(request))  # fmt: skip
+            enc = state.box.encrypt
+            cur.mode, cur.cluster_id = "found", body.cluster_id
+            cur.place = {k: place[k] for k in ("namespace", "manager_service", "indexer_service")}
+            cur.manager_url = cur.indexer_url = None
+            cur.manager_user, cur.indexer_user = logins["api_user"], logins["indexer_user"]
+            cur.manager_password, cur.indexer_password = enc(logins["api"].encode()), enc(logins["indexer"].encode())  # fmt: skip
+            cur.ca_pem = ca
+            session.add(cur)
+            await session.commit()
+            return {"linked": True, "link": link_out(cur)}
+
+    out = await audited(request, "secops_siem_link", "siem", "wazuh",
+                        {"cluster": got.get("cluster"), "namespace": body.namespace,
+                         "secrets_read": read}, work)  # fmt: skip
+    await scan.read(state, None)
+    return out
 
 
 @router.post("/link/test", dependencies=WRITE)
@@ -281,7 +381,7 @@ async def install_plan(body: InstallBody, request: Request) -> dict:
     refuse_assistant(request)  # this plan step stores the link and its password, not a dry run
     state = request.app.state
     row = await stored(request)
-    if row is not None and row.mode in ("linked", "installed"):
+    if row is not None and row.mode in ("linked", "found", "installed"):
         raise fail(
             409, "already_set_up", "Wazuh is already set up. Remove it first to install another."
         )
@@ -347,7 +447,7 @@ async def host_alerts(key: str, request: Request) -> dict:
 @router.post("/agents/plan", dependencies=WRITE)
 async def agents_plan(body: MachinesBody, request: Request) -> dict:
     state = request.app.state
-    row = need_mode(await stored(request), "linked", "installed")
+    row = need_mode(await stored(request), "linked", "found", "installed")
     snap = await snapshot(request)
     address = plans.checked_address(row.agent_address or snap.get("agent_address"))
     ask = {"machine_ids": body.machine_ids, "manager_address": address,
@@ -362,7 +462,7 @@ async def agents_plan(body: MachinesBody, request: Request) -> dict:
 @router.post("/agents/nodes/plan", dependencies=WRITE)
 async def nodes_plan(body: ClusterBody, request: Request) -> dict:
     state = request.app.state
-    row = need_mode(await stored(request), "linked", "installed")
+    row = need_mode(await stored(request), "linked", "found", "installed")
     snap = await snapshot(request)
     ask = {"cluster_id": body.cluster_id, "kind": "agents",
            "manager_address": plans.checked_address(row.agent_address or snap.get("agent_address")),
@@ -375,7 +475,7 @@ async def nodes_plan(body: ClusterBody, request: Request) -> dict:
 
 @router.get("/agents/command")
 async def agents_command(request: Request, os: Annotated[str, Query()] = "linux-deb") -> dict:
-    row = need_mode(await stored(request), "linked", "installed")
+    row = need_mode(await stored(request), "linked", "found", "installed")
     snap = await snapshot(request)
     address = plans.checked_address(row.agent_address or snap.get("agent_address"))
     return {"os": os, "command": plans.install_command(os, address, "default", bool(row.enrollment_password)),

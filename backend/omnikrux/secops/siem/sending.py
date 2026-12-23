@@ -32,7 +32,7 @@ from omnikrux.secops.siem.senders import (
     syslog,
     wazuh,
 )
-from omnikrux.secops.siem.wazuh import link_dict
+from omnikrux.secops.siem.wazuh import link_dict, relay_target
 
 log = logging.getLogger(__name__)
 BATCH = 500
@@ -244,8 +244,9 @@ async def build(state: Any, session, row: SiemDestination) -> Dest:
         link = await session.get(SiemLink, "wazuh")
         if link is not None and link.mode == "linked":
             d.link = {**link_dict(link, state.box), "mode": "linked"}
-        elif link is not None and link.mode == "installed":
-            d.link = {"mode": "installed", "cluster_id": link.cluster_id}
+        elif link is not None and link.mode in ("installed", "found"):
+            d.link = {"mode": "installed", "cluster_id": link.cluster_id,
+                      "target": relay_target(link, state.box)}  # fmt: skip
         d.hub = state.hub
     return d
 

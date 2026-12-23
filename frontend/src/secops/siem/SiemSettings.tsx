@@ -105,14 +105,14 @@ function Wazuh({ onGo }: { onGo: () => void }) {
   return (
     <>
     <div className={`${s.card} ${s.connect}`}>
-      <div className={s.head}><div><b>Wazuh{w?.version ? ` ${w.version}` : ""}</b><small>{st.mode === "linked" ? "Linked" : st.mode === "installing" ? "Installing" : `Installed${w?.place ? ` in ${w.place}` : ""}`}</small></div><span className={s.grow} /><span className={i.cov} data-state={w?.status === "error" ? "Failing" : "Sending"}>{w?.status === "error" ? "Indexer unreachable" : w?.status === "installing" ? "Installing" : "Reading"}</span></div>
+      <div className={s.head}><div><b>Wazuh{w?.version ? ` ${w.version}` : ""}</b><small>{st.mode === "linked" ? "Linked" : st.mode === "found" ? `Found${w?.place ? ` in ${w.place}` : ""}` : st.mode === "installing" ? "Installing" : `Installed${w?.place ? ` in ${w.place}` : ""}`}</small></div><span className={s.grow} /><span className={i.cov} data-state={w?.status === "error" ? "Failing" : "Sending"}>{w?.status === "error" ? "Indexer unreachable" : w?.status === "installing" ? "Installing" : "Reading"}</span></div>
       {link && <p className={s.tiny}>API user {link.manager_user}, indexer user {link.indexer_user}. Passwords: <span className={i.set}>{link.manager_password_set && link.indexer_password_set ? "set" : "missing"}</span></p>}
       {w?.error && <p className={i.note} role="alert">{w.error}</p>}
       {test.data && <p className={s.tiny} aria-live="polite">{test.data.ok ? "Both checks passed." : `Check failed. ${test.data.manager.error ?? test.data.indexer.error ?? ""}`}</p>}
       {(unlink.error || test.error) && <p className={s.err} role="alert">{failure(unlink.error ?? test.error)}</p>}
-      {st.mode === "linked" && <div className={i.acts}>
-        <button className="okx-btn okx-btn--sm" onClick={() => test.mutate(null)}>Test again</button>
-        <button className="okx-btn okx-btn--sm" onClick={() => setEdit(true)}>Edit link</button>
+      {(st.mode === "linked" || st.mode === "found") && <div className={i.acts}>
+        {st.mode === "linked" && <><button className="okx-btn okx-btn--sm" onClick={() => test.mutate(null)}>Test again</button>
+        <button className="okx-btn okx-btn--sm" onClick={() => setEdit(true)}>Edit link</button></>}
         <button className="okx-btn okx-btn--sm" onClick={() => { unlink.reset(); setSure(true); }}>Unlink</button>
       </div>}
       {sure && <ReviewSheet title="Unlink Wazuh?" busy={unlink.isPending} confirmLabel="Unlink for good" danger error={unlink.error && failure(unlink.error)}

@@ -408,7 +408,7 @@ class Wazuh:
     async def manager(self, path: str, query: dict | None = None) -> dict:
         url = f"https://127.0.0.1:{self._manager}"
         if self._token is None:
-            auth = _basic(m.API_USER, self._logins["api"])
+            auth = _basic(self._logins.get("api_user", m.API_USER), self._logins["api"])
             answer = await self._ask(
                 "POST", f"{url}/security/user/authenticate", m.MANAGER, headers=auth
             )
@@ -417,14 +417,14 @@ class Wazuh:
         return await self._ask("GET", f"{url}{path}", m.MANAGER, params=query, headers=headers)
 
     async def search(self, index: str, body: dict) -> dict:
-        auth = _basic(m.INDEXER_USER, self._logins["indexer"])
+        auth = _basic(self._logins.get("indexer_user", m.INDEXER_USER), self._logins["indexer"])
         url = f"https://127.0.0.1:{self._indexer}/{index}/_search"
         query = {"ignore_unavailable": "true", "allow_no_indices": "true"}
         return await self._ask("POST", url, m.INDEXER, json=body, headers=auth, params=query)
 
     async def bulk(self, lines: str) -> dict:
         url = f"https://127.0.0.1:{self._indexer}/_bulk"
-        headers = _basic(m.INDEXER_USER, self._logins["indexer"])
+        headers = _basic(self._logins.get("indexer_user", m.INDEXER_USER), self._logins["indexer"])
         headers["Content-Type"] = "application/x-ndjson"
         return await self._ask("POST", url, m.INDEXER, data=lines, headers=headers)
 
@@ -437,27 +437,55 @@ def _json(body: bytes, host: str) -> dict:
     return out if isinstance(out, dict) else {}
 
 
+async def _pod_of(api: ApiClient, namespace: str, service: str) -> str:
+    """A running pod behind a Service, by its selector."""
+    svc = await _get(api, f"/api/v1/namespaces/{namespace}/services/{service}")
+    selector = ((svc or {}).get("spec") or {}).get("selector") or {}
+    if not selector:
+        raise WazuhUnreachable(f"The Service {service} has no pods behind it.")
+    query = [("labelSelector", ",".join(f"{k}={v}" for k, v in selector.items()))]
+    pods = _items(await _get(api, f"/api/v1/namespaces/{namespace}/pods", query=query))
+    running = [p for p in pods if (p.get("status") or {}).get("phase") == "Running"]
+    if not running:
+        raise WazuhUnreachable(f"No pod of the Service {service} is running.")
+    return running[0]["metadata"]["name"]
+
+
 @contextlib.asynccontextmanager
-async def opened(api: ApiClient, connections, cluster_id: str) -> AsyncIterator[Wazuh]:
-    manager = await find_install(api)
-    if manager is None:
-        raise WazuhUnreachable("No Wazuh OmniKrux installed is on this cluster.")
-    ns = manager["metadata"]["namespace"]
-    logins, certs = await asyncio.gather(
-        _get(api, f"/api/v1/namespaces/{ns}/secrets/{m.LOGINS}"),
-        _get(api, f"/api/v1/namespaces/{ns}/secrets/{m.CERTS}"),
-    )
-    passwords = {
-        "api": _decoded(logins, "api-password"),
-        "indexer": _decoded(logins, "indexer-password"),
-    }
-    context = ssl.create_default_context(cadata=_decoded(certs, "root-ca.pem"))
+async def opened(
+    api: ApiClient, connections, cluster_id: str, target: dict | None = None
+) -> AsyncIterator[Wazuh]:
+    """The Wazuh OmniKrux installed, or, with `target`, one that was already there: its
+    namespace, its two Services, its logins and its CA, all given by Security's stored link."""
+    if target is None:
+        manager = await find_install(api)
+        if manager is None:
+            raise WazuhUnreachable("No Wazuh OmniKrux installed is on this cluster.")
+        ns = manager["metadata"]["namespace"]
+        logins, certs = await asyncio.gather(
+            _get(api, f"/api/v1/namespaces/{ns}/secrets/{m.LOGINS}"),
+            _get(api, f"/api/v1/namespaces/{ns}/secrets/{m.CERTS}"),
+        )
+        passwords = {
+            "api": _decoded(logins, "api-password"),
+            "indexer": _decoded(logins, "indexer-password"),
+        }
+        context = ssl.create_default_context(cadata=_decoded(certs, "root-ca.pem"))
+        manager_pod, indexer_pod = f"{m.MANAGER}-0", f"{m.INDEXER}-0"
+    else:
+        ns, passwords = target["namespace"], target["logins"]
+        manager_pod, indexer_pod = await asyncio.gather(
+            _pod_of(api, ns, target["manager_service"]), _pod_of(api, ns, target["indexer_service"])
+        )
+        context = ssl.create_default_context(cadata=target["ca_pem"])
+        # a Wazuh that was already there names its certificates its own way: the chain is checked
+        context.check_hostname = False
     timeout = aiohttp.ClientTimeout(total=READ_SECONDS)
     try:
         async with (
             asyncio.timeout(READ_SECONDS),
-            _tunnel(connections, cluster_id, ns, f"{m.MANAGER}-0", 55000) as manager_port,
-            _tunnel(connections, cluster_id, ns, f"{m.INDEXER}-0", 9200) as indexer_port,
+            _tunnel(connections, cluster_id, ns, manager_pod, 55000) as manager_port,
+            _tunnel(connections, cluster_id, ns, indexer_pod, 9200) as indexer_port,
             aiohttp.ClientSession(
                 timeout=timeout, connector=aiohttp.TCPConnector(ssl=context)
             ) as session,
@@ -465,6 +493,14 @@ async def opened(api: ApiClient, connections, cluster_id: str) -> AsyncIterator[
             yield Wazuh(session, manager_port, indexer_port, passwords)
     except TimeoutError:
         raise WazuhUnreachable(f"Wazuh didn't answer in {READ_SECONDS} seconds.") from None
+
+
+async def target_state(wazuh: Wazuh) -> dict:
+    """What Security shows of a Wazuh that was already there: its version, read from itself."""
+    got = await wazuh.manager("/manager/info")
+    items = (got.get("data") or {}).get("affected_items") or [{}]
+    version = str(items[0].get("version") or "").lstrip("v")
+    return {"installed": True, "version": version or None, "agent_address": None}
 
 
 async def agents(wazuh: Wazuh, offset: int, limit: int) -> dict:
