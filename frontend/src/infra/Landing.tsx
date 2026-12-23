@@ -3,7 +3,7 @@ import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Atte
 import { useCosts, useEnvironments } from "./build/api";
 import { about, CostNote } from "./build/Cost";
 import { useCan } from "../api/useCan";
-import { useCoverage } from "./discovery/api";
+import { missedReads, useCoverage } from "./discovery/api";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -89,7 +89,7 @@ function statusText(a: Account, syncing: boolean, now: Date) {
 function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: boolean; onRefresh(id: string): void }) {
   const syncing = a.state === "syncing";
   const operator = useCan("infra", "operator");
-  const missed = useCoverage("").data?.accounts.find(c => c.id === a.id)?.services?.filter(x => x.status === "failed" || x.status === "denied").length ?? 0;
+  const missed = missedReads(useCoverage("").data?.accounts.find(c => c.id === a.id));
   return (
     <li className={styles.acct}>
       <div className={styles.acctTop}>

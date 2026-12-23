@@ -43,20 +43,29 @@ function Input({ f, value, onChange, certificates, invalid, example }: { f: Fiel
 
 // "Subnets" names the list, "Subnet" one row of it
 const one = (label: string) => label.replace(/s$/, "");
+/** "core.subnets.0.cidr" belongs to the row it names: [list, row, column]. */
+const inRow = (field: string | null) => /^(?:core\.)?([^.[]+)[.[](\d+)\]?\.([^.]+)/.exec(field ?? "")?.slice(1);
 
-function Rows({ f, value, onChange, certificates, path, provider }: { f: Field; value: unknown; onChange(v: Rec[]): void; certificates: string[]; path: string; provider: string }) {
+function Rows({ f, value, onChange, certificates, path, provider, why, ids }: { f: Field; value: unknown; onChange(v: Rec[]): void; certificates: string[]; path: string; provider: string; why: Saved["problems"]; ids: string }) {
   const rows = Array.isArray(value) ? value as Rec[] : [];
   return (
     <>
       {rows.map((row, i) => (
         <fieldset key={i} className={styles.row}>
           <legend>{one(f.label)} {i + 1}</legend>
-          {f.fields!.map(c => (
-            <label key={c.name} className={styles.fl}>
-              <span>{c.label}</span>
-              <Input f={c} value={row[c.name]} certificates={certificates} example={exampleOf(`${path}.${c.name}`, provider)} onChange={v => onChange(rows.map((r, j) => (j === i ? { ...r, [c.name]: v } : r)))} />
-            </label>
-          ))}
+          {f.fields!.map(c => {
+            const said = why.filter(p => { const m = inRow(p.field); return m && m[0] === f.name && Number(m[1]) === i && m[2] === c.name; });
+            const errorId = said.length ? `${ids}-${i}-${c.name}` : undefined;
+            return (
+              <div key={c.name}>
+                <label className={styles.fl}>
+                  <span>{c.label}</span>
+                  <Input f={c} value={row[c.name]} certificates={certificates} invalid={errorId} example={exampleOf(`${path}.${c.name}`, provider)} onChange={v => onChange(rows.map((r, j) => (j === i ? { ...r, [c.name]: v } : r)))} />
+                </label>
+                {errorId && <p className={styles.bad} id={errorId}>{said.map(p => p.message).join(" ")}</p>}
+              </div>
+            );
+          })}
           <button type="button" className={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`} aria-label={`Remove ${one(f.label)} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
         </fieldset>
       ))}
@@ -156,13 +165,14 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
       {env.last_apply_at && <p className={shared.hint}>Renaming something already applied destroys it and creates a new one. The plan shows it first.</p>}
       {fields.map(f => {
         const why = mine.filter(p => topField(p.field) === f.name);
-        const errorId = why.length ? `${id}-${f.name}` : undefined;
+        const rest = f.type === "rows" ? why.filter(p => !inRow(p.field)) : why; // a row's own problems are said beside its fields
+        const errorId = rest.length ? `${id}-${f.name}` : undefined;
         const set = (v: unknown) => onChange({ ...def, core: { ...def.core, [f.name]: v } });
         const was = before && f.type !== "rows" && JSON.stringify(before.core[f.name]) !== JSON.stringify(def.core[f.name]) ? before.core[f.name] : undefined;
         return (
           <div key={f.name}>
             {f.type === "rows"
-              ? <><h3>{f.label}</h3><Rows f={f} value={def.core[f.name]} certificates={certificates} onChange={set} path={`${def.type}.${f.name}`} provider={def.provider} /></>
+              ? <><h3>{f.label}</h3><Rows f={f} value={def.core[f.name]} certificates={certificates} onChange={set} path={`${def.type}.${f.name}`} provider={def.provider} why={why} ids={`${id}-${f.name}`} /></>
               : (
                 <label className={styles.fl} data-changed={was !== undefined || undefined}>
                   <span>{f.label}{f.unit ? ` (${f.unit})` : ""}</span>
@@ -170,7 +180,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
                   {was !== undefined && <small>was {Array.isArray(was) ? was.join(", ") : String(was === "" ? "empty" : was)}</small>}
                 </label>
               )}
-            {errorId && <p className={styles.bad} id={errorId}>{why.map(p => p.message).join(" ")}</p>}
+            {errorId && rest.length > 0 && <p className={styles.bad} id={errorId}>{rest.map(p => p.message).join(" ")}</p>}
           </div>
         );
       })}

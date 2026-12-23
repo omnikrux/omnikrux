@@ -651,6 +651,20 @@ describe("what the screens say", () => {
     expect(await screen.findByRole("option", { name: "eu-west-1" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "global" })).toBeNull();
     expect(screen.getByText("Lowercase letters, numbers and hyphens.")).toBeTruthy();
+    // The label names the field; the hint only describes it.
+    const service = screen.getByRole("combobox", { name: "Service" });
+    expect(service.getAttribute("aria-describedby")).toBe("okx-key-hint");
+    expect(service.getAttribute("title")).toBeNull();
+  });
+  it("marks a destroying plan's confirm and says destroy for good apart from destroy and make again", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [
+      { key: "old-vm", action: "delete", note: null, fields: [] },
+      { key: "web", action: "replace", note: null, fields: [] },
+    ] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("Destroy for good:")).parentElement!.textContent).toContain("old-vm");
+    expect(screen.getByText("Destroy and make again:").parentElement!.textContent).toContain("web");
   });
 });
 

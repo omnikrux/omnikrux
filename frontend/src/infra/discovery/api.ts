@@ -38,6 +38,8 @@ export interface CoverageAccount {
   services: { service: string; region: string | null; status: "read" | "denied" | "not_enabled" | "failed"; count: number | null; action: string | null; message: string | null }[];
 }
 export interface Coverage { accounts: CoverageAccount[] }
+/** Reads that failed or were refused for one account: the one count the home and the banner share. */
+export const missedReads = (a?: CoverageAccount) => (a?.services ?? []).filter(s => s.status === "failed" || s.status === "denied").length;
 export interface Tile { id: string; native_id?: string; name: string; type: string; kind: string | null; state: string | null; ownership: Ownership; looks: Look[]; grade?: "A" | "B" | "C" | "D" | "F" | null; drift?: number }
 export interface Territory { service: string; env: string | null; region: string | null; protected: boolean; grade?: Tile["grade"]; drift?: number; tiles: Tile[] }
 export interface MapOut { read_at: string | null; regions: (string | null)[]; territories: Territory[]; fog: { cloud_made: Tile[]; elsewhere: Tile[]; no_service: Tile[] } }

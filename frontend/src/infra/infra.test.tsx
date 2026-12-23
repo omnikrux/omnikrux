@@ -244,7 +244,8 @@ describe("Cloud", () => {
     const strip = await screen.findByRole("region", { name: "Needs a look" });
     expect(strip.textContent).toContain("api.acme-pay.com4 days left");
     expect(screen.getByRole("link", { name: "orders-db-final removed on 15 Dec" }).getAttribute("href")).toBe("#/infra/build/e1");
-    expect(screen.getByRole("button", { name: /^orders, prod, protected: 25 resources, us-east-1 16, eu-west-1 9/ })).toBeTruthy();
+    // The cost comes after the counts once it is read, so the exact name is waited for, not matched by its start.
+    expect(await screen.findByRole("button", { name: "orders, prod, protected: 25 resources, us-east-1 16, eu-west-1 9, About $41.61/mo plus usage, 1 left out" })).toBeTruthy();
     expect(screen.getByTitle("team tag").textContent).toBe("team-data");
   });
 

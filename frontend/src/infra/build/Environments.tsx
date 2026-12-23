@@ -74,6 +74,8 @@ export function Panel({ title, onClose, children }: { title: string; onClose(): 
 /** The server refuses anything else for a new service or environment name. */
 const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
 const KEY_HINT = "Lowercase letters, numbers and hyphens.";
+// The hint is described, not named: the label stays "Service" or "Name". The browser still says it when the pattern fails.
+const keyRule = { "aria-describedby": "okx-key-hint", onInvalid: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity(KEY_HINT), onInput: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity("") };
 
 function NewEnvironment({ o, services, onClose }: { o: Overview; services: string[]; onClose(): void }) {
   const [v, setV] = useState({ service: "", name: "", account_id: o.accounts[0]?.id ?? "", region: "" });
@@ -90,9 +92,9 @@ function NewEnvironment({ o, services, onClose }: { o: Overview; services: strin
   return (
     <Panel title="New environment" onClose={onClose}>
       <form className={shared.pathForm} onSubmit={submit}>
-        <label className={styles.fl}><span>Service</span><input className={shared.field} required list="okx-services" pattern={KEY} maxLength={63} title={KEY_HINT} aria-describedby="okx-key-hint" value={v.service} onChange={set("service")} /></label>
+        <label className={styles.fl}><span>Service</span><input className={shared.field} required list="okx-services" pattern={KEY} maxLength={63} {...keyRule} value={v.service} onChange={set("service")} /></label>
         <datalist id="okx-services">{services.map(s => <option key={s} value={s} />)}</datalist>
-        <label className={styles.fl}><span>Name</span><input className={shared.field} required pattern={KEY} maxLength={63} title={KEY_HINT} aria-describedby="okx-key-hint" placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
+        <label className={styles.fl}><span>Name</span><input className={shared.field} required pattern={KEY} maxLength={63} {...keyRule} placeholder="dev, staging, prod" value={v.name} onChange={set("name")} /></label>
         <p id="okx-key-hint" className={shared.hint}>{KEY_HINT}</p>
         <label className={styles.fl}><span>Account</span><select className={shared.field} required value={v.account_id} onChange={set("account_id")}>{o.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <label className={styles.fl}><span>Region</span>{read.length

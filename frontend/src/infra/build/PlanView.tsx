@@ -219,7 +219,11 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
 
         <div className={styles.confirm}>
           {gone.length > 0 && plan?.status === "ready" && (
-            <p className={styles.danger}><b>Destroy:</b> {gone.map(c => c.key).join(", ")}. Deletes wait 10 minutes and can be cancelled until then.</p>
+            <p className={styles.danger}>
+              {gone.some(c => c.action === "delete") && <span><b>Destroy for good:</b> {gone.filter(c => c.action === "delete").map(c => c.key).join(", ")}. </span>}
+              {gone.some(c => c.action === "replace") && <span><b>Destroy and make again:</b> {gone.filter(c => c.action === "replace").map(c => c.key).join(", ")}. </span>}
+              Deletes wait 10 minutes and can be cancelled until then.
+            </p>
           )}
           {open.length > 0 && plan?.status === "ready" && (
             <p className={styles.danger}><b>Public:</b> anyone on the internet can read the files in {open.join(", ")}.</p>
@@ -246,7 +250,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
               {reason !== null && <ReasonField value={reason} onChange={setReason} disabled={sending} />}
               <div className={styles.buttons}>
                 <button type="button" className={shared.btn} onClick={onBack}>{backLabel}</button>
-                {can && <button type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name) || reason?.trim() === ""}
+                {can && <button type="button" className={`${shared.btn} ${gone.length > 0 && !plan.asks_approval ? styles.applyBad : shared.btnPrimary}`} disabled={sending || (needsName && typed !== env.name) || reason?.trim() === ""}
                   onClick={apply}>
                   {plan.asks_approval ? "Ask for approval" : `Apply ${changes.length} ${changes.length === 1 ? "change" : "changes"}`}
                 </button>}
