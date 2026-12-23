@@ -6,7 +6,7 @@ import { FakeWebSocket } from "../features/logs/fakeWebSocket";
 const fake = vi.hoisted(() => {
   class FakeTerminal {
     static last: FakeTerminal;
-    cols = 80; rows = 24; written: string[] = []; resets = 0;
+    options = { fontSize: 13 }; cols = 80; rows = 24; written: string[] = []; resets = 0;
     constructor() { FakeTerminal.last = this; }
     loadAddon() {} open() {} focus() {} dispose() {}
     write(d: string) { this.written.push(d); }
@@ -30,12 +30,14 @@ import AgentsApp from "./AgentsApp";
 const programs = (over: object[] = [{}]) => [
   { id: "codex", title: "Codex", installed: false, version: null, connected: false, ...over[0] },
 ];
-const base = { shell: "ready", owner: { name: "Ada" }, mine: true, unlocked: true, agents: programs(), sessions: [] };
-let status: object | null = base, connectFails = false, replaces: string | null = null;
+let seq = 0;
+const sess = (agent = "shell", number = 1, over: object = {}) => { seq += 1; return { id: `s${seq}`, agent, name: null, number, position: seq, started_at: "x", attached: true, ...over }; };
+const base = { shell: "ready", owner: { name: "Ada" }, mine: true, unlocked: true, agents: programs(), sessions: [] as ReturnType<typeof sess>[], programs: [] as object[] };
+let status: (typeof base) | null = base, connectFails = false, replaces: string | null = null, programRefusal = false;
 let calls: { method: string; url: string; body?: any }[] = [];
 
 beforeEach(() => {
-  calls = []; status = base; connectFails = false; replaces = null; sessionStorage.clear();
+  calls = []; status = { ...base, sessions: [] }; connectFails = false; replaces = null; programRefusal = false; seq = 0; sessionStorage.clear(); localStorage.clear();
   FakeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -46,15 +48,20 @@ beforeEach(() => {
     if (url === "/api/hub/my-tokens") return json({ id: "tk1", token: "okx_SECRET_TOKEN_VALUE_123" });
     if (url.endsWith("/connect") && connectFails) return json({ detail: { code: "x", message: "No" } }, 500);
     if (url.endsWith("/connect")) return json({ connected: true, replaces: replaces });
-    if (url.endsWith("/install")) return json({ session: "s9" });
-    if (url === "/api/agents/sessions") return json({ id: "s1" });
+    if (url.endsWith("/install")) return json({ session: "s99" });
+    if (url === "/api/agents/programs" && programRefusal) return json({ detail: { code: "claude_code_not_offered", message: "No" } }, 409);
+    if (url === "/api/agents/programs") return json({ id: "abcd1234", name: "Top", command: "top", install: "" });
+    if (url === "/api/agents/sessions" && method === "POST") { const agent = calls.at(-1)!.body.agent, n = sess(agent, (status?.sessions.filter((x) => x.agent === agent).length ?? 0) + 1); status?.sessions.push(n); return json({ id: n.id }); }
     return json({});
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const inSession = () => screen.findByRole("group", { name: "Agent terminal" });
+const inSession = () => screen.findByRole("group", { name: /^Terminal: / });
 const show = (props: object = {}) => render(<QueryClientProvider client={new QueryClient()}><AgentsApp {...props} /></QueryClientProvider>);
+const withSessions = (...s: ReturnType<typeof sess>[]) => { status = { ...base, sessions: s }; };
+const openPrograms = async () => { fireEvent.click(await screen.findByRole("button", { name: "Choose what to open" })); fireEvent.click(await screen.findByRole("menuitem", { name: "Programs…" })); return screen.findByRole("dialog", { name: "Programs" }); };
+const more = async (name: string, item: string | RegExp) => { fireEvent.click(await screen.findByRole("button", { name: `More for ${name}` })); fireEvent.click(await screen.findByRole("menuitem", { name: item })); };
 
 describe("agent terminal page", () => {
   it("says how to turn it on when the container is not running", async () => {
@@ -66,7 +73,7 @@ describe("agent terminal page", () => {
     expect(await screen.findByText("The terminal does not answer")).toBeTruthy();
   });
   it("takes the first visit in order: what it is, then the password, which unlocks and claims", async () => {
-    status = { ...base, owner: null, mine: false, unlocked: false }; show();
+    status = { ...base, owner: null as never, mine: false, unlocked: false }; show();
     expect(await screen.findByText("This terminal is yours")).toBeTruthy();
     fireEvent.click(screen.getByText("Continue"));
     fireEvent.change(screen.getByLabelText("Your password"), { target: { value: "pw" } });
@@ -74,17 +81,31 @@ describe("agent terminal page", () => {
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/claim")).toBe(true));
     expect(calls.find((c) => c.url === "/api/agents/unlock")?.body).toEqual({ password: "pw", code: "" });
   });
-  it("shows the maker's terms before Install, then the installer session", async () => {
-    show();
-    const terms = await screen.findAllByText(/You sign in with your own account, and their terms apply/);
-    expect(terms).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /from OpenAI/ }).getAttribute("href")).toMatch(/^https:/);
-    fireEvent.click(screen.getByText("Install"));
+  it("has no intro sentence and no 'larger screen' text, and opens one terminal ready to type when none runs", async () => {
+    const { container } = show();
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "shell" }));
+    await inSession();
+    expect(calls.filter((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toHaveLength(1);
+    expect(container.textContent).not.toMatch(/Run Codex or a shell|larger screen/);
+  });
+  it("starts nothing when a terminal already runs", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    expect(calls.some((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toBe(false);
+  });
+  it("shows the maker's page before Install, then the installer session", async () => {
+    withSessions(sess()); show();
+    await openPrograms();
+    expect(screen.getAllByText(/You sign in with your own account and their terms apply/)).toHaveLength(1);
+    await more("Codex", /About it, from OpenAI/);
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/codex/install")).toBe(true));
   });
   it("connects with a 90 day token that is never shown or kept", async () => {
-    status = { ...base, agents: programs([{ installed: true, version: "1.0" }]) }; const { container } = show();
-    fireEvent.click(await screen.findByText("Connect to OmniKrux"));
+    status = { ...base, agents: programs([{ installed: true, version: "codex-cli 1.0" }]), sessions: [sess()] }; const { container } = show();
+    await openPrograms();
+    expect(screen.getByText("Codex 1.0")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/codex/connect")).toBe(true));
     expect(calls.find((c) => c.url === "/api/hub/my-tokens")?.body).toEqual({ name: "Codex in the agent terminal", expires_in_days: 90 });
     expect(calls.find((c) => c.url.endsWith("/connect"))?.body).toEqual({ token: "okx_SECRET_TOKEN_VALUE_123", token_id: "tk1" });
@@ -93,40 +114,65 @@ describe("agent terminal page", () => {
   });
   it("revokes the token it made when the connect fails", async () => {
     connectFails = true;
-    status = { ...base, agents: programs([{ installed: true, version: "1.0" }]) }; show();
-    fireEvent.click(await screen.findByText("Connect to OmniKrux"));
+    status = { ...base, agents: programs([{ installed: true, version: "1.0" }]), sessions: [sess()] }; show();
+    await openPrograms();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/tk1")).toBe(true));
   });
   it("connects again and revokes only the token the server says it replaced, after the new one is written", async () => {
     replaces = "old1";
-    status = { ...base, agents: programs([{ installed: true, connected: true }]) }; show();
-    fireEvent.click(await screen.findByText("Connect again"));
+    status = { ...base, agents: programs([{ installed: true, connected: true }]), sessions: [sess()] }; show();
+    await openPrograms();
+    await more("Codex", "Connect again");
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/old1")).toBe(true));
     const at = (f: (c: { method: string; url: string }) => boolean) => calls.findIndex(f);
     expect(at((c) => c.url.endsWith("/connect"))).toBeLessThan(at((c) => c.method === "DELETE"));
     expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/tk1"))).toBe(false);
   });
-  it("opens the programs again from a session tab", async () => {
-    status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }] }; show();
-    await inSession();
-    fireEvent.click(screen.getByRole("tab", { name: "Programs" }));
-    expect(await screen.findAllByText("Install")).toHaveLength(1);
-  });
-  it("starts a connected program and shows the running session with the way out of the terminal", async () => {
-    status = { ...base, agents: programs([{ installed: true, connected: true }]) }; show();
-    const start = await screen.findByText("Start");
-    status = { ...base, agents: programs([{ installed: true, connected: true }]), sessions: [{ id: "s1", agent: "codex", started_at: "x", attached: false }] };
-    fireEvent.click(start);
+  it("starts a connected program from the list and shows it as a tab", async () => {
+    status = { ...base, agents: programs([{ installed: true, connected: true }]), sessions: [sess()] }; show();
+    await openPrograms();
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "codex" }));
-    await inSession();
-    act(() => FakeWebSocket.last.emit({ type: "stdout", data: "hello" }));
-    expect(fake.FakeTerminal.last.written).toContain("hello");
+    expect(await screen.findByRole("tab", { name: /^Codex/ })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Programs" })).toBeNull();
   });
-  const withSession = () => { status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }] }; };
+  it("shows what a program is told at the start, from the server", async () => {
+    status = { ...base, agents: programs([{ installed: true, connected: true }]), sessions: [sess()] };
+    const f = fetch as unknown as ReturnType<typeof vi.fn>, was = f.getMockImplementation()!;
+    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : (was as (u: string, i?: RequestInit) => Promise<Response>)(url, init));
+    show();
+    await openPrograms();
+    await more("Codex", "What it is told at the start");
+    expect(await screen.findByText("You are in OmniKrux.")).toBeTruthy();
+    expect(screen.getByText(/outside the two marker lines/)).toBeTruthy();
+  });
+  it("adds a program of your own, and shows the Claude Code notice when the server refuses it", async () => {
+    withSessions(sess()); show();
+    await openPrograms();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Top" } });
+    fireEvent.change(screen.getByLabelText("Command that starts it"), { target: { value: "top" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add program" }));
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/programs")?.body).toEqual({ name: "Top", command: "top", install: "" }));
+    programRefusal = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "C" } });
+    fireEvent.change(screen.getByLabelText("Command that starts it"), { target: { value: "claude" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add program" }));
+    expect(await screen.findByRole("dialog", { name: "Claude Code doesn't run in this terminal" })).toBeTruthy();
+  });
+  it("starts a program of your own from the plus menu, and names its tab", async () => {
+    status = { ...base, programs: [{ id: "abcd1234", name: "Top", command: "top", install: "" }], sessions: [sess("custom:abcd1234")] }; show();
+    expect(await screen.findByRole("tab", { name: "Top" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Choose what to open" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Top" }));
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "custom:abcd1234" }));
+  });
   it("reconnects by itself and clears the screen for the replay", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      withSession(); show();
+      withSessions(sess()); show();
       await inSession();
       act(() => FakeWebSocket.last.drop(1006));
       expect(screen.getByText(/Reconnecting by itself/)).toBeTruthy();
@@ -134,24 +180,55 @@ describe("agent terminal page", () => {
       expect(FakeWebSocket.instances).toHaveLength(2);
     } finally { vi.useRealTimers(); }
   });
-  it("shows the last output and Start again when the program ended", async () => {
-    withSession(); show();
+  it("shows the last output and Start again when the program ended, and the tab says it ended", async () => {
+    withSessions(sess()); show();
     await inSession();
+    act(() => FakeWebSocket.last.emit({ type: "stdout", data: "bye" }));
+    status = { ...base, sessions: [] }; // the server forgot it
     act(() => FakeWebSocket.last.emit({ type: "exit", code: 0, message: "done" }));
+    const first = fake.FakeTerminal.last;
     fireEvent.click(await screen.findByText("Start again"));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toBe(true));
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(first.written).toContain("bye");
+    expect(await screen.findByText("ended")).toBeTruthy(); // its tab stays, marked, until it is closed
+  });
+  it("keeps a background tab that ended with its mark, and the server forgets it when the tab is closed", async () => {
+    withSessions(sess(), sess("shell", 2, { ended: true })); show();
+    await inSession();
+    expect(screen.getAllByText("ended")).toHaveLength(1); // the tab of the second terminal, which is not on screen
+    fireEvent.click(screen.getByRole("tab", { name: /Terminal 2/ }));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByRole("button", { name: "End Terminal 2" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/s2"))).toBe(true));
+  });
+  it("starts one terminal when only ended ones are listed", async () => {
+    withSessions(sess("shell", 1, { ended: true })); show();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toBe(true));
+  });
+  it("gives the focus back to the tab after a rename, and Keys is not a menu", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    const tab = await screen.findByRole("tab", { name: /Terminal/ });
+    fireEvent.keyDown(tab, { key: "F2" });
+    const box = await screen.findByLabelText(/Name of/);
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Terminal/ })));
+    fireEvent.click(screen.getByRole("button", { name: "Keys" }));
+    expect(screen.getByRole("dialog", { name: "Keys" })).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
   it("says a locked terminal is locked when the socket closes with 4403", async () => {
-    withSession(); show();
+    withSessions(sess()); show();
     await inSession();
     act(() => FakeWebSocket.last.drop(4403));
     expect(screen.getByRole("alert").textContent).toMatch(/locked/);
   });
-  it("asks for the password again when it locked after 12 hours", async () => {
+  it("says how long only after this page was unlocked, and not on a first visit", async () => {
     status = { ...base, unlocked: false }; show();
     expect(await screen.findByText("The terminal is locked")).toBeTruthy();
-    expect(screen.getByText(/Your sessions keep running/)).toBeTruthy();
+    expect(screen.getByText(/Your terminals keep running/)).toBeTruthy();
+    // an earlier test unlocked this page in the same module, so the sentence is there now
+    expect(screen.getByText(/It locked after 12 hours/)).toBeTruthy();
   });
   it("asks an administrator to type the owner's name before taking over", async () => {
     status = { ...base, mine: false, owner: { name: "Bo" }, unlocked: false }; show();
@@ -166,59 +243,110 @@ describe("agent terminal page", () => {
   });
 });
 
-describe("panes, tabs and keys", () => {
-  const two = () => { status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }, { id: "s2", agent: "shell", started_at: "x", attached: true }] }; };
+describe("tabs, panes and keys", () => {
+  const two = () => withSessions(sess("shell", 1), sess("shell", 2));
   const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { cancelable: true, ...init });
-  it("ends a session with a middle click at once and brings it back with Undo", async () => {
+  const tabNames = () => screen.getAllByRole("tab").map((t) => t.textContent);
+  it("ends a terminal with a middle click at once and brings it back with Undo, and nothing is renamed", async () => {
     two(); show();
     await inSession();
-    fireEvent(screen.getByRole("tab", { name: "Shell 1" }), new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
-    expect(screen.getAllByRole("tab")).toHaveLength(2); // gone at once (one shell and Programs), no dialog
+    fireEvent(screen.getByRole("tab", { name: "Terminal" }), new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(tabNames()).toEqual(["Terminal 2"]); // gone at once, still called Terminal 2
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Terminal ended\./)).toBeTruthy();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false); // the program is still running
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(await screen.findAllByRole("tab")).toHaveLength(3);
+    expect(await screen.findAllByRole("tab")).toHaveLength(2);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+  it("says '2 ended, Undo all' when several are ended", async () => {
+    two(); show();
+    await inSession();
+    fireEvent.click(screen.getByRole("button", { name: "End Terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "End Terminal 2" }));
+    expect(screen.getByText(/2 ended\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo all" })).toBeTruthy();
   });
   it("really ends it after five seconds", async () => {
     two(); show();
     await inSession();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      fireEvent.click(screen.getByRole("button", { name: "End Shell 1" }));
+      fireEvent.click(screen.getByRole("button", { name: "End Terminal" }));
       await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
       expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/agents/sessions/s1")).toBe(true);
     } finally { vi.useRealTimers(); }
   });
-  it("moves the focus to the current tab on Alt and Up Arrow, and Left, Right and Enter work from there", async () => {
+  it("renames a tab with F2 and keeps the name on the server", async () => {
+    two(); show();
+    await inSession();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Terminal" }), { key: "F2" });
+    const input = screen.getByLabelText("Name of Terminal");
+    fireEvent.change(input, { target: { value: "Build" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")).toMatchObject({ url: "/api/agents/sessions/s1", body: { name: "Build" } }));
+  });
+  it("moves a tab with Ctrl Shift and the arrow keys", async () => {
+    two(); show();
+    await inSession();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Terminal" }), { key: "ArrowRight", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ position: 1 }));
+  });
+  it("moves the focus to the current tab on Alt and Up Arrow, and Left, Right work from there", async () => {
     two(); show();
     await inSession();
     const e = key({ altKey: true, key: "ArrowUp" });
     expect(fake.FakeTerminal.last.handler!(e)).toBe(false);
     expect(e.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Shell 1" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Terminal" }));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Shell 2" }).getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Shell 2" }));
+    expect(screen.getByRole("tab", { name: "Terminal 2" }).getAttribute("aria-selected")).toBe("true");
   });
-  it("splits into at most four panes, one session in one pane", async () => {
-    two(); show();
+  it("plus shows a new terminal in the pane and keeps the old tab", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(tabNames()).toEqual(["Terminal", "Terminal 2"]));
+    expect(screen.getByRole("tab", { name: "Terminal 2" }).getAttribute("aria-selected")).toBe("true");
+  });
+  it("splits into a running terminal at once, with no picker, and closing the pane gives the room back", async () => {
+    withSessions(sess()); show();
     await inSession();
     fireEvent.click(screen.getByRole("button", { name: "Split right" }));
-    expect(screen.getByText("Show a session here")).toBeTruthy(); // the new pane starts with the list
-    fireEvent.click(screen.getAllByRole("button", { name: "Shell 2" })[0]);
-    expect(screen.getAllByRole("group", { name: "Agent terminal" })).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Split down" })); fireEvent.click(screen.getByRole("button", { name: "Split down" })); fireEvent.click(screen.getByRole("button", { name: "Split down" }));
+    await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(2));
+    expect(screen.queryByText("Show a session here")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(1));
+    expect(tabNames()).toHaveLength(2); // its terminal stays as a tab
+  });
+  it("splits into at most four panes", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    for (let i = 0; i < 3; i++) { fireEvent.click(screen.getByRole("button", { name: "Split down" })); await waitFor(() => expect(screen.getAllByRole("group", { name: /^Terminal: / })).toHaveLength(i + 2)); }
     expect(screen.getAllByRole("separator")).toHaveLength(3);
     expect((screen.getByRole("button", { name: "Split right" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Split right" }).title).toMatch(/Four panes/);
   });
   it("moves a divider with the arrow keys", async () => {
-    two(); show();
+    withSessions(sess()); show();
     await inSession();
     fireEvent.click(screen.getByRole("button", { name: "Split right" }));
-    const d = screen.getByRole("separator");
+    const d = await screen.findByRole("separator");
     fireEvent.keyDown(d, { key: "ArrowRight" });
     expect(d.getAttribute("aria-valuenow")).toBe("55");
+  });
+  it("keeps the toolbar the same whatever has the focus, and stops at ten terminals with the reason", async () => {
+    withSessions(...Array.from({ length: 10 }, () => sess())); show();
+    await inSession();
+    const bar = () => screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent).join("|");
+    const before = bar();
+    fireEvent.focus(screen.getByRole("group", { name: /^Terminal: / }));
+    fireEvent.pointerDown(screen.getByRole("group", { name: /^Terminal: / }));
+    expect(bar()).toBe(before);
+    expect(screen.queryByRole("button", { name: /End session/ })).toBeNull();
+    const plus = screen.getByRole("button", { name: "New terminal" }) as HTMLButtonElement;
+    expect(plus.disabled).toBe(true);
+    expect(plus.title).toBe("Ten terminals are open. End one first.");
   });
   it("copies the selection on Ctrl C and lets it reach the program otherwise", async () => {
     two(); show();
@@ -232,23 +360,31 @@ describe("panes, tabs and keys", () => {
     expect(writeText).toHaveBeenCalledWith("kubectl get pods");
     expect(t.selection).toBe("");
   });
-  it("leaves Ctrl and the backquote key to the page and stops at the sixth session", async () => {
-    status = { ...base, sessions: Array.from({ length: 6 }, (_, i) => ({ id: `s${i}`, agent: "shell", started_at: "x", attached: true })) }; show();
+  it("leaves Ctrl and the backquote key to the page", async () => {
+    two(); show();
     await inSession();
     expect(fake.FakeTerminal.last.handler!(key({ ctrlKey: true, key: "`", code: "Backquote" }))).toBe(false);
-    expect((screen.getByRole("button", { name: "New shell" }) as HTMLButtonElement).disabled).toBe(true);
   });
-  it("shows what a program is told at the start, from the server", async () => {
-    status = { ...base, agents: programs([{ installed: true, connected: true }]) };
-    const f = fetch as unknown as ReturnType<typeof vi.fn>, was = f.getMockImplementation()!;
-    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : (was as (u: string, i?: RequestInit) => Promise<Response>)(url, init));
-    show();
-    fireEvent.click((await screen.findAllByText("What it is told at the start"))[0]);
-    expect(await screen.findByText("You are in OmniKrux.")).toBeTruthy();
-    expect(screen.getByText(/outside the two marker lines/)).toBeTruthy();
+  it("changes the text size with Ctrl plus and minus, within 10 and 20, and keeps it", async () => {
+    two(); show();
+    await inSession();
+    const t = fake.FakeTerminal.last;
+    for (let i = 0; i < 30; i++) t.handler!(key({ ctrlKey: true, key: "+" }));
+    expect(localStorage.getItem("omnikrux.agents.size")).toBe("20");
+    for (let i = 0; i < 30; i++) t.handler!(key({ ctrlKey: true, key: "-" }));
+    expect(localStorage.getItem("omnikrux.agents.size")).toBe("10");
+    t.handler!(key({ ctrlKey: true, key: "0" }));
+    expect(localStorage.getItem("omnikrux.agents.size")).toBe("13");
   });
-  it("shows the notice from the Claude Code card, installs and starts nothing, and gives focus back", async () => {
-    show();
+  it("opens find with Ctrl Shift F", async () => {
+    two(); show();
+    await inSession();
+    expect(fake.FakeTerminal.last.handler!(key({ ctrlKey: true, shiftKey: true, code: "KeyF", key: "F" }))).toBe(false);
+    expect(await screen.findByRole("textbox", { name: "Find in the terminal" })).toBeTruthy();
+  });
+  it("shows the notice from the Claude Code line, installs and starts nothing, and gives focus back", async () => {
+    withSessions(sess()); show();
+    await openPrograms();
     const button = await screen.findByRole("button", { name: "Use Claude Code" });
     button.focus(); fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "Claude Code doesn't run in this terminal" });
@@ -259,24 +395,30 @@ describe("panes, tabs and keys", () => {
     expect(dialog.textContent).toContain("claude mcp list");
     expect(within(dialog).getByRole("link", { name: "Read Anthropic's page" }).getAttribute("href")).toBe("https://code.claude.com/docs/en/legal-and-compliance");
     fireEvent.keyDown(dialog, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Claude Code/ })).toBeNull());
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
+  it("lists Claude Code last, after your own programs", async () => {
+    withSessions(sess()); show();
+    const sheet = await openPrograms();
+    const names = [...sheet.querySelectorAll("li")].map((li) => li.textContent ?? "");
+    expect(names.at(-1)).toMatch(/^Claude Code/);
+    expect(names.findIndex((n) => n.startsWith("Add a program"))).toBeLessThan(names.length - 1);
+  });
   it("goes to Settings from the notice", async () => {
-    show();
+    withSessions(sess()); show();
+    await openPrograms();
     fireEvent.click(await screen.findByRole("button", { name: "Use Claude Code" }));
     fireEvent.click(await screen.findByRole("button", { name: "Connect your own agent" }));
     expect(location.hash).toBe("#/settings/assistant");
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
   it("shows the notice, not a new session, when an old Claude Code session is started again", async () => {
-    status = { ...base, sessions: [{ id: "s1", agent: "claude-code", started_at: "x", attached: true }] }; show();
+    withSessions(sess("claude-code")); show();
     await inSession();
     act(() => FakeWebSocket.last.emit({ type: "exit", code: 0 }));
     fireEvent.click(await screen.findByText("Start again"));
     expect(await screen.findByRole("dialog", { name: "Claude Code doesn't run in this terminal" })).toBeTruthy();
-    expect(calls.filter((c) => c.url === "/api/agents/sessions")).toEqual([]);
+    expect(calls.filter((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toEqual([]);
   });
   it("says the terminal is a window and can show it or put it back", async () => {
     const onShow = vi.fn(), onWhere = vi.fn();

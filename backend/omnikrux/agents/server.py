@@ -20,6 +20,7 @@ import logging
 import os
 import pty
 import secrets
+import shlex
 import shutil
 import signal
 import struct
@@ -30,9 +31,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 try:  # the image runs this file next to home.py; tests import the package
-    from home import RELAY_PORT, Refused, connected, wipe_home, write_instructions, write_mcp
+    from home import (
+        INSTRUCTION_FILES,
+        RELAY_PORT,
+        Refused,
+        connected,
+        wipe_home,
+        write_instructions,
+        write_mcp,
+    )
 except ImportError:
     from omnikrux.agents.home import (
+        INSTRUCTION_FILES,
         RELAY_PORT,
         Refused,
         connected,
@@ -46,13 +56,24 @@ log = logging.getLogger("agents-shell")
 PORT = 7681
 HOME = Path(os.environ.get("HOME", "/home/agent"))
 KEEP_BYTES = 256 * 1024
-MAX_SESSIONS = 6
+MAX_SESSIONS = 10  # running ones
+KEEP_ENDED = 10  # ended ones kept so a late viewer still sees their output, oldest dropped first
 # shortcut: a free-space floor, not a quota on agents-home; a real quota needs xfs pquota
 DISK_FLOOR = 1024**3
 LEFT_FOR = 8 * 3600  # seconds a session runs on with nobody watching
 QUEUE_CHUNKS = 1024  # a viewer this far behind is dropped (it reattaches and sees the buffer)
 LINE_LIMIT = 1024 * 1024
 HUB = (os.environ.get("AGENTS_HUB_HOST", "hub"), 8080)
+HERE = (
+    Path(__file__).resolve().parent
+)  # /opt/agents in the image: the start file and `bin/apk` sit here
+NAME_MAX = 40
+BASH = [
+    "bash",
+    "--rcfile",
+    str(HERE / "bashrc"),
+    "-i",
+]  # not a login shell: Alpine's /etc/profile would reset PATH
 
 # The vendors' own installers, run visibly in the terminal into the person's own home.
 AGENTS = {
@@ -61,14 +82,46 @@ AGENTS = {
         "version": ["codex", "--version"],
         "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
     },
-    "shell": {"run": ["bash"]},  # not a login shell: Alpine's /etc/profile would reset PATH
+    "opencode": {
+        "run": ["opencode"],
+        "version": ["opencode", "--version"],
+        "install": "curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path",
+    },
+    "shell": {"run": BASH},
 }
 
 
 def _env() -> dict[str, str]:
-    path = f"{HOME}/.local/bin:{HOME}/.codex/bin:/usr/local/bin:/usr/bin:/bin"
+    # The person's own packages come last: they never replace a tool the image or an agent relies on.
+    path = (
+        f"{HERE}/bin:{HOME}/.local/bin:{HOME}/.codex/bin:{HOME}/.opencode/bin:"
+        f"/usr/local/bin:/usr/bin:/bin:{HOME}/.omnikrux/pkg/wrap"
+    )
     keep = {k: v for k, v in os.environ.items() if k in ("LANG", "TZ")}
-    return {**keep, "HOME": str(HOME), "PATH": path, "TERM": "xterm-256color", "USER": "agent"}
+    return {
+        **keep,
+        "HOME": str(HOME),
+        "PATH": path,
+        "TERM": "xterm-256color",
+        "USER": "agent",
+        "TMPDIR": f"{HOME}/.cache/tmp",  # /tmp does not allow running programs; this does
+        "npm_config_prefix": f"{HOME}/.local",
+    }
+
+
+def _install_script(install: str, run: list[str], installed: bool) -> str:
+    """The install in the terminal itself: when it works the same tab goes on (an update gives a prompt,
+    a first install starts the program), when it fails the output stays with a prompt."""
+    after = shlex.join(BASH if installed else run)
+    return (
+        f"set -o pipefail\n{{ {install}\n}}; code=$?\n"
+        'if [ "$code" -eq 0 ]; then\n'
+        f"  printf '\\nDone.{' Starting it.' if not installed else ''}\\n'; exec {after}\n"
+        "else\n"
+        '  printf "\\nIt did not finish (exit %s). The output is above.\\n" "$code"; '
+        f"exec {shlex.join(BASH)}\n"
+        "fi"
+    )
 
 
 def _controlling_tty() -> None:  # in the child, after setsid: the pty is its terminal
@@ -83,15 +136,19 @@ def _last(queue: asyncio.Queue) -> None:
 
 
 class Session:
-    def __init__(self, agent: str, command: list[str]) -> None:
+    def __init__(self, agent: str, command: list[str], number: int = 1, position: int = 0) -> None:
         self.id = secrets.token_hex(8)
         self.agent = agent
+        self.name: str | None = None  # the person's own name for the tab; None: "Terminal 2"
+        self.number = number
+        self.position = position
         self.command = command
         self.started_at = datetime.now(UTC).isoformat()
         self.buffer = bytearray()
         self.viewers: set[asyncio.Queue] = set()
         self.left_at = time.monotonic()
         self.code: int | None = None
+        self.ended_at = 0.0
         self.done = asyncio.Event()
         self.proc: asyncio.subprocess.Process | None = None
         self.fd = -1
@@ -151,6 +208,7 @@ class Session:
         with contextlib.suppress(OSError):
             os.close(self.fd)
         self.code = code
+        self.ended_at = time.monotonic()
         self.done.set()
         for queue in list(self.viewers):
             _last(queue)
@@ -168,6 +226,8 @@ class Session:
                 await asyncio.sleep(0.01)
 
     def resize(self, cols: int, rows: int) -> None:
+        if self.done.is_set():  # the descriptor is closed and its number may be someone else's
+            return
         with contextlib.suppress(OSError):
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
@@ -186,8 +246,12 @@ class Session:
         return {
             "id": self.id,
             "agent": self.agent,
+            "name": self.name,
+            "number": self.number,
+            "position": self.position,
             "started_at": self.started_at,
             "attached": bool(self.viewers),
+            "ended": self.done.is_set(),
         }
 
 
@@ -196,20 +260,34 @@ class Server:
         self.sessions: dict[str, Session] = {}
         self._versions: tuple[float, dict] | None = None
 
-    async def start(self, agent: str, install: bool) -> Session:
-        if agent not in AGENTS or (install and "install" not in AGENTS[agent]):
+    def _spec(self, agent: str, program: dict | None) -> dict:
+        if program is not None:  # the owner's own program: kept by the app, started as `bash -c`
+            return {"run": ["bash", "-c", program["command"]], "install": program.get("install")}
+        if agent not in AGENTS:
             raise Refused("unknown_agent")
-        if len(self.sessions) >= MAX_SESSIONS:
+        return AGENTS[agent]
+
+    async def start(self, agent: str, install: bool, program: dict | None = None) -> Session:
+        spec = self._spec(agent, program)
+        if install and not spec.get("install"):
+            raise Refused("unknown_agent")
+        if sum(not s.done.is_set() for s in self.sessions.values()) >= MAX_SESSIONS:
             raise Refused("too_many")
         if shutil.disk_usage(HOME).free < DISK_FLOOR:
             raise Refused("disk_full")
-        spec = AGENTS[agent]
-        command = ["sh", "-c", spec["install"]] if install else spec["run"]
+        command = list(spec["run"])
         if not install and shutil.which(command[0], path=_env()["PATH"]) is None:
             raise Refused("not_installed")
-        if not install and agent != "shell":
+        if install:
+            there = shutil.which(command[0], path=_env()["PATH"]) is not None
+            command = ["bash", "-c", _install_script(spec["install"], command, there)]
+        elif agent in INSTRUCTION_FILES:
             write_instructions(HOME, agent)
-        session = Session(agent, command)
+        (HOME / ".cache" / "tmp").mkdir(parents=True, exist_ok=True)
+        mine = [s for s in self.sessions.values() if s.agent == agent]
+        number = next(n for n in range(1, len(mine) + 2) if n not in {s.number for s in mine})
+        position = max((s.position for s in self.sessions.values()), default=-1) + 1
+        session = Session(agent, command, number, position)
         self.sessions[session.id] = session
         try:
             await session.start()
@@ -221,8 +299,12 @@ class Server:
 
     async def _forget(self, session: Session) -> None:
         await session.done.wait()
-        self.sessions.pop(session.id, None)
         self._versions = None  # an install may have changed them
+        ended = sorted(
+            (s for s in self.sessions.values() if s.done.is_set()), key=lambda s: s.ended_at
+        )
+        for old in ended[: max(0, len(ended) - KEEP_ENDED)]:
+            self.sessions.pop(old.id, None)
 
     async def reap(self) -> None:
         """Ends the sessions nobody has watched for `LEFT_FOR`."""
@@ -230,15 +312,29 @@ class Server:
             await asyncio.sleep(60)
             now = time.monotonic()
             for session in list(self.sessions.values()):
-                if not session.viewers and now - session.left_at > LEFT_FOR:
+                if (
+                    not session.done.is_set()
+                    and not session.viewers
+                    and now - session.left_at > LEFT_FOR
+                ):
                     await session.end()
 
     async def agents(self) -> dict:
         """Each program: installed, its version and whether OmniKrux is in its settings."""
-        if self._versions and time.monotonic() - self._versions[0] < 60:
-            return self._versions[1]
+        cached = self._versions
+        # An install carries on in the same session, so nothing ends: look at what is installed now.
+        if (
+            cached
+            and time.monotonic() - cached[0] < 60
+            and all(
+                (shutil.which(AGENTS[a]["run"][0], path=_env()["PATH"]) is not None)
+                == f["installed"]
+                for a, f in cached[1].items()
+            )
+        ):
+            return cached[1]
         found = {}
-        for agent in ("codex",):
+        for agent in ("codex", "opencode"):
             version = await _version(AGENTS[agent]["version"])
             installed = shutil.which(AGENTS[agent]["run"][0], path=_env()["PATH"]) is not None
             found[agent] = {
@@ -249,10 +345,36 @@ class Server:
         self._versions = (time.monotonic(), found)
         return found
 
+    def patch(self, sid: str, name: object, position: object) -> dict:
+        session = self.sessions.get(sid)
+        if session is None:
+            raise Refused("not_found")
+        if name is not None:
+            if (
+                not isinstance(name, str)
+                or not 1 <= len(name) <= NAME_MAX
+                or not name.isprintable()
+            ):
+                raise Refused("bad_name")
+            session.name = name
+        if position is not None:
+            if type(position) is not int or position < 0:
+                raise Refused("bad_request")
+            # The page counts running tabs only: ended ones keep their place after them.
+            by_place = sorted(self.sessions.values(), key=lambda s: s.position)
+            order = [s for s in by_place if not s.done.is_set()]
+            if session in order:
+                order.remove(session)
+                order.insert(min(position, len(order)), session)
+            for index, item in enumerate(order + [s for s in by_place if s.done.is_set()]):
+                item.position = index
+        return {"ok": True}
+
     async def wipe(self) -> None:
         """Take-over: every process of the old owner gone, then their whole home."""
         for session in list(self.sessions.values()):
             await session.end()
+        self.sessions.clear()
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(-1, signal.SIGKILL)  # anything they left running (never this process)
         wipe_home(HOME)
@@ -284,16 +406,24 @@ class Server:
 
     async def _answer(self, op: object, ask: dict) -> dict:
         if op == "status":
-            sessions = [s.out() for s in self.sessions.values()]
+            sessions = [s.out() for s in sorted(self.sessions.values(), key=lambda s: s.position)]
             return {"sessions": sessions, "agents": await self.agents()}
         if op == "start":
-            session = await self.start(str(ask.get("agent")), ask.get("install") is True)
+            program = ask.get("program")
+            if program is not None and not (
+                isinstance(program, dict) and isinstance(program.get("command"), str)
+            ):
+                raise Refused("bad_request")
+            session = await self.start(str(ask.get("agent")), ask.get("install") is True, program)
             return {"id": session.id}
+        if op == "patch":
+            return self.patch(str(ask.get("id")), ask.get("name"), ask.get("position"))
         if op == "end":
             session = self.sessions.get(str(ask.get("id")))
             if session is None:
                 raise Refused("not_found")
             await session.end()
+            self.sessions.pop(session.id, None)  # its tab is closed: now it goes
             return {"ok": True}
         if op == "connect":
             write_mcp(HOME, str(ask.get("agent")), str(ask.get("token")))
@@ -313,6 +443,8 @@ class Server:
             return
         queue: asyncio.Queue = asyncio.Queue(QUEUE_CHUNKS)
         queue.put_nowait(bytes(session.buffer))  # what came before, shown again
+        if session.done.is_set():
+            queue.put_nowait(None)  # an ended one: the output, then the end
         session.viewers.add(queue)
         writer.write(b'{"ok": true}\n')
 
@@ -403,6 +535,7 @@ async def main() -> None:
     # Not dumpable: the sessions run as this same user, and must not ptrace this server (a faked
     # wipe). Their own programs get it back on exec, so they are unaffected.
     ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE, 0
+    shutil.rmtree(HOME / ".cache" / "tmp", ignore_errors=True)  # emptied when the container starts
     server = Server()
     terminals = await asyncio.start_server(server.handle, "0.0.0.0", PORT, limit=LINE_LIMIT)
     relay = await asyncio.start_server(_relay, "127.0.0.1", RELAY_PORT)

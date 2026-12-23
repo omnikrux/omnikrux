@@ -29,7 +29,7 @@ import { anyGrant, canDo, useAnyGrant, useCan } from "../../api/useCan";
 import { HUB_ONLY, wantsPage } from "../settings/pages";
 import { usePeople } from "../settings/access/data";
 import { useHubApps, type HubApp } from "./hubApps";
-import { setTermWin, toggleTerminal, usePhone, useTermWin } from "./terminalWin";
+import { getTermWin, setTermWin, toggleTerminal, usePhone, useTermWin } from "./terminalWin";
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
@@ -173,6 +173,10 @@ export function Shell() {
   const titleOf = (id: string) => APPS.find((a) => a.id === id)?.title;
   const pageTitle = titleOf(current);
   useEffect(() => { document.title = (pageTitle ? pageTitle + " · " : "") + "OmniKrux"; }, [pageTitle]);
+  // Choosing Agent terminal while it is a window: the page shows the terminal itself and the window goes away.
+  useEffect(() => { if (current === "agents" && getTermWin().where === "window") setTermWin({ where: "page" }); }, [current]);
+  // The window was closed or made a pill while the page is open: the page shows the terminal itself, with no "open as a window" box left.
+  useEffect(() => { if (current === "agents" && termWin.where === "window" && (termWin.mode === "closed" || termWin.mode === "min")) setTermWin({ where: "page" }); }, [current, termWin.where, termWin.mode]);
   const kube = current === "kubernetes" && !missingApp;
   const monitoring = current === "monitoring" && !missingApp;
   const email = current === "email" && !missingApp;

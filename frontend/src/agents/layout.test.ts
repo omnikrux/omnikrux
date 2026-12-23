@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { close, empty, fresh, MAX_PANES, next, panesOf, setRatio, show, split } from "./layout";
+import { close, drop, empty, fresh, put, MAX_PANES, next, panesOf, setRatio, show, split } from "./layout";
 
 describe("the panes", () => {
   it("splits to at most four panes, and the new pane is the current one", () => {
@@ -29,5 +29,18 @@ describe("the panes", () => {
     const root = fresh(); const two = split(root, root.cur, "row");
     expect(setRatio(two, (two.root as { id: string }).id, 5).root).toMatchObject({ r: 0.85 });
     expect(next(two).cur).not.toBe(two.cur);
+  });
+  it("dragging a session onto a pane swaps it with the pane that held it", () => {
+    let l = fresh(); const first = l.cur; l = split(l, first, "row"); const second = l.cur;
+    l = show(show({ ...l, cur: first }, "a"), "b"); // pane first shows b ... then second shows nothing
+    l = put({ ...l, cur: second }, second, "b");
+    expect(panesOf(l.root).map((p) => p.s)).toEqual([null, "b"]);
+    expect(l.cur).toBe(second);
+  });
+  it("an ended session closes its pane when there is another, else empties it", () => {
+    let l = show(split(show(fresh(), "a"), fresh().cur, "row"), "b");
+    l = drop(l, "b");
+    expect(panesOf(l.root)).toHaveLength(1);
+    expect(drop(l, "a").root).toMatchObject({ s: null });
   });
 });
