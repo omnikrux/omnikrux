@@ -6,6 +6,7 @@ import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remind
 import { Across } from "../design/Across";
 import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
 import s from "./Compliance.module.css";
+import { OwnerPicker } from "../features/people/OwnerPicker";
 
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
@@ -199,7 +200,7 @@ function Apply({ fix, found }: { fix: Extract<Result["fix"], { kind: "apply" }>;
   );
 }
 
-function AskOwner({ task }: { task: Task }) {
+export function AskOwner({ task }: { task: Task }) {
   const m = useChange(remindOwner);
   const today = !!task.reminded_at && Date.now() - Date.parse(task.reminded_at) < 24 * 60 * 60 * 1000;
   return <div className={s.act}><button type="button" className={s.btn} disabled={today || m.isPending} onClick={() => m.mutate(task.id)}>Request from owner</button>
@@ -209,8 +210,8 @@ function AskOwner({ task }: { task: Task }) {
 function TaskForm({ issue }: { issue: Issue }) {
   const m = useChange(addTask);
   return (
-    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner: field(e, "owner"), due: field(e, "due") || null }); }}>
-      <label>Owner<input name="owner" maxLength={200} placeholder="Who does it" /></label>
+    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner_id: field(e, "owner"), due: field(e, "due") || null }); }}>
+      <OwnerPicker name="owner" />
       <label>Due<input name="due" type="date" defaultValue={inDays(14)} /></label>
       <button className={s.btn} disabled={m.isPending}>Make a task</button>
       <Failed error={m.error} />
@@ -218,7 +219,7 @@ function TaskForm({ issue }: { issue: Issue }) {
   );
 }
 
-function AttestForm({ id }: { id: string }) {
+export function AttestForm({ id }: { id: string }) {
   const m = useChange(attest);
   return (
     <form className={s.form} aria-label="Attest" onSubmit={e => { e.preventDefault(); m.mutate({ id, note: field(e, "note") }); }}>
@@ -233,9 +234,9 @@ function AttestForm({ id }: { id: string }) {
 function RiskForm({ issue }: { issue: Issue }) {
   const m = useChange(acceptRisk);
   return (
-    <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
+    <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner_id: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
       <label className={s.wide}>Why the company accepts it<textarea name="reason" required maxLength={2000} rows={2} /></label>
-      <label>Owner<input name="risk-owner" required maxLength={200} /></label>
+      <OwnerPicker name="risk-owner" />
       <label>Ends<input name="expires" type="date" required defaultValue={inDays(90)} /></label>
       <button className={s.btn} disabled={m.isPending}>Accept as a risk</button>
       <Failed error={m.error} />

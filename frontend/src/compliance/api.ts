@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteEmpty, fail, getJson, postEmpty, postJson, putEmpty, putJson } from "../api/http";
+import { deleteEmpty, fail, getJson, patchJson, postEmpty, postJson, putEmpty, putJson } from "../api/http";
 
 export interface Control { id: string; area: string; title: string; guidance: string; iso: string[]; soc2: string[] }
 export interface Library {
@@ -20,8 +20,8 @@ export interface Result {
   check: string; target: string | null; title: string; severity: "blocker" | "warning" | "task";
   status: "pass" | "fail" | "unread"; found: string; fix: Fix; controls: string[]; attest: boolean;
 }
-export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null; reminded_at: string | null }
-export interface Risk { id: string; check: string; target: string | null; title: string; reason: string; owner: string; expires: string; created_at: string; created_by: string; ended_at: string | null; ended_by: string | null; active: boolean }
+export interface Task { id: string; check: string; target: string | null; title: string; owner: string | null; owner_id: string | null; due: string | null; created_at: string; created_by: string; done_at: string | null; done_by: string | null; note: string | null; reminded_at: string | null }
+export interface Risk { id: string; check: string; target: string | null; title: string; reason: string; owner: string; owner_id: string | null; expires: string; created_at: string; created_by: string; ended_at: string | null; ended_by: string | null; active: boolean }
 export interface ScanRow { id: string; started_at: string; finished_at: string; started_by: string; unread: string | null; issues: number }
 export interface Issue extends Result { task: Task | null; risk: Risk | null }
 export interface Process {
@@ -94,9 +94,12 @@ export const runScan = () => postJson<Process>("/api/compliance/scans");
 export const applyFix = async (fix: Extract<Fix, { kind: "apply" }>) => { await (fix.method === "PUT" ? putJson(fix.path, fix.body) : postJson(fix.path, fix.body)); return runScan(); };
 /** Scans again, then asks the hub to turn compliance mode on for the signed-in Admin. */
 export const turnOn = () => postJson<Process>("/api/compliance/on");
-export const addTask = (body: { check: string; target: string | null; owner: string; due: string | null }) => postJson<Task>("/api/compliance/tasks", body);
+export const addTask = (body: { check: string; target: string | null; owner_id: string; due: string | null }) => postJson<Task>("/api/compliance/tasks", body);
+export interface TaskView { task: Task & { version: string }; issue: { status: "pass" | "fail" | "unread"; found: string; fix: Fix; attest: boolean } | null; controls: { id: string; title: string }[] }
+export const useTask = (id: string) => useQuery({ queryKey: [...PROCESS, "task", id], queryFn: () => getJson<TaskView>(`/api/compliance/tasks/${encodeURIComponent(id)}`), retry: false });
+export const editTask = ({ id, ...body }: { id: string; owner_id?: string | null; due?: string | null; version: string }) => patchJson<Task>(`/api/compliance/tasks/${encodeURIComponent(id)}`, body);
 export const attest = ({ id, note }: { id: string; note: string }) => postJson<Task>(`/api/compliance/tasks/${id}/attest`, { note });
-export const acceptRisk = (body: { check: string; target: string | null; reason: string; owner: string; expires: string }) => postJson<Risk>("/api/compliance/risks", body);
+export const acceptRisk = (body: { check: string; target: string | null; reason: string; owner_id: string; expires: string }) => postJson<Risk>("/api/compliance/risks", body);
 /** "Request from owner": a notice naming the owner and the task, once a day at most. */
 export const remindOwner = (id: string) => postJson<Task>(`/api/compliance/tasks/${id}/remind`);
 export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${id}/end`);
@@ -105,7 +108,7 @@ export const endRisk = (id: string) => postJson<Risk>(`/api/compliance/risks/${i
 export interface Field { name: string; label: string; type: "text" | "long" | "date" | "choice" | "person"; required: boolean; choices: string[] }
 export interface RecordKind { id: string; title: string; hint: string; controls: string[]; fields: Field[] }
 export interface Rec { id: string; kind: string; /** What the record said when it was read; saving sends it back. */ version: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }
-export interface Policy { id: string; /** The text's stamp (`version` is the published number); saving and publishing send it back. */ stamp: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; placeholder?: string | null; draft: string; owner: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
+export interface Policy { id: string; /** The text's stamp (`version` is the published number); saving and publishing send it back. */ stamp: string; title: string; controls: string[]; accepted_by_people: boolean; custom: boolean; placeholder?: string | null; draft: string; owner: string | null; owner_id: string | null; review_due: string | null; version: number; published_at: string | null; published_by: string | null; unpublished: boolean; accepted: number | null }
 export interface EvidenceFile { id: string; name: string; size: number; sha256: string; controls: string[]; note: string | null; evidence_date: string; added_at: string; added_by: string }
 export interface Coverage { controls: Record<string, Record<string, number>> }
 export interface MyTasks {
@@ -138,7 +141,7 @@ export function useDeleteRecord() {
 }
 export const deletePolicy = (id: string) => deleteEmpty(`/api/compliance/policies/${encodeURIComponent(id)}`);
 /** Without an id, a new company policy. A title and controls go with a company policy only. */
-export const savePolicy = ({ id, ...body }: { id?: string; stamp?: string; draft: string; owner: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
+export const savePolicy = ({ id, ...body }: { id?: string; stamp?: string; draft: string; owner_id?: string | null; review_due: string | null; title?: string; controls?: string[] }) =>
   id ? putJson<Policy>(`/api/compliance/policies/${id}`, body) : postJson<Policy>("/api/compliance/policies", body);
 export const publishPolicy = ({ id, stamp }: { id: string; stamp: string }) => postJson<Policy>(`/api/compliance/policies/${id}/publish`, { stamp });
 export const addEvidence = async (body: FormData) => { const res = await fetch("/api/compliance/evidence", { method: "POST", body }); if (!res.ok) return fail(res); };
