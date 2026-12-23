@@ -36,10 +36,11 @@ export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: Re
   };
   return (
     <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { dirty.current = true; }}>
+      {!record && <p className={s.formhead}>Add to {kind.title}</p>}
       <Fragment key={shownAt}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
         const common = { name: f.name, required: f.required, defaultValue: record?.fields[f.name] ?? "" };
         return (
-          <label key={f.name} className={f.type === "long" ? s.wide : undefined}>{f.label}
+          <label key={f.name} className={f.type === "long" || f.name === "title" ? s.wide : undefined}>{f.label}
             {f.type === "long" ? <textarea {...common} rows={2} maxLength={10000} />
               : f.type === "choice" ? <select {...common}><option value="">Choose</option>{f.choices.map(c => <option key={c} value={c}>{cap(c)}</option>)}</select>
               : <input {...common} type={f.type === "date" ? "date" : "text"} maxLength={500} />}
@@ -73,6 +74,10 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title 
 // What a row says about a record before it is opened.
 const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner"];
 
+/** A risk's rating is likelihood times impact, as the lede promises. */
+const LEVEL = ["low", "medium", "high"];
+const rating = (r: Rec) => { const n = (LEVEL.indexOf(r.fields.likelihood) + 1) * (LEVEL.indexOf(r.fields.impact) + 1); return n ? [`Rating: ${n >= 6 ? "High" : n >= 3 ? "Medium" : "Low"}`] : []; };
+
 function RecordList({ kind }: { kind: RecordKind }) {
   const q = useRecords(kind.id);
   // changing an audit period can lift the retention hold, so it takes Admin
@@ -86,7 +91,7 @@ function RecordList({ kind }: { kind: RecordKind }) {
       <Load q={q} what={kind.title}>{() => q.data!.length === 0 ? <p className={s.empty}>Nothing here yet.{operator && " Add the first one below."}</p> : (
         <ul className={s.list}>{q.data!.map(r => {
           const status = r.fields.status ?? r.fields.result;
-          const glance = kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
+          const glance = [...(kind.id === "risk" ? rating(r) : []), ...kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`)].join(", ");
           return (
             <li key={r.id}>
               <details className={s.issue}>
@@ -257,7 +262,7 @@ function NewPolicy() {
             <ControlPicker library={library.data} label="Controls it covers" />
             <label>Owner<input name="owner" maxLength={200} /></label>
             <label>Review by<input name="review_due" type="date" /></label>
-            <button className={s.btn} disabled={save.isPending}>Add the policy</button>
+            <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>Add the policy</button>
             <Failed error={save.error} />
           </form>
         </div>
@@ -411,7 +416,7 @@ export function Evidence({ library }: { library: Library }) {
           <label>Date of the evidence<input name="evidence_date" type="date" required defaultValue={inDays(0)} /></label>
           <ControlPicker library={library} label="Controls it is evidence for" />
           <label className={s.wide}>Note<input name="note" maxLength={2000} /></label>
-          <button className={s.btn} disabled={add.isPending}>{add.isPending ? "Uploading…" : "Upload"}</button>
+          <button className={`${s.btn} ${s.primary}`} disabled={add.isPending}>{add.isPending ? "Uploading…" : "Upload"}</button>
           <Failed error={add.error} />
         </form>
       )}
@@ -468,10 +473,10 @@ function Coverage({ id, framework, library }: { id: string; framework: string; l
           </div>
         ) : <p className={s.hint}>An auditor or admin of Compliance can export this period.</p>}
         <ul className={s.list}>{[...gaps, ...rows.filter(r => total(r.n) > 0)].map(r => (
-          <li key={r.id} className={s.pass}>
-            <b>{r.id} {r.title}</b>
-            <span className={s.hint}>{Object.entries(r.n).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${v === 1 ? k.replace(/ies$/, "y").replace(/s$/, "") : k}`).join(", ") || "Nothing yet"}</span>
+          <li key={r.id} className={s.cover}>
             <ControlLinks ids={[r.id]} />
+            <b>{r.title}</b>
+            <span className={s.hint}>{Object.entries(r.n).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${v === 1 ? k.replace(/ies$/, "y").replace(/s$/, "") : k}`).join(", ") || "Nothing yet"}</span>
           </li>
         ))}</ul>
       </>;

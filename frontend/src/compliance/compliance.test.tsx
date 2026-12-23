@@ -253,6 +253,13 @@ describe("The process", () => {
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/risks/r-1/end")).toHaveLength(1));
   });
 
+  it("rates a risk from its likelihood and impact", async () => {
+    extra["GET /api/compliance/records/risk"] = [{ id: "k-1", updated_at: SCAN.started_at, fields: { title: "Lost laptop", likelihood: "medium", impact: "high" } }];
+    go("#/compliance/risks");
+    show();
+    expect(await screen.findByText(/Rating: High/)).toBeTruthy();
+  });
+
   it("shows one scan as kept evidence", async () => {
     go("#/compliance/scans/s-1");
     show();
