@@ -125,6 +125,7 @@ export default function TaskPanel({ task, column, labels, channels, checklists, 
         <div className={styles.field}><label htmlFor="tk-notes">Notes</label><textarea id="tk-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
         <div className={styles.field}>
           <span>Steps <span className={styles.hint}>{steps.filter(s => s.done).length} of {steps.length} done</span></span>
+          {steps.length > 0 && <progress className={styles.meter} aria-label="Steps done" max={steps.length} value={steps.filter(s => s.done).length} />}
           {steps.map((s, i) => (
             <div key={i} className={styles.row}>
               <input type="checkbox" checked={s.done} aria-label={`Step ${i + 1} done`} onChange={e => setStep(i, { done: e.target.checked })} />

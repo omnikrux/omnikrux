@@ -296,6 +296,7 @@
 }
 
 .plus {
+  position: relative;
   width: 20px;
   height: 20px;
   display: grid;
@@ -308,6 +309,8 @@
   font: 13px/1 var(--okx-font-code);
   cursor: pointer;
 }
+
+.plus::after { content: ""; position: absolute; inset: -2px; } /* 24 by 24 to press, 20 by 20 to look at */
 
 .plus:hover {
   background: color-mix(in srgb, var(--focus) 12%, transparent);

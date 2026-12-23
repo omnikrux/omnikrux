@@ -22,7 +22,7 @@
 .updating { font-size: 12px; color: var(--okx-text-faint); white-space: nowrap; }
 .warnText { color: var(--okx-warning); }
 .linkBtn.linkBtn { font: inherit; background: none; border: 0; padding: 0; border-radius: 0; color: var(--okx-focus); text-decoration: underline; cursor: pointer; }
-.btn { font: 500 14px var(--okx-font-ui); height: 32px; padding: 0 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn { font: 500 14px var(--okx-font-ui); white-space: nowrap; height: 32px; padding: 0 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .btn:hover { background: var(--okx-surface-3); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btnPrimary { background: var(--okx-accent); border-color: transparent; color: var(--okx-text-on-accent); }
@@ -448,3 +448,9 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 @container (max-width: 760px) {
   .views { max-width: 100%; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 }
+
+/* a count that is part of a whole: a thin bar beside the words, never alone */
+.meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--okx-line, rgba(127, 127, 127, 0.3)); color: var(--okx-accent, currentColor); }
+.meter::-webkit-progress-bar { background: var(--okx-line, rgba(127, 127, 127, 0.3)); }
+.meter::-webkit-progress-value { background: var(--okx-accent, currentColor); }
+.meter::-moz-progress-bar { background: var(--okx-accent, currentColor); }

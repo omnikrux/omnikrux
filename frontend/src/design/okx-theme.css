@@ -333,6 +333,12 @@
 .okx-pages__pill:hover { color: var(--okx-text); background: var(--okx-hover); }
 .okx-pages__pill[aria-current] { color: var(--okx-text); border-color: var(--okx-accent); background: color-mix(in srgb, var(--okx-accent) 12%, transparent); }
 .okx-pages a:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: -2px; }
+/* A row that scrolls sideways fades at the edge where more is hidden (and not at the end, nor when all fits). Browsers without scroll timelines show no fade. */
+@property --okx-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes okx-fade-end { 0%, 92% { --okx-fade: 28px; } 100% { --okx-fade: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .okx-pages__row, .okx-pages__pills { mask-image: linear-gradient(to right, #000 calc(100% - var(--okx-fade)), transparent); animation: okx-fade-end linear both; animation-timeline: scroll(self inline); }
+}
 .okx-pages__count { font-size: 11.5px; font-weight: 600; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { .okx-pages__groups { flex-wrap: wrap; } .okx-pages__tools { order: -1; width: 100%; margin-left: 0; padding: 0 0 6px; } }
 

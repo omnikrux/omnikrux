@@ -52,6 +52,14 @@ function AllSettings() {
     setNote("");
     try { client.setQueryData(DRIFT_KEY, await run()); setNote(done); } catch (e) { setNote(failure(e)); }
   }
+  // The switch moves at once; if the server refuses, it goes back and the line says why.
+  async function watchNow(watch: boolean) {
+    const before = client.getQueryData<DriftSettings>(DRIFT_KEY);
+    if (before) client.setQueryData(DRIFT_KEY, { ...before, watch });
+    setNote("");
+    try { client.setQueryData(DRIFT_KEY, await putJson<DriftSettings>(DRIFT_URL, { watch })); setNote("Saved"); }
+    catch (e) { if (before) client.setQueryData(DRIFT_KEY, before); setNote(`The switch went back. ${failure(e)}`); }
+  }
   const s = q.data;
   const none = useEnvironments().data?.environments.length === 0;
   const accounts = useCloudAccounts(seesAccounts && !!s?.watch_problems.length).data;
@@ -73,7 +81,7 @@ function AllSettings() {
           </SettingsRow>
           <SettingsRow title="Watch the activity log for changes" hint="Every 5 minutes OmniKrux reads the changes made in AWS CloudTrail and the Azure Activity Log, and checks only the environments they touch.">
             <input type="checkbox" role="switch" className="okx-switch" aria-label="Watch the activity log for changes" checked={s.watch} disabled={!admin}
-              onChange={e => void save(() => putJson<DriftSettings>(DRIFT_URL, { watch: e.target.checked }), "Saved")} />
+              onChange={e => void watchNow(e.target.checked)} />
           </SettingsRow>
           {s.watch && <div style={{ padding: "4px 18px 14px", borderTop: "1px solid var(--okx-border)" }}>
             {!s.watched_at ? <p className={a.note}>Not read yet.</p> : !s.watch_accounts ? <p className={a.note}>No account has an activity log to read for these environments.</p>

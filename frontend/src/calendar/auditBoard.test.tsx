@@ -124,6 +124,18 @@ describe("Calendar tab", () => {
     app();
     await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
     expect(await screen.findByText(/server is restarting/)).toBeTruthy();
+    expect(screen.getByText(/The notice is back/)).toBeTruthy(); // it went at once, then returned with the reason
+    expect(screen.getByText("Something was dropped")).toBeTruthy();
+  });
+
+  it("dismisses at once and sends once", async () => {
+    status = { zone, dropped: [{ id: "d1", text: "Something was dropped", created_at: "2026-12-01T00:00:00Z" }], reminder_problems: [] };
+    app();
+    const dismiss = await screen.findByRole("button", { name: "Dismiss" });
+    fireEvent.click(dismiss);
+    expect(screen.queryByText("Something was dropped")).toBeNull(); // gone before any answer
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(calls.filter(c => c.url.startsWith("/api/calendar/status/dropped")).length).toBe(1));
   });
 
   it("names the day on the day notes, not today", async () => {

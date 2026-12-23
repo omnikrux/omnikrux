@@ -155,7 +155,7 @@ button.mtile { cursor: pointer; }
 .mtile[data-off][data-tone="bad"] { box-shadow: inset 0 0 0 2px var(--okx-danger); }
 /* L24: the grade letter inside a tile, and drift: a ring. */
 .mtile { text-align: center; vertical-align: top; font: 700 11px/18px var(--okx-font-ui); color: var(--okx-text); text-shadow: 0 0 3px var(--okx-bg), 0 0 3px var(--okx-bg); }
-.mtile[data-drift] { outline: 2px solid var(--okx-warning); outline-offset: 1px;}
+.mtile[data-drift] { outline: 2px solid var(--okx-warning); outline-offset: 1px; }
 .letter { margin-left: auto; min-width: 18px; border-radius: 6px; text-align: center; font: 700 11px/18px var(--okx-font-ui); background: var(--okx-success-bg, var(--okx-surface-3)); color: var(--okx-success); }
 .letter[data-grade="C"] { background: var(--okx-warning-bg); color: var(--okx-warning); }
 .letter[data-grade="D"], .letter[data-grade="F"] { background: var(--okx-danger-bg); color: var(--okx-danger); }
