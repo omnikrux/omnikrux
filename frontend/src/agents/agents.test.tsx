@@ -242,7 +242,7 @@ describe("panes, tabs and keys", () => {
   it("shows what a program is told at the start, from the server", async () => {
     status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) };
     const f = fetch as unknown as ReturnType<typeof vi.fn>, was = f.getMockImplementation()!;
-    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { "claude-code": "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : was(url, init));
+    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { "claude-code": "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : (was as (u: string, i?: RequestInit) => Promise<Response>)(url, init));
     show();
     fireEvent.click((await screen.findAllByText("What it is told at the start"))[0]);
     expect(await screen.findByText("You are in OmniKrux.")).toBeTruthy();
