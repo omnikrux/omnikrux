@@ -52,7 +52,6 @@ from omnikrux.monitoring.alerts.rule_expr import (
     variable_defaults,
 )
 from omnikrux.monitoring.alerts.silences import (
-    CREATED_BY,
     AlertmanagerFailed,
     AlertmanagerSilences,
     NewSilence,
@@ -125,6 +124,7 @@ from omnikrux.monitoring.dashboards.api import (
 from omnikrux.monitoring.dashboards.ready_made import parse_ready_id
 from omnikrux.monitoring.dashboards.schema import MAX_QUERIES
 from omnikrux.monitoring.dashboards.store import DashboardRecord, UnknownDashboard, VersionConflict
+from omnikrux.monitoring.made import made, who_of
 from omnikrux.monitoring.models import (
     AlertRuleRow,
     ContactPointRow,
@@ -1112,6 +1112,7 @@ async def add_rule(body: RuleIn, request: Request) -> RuleChangeOut:
         await finish_change(request, record, False, NOT_SAVED)
         raise
     changes = await _finish_with_targets(request, record, rule.id, changed=False)
+    await made(request, "rule", rule.id)
     rule = await services.alerts.get_rule(rule.id)
     return RuleChangeOut(
         rule=await _rule_out(services, rule, names),
@@ -2338,7 +2339,7 @@ async def preview_silence(body: SilenceIn, request: Request) -> SilencePreviewOu
 
 @router.post("/silences", status_code=201)
 async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
-    """Add a silence in OmniKrux or in the Alertmanager named (created by "OmniKrux" there). Its
+    """Add a silence in OmniKrux or in the Alertmanager named (made by the signed-in person there). Its
     audit record is written first; an Alertmanager's refusal passes through in its words."""
     services = _services(request)
     moment = now_utc()
@@ -2366,7 +2367,7 @@ async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
                 silence.starts_at,
                 silence.ends_at,
                 silence.comment,
-                actor_of(request),
+                who_of(request),
             )
         except SilenceInvalid as exc:
             await finish_change(request, record, False, exc.message)
@@ -2382,7 +2383,7 @@ async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
         return _omnikrux_out(stored, now_utc(), affects)
     _am_answers.clear()
     try:
-        silence_id = await _am_client(services, source).create(silence)
+        silence_id = await _am_client(services, source).create(silence, who_of(request))
     except AlertmanagerFailed as exc:
         await request.app.state.audit.finish(
             record, "unknown" if exc.unknown else "failed", exc.message
@@ -2398,7 +2399,7 @@ async def add_silence(body: SilenceIn, request: Request) -> SilenceOut:
         starts_at=silence.starts_at,
         ends_at=silence.ends_at,
         comment=silence.comment,
-        created_by=CREATED_BY,
+        created_by=who_of(request),
         state=silence_state(silence.starts_at, silence.ends_at, now_utc()),
         affects=None,
     )

@@ -35,6 +35,7 @@ from omnikrux.monitoring.alerts.store import RuleRef
 from omnikrux.monitoring.alerts.sync import AlertChangeOut, change_out
 from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.dashboards.api import drop_contact_point
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.projects.types import REVIEW_CHANGED, ReviewChanged
 from omnikrux.monitoring.services import MonitoringServices
@@ -270,6 +271,7 @@ async def add_contact_point(body: ContactPointIn, request: Request) -> ContactPo
         await finish_change(request, record, False, NOT_SAVED)
         raise
     await finish_change(request, record, True)
+    await made(request, "contact_point", created.id)
     return _out(created, [])
 
 
