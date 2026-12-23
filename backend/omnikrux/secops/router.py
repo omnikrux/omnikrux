@@ -77,6 +77,8 @@ ROLES = role_check(
     "secops",
     admin=frozenset({"/api/secops/connections", "/api/secops/connections/{connection_id}",
                      "/api/secops/checks/off", "/api/secops/checks/off/{off_id}",
+                     "/api/secops/checks/off/plan", "/api/secops/checks/off/{off_id}/plan",
+                     "/api/secops/detections/rules/{rule_id}/plan",
                      "/api/secops/registries", "/api/secops/registries/{registry_id}",
                      "/api/secops/settings/signing",
                      "/api/secops/siem/link", "/api/secops/siem/link/test",
