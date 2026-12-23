@@ -487,6 +487,11 @@ describe("plan", () => {
     open("#/infra/build/e1");
     expect(await screen.findByText("Not applied: the requester no longer has access")).toBeTruthy();
   });
+  it("counts a day long approval window in hours", async () => {
+    current = plan({ status: "approval", approval: approval({ expires_at: new Date(Date.now() + 86_000_000).toISOString() }) });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/^23:\d\d:\d\d$/)).toBeTruthy();
+  });
   it("labels an environment that waits for approval", () => {
     render(<StatusBadge status="approval" />);
     expect(screen.getByText("Waiting for approval")).toBeTruthy();

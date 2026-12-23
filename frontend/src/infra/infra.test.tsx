@@ -29,6 +29,7 @@ function serve() {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const answer = (value: unknown, status = 200) => ({ ok: status < 300, status, json: async () => value }) as Response;
     if (url === "/api/infra/overview") return answer(ov);
+    if (url.startsWith("/api/infra/coverage")) return answer({ accounts: [{ id: "a1", services: [{ status: "failed" }, { status: "denied" }, { status: "read" }] }] });
     if (url === "/api/infra/costs") return answer({ environments: [{ id: "e1", service: "orders", name: "prod", monthly_usd: 41.61, unpriced: 1, reason: null, link: null, usage_based: true, listed_at: iso() }] });
     if (url === "/api/infra/environments") return answer({ environments: envs, suggested: [] });
     if (url.startsWith("/api/infra/search")) return answer(found);
@@ -138,6 +139,13 @@ describe("Cloud", () => {
     rect.mockRestore();
   });
 
+  it("tells on the Clouds card when some reads failed", async () => {
+    grantsFixture.current = [{ app: "infra", role: "operator", scope: {} }];
+    show();
+    expect(await screen.findByText(/^Updated .*, 2 reads failed\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See which" }).getAttribute("href")).toBe("#/infra/coverage");
+  });
+
   it("says in Build that an account could not be scanned", async () => {
     ov = overview({ accounts: [account({ state: "failed", updated_at: iso(90), error: { code: "auth", message: "Sign in again." } })] });
     location.hash = "#/infra/build";
@@ -236,7 +244,7 @@ describe("Cloud", () => {
     const strip = await screen.findByRole("region", { name: "Needs a look" });
     expect(strip.textContent).toContain("api.acme-pay.com4 days left");
     expect(screen.getByRole("link", { name: "orders-db-final removed on 15 Dec" }).getAttribute("href")).toBe("#/infra/build/e1");
-    expect(screen.getByRole("button", { name: "orders, prod, protected: 25 resources, us-east-1 16, eu-west-1 9" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^orders, prod, protected: 25 resources, us-east-1 16, eu-west-1 9/ })).toBeTruthy();
     expect(screen.getByTitle("team tag").textContent).toBe("team-data");
   });
 

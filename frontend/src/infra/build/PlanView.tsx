@@ -55,7 +55,9 @@ function usePlan(id: string) {
 function Countdown({ to }: { to: string }) {
   const now = useNow(1000);
   const s = Math.max(0, Math.round((new Date(to).getTime() - now.getTime()) / 1000));
-  return <b className={styles.count}>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</b>;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  return <b className={styles.count}>{h > 0 ? `${h}:` : ""}{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</b>;
 }
 
 /** Running time of a plan, ticking. The first one for a cloud is slow and has to say why. */
