@@ -30,7 +30,7 @@ afterEach(() => { cleanup(); put({ base: null, proposals: [] }); });
 
 it("starts with the cursor in the message box", async () => {
   body();
-  const box = await screen.findByLabelText("Message the assistant");
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
   await waitFor(() => expect(document.activeElement).toBe(box));
 });
 
@@ -69,7 +69,7 @@ it("shows a card as 'Preparing a change' while it streams and as a card when it 
     yield { event: "done", data: { conversation_id: "c1", tools: 1 } };
   };
   body();
-  const box = await screen.findByLabelText("Message the assistant");
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
   fireEvent.change(box, { target: { value: "rename it" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("Preparing a change…")).toBeTruthy();
@@ -95,7 +95,7 @@ it("does not say it changed when the plan is the same", async () => {
   post.mockImplementation(async (u: string) => u.endsWith("/changed") ? { changed: [] } : { title: "Change 1", changes: [{ path: "title", before: "a", after: "b" }] });
   body();
   fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
-  await waitFor(() => expect(screen.getByText("Why the assistant prepared it")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("Why the OmniKrux assistant prepared it")).toBeTruthy());
   expect(screen.queryByText(/This changed since it was prepared/)).toBeNull();
 });
 
@@ -103,7 +103,7 @@ it("keeps the typed text when Enter is pressed while an answer streams", async (
   let release: () => void = () => {};
   stream = async function* () { await new Promise<void>(r => { release = r; }); yield { event: "done", data: { conversation_id: null, tools: 0 } }; };
   body();
-  const box = await screen.findByLabelText("Message the assistant");
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
   fireEvent.change(box, { target: { value: "first" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await screen.findByRole("button", { name: "Stop" });
@@ -116,7 +116,7 @@ it("keeps the typed text when Enter is pressed while an answer streams", async (
 it("marks a stream that ends without done as incomplete", async () => {
   stream = async function* () { yield { event: "text", data: { text: "half an answ" } }; };
   body();
-  const box = await screen.findByLabelText("Message the assistant");
+  const box = await screen.findByLabelText("Message the OmniKrux assistant");
   fireEvent.change(box, { target: { value: "hi" } });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(await screen.findByText("This answer is incomplete.")).toBeTruthy();
@@ -134,7 +134,7 @@ it("says which provider is not reachable and checks it again", async () => {
 it("draws a hostile answer as inert text", async () => {
   stream = async function* () { yield { event: "text", data: { text: "**ok** <script>x()</script> [a](javascript:x()) [b](https://evil.example)" } }; yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
   const { container } = body();
-  fireEvent.change(await screen.findByLabelText("Message the assistant"), { target: { value: "hi" } });
+  fireEvent.change(await screen.findByLabelText("Message the OmniKrux assistant"), { target: { value: "hi" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByText("ok");
   expect(container.querySelector("script, a[href^='javascript'], a[href^='http']")).toBeNull();
@@ -143,7 +143,7 @@ it("draws a hostile answer as inert text", async () => {
 it("marks an answer the person stopped", async () => {
   stream = async function* (signal) { yield { event: "text", data: { text: "part" } }; await new Promise((_, no) => signal?.addEventListener("abort", () => no(new Error("aborted")))); };
   body();
-  fireEvent.change(await screen.findByLabelText("Message the assistant"), { target: { value: "hi" } });
+  fireEvent.change(await screen.findByLabelText("Message the OmniKrux assistant"), { target: { value: "hi" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByText("part");
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
@@ -158,7 +158,7 @@ it("keeps the typed question when the turn fails, and puts tool lines above the 
     yield { event: "done", data: { conversation_id: "c1", tools: 1 } };
   };
   body();
-  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: "How are the dashboards?" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("Fake is busy.")).toBeTruthy();
@@ -186,7 +186,7 @@ it("opens the start screen, not an error, when the remembered conversation is go
     return real(url);
   });
   body();
-  await screen.findByLabelText("Message the assistant");
+  await screen.findByLabelText("Message the OmniKrux assistant");
   await waitFor(() => expect(localStorage.getItem("omnikrux.assistant.conversation")).toBeNull());
   expect(screen.queryByText("No such conversation.")).toBeNull();
   vi.mocked(http.getJson).mockImplementation(real);
@@ -196,7 +196,7 @@ it("says so when the model ends without any answer, and keeps the question", asy
   localStorage.removeItem("omnikrux.assistant.conversation");
   stream = async function* () { yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
   body();
-  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: "Hello?" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText("The model sent no answer. Ask again, or pick another model.")).toBeTruthy();

@@ -29,7 +29,7 @@ export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >
 
 export type TurnEvent =
   | { event: "text"; data: { text: string } }
-  | { event: "tool"; data: { name: string; read_from: string; at: string; not_prepared?: string } }
+  | { event: "tool"; data: { name: string; read_from: string; at: string; not_prepared?: string; link?: string } }
   | { event: "proposal"; data: Draft }
   | { event: "usage"; data: { tokens: number; estimated: boolean; used: number; cap: number | null; level: string } }
   | { event: "error"; data: { message: string } }
@@ -39,7 +39,7 @@ export type TurnEvent =
 export async function* streamTurn(body: unknown, signal: AbortSignal): AsyncGenerator<TurnEvent | { event: "id"; data: string }> {
   const res = await fetch("/api/assistant/turns", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) {
-    let words = `The assistant did not answer (${res.status}).`;
+    let words = `The OmniKrux assistant did not answer (${res.status}).`;
     try { const j = await res.json(); words = j?.detail?.message ?? (typeof j?.detail === "string" ? j.detail : words); } catch { /* not JSON */ }
     throw new HttpError(res.status, words);
   }

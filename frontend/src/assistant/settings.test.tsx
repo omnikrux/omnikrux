@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AssistantSettings } from "./Settings";
+import { AssistantSettings, Steps } from "./Settings";
 
 const put = vi.fn(), post = vi.fn(), patch = vi.fn();
 const provider = { id: "p1", kind: "openai_compatible", name: "Acme AI", base_url: "https://api.acme.example/v1", scope: "team", owner: null, roles: null, has_key: true, key_last4: "1234", local: false, on_network: false, data_allow: [], mail_consent: null, cap_tokens: null, cap_per: "everyone", enabled: true, checked_at: null, check_error: null, models: [], usage: null };
@@ -16,7 +16,7 @@ vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
 vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
-afterEach(() => { broken.connections = false; broken.personal = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
+afterEach(() => { tokenRows.length = 0; broken.connections = false; broken.personal = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
 
 it("keeps mail and calendar data off when the pop-up is cancelled, and names the provider, its host and what is sent", async () => {
@@ -90,6 +90,49 @@ it("sends the whole switch list through the PUT when one is flipped", async () =
   fireEvent.click(within(group).getByRole("checkbox", { name: "Read Kubernetes" }));
   await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes"], version: "none" }));
   tokenRows.length = 0;
+});
+
+it("shows a flip at once, keeps the other boxes usable and sends the flips in order, each with the stamp of the one before", async () => {
+  agent();
+  let first!: (v: unknown) => void;
+  put.mockImplementationOnce(() => new Promise(r => { first = r; })).mockResolvedValue({ groups: [], version: "v3" });
+  page();
+  const group = await screen.findByRole("group", { name: "What Laptop may do" });
+  const email = within(group).getByRole("checkbox", { name: "Read Email" }) as HTMLInputElement, kube = within(group).getByRole("checkbox", { name: "Read Kubernetes" }) as HTMLInputElement;
+  fireEvent.click(email);
+  expect(email.checked).toBe(true);
+  expect(kube.disabled).toBe(false);
+  fireEvent.click(kube);
+  expect(kube.checked).toBe(false);
+  expect(email.checked).toBe(true);
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+  first({ client: "Claude Code", groups: ["changes", "read:email", "read:kubernetes"], version: "v2" });
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+  expect(put).toHaveBeenLastCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes", "read:email"], version: "v2" });
+  tokenRows.length = 0;
+});
+
+it("puts the box back and says why when the save fails", async () => {
+  agent(); put.mockRejectedValue(new Error("The agent was removed."));
+  page();
+  const group = await screen.findByRole("group", { name: "What Laptop may do" });
+  const email = within(group).getByRole("checkbox", { name: "Read Email" }) as HTMLInputElement;
+  fireEvent.click(email);
+  expect(email.checked).toBe(true);
+  expect(await screen.findByText(/The agent was removed/)).toBeTruthy();
+  await waitFor(() => expect(email.checked).toBe(false));
+  tokenRows.length = 0;
+});
+
+it("tells the steps for connecting an agent and for each kind of provider, Ollama with its context length", async () => {
+  page();
+  expect(await screen.findByRole("list", { name: "Connection steps" })).toBeTruthy();
+  cleanup();
+  render(<Steps kind="ollama" />);
+  expect(screen.getByRole("list", { name: "Setup steps" }).textContent).toMatch(/16k/);
+  cleanup();
+  render(<Steps kind="anthropic" />);
+  expect(screen.getByRole("list", { name: "Setup steps" }).textContent).toMatch(/Key/);
 });
 
 it("keeps the change switch off for a person who only reads, and says why", async () => {

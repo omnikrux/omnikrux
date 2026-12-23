@@ -31,6 +31,19 @@ export const whereIs = (p: { base_url: string; local: boolean; on_network: boole
 const host = (u: string) => { try { return new URL(u).host; } catch { return u; } };
 
 
+/** How to set each kind up, in order: where the key comes from, which address to type. */
+export const STEPS: Record<string, string[]> = {
+  anthropic: ["Sign in to the Anthropic Console and open API keys.", "Create a key and copy it.", "Paste it in Key below. The address is already right.", "Press Add and check. The models appear once the check passes."],
+  openai_compatible: ["Open the service's page for API keys (for OpenAI, platform.openai.com, API keys) and create one.", "Type the service's address in Address, ending in /v1, for example https://api.openai.com/v1.", "Paste the key in Key. A model on your own network may need none.", "Press Add and check."],
+  ollama: ["Install Ollama and pull a model that can use tools, for example: ollama pull qwen3.", "Set the context length to 16k: in the Ollama app open Settings and move Context length to 16k, or start the server with OLLAMA_CONTEXT_LENGTH=16384. 16k is enough; a very large value fills memory.", "Leave the address as it is when Ollama runs on the computer where OmniKrux runs.", "Press Add and check. Models loaded with a too large or too small context get a note."],
+  lmstudio: ["In LM Studio open the Developer tab and start the local server.", "Load a model that can use tools and set its context length to 16k.", "Leave the address as it is when LM Studio runs on the computer where OmniKrux runs.", "Press Add and check."],
+  llamacpp: ["Start llama-server with a model that can use tools, with --jinja and -c 16384.", "Leave the address as it is when it runs on the computer where OmniKrux runs, or type its address and port.", "Press Add and check."],
+};
+export function Steps({ kind }: { kind: string }) {
+  const rows = STEPS[kind];
+  return rows ? <ol className={x.steps} aria-label="Setup steps">{rows.map(t => <li key={t}>{t}</li>)}</ol> : null;
+}
+
 export function AssistantSettings() {
   const me = useMe().data, admin = canDo(me?.grants ?? [], "assistant", "admin");
   const prov = useProviders(), list = prov.data?.providers ?? [], personalKeys = prov.data?.personal_keys ?? false;
@@ -38,11 +51,11 @@ export function AssistantSettings() {
   const mayAdd = admin || personalKeys;
   const empty = prov.isSuccess && list.length === 0;
   return <>
-    <SettingsPage title="Assistant" hint="Where the assistant's answers come from, what it may keep, and how it works with you."
+    <SettingsPage title="OmniKrux assistant" hint="Where the assistant's answers come from, what it may keep, and how it works with you."
       action={!empty && mayAdd && !prov.isPending ? <button type="button" className={h.btn} onClick={() => setAdding("")}>Add a provider</button> : undefined}>
       {prov.isError ? <p role="alert" className={h.err}>The providers could not be read. {failure(prov.error)}</p> : null}
       {prov.isPending ? <p className={h.sm} role="status">Reading providers…</p>
-        : empty ? <SettingsSection title="Turn the assistant on" hint="Pick what answers its questions. OmniKrux checks it and lists the models it finds.">
+        : empty ? <SettingsSection title="Turn the OmniKrux assistant on" hint="Pick what answers its questions. OmniKrux checks it and lists the models it finds.">
           {mayAdd ? <SettingsCard><Pick onPick={setAdding} admin={admin} /></SettingsCard>
             : <SettingsCard><p className={h.sm}>No provider is set up yet. Ask an administrator to add one.</p></SettingsCard>}
         </SettingsSection>
@@ -95,6 +108,7 @@ function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: bo
   const where: [Reach, string, string][] = [["machine", "On this machine", "The computer where OmniKrux runs."], ["network", "On your own network", "Another computer you control, on a network you trust."], ...(web ? [["internet", "A service on the internet", "Run by another company. Questions leave your network."] as [Reach, string, string]] : [])];
   return <form className={x.drawerForm} noValidate onSubmit={e => { e.preventDefault(); void submit(); }} aria-label="Add a provider">
     <button type="button" className={x.back} onClick={onBack}>Choose another kind</button>
+    <Steps kind={f.kind} />
     <label className={h.field}>Name<input required aria-describedby="as-name-help" aria-invalid={tried && miss.name} maxLength={80} value={f.name} onChange={e => set("name", e.target.value)} /><small id="as-name-help" className={tried && miss.name ? x.bad : undefined}>{tried && miss.name ? "Give it a name, so you can tell providers apart." : "What people see when they choose a model."}</small></label>
     <label className={h.field}>Address<input required type="url" aria-describedby="as-url-help" aria-invalid={tried && miss.base_url} value={f.base_url} onChange={e => set("base_url", e.target.value)} placeholder={LOCAL[f.kind] ?? "https://api.example.com/v1"} /><small id="as-url-help" className={tried && miss.base_url ? x.bad : undefined}>{tried && miss.base_url ? `Type the address of the server, for example ${LOCAL[f.kind] ?? "https://api.example.com/v1"}.` : web ? "Where the service answers." : "host.docker.internal is the computer OmniKrux runs on, seen from Docker."}</small></label>
     <label className={h.field}>Key<input type="password" autoComplete="off" value={f.key} onChange={e => set("key", e.target.value)} /><small>Leave it empty if the model needs none. Stored encrypted.</small></label>
@@ -115,11 +129,13 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
   const [cap, setCap] = useState(p.cap_tokens?.toString() ?? ""), [per, setPer] = useState(p.cap_per);
   const [capSaved, setCapSaved] = useState(false), capDirty = cap !== (p.cap_tokens?.toString() ?? "") || per !== p.cap_per;
   const bad = p.check_error, api = `/api/assistant/providers/${encodeURIComponent(p.id)}`;
+  // Ollama only: what is loaded in memory now and whether its context is off (asked live, not stored).
+  const loaded = useQuery({ queryKey: ["assistant", "loaded", p.id], enabled: p.kind === "ollama" && !bad && p.enabled, queryFn: ({ signal }) => getJson<{ notes: Record<string, string> }>(`${api}/loaded`, signal), retry: false });
   async function consent(on: boolean) {
     if (on && !await ask({ title: `Send mail and calendar data to ${p.name}?`, text: `${p.name} at ${host(p.base_url)} would receive the text of mail and calendar items the assistant reads for you: subjects, senders, times and the parts it quotes. ${p.local || p.on_network ? "It runs on your own machine or network." : "It is a remote service, so that data leaves your network."} You can turn this off again at any time.`, confirmLabel: `Send mail and calendar data to ${p.name}`, cancelLabel: "Keep it off" })) return;
     await run(() => putJson(`${api}/consent`, { given: on }));
   }
-  async function remove() { if (await ask({ title: `Remove ${p.name}?`, text: "The assistant stops using it. Conversations stay.", confirmLabel: "Remove", danger: true })) await run(() => deleteEmpty(api)); }
+  async function remove() { if (await ask({ title: `Remove ${p.name}?`, text: "The OmniKrux assistant stops using it. Conversations stay.", confirmLabel: "Remove", danger: true })) await run(() => deleteEmpty(api)); }
   return <section className={x.prov} aria-label={p.name}>
     <SettingsRow title={<>{p.name} <span className={`${h.chip} ${bad ? h.bad : p.enabled ? h.ok : h.warn}`}>{bad ? "Not reachable" : p.enabled ? "On" : "Off"}</span></>}
       hint={<>{NAME_OF[p.kind] ?? p.kind} at {host(p.base_url)}. {p.scope === "team" ? "For the team" : owner}. {whereIs(p)}.{p.has_key ? ` Key ending ${p.key_last4}.` : " No key."}
@@ -127,7 +143,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
       {mayEdit && <><button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
         <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
-    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} />)}
+    {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} note={loaded.data?.notes[m.id]} />)}
     {(!bad || p.mail_consent) && <SettingsRow title="May read mail and calendar" hint={<>The text it quotes goes to {p.name}.{p.mail_consent && ` Allowed by ${p.mail_consent.by} ${ago(p.mail_consent.at, Date.now())}.`}</>}>
       <input type="checkbox" role="switch" className="okx-switch" aria-label={`May read mail and calendar for ${p.name}`} checked={p.mail_consent !== null} disabled={!mayEdit} onChange={e => void consent(e.target.checked)} /></SettingsRow>}
     {mayEdit && p.scope === "team" && <form onSubmit={e => { e.preventDefault(); void run(() => patchJson(api, cap ? { cap_tokens: Number(cap), cap_per: per } : { clear_cap: true, cap_per: per })).then(ok => setCapSaved(ok)); }}>
@@ -145,9 +161,9 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
 }
 
 const TOOLS: Record<string, string> = { native: "Uses tools", prompted: "Uses tools by prompt", none: "No tools" };
-function Model({ p, m, edit }: { p: Prov; m: ModelInfo; edit: boolean }) {
+function Model({ p, m, edit, note }: { p: Prov; m: ModelInfo; edit: boolean; note?: string }) {
   const { run } = useDo();
-  return <SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.`}>
+  return <SettingsRow title={m.id} hint={`${TOOLS[m.tools]}${m.context ? `. ${tokens(m.context)} context` : ""}${m.overridden ? ". Set by you" : ""}.${note ? ` ${note}` : ""}`}>
     {edit && <select className={x.sel} aria-label={`Tools for ${m.id}`} value={m.tools} onChange={e => void run(() => putJson(`/api/assistant/providers/${encodeURIComponent(p.id)}/models/${encodeURIComponent(m.id)}/override`, { tools: e.target.value }))}>
       <option value="native">Native tools</option><option value="prompted">Tools by prompt</option><option value="none">No tools</option></select>}</SettingsRow>;
 }
@@ -220,7 +236,7 @@ function Mine() {
   return <SettingsSection title="Your instructions" hint="Only your conversations use these.">
     <form onSubmit={async e => { e.preventDefault(); setBusy(true); setSaved(await run(() => putJson("/api/assistant/me", { instructions: t }))); setBusy(false); }}>
       <SettingsCard footer={<SaveFooter label="Save instructions" dirty={dirty} busy={busy} done={saved} />}>
-        <SettingsField label="How should the assistant work with you?"><textarea rows={3} maxLength={2000} placeholder="Answer in short sentences. Show the command before you explain it." value={t} onChange={e => { setT(e.target.value); setSaved(false); }} /></SettingsField>
+        <SettingsField label="How should the OmniKrux assistant work with you?"><textarea rows={3} maxLength={2000} placeholder="Answer in short sentences. Show the command before you explain it." value={t} onChange={e => { setT(e.target.value); setSaved(false); }} /></SettingsField>
         {note}
       </SettingsCard>
     </form>

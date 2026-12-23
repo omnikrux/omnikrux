@@ -404,3 +404,18 @@ def test_a_broken_answer_and_an_ipv6_loopback_get_their_own_words():
     assert cut == "10.0.0.5:11434 broke off its answer."
     said = unreachable(Target("http", "::1", 11434, ()), aiohttp.ClientConnectionError())
     assert "type host.docker.internal:11434" in said
+
+
+async def test_ollama_loaded_context_is_said_in_one_sentence(asst, as_role):
+    asst.llm.loaded = {"fake-big": 131072, "fake-small": 2048}
+    asst.llm.models = [*asst.llm.models, "fine"]
+    asst.llm.loaded["fine"] = 16384
+    admin = await as_role()
+    made = (await admin.post("/api/assistant/providers", json=body(asst, kind="ollama"))).json()
+    notes = (await admin.get(f"/api/assistant/providers/{made['id']}/loaded")).json()["notes"]
+    assert set(notes) == {"fake-big", "fake-small"}
+    assert "far more than needed" in notes["fake-big"] and "too little" in notes["fake-small"]
+    other = (await admin.post("/api/assistant/providers", json=body(asst, name="Other"))).json()
+    assert (await admin.get(f"/api/assistant/providers/{other['id']}/loaded")).json() == {
+        "notes": {}
+    }

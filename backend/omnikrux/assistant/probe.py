@@ -107,3 +107,38 @@ async def _extra(egress, kind, root, ids, headers, on_network) -> dict[str, tupl
     except EgressRefused:
         return {}
     return out
+
+
+SMALLEST, LARGEST = 8192, 65536  # below: too small for our tools; above: memory spent for nothing
+
+
+def context_note(loaded: int) -> str | None:
+    """One plain sentence about a context length the engine holds in memory, or None when fine."""
+    if loaded < SMALLEST:
+        return f"Loaded with only {loaded:,} tokens of context, too little for the assistant's tools. Set the context length to 16k."
+    if loaded > LARGEST:
+        return f"Loaded with {loaded:,} tokens of context, far more than needed. 16k is enough and uses much less memory."
+    return None
+
+
+async def loaded_notes(egress: Egress, kind: str, base_url: str, key: str | None, on_network: bool):
+    """Ollama only: a note per model that is loaded now, from `/api/ps`. A failed question gives none."""
+    if kind != "ollama":
+        return {}
+    try:
+        ps = await egress.get_json(
+            f"{root_of(base_url)}/api/ps", on_network=on_network, headers=auth(kind, key)
+        )
+    except EgressRefused:
+        return {}
+    rows = ps.get("models") if isinstance(ps, dict) else None
+    out = {}
+    for row in rows if isinstance(rows, list) else []:
+        if (
+            isinstance(row, dict)
+            and isinstance(row.get("model"), str)
+            and (n := _int(row.get("context_length")))
+        ):
+            if note := context_note(n):
+                out[row["model"]] = note
+    return out

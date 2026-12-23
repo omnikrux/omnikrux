@@ -70,7 +70,7 @@ it("on a phone Alerts shows Monitoring's count, the sheet has a handle and lists
   expect(sheet.querySelector("i[aria-hidden=true]")).toBeTruthy();
   const seen: string[] = [];
   window.addEventListener("omnikrux:assistant", (e) => seen.push((e as CustomEvent).detail));
-  fireEvent.click(within(sheet).getByRole("button", { name: "Assistant" }));
+  fireEvent.click(within(sheet).getByRole("button", { name: "OmniKrux assistant" }));
   expect(seen).toEqual(["open"]);
   expect(screen.queryByRole("group", { name: "More apps" })).toBeNull();
 });
@@ -111,7 +111,7 @@ it("on a phone the Alerts count is amber with only warnings, and the Assistant e
   act(() => { window.dispatchEvent(new CustomEvent("omnikrux:proposals", { detail: 1 })); });
   expect((await screen.findByRole("button", { name: "Alerts, 1" })).querySelector("b")?.getAttribute("data-tone")).toBe("warning");
   fireEvent.click(screen.getByRole("button", { name: "More" }));
-  expect(await screen.findByRole("button", { name: "Assistant, 1 waiting for you" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "OmniKrux assistant, 1 waiting for you" })).toBeTruthy();
 });
 
 it("a count sent before the phone bar mounted still shows: the bar asks once and gets the current count", async () => {
@@ -121,7 +121,7 @@ it("a count sent before the phone bar mounted still shows: the bar asks once and
   try {
     renderRail([answer("monitoring", "answered")], true);
     fireEvent.click(await screen.findByRole("button", { name: /^More/ }));
-    expect(await screen.findByRole("button", { name: "Assistant, 2 waiting for you" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "OmniKrux assistant, 2 waiting for you" })).toBeTruthy();
   } finally { window.removeEventListener("omnikrux:proposals-ask", ask); }
 });
 

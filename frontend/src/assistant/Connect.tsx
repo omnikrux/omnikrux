@@ -44,35 +44,45 @@ export function flipped(groups: string[], key: string, on: boolean): string[] {
 }
 
 function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?: Conn; viewer: boolean }) {
-  const qc = useQueryClient(), [problem, setProblem] = useState<unknown>(null), [busy, setBusy] = useState(false);
+  const qc = useQueryClient(), [problem, setProblem] = useState<unknown>(null), [saving, setSaving] = useState(false);
   const [last, setLast] = useState<[string, boolean] | null>(null), set = useRef<HTMLFieldSetElement>(null);
-  const groups = conn?.groups ?? STARTING;
+  // A flip shows at once (`shown`) and the saves go out one after another, each on the stamp the one before returned.
+  const [shown, setShown] = useState<string[] | null>(null), base = useRef(conn), pending = useRef(0), epoch = useRef(0), chain = useRef<Promise<void>>(Promise.resolve());
+  if (!pending.current) base.current = conn;
+  const groups = shown ?? conn?.groups ?? STARTING;
   const url = `/api/assistant/connections/${encodeURIComponent(id)}`;
   // The list goes out with the stamp of the list that was shown, so a colleague's switch is never silently undone.
-  async function flip(key: string, on: boolean, from: Conn | undefined = conn) {
-    setBusy(true); setProblem(null); setLast([key, on]);
-    try {
-      await putJson(url, { client: from?.client ?? name, groups: flipped(from?.groups ?? STARTING, key, on), version: from?.version ?? "none" });
-      await qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
-    } catch (e) {
-      setProblem(e); // a 404 means someone else deleted it: the row goes away at the next read
-    }
-    setBusy(false);
+  // When a save fails the ones queued behind it are dropped and the boxes go back to what is saved.
+  function queue(key: string, on: boolean, from?: Conn) {
+    pending.current++; setSaving(true);
+    const mark = epoch.current;
+    chain.current = chain.current.then(async () => {
+      try {
+        if (mark !== epoch.current) return;
+        const at = from ?? base.current;
+        base.current = await putJson<Conn>(url, { client: at?.client ?? name, groups: flipped(at?.groups ?? STARTING, key, on), version: at?.version ?? "none" });
+      } catch (e) {
+        epoch.current++; setProblem(e); setShown(null); // a 404 means someone else deleted it: the row goes away at the next read
+      } finally {
+        if (--pending.current === 0) { setSaving(false); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); if (!pending.current) setShown(null); }
+      }
+    });
   }
+  function flip(key: string, on: boolean) { setProblem(null); setLast([key, on]); setShown(s => flipped(s ?? groups, key, on)); queue(key, on); }
   async function fresh() {
     try { return (await getJson<Conn[]>("/api/assistant/connections")).find(q => q.token_id === id); }
     catch (e) { setProblem(new Error(`The saved switches could not be read, nothing was changed. ${failure(e)}`)); return null; }
   }
   async function loadSaved() { const now = await fresh(); if (now === null) return; setProblem(null); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); set.current?.querySelector("input")?.focus(); }
-  async function keepMine() { const now = await fresh(); if (now === null || !last) return; await flip(last[0], last[1], now); }
+  async function keepMine() { const now = await fresh(); if (!now || !last) return; setProblem(null); setShown(flipped(now.groups, last[0], last[1])); queue(last[0], last[1], now); }
   const box = (key: string, label: string, off?: boolean, why?: string) => <label key={key} className={c.sw}>
-    <input type="checkbox" checked={!off && groups.includes(key)} disabled={busy || off} onChange={e => void flip(key, e.target.checked)} />{label}{why && <small>{why}</small>}</label>;
+    <input type="checkbox" checked={!off && groups.includes(key)} disabled={off} onChange={e => flip(key, e.target.checked)} />{label}{why && <small>{why}</small>}</label>;
   return <fieldset ref={set} className={c.set}><legend>What {name} may do</legend>
     {APPS.map(([a, l]) => box(`read:${a}`, `Read ${l}`))}
     {box("changes", "Prepare changes", viewer, viewer ? "Your role only reads, so an agent cannot prepare changes for you." : undefined)}
     <GoneNotice on={isGone(problem)} />
     {!!problem && !isChanged(problem) && !isGone(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
-    <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
+    <ChangedNotice error={problem} busy={saving} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
   </fieldset>;
 }
 
@@ -119,11 +129,11 @@ export function Connect() {
         <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
         <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{first}</q> <CopyButton className={h.btn} text={first} label="Copy question" /></p>
         <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
-      </div> : <form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
+      </div> : <><ol className={x.steps} aria-label="Connection steps"><li>Pick your agent and give this connection a name, then press Connect.</li><li>Copy the setup that appears. The token in it is shown once.</li><li>Paste it into the agent's settings or run the command it shows, on the computer where the agent runs.</li><li>Start a new session of the agent and ask it the first question.</li></ol><form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
         <fieldset className={x.seg} role="radiogroup"><legend>Agent <HelpTip label="About the agent sign-in">It signs in to your own account on your own computer. OmniKrux never sees that sign-in.</HelpTip></legend>
           {CLIENTS.map(([k, l]) => <label key={k}><input type="radio" name="as-client" checked={client === k} onChange={() => setClient(k)} /><span>{l}</span></label>)}</fieldset>
         <SettingsField label="Name" hint={name.trim() ? "The token is shown once, after you press Connect." : "Give the agent a name to connect it. The token is shown once."}><input required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Laptop agent" /></SettingsField>
-      </form>}
+      </form></>}
       {problem && <p role="alert" className={h.err}>{problem}</p>}
     </SettingsCard>
     {list.isError ? <p role="alert" className={h.err}>The connections could not be read. {failure(list.error)}</p>
