@@ -464,6 +464,7 @@ def test_security_fields_are_put_back(field):
 
     assert suggestion_of(field, False, False) == "put_back"
     assert suggestion_of("tags.team", False, False) == "accept"
+    assert suggestion_of("tags.managed-by", False, False) == "put_back"
 
 
 TAGS = {"name": "tags.team", "before": "ops", "after": "web"}

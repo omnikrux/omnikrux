@@ -96,79 +96,69 @@ function SourceLine({ d, now, seen, onLog }: { d: Decision; now: Date; seen: boo
 /** A secret, or a resource that is gone or new, has no live value to write. */
 const writable = (d: Decision) => d.can_accept && !d.missing && !d.extra && !d.sensitive;
 
-function Card({ d, siblings, now, checkedAt, fromCloud, service, onDone, onLog }: { d: Decision; siblings: Decision[]; now: Date; checkedAt: string | null; fromCloud: boolean; service?: string; onDone(r: Decided, together: string[]): void; onLog(id: string, why: string | null): void }) {
+/** One resource's changes in one environment: a line each, one card, one decision for them all. */
+function Card({ ds, now, checkedAt, fromCloud, service, onDone, onLog }: { ds: Decision[]; now: Date; checkedAt: string | null; fromCloud: boolean; service?: string; onDone(r: Decided, together: string[]): void; onLog(id: string, why: string | null): void }) {
+  const d = ds[0];
   const [ref, seen] = useSeen<HTMLLIElement>();
   const operator = useCan("infra", service === STATE_SERVICE ? "admin" : "operator", { environment: d.environment_id });
   const viewer = useCan("infra", "viewer");
   const everywhere = useCan("infra", "operator");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const others = siblings.filter(writable);
-  const left = siblings.length - others.length;
-  const acceptButton = useRef<HTMLButtonElement>(null);
-  const confirmButton = useRef<HTMLButtonElement>(null);
-  const wasConfirming = useRef(false);
-  // Focus follows the question: onto its answer, and back to Accept on Cancel.
-  useEffect(() => {
-    if (confirming) confirmButton.current?.focus();
-    else if (wasConfirming.current) acceptButton.current?.focus();
-    wasConfirming.current = confirming;
-  }, [confirming]);
-  const choose = (choice: Choice) => {
-    const together = choice === "accept" ? others.map(o => o.id) : [];
+  const lines = ds.length > 1;
+  const writing = ds.filter(writable);
+  const left = ds.length - writing.length;
+  const choose = (choice: Choice, on: Decision = d) => {
+    // The server takes every change of a resource or none: the others ride along.
+    const together = choice === "accept" ? writing.slice(1).map(o => o.id) : [];
     setBusy(true);
     setError(null);
-    decide(d.id, choice, together).then(r => onDone(r, together), err => { setConfirming(false); setError(failure(err)); }).finally(() => setBusy(false));
+    decide(choice === "accept" ? writing[0].id : on.id, choice, together).then(r => onDone(r, choice === "put_back" ? ds.filter(o => o !== d).map(o => o.id) : together), err => setError(failure(err))).finally(() => setBusy(false));
   };
-  const hot = d.suggestion === "put_back";
+  const suggestion = ds.some(o => o.suggestion === "put_back") ? "put_back" : d.suggestion;
+  const hot = suggestion === "put_back";
   const button = (choice: "put_back" | "accept", label: string) => (
-    <button key={choice} ref={choice === "accept" ? acceptButton : undefined} type="button" className={`${shared.btn} ${d.suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy}
-      onClick={() => (choice === "accept" && others.length ? setConfirming(true) : choose(choice))}>{label}</button>
+    <button key={choice} type="button" className={`${shared.btn} ${suggestion === choice ? shared.btnPrimary : ""}`} disabled={busy} onClick={() => choose(choice)}>{label}</button>
   );
-  // The server refuses to accept these: there is no live value to write into the code.
-  const canAccept = writable(d);
-  const buttons = [button("put_back", "Put it back"), canAccept && button("accept", "Accept into code")];
-  if (d.suggestion === "accept") buttons.reverse();
+  const canAccept = writing.length > 0;
+  const buttons = [button("put_back", "Put it back"), canAccept && button("accept", lines ? `Accept all ${writing.length} into code` : "Accept into code")];
+  if (suggestion === "accept") buttons.reverse();
   const title = `drift-${d.id}`;
+  const expect = (x: Decision) => everywhere && x.field && (
+    <button type="button" className={`${shared.btn} ${shared.btnGhost} ${lines ? "" : shared.push}`} aria-label={lines ? `Always expect: ${headline(x)}` : undefined} disabled={busy} onClick={() => choose("expect", x)}>Always expect this kind of change</button>
+  );
   return (
     <li ref={ref} className={`${shared.island} ${styles.card}`} data-tone={hot ? "bad" : "warn"} aria-labelledby={title}>
       <div className={styles.head}>
         <div className={styles.title}>
-          <h2 id={title}>{headline(d)}</h2>
+          <h2 id={title}>{lines ? `${ds.length} changes` : headline(d)}</h2>
           <p>in <b>{d.environment_name}</b>{checkedAt && `, read ${ago(checkedAt, now)}`}</p>
           <code>{resourceName(d)}</code>
         </div>
         <time className={styles.found} dateTime={d.found_at}>found {clock(d.found_at, now)}</time>
       </div>
-      {d.field && <code className={styles.field}>{d.field}</code>}
-      <dl className={styles.diff}>
-        <div><dt>In your code</dt><dd className={d.sensitive || d.missing || d.extra ? undefined : styles.old}>{value(d, "code")}</dd></div>
-        <div className={styles.now}><dt>In the cloud now</dt><dd>{value(d, "cloud")}</dd></div>
-      </dl>
-      <div className={styles.source}><SourceLine d={d} now={now} seen={seen} onLog={onLog} /></div>
-      {confirming ? (
-        <div className={styles.confirm} role="group" aria-labelledby={`${title}-all`}>
-          <p id={`${title}-all`}><b>Accepting takes all {others.length + 1} changes of {resourceName(d)} into the code:</b></p>
-          <ul>
-            {[d, ...others].map(o => (
-              <li key={o.id}>{headline(o)}: <code>{value(o, "code")}</code> becomes <code>{value(o, "cloud")}</code>{o.suggestion === "put_back" && <b className={styles.security}> Security setting</b>}</li>
-            ))}
-          </ul>
-          {left > 0 && <p className={shared.hint}>{plural(left, "other change")} of this resource cannot be written and {left === 1 ? "stays" : "stay"} listed.</p>}
-          <div>
-            <button ref={confirmButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={busy} onClick={() => choose("accept")}>Accept all {others.length + 1}</button>
-            <button type="button" className={shared.btn} disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
-          </div>
+      {ds.map(x => (
+        <div key={x.id} className={lines ? styles.line : undefined} role={lines ? "group" : undefined} aria-label={lines ? headline(x) : undefined}>
+          {lines && <h3>{headline(x)}</h3>}
+          {x.field && <code className={styles.field}>{x.field}</code>}
+          <dl className={styles.diff}>
+            <div><dt>In your code</dt><dd className={x.sensitive || x.missing || x.extra ? undefined : styles.old}>{value(x, "code")}</dd></div>
+            <div className={styles.now}><dt>In the cloud now</dt><dd>{value(x, "cloud")}</dd></div>
+          </dl>
+          <div className={styles.source}><SourceLine d={x} now={now} seen={seen} onLog={onLog} /></div>
+          {lines && operator && <div className={styles.lineacts}>{expect(x)}{x.suggestion === "put_back" && <b className={styles.security}> Security setting</b>}</div>}
         </div>
-      ) : <div className={styles.acts}>
+      ))}
+      <div className={styles.acts}>
         {operator && buttons}
+        {!operator && viewer && <span className={shared.hint}>Putting changes back or accepting them needs the Operator role.</span>}
         {viewer && !d.can_accept && fromCloud && <a className={shared.btn} href="#/infra/code">Write the code again to take the cloud's values</a>}
-        {operator && d.suggestion && (hot || canAccept) && <span className={shared.hint}>
-          {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting" : "Suggested: Accept into code, not a security setting"}
+        {operator && suggestion && (hot || canAccept) && <span className={shared.hint}>
+          {d.missing ? "Suggested: Put it back, it is gone from the cloud" : hot ? "Suggested: Put it back, a security setting or OmniKrux's own tag" : "Suggested: Accept into code, not a security setting"}
         </span>}
-        {everywhere && d.field && <button type="button" className={`${shared.btn} ${shared.btnGhost} ${shared.push}`} disabled={busy} onClick={() => choose("expect")}>Always expect this kind of change</button>}
-      </div>}
+        {!lines && operator && expect(d)}
+      </div>
+      {left > 0 && lines && canAccept && <p className={`${shared.hint} ${styles.left}`}>{plural(left, "change")} of this resource cannot be written into the code and {left === 1 ? "stays" : "stay"} listed.</p>}
       {error && <p className={`${shared.alert} ${styles.error}`} data-tone="bad" role="alert">{error}</p>}
     </li>
   );
@@ -268,6 +258,8 @@ export default function Drift({ hash }: { hash: string }) {
 
   const data = q.data;
   const items = [...(data?.items ?? [])].filter(d => !done.some(x => (x.id === d.id || x.also.includes(d.id)) && x.at === data?.checked_at)).sort((a, b) => b.found_at.localeCompare(a.found_at));
+  // One card for each resource of each environment, the newest change first.
+  const groups = items.reduce<Decision[][]>((all, d) => { const at = all.find(g => g[0].environment_id === d.environment_id && g[0].key === d.key); if (at) at.push(d); else all.push([d]); return all; }, []);
   const chips = all.data?.environments ?? [];
   const failed = environments.filter(e => e.drift?.status === "failed" && (!chosen || e.id === chosen));
   // The editor sees drift from the last scan before a check has made a decision of it.
@@ -310,7 +302,7 @@ export default function Drift({ hash }: { hash: string }) {
           <Coverage total={watched.length} noun="environment" gaps={gaps} when={data.checked_at ? ago(data.checked_at, now) : null} />
           {items.length > 0 ? (
             <ul className={`${shared.plain} ${styles.cards}`}>
-              {items.map(d => <Card key={d.id} d={d} siblings={items.filter(o => o.id !== d.id && o.environment_id === d.environment_id && o.key === d.key)} onLog={onLog} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === d.environment_id)?.from_cloud} service={environments.find(e => e.id === d.environment_id)?.service} onDone={onDone} />)}
+              {groups.map(ds => <Card key={ds[0].id} ds={ds} onLog={onLog} now={now} checkedAt={data.checked_at} fromCloud={!!environments.find(e => e.id === ds[0].environment_id)?.from_cloud} service={environments.find(e => e.id === ds[0].environment_id)?.service} onDone={onDone} />)}
             </ul>
           ) : (
             <div className={`${shared.island} ${styles.empty}`}>

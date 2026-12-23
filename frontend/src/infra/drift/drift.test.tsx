@@ -169,15 +169,15 @@ describe("drift decisions", () => {
     expect(calls.some(c => c.method === "DELETE" && c.url === "/api/infra/drift/expected/r1")).toBe(true);
   });
 
-  it("takes every change of one resource with one Accept, after listing them", async () => {
+  it("shows the changes of one resource as one card, a line each, and takes them with one Accept", async () => {
     rows = [row("d1", { field: "extras.tags.owner" }), row("d2", { field: "core.versioning" })];
     routes["POST /api/infra/drift/decisions/d1"] = () => { rows = []; return [200, { decision: row("d1", { outcome: "accepted" }), plan: null, rule: null, hidden: 0 }]; };
     open();
-    const c = await card("Tag owner changed");
-    fireEvent.click(c.getByRole("button", { name: "Accept into code" }));
-    expect(c.getByText(/Accepting takes all 2 changes/)).toBeTruthy();
-    expect(posted()).toHaveLength(0);
-    fireEvent.click(c.getByRole("button", { name: "Accept all 2" }));
+    const c = await card("2 changes");
+    expect(c.getByRole("group", { name: "Tag owner changed" })).toBeTruthy();
+    expect(c.getByRole("group", { name: "Versioning changed" })).toBeTruthy();
+    expect(c.getAllByRole("button", { name: "Put it back" })).toHaveLength(1);
+    fireEvent.click(c.getByRole("button", { name: "Accept all 2 into code" }));
     await waitFor(() => expect(posted()[0]?.body).toEqual({ choice: "accept", together: ["d2"] }));
     expect(await screen.findByText(/Accepted all 2 changes into code/)).toBeTruthy();
   });

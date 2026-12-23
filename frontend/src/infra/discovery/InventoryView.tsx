@@ -60,13 +60,14 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
 function Home({ inv, filter }: { inv: Inventory; filter: string }) {
   const own = inv.totals.ownership;
   const found = filter.trim() ? inv.categories.flatMap(c => matching(c.types, filter)) : null;
+  const shown = found ? found.reduce((n, t) => n + t.count, 0) : 0;
   return (
     <div className={styles.main}>
       {/* The ownership split is for every type, so it is left out while the filter narrows the list. */}
       {found
-        ? <p className={styles.totals}><b>{num(found.reduce((n, t) => n + t.count, 0))}</b> resources of {plural(found.length, "type")} match the filter</p>
+        ? <p className={styles.totals}><b>{num(shown)}</b> {shown === 1 ? "resource" : "resources"} of {plural(found.length, "type")} {shown === 1 ? "matches" : "match"} the filter</p>
         : <p className={styles.totals}>
-          <b>{num(inv.totals.resources)}</b> resources of {plural(inv.totals.types, "type")}
+          <b>{num(inv.totals.resources)}</b> {inv.totals.resources === 1 ? "resource" : "resources"} of {plural(inv.totals.types, "type")}
           {(Object.keys(own) as OwnStatus[]).filter(k => own[k] > 0).map(k => <span key={k}><Own status={k} /> {num(own[k])}</span>)}
         </p>}
       <div className={styles.cats}>
