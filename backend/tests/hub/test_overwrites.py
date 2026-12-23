@@ -5,9 +5,7 @@ import asyncio
 
 import httpx
 
-from omnikrux.hub.people.gate import SESSION_COOKIE
-from omnikrux.security.identity import Grant
-from tests.hub.test_account_owners import EMAIL_OPERATOR, _as, _person
+from tests.hub.test_account_owners import _as, _person
 from tests.hub.test_accounts_api import _caldav
 from tests.hub.test_sso_directory import ENTRA, SIGN_IN_SECRET, URL, entra, use_sso  # noqa: F401
 
@@ -38,7 +36,7 @@ def _shared(hub):
     _as(hub, ana)
     account = _caldav(hub)["id"]
     bo, cy = _person(hub, "bo"), _person(hub, "cy")
-    share = lambda u: {"kind": "user", "id": u.id}  # noqa: E731
+    share = lambda u: {"kind": "user", "id": u.id}
     return account, f"/api/hub/accounts/{account}/shares", share(bo), share(cy)
 
 
