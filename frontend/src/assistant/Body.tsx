@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Md } from "./Md";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { deleteEmpty, failure, getJson, patchJson, postJson } from "../api/http";
+import { deleteEmpty, failure, getJson, HttpError, patchJson, postJson } from "../api/http";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
 import { get, put, useAssistant, type AssistantContext } from "../features/shell/assistant";
@@ -79,7 +79,7 @@ export default function Body() {
     const gone = new AbortController();
     setLoading(true);
     getJson<{ messages: Said[] }>(`/api/assistant/conversations/${encodeURIComponent(conv)}`, gone.signal)
-      .then(c => { setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])); near.current = true; setLoading(false); }, e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); setLoading(false); } });
+      .then(c => { setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])); near.current = true; setLoading(false); }, e => { if (!gone.signal.aborted) { setLog(e instanceof HttpError && e.status === 404 ? [] : [entry("error", failure(e))]); setConv(null); setLoading(false); } }); // a remembered chat of another account or a deleted one is not an error
     return () => gone.abort();
   }, [conv]);
 
@@ -100,14 +100,16 @@ export default function Body() {
     setBusy(true);
     const ctl = stop.current = new AbortController();
     const edit = (f: (e: Entry) => Entry) => setLog(l => l.map(e => e.id === mine.id ? f(e) : e));
-    let sawDone = false, cut = false, failed = false;
+    let sawDone = false, cut = false, failed = false, said = false;
     try {
       for await (const ev of streamTurn({ conversation_id: conv ?? undefined, text: words, context, model_id: model.v }, ctl.signal)) {
         if (ctl.signal.aborted) break;
+        if (ev.event === "text" || ev.event === "tool" || ev.event === "proposal" || ev.event === "error") said = true;
         if (ev.event === "id") { fresh.current = ev.data; setConv(ev.data); }
         else if (ev.event === "text") edit(e => ({ ...e, text: e.text + ev.data.text }));
         else if (ev.event === "tool") setLog(l => { // lines about the work sit above the answer they belong to
           const at = l.findIndex(e => e.id === mine.id), add = (e: Entry) => at < 0 ? [...l, e] : [...l.slice(0, at), e, ...l.slice(at)];
+          if (ev.data.not_prepared) { const k = l.filter(e => e.k !== "prep"), i = k.findIndex(e => e.id === mine.id), w = entry("tool", `Nothing prepared: ${ev.data.not_prepared}`); return i < 0 ? [...k, w] : [...k.slice(0, i), w, ...k.slice(i)]; }
           return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add(entry("tool", `Read ${ev.data.read_from}`));
         });
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
@@ -118,6 +120,7 @@ export default function Body() {
     } catch (e) { failed = true; if (!ctl.signal.aborted) { setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); setText(t => t || words); } }
     if (ctl.signal.aborted) { if (stop.current === ctl) setLog(l => [...l, entry("stopped", "You stopped this answer.")]); }
     else if (!failed && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
+    else if (!failed && !said) { setLog(l => [...l, entry("error", "The model sent no answer. Ask again, or pick another model.")]); setText(t => t || words); }
     if (stop.current !== ctl) return;
     setLog(l => l.filter(e => e.k !== "prep" && (e.id !== mine.id || e.text)));
     setBusy(false);
@@ -151,6 +154,7 @@ export default function Body() {
     try { await deleteEmpty(`/api/assistant/conversations/${encodeURIComponent(c.id)}`); } catch (e) { setLog(l => [...l, entry("error", failure(e))]); return; }
     if (c.id === conv) fresh_();
     void qc.invalidateQueries({ queryKey: ["assistant", "conversations"] });
+    box.current?.focus({ preventScroll: true }); // the Delete button is gone, so focus would fall to the page
   }
   const current = convs.data?.find(c => c.id === conv);
 
@@ -165,7 +169,7 @@ export default function Body() {
             {(convs.data ?? []).map(c => <option key={c.id} value={c.id}>{c.title} ({when(c.updated_at)}{c.answered === false ? ", no answer" : ""})</option>)}
           </select>
           {current && (renaming === current.id
-            ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={120} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
+            ? <input autoFocus aria-label="Conversation name" defaultValue={current.title} maxLength={80} onBlur={e => void rename(current, e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); } }} />
             : <><button type="button" onClick={() => setRenaming(current.id)}>Rename</button><button type="button" onClick={() => void drop(current)}>Delete</button></>)}
         </div>
       </div>

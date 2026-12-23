@@ -177,3 +177,28 @@ it("offers suggestions on an empty start and sends one when pressed", async () =
   fireEvent.click(await screen.findByRole("button", { name: /Is anything here unhealthy/ }));
   await waitFor(() => expect(asked).toBe("sent"));
 });
+
+it("opens the start screen, not an error, when the remembered conversation is gone", async () => {
+  const http = await import("../api/http");
+  const real = vi.mocked(http.getJson).getMockImplementation()!;
+  vi.mocked(http.getJson).mockImplementation(async (url: string) => {
+    if (url.includes("/conversations/c1")) throw Object.assign(new http.HttpError(404, "No such conversation."), { status: 404 });
+    return real(url);
+  });
+  body();
+  await screen.findByLabelText("Message the assistant");
+  await waitFor(() => expect(localStorage.getItem("omnikrux.assistant.conversation")).toBeNull());
+  expect(screen.queryByText("No such conversation.")).toBeNull();
+  vi.mocked(http.getJson).mockImplementation(real);
+});
+
+it("says so when the model ends without any answer, and keeps the question", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  stream = async function* () { yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  body();
+  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "Hello?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("The model sent no answer. Ask again, or pick another model.")).toBeTruthy();
+  await waitFor(() => expect(box.value).toBe("Hello?"));
+});

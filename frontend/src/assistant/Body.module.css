@@ -57,3 +57,16 @@
 .sub { margin:0; font-size:12px; color:var(--ink-3); }
 
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+
+.log li hr { border:0; border-top:1px solid var(--rule); margin:8px 0; } .log li li ul, .log li li ol { margin:2px 0 0; } .log li em { font-style:italic; }
+
+.composer .sub { text-wrap:balance; }
+/* A phone or a touch screen: thumb sized buttons, the model on its own row, Send beside the page switch. */
+@media (max-width:640px), (pointer:coarse) {
+  .tabs button, .conv button, .row button, .row select, .again, .start button, .chk { min-height:44px; }
+  .log :global(.md-code) button { min-height:36px; }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .row select { grid-column:1 / -1; }
+  .row .grow { display:none; }
+  .row .chk { display:flex; align-items:center; gap:8px; }
+}

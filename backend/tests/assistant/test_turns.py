@@ -710,3 +710,23 @@ def test_provider_statuses_are_said_in_words():
     assert "busy" in refused("A", 429) and "ask again" in refused("A", 429)
     assert "error on its side" in refused("A", 503)
     assert refused("A", 418) == "A answered HTTP 418."
+
+
+async def test_a_blocked_plan_says_why_and_a_proposal_names_its_cluster(asst, as_role):
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    blocked = {**PLAN, "blocked": ["Nothing changes: already 3 replicas."]}
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (200, blocked)
+    asst.llm.script = [{"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+                       {"text": "No."}]  # fmt: skip
+    _, got = await turn(admin, f"{pid}/fake-big")
+    assert "proposal" not in kinds(got)
+    assert got[0][1]["not_prepared"] == "Nothing changes: already 3 replicas."
+    named = {**PLAN, "kind": "Deployment", "cluster": {"environment": "dev", "name": "Dev one"}}
+    asst.hub.answers[("kubernetes", "POST", "/api/actions/plan")] = (200, named)
+    asst.llm.script = [{"calls": [{"name": "kubernetes__prepare_scale", "arguments": SCALE}]},
+                       {"text": "Done."}]  # fmt: skip
+    _, got = await turn(admin, f"{pid}/fake-big")
+    proposal = next(d for k, d in got if k == "proposal")
+    assert proposal["cluster"]["name"] == "Dev one" and proposal["object_kind"] == "Deployment"
