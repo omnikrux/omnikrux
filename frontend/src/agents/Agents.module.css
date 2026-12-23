@@ -82,6 +82,7 @@
 .tab[aria-selected="true"] { border: 0; }
 .tabWrap .x { height: 100%; min-height: 0; border: 0; border-radius: 0 var(--okx-radius-sm) var(--okx-radius-sm) 0; padding: 0 6px; opacity: .6; }
 .tabWrap:hover .x, .tabWrap[data-current] .x, .x:focus-visible { opacity: 1; }
+.tab:focus-visible, .tabWrap .x:focus-visible { outline-offset: -2px; }
 .tabWrap[data-ended] .tab { font-style: italic; }
 .endedMark { font-size: 11px; margin-right: 4px; padding: 0 4px; border-radius: 3px; background: var(--okx-surface-3); }
 .rename { height: 26px; width: 130px; font: inherit; padding: 0 6px; background: var(--okx-surface-3); color: var(--okx-text); border: 1px solid var(--okx-accent); border-radius: var(--okx-radius-sm); }
@@ -89,7 +90,7 @@
 .iconBtn:hover:not(:disabled), .iconBtn[aria-expanded="true"], .iconBtn[aria-pressed="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
 .iconBtn:disabled { opacity: .4; cursor: not-allowed; }
 .menu { position: relative; display: inline-flex; }
-.menuList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 190px; display: flex; flex-direction: column; padding: 4px; background: var(--okx-surface-2); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-md); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); max-height: 170px; overflow-y: auto; }
+.menuList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; min-width: 190px; display: flex; flex-direction: column; padding: 4px; background: var(--okx-surface-2); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-md); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); max-height: calc(100cqh - 44px); overflow: hidden auto; }
 .menuList[data-align="right"] { left: auto; right: 0; }
 .menuList > button, .menuList > a { text-align: left; padding: 6px 10px; border: 0; border-radius: var(--okx-radius-sm); background: none; color: var(--okx-text); font: inherit; cursor: pointer; text-decoration: none; }
 .menuList > button:hover:not(:disabled), .menuList > a:hover, .menuList > button:focus-visible, .menuList > a:focus-visible { background: var(--okx-surface-3); }
@@ -128,4 +129,4 @@
 .progForm { display: flex; flex-direction: column; gap: var(--okx-space-3); max-width: 560px; }
 .quiet { background: none; border: 0; padding: 4px 6px; color: var(--okx-text-muted); font: inherit; font-size: var(--okx-text-sm); text-decoration: underline; cursor: pointer; }
 .quiet:hover { color: var(--okx-text); }
-.work { min-height: 0; }
+.work { min-height: 0; container-type: size; }
