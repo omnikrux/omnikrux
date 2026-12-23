@@ -465,10 +465,29 @@ describe("contact points sent from an Alertmanager OmniKrux installed", () => {
     expect(await screen.findByText(/changed by someone else/)).toBeTruthy();
     expect((screen.getByLabelText("To") as HTMLInputElement).value).toBe("a@example.test, b@example.test");
     expect((sent[0] as { version: string }).version).toBe("v1");
-    await user.click(screen.getByRole("button", { name: "Save mine over it" }));
+    await user.click(await screen.findByRole("button", { name: "Save mine over it" }));
     await user.click(await screen.findByRole("button", { name: "Save mine" }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect((sent[1] as { version: string }).version).toBe("v2");
     expect(requests(api, "PATCH", "/contact-points/c2")).toHaveLength(0); // answered by the stub above
+  });
+
+  it("a contact point deleted by someone else keeps the text, turns Save off, and Close works", async () => {
+    const user = userEvent.setup();
+    const mail = point({ id: "c2", name: "Mail", type: "email", settings: { host: "mail.example.test", port: 587, security: "starttls", from_address: "o@example.test", to: ["a@example.test"] }, secrets_set: [], version: "v1" });
+    open({ contactPoints: [mail] });
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/contact-points/c2") && init?.method === "PATCH") return Promise.resolve(json({ detail: "Not found" }, 404));
+      return real(url, init);
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit Mail" }));
+    await user.type(screen.getByLabelText("To"), ", b@example.test");
+    await user.click(screen.getByRole("button", { name: "Save contact point" }));
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("To") as HTMLInputElement).value).toBe("a@example.test, b@example.test");
+    expect(screen.getByRole("button", { name: "Save contact point" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByLabelText("To")).toBeNull());
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
-import { ChangedNotice, isChanged } from "../../api/Changed";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { createSource, listSources, testNewSource, testSource, updateSource } from "../api/client";
 import { invalidateMonitoring } from "../api/hooks";
 import { markAlertForm } from "../alerts/rules/formSessions";
@@ -55,6 +55,8 @@ function addressProblem(url: string, example: string): string | null {
 
 interface CommonProps {
   initial?: SourceOut;
+  /** The list no longer holds it: someone else deleted it while the form was open. */
+  gone?: boolean;
   onCancel(): void;
   /** Shown as an inline panel: Esc cancels it, as Cancel does. */
   closeOnEscape?: boolean;
@@ -134,7 +136,7 @@ export function SourceForm(props: SourceFormProps) {
   const [round, setRound] = useState(0);
   const saved = async () => {
     const fresh = (await listSources()).find((x) => x.id === props.initial?.id);
-    if (!fresh) throw new Error("This source is gone.");
+    if (!fresh) throw new HttpError(404, "This source is gone.");
     return fresh;
   };
   const adopt = async () => { setSeed(await saved()); setRound((r) => r + 1); };
@@ -155,6 +157,9 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
   const opened = useRef(initial);
   const versionRef = useRef(initial?.version);
   const [changedErr, setChangedErr] = useState<unknown>(null);
+  // Someone else deleted it while this form was open: the text stays, Save is off, Close works.
+  const [deleted, setDeleted] = useState(false);
+  const gone = deleted || !!props.gone;
 
   const [type, setType] = useState<SourceType>(initial?.type ?? "prometheus");
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -274,7 +279,7 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
   async function save(e?: FormEvent) {
     e?.preventDefault();
     // One save at a time, until the caller has finished with it: a second press would add the source twice.
-    if (busyRef.current) return;
+    if (busyRef.current || gone) return;
     setProblem(null);
     setChangedErr(null);
     const built = build();
@@ -296,7 +301,8 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
       release();
       await props.onSaved?.(saved, { failedTest: !initial && result !== null && !result.ok });
     } catch (caught) {
-      if (isChanged(caught)) { setChangedErr(caught); void invalidateMonitoring(client); }
+      if (isGone(caught)) { setChangedErr(null); setDeleted(true); }
+      else if (isChanged(caught)) { setChangedErr(caught); void invalidateMonitoring(client); }
       else setProblem({ field: fieldOf(caught, authType), text: failure(caught) });
     } finally {
       busyRef.current = false;
@@ -306,13 +312,23 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
 
   async function loadSaved() {
     setBusy(true);
-    try { await props.adopt(); } catch (caught) { setChangedErr(null); setProblem({ field: null, text: failure(caught) }); } finally { setBusy(false); }
+    try { await props.adopt(); } catch (caught) {
+      setChangedErr(null);
+      if (isGone(caught)) setDeleted(true); else setProblem({ field: null, text: failure(caught) });
+    } finally { setBusy(false); }
+  }
+
+  // The choices wait for a fresh read of the saved copy; a deleted one turns the notice into the deleted one.
+  async function reread() {
+    try { await props.saved?.(); } catch (caught) { if (!isGone(caught)) throw caught; setChangedErr(null); setDeleted(true); }
   }
 
   async function keepMine() {
     setBusy(true);
     try { versionRef.current = (await props.saved?.())?.version; } catch (caught) {
-      setChangedErr(null); setProblem({ field: null, text: failure(caught) }); return;
+      setChangedErr(null);
+      if (isGone(caught)) setDeleted(true); else setProblem({ field: null, text: failure(caught) });
+      return;
     } finally { setBusy(false); }
     await save();
   }
@@ -463,7 +479,8 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
         )}
       </div>}
 
-      {changedErr !== null && <ChangedNotice error={changedErr} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
+      {changedErr !== null && <ChangedNotice error={changedErr} busy={busy} reread={reread} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
+      <GoneNotice on={gone} onClose={() => { release(); onCancel(); }} />
       {problem && problem.field === null && <p className={s.error} role="alert">{problem.text}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       <div ref={actions} className={s.actions}>
@@ -473,7 +490,7 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
         </button>
         <span className={s.spacer} />
         <button type="button" className={s.secondary} onClick={() => { if (!busyRef.current) { release(); onCancel(); } }} aria-disabled={busy || undefined}>Cancel</button>
-        <button type="submit" className={s.primary} aria-disabled={busy || undefined}>{mode === "collect" ? "Use this source" : busy ? "Saving…" : "Save source"}</button>
+        <button type="submit" className={s.primary} aria-disabled={busy || gone || undefined}>{mode === "collect" ? "Use this source" : busy ? "Saving…" : "Save source"}</button>
       </div>
     </form>
   );

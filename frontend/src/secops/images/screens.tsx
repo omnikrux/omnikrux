@@ -1,6 +1,6 @@
 import { SiemSettings } from "../siem/SiemSettings";
 import { useState } from "react";
-import { isChanged } from "../../api/Changed";
+import { isChanged, isGone, useLastSeen } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useOpenFix, useRepos } from "../api";
 import { Empty } from "../parts";
@@ -81,7 +81,8 @@ export function Registries({ admin }: { admin: boolean }) {
   const images = useImages();
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const edited = q.data?.find(r => r.id === editing), gone = q.data?.find(r => r.id === removing);
+  // Deleted by someone else while its form is open: the form stays, with what was typed, and says so.
+  const { seen: edited, gone: editedGone } = useLastSeen(q.data?.find(r => r.id === editing), editing !== null), gone = q.data?.find(r => r.id === removing);
   const regs = q.data ?? [];
   return (
     <>
@@ -106,11 +107,11 @@ export function Registries({ admin }: { admin: boolean }) {
           ))}
         </div>
       )}
-      {edited && admin && <RegistryForm key={edited.id} initial={edited} busy={change.isPending} error={change.error ? failure(change.error) : null}
+      {edited && admin && <RegistryForm key={edited.id} initial={edited} gone={editedGone || isGone(change.error)} busy={change.isPending} error={change.error ? failure(change.error) : null}
         onCancel={() => setEditing(null)} onSave={b => change.mutate({ id: edited.id, ...b }, { onSuccess: () => setEditing(null) })} />}
       {gone && admin && (
         <ReviewSheet title={`Remove ${gone.name}?`} busy={remove.isPending} confirmLabel="Remove registry" danger error={remove.error && failure(remove.error)}
-          onConfirm={() => remove.mutate(gone.id, { onSuccess: () => setRemoving(null) })} onCancel={() => setRemoving(null)}
+          onConfirm={() => remove.mutate(gone.id, { onSuccess: () => { setRemoving(null); setEditing(e => (e === gone.id ? null : e)); } })} onCancel={() => setRemoving(null)}
           facts={[
             ["What changes", "Its images and their scan results leave OmniKrux, and the stored token is deleted."],
             ["In the registry", "Nothing changes."],

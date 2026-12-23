@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { overviewSources } from "./api";
 import { Briefing } from "./Briefing";
@@ -192,7 +192,7 @@ describe("Connections", () => {
     render(<Connections {...cp} onExclude={onExclude} />);
     fireEvent.change(screen.getByLabelText("Exclude a repo, as owner/name"), { target: { value: "acme/scratch" } });
     fireEvent.click(screen.getByText("+ Add exclude"));
-    expect(onExclude).toHaveBeenCalledWith("c1", ["old", "acme/scratch"]);
+    expect(onExclude).toHaveBeenCalledWith("c1", ["old", "acme/scratch"], expect.any(Function));
     fireEvent.click(screen.getByLabelText("Remove exclude old"));
     expect(onExclude).toHaveBeenCalledWith("c1", []);
   });
@@ -246,5 +246,31 @@ describe("ConnectForm", () => {
     fireEvent.change(screen.getByLabelText("Organization address"), { target: { value: "https://dev.azure.com/acme" } });
     fireEvent.click(screen.getByText("Connect", { selector: "button" }));
     expect(onSave).toHaveBeenCalledWith({ kind: "azure", name: "acme", base_url: "https://dev.azure.com/acme", token: "tok", mode: "all" });
+  });
+});
+
+describe("Connections, deleted by someone else and refused excludes", () => {
+  const conn = { id: "c1", platform: "GitHub", label: "acme", mode: "all" as const, excludes: [] as string[], repos: [], reads: "GitHub Actions", error: null };
+  const base = { canEdit: true, onConnect: vi.fn(), onMode: vi.fn(), onChoose: vi.fn(), onEdit: vi.fn(), onRemove: vi.fn() };
+  it("keeps the typed exclude until the save went through", () => {
+    let done: (() => void) | undefined;
+    render(<Connections {...base} connections={[conn]} onExclude={(_i, _e, d) => { done = d; }} />);
+    const box = screen.getByLabelText("Exclude a repo, as owner/name") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "acme/scratch" } });
+    fireEvent.click(screen.getByText("+ Add exclude"));
+    expect(box.value).toBe("acme/scratch"); // refused or still on its way: the text stays
+    act(() => done?.());
+    expect(box.value).toBe("");
+  });
+  it("a connection deleted while its Edit window is open stays there, with the text, Save off, and Close works", () => {
+    const view = render(<Connections {...base} connections={[conn]} onExclude={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("Edit connection acme"));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "acme renamed" } });
+    view.rerender(<Connections {...base} connections={[]} onExclude={vi.fn()} />);
+    expect(screen.getByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("acme renamed");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("acme")).toBeNull();
   });
 });

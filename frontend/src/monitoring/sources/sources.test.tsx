@@ -788,4 +788,25 @@ describe("Sources page, audit fixes", () => {
     expect((screen.getByLabelText("Header 1 value") as HTMLInputElement).value).toBe("tenant-1");
     expect((sent[0] as { version: string }).version).toBe("v1");
   });
+
+  it("a source deleted by someone else keeps the text, turns Save off, and Close works", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "Prom", { version: "v1" })] }, fallback);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/sources/s1") && init?.method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ detail: "Not found" }), { status: 404, headers: { "content-type": "application/json" } }));
+      }
+      return real(url, init);
+    });
+    open();
+    await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
+    await user.type(screen.getByLabelText("Name"), " two");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Prom two");
+    expect(screen.getByRole("button", { name: "Save source" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+  });
 });

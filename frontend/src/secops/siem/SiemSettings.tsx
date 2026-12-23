@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Swap } from "../../design/Swap";
+import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import s from "../Secops.module.css";
@@ -17,15 +18,18 @@ const FIELDS: Record<Kind, [string, string, boolean?, boolean?][]> = {
   syslog: [["host", "Host"], ["port", "Port"], ["ca_pem", "Certificate authority, PEM", false, true], ["client_cert", "Client certificate, PEM", true, true], ["client_key", "Client key, PEM", true, true]],
 };
 
-function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean; onClose: () => void }) {
+/** `gone`: the destination was deleted by someone else while this was open; the typed text stays, saving is off. */
+function DestForm({ d, wazuh, gone: goneProp, onClose }: { d: Destination | null; wazuh: boolean; gone: boolean; onClose: () => void }) {
   const add = useAddDest(), change = useChangeDest(), remove = useRemoveDest();
   const [kind, setKind] = useState<Kind>(d?.kind ?? (wazuh ? "wazuh" : "splunk")), [name, setName] = useState(d?.name ?? "");
   const [send, setSend] = useState(d?.send ?? { findings: true, audit: false }), [vals, setVals] = useState<Record<string, string>>({}), [replace, setReplace] = useState(false), [sure, setSure] = useState(false);
   const fields = FIELDS[kind], err = add.error ?? change.error ?? remove.error;
+  const gone = goneProp || isGone(change.error) || isGone(remove.error);
   const secretOpen = !d?.secret_set || replace;
   // shortcut: an optional field cannot be emptied once set (an empty box keeps the stored value), add a clear button when asked.
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (gone) return;
     const config: Record<string, unknown> = {}, secrets: Record<string, string> = {};
     for (const [k, , sec] of fields) {
       const x = (vals[k] ?? "").trim() || (!sec && d ? String(d.config[k] ?? "") : "");
@@ -55,11 +59,12 @@ function DestForm({ d, wazuh, onClose }: { d: Destination | null; wazuh: boolean
         <fieldset className={i.fs}><legend className={s.lbl}>What to send</legend>
           <label className={s.chk}><input type="checkbox" checked={send.findings} onChange={e => setSend({ ...send, findings: e.target.checked })} />Security findings</label>
           <label className={s.chk}><input type="checkbox" checked={send.audit} onChange={e => setSend({ ...send, audit: e.target.checked })} />OmniKrux audit log</label></fieldset>
-        {err && <p className={s.err} role="alert">{failure(err)}</p>}
+        <GoneNotice on={gone} onClose={onClose} />
+        {err && !gone && <p className={s.err} role="alert">{failure(err)}</p>}
         <div className={i.foot}>
-          {d && <button type="button" className="okx-btn" onClick={() => { remove.reset(); setSure(true); }}>Remove destination</button>}
+          {d && <button type="button" className="okx-btn" disabled={gone} onClick={() => { remove.reset(); setSure(true); }}>Remove destination</button>}
           <span className={s.grow} /><button type="button" className="okx-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || add.isPending || change.isPending}>{d ? "Save changes" : "Add destination"}</button></div>
+          <button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || add.isPending || change.isPending || gone}>{d ? "Save changes" : "Add destination"}</button></div>
       </form>
       {d && sure && <ReviewSheet title={`Remove ${d.name}?`} busy={remove.isPending} confirmLabel="Remove for good" danger error={remove.error && failure(remove.error)}
         onConfirm={() => remove.mutate(d.id, { onSuccess: onClose })} onCancel={() => setSure(false)}
@@ -91,9 +96,12 @@ function DestCard({ d, onEdit }: { d: Destination; onEdit: () => void }) {
 function Wazuh({ onGo }: { onGo: () => void }) {
   const st = useStatus().data, link = useLink(st?.mode === "linked").data?.link ?? null, unlink = useUnlink(), test = useTestLink();
   const [edit, setEdit] = useState(false), [sure, setSure] = useState(false);
-  if (!st || st.mode === "none") return <div className={s.empty}><b>No SIEM linked</b>Link a Wazuh or install one in a cluster.<button className="okx-btn okx-btn--sm" onClick={onGo}>Go to SIEM</button></div>;
+  // Unlinked by someone else while Edit link is open: the form stays, with what was typed, and says so.
+  const editor = edit && <Dialog title="Edit Wazuh link" onClose={() => setEdit(false)}><LinkForm initial={link} gone={st?.mode !== "linked"} onDone={() => setEdit(false)} onCancel={() => setEdit(false)} /></Dialog>;
+  if (!st || st.mode === "none") return <><div className={s.empty}><b>No SIEM linked</b>Link a Wazuh or install one in a cluster.<button className="okx-btn okx-btn--sm" onClick={onGo}>Go to SIEM</button></div>{editor}</>;
   const w = st.wazuh;
   return (
+    <>
     <div className={`${s.card} ${s.connect}`}>
       <div className={s.head}><div><b>Wazuh{w?.version ? ` ${w.version}` : ""}</b><small>{st.mode === "linked" ? "Linked" : st.mode === "installing" ? "Installing" : `Installed${w?.place ? ` in ${w.place}` : ""}`}</small></div><span className={s.grow} /><span className={i.cov} data-state={w?.status === "error" ? "Failing" : "Sending"}>{w?.status === "error" ? "Indexer unreachable" : w?.status === "installing" ? "Installing" : "Reading"}</span></div>
       {link && <p className={s.tiny}>API user {link.manager_user}, indexer user {link.indexer_user}. Passwords: <span className={i.set}>{link.manager_password_set && link.indexer_password_set ? "set" : "missing"}</span></p>}
@@ -108,8 +116,9 @@ function Wazuh({ onGo }: { onGo: () => void }) {
       {sure && <ReviewSheet title="Unlink Wazuh?" busy={unlink.isPending} confirmLabel="Unlink for good" danger error={unlink.error && failure(unlink.error)}
         onConfirm={() => unlink.mutate(undefined, { onSuccess: () => setSure(false) })} onCancel={() => setSure(false)}
         facts={[["What changes", "Unlinking forgets the stored passwords."], ["In Wazuh", "Your Wazuh is not changed."], ["Can it be undone", "Yes. Link it again with its passwords."]]} />}
-      {edit && <Dialog title="Edit Wazuh link" onClose={() => setEdit(false)}><LinkForm initial={link} onDone={() => setEdit(false)} onCancel={() => setEdit(false)} /></Dialog>}
     </div>
+    {editor}
+    </>
   );
 }
 
@@ -124,7 +133,7 @@ export function SiemSettings({ onGo }: { onGo: () => void }) {
       {dest.error && <p className={s.err} role="alert">{failure(dest.error)}</p>}
       {dest.data && !dest.data.items.length && <p className={s.tiny}>No destinations yet.</p>}
       <ul className={s.cards3} style={{ listStyle: "none", padding: 0 }}>{dest.data?.items.map(d => <DestCard key={d.id} d={d} onEdit={() => setForm(d)} />)}</ul>
-      {form && <DestForm d={form === "new" ? null : form} wazuh={!!st && st.mode !== "none"} onClose={() => setForm(null)} />}
+      {form && <DestForm d={form === "new" ? null : form} gone={form !== "new" && !!dest.data && !dest.data.items.some(x => x.id === form.id)} wazuh={!!st && st.mode !== "none"} onClose={() => setForm(null)} />}
     </>
   );
 }

@@ -5,6 +5,7 @@
 // through the app's leave check (its title only, never what was typed).
 import { useEffect, useId, useRef, useState, type FormEvent, type MutableRefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useClusters } from "../../api/useClusters";
 import { invalidateMonitoring } from "../api/hooks";
@@ -39,6 +40,8 @@ export interface GrafanaFormProps {
   closeOnEscape?: boolean;
   /** The form's name for assistive technology, when a heading outside it names it. */
   labelledBy?: string;
+  /** The connection was removed by someone else: what was typed stays, saving is off. */
+  gone?: boolean;
 }
 
 /** Everything the form holds but the secrets. */
@@ -89,7 +92,7 @@ function Secret({ label, value, onChange, saved }: { label: string; value: strin
   );
 }
 
-export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCancel, leave, cancelRef, closeOnEscape = false, labelledBy }: GrafanaFormProps) {
+export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCancel, leave, cancelRef, closeOnEscape = false, labelledBy, gone: goneProp = false }: GrafanaFormProps) {
   const client = useQueryClient();
   const clusters = useClusters();
   const ids = useId();
@@ -104,6 +107,8 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
+  const gone = deleted || goneProp;
   const [result, setResult] = useState<{ ok: boolean; text: string; same?: string | null } | null>(null);
   const fieldRefs = useRef<Record<"namespace" | "service" | "port", HTMLInputElement | null>>({ namespace: null, service: null, port: null });
 
@@ -187,7 +192,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busyRef.current) return;
+    if (busyRef.current || gone) return;
     setError(null);
     const built = build();
     if (typeof built === "string") return setError(built);
@@ -203,7 +208,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
       await invalidateMonitoring(client);
       onSaved?.(saved);
     } catch (err) {
-      setError(failure(err));
+      if (isGone(err)) setDeleted(true); else setError(failure(err));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -330,6 +335,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
         )}
       </div>
 
+      <GoneNotice on={gone} onClose={onCancel} />
       {error && <p className={s.error} role="alert">{error}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       {result?.same && <p className={s.hint}>{sameGrafanaWords(result.same)}</p>}
@@ -342,7 +348,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
         </button>
         <span className={s.spacer} />
         <button type="button" className={s.secondary} onClick={cancel} aria-disabled={busy || undefined}>Cancel</button>
-        <button type="submit" className={s.primary} aria-disabled={busy || undefined}>
+        <button type="submit" className={s.primary} aria-disabled={busy || gone || undefined}>
           {mode === "collect" ? "Use it" : busy ? "Saving…" : "Save connection"}
         </button>
       </div>

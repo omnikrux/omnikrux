@@ -224,16 +224,20 @@ describe("Grafana connections on the Sources page", () => {
     expect(screen.queryByText("Connected · Grafana 13.3.0 · 1 dashboard")).toBeNull();
   });
 
-  it("an edit whose connection went away closes and says why", async () => {
+  it("an edit whose connection went away keeps the typed text, turns Save off, and Close works", async () => {
     const user = userEvent.setup();
     const api = installFakeMonitoringApi({ transfer: { grafana: [grafana("g1", "Main")] } }, fallback);
     const { client } = open();
     await user.click(await screen.findByRole("button", { name: "Edit Main" }));
-    expect(screen.getByRole("dialog", { name: "Edit Main" })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Edit Main" });
+    await user.type(within(dialog).getByLabelText("Name"), "My new name");
     api.state.transfer.grafana = [];
     await act(async () => { await client.invalidateQueries({ queryKey: ["monitoring", "grafana"] }); });
+    expect(await within(dialog).findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("My new name");
+    expect(within(dialog).getByRole("button", { name: "Save connection" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("That Grafana connection no longer exists.")).toBeTruthy();
     await frame();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Grafana connections" }));
   });

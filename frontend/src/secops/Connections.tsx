@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GoneNotice, useKept } from "../api/Changed";
 import { Dialog } from "./siem/Dialog";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import type { ConnectionView } from "./model";
@@ -9,25 +10,28 @@ type Props = {
   connections: ConnectionView[]; canEdit: boolean; busy?: boolean; // busy: a change is on its way, so a second click cannot build on old lists
   onConnect: () => void;
   onMode: (id: string, mode: "all" | "chosen") => void;
-  onExclude: (id: string, excludes: string[]) => void;
+  onExclude: (id: string, excludes: string[], done?: () => void) => void;
   onChoose: (id: string, repo: string, chosen: boolean) => void;
   onEdit: (id: string, change: { name: string; token?: string }, done: () => void) => void;
   onRemove: (id: string, done: () => void) => void;
+  writeGone?: boolean; // the last change found its connection deleted by someone else
   writeError?: string | null; // why the last change did not go through, shown in the open dialog
   onDialogClose?: () => void;
 };
 
-type CardProps = { c: ConnectionView; canEdit: boolean; busy?: boolean } & Pick<Props, "onMode" | "onExclude" | "onChoose" | "onEdit" | "onRemove" | "writeError" | "onDialogClose">;
+// `gone`: deleted by someone else while its Edit window was open; `typed` and `release` keep and drop that open card.
+type CardProps = { c: ConnectionView; canEdit: boolean; busy?: boolean; gone?: boolean; typed?: () => void; release?: () => void } & Pick<Props, "onMode" | "onExclude" | "onChoose" | "onEdit" | "onRemove" | "writeError" | "writeGone" | "onDialogClose">;
 
-function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, onEdit, onRemove, writeError, onDialogClose }: CardProps) {
+function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, onMode, onExclude, onChoose, onEdit, onRemove, writeError, writeGone, onDialogClose }: CardProps) {
   const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
   const [name, setName] = useState(c.label);
   const [token, setToken] = useState("");
-  const close = () => { setDialog(null); setToken(""); onDialogClose?.(); };
-  const canEdit = editor && !busy;
+  const close = () => { setDialog(null); setToken(""); onDialogClose?.(); release?.(); };
+  const canEdit = editor && !busy && !gone;
+  const deleted = gone || (dialog === "edit" && !!writeGone);
   const [draft, setDraft] = useState("");
   const bad = !!draft.trim() && !/^[^\s/]+\/\S+$/.test(draft.trim()); // owner/name, or group/sub/name
-  const add = () => { const v = draft.trim(); if (!v || bad) return; if (!c.excludes.includes(v)) onExclude(c.id, [...c.excludes, v]); setDraft(""); };
+  const add = () => { const v = draft.trim(); if (!v || bad) return; if (c.excludes.includes(v)) setDraft(""); else onExclude(c.id, [...c.excludes, v], () => setDraft("")); }; // cleared only once saved: a refused one stays to fix or copy
   return (
     <div className={s.card}>
       <div className={s.head}>
@@ -65,15 +69,16 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
       )}
       <small className={s.tiny} style={{ margin: 0 }}>Reads: {c.reads}</small>
       {editor && <div className={s.chips}>
-        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Edit connection ${c.label}`} onClick={() => { setName(c.label); setDialog("edit"); }}>Edit</button>
+        <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Edit connection ${c.label}`} onClick={() => { setName(c.label); onDialogClose?.(); typed?.(); setDialog("edit"); }}>Edit</button>
         <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Remove connection ${c.label}`} onClick={() => { onDialogClose?.(); setDialog("remove"); }}>Remove</button>
       </div>}
       {dialog === "edit" && <Dialog title={`Edit ${c.label}`} onClose={close}>
-        <form onSubmit={e => { e.preventDefault(); if (name.trim()) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
+        <form onSubmit={e => { e.preventDefault(); if (name.trim() && !deleted) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
           <label className={s.lbl}>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
           <label className={s.lbl}>New access token<input className="okx-input" type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} placeholder="Leave empty to keep the current one" /></label>
-          {writeError && <p className={s.err} role="alert">{writeError}</p>}
-          <div className={s.chips}><button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || busy}>Save</button>
+          <GoneNotice on={deleted} onClose={close} />
+          {writeError && !deleted && <p className={s.err} role="alert">{writeError}</p>}
+          <div className={s.chips}><button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || busy || deleted}>Save</button>
             <button type="button" className="okx-btn" onClick={close}>Cancel</button></div>
         </form>
       </Dialog>}
@@ -88,13 +93,14 @@ function Card({ c, canEdit: editor, busy = false, onMode, onExclude, onChoose, o
 }
 
 export function Connections({ connections, canEdit, busy, onConnect, ...card }: Props) {
+  const { rows, typed, release } = useKept(connections);
   return (
     <>
       <Head title="Connections" action={canEdit && <button className="okx-btn okx-btn--primary" onClick={onConnect}>Connect a platform</button>}>
         Choose what OmniKrux reads. It reads pipeline files, Dockerfiles, Kubernetes files, dependency lists and settings files such as .env and Terraform, never other source code.
       </Head>
       {connections.length === 0 && <Empty title="No platform connected">{canEdit ? "Connect GitHub, GitLab or Azure DevOps to start." : "An admin connects the platforms."}</Empty>}
-      <div className={s.cards3}>{connections.map(c => <Card key={c.id} c={c} canEdit={canEdit} busy={busy} {...card} />)}</div>
+      <div className={s.cards3}>{rows.map(c => <Card key={c.id} c={c} canEdit={canEdit} busy={busy} gone={c.gone} typed={() => typed(c.id)} release={() => release(c.id)} {...card} />)}</div>
       <h3 className={s.h3}>When to scan</h3>
       <p className={s.tiny}>A platform is scanned as soon as it is connected, then every day. Press Scan now for one at any time.</p>
     </>

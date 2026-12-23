@@ -72,7 +72,7 @@ export function SigningSettings({ value, canEdit, busy, error, changed, onLoad, 
       {canEdit && (
         <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); if (name.trim() && pem.trim()) addKey(); }}>
           <label className={s.lbl}>Key name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} placeholder="release-key" /></label>
-          <label className={s.lbl}>Public key<textarea className={`okx-field ${i.pem}`} rows={5} value={pem} onChange={e => setPem(e.target.value)} placeholder={"-----BEGIN PUBLIC KEY-----"} /></label>
+          <label className={s.lbl}>Public key<textarea className={`okx-input ${i.pem}`} rows={5} value={pem} onChange={e => setPem(e.target.value)} placeholder={"-----BEGIN PUBLIC KEY-----"} /></label>
           <div><button type="submit" className="okx-btn okx-btn--sm" disabled={off || !name.trim() || !pem.trim()}>Add key</button></div>
         </form>
       )}

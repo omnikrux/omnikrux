@@ -10,6 +10,7 @@ import { GrafanaConnections } from "../transfer/GrafanaConnections";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import type { MonitoringView } from "../shell/tabState";
 import { SourceDeleteReview } from "./SourceDeleteReview";
+import { useLastSeen } from "../../api/Changed";
 import { CA_UNUSED, SourceForm, savedAfterFailedTest } from "./SourceForm";
 import { sourceTypeLabel, stateWords, whereLabel } from "./sourceLabels";
 import s from "./SourcesPage.module.css";
@@ -122,7 +123,9 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
   const health = healthQuery.data ?? {};
   // Until the first health read answers, a row says it is being read, not that nothing was checked.
   const reading = healthQuery.data === undefined && !healthQuery.isError;
-  const editingSource = editing?.kind === "edit" ? list?.find((x) => x.id === editing.id) : undefined;
+  const found = editing?.kind === "edit" ? list?.find((x) => x.id === editing.id) : undefined;
+  // A source someone else deleted stays in its open form, with the notice, until the form is closed.
+  const { seen: editingSource, gone: editingGone } = useLastSeen(found, editing?.kind === "edit");
 
   return (
     <section className={s.page} aria-labelledby="monitoring-sources-title">
@@ -135,7 +138,7 @@ export default function SourcesPage({ nav, openInNewTab, tabId }: MonitoringPage
         <SourceForm mode="save" closeOnEscape tabId={tabId} page="sources" onSaved={savedForm} onCancel={closeForm} />
       )}
       {editing?.kind === "edit" && editingSource && (
-        <SourceForm key={editingSource.id} mode="save" closeOnEscape tabId={tabId} page="sources" initial={editingSource} onSaved={savedForm} onCancel={closeForm} />
+        <SourceForm key={editingSource.id} mode="save" closeOnEscape tabId={tabId} page="sources" initial={editingSource} gone={editingGone} onSaved={savedForm} onCancel={closeForm} />
       )}
 
       {saved && <p className={s.note} role="status">{saved}</p>}
@@ -238,9 +241,9 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
   const healthQuery = useSourceHealth();
   const { tests, run, clear } = useSourceTests();
   const id = view.page === "source" ? view.id : "";
-  const source = sources.data?.find((x) => x.id === id);
   const editButton = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
+  const { seen: source, gone: sourceGone } = useLastSeen(sources.data?.find((x) => x.id === id), editing);
   const [saved, setSaved] = useState<string | null>(null);
   const del = useSourceDelete(sources.data, () => nav.navigate({ page: "sources" }, "replace"));
   // Leaving the form puts the keyboard back on Edit, once the read view has drawn again.
@@ -308,7 +311,7 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
       {del.pageError && <p className={s.note} role="alert">{del.pageError}</p>}
 
       {editing ? (
-        <SourceForm key={source.id} mode="save" closeOnEscape tabId={tabId} page="source" pageId={source.id} initial={source}
+        <SourceForm key={source.id} mode="save" closeOnEscape tabId={tabId} page="source" pageId={source.id} initial={source} gone={sourceGone}
           onSaved={(done, info) => { clear(done.id); setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : `Saved ${done.name}.`); setEditing(false); }}
           onCancel={() => setEditing(false)} />
       ) : (

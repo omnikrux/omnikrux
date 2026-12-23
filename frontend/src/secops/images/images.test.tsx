@@ -186,3 +186,17 @@ describe("SigningSettings", () => {
     expect(screen.queryByRole("button", { name: "Add key" })).toBeNull();
   });
 });
+
+describe("RegistryForm, deleted by someone else", () => {
+  it("keeps what was typed, says so, turns Save off and Close works", () => {
+    const onSave = vi.fn(), onCancel = vi.fn();
+    render(<RegistryForm busy={false} error={null} gone initial={{ kind: "harbor", name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci" }} onSave={onSave} onCancel={onCancel} />);
+    expect(screen.getByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("acme");
+    expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(screen.getByLabelText("Name").closest("form")!);
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+});

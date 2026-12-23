@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GoneNotice } from "../../api/Changed";
 import s from "../Secops.module.css";
 
 export type RegistryKind = "ghcr" | "dockerhub" | "harbor" | "acr";
@@ -15,10 +16,10 @@ const NEED_URL: RegistryKind[] = ["harbor", "acr"];
 const NEED_USER: RegistryKind[] = ["dockerhub", "harbor", "acr"];
 
 /** The token is sent once and never shown again. ECR is not here: it comes later through the Cloud app. */
-type Props = { busy: boolean; error: string | null; onCancel: () => void }
+type Props = { busy: boolean; error: string | null; gone?: boolean; onCancel: () => void }
   & ({ initial?: undefined; onSave: (b: RegistryBody) => void } | { initial: { kind: RegistryKind; name: string; base_url: string | null; username: string | null }; onSave: (b: RegistryEdit) => void });
 
-export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
+export function RegistryForm({ busy, error, gone = false, onCancel, ...p }: Props) {
   const [was] = useState(p.initial); // as opened: a refresh behind the form never changes what counts as changed
   const [kind, setKind] = useState<RegistryKind>(was?.kind ?? "ghcr");
   const [name, setName] = useState(was?.name ?? "");
@@ -30,7 +31,7 @@ export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
   return (
     <form className={`${s.card} ${s.connect}`} onSubmit={e => {
       e.preventDefault();
-      if (!ok) return;
+      if (!ok || gone) return;
       const body = { name: name.trim(), base_url: needUrl ? url.trim() : undefined, username: needUser ? user.trim() : undefined };
       // An empty token on an edit keeps the stored one: it is not sent.
       // An edit sends only what was changed, so a save never puts back what another Admin set meanwhile.
@@ -53,9 +54,10 @@ export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
       {needUser && <label className={s.lbl}>User name<input className="okx-input" autoComplete="off" value={user} onChange={e => setUser(e.target.value)} /></label>}
       <label className={s.lbl}>{was ? "New access token" : "Access token"}<input className="okx-input" type="password" autoComplete="new-password" placeholder={was ? "Leave empty to keep the current one" : ""} value={token} onChange={e => setToken(e.target.value)} /></label>
       <p className={s.tiny}>{HINT[kind]} The token is stored encrypted and never shown again. It is only used to read images.</p>
-      {error && <p className={s.err} role="alert">{error}</p>}
+      <GoneNotice on={gone} onClose={onCancel} />
+      {error && !gone && <p className={s.err} role="alert">{error}</p>}
       <div className={s.chips}>
-        <button type="submit" className="okx-btn okx-btn--primary" disabled={!ok || busy}>{was ? (busy ? "Saving..." : "Save") : busy ? "Connecting..." : "Connect"}</button>
+        <button type="submit" className="okx-btn okx-btn--primary" disabled={!ok || busy || gone}>{was ? (busy ? "Saving..." : "Save") : busy ? "Connecting..." : "Connect"}</button>
         <button type="button" className="okx-btn" onClick={onCancel}>Cancel</button>
       </div>
     </form>

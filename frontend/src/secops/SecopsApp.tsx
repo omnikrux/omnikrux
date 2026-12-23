@@ -2,7 +2,7 @@ import { useAssistantContext } from "../features/shell/assistant";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
-import { ChangedNotice, isChanged } from "../api/Changed";
+import { ChangedNotice, isChanged, isGone } from "../api/Changed";
 import { useCan } from "../api/useCan";
 import { useNeeds } from "../api/useNeeds";
 import { Briefing } from "./Briefing";
@@ -167,7 +167,7 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
         // the write already refreshed the list: loading the saved one is closing this, then trying again
         ? <ChangedNotice error={change.error} onLoad={() => change.reset()} busy={change.isPending} />
         : <p className={s.err} role="alert">{failure(change.error)}</p>)}
-      <ConnectionsList conns={conns} admin={admin} busy={change.isPending || remove.isPending} writeError={writeError ? failure(writeError) : null}
+      <ConnectionsList conns={conns} admin={admin} busy={change.isPending || remove.isPending} writeError={writeError ? failure(writeError) : null} writeGone={isGone(change.error)}
         onDialogClose={() => { change.reset(); remove.reset(); }} onRemove={(id, done) => remove.mutate(id, { onSuccess: done })}
         onConnect={() => setAdding(true)} onChange={(b, done) => change.mutate(b, { onSuccess: done })} />
       {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
@@ -177,15 +177,15 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
 }
 
 type Change = { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[]; version?: string };
-function ConnectionsList({ conns, admin, busy, writeError, onConnect, onChange, onRemove, onDialogClose }: { conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
+function ConnectionsList({ conns, admin, busy, writeError, writeGone, onConnect, onChange, onRemove, onDialogClose }: { conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; writeGone: boolean; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
   // Repos to tick come from the connection's own list; one query per connection in Chosen mode.
   const lists = useConnectionRepos(conns);
   const views = conns.map((c, i) => toConnection(c, lists[i]?.data ?? []));
   const stamp = (id: string) => conns.find(x => x.id === id)?.version;
   return (
     <Connections connections={views} canEdit={admin} busy={busy} onConnect={onConnect}
-      writeError={writeError} onRemove={onRemove} onDialogClose={onDialogClose} onEdit={(id, b, done) => onChange({ id, ...b }, done)}
-      onMode={(id, mode) => onChange({ id, mode, version: stamp(id) })} onExclude={(id, excluded) => onChange({ id, excluded, version: stamp(id) })}
+      writeError={writeError} writeGone={writeGone} onRemove={onRemove} onDialogClose={onDialogClose} onEdit={(id, b, done) => onChange({ id, ...b }, done)}
+      onMode={(id, mode) => onChange({ id, mode, version: stamp(id) })} onExclude={(id, excluded, done) => onChange({ id, excluded, version: stamp(id) }, done)}
       onChoose={(id, repo, on) => { const c = conns.find(x => x.id === id)!; onChange({ id, chosen: on ? [...c.chosen, repo] : c.chosen.filter(x => x !== repo), version: c.version }); }} />
   );
 }

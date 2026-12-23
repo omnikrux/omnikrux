@@ -9,7 +9,7 @@
 
 import { Swap } from "../../../design/Swap";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChangedNotice } from "../../../api/Changed";
+import { ChangedNotice, GoneNotice, isGone } from "../../../api/Changed";
 import { failure, HttpError } from "../../../api/http";
 import { pressed } from "../../../features/chrome/shortcuts";
 import {
@@ -101,6 +101,8 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   const start = startRef.current;
   const base = baseRef.current;
   const [changedErr, setChangedErr] = useState<HttpError | null>(null);
+  // Someone else deleted it while this form was open: the text stays, Save is off, Close works.
+  const [gone, setGone] = useState(false);
   const [plain, setPlain] = useState<Plain>(start);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
@@ -198,6 +200,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   };
 
   const refused = (err: unknown) => {
+    if (isGone(err)) { setChangedErr(null); setGone(true); return; }
     const e = err as AlertRequestError;
     const email = emailField(err);
     const secret = e.field && e.field.startsWith("secrets.") ? (e.field as FieldKey) : null;
@@ -212,7 +215,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
 
   const save = async (ev?: FormEvent) => {
     ev?.preventDefault();
-    if (busyRef.current) return;
+    if (busyRef.current || gone) return;
     setFormError(null);
     setErrors({});
     setChangedErr(null);
@@ -247,7 +250,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   /** The saved copy, read again (the form's own copy stays what it opened with until it is used). */
   const fetchSaved = async () => {
     const fresh = (await listContactPoints()).find((c) => c.id === initial?.id);
-    if (!fresh) throw new Error("This contact point is gone.");
+    if (!fresh) throw new HttpError(404, "This contact point is gone.");
     return fresh;
   };
   const loadSaved = async () => {
@@ -264,10 +267,14 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       await refresh();
     } catch (err) {
       setChangedErr(null);
-      setFormError(failure(err, "try again"));
+      if (isGone(err)) setGone(true); else setFormError(failure(err, "try again"));
     } finally {
       setBusy(false);
     }
+  };
+  // The choices wait for a fresh read of the saved copy; a deleted one turns the notice into the deleted one.
+  const reread = async () => {
+    try { await fetchSaved(); } catch (err) { if (!isGone(err)) throw err; setChangedErr(null); setGone(true); }
   };
   const keepMine = async () => {
     setBusy(true);
@@ -275,7 +282,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
       versionRef.current = (await fetchSaved()).version;
     } catch (err) {
       setChangedErr(null);
-      setFormError(failure(err, "try again"));
+      if (isGone(err)) setGone(true); else setFormError(failure(err, "try again"));
       return;
     } finally {
       setBusy(false);
@@ -422,7 +429,8 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
         </>
       )}
 
-      {changedErr && <ChangedNotice error={changedErr} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
+      {changedErr && <ChangedNotice error={changedErr} busy={busy} reread={reread} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
+      <GoneNotice on={gone} onClose={() => onDone()} />
       {formError && <p className={s.formError} role="alert">{formError}</p>}
       {result && <p className={result.ok ? s.ok : s.formError} role="status">{result.text}</p>}
       {initial && changed && <p className={s.hint}>Send a test tries what is saved. Save your changes first to test them.</p>}
@@ -433,7 +441,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
         </button>
         <span className={s.keyHint} aria-hidden="true">Ctrl+Enter saves</span>
         <button type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => guard.request(() => onDone())}>Cancel</button>
-        <button type="submit" className={s.primary} aria-keyshortcuts="Control+Enter" aria-disabled={busy || undefined}>
+        <button type="submit" className={s.primary} aria-keyshortcuts="Control+Enter" aria-disabled={busy || gone || undefined}>
           {busy ? "Saving…" : "Save contact point"}
         </button>
       </div>
