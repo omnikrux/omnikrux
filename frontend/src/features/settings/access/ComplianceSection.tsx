@@ -17,7 +17,7 @@ function plain(x: Setting): { title: string; value: string; needs: string } {
   const v = x.value;
   const value = x.id === "audit_retention" && v === 0 ? "For ever" : unit ? `${v} ${unit[2]}` : cap(v === true ? "yes" : v === false ? "no" : String(v));
   const first = x.on_requires.replace(/^Required: /, "required; ");
-  const needs = `When on: ${/^[A-Z](?![A-Z])/.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first}`;
+  const needs = cap(first);
   return { title, value, needs };
 }
 const KIND = { mail: "Mail account", cluster: "Cluster" } as const;
@@ -42,9 +42,12 @@ function Body({ c, admin }: { c: Compliance; admin: boolean }) {
       </SettingsCard>
     </SettingsSection>
     <SettingsSection title="Settings" hint="What each setting is now, and what turning compliance mode on requires.">
-      <SettingsCard padded={false}>
-        {c.settings.map(x => { const w = plain(x); return <SettingsRow key={x.id} title={w.title} hint={w.needs}><b className={a.value}>{w.value}</b></SettingsRow>; })}
-      </SettingsCard>
+      <div className={a.tableCard}>
+        <table className={a.comp} aria-label="Compliance mode settings">
+          <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">With compliance mode</th></tr></thead>
+          <tbody>{c.settings.map(x => { const w = plain(x); return <tr key={x.id}><th scope="row">{w.title}</th><td><b className={a.value}>{w.value}</b></td><td>{w.needs}</td></tr>; })}</tbody>
+        </table>
+      </div>
     </SettingsSection>
     <SettingsSection title="Facts about this install">
       <SettingsCard padded={false}>

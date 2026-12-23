@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { useNeeds } from "../api/useNeeds";
-import { Briefing, FindingsTable } from "./Briefing";
+import { Briefing } from "./Briefing";
+import { AllFindings } from "./FindingsList";
 import type { Setup } from "./Home";
 import { Connections } from "./Connections";
 import { ConnectForm } from "./ConnectForm";
 import { FindingPage } from "./FindingPage";
 import type { Related } from "../design/Across";
 import { Layout, type Page } from "./Layout";
-import { SEVERITIES, type Severity } from "./model";
 import { DetectionsScreen } from "./detections/DetectionsScreen";
 import { SiemPage } from "./siem/SiemPage";
 import { CodeScreen, ImageScreen, ImagesScreen, Registries, SettingsScreen, WhereScreen } from "./images/screens";
@@ -19,12 +19,12 @@ import { ExposureScreen, FixFirstBlock } from "./exposure/screens";
 import { IdentityScreen } from "./identity/screens";
 import { ClustersScreen } from "./clusters/screens";
 import { shown, useClusterFindings, useClusters } from "./clusters/api";
-import { Empty, Head } from "./parts";
+import { Empty } from "./parts";
 import { PipelinesScreen } from "./pipelines/PipelinesScreen";
 import { Repositories } from "./Repositories";
 import {
   overviewSources, toConnection, toDetail, toFinding, toRepo, toScan, useAccept, useAddConnection, useChangeConnection, useConnectionRepos, useConnections, useRemoveConnection,
-  useFinding, useFindings, useOpenFix, useReopen, useRepos, useScan, type ConnApi,
+  useFinding, useFindings, useOpenFix, useOwner, useReopen, useRepos, useScan, type ConnApi,
 } from "./api";
 import s from "./Secops.module.css";
 import { useExposure } from "./exposure/api";
@@ -34,19 +34,19 @@ import type { Gap } from "../design/Coverage";
 
 const PAGES = ["overview", "findings", "images", "code", "where", "pipelines", "repos", "connections", "settings", "clusters", "exposure", "identity", "siem", "detections"] as Page[];
 // A hand-edited address with a broken % escape falls back to the overview instead of crashing.
-const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page }; } };
-const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string]; severity?: Severity } => {
+const parse = (hash: string) => { try { return read(hash); } catch { return { page: "overview" as Page, params: new URLSearchParams() }; } };
+const read = (hash: string): { page: Page; id?: string; finding?: string; pipeline?: [string, string]; params: URLSearchParams } => {
+  const params = new URLSearchParams(hash.split("?")[1] ?? "");
   const m = /^#\/secops\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
-  if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]) };
-  if (m?.[1] === "image" && m[2]) return { page: "image", id: decodeURIComponent(m[2]) };
-  if (m?.[1] === "where") return { page: "where", id: m[2] ? decodeURIComponent(m[2]) : "" };
+  if (m?.[1] === "finding" && m[2]) return { page: "findings", finding: decodeURIComponent(m[2]), params };
+  if (m?.[1] === "image" && m[2]) return { page: "image", id: decodeURIComponent(m[2]), params };
+  if (m?.[1] === "where") return { page: "where", id: m[2] ? decodeURIComponent(m[2]) : "", params };
   const one = /^#\/secops\/pipeline\/([^/?]+)\/([^/?]+)/.exec(hash);
-  if (one) return { page: "pipelines", pipeline: [decodeURIComponent(one[1]), decodeURIComponent(one[2])] };
+  if (one) return { page: "pipelines", pipeline: [decodeURIComponent(one[1]), decodeURIComponent(one[2])], params };
   const page = PAGES.find(p => p === m?.[1]);
-  const severity = SEVERITIES.find(k => new RegExp(`[?&]severity=${k}(?:&|$)`).test(hash));
-  return { page: page ?? "overview", severity };
+  return { page: page ?? "overview", params };
 };
-const go = (page: Page) => { location.hash = `#/secops/${page}`; };
+const NAMES: Partial<Record<Page, string>> = { overview: "Overview", findings: "Findings", images: "Images", code: "Code", where: "Where is it running?", pipelines: "Pipelines", repos: "Repositories", clusters: "Clusters", exposure: "Exposure", identity: "Identity", siem: "SIEM", detections: "Detections", connections: "Connections", settings: "Settings" };
 
 export default function SecopsApp() {
   const [hash, setHash] = useState(() => location.hash);
@@ -56,6 +56,9 @@ export default function SecopsApp() {
     return () => removeEventListener("hashchange", on);
   }, []);
   const at = parse(hash);
+  // The page you opened a finding from, filters and all, is the way back.
+  const from = useRef("#/secops/overview");
+  useEffect(() => { if (!/^#\/secops\/finding\//.test(hash)) from.current = hash; }, [hash]);
   useAssistantContext({ app: "secops", page: at.page });
   const operator = useCan("secops", "operator");
   const admin = useCan("secops", "admin");
@@ -93,10 +96,10 @@ export default function SecopsApp() {
   let body;
   if (loading) body = at.page === "overview" && !at.finding ? <Briefing admin={admin} scan={scanView} top={<FixFirstBlock operator={operator} />} /> : <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;
-  else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} />;
+  else if (at.finding) body = <Finding id={at.finding} operator={operator} repoRows={repoRows} from={from.current} />;
   else if (at.page === "overview")
     body = <Briefing admin={admin} scan={scanView} findings={open.data ? findings : undefined} truncated={open.data?.truncated} sources={sources} setup={setup} top={<FixFirstBlock operator={operator} />} />;
-  else if (at.page === "findings") body = <AllFindings poll={running} severity={at.severity} />;
+  else if (at.page === "findings") body = <AllFindings poll={running} params={at.params} />;
   else if (at.page === "images") body = <ImagesScreen />;
   else if (at.page === "image") body = <ImageScreen id={at.id!} operator={operator} />;
   else if (at.page === "clusters") body = <ClustersScreen operator={operator} />;
@@ -123,48 +126,31 @@ export default function SecopsApp() {
 }
 
 const clusterNames = (d?: { clusters: { id: string; name: string }[] }) => new Map(d?.clusters?.map(c => [c.id, c.name]));
-const STATUSES = ["open", "accepted", "fixed", "gone"] as const;
-function AllFindings({ poll, severity }: { poll: boolean; severity?: Severity }) {
-  const [status, setStatus] = useState<(typeof STATUSES)[number]>("open");
-  const q = useFindings(status, poll);
-  const names = clusterNames(useClusters().data);
-  const rows = (q.data?.findings ?? []).map(f => toFinding(f, Date.now(), names)).filter(f => !severity || f.severity === severity);
-  const pick = (k?: Severity) => { location.hash = k ? `#/secops/findings?severity=${k}` : "#/secops/findings"; };
-  return (
-    <>
-      <Head title="Findings" action={<>
-        <div className={s.seg} role="group" aria-label="Severity">{[undefined, ...SEVERITIES].map(k => <button key={k ?? "all"} aria-pressed={severity === k} onClick={() => pick(k)}>{k ? k[0].toUpperCase() + k.slice(1) : "All"}</button>)}</div>
-        <div className={s.seg} role="group" aria-label="Status">{STATUSES.map(x => <button key={x} aria-pressed={status === x} onClick={() => setStatus(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>
-      </>}>
-        Everything Security found, worst first.
-      </Head>
-      {q.error ? <Empty title="Security did not answer">{failure(q.error)}</Empty> : q.isPending ? <p role="status" className={s.tiny}>Loading...</p> : rows.length ? <FindingsTable findings={rows} onOpen={id => (location.hash = `#/secops/finding/${id}`)} /> : <Empty title={`No ${severity ? `${severity} ` : ""}${status} findings`}>Nothing to show here.</Empty>}
-      {q.data?.truncated && <p className={s.tiny}>Only the first 2000 are shown.</p>}
-    </>
-  );
-}
-
-function Finding({ id, operator, repoRows }: { id: string; operator: boolean; repoRows: ReturnType<typeof toRepo>[] }) {
+function Finding({ id, operator, repoRows, from }: { id: string; operator: boolean; repoRows: ReturnType<typeof toRepo>[]; from: string }) {
   const q = useFinding(id);
   const names = clusterNames(useClusters().data);
   const fix = useOpenFix();
   const accept = useAccept();
   const reopen = useReopen();
+  const owner = useOwner();
   if (q.isPending) return <p role="status" className={s.tiny}>Loading...</p>;
   if (q.error || !q.data) return <Empty title="This finding is not available">{failure(q.error)}</Empty>;
   const f = q.data;
   const r = repoRows.find(x => x.name === f.repo?.full_name);
   const platform = r?.platform ?? "";
-  const err = fix.error ?? accept.error ?? reopen.error;
+  const err = fix.error ?? accept.error ?? reopen.error ?? owner.error;
+  // A new action clears what the last one said, so an old error does not outlive a success.
+  const act = <A,>(m: { mutate: (a: A) => void }, a: A) => { for (const x of [fix, accept, reopen, owner]) x.reset(); m.mutate(a); };
+  const back = { href: from, label: NAMES[parse(from).page] ?? "Overview" };
   // A live finding's place is <namespace>/<Kind>/<name>; its cluster is in the target.
   const [namespace, workload_kind, name] = (f.place ?? "").split("/").slice(-3);
   const cluster = f.target?.cluster;
   const across: Related | null = cluster ? (name ? { kind: "workload", cluster, namespace, name, workload_kind } : { kind: "cluster", cluster }) : null;
   return (
     <FindingPage across={across} f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
-      busy={fix.isPending || accept.isPending || reopen.isPending} error={err ? failure(err) : null}
-      onBack={() => go("overview")} onOpenFix={() => fix.mutate(id)} onReopen={() => reopen.mutate(id)}
-      onAccept={a => accept.mutate({ id, ...a }, { onSuccess: () => go("overview") })} />
+      busy={fix.isPending || accept.isPending || reopen.isPending || owner.isPending} error={err ? failure(err) : null} back={back}
+      onOpenFix={() => act(fix, id)} onReopen={() => act(reopen, id)} onOwner={o => act(owner, { id, owner: o })}
+      onAccept={a => act(accept, { id, ...a })} />
   );
 }
 

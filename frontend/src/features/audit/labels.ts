@@ -15,7 +15,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["evict", "Requested an eviction"],
   ["suspend", "Suspended"],
   ["resume", "Resumed"],
-  ["run_now", "Ran now"],
+  ["run_now", "Started a run of"],
   ["cordon", "Cordoned"],
   ["uncordon", "Uncordoned"],
   ["drain", "Drained"],
@@ -363,18 +363,62 @@ export function diffKind(line: string, index: number): DiffKind {
 /** Plain words for the days a retention setting keeps records (0 is for ever). */
 const keepWords = (d: unknown) => (d === 0 ? "for ever" : `${String(d)} days`);
 
+/** The first word of a label (past tense) and what "could not ..." takes in its place. */
+export const VERBS: Record<string, string> = {
+  "Rolled back": "roll back", "Backed up": "back up", "Signed in": "sign in", "Joined from an invite": "join from an invite", "Port-forwarded": "port-forward", "Ran": "run", "Wrote": "write", "Made": "make", "Read": "read", "Sent": "send",
+  "Undid": "undo", "Took": "take", "Chose": "choose", "Kept": "keep", "Set": "set", "Reset": "reset", "Deleted": "delete", "Saved": "save", "Created": "create", "Moved": "move",
+  "Scaled": "scale", "Restarted": "restart", "Edited": "edit", "Installed": "install", "Uninstalled": "uninstall", "Asked": "ask", "Decided": "decide", "Requested": "request", "Suspended": "suspend",
+  "Resumed": "resume", "Cordoned": "cordon", "Uncordoned": "uncordon", "Drained": "drain", "Changed": "change", "Opened": "open", "Started": "start", "Revealed": "reveal", "Added": "add",
+  "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
+  "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",
+  "Dismissed": "dismiss", "Reopened": "reopen", "Committed": "commit", "Disconnected": "disconnect", "Tested": "test", "Pulled": "pull", "Linked": "link", "Unlinked": "unlink", "Uploaded": "upload",
+  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign",
+};
+
+/** The same sentence when the action failed ("Could not remove ...") or its end is not known ("Tried to remove ..."). */
+export function untold(sentence: string, outcome: string | undefined): string {
+  if (outcome !== "failed" && outcome !== "unknown") return sentence;
+  const key = Object.keys(VERBS).filter(k => sentence === k || /^[ :]$/.test(sentence[k.length] ?? "") && sentence.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  if (!key) return sentence;
+  return `${outcome === "failed" ? "Could not" : "Tried to"} ${VERBS[key]}${sentence.slice(key.length)}`;
+}
+
+// The name goes after a colon where the label ends in a thing that is not the named one ("Set a cluster's environment: prod").
+const COLON_END = /('s [\w -]+|shell|public|internet|off|on|again|sessions|prefix|reads|source|Monitoring)$/;
+// The object is an id nobody reads; it stays in the raw record.
+const NO_NAME = new Set(["compliance_scan"]);
+const settingWords = (names: string) => {
+  const list = names.split(",").map(n => n.trim().replace(/_/g, " ")).filter(Boolean);
+  return list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}` : list[0] ?? "";
+};
+
 /** The row's one sentence: the action in words with the object's name in it. */
-export function sentenceOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details">): string {
-  const name = whatOf(r).name;
-  if (r.action === "sign_in") return name ? `${name} signed in` : "Signed in";
-  if (r.action === "invite_accept") return name ? `${name} joined from an invite` : "Joined from an invite";
+export function sentenceOf(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details"> & { actor?: string; outcome?: string }): string {
+  const outcome = r.outcome?.toLowerCase();
+  const text = told(r);
+  // "NAME signed in" starts with the name, so the verb lookup cannot find it.
+  const m = outcome === "failed" || outcome === "unknown" ? /^(.+) (signed in|joined from an invite)$/.exec(text) : null;
+  if (m) return `${m[1]} ${outcome === "failed" ? "could not" : "may not have"} ${m[2] === "signed in" ? "sign in" : "join from an invite"}`;
+  return untold(text, outcome);
+}
+
+function told(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details"> & { actor?: string }): string {
+  const name = NO_NAME.has(r.action) ? "" : whatOf(r).name;
+  const who = (r.actor ?? "").replace(/\s*\(.*\)$/, "");
+  if (r.action === "sign_in") return name && name !== who ? `${name} signed in` : "Signed in";
+  if (r.action === "invite_accept") return name && name !== who ? `${name} joined from an invite` : "Joined from an invite";
   if (r.action === "audit_keep_change" && typeof r.details?.days === "number") return `Changed how long the audit log keeps records to ${keepWords(r.details.days)}`;
+  if (r.action === "assistant_setting_change" && name) return `Changed the Assistant settings: ${settingWords(name)}`;
   const label = recordActionLabel(r);
   if (!name || r.kind === "Setting") return label;
-  // "Removed a cloud account" + "prod" reads "Removed the cloud account prod".
-  if (/ an? /.test(label)) return `${label.replace(/ an? /, " the ")} ${name}`;
-  const kind = whatOf(r).kind;
-  return kind && !label.toLowerCase().includes(kind.toLowerCase()) ? `${label} ${kind.toLowerCase()} ${name}` : `${label} ${name}`;
+  const the = label.replace(/ an? /, " the ");
+  if (COLON_END.test(the)) return `${the}: ${name}`;
+  if (/ an? /.test(label)) return `${the} ${name}`;
+  if (r.app === "kubernetes") {
+    const kind = whatOf(r).kind;
+    return kind && !label.toLowerCase().includes(kind.toLowerCase()) ? `${label} ${kind.toLowerCase()} ${name}` : `${label} ${name}`;
+  }
+  return `${label}: ${name}`;
 }
 
 /** Where it happened, as quiet words: the app, or the cluster and namespace. */

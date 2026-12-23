@@ -19,7 +19,7 @@ it("lists channels as rows, marks the default and keeps the built in one fixed",
   expect(row.getByText("Default")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Make #it-alerts the default" })).toBeTruthy();
   expect(row.queryByRole("button", { name: /More for|Remove|Edit/ })).toBeNull();
-  expect(row.getByText("Never tested")).toBeTruthy();
+  expect(row.getByText("Not tested yet")).toBeTruthy();
 });
 
 it("makes another channel the default", async () => {

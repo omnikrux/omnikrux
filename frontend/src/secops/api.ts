@@ -2,6 +2,7 @@ import type { Gap } from "../design/Coverage";
 import type { ClustersApi } from "./clusters/api";
 import type { ExposureApi } from "./exposure/api";
 import type { IdentityPlace } from "./identity/api";
+import { useRef } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson } from "../api/http";
 import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanView, Severity } from "./model";
@@ -10,8 +11,8 @@ import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanVie
 export type Kind = "github" | "gitlab" | "azure";
 interface ScanApi { id: string; connection_id: string; state: "running" | "waiting" | "done" | "failed"; finished_at: string | null; resume_at: string | null; repos_total: number; repos_done: number; error: string | null }
 export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
-interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null }
-interface FindingApi { id: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null }; status: string; first_seen: string | null; fixable: boolean }
+interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null; unread?: "never" | "nothing" | "unreadable" | null }
+interface FindingApi { due?: string | null; id: string; area?: string; owner?: string | null; names_hidden?: boolean; accept_until?: string | null; closed_at?: string | null; severity: Severity; title: string; repo: { full_name: string; url?: string; default_branch?: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null; rule?: string; also?: { tool: string; rule: string; severity: Severity } | null; source_url?: string }; status: string; first_seen: string | null; fixable: boolean }
 interface FullApi extends FindingApi { accept_reason?: string | null; accept_until?: string | null; accepted_by?: string | null; why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
 interface FixPlan { id: string; can_write: boolean }
 
@@ -22,22 +23,32 @@ export const KEY = ["secops"];
 export const useConnections = () => useQuery({ queryKey: [...KEY, "connections"], queryFn: () => getJson<{ connections: ConnApi[] }>("/api/secops/connections"), select: d => d.connections, refetchInterval: 4000 });
 // Only Chosen connections need their repo list, to tick from.
 export const useConnectionRepos = (conns: ConnApi[]) => useQueries({ queries: conns.map(c => ({ queryKey: [...KEY, "conn-repos", c.id], enabled: c.mode === "chosen", queryFn: () => getJson<{ repos: RepoApi[] }>(`/api/secops/connections/${encodeURIComponent(c.id)}/repos`), select: (d: { repos: RepoApi[] }) => d.repos, refetchInterval: 4000 })) });
+// A page that failed to load asks again by itself, so it never sticks on the error.
+const retry = (q: { state: { status: string } }) => (q.state.status === "error" ? 8000 : false);
 // Only a running scan changes things by itself, so only then do these poll.
-export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: poll ? 4000 : false });
-export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean }>(`/api/secops/findings?status=${status}`), refetchInterval: poll ? 4000 : false });
-export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`) });
+export const useRepos = (poll: boolean) => useQuery({ queryKey: [...KEY, "repos"], queryFn: () => getJson<{ repos: RepoApi[] }>("/api/secops/repos"), select: d => d.repos, refetchInterval: q => (poll ? 4000 : retry(q)) });
+export const useFindings = (status: string, poll: boolean) => useQuery({ queryKey: [...KEY, "findings", status], queryFn: () => getJson<{ findings: FindingApi[]; truncated: boolean; partial?: unknown[] }>(`/api/secops/findings?status=${status}`), refetchInterval: q => (poll ? 4000 : retry(q)) });
+export const useFinding = (id: string) => useQuery({ queryKey: [...KEY, "finding", id], queryFn: () => getJson<FullApi>(`/api/secops/findings/${encodeURIComponent(id)}`), refetchInterval: retry });
 
 /** Every write refreshes everything Security shows. */
 export function useWrite<A>(run: (a: A) => Promise<unknown>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: run, onSettled: () => qc.invalidateQueries({ queryKey: KEY }) });
+  const flight = useRef<{ key: string; call: Promise<unknown> } | null>(null); // the same press twice in one moment joins the call that is running
+  const once = (a: A) => {
+    const key = JSON.stringify(a ?? null);
+    if (flight.current?.key === key) return flight.current.call;
+    const call = run(a).finally(() => { if (flight.current?.call === call) flight.current = null; });
+    flight.current = { key, call };
+    return call;
+  };
+  return useMutation({ mutationFn: once, onSettled: () => qc.invalidateQueries({ queryKey: KEY }) });
 }
 export const useScan = () => useWrite(() => postJson("/api/secops/scans", {}));
 export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; base_url?: string; token: string; mode: "all" | "chosen" }) => postJson("/api/secops/connections", b));
 export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
-export const useAccept = () => useWrite(({ id, reason, until, owner }: { id: string; reason: string; until: string; owner: string }) =>
-  (owner ? patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }) : Promise.resolve()).then(() => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until })));
+export const useAccept = () => useWrite(({ id, reason, until }: { id: string; reason: string; until: string }) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until }));
+export const useOwner = () => useWrite(({ id, owner }: { id: string; owner: string }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }));
 export const useReopen = () => useWrite((id: string) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/reopen`));
 /** Plan, then apply: the plan reads the real files, apply writes the audit record and opens the PR. */
 export const useOpenFix = () => useWrite(async (findingId: string) => {
@@ -57,18 +68,31 @@ export const placeName = (place: string, names: Map<string, string>) => place.re
 /** What a finding is about: the repo, the image, or the place in a cluster or cloud. */
 export const subject = (f: Pick<FindingApi, "repo" | "path"> & { place?: string; target?: { image?: string } }, names = new Map<string, string>()) =>
   f.repo?.full_name ?? (f.target?.image || placeName(f.place ?? "", names) || (f.path ? "(repo gone)" : ""));
+/** Inside the repo or cluster: the file and line, or the namespace and workload. */
+const spotOf = (f: FindingApi) => (f.path ? (f.line ? `${f.path}:${f.line}` : f.path) : f.target?.image ? "" : (f.place ?? "").split("/").slice(-3).join("/"));
 export const toFinding = (f: FindingApi, now: number, names?: Map<string, string>): Finding => ({
   id: f.id, severity: f.severity, title: f.title, repo: subject(f, names), path: f.path, line: f.line,
-  status: f.status, openFor: openFor(f.first_seen, now),
+  status: f.status, openFor: openFor(f.first_seen, now), area: f.area, owner: f.owner ?? null, namesHidden: !!f.names_hidden,
+  spot: spotOf(f), also: f.target?.also ?? null, ends: (f.status === "accepted" ? f.accept_until : f.closed_at) ?? null,
 });
+/** The file and line where the platform shows them: https only, built from the repo's own address. */
+export function sourceUrl(f: Pick<FindingApi, "repo" | "path" | "line">, platform: string): string | null {
+  const base = f.repo?.url?.replace(/\/$/, ""), branch = f.repo?.default_branch;
+  if (!base || !branch || !f.path || !/^https:\/\//.test(base)) return null;
+  const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+  if (platform === "GitHub") return `${base}/blob/${enc(branch)}/${enc(f.path)}${f.line ? `#L${f.line}` : ""}`;
+  if (platform === "GitLab") return `${base}/-/blob/${enc(branch)}/${enc(f.path)}${f.line ? `#L${f.line}` : ""}`;
+  if (platform === "Azure DevOps") return `${base}?path=/${enc(f.path)}&version=GB${encodeURIComponent(branch)}${f.line ? `&line=${f.line}` : ""}`;
+  return null;
+}
 export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number, names?: Map<string, string>): FindingDetail {
   const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
-  return { ...toFinding(f, now, names), platform, why: f.why, evidence: names ? placeName(f.evidence, names) : f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix,
-    accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null };
+  return { ...toFinding(f, now, names), platform, why: f.why, evidence: names ? placeName(f.evidence, names) : f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix, due: f.due ?? null, sourceUrl: sourceUrl(f, platform),
+    accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null, owner: f.owner ?? null, namesHidden: !!f.names_hidden };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
-  return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
+  return { id: r.id, name: r.full_name, platform: c ? PLATFORM[c.kind] : "", score: r.score, partly: r.state === "partly", unread: r.unread ?? null, counts: r.open ?? { critical: 0, high: 0, medium: 0, low: 0 } };
 }
 /** What the Overview's numbers rest on: every repo, connected platform and cluster, and the ones not read. */
 interface OtherSources {
