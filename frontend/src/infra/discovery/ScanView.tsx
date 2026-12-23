@@ -24,6 +24,7 @@ function Live({ scan }: { scan: Scan }) {
   return (
     <>
       <div className={styles.prog} role="progressbar" aria-label="Scan progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{ width: `${percent}%` }} /></div>
+      {!scan.running && steps.length > 0 && refused === steps.filter(s => s.status !== "not_enabled").length && <p className={base.alert} data-tone="bad" role="alert"><span>Nothing was read: every read was denied or failed.</span></p>}
       <dl className={styles.nums}>
         <div><dt>resources found{scan.running ? " so far" : ""}</dt><dd>{num(found)}</dd></div>
         <div><dt>reads finished</dt><dd>{num(finished)} of {num(steps.length)}</dd></div>
