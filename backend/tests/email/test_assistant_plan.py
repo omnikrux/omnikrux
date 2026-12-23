@@ -142,6 +142,8 @@ async def test_snooze_plans(inbox):
     }
     plan = await _plan(client, "/snooze/plan", body)
     assert plan["kind"] == "mail_snooze" and plan["after"]["back_at"] == "2030-01-02 09:00 UTC"
+    berlin = await _plan(client, "/snooze/plan", body | {"tz": "Europe/Berlin"})
+    assert berlin["after"]["back_at"] == "2030-01-02 09:00 Europe/Berlin"
     past = await _plan(client, "/snooze/plan", body | {"until": "2020-01-02T09:00:00"}, 422)
     assert past["detail"]["code"] == "time_in_past"
     assert await _state(client) == before

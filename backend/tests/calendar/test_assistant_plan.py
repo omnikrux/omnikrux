@@ -39,7 +39,7 @@ async def test_task_plans_store_nothing_and_apply_is_taken_by_the_write_route(ca
     assert [c["path"] for c in save["changes"]] == ["notes"]
     assert save["apply"]["title"] == "Renew cert" and save["apply"]["version"] == made["version"]
     move = await _plan(cal, f"/tasks/{made['id']}/move/plan", {"column": "doing"})
-    assert move["changes"] == [{"path": "column", "before": "todo", "after": "doing"}]
+    assert move["changes"] == [{"path": "column", "before": "To do", "after": "Doing"}]
     assert (await _plan(cal, f"/tasks/{made['id']}/move/plan", {"column": "todo"})).get("blocked")
     gone = await _plan(cal, f"/tasks/{made['id']}/delete/plan")
     assert gone["confirm_text"] == "Renew cert" and gone["after"] is None
@@ -221,3 +221,48 @@ async def test_a_person_who_may_not_write_is_refused(cal):
     ):
         answer = await cal.client.post(f"{API}{path}", json={}, headers=viewer)
         assert answer.status_code == 403, path
+
+
+async def test_event_save_sends_a_rule_only_when_one_is_asked(cal_two):  # noqa: F811
+    cal = cal_two
+    where = {"account_id": "acc_g", "calendar_id": "ops"}
+    made = await cal.client.post(
+        f"{API}/events",
+        json=where
+        | {
+            "event": {
+                "title": "Sync",
+                "start": "2026-12-09T10:00:00Z",
+                "end": "2026-12-09T11:00:00Z",
+                "all_day": False,
+            }
+        },
+    )
+    assert made.status_code in (200, 201), made.text
+    key = where | {"event_id": made.json()["id"]}
+
+    title = await _plan(cal, "/events/change/plan", key | {"title": "Sync up"})
+    assert not {"repeat", "until", "count", "zone"} & set(title["apply"]["event"])
+
+    refused = await _plan(cal, "/events/change/plan", key | {"repeat": "weekly"})
+    assert "scope all" in refused["blocked"][0]
+
+    weekly = await _plan(cal, "/events/change/plan", key | {"repeat": "weekly", "scope": "all"})
+    assert weekly["apply"]["event"]["repeat"] == "weekly" and weekly["apply"]["event"]["zone"]
+    assert "whole series" in weekly["warnings"][0]
+    done = await cal.client.put(f"{API}/events", json=weekly["apply"])
+    assert done.status_code == 200, done.text
+    assert "RRULE" in str(cal.google.events[key["event_id"]]) or "recurrence" in str(
+        cal.google.events[key["event_id"]]
+    )
+
+    drop = await _plan(cal, "/events/delete/plan", key | {"scope": "following"})
+    assert "every later one" in drop["warnings"][-1]
+
+    # a title change on a repeat only the form can keep goes through; asking for a rule does not
+    cal.google.events[key["event_id"]]["recurrence"] = ["RRULE:FREQ=HOURLY;COUNT=5"]
+    plain = await _plan(cal, "/events/change/plan", key | {"title": "Sync again"})
+    assert plain["changes"][0]["path"] == "title" and len(plain["changes"]) == 1
+    assert "repeat" not in plain["apply"]["event"]
+    ask = key | {"repeat": "daily", "scope": "all"}
+    assert (await _plan(cal, "/events/change/plan", ask))["blocked"]

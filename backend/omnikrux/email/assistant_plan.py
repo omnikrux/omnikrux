@@ -7,8 +7,10 @@ nothing, audits nothing and sends nothing. Mail is never sent from here: there i
 route; the answer's `apply` is the body it gets."""
 
 import asyncio
+from datetime import UTC
 from email.utils import getaddresses
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, ValidationError
@@ -58,6 +60,14 @@ def _valid(model: type[BaseModel], body: dict) -> BaseModel:
 
 def _people(value: str) -> set[str]:
     return {a.lower() for _, a in getaddresses([value or ""], strict=False) if a}
+
+
+def _at(when, tz: str | None) -> str:
+    """A time in the zone that was asked for, with the zone's name."""
+    zone = ZoneInfo(tz or "UTC")
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return f"{when.astimezone(zone):%Y-%m-%d %H:%M} {zone.key}"
 
 
 async def _names(request: Request, account_id: str, ids: list[str]) -> list[str]:
@@ -253,14 +263,14 @@ async def plan_snooze(body: dict, request: Request) -> dict:
     names = await _names(request, args.account_id, ids[:LISTED])
     return answer(
         "mail_snooze",
-        f"Snooze {len(ids)} mail{'s' if len(ids) != 1 else ''} until {due:%Y-%m-%d %H:%M} UTC",
+        f"Snooze {len(ids)} mail{'s' if len(ids) != 1 else ''} until {_at(due, args.tz)}",
         {
             "app": "email",
             "account": address,
             "name": names[0] if len(ids) == 1 else f"{len(ids)} mails",
         },
         None,
-        {"mails": names, "back_at": f"{due:%Y-%m-%d %H:%M} UTC"},
+        {"mails": names, "back_at": _at(due, args.tz)},
         affects={"mails": len(ids)},
         apply={
             "account_id": args.account_id,
@@ -282,7 +292,7 @@ async def plan_unsnooze(job_id: int, request: Request) -> dict:
         "snooze_end",
         f"End the snooze of {name}",
         {"app": "email", "account": address, "name": name},
-        {"back_at": f"{job.due_at:%Y-%m-%d %H:%M} UTC"},
+        {"back_at": _at(job.due_at, job.tz)},
         {"back_at": "now"},
         affects={"mails": 1},
         confirm_text=name,

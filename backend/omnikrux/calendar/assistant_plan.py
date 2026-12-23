@@ -20,7 +20,7 @@ from omnikrux.calendar.checklists import ChecklistIn
 from omnikrux.calendar.columns import check as check_column
 from omnikrux.calendar.columns import done_key, first_key
 from omnikrux.calendar.events import DeleteIn, EditIn, event_out, lookup, refused, stamp
-from omnikrux.calendar.models import Checklist, Reminder, Shift, Window
+from omnikrux.calendar.models import BoardColumn, Checklist, Reminder, Shift, Window
 from omnikrux.calendar.providers import NOT_ORGANIZER, EventIn, ProviderError, Scope
 from omnikrux.calendar.web import Session, fail
 from omnikrux.calendar.zones import get_zone, today
@@ -58,6 +58,12 @@ def _body(model: BaseModel) -> Body:
 # -- tasks --------------------------------------------------------------------------------------
 
 
+async def _column_name(session, key: str) -> str:
+    """The board shows a column by its name; `apply` keeps the key."""
+    column = await session.get(BoardColumn, key)
+    return column.name if column else key
+
+
 def _task_view(body: tasks.TaskIn, column: str) -> dict:
     return {
         "title": body.title.strip(),
@@ -74,12 +80,17 @@ def _task_stored(task, last: str) -> dict:
     return {k: out[k] for k in ("title", "column", "due_date", "label", "notes", "steps")}
 
 
+async def _stored_named(session, task, last: str) -> dict:
+    stored = _task_stored(task, last)
+    return stored | {"column": await _column_name(session, stored["column"])}
+
+
 @router.post("/tasks/plan")
 async def plan_task_create(body: Body, session: Session) -> dict:
     """What `POST /tasks` would add."""
     data = _merged(tasks.TaskIn, {}, body)
     column = await check_column(session, data.column) if data.column else await first_key(session)
-    view = _task_view(data, column)
+    view = _task_view(data, await _column_name(session, column))
     return answer(
         "task_create",
         f"Add task {view['title']}",
@@ -104,8 +115,8 @@ async def plan_task_save(task_id: str, body: Body, session: Session) -> dict:
         "task_save",
         f"Change task {task.title}",
         {"kind": "task", "id": task.id, "name": task.title},
-        _task_stored(task, last),
-        _task_view(data, column),
+        await _stored_named(session, task, last),
+        _task_view(data, await _column_name(session, column)),
         base_version=task.version,
         apply=_body(data),
     )
@@ -123,12 +134,13 @@ async def plan_task_move(task_id: str, body: MoveIn, session: Session) -> dict:
     await check_column(session, body.column)
     if task.lane == body.column:
         return _blocked("The task is in that column already.")
+    to = await _column_name(session, body.column)
     return answer(
         "task_move",
-        f"Move task {task.title} to {body.column}",
+        f"Move task {task.title} to {to}",
         {"kind": "task", "id": task.id, "name": task.title},
-        {"column": task.lane},
-        {"column": body.column},
+        {"column": await _column_name(session, task.lane)},
+        {"column": to},
         base_version=task.version,
     )
 
@@ -147,7 +159,7 @@ async def plan_task_delete(task_id: str, session: Session) -> dict:
         "task_delete",
         f"Delete task {task.title}",
         {"kind": "task", "id": task.id, "name": task.title},
-        _task_stored(task, last),
+        await _stored_named(session, task, last),
         None,
         base_version=task.version,
         affects={"reminders_removed": reminders},
@@ -225,9 +237,15 @@ async def plan_window_delete(window_id: str, session: Session) -> dict:
 # -- on-call shifts -----------------------------------------------------------------------------
 
 
-def _shift_view(row: Shift) -> dict:
+async def _shift_view(session, row: Shift) -> dict:
     out = oncall.shift_out(row)
-    return {k: out[k] for k in ("name", "role", "override_of", "starts_at", "ends_at")}
+    view = {k: out[k] for k in ("name", "role", "override_of", "starts_at", "ends_at")}
+    if row.override_of:  # whose shift it covers, and when, not an id
+        base = await session.get(Shift, row.override_of)
+        if base is not None:
+            was = oncall.shift_out(base)
+            view["override_of"] = f"{was['name']}, {was['starts_at']} to {was['ends_at']}"
+    return view
 
 
 @router.post("/oncall/plan")
@@ -241,7 +259,11 @@ async def plan_shift_create(body: Body, session: Session) -> dict:
         f"Add on-call: {label}",
         {"kind": "oncall", "id": None, "name": label},
         None,
-        {"shifts": [{"id": f"new{i + 1}", **_shift_view(r)} for i, r in enumerate(rows)]},
+        {
+            "shifts": [
+                {"id": f"new{i + 1}", **await _shift_view(session, r)} for i, r in enumerate(rows)
+            ]
+        },
         affects={"shifts_added": len(rows)},
         apply=_body(data),
     )
@@ -254,10 +276,11 @@ async def plan_shift_save(shift_id: str, body: Body, session: Session) -> dict:
     stored = oncall.shift_out(row)
     data = _merged(oncall.ShiftIn, stored, body)
     names, role = await oncall.check_shift_change(session, row, data)
+    before = await _shift_view(session, row)
     after = {
         "name": names[data.person_id],
         "role": role,
-        "override_of": row.override_of,
+        "override_of": before["override_of"],
         "starts_at": data.starts_at.isoformat().replace("+00:00", "Z"),
         "ends_at": data.ends_at.isoformat().replace("+00:00", "Z"),
     }
@@ -265,7 +288,7 @@ async def plan_shift_save(shift_id: str, body: Body, session: Session) -> dict:
         "oncall_save",
         f"Change on-call shift of {row.name}",
         {"kind": "oncall", "id": row.id, "name": row.name},
-        _shift_view(row),
+        before,
         after,
         apply=_body(data),
     )
@@ -282,7 +305,7 @@ async def plan_shift_delete(shift_id: str, session: Session) -> dict:
         "oncall_delete",
         f"Delete on-call shift of {row.name}",
         {"kind": "oncall", "id": row.id, "name": row.name},
-        _shift_view(row),
+        await _shift_view(session, row),
         None,
         affects={"overrides_removed": overrides},
         warnings=[f"The {overrides} override(s) inside it go too."] if overrides else None,
@@ -488,8 +511,15 @@ async def _held(request: Request, a: str, c: str, event_id: str):
     return info, now, None
 
 
+def _series(scope: str, verb: str) -> list[str]:
+    """Said in plain words when a change or a delete reaches more than one event."""
+    if scope == "following":
+        return [f"It {verb} this event and every later one in the series."]
+    return [f"It {verb} the whole series."] if scope == "all" else []
+
+
 @router.post("/events/change/plan")
-async def plan_event_save(body: Body, request: Request) -> dict:
+async def plan_event_save(body: Body, request: Request, session: Session) -> dict:
     """What `PUT /events` would change in an event of the person's own, that has no guests."""
     given = _merged(EventSave, {}, body)
     if given.guests is not None:
@@ -497,26 +527,49 @@ async def plan_event_save(body: Body, request: Request) -> dict:
     info, now, why = await _held(request, given.account_id, given.calendar_id, given.event_id)
     if why:
         return _blocked(why)
-    if now.repeat == "custom":
+    asked = {k: body[k] for k in ("repeat", "until", "count") if body.get(k) is not None}
+    if asked and given.scope == "this":
+        return _blocked(
+            "A repeat changes the series: ask again with scope all, or following for this and every later one."
+        )
+    if asked and now.repeat == "custom":
         return _blocked("This event repeats in a way only Calendar's own form can keep.")
     out = event_out(given.account_id, given.calendar_id, now)
-    current = {k: out[k] for k in _EVENT}
+    before = {k: out[k] for k in _EVENT}
+    current = before | (
+        dict.fromkeys(("repeat", "until", "count")) if now.repeat == "custom" else {}
+    )
     event = _event_in(current | {k: v for k, v in body.items() if k in _EVENT})
+    if asked:  # like the form: the rule goes only when it changed, with the saved zone
+        ends = ("until", "count")
+        if not any(k in asked for k in ends):  # a new repeat keeps how the stored one ends
+            asked |= {k: current[k] for k in ends if current[k] is not None}
+        send = _event_in(
+            current
+            | {k: v for k, v in body.items() if k in _EVENT and k not in ("repeat", *ends)}
+            | {"repeat": current["repeat"], "until": None, "count": None}
+            | asked
+        )
+        send = send.model_copy(update={"zone": (await get_zone(session)).key})
+    else:
+        send = event.model_copy(update={"repeat": None, "until": None, "count": None})
+    kept = {k: before[k] for k in ("repeat", "until", "count")}
+    view = _event_view(event) | (kept if now.repeat == "custom" else {})
     return answer(
         "event_save",
         f"Change event {now.title} in {info.name}",
         {"kind": "event", "id": now.id, "name": now.title, "calendar": info.name},
-        current,
-        _event_view(event),
+        before,
+        view,
         apply=EditIn(
             account_id=given.account_id,
             calendar_id=given.calendar_id,
             event_id=given.event_id,
             scope=given.scope,
             etag=now.etag,
-            event=event,
+            event=send,
         ).model_dump(mode="json", exclude_none=True),
-        warnings=None if given.scope == "this" else ["It changes more than this one event."],
+        warnings=_series(given.scope, "changes") or None,
     )
 
 
@@ -535,7 +588,8 @@ async def plan_event_delete(body: DeleteIn, request: Request) -> dict:
         None,
         affects={"scope": body.scope},
         warnings=[
-            "It is removed from the calendar at its provider and cannot be brought back here."
+            "It is removed from the calendar at its provider and cannot be brought back here.",
+            *_series(body.scope, "removes"),
         ],
         confirm_text=now.title,
     )
