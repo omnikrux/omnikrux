@@ -1,6 +1,9 @@
 /* A project's page: its sources with their filters, then dashboards and groups. Territories tokens only. */
 .page {
   max-width: 1040px;
+  width: 100%;
+  margin-inline: auto;
+  box-sizing: border-box;
   padding: 28px 28px 48px;
 }
 

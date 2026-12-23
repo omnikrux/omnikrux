@@ -125,6 +125,7 @@ describe("gate", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     await userEvent.type(await screen.findByLabelText("Username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "short-but-long-enough");
+    await userEvent.type(screen.getByLabelText("Password again"), "short-but-long-enough");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
     await screen.findByRole("alert");
     const call = f.mock.calls.find(([u]) => u === "/api/hub/setup")!;
@@ -140,11 +141,27 @@ describe("gate", () => {
     expect(screen.getByRole("img", { name: "QR code for the authenticator app" }).querySelector("svg")).toBeTruthy();
     await userEvent.type(screen.getByLabelText("Username"), "bg");
     await userEvent.type(screen.getByLabelText("Password"), "short-but-long-enough");
+    await userEvent.type(screen.getByLabelText("Password again"), "short-but-long-enough");
     await userEvent.type(screen.getByLabelText(/6-digit code/), "123456");
     await userEvent.click(screen.getByRole("button", { name: "Create account" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Use a longer password.");
     const call = f.mock.calls.find(([u]) => u === "/api/hub/setup")!;
     expect(JSON.parse(String(call[1]?.body))).toMatchObject({ code: "AAAA-BBBB-CCCC", username: "bg", totp_key: "ABCDEFGHIJKLMNOP", totp_code: "123456" });
+  });
+});
+
+describe("setup passwords", () => {
+  it("refuses two different passwords before sending anything", async () => {
+    const { f } = mount(me({ setup: "needed", user: null, grants: [] }), (url) =>
+      url === "/api/hub/setup/check" ? json(200, { totp_key: "ABCDEFGHIJKLMNOP", otpauth: "otpauth://totp/x" }) : undefined);
+    await userEvent.type(await screen.findByLabelText("Setup code"), "AAAA-BBBB-CCCC");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await userEvent.type(await screen.findByLabelText("Username"), "bg");
+    await userEvent.type(screen.getByLabelText("Password"), "long-enough-password");
+    await userEvent.type(screen.getByLabelText("Password again"), "long-enough-passwore");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The two passwords are not the same.");
+    expect(f.mock.calls.some(([u]) => u === "/api/hub/setup")).toBe(false);
   });
 });
 

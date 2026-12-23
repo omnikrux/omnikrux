@@ -1,6 +1,9 @@
 :root {
   /* The --okx- names (okx-theme.css, the brand kit as is) are the source of truth. The short names below
      are aliases so every screen picks the brand up at once, in dark and in light. */
+  /* One centring rule: overview and list pages are at most --okx-page-overview wide; reading and form pages at most --okx-page-reading (or a narrower width of their own). Both sit in the middle of the space the app has, with margin-inline: auto. Work surfaces (tables, dashboards, mail, the calendar grid) stay full width. */
+  --okx-page-overview: 1480px;
+  --okx-page-reading: 1280px;
   --bg: var(--okx-bg);
   --surf: var(--okx-surface-1);
   --surf-2: var(--okx-surface-2);

@@ -46,6 +46,6 @@
 .dlg { width: min(480px, 100%); background: var(--okx-surface-1); border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-lg); padding: 20px; display: grid; gap: 12px; }
 .dlg h3 { margin: 0; font-size: 16px; }
 .dlg label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--okx-text-muted); }
-@media (max-width: 900px) { .cols, .row { grid-template-columns: 80px 1fr; } .cols > :nth-child(n+3), .row > :nth-child(n+3) { display: none; } }
+@media (max-width: 900px) { .cols, .row { grid-template-columns: 80px minmax(0, 1fr); } .cols > :nth-child(n+3), .row > :nth-child(n+3) { display: none; } }
 .pill { justify-self: start; }
 @media (max-width: 480px) { .tabs button { flex-basis: 40%; } }
