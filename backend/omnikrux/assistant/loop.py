@@ -232,7 +232,12 @@ class Turn:
         return listed
 
     def layers(self, notes: list[str], view_reads: list[str]) -> list[dict]:
-        system = [BASE_RULES]
+        # shortcut: the docs rule is cut at its first words, move it to its own constant if the rules grow
+        system = [
+            BASE_RULES.partition("\n\nA question about OmniKrux itself")[0]
+            if self.mode == "none"
+            else BASE_RULES
+        ]  # no docs tool to call
         if self.team:
             system.append(f"Instructions from this team's admin:\n{self.team}")
         if self.mine:

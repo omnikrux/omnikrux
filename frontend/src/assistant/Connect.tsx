@@ -64,7 +64,8 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
       } catch (e) {
         epoch.current++; setProblem(e); setShown(null); // a 404 means someone else deleted it: the row goes away at the next read
       } finally {
-        if (--pending.current === 0) { setSaving(false); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); if (!pending.current) setShown(null); }
+        if (pending.current === 1) { setSaving(false); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); if (pending.current === 1) setShown(null); } // still counted while it refetches, so a render cannot reset `base`
+        pending.current--;
       }
     });
   }

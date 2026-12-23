@@ -176,7 +176,9 @@ async def mcp(request: Request):
     kind, app, spec = found
     if kind == "docs":
         text = turn.docs_tool(name, args)[0]
-        failed = '"error":' in text
+        failed = (
+            not text.startswith("<data") or '\n{"error":' in text
+        )  # a bad call comes back as plain text
     elif kind == "read":
         text = (await turn.read_tool(name, app, spec, args))[0]
         failed = not text.startswith("<data") or '\n{"error":' in text  # a failed read says so

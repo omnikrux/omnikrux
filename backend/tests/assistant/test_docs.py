@@ -55,6 +55,20 @@ async def test_the_prompt_sends_questions_to_the_guides():
     assert "docs_search" in BASE_RULES and "never invent a button" in BASE_RULES
 
 
+async def test_a_model_without_tools_is_not_told_to_call_one(asst, as_role):
+    from tests.assistant.test_turns import serve, turn
+
+    serve(asst)
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    await admin.put(
+        f"/api/assistant/providers/{pid}/models/fake-small/override", json={"tools": "none"}
+    )
+    await turn(admin, f"{pid}/fake-small")
+    system = asst.llm.seen[-1]["body"]["messages"][0]["content"]
+    assert system.startswith("You are the OmniKrux assistant") and "docs_search" not in system
+
+
 async def test_a_person_with_no_app_access_asks_the_guides(asst, as_role):
     admin = await as_role()  # the fake hub has no packs: no app tools at all
     pid = await provider(asst, admin)
@@ -95,3 +109,4 @@ async def test_an_agent_over_mcp_reads_the_guides_with_every_switch_off(asst, ag
     assert r.json()["result"]["isError"] is True
     r = await rpc(client, "tools/call", {"name": "docs_read", "arguments": {"query": "x"}})
     assert "Unknown arguments" in r.json()["result"]["content"][0]["text"]
+    assert r.json()["result"]["isError"] is True  # a bad call is not an answer
