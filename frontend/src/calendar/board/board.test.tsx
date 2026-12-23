@@ -20,6 +20,8 @@ let calls: { url: string; method: string; body?: any }[];
 let tasks: object[];
 let cols: { key: string; name: string }[] = FOUR_COLUMNS;
 let refuseColumns = 0;
+let work: object[] | "fail" = [];
+const wk = (id: string, app: string, title: string, over: object = {}) => ({ id, app, title, detail: "Why it matters", due: today, state: "open", owner: { id: "u1", name: "Pat Doe" }, mine: false, link: `#/${app}/x`, ...over });
 function serve() {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -28,6 +30,10 @@ function serve() {
     const answer = (value: unknown) => ({ ok: true, status: 200, json: async () => value, text: async () => "" }) as Response;
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
+    if (url === "/api/hub/across/work") {
+      if (work === "fail") return { ok: false, status: 502, json: async () => ({}), text: async () => "" } as Response;
+      return answer({ read_at: "", apps: [{ id: "compliance", title: "Compliance", state: "answered", why: null, partial: [], items: work }] });
+    }
     if (url.includes("/move")) return answer({});
     if (url === "/api/calendar/columns" && method === "PUT" && refuseColumns-- > 0) return { ok: false, status: 409, json: async () => ({ detail: { code: "changed", message: "The board changed." } }), text: async () => "" } as Response;
     if (url === "/api/calendar/columns") return answer(cols);
@@ -51,7 +57,7 @@ async function board() {
   return onOpenSettings;
 }
 
-beforeEach(() => { cols = FOUR_COLUMNS; localStorage.clear(); tasks = [mk("t1", "Cert renewal: api.example.com", "doing"), mk("t2", "Plain", "todo")]; serve(); });
+beforeEach(() => { work = []; cols = FOUR_COLUMNS; localStorage.clear(); tasks = [mk("t1", "Cert renewal: api.example.com", "doing"), mk("t2", "Plain", "todo")]; serve(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
 
 describe("Board", () => {
@@ -411,5 +417,45 @@ describe("Workflow editing", () => {
     await board();
     expect(await screen.findByText("1 overdue")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show older" })).toBeTruthy();
+  });
+});
+
+describe("Tasks other apps gave to people (X158)", () => {
+  it("shows them on the board with their app and owner, and refuses a drag", async () => {
+    work = [wk("w1", "compliance", "Renew the TLS policy"), wk("w2", "secops", "Fix the open port", { state: "done", mine: true })];
+    await board();
+    const card = (await screen.findByRole("button", { name: "Renew the TLS policy" })).closest("article") as HTMLElement;
+    expect(within(card).getByText("Compliance")).toBeTruthy();
+    expect(within(card).getByText("Pat Doe")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: /Move/ })).toBeNull();
+    fireEvent.dragStart(card);
+    expect((await screen.findByRole("alert")).textContent).toContain("Finish this in Compliance.");
+    const done = (await screen.findByRole("button", { name: "Fix the open port" })).closest("article") as HTMLElement;
+    expect(within(done).getByText("Security")).toBeTruthy();
+    expect(within(done).queryByText("Pat Doe")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Hide Compliance and Security tasks" }));
+    expect(screen.queryByRole("button", { name: "Renew the TLS policy" })).toBeNull();
+  });
+
+  it("opens a panel that points to the app that owns the task", async () => {
+    work = [wk("w1", "secops", "Fix the open port")];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Fix the open port" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "Open in Security" }).getAttribute("href")).toBe("#/secops/x");
+  });
+
+  it("works as before when the hub cannot answer", async () => {
+    work = "fail";
+    await board();
+    expect(await screen.findByRole("button", { name: "Plain" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Compliance and Security tasks/ })).toBeNull();
+  });
+
+  it("shows one on its due day in the month view", async () => {
+    work = [wk("w1", "compliance", "Late policy", { due: today })];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><CalendarApp onOpenSettings={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByRole("button", { name: /Compliance task: Late policy/ })).toBeTruthy();
   });
 });

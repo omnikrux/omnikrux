@@ -5,13 +5,14 @@ import { moveTask } from "../api/client";
 import { useColumns, useOlderDone } from "../api/hooks";
 import type { Column, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { APP_NAME, type WorkItem } from "../api/work";
 import ColumnsEdit from "./ColumnsEdit";
 
 const dueText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
-interface Props { tasks: TaskOut[]; today: string; shifted?: boolean; onOpen(t: TaskOut): void; onNew(column?: Column): void; onMoved(): void }
+interface Props { work?: WorkItem[]; onWork?(w: WorkItem): void; tasks: TaskOut[]; today: string; shifted?: boolean; onOpen(t: TaskOut): void; onNew(column?: Column): void; onMoved(): void }
 
-export default function Board({ tasks: recent, today, shifted, onOpen, onNew, onMoved }: Props) {
+export default function Board({ work = [], onWork, tasks: recent, today, shifted, onOpen, onNew, onMoved }: Props) {
   const needs = useNeeds("calendar", "operator", "Calendar");
   const [toast, setToast] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -21,6 +22,8 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
   const COLUMNS: [Column, string][] = (cols.data ?? []).map(c => [c.key, c.name]);
   const name = (c: Column) => COLUMNS.find(([k]) => k === c)?.[1] ?? c;
   const lastKey = COLUMNS.at(-1)?.[0];
+  // Tasks other apps gave to people: read-only cards, finished in their own app (X158).
+  const [showWork, setShowWork] = useState(true);
   const [label, setLabel] = useState<string | null>(null);
   // The board keeps open tasks and done ones of the last 30 days; older done ones come only when asked for.
   const [older, setOlder] = useState(false);
@@ -68,6 +71,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
             {labels.map(l => <button key={l} type="button" className={styles.chip} aria-pressed={active === l} onClick={() => setLabel(active === l ? null : l)}>{l}</button>)}
           </div>
         )}
+        {work.length > 0 && <button type="button" className={styles.chip} aria-pressed={showWork} onClick={() => setShowWork(!showWork)}>{showWork ? "Hide" : "Show"} Compliance and Security tasks</button>}
         {!editing && <button type="button" className={`${styles.btn} ${styles.push}`} disabled={!cols.data || !!needs} title={needs ?? undefined} onClick={() => setEditing(true)}>Edit workflow</button>}
         {!editing && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => onNew(COLUMNS[0]?.[0])}>New task</button>}
       </div>
@@ -85,7 +89,23 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                 <span>{title}</span> <span className="count">{cards.length}</span>
               </header>
               <div className={styles.bcards}>
-                {cards.length === 0 && <span className={styles.hint} style={{ padding: "0 6px" }}>Nothing here.</span>}
+                {showWork && !active && work.filter(w => (index === 0 && w.state === "open") || (index === COLUMNS.length - 1 && w.state === "done")).map(w => {
+                  const app = APP_NAME[w.app];
+                  const late = w.state === "open" && w.due !== null && w.due < today;
+                  return (
+                    <article key={w.id} data-work={w.id} className={`${styles.card} ${w.state === "done" ? styles.cardDone : ""}`} draggable onDragStart={e => { e.preventDefault(); setProblem(`Finish this in ${app}.`); }}>
+                      <div className={styles.cardTitle}>
+                        <button type="button" data-open className={styles.link} onClick={() => onWork?.(w)}>{w.title}</button>
+                      </div>
+                      <div className={styles.meta}>
+                        <span className={styles.lbl}>{app}</span>
+                        {!w.mine && <span>{w.owner.name}</span>}
+                        {w.due && (late ? <span className="okx-badge okx-badge--danger">Overdue, {dueText(w.due)}</span> : <span>Due {dueText(w.due)}</span>)}
+                      </div>
+                    </article>
+                  );
+                })}
+                {cards.length === 0 && !(showWork && !active && work.length > 0) && <span className={styles.hint} style={{ padding: "0 6px" }}>Nothing here.</span>}
                 {cards.map(t => {
                   const late = !t.done && t.due_date !== null && t.due_date < today;
                   const dueToday = !t.done && t.due_date === today;
