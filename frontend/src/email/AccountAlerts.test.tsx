@@ -28,3 +28,10 @@ describe("accountsEvery", () => {
     expect(ACCOUNTS_SLOW_MS).toBeGreaterThanOrEqual(60000);
   });
 });
+
+it("says a long wait in hours and days, not minutes", async () => {
+  const { howLong, updatedText } = await import("./AccountAlerts");
+  expect([1, 5, 59, 60, 419, 1439, 1440, 3000].map((m) => howLong(m))).toEqual(["1 minute", "5 minutes", "59 minutes", "1 hour", "7 hours", "24 hours", "1 day", "2 days"]);
+  const a = account({ status: { phase: "done", updated_at: new Date(Date.now() - 419 * 60000).toISOString(), stale: false, problem: null } });
+  expect(updatedText(a, new Date())).toBe("Updated 7 hours ago");
+});

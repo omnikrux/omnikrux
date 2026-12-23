@@ -48,8 +48,8 @@ async def test_replacing_a_message_that_is_not_a_draft_is_refused(graph_app):
     answer = await graph_app.post(
         "/api/email/drafts", data={"account_id": "acc_1", "draft_id": mid, "body": "x"}
     )
-    assert answer.status_code == 404
-    assert answer.json()["detail"]["message"] == "That draft does not exist."
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "draft_changed"
     assert mid in graph_app.graph.messages and not drafts(graph_app)
 
 
@@ -64,7 +64,7 @@ async def test_overlapping_saves_of_one_draft_leave_one_copy(graph_app):
 
     first, second = await asyncio.gather(save("one"), save("two"))
     # the second save names a draft the first already replaced: refused, never duplicated
-    assert sorted([first.status_code, second.status_code]) == [200, 404]
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
     assert len(drafts(graph_app)) == 1
 
 
@@ -119,5 +119,58 @@ async def test_resaving_over_a_draft_that_is_gone_carries_nothing(graph_app):
         "/api/email/drafts",
         data={"account_id": "acc_1", "draft_id": did, "body": "Hi", "keep": ["a.txt"]},
     )
-    assert again.status_code in (200, 404)
+    assert again.status_code in (200, 404, 409)
     assert again.status_code != 500
+
+
+def sent_headers(client):
+    from omnikrux.email.mail import parse
+
+    return parse(client.graph.sent[-1])
+
+
+async def reply_draft(client, **fields):
+    mid = client.graph.add("inbox")
+    await client.email.state.sync.sync_account("acc_1")
+    did = await draft(client, mode="reply", reply_to=mid, **fields)
+    return mid, did
+
+
+async def test_a_reply_draft_keeps_its_thread_when_reopened_and_saved_again(graph_app):
+    _, did = await reply_draft(graph_app)
+    again = await draft(graph_app, draft_id=did, body="Changed")  # reopened as a new mail
+    twice = await draft(graph_app, draft_id=again, body="Changed again")
+    answer = await graph_app.post(
+        "/api/email/send", json={"account_id": "acc_1", "draft_id": twice}
+    )
+    assert answer.status_code == 204
+    head = sent_headers(graph_app)
+    assert head["In-Reply-To"] == "<m1@example.com>" and "<m1@example.com>" in head["References"]
+
+
+async def test_a_new_mail_has_no_thread_headers_after_a_second_save(graph_app):
+    did = await draft(graph_app)
+    again = await draft(graph_app, draft_id=did, body="Changed")
+    await graph_app.post("/api/email/send", json={"account_id": "acc_1", "draft_id": again})
+    assert not sent_headers(graph_app)["In-Reply-To"]
+
+
+async def test_a_draft_of_a_mailbox_the_person_cannot_use_is_still_refused(graph_app):
+    answer = await graph_app.post(
+        "/api/email/drafts",
+        data={"account_id": "acc_other", "draft_id": "x", "body": "x"},
+    )
+    assert answer.status_code == 404
+
+
+async def test_a_second_tab_saving_over_a_replaced_draft_is_told_and_leaves_no_second_draft(
+    graph_app,
+):
+    did = await draft(graph_app)
+    await draft(graph_app, draft_id=did, body="First tab")  # replaces it
+    late = await graph_app.post(
+        "/api/email/drafts", data={"account_id": "acc_1", "draft_id": did, "body": "Second tab"}
+    )
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "draft_changed"
+    assert late.json()["detail"]["message"] == "This draft was changed in another tab."
+    assert len(drafts(graph_app)) == 1

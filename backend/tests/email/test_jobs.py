@@ -329,9 +329,11 @@ async def test_a_job_whose_draft_is_gone_fails_at_once(app, clock, fake_hub):
     assert not app.graph.sent and not await listed(app)
     (notice,) = fake_hub.notices
     assert "is gone" in notice["title"]
-    calls = len(app.graph.requests)
+    # only what the job asks for: the background sync makes requests of its own
+    asked = lambda: [r for r in app.graph.requests if did in r[1] or r[0] == "POST"]
+    calls = len(asked())
     await app.email.state.jobs.run_due()
-    assert len(app.graph.requests) == calls
+    assert len(asked()) == calls
 
 
 async def test_discard_and_send_now_say_what_happened(app, clock):
@@ -370,3 +372,163 @@ async def test_unsnoozing_by_hand_does_not_mark_the_mail_as_new(app, clock):
     assert (await app.delete(f"/api/email/snooze/{job}")).status_code == 204
     inbox = [m for m in app.graph.messages.values() if m["_folder"] == "f-inbox"]
     assert len(inbox) == 2 and all(m["isRead"] for m in inbox)
+
+
+async def change_time(client, job, at, tz="UTC"):
+    return await client.put(
+        f"/api/email/scheduled/{job}", json={"due_at": at.isoformat(), "tz": tz}
+    )
+
+
+async def test_change_time_moves_the_job_and_sends_once_at_the_new_time(app, clock):
+    did, job = await schedule(app)
+    later = NINE + timedelta(hours=3)
+    assert (await change_time(app, job, later)).json() == {"result": "changed"}
+    (row,) = await listed(app)
+    assert row["id"] == job and row["draft_id"] == did and row["due_at"].startswith("2026-12-10T12")
+    clock.t = NINE
+    await app.email.state.jobs.run_due()
+    assert not app.graph.sent
+    clock.t = later
+    await app.email.state.jobs.run_due()
+    await app.email.state.jobs.run_due()
+    assert len(app.graph.sent) == 1 and not await listed(app)
+
+
+async def test_change_time_brings_a_missed_mail_back_to_waiting(app, clock):
+    _, job = await schedule(app)
+    clock.t = NINE + timedelta(hours=2)
+    await app.email.state.jobs.run_due()
+    (row,) = await listed(app)
+    assert row["state"] == "missed" and row["reason"]
+    assert (await change_time(app, job, clock.t + timedelta(hours=1))).status_code == 200
+    (row,) = await listed(app)
+    assert row["state"] == "pending" and "reason" not in row
+
+
+async def test_change_time_refuses_the_past_and_a_mail_being_sent(app, clock):
+    _, job = await schedule(app)
+    refused = await change_time(app, job, NINE - timedelta(hours=2))
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "time_in_past"
+    await app.email.state.jobs._set(job, "sending")
+    answer = await change_time(app, job, NINE + timedelta(hours=1))
+    assert answer.json() == {"result": "running"}
+    assert (await change_time(app, 9999, NINE + timedelta(hours=1))).json() == {"result": "gone"}
+
+
+async def test_change_time_at_the_moment_it_is_due_never_gives_two_mails(app, clock):
+    for _ in range(5):
+        _ = await schedule(app)
+    clock.t = NINE
+    later = NINE + timedelta(hours=2)
+    jobs = app.email.state.jobs
+    await asyncio.gather(
+        jobs.run_due(),
+        *[change_time(app, j["id"], later) for j in await listed(app)],
+        jobs.run_due(),
+    )
+    clock.t = later
+    await jobs.run_due()
+    await jobs.run_due()
+    assert len(app.graph.sent) == 5 and not await listed(app)  # one mail for each job
+
+
+async def test_scheduling_changing_and_discarding_are_audited_without_content(app, fake_hub):
+    _, job = await schedule(app, body="Secret body")
+    await change_time(app, job, NINE + timedelta(hours=3))
+    assert (await app.delete(f"/api/email/scheduled/{job}")).json() == {"result": "discarded"}
+    records = [r for r in fake_hub.audits if r["action"].startswith("mail_schedule")]
+    assert [r["action"] for r in records] == [
+        "mail_schedule",
+        "mail_schedule_change",
+        "mail_schedule_discard",
+    ]
+    assert all(r["name"] is None and r["details"]["recipients"] >= 1 for r in records)
+    assert "Secret subject" not in str(records)  # the subject is never recorded
+    assert all(r["details"]["account"] == ADDRESS for r in records)
+    assert "a@example.com" not in str(records) and "b@example.com" not in str(
+        [r["details"] for r in records]
+    )
+    assert all(o[1]["outcome"] == "succeeded" for o in fake_hub.audit_finishes[-3:])
+
+
+async def test_taking_a_mail_off_the_schedule_is_audited(app, fake_hub):
+    _, job = await schedule(app)
+    answer = await app.delete(f"/api/email/scheduled/{job}", params={"keep_draft": "true"})
+    assert answer.json() == {"result": "unscheduled"}
+    (record,) = [r for r in fake_hub.audits if r["action"] == "mail_schedule_discard"]
+    assert record["name"] is None and record["details"]["draft_kept"] is True
+    assert "Secret subject" not in str(record)
+    assert fake_hub.audit_finishes[-1][1]["outcome"] == "succeeded"
+
+
+async def force_state(app, job, state, note=None):
+    from omnikrux.email.models import JobRow
+
+    async with app.email.state.jobs.sessions() as session, session.begin():
+        row = await session.get(JobRow, job)
+        row.state = state
+        if note is not None:
+            row.note = note
+
+
+async def test_a_failed_mail_stays_failed_when_try_again_fails(app, clock, monkeypatch):
+    _, job = await schedule(app)
+    await force_state(app, job, "failed")
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("no server")
+
+    monkeypatch.setattr("omnikrux.email.jobs.send_draft", boom)
+    with pytest.raises(RuntimeError):
+        await app.email.state.jobs.send_now(job)
+    assert (await listed(app))[0]["state"] == "failed"
+
+
+async def test_an_old_reason_never_shows_again_after_a_new_time_or_a_later_miss(app, clock):
+    _, job = await schedule(app)
+    jobs = app.email.state.jobs
+    await jobs._set(job, "missed", "It has no recipient.")
+    assert (await listed(app))[0]["reason"] == "It has no recipient."
+    assert (await change_time(app, job, NINE + timedelta(hours=1))).json() == {"result": "changed"}
+    await jobs._set(job, "missed")
+    assert "more than an hour late" in (await listed(app))[0]["reason"]
+
+
+async def test_a_mail_that_may_have_gone_out_can_be_cleared_but_never_sent(app, clock):
+    _, job = await schedule(app)
+    await force_state(app, job, "unsure")
+    row = (await listed(app))[0]
+    assert row["state"] == "missed" and row["unsure"] is True
+    answer = await app.post(f"/api/email/scheduled/{job}/send-now")
+    assert answer.json() == {"result": "running"}
+    assert (await change_time(app, job, NINE + timedelta(hours=1))).json() == {"result": "running"}
+    assert not app.graph.sent
+    assert (await app.delete(f"/api/email/scheduled/{job}?keep_draft=true")).json() == {
+        "result": "unscheduled"
+    }
+    _, other = await schedule(app)
+    await force_state(app, other, "unsure")
+    assert (await app.delete(f"/api/email/scheduled/{other}")).json() == {"result": "discarded"}
+    assert not await listed(app) and not app.graph.sent
+
+
+async def test_a_busy_job_that_frees_up_during_send_now_ends_pending(app, clock, monkeypatch):
+    from omnikrux.email.send import SendBusy
+
+    _, job = await schedule(app)
+    jobs = app.email.state.jobs
+    await force_state(app, job, "running")  # the tick holds it when send_now looks
+    claim = jobs._claim
+
+    async def freed(job_id, *args, **kwargs):
+        await force_state(app, job, "pending")  # the tick failed and put it back before the claim
+        return await claim(job_id, *args, **kwargs)
+
+    async def busy(*args, **kwargs):
+        raise SendBusy
+
+    monkeypatch.setattr(jobs, "_claim", freed)
+    monkeypatch.setattr("omnikrux.email.jobs.send_draft", busy)
+    assert await jobs.send_now(job) == "running"
+    assert (await listed(app))[0]["state"] == "pending"
