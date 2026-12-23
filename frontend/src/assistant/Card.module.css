@@ -28,6 +28,12 @@
 .changes { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
 .changes li { display: grid; gap: 4px; min-width: 0; }
 .changes .old, .changes .new { max-height: 260px; }
+.changes .diff[data-new-only] { grid-template-columns: minmax(0, 1fr); }
+.field { font-size: 12.5px; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
+.whole { margin-top: 12px; font-size: 12.5px; color: var(--ink-2); }
+.whole summary { cursor: pointer; }
+.whole summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.whole pre { margin-top: 8px; max-height: 260px; overflow: auto; font: 12px/1.4 var(--okx-font-code); }
 .block { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .text { font-family: var(--okx-font-ui); overflow-wrap: anywhere; }
 .typed { display: grid; gap: 6px; margin-top: 12px; color: var(--ink-2); font-weight: 600; }

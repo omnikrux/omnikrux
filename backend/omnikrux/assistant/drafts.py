@@ -127,6 +127,20 @@ def _compare(body: dict, was: dict, args: dict) -> list[str]:
     return sorted(found)
 
 
+@internal.get("/drafts/{draft_id}")
+async def draft_for_hub(draft_id: str, request: Request) -> dict:
+    """One draft as stored, for the hub to apply for the person's own agent (X172): the hub checks
+    whose it is, its state and times, and takes the route from the app's pack again."""
+    async with request.app.state.sessionmaker() as session:
+        d = await session.get(Draft, draft_id)
+    if d is None:
+        raise fail(404, "not_found", "No such proposal.")
+    keep = ("id", "person", "token_id", "app", "kind", "title", "args", "route", "destructive",
+            "state")  # fmt: skip
+    times = {"created_at": d.created_at.isoformat() + "Z", "expires_at": iso(d.expires_at)}
+    return {k: getattr(d, k) for k in keep} | times
+
+
 @internal.get("/attention")
 async def attention(request: Request) -> dict:
     me = identity_of(request)
