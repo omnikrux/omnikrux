@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { OpenIn } from "../../compliance/OpenIn";
 import { failure } from "../../api/http";
 import { Coverage, type Gap, type GapKind } from "../../design/Coverage";
 import { SEVERITIES } from "../model";
@@ -78,7 +79,7 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
   const rules = useRules();
   const shown = (q.data?.pages.flatMap(p => p.items) ?? []).filter(x => f.state !== "open" || x.state !== "dismissed");
   // The same thing found again and again (a token read every two minutes) is one row with a count.
-  const groups = [...shown.reduce((m, x) => { const k = [x.rule_id, x.source, x.actor, x.place.resource, x.place.cluster, x.place.namespace, x.place.account, x.state].join("\u0000"); return m.set(k, [...(m.get(k) ?? []), x]); }, new Map<string, Detection[]>()).values()];
+  const groups = [...shown.reduce((m, x) => { const k = [x.rule_id, x.source, x.actor, x.place.resource, x.place.cluster, x.place.namespace, x.place.account, x.state].join("\u0000"); return m.set(k, [...(m.get(k) ?? []), x]); }, new Map<string, Detection[]>())];
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
   // "Not dismissed" is filtered here, so an all-dismissed page must not hide the next one.
   useEffect(() => { if (f.state === "open" && !shown.length && hasNextPage && !isFetchingNextPage) void fetchNextPage(); }, [f.state, shown.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
@@ -109,8 +110,8 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
         : (
           <div>
             <div className={d.cols} aria-hidden="true"><span>Time</span><span>Detection</span><span>Source</span><span>Who</span><span>Where</span><span>State</span><span /></div>
-            <div role="list">{groups.map(g => <Row key={g[0].id} g={g} open={open === g[0].id} operator={operator} onToggle={() => setOpen(open === g[0].id ? null : g[0].id)} />)}</div>
-            <p className={s.tiny}>Showing {q.hasNextPage ? "the newest " : ""}{shown.length}{groups.length < shown.length ? ` in ${groups.length} rows` : ""}, newest first.{q.hasNextPage && <> <button className="okx-btn okx-btn--sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Show more</button></>}</p>
+            <div role="list">{groups.map(([k, g]) => <Row key={k} g={g} more={!!hasNextPage} open={open === k} operator={operator} onToggle={() => setOpen(open === k ? null : k)} />)}</div>
+            <p className={s.tiny}>Showing {q.hasNextPage ? "the newest " : ""}{shown.length}{groups.length < shown.length ? ` in ${groups.length} rows` : ""}, newest first.{groups.length < shown.length && hasNextPage && " Counts are of what is loaded."}{q.hasNextPage && <> <button className="okx-btn okx-btn--sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Show more</button></>}</p>
           </div>
         )}
       <p className={d.foot}>High and critical detections also become findings and raise a bell notice. {!operator && "You can read detections but not change their state. "}OmniKrux helps you find these. It does not stop them.</p>
@@ -121,47 +122,75 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
 /** A break point after each : / @ - so a long name wraps between words, never in the middle of one. */
 const soft = (t: string) => t.split(/(?<=[:/@-])/).flatMap((p, k) => (k ? [<wbr key={k} />, p] : [p]));
 
-function Row({ g, open, operator, onToggle }: { g: Detection[]; open: boolean; operator: boolean; onToggle: () => void }) {
+function Row({ g, more, open, operator, onToggle }: { g: Detection[]; more: boolean; open: boolean; operator: boolean; onToggle: () => void }) {
   const x = g[0], at = new Date(x.time);
   return (
     <div className={i.item} role="listitem" style={{ borderBottom: "1px solid var(--okx-border)" }}>
       <button className={d.row} aria-expanded={open} onClick={onToggle} data-hot={x.severity === "critical" && x.state === "new" ? "" : undefined} data-dim={x.state === "dismissed" ? "" : undefined}>
         <span className={d.sub}><span className={d.nw}>{at.toLocaleDateString([], { month: "short", day: "numeric" })}</span><span className={d.nw}>{at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></span>
-        <span><b style={{ fontWeight: 550, display: "block" }}>{x.rule_title}</b><Sev v={x.severity} />{g.length > 1 && <span className={d.sub}>Found {g.length} times, newest shown</span>}</span>
+        <span><b style={{ fontWeight: 550, display: "block" }}>{x.rule_title}</b><Sev v={x.severity} />{g.length > 1 && <span className={d.sub}>{more ? "At least " : "Found "}{g.length} times{more ? " in what is loaded" : ""}, newest shown</span>}</span>
         <span className={d.sub}>{SOURCE_NAME[x.source]}</span>
         <span className={d.mono}>{soft(x.actor ?? "unknown")}</span>
         <span><span className={d.mono}>{soft(x.place.resource ?? "")}</span><span className={d.sub}>{where(x.place)}</span></span>
         <span className={d.pill} data-t={x.state === "new" ? "info" : ""}>{STATE_NAME[x.state]}</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
       </button>
-      {open && <Detail x={x} ids={g.map(y => y.id)} operator={operator} />}
+      {open && <Detail g={g} more={more} operator={operator} />}
     </div>
   );
 }
 
-function Detail({ x, ids, operator }: { x: Detection; ids: string[]; operator: boolean }) {
+const DONE: Record<DetState, string> = { looked: "marked as looked at", dismissed: "dismissed", new: "reopened" };
+const BATCH = 5;
+
+function Detail({ g, more, operator }: { g: Detection[]; more: boolean; operator: boolean }) {
+  const [pick, setPick] = useState<string | null>(null);
+  const [run, setRun] = useState<{ done: number; msg: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const x = g.find(y => y.id === pick) ?? g[0];
   const q = useDetection(x.id);
   const set = useSetState();
   const f = q.data;
-  const btn = (state: DetState, label: string, ghost = false) => <button className={`okx-btn okx-btn--sm${ghost ? " okx-btn--ghost" : ""}`} disabled={!operator || set.isPending} title={operator ? undefined : "Only a Security Operator changes the state"} onClick={() => void Promise.all(ids.map(id => set.mutateAsync({ id, state }))).catch(() => undefined)}>{label}</button>;
-  if (q.error) return <p className={s.err} role="alert">{failure(q.error)}</p>;
+  // Writes go out a few at a time, so a failure is counted per event and never lost behind the last one.
+  const change = async (state: DetState) => {
+    setBusy(true); setRun({ done: 0, msg: null });
+    const bad: string[] = []; let ok = 0;
+    for (let n = 0; n < g.length; n += BATCH) {
+      await Promise.all(g.slice(n, n + BATCH).map(y => set.mutateAsync({ id: y.id, state }).then(() => { ok++; }, e => { bad.push(failure(e)); })));
+      setRun({ done: ok + bad.length, msg: null });
+    }
+    setBusy(false);
+    setRun(bad.length ? { done: g.length, msg: g.length === 1 ? bad[0] : `${ok} of ${g.length} were ${DONE[state]}. ${bad.length} were not: ${[...new Set(bad)].join("; ")} Try again.` } : null);
+  };
+  const btn = (state: DetState, label: string, ghost = false) => <button className={`okx-btn okx-btn--sm${ghost ? " okx-btn--ghost" : ""}`} disabled={!operator || busy} title={operator ? undefined : "Only a Security Operator changes the state"} onClick={() => void change(state)}>{label}</button>;
+  const list = g.length > 1 && (
+    <div role="group" aria-label="Every time it was found">
+      <h4>Found {more ? "at least " : ""}{g.length} times{more ? " in what is loaded" : ""}</h4>
+      <p className={d.sub}>First seen {when(g[g.length - 1].time)}, last seen {when(g[0].time)}. They share a rule, a source, who and where, but the event itself can differ. Pick one to read it.</p>
+      <div className={d.acts} style={{ flexWrap: "wrap" }}>{g.map(y => <button key={y.id} type="button" className="okx-chip" aria-pressed={y.id === x.id} onClick={() => setPick(y.id)}>{when(y.time)}{y.finding_id ? ", a finding" : ""}</button>)}</div>
+    </div>
+  );
+  if (q.error) return <><p className={s.err} role="alert">{failure(q.error)}</p>{list}</>;
   if (!f) return <p role="status" className={s.tiny} style={{ padding: 12 }}>Loading...</p>;
   const fields = Object.entries(f.fields).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n").slice(0, 3000);
   const high = f.severity === "critical" || f.severity === "high";
+  const found = g.filter(y => y.finding_id).length;
   return (
     <div className={d.det}>
       <div className={d.stack}>
+        {list}
         <div><h4>Why this matters</h4><p>{f.why}</p></div>
         <div><h4>What to check</h4><p>{f.check}</p></div>
         <div><h4>Event as read from {SOURCE_NAME[f.source]}</h4><pre className={d.pre}>{fields || "No fields were kept."}</pre></div>
       </div>
       <div className={d.stack}>
-        {ids.length > 1 && <span className={d.sub}>Found {ids.length} times. A state change applies to all of them.</span>}
+        {g.length > 1 && <span className={d.sub}>A state change applies to all {g.length}{more ? " loaded" : ""}{more ? ", not to older ones not loaded yet" : ""}.{found > 0 && ` ${found} of them ${found === 1 ? "is a finding" : "are findings"}.`}</span>}
         <dl className={d.dl}><dt>Time</dt><dd>{when(f.time)}</dd><dt>Who</dt><dd className={d.mono}>{f.actor ?? "unknown"}</dd><dt>Where</dt><dd>{where(f.place)}</dd><dt>Resource</dt><dd className={d.mono}>{f.place.resource ?? "none"}</dd><dt>Rule</dt><dd>{f.rule_title}</dd></dl>
         {f.finding_id ? <div className={d.box}><span><b>Also a finding.</b> A bell notice was raised for it.</span><div><a className="okx-btn okx-btn--sm" href={`#/secops/finding/${encodeURIComponent(f.finding_id)}`}>Open finding</a></div></div>
           : <span className={d.sub}>{high ? "The finding for this detection is made on the next read." : "Medium and low detections stay on this page. They do not become findings or notices."}</span>}
         <div className={d.acts}>{f.state !== "looked" && btn("looked", "Mark as looked at")}{f.state !== "dismissed" ? btn("dismissed", "Dismiss", true) : btn("new", "Reopen")}</div>
-        {set.error && <p className={s.err} role="alert">{failure(set.error)}</p>}
+        {busy && run && <p className={s.tiny} role="status">Working, {run.done} of {g.length} done.</p>}
+        {!busy && run?.msg && <p className={s.err} role="alert">{run.msg}</p>}
       </div>
     </div>
   );
@@ -221,8 +250,8 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
   const audit = (id: string) => rows.find(r => r.key === `k8saudit:${id}`);
   const row = dlg ? rows.find(r => r.key === dlg.key) : undefined;
   const has = (src: DetSource) => general.some(r => r.source === src);
-  const link = (name: string, note: string, action: string, href: string) => (
-    <div className={d.sx}><span><b style={{ fontWeight: 550, display: "block" }}>{name}</b><span className={d.sub}>{note}</span></span><span><span className={d.pill}>Not connected</span></span><span className={d.sub}>No read yet</span><span className={d.sub}><a href={href}>{action}</a></span></div>
+  const link = (name: string, note: string, action: string, app: string, href: string) => (
+    <div className={d.sx}><span><b style={{ fontWeight: 550, display: "block" }}>{name}</b><span className={d.sub}>{note}</span></span><span><span className={d.pill}>Not connected</span></span><span className={d.sub}>No read yet</span><span className={d.sub}><OpenIn app={app} href={href}>{action}</OpenIn></span></div>
   );
   return (
     <>
@@ -231,11 +260,11 @@ function Sources({ rows, error, admin }: { rows?: SourceRow[]; error: unknown; a
         <div key={r.key} className={d.sx} data-bad={r.error ? "" : undefined}>
           <span><b style={{ fontWeight: 550, display: "block" }}>{r.source === "omnikrux" ? SOURCE_NAME.omnikrux : `${SOURCE_NAME[r.source]}, ${r.place}`}</b><span className={d.sub}>{r.error ?? (r.source === "omnikrux" ? "Always on, built in." : "Read from the " + (r.source === "events" ? "Kubernetes" : "Cloud") + " app.")}</span></span>
           <span><Pill row={r} /></span><span className={d.sub}>{r.last_read_at ? `Last read ${when(r.last_read_at)}` : "No read yet"}</span>
-          <span className={d.sub}>{r.source === "omnikrux" ? "Built in" : <a href={r.source === "events" ? "#/kubernetes" : "#/infra"}>Open {r.source === "events" ? "Kubernetes" : "Cloud"}</a>}</span>
+          <span className={d.sub}>{r.source === "omnikrux" ? "Built in" : <OpenIn app={r.source === "events" ? "kubernetes" : "infra"} href={r.source === "events" ? "#/kubernetes" : "#/infra"}>Open {r.source === "events" ? "Kubernetes" : "Cloud"}</OpenIn>}</span>
         </div>
       ))}
-      {!has("cloud") && link("Cloud audit logs", "No cloud account is linked in the Cloud app, or its logs cannot be read yet.", "Link in the Cloud app", "#/infra")}
-      {!has("events") && link("Kubernetes Events", "No cluster is linked in the Kubernetes app.", "Link a cluster", "#/kubernetes")}
+      {!has("cloud") && link("Cloud audit logs", "No cloud account is linked in the Cloud app, or its logs cannot be read yet.", "Link in the Cloud app", "infra", "#/infra")}
+      {!has("events") && link("Kubernetes Events", "No cluster is linked in the Kubernetes app.", "Link a cluster", "kubernetes", "#/kubernetes")}
       <h3 className={d.h3}>Falco and the API audit log, by cluster</h3>
       <p className={s.tiny} style={{ maxWidth: "80ch", margin: "0 0 12px" }}>Falco is optional. It adds alerts from inside the nodes: shells in containers, writes below system folders, sensitive files and miners. On self-run clusters it can also receive the Kubernetes API audit log through its k8saudit webhook. {admin ? "" : "Only an Admin installs Falco."}</p>
       {falcos.length === 0 ? <Empty title="No cluster for Falco yet">Security found no linked cluster to install Falco on. Link one in the Kubernetes app first. The number on the Clusters menu counts findings, not clusters.</Empty> : falcos.map(r => {
