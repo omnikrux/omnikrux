@@ -110,11 +110,12 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
     const style: CSSProperties = { left: `${p.left}%`, width: `${p.width}%`, top: row * ROW + 6 };
     const cl = `${css.bar} ${cls} ${p.cl ? css.cl : ""} ${p.cr ? css.cr : ""} ${p.narrow ? css.n : ""}`;
     const right = p.left + p.width > 70;
+    const inside = p.narrow ? (spill ? null : short) : body; // a name written beside the bar is not written inside it too
     return [
       onClick
-        ? <button key={key} type="button" className={cl} style={style} aria-label={label} title={label} onClick={e => onClick(e.currentTarget)} {...extra}>{p.narrow ? short : body}</button>
-        : <span key={key} className={cl} style={style} role="img" aria-label={label} title={label}>{p.narrow ? short : body}</span>,
-      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 6px)` } : { left: `calc(${p.left + p.width}% + 6px)` }) }}>{spill}</span> : null,
+        ? <button key={key} type="button" className={cl} style={style} aria-label={label} title={label} onClick={e => onClick(e.currentTarget)} {...extra}>{inside}</button>
+        : <span key={key} className={cl} style={style} role="img" aria-label={label} title={label}>{inside}</span>,
+      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 6px)` } : { left: `calc(${p.left + p.width}% + 14px)` }) }}>{spill}</span> : null,
     ];
   };
   const shiftBar = (s: ShiftOut, row: number) => {

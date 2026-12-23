@@ -255,6 +255,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
 
   // Tasks, checklists, rota and windows are Calendar's own: their changes never wait on a calendar server.
   const refresh = () => client.invalidateQueries({ queryKey: ["calendar"], predicate: q => q.queryKey[1] !== "events" });
+  // A dismissed notice goes at once; if the server refuses it comes back with the reason. A second press finds it gone, so nothing is sent twice.
+  const [gone, setGone] = useState<string[]>([]);
+  const dismiss = (id: string, run: () => Promise<unknown>) => {
+    setGone(g => [...g, id]);
+    void run().then(refresh).catch(err => { setGone(g => g.filter(x => x !== id)); setNotice({ text: `The notice is back, it could not be dismissed. ${failure(err)}`, tone: "bad" }); });
+  };
   // An event save changes the events, its reminder and the notices, nothing else: the other lists are not asked again.
   // The open event's own rule is marked old but not asked again: after "this and following" its key no longer exists.
   const refreshEvents = () => { void client.invalidateQueries({ queryKey: ["calendar", "event-rule"], refetchType: "none" }); return client.invalidateQueries({ queryKey: ["calendar"], predicate: q => ["events", "reminder", "status"].includes(q.queryKey[1] as string) }); };
@@ -405,13 +411,13 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           </aside>
           <div className={`${styles.island} ${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
             <div className={styles.alerts}>
-              {status.data?.dropped.map(d => (
-                <div key={d.id} className={styles.alert} data-tone="warn"><div>{d.text}</div><button type="button" className={styles.btn} onClick={() => void dismissDropped(d.id).then(refresh).catch(err => setNotice({ text: failure(err), tone: "bad" }))}>Dismiss</button></div>
+              {status.data?.dropped.filter(d => !gone.includes(d.id)).map(d => (
+                <div key={d.id} className={styles.alert} data-tone="warn"><div>{d.text}</div><button type="button" className={styles.btn} onClick={() => dismiss(d.id, () => dismissDropped(d.id))}>Dismiss</button></div>
               ))}
-              {status.data?.reminder_problems.map(r => (
+              {status.data?.reminder_problems.filter(r => !gone.includes(r.id)).map(r => (
                 <div key={r.id} className={styles.alert} data-tone="bad" role="alert">
                   <div><b>A reminder could not be sent</b>{r.message ?? "No channel took it."} It was for: {r.title}.</div>
-                  <button type="button" className={styles.btn} onClick={() => void reminderSeen(r.id).then(refresh).catch(err => setNotice({ text: failure(err), tone: "bad" }))}>Dismiss</button>
+                  <button type="button" className={styles.btn} onClick={() => dismiss(r.id, () => reminderSeen(r.id))}>Dismiss</button>
                 </div>
               ))}
               {events.data && calendars.length === 0 && (

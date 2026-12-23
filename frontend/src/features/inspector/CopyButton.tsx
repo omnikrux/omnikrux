@@ -32,7 +32,7 @@ export function CopyButton({ text, className, label = "Copy" }: { text: string; 
       onClick={copy}
       title={state === "failed" ? "The browser didn't allow the clipboard. Select the text and copy it instead." : undefined}
     >
-      <span aria-live="polite"><Swap face={state} faces={{ idle: label, copied: "Copied", failed: "Couldn't copy" }} /></span>
+      <span aria-live="polite"><Swap face={state} faces={{ idle: label, copied: "Copied", ...(state === "failed" ? { failed: "Couldn't copy" } : {}) }} /></span>
     </button>
   );
 }

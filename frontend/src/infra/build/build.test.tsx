@@ -357,6 +357,18 @@ describe("cloud settings", () => {
     expect(screen.queryByText(/Last read/)).toBeNull();
     expect(screen.queryByText(/could not be read/)).toBeNull();
   });
+  it("moves the watch switch at once and puts it back, with the reason, when the server refuses", async () => {
+    routes["GET /api/infra/drift/settings"] = () => [200, settings];
+    routes["PUT /api/infra/drift/settings"] = () => [403, { detail: { code: "denied", message: "Only an admin changes this." } }];
+    show();
+    const box = (await screen.findByRole("switch", { name: "Watch the activity log for changes" })) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(box.checked).toBe(false); // before any answer
+    expect(await screen.findByText(/The switch went back\. Only an admin changes this\./)).toBeTruthy();
+    await waitFor(() => expect(box.checked).toBe(true));
+    expect(sent("PUT", "/api/infra/drift/settings")).toHaveLength(1);
+  });
   it("drops the checking line once the round is over", async () => {
     routes["GET /api/infra/drift/settings"] = () => [200, { ...settings, checking: true }];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
