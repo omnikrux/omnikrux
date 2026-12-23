@@ -17,6 +17,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The old code knows only waiting drafts: an applied or dismissed one must not come back as waiting.
+    op.execute("DELETE FROM assistant_drafts WHERE state != 'waiting'")
     with op.batch_alter_table("assistant_drafts") as batch:
         for column in ("next_step", "route", "made", "state"):
             batch.drop_column(column)

@@ -51,7 +51,7 @@ SWITCH = "Settings, Assistant, Connect your own agent: this agent's Prepare chan
 WITH_CHANGES = f"""
 
 Changes over this connection: a change tool prepares a draft and answers its id. Tell the person \
-to review and apply it in OmniKrux ({REVIEW}) Then ask {STATUS} with that id. Once it is applied, \
+to review and apply it. {REVIEW} Then ask {STATUS} with that id. Once it is applied, \
 go on with the next step; if it was dismissed or expired, ask the person before preparing it again."""
 NO_CHANGES = f"""
 
@@ -133,7 +133,10 @@ class McpTurn(Turn):
     def instructions(self, groups: list[str]) -> str:
         if self.operator:
             return BASE_RULES + WITH_CHANGES
-        return BASE_RULES + (NO_CHANGES if CHANGES not in groups else NOT_ALLOWED)
+        # The role first: turning the switch on would give a person who only reads nothing.
+        return BASE_RULES + (
+            NOT_ALLOWED if not can(self.me, "assistant", "operator") else NO_CHANGES
+        )
 
     async def status(self, args: dict) -> tuple[str, bool]:
         """A draft's state, for this person's own drafts only (anyone else's reads as unknown)."""

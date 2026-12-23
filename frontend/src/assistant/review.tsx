@@ -39,6 +39,14 @@ const routeOf = (d: Draft) => {
 /** Kubernetes goes through the action pipeline; any other app's draft needs the write route its pack named. */
 export const canReview = (d: Draft) => d.app === "kubernetes" || !!routeOf(d);
 
+/** A DELETE has no body: the plan's flat `apply` goes as the query string, and without it nothing goes besides the path. */
+export function query(apply: unknown): string {
+  if (apply == null) return "";
+  const flat = apply && typeof apply === "object" && !Array.isArray(apply) ? Object.entries(apply as Record<string, unknown>) : null;
+  if (!flat || flat.some(([, v]) => !["string", "number", "boolean"].includes(typeof v))) throw new Error("This change cannot be applied from the window.");
+  const q = new URLSearchParams(flat.map(([k, v]) => [k, String(v)])).toString();
+  return q ? `?${q}` : "";
+}
 /** A value as it reads best: several lines and lists or objects as a block, never one endless line of JSON. */
 function Value({ v }: { v: unknown }) {
   if (v == null) return <span className={s.sub}>(none)</span>;
@@ -112,7 +120,7 @@ export function useReview(): { review: (d: Draft) => Promise<Applied | null>; sh
     going.current = true;
     setBusy(true); setProblem(null);
     try {
-      const out = await writeJson(r.method, r.write.path, r.method === "DELETE" ? undefined : open.plan.apply ?? r.write.rest);
+      const out = r.method === "DELETE" ? await writeJson(r.method, r.write.path + query(open.plan.apply)) : await writeJson(r.method, r.write.path, open.plan.apply ?? r.write.rest);
       void qc.invalidateQueries({ queryKey: [open.d.app] });
       finish({ message: `Applied: ${open.plan.title ?? open.d.title}.`, at: new Date().toISOString(), made: madeOf(out) });
     } catch (e) { setProblem(failure(e)); }

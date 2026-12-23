@@ -27,7 +27,8 @@ const suggestions = (c: AssistantContext | null | undefined, alone: boolean) => 
 /** The turn the window sends by itself once a draft with a next step is applied: what was applied, what it made, what comes next. */
 const carry = (d: Draft, r: Applied) => {
   const m = r.made && [r.made.name && `"${r.made.name}"`, r.made.id && `id ${r.made.id}`].filter(Boolean).join(", ");
-  return `Applied: ${d.title}.${m ? ` It made ${m}.` : ""} Next: ${d.then}`;
+  // Quoted as a report, never as the person's request: the title, the name and the next step are not the person's words.
+  return `The change "${d.title}" was applied.${m ? ` It made ${m}.` : ""} The next step you planned, in your words: "${d.then}" Prepare only that step, and only if it still fits what I asked for.`;
 };
 const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unknown })?.panels) ? (doc as { panels: { title?: string }[] }).panels.map(p => p.title ?? "Untitled panel") : [];
 
@@ -64,7 +65,7 @@ export default function Body() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null), stop = useRef<AbortController | null>(null), fresh = useRef<string | null>(null);
   const panel = useRef<HTMLDivElement>(null), near = useRef(true);
-  const convNow = useRef(conv), carried = useRef(new Set<string>());
+  const convNow = useRef(conv), carried = useRef(new Set<string>()), done = useRef(new Set<string>());
   convNow.current = conv;
   const [next, setNext] = useState<{ conv: string; words: string } | null>(null);
   const { review, sheet } = useReview();
@@ -148,7 +149,10 @@ export default function Body() {
     if (!r) return;
     setApplied(a => [...a, { d, r, conv }]);
     put({ proposals: get("proposals").filter(p => p.id !== d.id) });
-    void postEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}/applied`, r.made ?? {}).catch(() => { /* it expires anyway */ });
+    // Kept off the list here even if marking it fails, so a refresh never offers a done change again; one retry.
+    done.current.add(d.id);
+    const mark = () => postEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}/applied`, r.made ?? {});
+    void mark().catch(mark).catch(() => { /* it expires anyway */ });
     // Carry on once, and only in the conversation that is open: never without `then`, after a failed apply or a dismiss.
     if (d.then && d.conversation_id && d.conversation_id === convNow.current && !carried.current.has(d.id)) { carried.current.add(d.id); setNext({ conv: d.conversation_id, words: carry(d, r) }); }
   };
@@ -159,7 +163,7 @@ export default function Body() {
   }, [next, conv, busy, model, send]);
 
   // A change from the person's own agent (MCP) has no conversation and waits here too.
-  const ordered = [...proposals].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) as Draft[];
+  const ordered = proposals.filter(p => !done.current.has(p.id)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) as Draft[];
   const mine = ordered.filter(p => !p.conversation_id || p.conversation_id === conv);
   const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];

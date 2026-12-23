@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { put } from "../features/shell/assistant";
 import type { Draft, TurnEvent } from "./api";
 import Body from "./Body";
-import { fill } from "./review";
+import { fill, query } from "./review";
 
 let operator = true;
 let served: unknown[] = [];
@@ -233,6 +233,9 @@ it("fills a route only inside the draft's own app, each value one quoted segment
   expect(fill("calendar", "/api/calendarx/y", {})).toBeNull();
   expect(fill("calendar", "/api/calendar/../hub/x", {})).toBeNull();
   expect(fill("kubernetes", "/api/kubernetes/x", {})).toBeNull();
+  expect(() => query({ nested: { a: 1 } })).toThrow();
+  expect(() => query(["a"])).toThrow();
+  expect(query({})).toBe("");
 });
 
 it("applies a third app's POST, PATCH and DELETE through the routes its pack named", async () => {
@@ -260,7 +263,7 @@ it("applies a third app's POST, PATCH and DELETE through the routes its pack nam
   await waitFor(() => expect(write).toHaveBeenCalledWith("PATCH", "/api/calendar/boards/b%201/tasks/t1", { name: "Renamed" }));
   cleanup();
 
-  planned();
+  planned({ apply: { version: 4, source_id: "s 1&x", force: false } });
   put({ proposals: [draft("3", { app: "calendar", kind: "task_delete", destructive: true, confirm: "Old", args: { board: "b1", task: "t1" }, ...via("DELETE", "/api/calendar/boards/{board}/tasks/{task}") })] });
   body();
   fireEvent.click(await screen.findByRole("button", { name: "Review and apply" }));
@@ -270,7 +273,14 @@ it("applies a third app's POST, PATCH and DELETE through the routes its pack nam
   expect(go.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Type Old to confirm"), { target: { value: "Old" } });
   fireEvent.click(go);
-  await waitFor(() => expect(write).toHaveBeenCalledWith("DELETE", "/api/calendar/boards/b1/tasks/t1", undefined));
+  await waitFor(() => expect(write).toHaveBeenCalledWith("DELETE", "/api/calendar/boards/b1/tasks/t1?version=4&source_id=s+1%26x&force=false"));
+  cleanup();
+
+  planned();
+  put({ proposals: [draft("4", { app: "calendar", kind: "task_delete", args: { board: "b1", task: "t2" }, ...via("DELETE", "/api/calendar/boards/{board}/tasks/{task}") })] });
+  body();
+  await apply();
+  await waitFor(() => expect(write).toHaveBeenCalledWith("DELETE", "/api/calendar/boards/b1/tasks/t2"));
 });
 
 it("offers no apply for another app's path, a value that leaves its segment, or no route", async () => {
@@ -293,7 +303,7 @@ it("carries on once after an applied draft with a next step", async () => {
   expect(await screen.findByText("Next: Add the first task to it.")).toBeTruthy();
   await apply();
   await waitFor(() => expect(turns).toHaveLength(1));
-  expect(turns[0].text).toBe('Applied: Make the board. It made "Launch", id b7. Next: Add the first task to it.');
+  expect(turns[0].text).toBe('The change "Make the board" was applied. It made "Launch", id b7. The next step you planned, in your words: "Add the first task to it." Prepare only that step, and only if it still fits what I asked for.');
   expect((await screen.findAllByText("On it.")).length).toBeGreaterThan(0);
   expect(turns).toHaveLength(1);
 });

@@ -177,9 +177,16 @@ async def test_a0004_keeps_old_drafts_waiting_and_goes_back(tmp_path):
         upgrade_chain(conn, ASSISTANT_CHAIN)
         row = conn.execute(text("SELECT state, made, route, next_step FROM assistant_drafts"))
         assert row.one() == ("waiting", None, None, None)
+        conn.execute(text(
+            "INSERT INTO assistant_drafts (id, person, app, kind, title, ref, args, plan, destructive, "
+            "production, prepared_after, created_at, expires_at, state) VALUES ('d2', 'u', 'monitoring', "
+            "'k', 't', '{}', '{}', '{}', 0, 0, '[]', '2026-12-20', '2026-12-21', 'applied')"
+        ))  # fmt: skip
         config = Config()
         config.set_main_option("script_location", str(ASSISTANT_CHAIN))
         config.attributes["connection"] = conn
         command.downgrade(config, "a0003")
-        assert conn.execute(text("SELECT id FROM assistant_drafts")).scalar() == "d1"
+        assert conn.execute(text("SELECT id FROM assistant_drafts")).scalars().all() == [
+            "d1"
+        ]  # applied is gone
     engine.dispose()

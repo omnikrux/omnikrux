@@ -130,7 +130,7 @@ class Change(_Strict):
     # Outside Kubernetes (whose changes run through the action pipeline): without it, the draft
     # is shown but can't be applied.
     apply: Apply | None = None
-    destructive: bool  # true: the person types `confirm` before it applies (D28)
+    destructive: bool  # true: the person types the object's name (or the plan's `confirm_text`) before it applies (D28)
 
     @field_validator("args_schema")
     @classmethod
