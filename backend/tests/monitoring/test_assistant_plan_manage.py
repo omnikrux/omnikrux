@@ -163,3 +163,29 @@ async def test_project_and_group_plans_store_nothing(monitoring_app, linked_proj
     assert old.status_code == 409
 
     assert await _all_state(http, app) == before
+
+
+def test_every_apply_in_the_pack_is_a_real_write_route():
+    from omnikrux.monitoring.assistant_pack import PACK
+
+    real = {(m, r.path) for r in router.routes for m in r.methods}
+    for change in PACK["changes"]:
+        assert (change["apply"]["method"], change["apply"]["path"]) in real, change["kind"]
+    deletes = {c["kind"] for c in PACK["changes"] if c["destructive"]}
+    assert deletes == {"dashboard_delete", "alert_rule_delete"}
+
+
+async def test_one_answer_names_every_missing_dashboard_field(monitoring_app, linked_project):
+    http, _ = monitoring_app
+    got = await http.post(
+        f"{API}/dashboards/plan",
+        json={
+            "owner_kind": "project",
+            "owner_id": linked_project.project_id,
+            "spec": {"panels": [{"type": "stat"}]},
+        },
+    )
+    assert got.status_code == 422
+    text = got.text
+    for field in ("schemaVersion", "title", "panels[0].id", "panels[0].layout", "queries"):
+        assert field in text, field
