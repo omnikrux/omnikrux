@@ -26,7 +26,7 @@ export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing:
   return (
     <section className={`${styles.island} ${styles.tile} ${styles.svc}`} aria-labelledby="infra-grid">
       <h2 id="infra-grid">Services and environments <small>{plural(o.totals.services, "service")}, {plural(o.totals.environments, "environment")}, suggested from tags</small></h2>
-      {empty ? <p className={styles.hint}>{syncing ? "This fills in as each account finishes syncing." : "No resources found yet."}</p> : (
+      {empty ? <p className={styles.hint}>{syncing ? "This fills in as each account finishes syncing." : o.accounts.length > 0 && o.accounts.every(a => a.state === "failed" || a.state === "never") ? "Nothing has been read yet, so this is not a finding that the account is empty." : "No resources found yet."}</p> : (
         <div className={styles.scrollX}>
           <div className={styles.mx} style={{ gridTemplateColumns: `minmax(108px, 140px) repeat(${environments.length}, minmax(100px, 1fr))` }}>
             <span className={styles.sn} />
@@ -76,6 +76,15 @@ export function Grid({ o, syncing, onSearch, onCanvas }: { o: Overview; syncing:
   );
 }
 
+/** One word for each state: syncing, not synced yet, last try failed, updated. */
+function statusText(a: Account, syncing: boolean, now: Date) {
+  const phase = a.phase ?? "starting";
+  if (syncing) return a.error ? `Syncing again, the last try failed: ${phase}` : `Syncing: ${phase}`;
+  if (a.state === "failed") return a.updated_at ? `Last try failed. Last good sync ${ago(a.updated_at, now)}` : "Not synced yet, the last try failed";
+  if (a.state === "never" || !a.updated_at) return "Not synced yet";
+  return `Updated ${ago(a.updated_at, now)}${a.current ? "" : ", not current"}`;
+}
+
 function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: boolean; onRefresh(id: string): void }) {
   const syncing = a.state === "syncing";
   const operator = useCan("infra", "operator");
@@ -86,10 +95,9 @@ function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: 
         {operator && <button type="button" className={`${styles.btn} ${styles.btnSm}`} disabled={syncing || busy} aria-label={`Refresh ${a.name}`} onClick={() => onRefresh(a.id)}>{syncing ? "Syncing" : "Refresh"}</button>}
       </div>
       <small className={styles.hint} data-tone={a.current ? undefined : "warn"}>
-        {syncing ? `Syncing: ${a.phase ?? "starting"}` : a.state === "never" ? "Not synced yet" : a.updated_at ? `Updated ${ago(a.updated_at, now)}` : "Never synced successfully"}
-        {!a.current && !syncing && a.state !== "never" && ", not current"}
+        {statusText(a, syncing, now)}
       </small>
-      {a.error && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b> {a.error.fix}{a.updated_at && ` Last worked ${ago(a.updated_at, now)}.`}</span></p>}
+      {a.error && !syncing && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b>{a.error.fix && !/try again/i.test(a.error.message) ? ` ${a.error.fix}` : ""}</span></p>}
       {a.notices.map(n => <p key={n.code} className={styles.alert} data-tone="info"><span>{n.message}</span>{n.link && <a href={n.link} target="_blank" rel="noopener noreferrer">Open the console</a>}</p>)}
       {a.problems.map((p, i) => <p key={i} className={styles.alert} data-tone="warn">{p}</p>)}
     </li>
@@ -108,7 +116,7 @@ export function Clouds({ o, now, refreshing, onRefresh }: { o: Overview; now: Da
         if (!list.length) return null;
         return (
           <div key={p.id} className={styles.prov}>
-            <div className={styles.provHead}><Mark provider={p.id} /><b>{p.label}</b><small className={styles.hint}>{plural(list.length, "account")}, {plural(list.reduce((n, a) => n + a.resources, 0), "resource")}</small></div>
+            <div className={styles.provHead}>{p.mark !== p.label && <Mark provider={p.id} />}<b>{p.label}</b><small className={styles.hint}>{plural(list.length, "account")}, {plural(list.reduce((n, a) => n + a.resources, 0), "resource")}</small></div>
             <ul className={styles.plain}>{list.map(a => <AccountRow key={a.id} a={a} now={now} busy={refreshing} onRefresh={onRefresh} />)}</ul>
           </div>
         );
@@ -134,15 +142,22 @@ function Removals({ snapshots }: { snapshots: NonNullable<Row["snapshots"]> }) {
 
 /** What needs a look, above the grid, riskiest first. Nothing to say means no box. */
 export function Attention({ o, now, onLook, onOpen }: { o: Overview; now: Date; onLook(code: string): void; onOpen(id: string): void }) {
-  if (!o.needs_look.length) return null;
+  // An account that is syncing again is not failing now; the row counts only the ones that are.
+  const failing = o.accounts.filter(a => a.error && a.state !== "syncing");
+  const rows = o.needs_look.flatMap(n => {
+    if (n.code !== "accounts_failing") return [n];
+    if (!failing.length) return [];
+    return [{ ...n, count: failing.length, text: `${plural(failing.length, "cloud account")} failed its last sync`, worst: failing.some(a => a.name === n.worst) ? n.worst : failing[0].name }];
+  });
+  if (!rows.length) return null;
   return (
     <section className={`${styles.island} ${styles.attention}`} aria-label="Needs a look">
       <ul className={styles.plain}>
-        {o.needs_look.slice(0, 5).map(n => {
+        {rows.slice(0, 5).map(n => {
           let [label, tone, next] = LOOK[n.code] ?? ["Check", "info", ""];
           const left = n.expires ? daysLeft(n.expires, now) : null;
           if (left?.tone === "bad") tone = "bad";
-          if (n.code === "accounts_failing") next = o.accounts.find(a => a.name === n.worst)?.error?.fix ?? next;
+          if (n.code === "accounts_failing") next = failing.find(a => a.name === n.worst)?.error?.fix ?? next;
           const snapshots = n.snapshots ?? [];
           return (
             <li key={n.code} className={styles.nl} data-tone={tone}>
@@ -184,7 +199,7 @@ export function Changes({ o, now, onOpen }: { o: Overview; now: Date; onOpen(id:
     <section className={`${styles.island} ${styles.tile}`} aria-labelledby="infra-changes">
       <h2 id="infra-changes">Recent changes <small>Seen between syncs</small></h2>
       {(o.disappeared ?? 0) >= 10 && lost && <Gone count={o.disappeared!} at={lost.at} now={now} />}
-      {o.changes.length === 0 && <p className={styles.hint}>No changes seen between syncs yet.</p>}
+      {o.changes.length === 0 && <p className={styles.hint}>{o.accounts.some(a => a.updated_at) ? "No changes seen between syncs yet." : "No sync has finished yet, so no changes can be seen."}</p>}
       <ul className={styles.plain}>
         {o.changes.map((c, i) => (
           <li key={i} className={styles.ch}>
