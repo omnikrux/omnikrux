@@ -198,7 +198,7 @@ export function EditAccountDialog({ account, onClose }: { account: CloudAccount;
     {provider === "oci" && <StateKey account={account} />}
     {/* Last, so Save and Close end the dialog; Save still submits the form above. */}
     {error && !keys && <p className={dialog.error} role="alert">{error}</p>}
-    {saved && <p className={s.muted} role="status">{saved}</p>}
+    {saved && <p className={saved === "Saved." ? `${s.muted} okx-saved` : s.muted} role="status">{saved}</p>}
     <div className={`${dialog.actions} ${s.last}`}>
       <button type="button" className={dialog.btn} disabled={busy} onClick={onClose}>Close</button>
       <button type="submit" form={formId} className={`${dialog.btn} ${dialog.go}`} disabled={busy}>{busy ? "Saving…" : "Save"}</button>

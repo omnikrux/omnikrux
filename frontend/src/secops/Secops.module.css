@@ -28,6 +28,7 @@
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl th { text-align: left; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--okx-text-faint); border-bottom: 1px solid var(--okx-border); white-space: nowrap; }
 .tbl td { padding: 9px 10px; border-bottom: 1px solid var(--okx-border); vertical-align: top; }
+.nr { display: none; }
 .tbl tbody tr { cursor: pointer; }
 .tbl tbody tr:hover { background: var(--okx-surface-2); }
 .link { display: block; padding: 0; border: 0; background: none; color: var(--okx-text); font: 600 13px var(--okx-font-ui); text-align: left; cursor: pointer; line-height: 1.4; }
@@ -98,6 +99,8 @@
   .main { padding: 14px 12px 18px; }
   .ba { grid-template-columns: minmax(0, 1fr); }
   .hm { display: none; }
+  .nr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--okx-text-faint); }
+  .tbl th, .tbl td { padding-left: 6px; padding-right: 6px; }
 }
 .connect { width: 100%; max-width: 460px; margin: 12px 0; }
 .connect label { display: flex; flex-direction: column; gap: 4px; }

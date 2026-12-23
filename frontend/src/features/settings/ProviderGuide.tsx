@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { putOauthClient, words, type OauthClient } from "./api/hubAccounts";
 import s from "./HubSettings.module.css";
+import { Swap } from "../../design/Swap";
 
 const NAME = { microsoft: "Microsoft", google: "Google" } as const;
 type Step = { title: string; text: string; link?: [string, string]; redirect?: boolean };
@@ -77,7 +78,7 @@ export function ProviderGuide({ client, notice, onSaved, onSignIn }: { client: O
           {step.link && <a className={s.btn} href={step.link[1]} target="_blank" rel="noreferrer">{step.link[0]}</a>}
           {step.redirect && <div className={s.copy}>
             <input readOnly value={client.redirect_url} aria-label="Redirect URL" onFocus={e => e.currentTarget.select()} />
-            <button type="button" className={s.btn} onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
+            <button type="button" className={s.btn} onClick={() => void copy()}><Swap face={copied ? "on" : "off"} faces={{ off: "Copy", on: "Copied" }} /></button>
           </div>}
         </li>)}
       </ol>

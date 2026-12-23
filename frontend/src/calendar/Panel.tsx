@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import styles from "./Calendar.module.css";
 
 export interface FormError { field?: string; text: string }
@@ -42,6 +43,32 @@ interface Props {
   children: ReactNode;
 }
 
+const askers: ((after?: () => void) => boolean)[] = [];
+/** Back and links ask the open forms whether one holds typed text, newest first: true means it now shows its "discard?" question and the page must stay; `after` runs only when the person then discards. */
+export const askToDiscard = (after?: () => void) => [...askers].reverse().some(ask => ask(after));
+/** Run `go` now, or after the person agrees to throw away typed text. */
+export const orAsk = (go: () => void) => { if (!askToDiscard(go)) go(); };
+
+/** Every form that can hold typed text registers here, so Back and tab clicks ask before it is lost. */
+export function useDiscardGuard(changed: boolean, onClose: () => void) {
+  const [asking, setAsking] = useState(false);
+  const live = useRef(changed);
+  live.current = changed;
+  const after = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const ask = (then?: () => void) => { if (!live.current) return false; after.current = then; setAsking(true); return true; };
+    askers.push(ask);
+    return () => { const i = askers.indexOf(ask); if (i >= 0) askers.splice(i, 1); };
+  }, []);
+  return {
+    asking,
+    /** Close: asks first when there is typed text. */
+    close: () => { if (changed) setAsking(true); else onClose(); },
+    keep: () => { after.current = undefined; setAsking(false); },
+    discard: () => { const f = after.current; after.current = undefined; flushSync(onClose); f?.(); }, // the old form must be gone before the next one opens under the same key
+  };
+}
+
 /**
  * The side panel every Calendar form shares: focus moves to the first field and comes back to the
  * opener on close, Escape closes (asking first when there are unsaved changes), Enter saves.
@@ -49,7 +76,6 @@ interface Props {
 export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, busy, error, locked, footer, side, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const [touched, setTouched] = useState(false);
-  const [discard, setDiscard] = useState(false);
 
   useEffect(() => {
     const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastButton;
@@ -62,7 +88,9 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
     };
   }, []);
 
-  const close = () => { if (busy) return; if (touched || dirty) setDiscard(true); else onClose(); };
+  const guard = useDiscardGuard(touched || !!dirty, onClose);
+  const discard = guard.asking;
+  const close = () => { if (!busy) guard.close(); };
   const keys = (e: KeyboardEvent) => {
     // A centred window is modal: Tab goes round inside it.
     if (e.key === "Tab" && side && root.current) {
@@ -101,8 +129,8 @@ export default function Panel({ label, title, onClose, onSubmit, onEdit, dirty, 
             <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
               <span>Close without saving? Your changes will be lost.</span>
               <div className={styles.row}>
-                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onClose}>Close without saving</button>
-                <button type="button" className={styles.btn} autoFocus onClick={() => { setDiscard(false); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
+                <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
+                <button type="button" className={styles.btn} autoFocus onClick={() => { guard.keep(); root.current?.querySelector<HTMLElement>(FIELDS)?.focus(); }}>Keep editing</button>
               </div>
             </div>
           )}

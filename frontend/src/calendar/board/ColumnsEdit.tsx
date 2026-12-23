@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { saveColumns } from "../api/client";
 import type { BoardColumn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { useDiscardGuard } from "../Panel";
 import w from "./Workflow.module.css";
 
 interface Draft { id: string; key: string | null; name: string }
@@ -75,9 +76,31 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
 
   const remaining = (c: Draft) => draft.filter(x => x.key && x.id !== c.id);
 
+  const changed = draft.length !== columns.length || draft.some((c, i) => c.key !== columns[i]?.key || c.name !== columns[i]?.name);
+  const guard = useDiscardGuard(changed, onClose);
+  const discarding = guard.asking;
+  useEffect(() => { root.current?.querySelector<HTMLElement>("[data-name]")?.focus(); }, []); // so Escape works at once
+  const cancel = guard.close;
+
   return (
-    <div className={w.edit} ref={root}>
-      <p className={w.note}>The last column is the done column.</p>
+    <div className={w.edit} ref={root} onKeyDown={e => { if (e.key === "Escape" && !busy && !confirming) { e.stopPropagation(); if (discarding) guard.keep(); else cancel(); } }}>
+      <div className={w.bar}>
+        <button type="button" className={styles.btn} onClick={add} disabled={draft.length >= 12}>+ Add column</button>
+        {(error ?? problem) && <p role="alert" className={styles.err}>{error ?? problem}</p>}
+        <span className={w.spacer} />
+        <button type="button" className={styles.btn} onClick={cancel} disabled={busy}>Cancel</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void save()} disabled={busy || !!problem}>Save workflow</button>
+      </div>
+      {discarding && (
+        <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
+          <span>Close without saving? Your changes to the workflow will be lost.</span>
+          <div className={styles.row}>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
+            <button type="button" className={styles.btn} autoFocus onClick={() => { guard.keep(); root.current?.querySelector<HTMLElement>("[data-name]")?.focus(); }}>Keep editing</button>
+          </div>
+        </div>
+      )}
+      <p className={w.note}>The last column is the done column. Escape cancels.</p>
       <div className={w.cols} style={{ gridTemplateColumns: `repeat(${draft.length}, minmax(190px, 1fr))` }}>
         {draft.map((c, i) => (
           <section key={c.id} data-col={c.id} className={w.col} aria-label={c.name || "New column"}
@@ -121,13 +144,6 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
           </div>
         </div>
       )}
-      <div className={w.bar}>
-        <button type="button" className={styles.btn} onClick={add} disabled={draft.length >= 12}>+ Add column</button>
-        {(error ?? problem) && <p role="alert" className={styles.err}>{error ?? problem}</p>}
-        <span className={w.spacer} />
-        <button type="button" className={styles.btn} onClick={onClose} disabled={busy}>Cancel</button>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void save()} disabled={busy || !!problem}>Save workflow</button>
-      </div>
       <div role="status" className={w.sr}>{said}</div>
     </div>
   );

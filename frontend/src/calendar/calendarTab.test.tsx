@@ -86,6 +86,19 @@ describe("Calendar tab", () => {
     expect(loads().filter(u => near.includes(u))).toHaveLength(2);
   });
 
+  it("a second New event with typed text asks, and discarding empties the form and the question", async () => {
+    serve({ events: { calendars: [cal()], events: [] }, tasks: { tasks: [], labels: [] } });
+    show();
+    const add = await screen.findByRole("button", { name: "New event" });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(add);
+    await userEvent.type(await screen.findByLabelText("Title"), "Half typed");
+    await userEvent.click(add);
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull());
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+  });
+
   it("asks this or all for a recurring occurrence", async () => {
     const start = noon();
     const event = { key: "acc_g/ops/e1", calendar: "acc_g/ops", id: "e1", series_id: "s1", title: "Standup", start: iso(start), end: iso(new Date(start.getTime() + 3_600_000)), all_day: false, description: null };

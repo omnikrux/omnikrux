@@ -6,10 +6,8 @@
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters:empty { display: none; }
 .cards { display: flex; flex-direction: column; gap: 16px; }
-.card { overflow: hidden; border-left: 4px solid var(--okx-warning); animation: arrive .18s ease-out; }
+.card { overflow: hidden; border-left: 4px solid var(--okx-warning); }
 .card[data-tone="bad"] { border-color: var(--okx-danger); }
-@keyframes arrive { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
 .head { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px 12px; }
 .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .title h2 { margin: 0; font-size: 15px; font-weight: 600; }

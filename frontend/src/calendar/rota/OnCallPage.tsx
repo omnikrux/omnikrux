@@ -6,7 +6,7 @@ import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { MaintenanceOut, OncallSettings, PersonOut, PtoOut, ShiftOut, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { DateField } from "../picker/DateField";
-import { addDays, dayOf, fromZoned, nextSlot, weekStart } from "../time";
+import { addDays, dayOf, fromZoned, nextSlot, packRows, weekStart } from "../time";
 import { weekdayIndex } from "../views/items";
 import { Avatar, Copy, PTO_NAMES, ROLE_NAMES, dayText, initials, instant, intent, lengthText, overlapList, ptoTone, stamp, useLoading, valid, when, wkTime } from "./bits";
 import { covered, gaps, onCallAt, ptoClashes, segments, winner, workdays } from "./oncall";
@@ -145,7 +145,17 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
       </div>
     );
   };
-  const maintRow = 0, freezeRow = maint.length ? 1 : 0;
+  // Freezes and maintenance lie in lanes, never over each other; past three lanes "+N more" opens the rest.
+  const [allLanes, setAllLanes] = useState(false);
+  const winBars = [
+    ...maint.map(w => ({ w, from: ms(w.starts_at), to: ms(w.ends_at) })),
+    ...freezes.map(w => ({ w, from: dayStart(w.start_date), to: dayStart(addDays(w.end_date, 1)) })),
+  ].sort((x, y) => x.from - y.from || y.to - x.to);
+  // A bar too short to hold its name keeps room for the name beside it, so two names never print over each other.
+  const winRows = packRows(winBars.map(x => ({ from: x.from, to: Math.max(x.to, x.from + (hi - lo) * 0.3) })));
+  const WIN_LANES = 3;
+  const hiddenWins = winBars.filter((_, i) => winRows[i] >= WIN_LANES).length;
+  const winLanes = Math.max(1, Math.min(allLanes ? 99 : WIN_LANES, winRows.length ? Math.max(...winRows) + 1 : 1));
 
   // The popover sits under the bar (or the list row) it opened from and takes focus.
   const popRef = useRef<HTMLDivElement>(null);
@@ -212,7 +222,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
 
   return (
     <div className={css.page} onScroll={() => pop && setPop(null)}>
-      <div className={styles.toolbar}>
+      <div className={`${styles.toolbar} ${css.tbar}`}>
         <h2>On call</h2>
         <div className={styles.seg} role="group" aria-label="Days shown">
           {(["week", "16", "quarter"] as Mode[]).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setMode(m); setOffset(0); }}>{m === "week" ? "Week" : m === "16" ? "16 days" : "Quarter"}</button>)}
@@ -222,8 +232,8 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
         <span className={styles.range} aria-live="polite">{dayText(first)} to {dayText(last)} {last.slice(0, 4)}</span>
         <button type="button" className={styles.btn} onClick={() => setOffset(0)}>Today</button>
         <span className={`${css.chip} ${styles.push}`}>Handover {handover}</span>
-        <button type="button" className={styles.btn} onClick={onPeople}>People and PTO</button>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
+        <button type="button" className={`${styles.btn} ${css.people}`} onClick={onPeople}>People and PTO</button>
+        <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${css.addShift}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
       </div>
 
       <div className={css.now}>
@@ -295,12 +305,13 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
                 <div className={css.tlrow}><span className={css.lab}>Secondary<small>backup</small></span>{roleLane(secondary, false)}</div>
                 <div className={css.tlrow}>
                   <span className={css.lab}>Freezes and maintenance</span>
-                  <div className={css.trk} style={{ minHeight: (freezeRow + 1) * ROW + 6 }}>
-                    {maint.map(w => bar(w.id, css.win, maintRow, ms(w.starts_at), ms(w.ends_at), `${KIND_NAMES[w.kind]}: ${w.title}, ${winRange(w)}`,
-                      <><b>{w.title}</b><small>{KIND_NAMES[w.kind]}, {wkTime(w.starts_at, zone)} to {wkTime(w.ends_at, zone)}</small></>, <b>W</b>, () => onWindow(w), {}, `${w.title}, ${KIND_NAMES[w.kind]}, ${wkTime(w.starts_at, zone)} to ${wkTime(w.ends_at, zone)}`))}
-                    {/* shortcut: freezes that overlap share one row and overlap; add rows if teams stack freezes. */}
-                    {freezes.map(w => bar(w.id, w.kind === "code_freeze" ? css.cf : css.mf, freezeRow, dayStart(w.start_date), dayStart(addDays(w.end_date, 1)), `${KIND_NAMES[w.kind]}: ${w.title}, ${winRange(w)}`,
-                      <><b>{w.title}</b><small>{KIND_NAMES[w.kind]}, {winRange(w)}</small></>, <b>F</b>, () => onWindow(w), {}, `${w.title}, ${KIND_NAMES[w.kind]}`))}
+                  <div className={css.trk} style={{ minHeight: winLanes * ROW + 6 + (hiddenWins ? 24 : 0) }}>
+                    {winBars.map(({ w, from, to }, i) => (winRows[i] >= WIN_LANES && !allLanes ? null : isFreezeWin(w)
+                      ? bar(w.id, w.kind === "code_freeze" ? css.cf : css.mf, winRows[i], from, to, `${KIND_NAMES[w.kind]}: ${w.title}, ${winRange(w)}`,
+                        <><b>{w.title}</b><small>{KIND_NAMES[w.kind]}, {winRange(w)}</small></>, <b>F</b>, () => onWindow(w), {}, `${w.title}, ${KIND_NAMES[w.kind]}`)
+                      : bar(w.id, css.win, winRows[i], from, to, `${KIND_NAMES[w.kind]}: ${w.title}, ${winRange(w)}`,
+                        <><b>{w.title}</b><small>{KIND_NAMES[w.kind]}, {wkTime(w.starts_at, zone)} to {wkTime(w.ends_at, zone)}</small></>, <b>W</b>, () => onWindow(w), {}, `${w.title}, ${KIND_NAMES[w.kind]}, ${wkTime(w.starts_at, zone)} to ${wkTime(w.ends_at, zone)}`)))}
+                    {hiddenWins > 0 && <button type="button" className={css.moreWins} aria-expanded={allLanes} onClick={() => setAllLanes(v => !v)}>{allLanes ? "Fewer" : `+${hiddenWins} more`}<span className={styles.sr}>{allLanes ? " freezes and maintenance" : " freezes and maintenance not shown"}</span></button>}
                   </div>
                 </div>
                 <div className={css.tlrow}>

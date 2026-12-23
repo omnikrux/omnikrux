@@ -111,6 +111,34 @@ describe("Board", () => {
     expect((screen.getByRole("button", { name: "Move Finished to Done" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("asks before an address change throws away typed text, and not for an untouched form or another app", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    const panel = await screen.findByRole("dialog", { name: "New task" });
+    const here = location.hash;
+    await userEvent.type(within(panel).getByLabelText("Title"), "Half typed");
+    location.hash = "#/calendar/week/2026-01-05";
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(location.hash).toBe(here);
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((within(screen.getByRole("dialog", { name: "New task" })).getByLabelText("Title") as HTMLInputElement).value).toBe("Half typed");
+    location.hash = "#/email"; // another app's address leaves the form alone
+    await new Promise(r => setTimeout(r, 50));
+    expect(screen.getByRole("dialog", { name: "New task" })).toBeTruthy();
+    location.hash = "#/calendar/week/2026-01-05";
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull());
+    await waitFor(() => expect(location.hash).toBe("#/calendar/week/2026-01-05"));
+  });
+
+  it("closes an untouched form when the address changes", async () => {
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+    await screen.findByRole("dialog", { name: "New task" });
+    location.hash = "#/calendar/week/2026-01-05";
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull());
+  });
+
   it("sends the picked reminder with chosen channels", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "New task" }));
@@ -184,6 +212,18 @@ describe("Task panel", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("asks before another task replaces typed text, then the new task wins", async () => {
+    tasks = [mk("t2", "Plain", "todo"), mk("t3", "Other", "todo")];
+    await board();
+    await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
+    await userEvent.type(await screen.findByLabelText("Title"), " more");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Plain more");
+    await userEvent.click(screen.getByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Other"));
+  });
+
   it("asks before closing with unsaved changes", async () => {
     await board();
     await userEvent.click(await screen.findByRole("button", { name: "Plain" }));
@@ -249,6 +289,36 @@ describe("Workflow editing", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
   }
 
+  it("Escape closes an untouched editor and asks first when something changed", async () => {
+    tasks = [mk("t2", "Plain", "todo")];
+    await edit();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+    await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
+    await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+  });
+
+  it("asks before Back throws away typed text in the workflow editor, and not when untouched", async () => {
+    tasks = [mk("t2", "Plain", "todo")];
+    await edit();
+    location.hash = "#/calendar/checklists";
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save workflow" })).toBeNull());
+    location.hash = "#/calendar/board";
+    await userEvent.click(await screen.findByRole("button", { name: "Edit workflow" }));
+    await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
+    location.hash = "#/calendar/checklists";
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Name of column 2") as HTMLInputElement).value).toMatch(/x$/);
+  });
+
   it("renames, adds before Done and removes Waiting, asking where its tasks go", async () => {
     tasks = [mk("t1", "On hold", "waiting"), mk("t2", "Plain", "todo")];
     await edit();
@@ -288,8 +358,9 @@ describe("Workflow editing", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/needs a name/);
     expect((screen.getByRole("button", { name: "Save workflow" }) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
     expect(saved()).toBeUndefined();
-    expect(screen.getByRole("region", { name: "To do" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "To do" })).toBeTruthy();
   });
 
   it("warns how many done tasks reopen when the done role moves, and asks first (R25)", async () => {

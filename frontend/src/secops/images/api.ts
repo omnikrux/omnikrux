@@ -48,7 +48,7 @@ const total = (c: Counts) => c.critical + c.high + c.medium + c.low;
 export const toImageRow = (r: ImageApi): ImageRow => ({
   id: r.id, image: `${r.registry}/${r.repository}`, digest: r.tags.length ? r.tags.join(", ") : "no tag", workloads: r.workloads, registry: r.registry,
   counts: r.scanned && !r.pending ? r.counts : null, fixable: r.fixable, sig: sigOf(r.signature),
-  provenance: r.signature.state === "not_checked" ? "-" : r.signature.provenance ?? "None", scanned: r.scanned && !r.pending ? when(r.scanned_at) : null,
+  provenance: r.signature.state === "not_checked" ? "Not checked" : r.signature.provenance ?? "None", scanned: r.scanned && !r.pending ? when(r.scanned_at) : null,
 });
 export function toImages(d: ImagesApi): ImagesView {
   const running = d.images.filter(i => i.source !== "registry").length;

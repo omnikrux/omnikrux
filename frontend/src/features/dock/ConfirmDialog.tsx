@@ -109,7 +109,7 @@ export function DialogShell({
 
   const p = badgeProvider(provider);
   return (
-    <div className={s.backdrop} onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
+    <div className={`okx-scrim ${s.backdrop}`} onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
       <div
         ref={dialogRef}
         role={role}

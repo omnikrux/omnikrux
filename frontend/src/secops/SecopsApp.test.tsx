@@ -42,12 +42,12 @@ describe("SecopsApp", () => {
   it("says to add a connection only when the list is there and empty", async () => {
     connections = [];
     show();
-    expect(await screen.findByText("Add a connection first, on the Connections page.")).toBeTruthy();
+    expect(await screen.findByText("Add a connection first, under Setup, Connections.")).toBeTruthy();
     cleanup();
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response));
     show();
     await screen.findByText("Scan now");
-    expect(screen.queryByText("Add a connection first, on the Connections page.")).toBeNull();
+    expect(screen.queryByText("Add a connection first, under Setup, Connections.")).toBeNull();
   });
   it("says why Scan now is off beside it, readable, and offers no Connect button to a Viewer", async () => {
     connections = [];

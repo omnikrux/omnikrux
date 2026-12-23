@@ -92,7 +92,7 @@ export default function SecopsApp() {
     Images: !!images.error || (images.data?.images?.length ?? 0) > 0 || (images.data?.registries ?? 0) > 0,
   };
   const needs = useNeeds("secops", "operator", "Security");
-  const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, on the Connections page." : null);
+  const noScan = needs ?? (conns.data?.length === 0 ? "Add a connection first, under Setup, Connections." : null);
   let body;
   if (loading) body = at.page === "overview" && !at.finding ? <Briefing admin={admin} scan={scanView} top={<FixFirstBlock operator={operator} />} /> : <p role="status" className={s.tiny}>Loading...</p>;
   else if (conns.error || repos.error || open.error) body = <Empty title="Security did not answer">{failure(conns.error ?? repos.error ?? open.error)}</Empty>;

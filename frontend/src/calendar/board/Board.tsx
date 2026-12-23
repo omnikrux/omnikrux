@@ -74,7 +74,7 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
       {(problem || olderTasks.isError) && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{problem ?? failure(olderTasks.error)}</p>}
       {cols.isError && <p className={styles.err} role="alert" style={{ padding: "0 18px" }}>{failure(cols.error)}</p>}
       {editing && cols.data ? <ColumnsEdit columns={cols.data} tasks={tasks} onClose={() => setEditing(false)} /> : (
-      <div className={styles.board} style={{ gridTemplateColumns: `repeat(${Math.max(1, COLUMNS.length)}, minmax(200px, 1fr))`, ...(shifted ? { paddingRight: 500 } : {}) }}>
+      <div className={styles.board} style={{ gridTemplateColumns: `repeat(${Math.max(1, COLUMNS.length)}, minmax(200px, 1fr))` }}>
         {COLUMNS.map(([key, title], index) => {
           const cards = shown.filter(t => t.column === key).sort((a, b) => a.position - b.position);
           return (
@@ -94,11 +94,6 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                     <article key={t.id} data-task={t.id} className={`${styles.card} ${t.done ? styles.cardDone : ""}`} draggable={!needs} onDragStart={() => { dragged.current = t; }} onDragEnd={() => { dragged.current = null; setOver(null); }}>
                       <div className={styles.cardTitle}>
                         <button type="button" data-open className={styles.link} onClick={() => onOpen(t)}>{t.title}</button>
-                        <div className={styles.cardMoves}>
-                          <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0 || !!needs} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
-                          <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1 || !!needs} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
-                          {index < COLUMNS.length - 2 && lastKey && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Move ${t.title} to ${name(lastKey)}`} title={needs ?? `Move to ${name(lastKey)}`} disabled={!!needs} onClick={() => void move(t, lastKey, "next")}>✓</button>}
-                        </div>
                       </div>
                       {(t.label || t.due_date) && (
                         <div className={styles.meta}>
@@ -114,6 +109,11 @@ export default function Board({ tasks: recent, today, shifted, onOpen, onNew, on
                           <span>{done} of {t.steps.length} steps</span>
                         </div>
                       )}
+                        <div className={styles.cardMoves}>
+                          <button type="button" data-dir="back" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === 0 || !!needs} aria-label={`Move ${t.title} to ${index > 0 ? COLUMNS[index - 1][1] : title}`} onClick={() => void move(t, COLUMNS[index - 1][0], "back")}>‹</button>
+                          <button type="button" data-dir="next" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} disabled={index === COLUMNS.length - 1 || !!needs} aria-label={`Move ${t.title} to ${index < COLUMNS.length - 1 ? COLUMNS[index + 1][1] : title}`} onClick={() => void move(t, COLUMNS[index + 1][0], "next")}>›</button>
+                          {index < COLUMNS.length - 2 && lastKey && <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label={`Move ${t.title} to ${name(lastKey)}`} title={needs ?? `Move to ${name(lastKey)}`} disabled={!!needs} onClick={() => void move(t, lastKey, "next")}>✓</button>}
+                        </div>
                     </article>
                   );
                 })}

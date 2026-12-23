@@ -683,7 +683,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
             id: drawerId, open: drawerOpen, onEscape: () => closeDrawer("button"),
             onFocusOut: (to) => { if (!drawerButton.current?.contains(to)) closeDrawer("stay"); },
           } : undefined} />
-        {narrow && drawerOpen && <div className={s.scrim} data-drawer-scrim="" aria-hidden="true" />}
+        {narrow && drawerOpen && <div className={`okx-scrim ${s.scrim}`} data-drawer-scrim="" aria-hidden="true" />}
         <div className={s.work}>
           <MonitoringTabs tabs={tabs} labelFor={tabLabel} colorFor={names.color}
             onActivate={(id) => dispatchTabs({ type: "activateTab", id })}

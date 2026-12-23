@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Swap } from "../../design/Swap";
 import { failure } from "../../api/http";
 import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import s from "../Secops.module.css";
@@ -70,7 +71,7 @@ function DestCard({ d, onEdit }: { d: Destination; onEdit: () => void }) {
       <p className={s.tiny}>Last sent {ago(st.last_sent_at)}. Queued {st.queued}.{st.dropped > 0 ? ` ${st.dropped} dropped.` : ""}</p>
       {st.last_error && <p className={i.note} role="alert">{st.last_error}</p>}
       <div className={i.acts}>
-        <button className="okx-btn okx-btn--sm" disabled={change.isPending} onClick={() => change.mutate({ id: d.id, body: { enabled: !d.enabled } })}>{d.enabled ? "Pause" : "Resume"}</button>
+        <button className="okx-btn okx-btn--sm" disabled={change.isPending} onClick={() => change.mutate({ id: d.id, body: { enabled: !d.enabled } })}><Swap face={d.enabled ? "p" : "r"} faces={{ p: "Pause", r: "Resume" }} /></button>
         <button className="okx-btn okx-btn--sm" onClick={onEdit}>Edit</button>
         <button className="okx-btn okx-btn--sm" disabled={test.isPending} onClick={() => test.mutate(d.id)}>Send test event</button>
         {test.data && <span className={s.tiny} aria-live="polite">{test.data.ok ? "Test event sent." : `Test failed. ${test.data.error ?? ""}`}</span>}
