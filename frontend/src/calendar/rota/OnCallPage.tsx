@@ -115,7 +115,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
       onClick
         ? <button key={key} type="button" className={cl} style={style} aria-label={label} title={label} onClick={e => onClick(e.currentTarget)} {...extra}>{inside}</button>
         : <span key={key} className={cl} style={style} role="img" aria-label={label} title={label}>{inside}</span>,
-      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 6px)` } : { left: `calc(${p.left + p.width}% + 6px)` }) }}>{spill}</span> : null,
+      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 6px)` } : { left: `calc(${p.left + p.width}% + 14px)` }) }}>{spill}</span> : null,
     ];
   };
   const shiftBar = (s: ShiftOut, row: number) => {
