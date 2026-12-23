@@ -68,6 +68,7 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
         : lines ? <pre className={s.new} aria-label="Changes">{lines.slice(0, SHOWN).join("\n")}</pre> : null}
       {left > 0 && <p className={s.sub}>and {left} more changed {left === 1 ? "line" : "lines"}, see them all in Review</p>}
       {draft.warnings?.map(w => <p key={w} className={s.warn}>{w}</p>)}
+      {draft.then && <p className={s.next}>Next: {draft.then}</p>}
       {draft.prepared_after.length > 0 && <p className={s.sub}>Prepared after reading {draft.prepared_after.map((p, i) => <span key={i}>{i > 0 && ", "}{readWords(p.source)} <time dateTime={p.at}>{ago(p.at, Date.now())}</time></span>)}</p>}
       {problem && <p role="alert" className={s.warn}>{problem}</p>}
       <footer>

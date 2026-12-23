@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Md } from "./Md";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { deleteEmpty, failure, getJson, HttpError, patchJson, postJson } from "../api/http";
+import { deleteEmpty, failure, getJson, HttpError, patchJson, postEmpty, postJson } from "../api/http";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
 import { get, put, useAssistant, type AssistantContext } from "../features/shell/assistant";
@@ -24,6 +24,11 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short",
 const suggestions = (c: AssistantContext | null | undefined, alone: boolean) => alone || !c || c.app === "hub"
   ? ["What can you help me with here?"]
   : [c.ref?.name ? `Explain ${c.ref.name} to me` : `What am I looking at in ${appName(c.app)}?`, "Is anything here unhealthy or unusual?"];
+/** The turn the window sends by itself once a draft with a next step is applied: what was applied, what it made, what comes next. */
+const carry = (d: Draft, r: Applied) => {
+  const m = r.made && [r.made.name && `"${r.made.name}"`, r.made.id && `id ${r.made.id}`].filter(Boolean).join(", ");
+  return `Applied: ${d.title}.${m ? ` It made ${m}.` : ""} Next: ${d.then}`;
+};
 const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unknown })?.panels) ? (doc as { panels: { title?: string }[] }).panels.map(p => p.title ?? "Untitled panel") : [];
 
 /** Why there is no model: nothing added, all off, or one that failed its check (with a button to check again). */
@@ -59,6 +64,9 @@ export default function Body() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null), stop = useRef<AbortController | null>(null), fresh = useRef<string | null>(null);
   const panel = useRef<HTMLDivElement>(null), near = useRef(true);
+  const convNow = useRef(conv), carried = useRef(new Set<string>());
+  convNow.current = conv;
+  const [next, setNext] = useState<{ conv: string; words: string } | null>(null);
   const { review, sheet } = useReview();
   const [ask, confirm] = useConfirm();
 
@@ -134,11 +142,25 @@ export default function Body() {
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
   const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
   const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };
-  const onReview = async (d: Draft) => { const r = await review(d); if (r) { setApplied(a => [...a, { d, r, conv }]); void remove(d); } };
+  // Applied, not dismissed: the person's own agent reads which, and what was made (change_status).
+  const onReview = async (d: Draft) => {
+    const r = await review(d);
+    if (!r) return;
+    setApplied(a => [...a, { d, r, conv }]);
+    put({ proposals: get("proposals").filter(p => p.id !== d.id) });
+    void postEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}/applied`, r.made ?? {}).catch(() => { /* it expires anyway */ });
+    // Carry on once, and only in the conversation that is open: never without `then`, after a failed apply or a dismiss.
+    if (d.then && d.conversation_id && d.conversation_id === convNow.current && !carried.current.has(d.id)) { carried.current.add(d.id); setNext({ conv: d.conversation_id, words: carry(d, r) }); }
+  };
+  useEffect(() => {
+    if (!next) return;
+    if (next.conv !== conv) setNext(null);
+    else if (!busy && model) { setNext(null); void send(next.words); }
+  }, [next, conv, busy, model, send]);
 
   // A change from the person's own agent (MCP) has no conversation and waits here too.
-  const mine = proposals.filter(p => !p.conversation_id || p.conversation_id === conv) as Draft[];
   const ordered = [...proposals].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) as Draft[];
+  const mine = ordered.filter(p => !p.conversation_id || p.conversation_id === conv);
   const diffs = ordered.filter(p => p.kind.startsWith("dashboard") && p.after != null);
   const tabs: [Mode, string][] = [["chat", "Chat"], ...(ordered.length >= 2 ? [["changes", `Changes (${ordered.length})`] as [Mode, string]] : []), ...(diffs.length ? [["diff", "Before and after"] as [Mode, string]] : [])];
   const shown = tabs.some(t => t[0] === mode) ? mode : "chat";
