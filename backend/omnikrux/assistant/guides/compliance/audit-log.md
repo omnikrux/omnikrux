@@ -61,23 +61,9 @@ Export as JSON in the Audit page, then run this with Python 3.9 or newer (no pac
 ```python
 import hashlib, json, sys
 
-BEGIN = (
-    "started_at",
-    "app",
-    "actor",
-    "action",
-    "cluster_id",
-    "cluster_name",
-    "provider",
-    "namespace",
-    "kind",
-    "name",
-    "diff",
-    "details",
-    "opened_by",
-)
+BEGIN = ("started_at", "app", "actor", "action", "cluster_id", "cluster_name",
+         "provider", "namespace", "kind", "name", "diff", "details", "opened_by")
 END = ("outcome", "message", "finished_at")
-
 
 def digest(record, event, seq, prev, keys):
     body = {"event": event, "seq": seq, "prev": prev, "id": record["id"]}
@@ -85,16 +71,13 @@ def digest(record, event, seq, prev, keys):
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode()).hexdigest()
 
-
 with open(sys.argv[1], encoding="utf-8") as file:
     records = json.load(file)["records"]
 
 events, anchors, problems = {}, {0: "0" * 64}, []
 for r in records:
-    for event, seq, prev, own, keys in (
-        ("begin", "seq", "prev", "hash", BEGIN),
-        ("end", "end_seq", "end_prev", "end_hash", END),
-    ):
+    for event, seq, prev, own, keys in (("begin", "seq", "prev", "hash", BEGIN),
+                                        ("end", "end_seq", "end_prev", "end_hash", END)):
         if r[seq] is None:
             continue
         if digest(r, event, r[seq], r[prev], keys) != r[own]:
@@ -114,9 +97,7 @@ for seq, (prev, _, record_id) in sorted(events.items()):
 
 for problem in problems:
     print(problem)
-print(
-    f"{len(records)} records, {len(events)} events, {len(problems)} problems, {not_linked} not linked"
-)
+print(f"{len(records)} records, {len(events)} events, {len(problems)} problems, {not_linked} not linked")
 if events:
     print(f"last event {max(events)}: {events[max(events)][1]}")
 sys.exit(1 if problems else 0)
