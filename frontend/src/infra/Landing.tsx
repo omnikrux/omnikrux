@@ -97,7 +97,7 @@ function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: 
       <small className={styles.hint} data-tone={a.current ? undefined : "warn"}>
         {statusText(a, syncing, now)}
       </small>
-      {a.error && !syncing && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b>{/try again/i.test(a.error.message) ? "" : ` ${a.error.fix}`}</span></p>}
+      {a.error && !syncing && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b>{a.error.fix && !/try again/i.test(a.error.message) ? ` ${a.error.fix}` : ""}</span></p>}
       {a.notices.map(n => <p key={n.code} className={styles.alert} data-tone="info"><span>{n.message}</span>{n.link && <a href={n.link} target="_blank" rel="noopener noreferrer">Open the console</a>}</p>)}
       {a.problems.map((p, i) => <p key={i} className={styles.alert} data-tone="warn">{p}</p>)}
     </li>
