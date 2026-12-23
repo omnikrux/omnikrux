@@ -79,6 +79,11 @@ def admin(request: Request) -> Identity:
     return require(request, "assistant", "admin")
 
 
+def audit_name(p: Provider) -> str:
+    """The audit record names a ChatGPT sign-in by its kind: its row name holds the account email."""
+    return "ChatGPT plan" if p.kind == "chatgpt" else p.name
+
+
 async def audited(request: Request, action: Action, kind: str, name: str, details: dict, work):
     """Write "started", do `work`, finish the record; 503 and nothing done when it can't be
     written."""
@@ -360,7 +365,7 @@ async def add_provider(body: ProviderIn, request: Request):
             await store_probe(session, p, result)
             await session.commit()
 
-        await audited(request, "assistant_provider_add", "provider", p.name, details, work)
+        await audited(request, "assistant_provider_add", "provider", audit_name(p), details, work)
         return out(p, await models_of(session, p.id))
 
 
@@ -406,7 +411,9 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
                 p.cap_tokens = body.cap_tokens
             await session.commit()
 
-        await audited(request, "assistant_provider_change", "provider", p.name, details, work)
+        await audited(
+            request, "assistant_provider_change", "provider", audit_name(p), details, work
+        )
         if not rebase:
             return out(p, await models_of(session, p.id))
     return await probe_and_store(request, provider_id)
@@ -434,7 +441,7 @@ async def remove_provider(provider_id: str, request: Request):
             await session.delete(p)
             await session.commit()
 
-        await audited(request, "assistant_provider_remove", "provider", p.name,
+        await audited(request, "assistant_provider_remove", "provider", audit_name(p),
                       {"scope": p.scope}, work)  # fmt: skip
 
 
@@ -499,7 +506,7 @@ async def set_consent(provider_id: str, body: Consent, request: Request):
                 p.data_allow, p.mail_consent_by, p.mail_consent_at = rest, None, None
             await session.commit()
 
-        await audited(request, "assistant_consent_change", "provider", p.name,
+        await audited(request, "assistant_consent_change", "provider", audit_name(p),
                       {"given": body.given}, work)  # fmt: skip
         return out(p, await models_of(session, p.id))
 

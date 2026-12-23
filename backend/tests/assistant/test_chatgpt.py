@@ -317,6 +317,24 @@ async def test_a_bare_detail_error_before_the_stream(asst, as_role, oa):
     assert next(d for k, d in got if k == "error")["action"] == "retry"
 
 
+async def test_the_account_email_is_in_no_audit_record(asst, as_role, oa):
+    ada = await as_role()
+    row = await signed(ada, oa)
+    url = f"/api/assistant/providers/{row['id']}"
+    assert (
+        await ada.patch(url, json={"name": "mine ada@example.com", "enabled": False})
+    ).status_code == 200
+    assert (await ada.put(url + "/consent", json={"given": True})).status_code == 200
+    assert (await ada.delete(url)).status_code == 204
+    actions = {r["action"] for r in asst.hub.audit}
+    assert {
+        "assistant_provider_change",
+        "assistant_consent_change",
+        "assistant_provider_remove",
+    } <= actions
+    assert "ada@example.com" not in json.dumps(asst.hub.audit)
+
+
 async def test_removing_it_revokes_and_deletes(asst, as_role, oa):
     ada = await as_role()
     row = await signed(ada, oa)
