@@ -48,7 +48,13 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
   const unread = data.places.filter(p => !p.read);
   // A zero nobody could check is not a zero: say so instead.
   const unknown = (t: Topic) => { const u = data.unchecked?.[t] ?? []; return place === "all" ? u.length > 0 : u.includes(place); };
-  const count = (t: Topic) => (place === "all" ? data.topics[t] : mine.filter(f => f.topic === t).length) || (unknown(t) ? "Not checked" : 0);
+  // Only a topic no read place could answer says "Not checked"; a partly read one keeps its number and says how many were not read.
+  const count = (t: Topic) => {
+    const n = place === "all" ? data.topics[t] : mine.filter(f => f.topic === t).length;
+    if (n || !unknown(t)) return n;
+    const u = data.unchecked?.[t]?.length ?? 0;
+    return place === "all" && u < data.places.length ? `0 (${u} not read)` : "Not checked";
+  };
   const toggle = (id: string) => { const n = open === id ? null : id; setOpen(n); onExpand(n); };
   return (
     <>
@@ -59,7 +65,7 @@ export function IdentityPage({ data, canFix, busy, error, detail, onExpand, onOp
         {TOPICS.map(([t, l]) => <button key={t} aria-pressed={tab === t} onClick={() => { setTab(t); setOpen(null); onExpand(null); }}>{l}<b>{count(t)}</b></button>)}
       </div>
       <div className={i.tools}>
-        {["all", ...data.places.map(p => p.id)].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : name(p)}</button>)}
+        {["all", ...data.places.map(p => p.id)].map(p => <button key={p} className="okx-chip" aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : name(p)}</button>)}
       </div>
       {NOTE[tab] && data.places.some(p => p.kind === "azure") && <p className={c.note}>{NOTE[tab]}</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
