@@ -43,3 +43,20 @@ describe("theme pieces stay in step", () => {
     expect(ratio(v("--okx-accent-text"), surface![1])).toBeGreaterThanOrEqual(min);
   });
 });
+
+// A primary button keeps readable text at rest and on hover, in every theme and accent (4.5 to 1).
+const lum = (hex: string) => {
+  const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+const ratio = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+describe("primary button contrast", () => {
+  const blocks = [...themes.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ sel: m[1].trim(), body: m[2] }))
+    .filter(b => /--okx-accent-hover/.test(b.body) && /--okx-text-on-accent/.test(b.body));
+  it("finds the accent blocks", () => expect(blocks.length).toBeGreaterThanOrEqual(16));
+  it.each(blocks.map(b => [b.sel, b.body]))("%s", (_sel, body) => {
+    const v = (n: string) => new RegExp(`${n}:\\s*(#[0-9a-fA-F]{6})`).exec(body)![1];
+    expect(ratio(v("--okx-text-on-accent"), v("--okx-accent"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(v("--okx-text-on-accent"), v("--okx-accent-hover"))).toBeGreaterThanOrEqual(4.5);
+  });
+});
