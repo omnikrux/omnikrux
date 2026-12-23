@@ -394,7 +394,7 @@ EXPOSE 7681
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 7681), 3).close()"]
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["python", "/opt/agents/server.py"]
+CMD ["python", "-s", "/opt/agents/server.py"]
 
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub

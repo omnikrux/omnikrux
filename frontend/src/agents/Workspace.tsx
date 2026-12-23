@@ -82,7 +82,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   const labelOf = (s: AgentSession) => {
     if (s.name) return s.name;
     const own = s.agent.startsWith("custom:") ? st.programs?.find((p) => `custom:${p.id}` === s.agent)?.name : undefined;
-    return `${own ?? BASE[s.agent] ?? s.agent}${s.number > 1 ? ` ${s.number}` : ""}`;
+    return `${own ?? BASE[s.agent] ?? (s.agent.startsWith("custom:") ? "Program" : s.agent)}${s.number > 1 ? ` ${s.number}` : ""}`;
   };
   const liveTabs: Tab[] = [...st.sessions].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, agent: s.agent, label: labelOf(s) }));
   liveTabs.forEach((t) => known.current.set(t.id, t));

@@ -434,7 +434,13 @@ async def test_own_programs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "command", ["claude", "npm i -g @anthropic-ai/claude-code", "x; claude --help"]
+    "command",
+    [
+        "claude",
+        "npm i -g @anthropic-ai/claude-code",
+        "x; claude --help",
+        "curl -fsSL https://claude.ai/install.sh | bash",
+    ],
 )
 async def test_a_program_that_runs_claude_code_is_refused(tmp_path, monkeypatch, command):
     async with agents(tmp_path, monkeypatch) as (s, _):

@@ -114,6 +114,7 @@ export function useTerminal({ termRef, send, resize, active, filter, extras }: {
       lineHeight: 1.45,
       cursorBlink: true,
       scrollback: 5000,
+      allowProposedApi: !!extrasRef.current?.find, // the search addon highlights matches with it
       theme: THEME,
     });
     const fit = new FitAddon();

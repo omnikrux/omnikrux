@@ -53,7 +53,7 @@ Program = Literal["claude-code", "codex", "opencode"]
 AGENT_ID = re.compile(r"^(claude-code|codex|opencode|shell|custom:[0-9a-f]{8})$")
 # A command that runs or installs Claude Code is refused like the card is (see NOT_OFFERED).
 CLAUDE_WORD = re.compile(
-    r"(?<![\w.-])claude(?![\w.])|claude-code|anthropic-ai/claude", re.IGNORECASE
+    r"(?<![\w.-])claude(?![\w.])|claude-code|anthropic-ai/claude|claude\.ai/install", re.IGNORECASE
 )
 # Anthropic asks products that install or run Claude Code to accept its Commercial Terms. OmniKrux
 # has not, so it never installs, starts or connects it; the page explains the alternative.

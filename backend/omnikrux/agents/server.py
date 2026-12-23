@@ -113,7 +113,7 @@ def _install_script(install: str, run: list[str], installed: bool) -> str:
     a first install starts the program), when it fails the output stays with a prompt."""
     after = shlex.join(BASH if installed else run)
     return (
-        f"{{ {install}\n}}; code=$?\n"
+        f"set -o pipefail\n{{ {install}\n}}; code=$?\n"
         'if [ "$code" -eq 0 ]; then\n'
         f"  printf '\\nDone.{' Starting it.' if not installed else ''}\\n'; exec {after}\n"
         "else\n"
