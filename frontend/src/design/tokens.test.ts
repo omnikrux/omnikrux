@@ -28,8 +28,8 @@ describe("themes", () => {
 });
 
 const page = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
-const lumOf = (h: string) => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
-const ctr = (a: string, b: string) => { const [x, y] = [lumOf(a), lumOf(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const lum = (h: string) => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 describe("theme pieces stay in step", () => {
   it("the inline script in index.html knows every theme and accent that theme.ts does", () => {
     for (const id of [...THEMES, ...ACCENTS].filter(i => i !== "dark" && i !== "green")) expect(page).toContain(`"${id}"`);
@@ -38,9 +38,9 @@ describe("theme pieces stay in step", () => {
     const block = themes.match(new RegExp(String.raw`\[data-theme="${t}"\]\[data-accent="${a}"\]\s*{([^}]*)}`))![1];
     const v = (n: string) => block.match(new RegExp(String.raw`${n}:\s*(#[0-9a-f]{6})`))![1];
     const min = t === "hc" ? 7 : 4.5;
-    expect(ctr(v("--okx-accent"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min);
-    expect(ctr(v("--okx-accent-hover"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min); // the hover of a primary button
+    expect(ratio(v("--okx-accent"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min);
+    expect(ratio(v("--okx-accent-hover"), v("--okx-text-on-accent"))).toBeGreaterThanOrEqual(min); // the hover of a primary button
     const surface = themes.match(new RegExp(String.raw`\[data-theme="${t}"\]\s*{[^}]*--okx-surface-1:\s*(#[0-9a-f]{6})`)) ?? themes.match(/:root, \[data-theme="dark"\] {[^}]*--okx-surface-1:\s*(#[0-9a-f]{6})/);
-    expect(ctr(v("--okx-accent-text"), surface![1])).toBeGreaterThanOrEqual(min);
+    expect(ratio(v("--okx-accent-text"), surface![1])).toBeGreaterThanOrEqual(min);
   });
 });

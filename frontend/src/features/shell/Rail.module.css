@@ -1,12 +1,13 @@
-/* The rail is its own surface, a step above the floor, with a line on its right edge: 72px, 48px items, the current app on surface-2 with an inset ring. */
-.rail { background:var(--surf); border-right:1px solid var(--rule); display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 0; min-height:0; }
+/* The rail is its own surface, two steps above the floor, with a line on its right edge: 72px, 48px items, the current app on surface-3 with an inset ring. */
+.rail { background:var(--surf-2); border-right:1px solid var(--rule); display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 0; min-height:0; }
 .mark { position:relative; width:32px; height:32px; margin-bottom:16px; flex:none; padding:0; border:0; background:none; border-radius:var(--okx-radius-sm); cursor:pointer; }
 .mark img { display:block; }
 .mark:focus-visible { outline:2px solid var(--okx-accent, currentColor); outline-offset:3px; }
 .mark:hover .tip,.mark:focus-visible .tip { display:block; }
 .item { position:relative; flex:none; width:48px; height:48px; border:0; border-radius:14px; background:transparent; color:var(--ink-2); display:grid; place-items:center; font:inherit; cursor:pointer; }
 .item:hover { background:var(--okx-hover); color:var(--ink); }
-.item[aria-current=page] { background:var(--surf-2); color:var(--okx-accent-text); box-shadow:inset 0 0 0 1px var(--okx-border-strong); }
+.item[aria-current=page] { background:var(--surf-3); color:var(--okx-accent-text); box-shadow:inset 0 0 0 1px var(--okx-border-strong); }
+.item[aria-current=page] .count { background:var(--surf-2); }
 .item:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .bottom { margin-top:auto; }
@@ -16,7 +17,7 @@
 .dot { position:absolute; top:9px; right:9px; width:8px; height:8px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px var(--surf); }
 .dot[data-tone=critical] { background:var(--bad); }
 /* Could not be read: hollow grey, so a silent app never looks clean. */
-.dot[data-tone=unread] { background:var(--surf); box-shadow:inset 0 0 0 1.5px var(--ink-3), 0 0 0 2px var(--surf); }
+.dot[data-tone=unread] { background:var(--surf-2); box-shadow:inset 0 0 0 1.5px var(--ink-3), 0 0 0 2px var(--surf-2); }
 .count[data-tone=critical] { background:var(--bad); color:var(--bg); }
 .count { display:none; margin-left:auto; min-width:20px; padding:1px 6px; border-radius:10px; background:var(--surf-3); color:var(--ink); font-size:12px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
 
@@ -35,18 +36,18 @@
 
 /* At 720px and below the rail is a bar along the bottom: Today, Alerts, On call, Mail and More. */
 .glance { position:relative; flex:1 1 0; min-width:0; height:44px; border:0; border-radius:12px; background:transparent; color:var(--ink-2); font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; padding:0 4px; }
-.glance[aria-current=page] { background:var(--surf-2); color:var(--okx-accent-text); box-shadow:inset 0 0 0 1px var(--okx-border-strong); }
+.glance[aria-current=page] { background:var(--surf-3); color:var(--okx-accent-text); box-shadow:inset 0 0 0 1px var(--okx-border-strong); }
 .glance:focus-visible,.moreItem:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .glance .dot { top:6px; right:14px; }
 .more { position:absolute; left:8px; right:8px; bottom:calc(100% + 6px); max-height:60dvh; overflow:auto; display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:8px; background:var(--surf); border:1px solid var(--rule); border-radius:var(--okx-radius-xl); box-shadow:0 8px 24px rgb(0 0 0 / .25); z-index:60; }
 .moreItem { position:relative; display:flex; align-items:center; gap:10px; min-height:44px; padding:0 12px; border:0; border-radius:12px; background:transparent; color:var(--ink); font:inherit; cursor:pointer; text-align:left; }
-.moreItem[aria-current=page] { background:var(--surf-2); color:var(--okx-accent-text); }
+.moreItem[aria-current=page] { background:var(--surf-3); color:var(--okx-accent-text); }
 .moreItem .dot { top:50%; right:10px; transform:translateY(-50%); }
 .handle { grid-column:1 / -1; justify-self:center; width:36px; height:4px; margin:0 0 4px; border-radius:2px; background:var(--ink-3); opacity:.6; }
 .badge[data-tone=warning] { background:var(--warn); }
 .badge { margin-left:6px; padding:1px 6px; border-radius:10px; background:var(--bad); color:var(--bg); font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
 @media (max-width: 720px) {
-  .rail { position:relative; flex-direction:row; justify-content:space-around; align-items:center; gap:0; padding:6px 8px; border-top:1px solid var(--rule); border-right:0; background:var(--surf); }
+  .rail { position:relative; flex-direction:row; justify-content:space-around; align-items:center; gap:0; padding:6px 8px; border-top:1px solid var(--rule); border-right:0; background:var(--surf-2); }
 }
 
 /* A name tip has nowhere to go on a narrow bar, and on touch it sticks after the tap. */
