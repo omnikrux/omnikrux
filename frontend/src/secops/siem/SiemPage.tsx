@@ -54,7 +54,7 @@ export function SiemPage({ admin }: { admin: boolean }) {
   const status = st.data, bad = status.wazuh?.status === "error";
   if (mode === "none" || mode === "installing") {
     return (
-      <>
+      <div className={i.root}>
         <Head title="SIEM" />
         {mode === "installing" && <Empty title="Wazuh is installing">It shows here when it answers. Open the Kubernetes app to follow the pods. Changed your mind, or closed the plan without applying it? Start over forgets OmniKrux's record only. It removes nothing from the cluster.
           <div className={i.acts}><button className="okx-btn" disabled={!admin || reset.isPending} onClick={() => reset.mutate(undefined)}>Start over</button></div>
@@ -64,12 +64,12 @@ export function SiemPage({ admin }: { admin: boolean }) {
         {mode === "none" && setup === "link" && <LinkForm onDone={() => setSetup("")} onCancel={() => setSetup("")} />}
         {mode === "none" && setup === "install" && <InstallFlow onCancel={() => setSetup("")} onPlan={plan => setKube({ plan, done: "Wazuh is installed. It shows here once it has been read.", abandon: true })} />}
         {kube && <KubePlanDialog key="kube" plan={kube.plan} done={kube.done} onAbandon={kube.abandon ? () => reset.mutate(undefined) : undefined} onClose={() => setKube(null)} />}
-      </>
+      </div>
     );
   }
   const data = view === "hosts" ? hosts : sources;
   return (
-    <>
+    <div className={i.root}>
       <Head title="SIEM" action={<>
         <div className={s.seg} role="group" aria-label="View"><button aria-pressed={view === "hosts"} onClick={() => setView("hosts")}>Hosts</button><button aria-pressed={view === "sources"} onClick={() => setView("sources")}>Log sources</button></div>
         <button className="okx-btn okx-btn--sm" disabled={read.isPending} onClick={() => read.mutate(undefined)}>{read.isPending ? "Reading" : "Read now"}</button></>} />
@@ -84,6 +84,6 @@ export function SiemPage({ admin }: { admin: boolean }) {
       {agentPlan && <AgentPlanDialog plan={agentPlan} group={GROUP} onClose={() => setAgentPlan(null)} />}
       {kube && <KubePlanDialog plan={kube.plan} done={kube.done} onClose={() => setKube(null)} />}
       {add && !kube && <AddToWazuh x={add} onPlan={plan => { setKube({ plan, done: "Added. Waiting for the first event." }); setAdd(null); }} onClose={() => setAdd(null)} />}
-    </>
+    </div>
   );
 }
