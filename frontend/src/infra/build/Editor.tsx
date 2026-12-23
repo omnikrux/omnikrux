@@ -278,7 +278,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     const r = await queue.current as Saved | null | undefined;
     if (unsent.current) throw new Error("The last change is not saved yet, so there is nothing safe to plan.");
     const found = r?.problems ?? problems;
-    if (found.length) { const p = found[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? "Fix the marked fields first." : p.message); }
+    if (found.length) { const p = found[0]; select(p.key); setDriftOpen(false); throw new Error(p.key ? FIX_FIRST : p.message); }
     openPlan((await startPlan(env.id)).id);
   });
   const chooseDriftFor = (key: string, choice: "keep" | "revert") => act(async () => {
@@ -295,6 +295,8 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   // Until the first save answers, what came with the environment holds for the list as it was opened.
   const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
   const def = defs.find(d => d.key === selected);
+  // The "fix the marked fields" note goes as soon as nothing is marked any more.
+  useEffect(() => { if (problems.length === 0) setNote(n => (n === FIX_FIRST ? null : n)); }, [problems.length]);
   // A reason that holds for several blocks is said once, above them.
   const lost = !account && (defs.length > 0 || !!env.from_cloud);
   const reasons = new Map<string, Map<string, Set<string>>>();
@@ -368,7 +370,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       )}
       {replica && <Suspense fallback={null}>{replica === "template" ? <SaveTemplate env={env} onClose={() => setReplica(null)} /> : replica === "copy" ? <CopyPanel env={env} accounts={accounts} onClose={() => setReplica(null)} /> : <RebuildPanel env={env} accounts={accounts} onClose={() => setReplica(null)} />}</Suspense>}
       {!planId && cost && <p className={styles.envCost}><CostHead cost={cost} /></p>}
-      {note && <p className={shared.alert} data-tone="bad" role="alert">{note}</p>}
+      {note && <p className={`${shared.alert} ${styles.note}`} data-tone="bad" role="alert">{note}</p>}
       {saveError && <p className={shared.alert} data-tone="bad" role="alert"><span><b>Not saved.</b> {saveError}</span><button type="button" className={shared.btn} onClick={() => void flush()}>Try again</button></p>}
       {!planId && lost && <p className={shared.alert} data-tone="warn"><span>The cloud login of this environment is not available, so {env.from_cloud ? "it cannot be checked against the cloud" : "its blocks cannot be planned"}. <a href="#/settings/cloud-accounts">Add the login in Settings</a></span></p>}
       {!planId && !lost && [...reasons].filter(([, blocks]) => blocks.size > 1).map(([message, blocks]) => (
@@ -432,6 +434,8 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     </>
   );
 }
+
+const FIX_FIRST = "Fix the marked fields first.";
 
 export default function Editor({ id, plan, accounts, environments, onResource }: { id: string; plan?: string | null; accounts: Account[]; environments: Environment[]; onResource(id: string): void }) {
   const q = useEnvironment(id);

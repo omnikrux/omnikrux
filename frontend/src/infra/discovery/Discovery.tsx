@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Account, Resource } from "../api";
-import { useCoverage } from "./api";
+import { missedReads, useCoverage } from "./api";
 import { useRunEnd } from "./codify";
 import CodeView from "./CodeView";
 import CoverageView from "./CoverageView";
@@ -40,7 +40,7 @@ export function viewOf(hash: string): View | null {
 }
 
 /** Reads that failed keep their older rows, so the lists must not pass for fresh. */
-export const useMissedReads = () => useCoverage("").data?.accounts.flatMap(a => (a.services ?? []).filter(s => s.status === "failed" || s.status === "denied")).length ?? 0;
+export const useMissedReads = () => useCoverage("").data?.accounts.reduce((n, a) => n + missedReads(a), 0) ?? 0;
 
 function Unread() {
   const missed = useMissedReads();

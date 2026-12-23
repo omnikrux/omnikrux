@@ -103,19 +103,33 @@ export function labelY(x: number, y: number, chars: number, boxes: Iterable<[Box
   }
   return y;
 }
+/** Blocks that share a name and kind get the one fact that tells them apart: the subnet or network they sit in, else the end of their id. */
+export function told(blocks: Block[]) {
+  const groups = new Map<string, Block[]>();
+  for (const b of blocks) groups.set(`${b.kind}\u0000${b.name}`, [...(groups.get(`${b.kind}\u0000${b.name}`) ?? []), b]);
+  const name = new Map(blocks.map(b => [b.id, b.name]));
+  const out = new Map<string, string>();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const homes = g.map(b => (b.parent && name.get(b.parent)) || "");
+    const apart = homes.every(h => h) && new Set(homes).size === g.length;
+    g.forEach((b, i) => out.set(b.id, apart ? homes[i] : `…${b.id.slice(-6)}`));
+  }
+  return out;
+}
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 type State = "bad" | "path" | undefined;
-function BlockG({ b, box, container, state, onKey, onClick }: { b: Block; box: Box; container: boolean; state: State; onKey(e: KeyboardEvent): void; onClick(): void }) {
+function BlockG({ b, box, container, state, extra, onKey, onClick }: { b: Block; box: Box; container: boolean; state: State; extra?: string; onKey(e: KeyboardEvent): void; onClick(): void }) {
   return (
     <g className={styles.blk} data-kind={b.kind} data-container={container || undefined} data-state={state}
-      tabIndex={0} role={b.resource_id ? "button" : "group"} aria-label={`${b.name}, ${b.kind}${state === "bad" ? ", blocks the path" : ""}${b.resource_id ? ", press Enter to open" : ""}`}
+      tabIndex={0} role={b.resource_id ? "button" : "group"} aria-label={`${b.name}, ${b.kind}${extra ? `, ${extra}` : ""}${state === "bad" ? ", blocks the path" : ""}${b.resource_id ? ", press Enter to open" : ""}`}
       onKeyDown={onKey} onClick={onClick}>
-      <title>{b.name}</title>
+      <title>{extra ? `${b.name}, ${extra}` : b.name}</title>
       <rect className={styles.b} x={box.x} y={box.y} width={box.w} height={box.h} rx={container ? 16 : 14} />
       {container
         ? <text className={styles.zl} x={box.x + 12} y={box.y + 19}>{clip(b.name, Math.floor((box.w - 24) / 6.5))} <tspan className={styles.zs}>{b.kind}</tspan></text>
-        : <><text className={styles.t} x={box.x + 14} y={box.y + 22}>{clip(b.name, 24)}</text><text className={styles.s} x={box.x + 14} y={box.y + 40}>{b.kind}{state === "bad" ? ", blocks the path" : ""}</text></>}
+        : <><text className={styles.t} x={box.x + 14} y={box.y + 22}>{clip(b.name, 24)}</text><text className={styles.s} x={box.x + 14} y={box.y + 40}>{clip(`${b.kind}${extra ? ` · ${extra}` : ""}`, 28)}{state === "bad" ? ", blocks the path" : ""}</text></>}
     </g>
   );
 }
@@ -132,6 +146,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
   const [v, setV] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef<{ x: number; y: number; moved: number } | null>(null);
   const lay = useMemo(() => layout(d?.blocks ?? []), [d]);
+  const extra = useMemo(() => told(d?.blocks ?? []), [d]);
   const on = useMemo(() => pathOnCanvas(path, d?.blocks ?? []), [path, d]);
   const drawn = on && on.nodes.length >= 2 ? on : null;
   const solid = useMemo(() => [...lay.containers.map(b => [lay.boxes.get(b.id)!, true] as [Box, boolean]), ...lay.leaves.map(b => [lay.boxes.get(b.id)!, false] as [Box, boolean])], [lay]);
@@ -228,7 +243,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
           onPointerDown={down} onPointerMove={move} onPointerLeave={() => { drag.current = null; }} onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}>
           <svg className={styles.cvSvg} role="presentation">
             <g transform={`translate(${v.x} ${v.y}) scale(${v.k})`}>
-              {lay.containers.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container state={st(b)} onKey={blockKey(b)} onClick={click(b)} />)}
+              {lay.containers.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container state={st(b)} extra={extra.get(b.id)} onKey={blockKey(b)} onClick={click(b)} />)}
               {d.lines.map((l, i) => {
                 const a = lay.boxes.get(l.a), b = lay.boxes.get(l.b);
                 if (!a || !b) return null;
@@ -245,7 +260,7 @@ export default function Canvas({ target, title, now, path, onOpen, onClose }: {
                 const a = lay.boxes.get(drawn.nodes[i].id), b = lay.boxes.get(n.id);
                 return a && b ? <path key={i} d={curve(a, b).d} className={styles.pth} data-tone={n.redIn ? "bad" : drawn.tone === "bad" ? "ok" : drawn.tone} /> : null;
               })}
-              {lay.leaves.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container={false} state={st(b)} onKey={blockKey(b)} onClick={click(b)} />)}
+              {lay.leaves.map(b => <BlockG key={b.id} b={b} box={lay.boxes.get(b.id)!} container={false} state={st(b)} extra={extra.get(b.id)} onKey={blockKey(b)} onClick={click(b)} />)}
               {(() => { // on top of the blocks: the rule that stops it, on the first red segment
                 const i = drawn?.nodes.findIndex((n, at) => at > 0 && n.redIn) ?? -1;
                 const a = i > 0 && lay.boxes.get(drawn!.nodes[i - 1].id), b = i > 0 && lay.boxes.get(drawn!.nodes[i].id);

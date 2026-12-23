@@ -3,6 +3,7 @@ import { ago, daysLeft, providerOf, PROVIDERS, shortDay, type Account, type Atte
 import { useCosts, useEnvironments } from "./build/api";
 import { about, CostNote } from "./build/Cost";
 import { useCan } from "../api/useCan";
+import { missedReads, useCoverage } from "./discovery/api";
 import styles from "./Infra.module.css";
 
 export function Mark({ provider }: { provider: Provider }) {
@@ -88,14 +89,15 @@ function statusText(a: Account, syncing: boolean, now: Date) {
 function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: boolean; onRefresh(id: string): void }) {
   const syncing = a.state === "syncing";
   const operator = useCan("infra", "operator");
+  const missed = missedReads(useCoverage("").data?.accounts.find(c => c.id === a.id));
   return (
     <li className={styles.acct}>
       <div className={styles.acctTop}>
         <span><b>{a.name}</b> <small className={styles.hint}>{plural(a.resources, "resource")}</small></span>
         {operator && <button type="button" className={`${styles.btn} ${styles.btnSm}`} disabled={syncing || busy} aria-label={`Refresh ${a.name}`} onClick={() => onRefresh(a.id)}>{syncing ? "Syncing" : "Refresh"}</button>}
       </div>
-      <small className={styles.hint} data-tone={a.current ? undefined : "warn"}>
-        {statusText(a, syncing, now)}
+      <small className={styles.hint} data-tone={a.current && !(missed > 0 && !syncing) ? undefined : "warn"}>
+        {statusText(a, syncing, now)}{missed > 0 && !syncing && a.state !== "failed" ? <>, {plural(missed, "read")} failed. <a href="#/infra/coverage">See which</a></> : null}
       </small>
       {a.error && !syncing && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b>{a.error.fix && !/try again/i.test(a.error.message) ? ` ${a.error.fix}` : ""}</span></p>}
       {a.notices.map(n => <p key={n.code} className={styles.alert} data-tone="info"><span>{n.message}</span>{n.link && <a href={n.link} target="_blank" rel="noopener noreferrer">Open the console</a>}</p>)}

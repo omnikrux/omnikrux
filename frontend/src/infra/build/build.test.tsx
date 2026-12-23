@@ -8,6 +8,7 @@ import { StatusBadge } from "./Environments";
 import { admin, grantsFixture } from "../../test/grants";
 import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
+import Form from "./Form";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const def = (key: string, type: Definition["type"], core: Definition["core"] = {}, links: Definition["links"] = []): Definition =>
@@ -487,6 +488,11 @@ describe("plan", () => {
     open("#/infra/build/e1");
     expect(await screen.findByText("Not applied: the requester no longer has access")).toBeTruthy();
   });
+  it("counts a day long approval window in hours", async () => {
+    current = plan({ status: "approval", approval: approval({ expires_at: new Date(Date.now() + 86_000_000).toISOString() }) });
+    open("#/infra/build/e1");
+    expect(await screen.findByText(/^23:\d\d:\d\d$/)).toBeTruthy();
+  });
   it("labels an environment that waits for approval", () => {
     render(<StatusBadge status="approval" />);
     expect(screen.getByText("Waiting for approval")).toBeTruthy();
@@ -646,6 +652,20 @@ describe("what the screens say", () => {
     expect(await screen.findByRole("option", { name: "eu-west-1" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "global" })).toBeNull();
     expect(screen.getByText("Lowercase letters, numbers and hyphens.")).toBeTruthy();
+    // The label names the field; the hint only describes it.
+    const service = screen.getByRole("combobox", { name: "Service" });
+    expect(service.getAttribute("aria-describedby")).toBe("okx-key-hint");
+    expect(service.getAttribute("title")).toBeNull();
+  });
+  it("marks a destroying plan's confirm and says destroy for good apart from destroy and make again", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ changes: [
+      { key: "old-vm", action: "delete", note: null, fields: [] },
+      { key: "web", action: "replace", note: null, fields: [] },
+    ] });
+    open("#/infra/build/e1");
+    expect((await screen.findByText("Destroy for good:")).parentElement!.textContent).toContain("old-vm");
+    expect(screen.getByText("Destroy and make again:").parentElement!.textContent).toContain("web");
   });
 });
 
@@ -985,6 +1005,15 @@ describe("templates", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /Save template with/ }));
     expect(await within(dialog).findByText("A template named Shop already exists.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/template")[0].body.params).toEqual([{ key: "orders-db", path: "core.size" }]);
+  });
+
+  it("shows a subnet error beside its own field and ties it to the field (X121)", () => {
+    const net = def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [{ name: "a", cidr: "nope", zone: "" }] });
+    render(<Form def={net} defs={[net]} before={undefined} env={environment()} onChange={() => {}} onRename={() => {}} onDelete={() => {}}
+      problems={[{ key: "orders-net", field: "core.subnets.0.cidr", message: "Use an address range such as 10.0.1.0/24." }]} />);
+    const field = screen.getByLabelText("Address range", { selector: "input[aria-invalid=true]" });
+    const hint = screen.getByText("Use an address range such as 10.0.1.0/24.");
+    expect(field.getAttribute("aria-describedby")).toBe(hint.id);
   });
 
 });

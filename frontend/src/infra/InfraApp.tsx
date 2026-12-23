@@ -79,7 +79,7 @@ function EmptyState() {
         <p>Pick a provider. You enter read-only access in Settings and come back here.</p>
         <ul className={`${styles.plain} ${styles.tiles}`} aria-label="Providers">
           {(Object.entries(CLOUD_PROVIDERS) as [CloudProvider, typeof CLOUD_PROVIDERS[CloudProvider]][]).map(([id, p]) =>
-            <li key={id}><a className={styles.tile} href="#/settings/cloud-accounts" style={{ "--c": `var(--${TILE_COLOUR[id] ?? id})` } as CSSProperties}
+            <li key={id}><a className={styles.provider} href="#/settings/cloud-accounts" style={{ "--c": `var(--${TILE_COLOUR[id] ?? id})` } as CSSProperties}
               aria-label={`Connect ${p.cloud}, needs ${p.credential.toLowerCase()}`} onClick={() => askToConnect(id)}>
               <b>{p.cloud}</b><span>{p.credential}</span></a></li>)}
         </ul>

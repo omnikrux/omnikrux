@@ -102,9 +102,13 @@ p.bad, small.bad { margin: 2px 0; color: var(--okx-danger); font-size: 12.5px; }
 .confirm { position: sticky; bottom: 0; margin-top: auto; display: grid; gap: 10px; padding: 14px 18px; background: var(--okx-surface-1); border-top: 1px solid var(--okx-border); }
 /* A toast stays above the phone's bottom bar. */
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 80px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); margin: 0; padding: 8px 8px 8px 16px; box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+/* Over the page, so the canvas below does not move when it comes or goes. */
+.note { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); margin: 0; box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
 .confirm p { margin: 0; }
 .confirm div[role="group"] { display: grid; gap: 10px; }
 .typeName { display: grid; gap: 6px; }
+/* A plan that destroys something: the confirm is red, like the other destructive confirms of the house. */
+.applyBad { background: var(--okx-danger); border-color: var(--okx-danger); color: var(--okx-text-on-accent); }
 .count { font: 600 20px var(--okx-font-code); color: var(--okx-warning); }
 
 .adoptRow { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--okx-border); }
