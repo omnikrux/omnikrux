@@ -32,7 +32,7 @@ export type TurnEvent =
   | { event: "tool"; data: { name: string; read_from: string; at: string; not_prepared?: string; link?: string; failed?: boolean } }
   | { event: "proposal"; data: Draft }
   | { event: "usage"; data: { tokens: number; estimated: boolean; used: number; cap: number | null; level: string } }
-  | { event: "error"; data: { message: string } }
+  | { event: "error"; data: { message: string; action?: "usage" | "signin" | "retry" | null } }
   | { event: "done"; data: { conversation_id: string | null; tools: number; stopped?: boolean } };
 
 /** Reads the answer as it arrives. The server sends `event:` and `data:` lines, a blank line apart. */

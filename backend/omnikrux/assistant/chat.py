@@ -11,6 +11,8 @@ from typing import Any
 
 import aiohttp
 
+from omnikrux.assistant import chatgpt
+from omnikrux.assistant.chatgpt import ProviderDown
 from omnikrux.assistant.egress import Egress, EgressRefused
 from omnikrux.assistant.models import Provider
 from omnikrux.assistant.probe import auth, root_of
@@ -27,10 +29,6 @@ PROMPTED = (
 )
 
 
-class ProviderDown(Exception):
-    """The provider could not be used; `args[0]` is the sentence to show."""
-
-
 @dataclass
 class Call:
     id: str
@@ -45,6 +43,7 @@ class Round:
     calls: list[Call] = field(default_factory=list)
     tokens: int | None = None  # reported by the provider; None: estimate
     stopped: bool = False  # the stream ended before the model finished
+    raw: list = field(default_factory=list)  # Responses output items, sent back whole next round
 
 
 def _json_or_none(raw: str) -> Any:
@@ -266,6 +265,78 @@ async def _anthropic(egress, p, key, model, messages, tools, held, seconds) -> R
     yield "round", out
 
 
+def as_responses(messages: list[dict]) -> tuple[str, list[dict]]:
+    """`instructions` and the Responses `input` array (the whole history; nothing is stored)."""
+    instructions = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    items: list[dict] = []
+    for m in messages:
+        if m["role"] == "tool":
+            items.append({"type": "function_call_output", "call_id": m["tool_call_id"],
+                          "output": m["content"]})  # fmt: skip
+        elif m["role"] == "assistant" and m.get("tool_calls"):
+            if m.get("_raw"):  # the turn's own output items, reasoning included, in order
+                items.extend(m["_raw"])
+                continue
+            if m.get("content"):
+                items.append({"role": "assistant", "content": m["content"]})
+            items += [{"type": "function_call", "call_id": c["id"], "name": c["function"]["name"],
+                       "arguments": c["function"]["arguments"]} for c in m["tool_calls"]]  # fmt: skip
+        elif m["role"] != "system":
+            items.append({"role": m["role"], "content": m["content"] or "."})
+    return instructions, items
+
+
+async def _chatgpt(egress, p, key, model, messages, tools, held, seconds) -> Round:
+    """The ChatGPT plan: POST /v1/responses, streamed. `key` is the access token."""
+    instructions, items = as_responses(messages)
+    body: dict = {"model": model, "instructions": instructions, "input": items, "stream": True,
+                  "store": False}  # fmt: skip
+    if tools:
+        body["tools"] = [{"type": "namespace", "name": "omnikrux",
+                          "description": "OmniKrux tools",
+                          "tools": [{"type": "function", "strict": False, **t} for t in tools]}]  # fmt: skip
+    out, done, cut = Round(), False, False
+    url = f"{p.base_url.rstrip('/')}/responses"
+    async with egress.open("POST", url, on_network=p.on_network, headers=auth(p.kind, key),
+                           json=body, seconds=seconds) as r:  # fmt: skip
+        if r.status >= 400:
+            answer = _json_or_none((await r.content.read(65536)).decode("utf-8", "replace"))
+            raise chatgpt.explain(chatgpt.error_code(answer), r.status)
+        async for line in _lines(r):
+            if not line.startswith("data:"):
+                continue
+            event = _json_or_none(line[5:].strip())
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "response.output_text.delta" and isinstance(event.get("delta"), str):
+                if piece := held.add(event["delta"]):
+                    yield "text", piece
+            elif kind == "response.output_item.done" and isinstance(event.get("item"), dict):
+                out.raw.append(event["item"])
+            elif kind == "response.completed":
+                usage = (event.get("response") or {}).get("usage") or {}
+                total = usage.get("total_tokens") or (
+                    int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+                )
+                out.tokens = total or None
+                done = True
+                break
+            elif kind == "response.incomplete":
+                cut = True
+                break
+            elif kind in ("response.failed", "error"):
+                err = (event.get("response") or {}).get("error") or event.get("error") or event
+                raise chatgpt.explain(err.get("code") if isinstance(err, dict) else None)
+            if len(held.text) > MAX_ANSWER:
+                break
+    out.stopped = not done or cut
+    out.calls = [Call(i["call_id"], i.get("name") or "", _json_or_none(i.get("arguments") or ""),
+                      i.get("arguments") or "")
+                 for i in out.raw if i.get("type") == "function_call" and i.get("call_id")]  # fmt: skip
+    yield "round", out
+
+
 async def stream(
     egress: Egress,
     p: Provider,
@@ -282,7 +353,7 @@ async def stream(
     held = _Held(prompted)
     send_tools = tools if mode == "native" else []
     sent = messages if mode == "native" else as_prompted(messages, tools if prompted else [])
-    talk = _anthropic if p.kind == "anthropic" else _openai
+    talk = {"anthropic": _anthropic, "chatgpt": _chatgpt}.get(p.kind, _openai)
     out = Round(stopped=True)
     try:
         async for kind, value in talk(egress, p, key, model, sent, send_tools, held, seconds):

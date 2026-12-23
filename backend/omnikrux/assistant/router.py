@@ -23,6 +23,7 @@ answer, an audit record or a log line."""
 import asyncio
 import logging
 import re
+import uuid
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -30,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 
-from omnikrux.assistant import consent, usage
+from omnikrux.assistant import chatgpt, consent, usage
 from omnikrux.assistant.egress import EgressRefused, reach, split_url
 from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
 from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, loaded_notes, probe
@@ -76,6 +77,11 @@ WRITE = [Depends(one_writer)]
 
 def admin(request: Request) -> Identity:
     return require(request, "assistant", "admin")
+
+
+def audit_name(p: Provider) -> str:
+    """The audit record names a ChatGPT sign-in by its kind: its row name holds the account email."""
+    return "ChatGPT plan" if p.kind == "chatgpt" else p.name
 
 
 async def audited(request: Request, action: Action, kind: str, name: str, details: dict, work):
@@ -172,18 +178,24 @@ async def models_of(session, provider_id: str) -> list[ProviderModel]:
 
 def fingerprint(p: Provider) -> tuple:
     """What a probe depends on: a result for other values is thrown away."""
-    return (p.kind, p.base_url, p.key_enc, p.on_network)
+    # a ChatGPT row's key_enc changes at every token refresh, which must not stale a good check
+    return (p.kind, p.base_url, None if p.kind == "chatgpt" else p.key_enc, p.on_network)
 
 
-async def probed(request: Request, p: Provider) -> tuple[tuple, list | str]:
+async def probed(request: Request, p: Provider, key: str | None = None) -> tuple[tuple, list | str]:
     """Probe with no session and outside the write lock (it can take a minute): what was
     probed, and the models found or the sentence for `check_error`."""
     state, seen = request.app.state, fingerprint(p)
-    key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
     try:
+        if key is not None:
+            pass
+        elif p.kind == "chatgpt":
+            key = await chatgpt.access_token(state, p.id)
+        elif p.key_enc:
+            key = state.box.decrypt(p.key_enc).decode()
         async with asyncio.timeout(PROBE_SECONDS):
             return seen, await probe(state.egress, p.kind, p.base_url, key, p.on_network)
-    except EgressRefused as exc:
+    except (EgressRefused, chatgpt.ProviderDown) as exc:
         return seen, str(exc.args[0])
     except TimeoutError:
         return seen, "The provider took too long to answer."
@@ -353,7 +365,7 @@ async def add_provider(body: ProviderIn, request: Request):
             await store_probe(session, p, result)
             await session.commit()
 
-        await audited(request, "assistant_provider_add", "provider", p.name, details, work)
+        await audited(request, "assistant_provider_add", "provider", audit_name(p), details, work)
         return out(p, await models_of(session, p.id))
 
 
@@ -365,6 +377,8 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
         # Network reach, who may use it and the cap are the admin's, on a personal provider too.
         if set(given) & {"roles", "local", "on_network", "cap_tokens", "cap_per", "clear_cap"}:
             admin(request)
+        if p.kind == "chatgpt" and set(given) & {"key", "base_url", "roles", "local", "on_network"}:
+            raise fail(422, "chatgpt_fixed", "A ChatGPT sign-in has no key or address to change.")
         secret = clean_key(body.key)
         new_base = checked_base(body.base_url) if body.base_url is not None else p.base_url
         moved = urlsplit(new_base).netloc.lower() != urlsplit(p.base_url).netloc.lower()
@@ -397,7 +411,9 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
                 p.cap_tokens = body.cap_tokens
             await session.commit()
 
-        await audited(request, "assistant_provider_change", "provider", p.name, details, work)
+        await audited(
+            request, "assistant_provider_change", "provider", audit_name(p), details, work
+        )
         if not rebase:
             return out(p, await models_of(session, p.id))
     return await probe_and_store(request, provider_id)
@@ -407,6 +423,13 @@ async def change_provider(provider_id: str, body: ProviderPatch, request: Reques
 async def remove_provider(provider_id: str, request: Request):
     async with request.app.state.sessionmaker() as session:
         p = await provider_of(request, session, provider_id, change=True)
+        if p.kind == "chatgpt":  # best effort, short: the row goes either way
+            try:
+                await chatgpt.revoke(
+                    request.app.state, chatgpt.unseal(request.app.state, p.key_enc)
+                )
+            except chatgpt.ProviderDown:
+                pass
 
         async def work():
             for m in await models_of(session, p.id):
@@ -418,7 +441,7 @@ async def remove_provider(provider_id: str, request: Request):
             await session.delete(p)
             await session.commit()
 
-        await audited(request, "assistant_provider_remove", "provider", p.name,
+        await audited(request, "assistant_provider_remove", "provider", audit_name(p),
                       {"scope": p.scope}, work)  # fmt: skip
 
 
@@ -435,6 +458,8 @@ async def loaded_models(provider_id: str, request: Request):
     state = request.app.state
     async with state.sessionmaker() as session:
         p = await provider_of(request, session, provider_id, change=False)
+    if p.kind == "chatgpt":
+        return {"notes": {}}
     key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
     try:
         async with asyncio.timeout(PROBE_SECONDS):
@@ -481,7 +506,7 @@ async def set_consent(provider_id: str, body: Consent, request: Request):
                 p.data_allow, p.mail_consent_by, p.mail_consent_at = rest, None, None
             await session.commit()
 
-        await audited(request, "assistant_consent_change", "provider", p.name,
+        await audited(request, "assistant_consent_change", "provider", audit_name(p),
                       {"given": body.given}, work)  # fmt: skip
         return out(p, await models_of(session, p.id))
 
@@ -598,3 +623,138 @@ async def put_my_settings(body: Mine, request: Request):
         await put_setting(session, f"instructions:{identity_of(request).person}", body.instructions)
         await session.commit()
         return {"instructions": body.instructions}
+
+
+# --- sign in with ChatGPT (X164) -----------------------------------------------------------
+
+
+class ChatGPTStart(BaseModel):
+    provider_id: str | None = None  # "Sign in again" on this row
+
+
+class ChatGPTFinish(BaseModel):
+    """What OpenAI sent the browser back with; the window takes it out of the address bar."""
+
+    code: str | None = Field(default=None, max_length=2000)
+    state: str = Field(max_length=2000)
+    client_id: str | None = Field(default=None, max_length=200)
+    error: str | None = Field(default=None, max_length=200)
+
+
+def loopback_host(request: Request) -> tuple[str, int]:
+    """(host, port) the person's browser used, only when it is this computer; else 403."""
+    try:
+        parts = urlsplit("//" + request.headers.get("host", ""))
+        host, port = parts.hostname, parts.port or 80
+    except ValueError:
+        host = port = None
+    if host not in chatgpt.PREFIX:
+        raise fail(
+            403, "not_local",
+            "Signing in with ChatGPT works when OmniKrux runs on your own computer and you open "
+            "it there. On a shared server, use an API key.",
+        )  # fmt: skip
+    return host, port
+
+
+async def own_chatgpt_rows(session, person: str) -> list[Provider]:
+    rows = await session.execute(
+        select(Provider).where(Provider.kind == "chatgpt", Provider.owner == person)
+    )
+    return list(rows.scalars())
+
+
+@router.post("/chatgpt/start")
+async def chatgpt_start(body: ChatGPTStart, request: Request):
+    host, port = loopback_host(request)
+    me, state = identity_of(request), request.app.state
+    async with state.writing, state.sessionmaker() as session:
+        if not await personal_keys_on(session):
+            raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
+        if body.provider_id is not None:
+            p = await provider_of(request, session, body.provider_id, change=True)
+            if p.kind != "chatgpt":
+                raise fail(404, "not_found", "No such provider.")
+        saved = await setting(session, "chatgpt", {})
+        if "host_id" not in saved:
+            saved["host_id"] = f"urn:uuid:{uuid.uuid4()}"
+            await put_setting(session, "chatgpt", saved)
+            await session.commit()
+        # OpenAI issues a client id per registration: reuse this person's own, else ask for a new one
+        mine = [r for r in await own_chatgpt_rows(session, me.person)
+                if body.provider_id in (None, r.id)]  # fmt: skip
+        client_id = next((b["client_id"] for r in mine if (b := chatgpt.bundle_of(state, r.key_enc))),
+                         chatgpt.DYNAMIC)  # fmt: skip
+    url = state.signins.start(state.wire, me.person, host, port, client_id, saved["host_id"],
+                              body.provider_id)  # fmt: skip
+    return {"authorize_url": url}
+
+
+@router.post("/chatgpt/finish")
+async def chatgpt_finish(body: ChatGPTFinish, request: Request):
+    me, state = identity_of(request), request.app.state
+    pending = state.signins.take(body.state, me.person)
+    if pending is None:
+        raise fail(400, "sign_in_expired", "This sign-in is no longer valid. Start it again.")
+    if body.error or not body.code:
+        raise fail(
+            400, "sign_in_cancelled", "The sign-in with ChatGPT was not finished. Try again."
+        )
+    # A pinned id must come back unchanged; a new registration has to name its issued id.
+    client_id = body.client_id if pending.client_id == chatgpt.DYNAMIC else pending.client_id
+    if not client_id or client_id == chatgpt.DYNAMIC or body.client_id not in (None, client_id):
+        raise fail(400, "sign_in_failed", "OpenAI did not accept this sign-in. Start again.")
+    try:
+        bundle = await chatgpt.sign_in(state, pending, body.code, client_id)
+    except chatgpt.SignInError as exc:
+        raise fail(400, "sign_in_failed", str(exc.args[0])) from None
+    name = f"ChatGPT plan ({bundle['email']})" if bundle["email"] else "ChatGPT plan"
+    p = Provider(id=new_id(), kind="chatgpt", name=name, base_url=state.wire.api, scope="personal",
+                 owner=me.person, roles=None, local=False, on_network=state.wire.on_network,
+                 data_allow=checked_allow(None), enabled=True, created_by=me.actor,
+                 key_enc=chatgpt.seal(state, bundle))  # fmt: skip
+    result = await probed(request, p, bundle["access"])
+    try:
+        return await _store_signin(request, pending, bundle, p, result)
+    except HTTPException:  # refused after OpenAI issued it: do not leave the grant alive
+        await chatgpt.revoke(state, bundle)
+        raise
+
+
+async def _store_signin(request, pending, bundle, p, result):
+    me, state = identity_of(request), request.app.state
+    async with state.writing, state.sessionmaker() as session:
+        if not await personal_keys_on(session):
+            raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
+        rows = await own_chatgpt_rows(session, me.person)
+        if pending.provider_id is not None:  # "Sign in again" must be the same account
+            row = next((r for r in rows if r.id == pending.provider_id), None)
+            if row is None:
+                raise fail(404, "not_found", "No such provider.")
+            if chatgpt.sub_of(state, row.key_enc) not in (
+                None,
+                bundle["sub"],
+            ):  # unreadable: nothing to compare
+                raise fail(409, "other_account",
+                           "That is a different ChatGPT account. Nothing was changed.")  # fmt: skip
+        else:
+            row = next(
+                (r for r in rows if chatgpt.sub_of(state, r.key_enc) == bundle["sub"]),
+                None,
+            )
+        created = row is None
+
+        async def work():
+            nonlocal row
+            if row is None:
+                row = p
+                session.add(p)
+            else:
+                row.key_enc, row.name, row.check_error = p.key_enc, p.name, None
+            await store_probe(session, row, (fingerprint(row), result[1]))
+            await session.commit()
+
+        action = "assistant_provider_add" if created else "assistant_provider_change"
+        await audited(request, action, "provider", "ChatGPT plan",
+                      {"kind": "chatgpt", "via": "sign in with ChatGPT"}, work)  # fmt: skip
+        return {**out(row, await models_of(session, row.id)), "created": created}

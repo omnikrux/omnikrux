@@ -192,6 +192,7 @@ class Egress:
         on_network: bool,
         headers: dict[str, str] | None = None,
         json: object = None,
+        form: dict[str, str] | None = None,
         seconds: float = SECONDS,
     ) -> AsyncIterator[aiohttp.ClientResponse]:
         """The response of one call to exactly `url`. A redirect is refused, not followed."""
@@ -205,7 +206,7 @@ class Egress:
         ) as session:
             try:
                 async with session.request(
-                    method, url, headers=headers, json=json, allow_redirects=False
+                    method, url, headers=headers, json=json, data=form, allow_redirects=False
                 ) as response:
                     if 300 <= response.status < 400:
                         raise EgressRefused("The provider tried to send us somewhere else.")

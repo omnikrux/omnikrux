@@ -15,8 +15,8 @@ from urllib.parse import urlencode
 import google.auth.exceptions
 import google.auth.jwt
 import httpx
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+from omnikrux.security.jwk import pem as _pem
 
 FLOW_SECONDS = 600  # a sign-in started and not finished in 10 minutes starts over
 MAX_FLOWS = 1000
@@ -55,23 +55,6 @@ def _b64(data: bytes) -> str:
 
 def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
-def _pem(jwk: dict[str, Any]) -> bytes | None:
-    """A JWK as a PEM public key, or None for a key type ID tokens don't use here."""
-    if jwk.get("kty") == "RSA":
-        key: Any = rsa.RSAPublicNumbers(
-            int.from_bytes(_unb64(jwk["e"])), int.from_bytes(_unb64(jwk["n"]))
-        ).public_key()
-    elif jwk.get("kty") == "EC" and jwk.get("crv") == "P-256":
-        key = ec.EllipticCurvePublicNumbers(
-            int.from_bytes(_unb64(jwk["x"])), int.from_bytes(_unb64(jwk["y"])), ec.SECP256R1()
-        ).public_key()
-    else:
-        return None
-    return key.public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
 
 
 def safe_next(value: str | None) -> str:

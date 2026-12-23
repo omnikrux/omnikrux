@@ -13,6 +13,7 @@ The assistant needs a model. Open **Settings**, then **OmniKrux assistant**, and
 
 - **OpenAI compatible**, for any server with the OpenAI API, hosted or your own gateway;
 - **Anthropic**;
+- **ChatGPT plan**, to use your own ChatGPT plan (see below);
 - **Ollama**, **LM Studio** or **llama.cpp**, for models that run on a machine or network you control.
 
 Each kind shows its steps in the form: where to get a key, and which address to type. Give it a name and an address. For a model on the machine OmniKrux runs on, the address is already filled in as `http://host.docker.internal:11434` for Ollama (and the same host for LM Studio and llama.cpp), not `localhost`, which would be OmniKrux itself. A wrong or unreachable address fails with a plain reason that says what to type. The key is stored encrypted and shown only by its last four characters. Leave the key empty for a model that needs none.
@@ -24,6 +25,16 @@ When you add a provider, OmniKrux checks it. It lists the models and says what e
 An administrator adds team providers. For each one they choose **Where it runs**, on this machine or on your own network, and they can set a monthly token cap, counted for everyone together or per person. If the administrator turns on **People may add their own provider** under **Rules for everyone**, each person can also add a provider that only they use.
 
 A model that runs on this machine or your own network (Ollama, LM Studio or llama.cpp) has to be added by an administrator, also when it is only for them. In the form an administrator chooses **Where it runs**, and can change it later from the provider's menu. If you are not an administrator and pick one of these kinds, the form says so before you press **Add**: ask an administrator, or choose a service on the internet.
+
+### Use your ChatGPT plan
+
+Under **Your own subscription**, pick **ChatGPT plan** and press **Continue with ChatGPT**. You sign in at OpenAI, and the assistant's answers then use your own ChatGPT plan, with no API key. It is a provider only you can use: an administrator cannot make it a team provider, and nobody else sees it.
+
+- It works when OmniKrux runs on your own computer and you open it there, at `localhost` or `127.0.0.1`. On a shared server the button stays off and the form points you to an API key instead.
+- Your questions, and the data the assistant reads for you, go to OpenAI.
+- ChatGPT credits can be spent here too. You set or stop that in ChatGPT under **Settings**, then **Usage**. The provider's row and the usage limit message link to it as **Manage usage**.
+- When the plan's limit is reached the window says so, keeps the text that had arrived, and links to **Manage usage**. When OpenAI ends the sign-in, the row shows **Sign in again**, which must be the same account.
+- **Remove** stops the assistant using it and asks OpenAI to end the access. You can also remove it in ChatGPT's settings.
 
 Until a provider is on, the window asks you to add a model. Changes your own agent prepared (see below) can still be reviewed without one.
 

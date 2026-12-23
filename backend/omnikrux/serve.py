@@ -40,6 +40,20 @@ def is_loopback(host: str) -> bool:
         return host.casefold() == "localhost"
 
 
+class HideCallback(logging.Filter):
+    """The ChatGPT sign-in's callback carries a one-use code in its query: the access log never
+    keeps it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/auth/callback"):
+            record.args = (*args[:2], "/auth/callback", *args[3:])
+        return True
+
+
+HIDE_CALLBACK = HideCallback()
+
+
 def serve(app: FastAPI, ports: list[int]) -> None:
     host = listen_host(os.environ)
     if not is_loopback(host):
@@ -58,4 +72,6 @@ def serve(app: FastAPI, ports: list[int]) -> None:
 def server_config(app: FastAPI) -> uvicorn.Config:
     """The uvicorn command's defaults, with a limit on how long a stop waits for requests.
     No proxy headers here: the hub honours them only from OMNIKRUX_TRUSTED_PROXIES."""
-    return uvicorn.Config(app, timeout_graceful_shutdown=GRACE_SECONDS, proxy_headers=False)
+    config = uvicorn.Config(app, timeout_graceful_shutdown=GRACE_SECONDS, proxy_headers=False)
+    logging.getLogger("uvicorn.access").addFilter(HIDE_CALLBACK)
+    return config

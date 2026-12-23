@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./assistant/callback";
 import "./design/fonts";
 import "./design/okx-theme.css";
 import "./design/tokens.css";
