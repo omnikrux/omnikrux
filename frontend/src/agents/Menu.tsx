@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import css from "./Agents.module.css";
 
 /** A button that opens a short list of actions under it. Escape or a click outside closes it; arrow keys move. */
-export function Menu({ label, trigger, children, align = "left", className }: { label: string; trigger: ReactNode; children: (close: () => void) => ReactNode; align?: "left" | "right"; className?: string }) {
+export function Menu({ label, trigger, children, align = "left", className, role = "menu" }: { label: string; trigger: ReactNode; children: (close: () => void) => ReactNode; align?: "left" | "right"; className?: string; role?: "menu" | "dialog" }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -22,8 +22,8 @@ export function Menu({ label, trigger, children, align = "left", className }: { 
   };
   return (
     <span className={`${css.menu} ${className ?? ""}`} ref={box} onKeyDown={key}>
-      <button type="button" className={css.iconBtn} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{trigger}</button>
-      {open && <div className={css.menuList} role="menu" data-align={align}>{children(() => setOpen(false))}</div>}
+      <button type="button" className={css.iconBtn} aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} onClick={() => setOpen(!open)}>{trigger}</button>
+      {open && <div className={css.menuList} role={role} aria-label={role === "dialog" ? label : undefined} data-align={align}>{children(() => setOpen(false))}</div>}
     </span>
   );
 }

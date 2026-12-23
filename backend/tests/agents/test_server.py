@@ -90,3 +90,45 @@ async def test_names_numbers_order_and_a_program_of_your_own(monkeypatch, tmp_pa
         for session in list(state.sessions.values()):
             await session.end()
         listening.close()
+
+
+async def test_a_program_that_ended_keeps_its_output_for_a_late_viewer(monkeypatch, tmp_path):
+    from omnikrux.agents import server
+
+    monkeypatch.setattr(server, "HOME", tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = server.Server()
+    listening = await asyncio.start_server(state.handle, "127.0.0.1", 0)
+    shell = Shell("127.0.0.1", listening.sockets[0].getsockname()[1])
+    typo = {"command": "lss-not-a-command", "install": None}
+    try:
+        sid = (await shell.call("start", agent="custom:ab12cd34", install=False, program=typo))[
+            "id"
+        ]
+        async with asyncio.timeout(10):
+            while not (await shell.call("status"))["sessions"][0]["ended"]:
+                await asyncio.sleep(0.05)
+        late = await shell.attach(sid)  # nobody was watching when it failed
+        await until(late, b"not found")
+        assert (await late.read())[0] == STATUS
+
+        # Ended ones do not count toward the ten running, and only the newest ten are kept.
+        for _ in range(3):
+            for _ in range(5):
+                await shell.call("start", agent="custom:ab12cd34", install=False, program=typo)
+            async with asyncio.timeout(15):
+                while not all(s.done.is_set() for s in state.sessions.values()):
+                    await asyncio.sleep(0.05)
+        await asyncio.sleep(0.1)
+        assert sid not in state.sessions
+        live = await shell.call("start", agent="shell", install=False)
+        assert live["id"]
+
+        # Closing the tab removes an ended one.
+        gone = next(i for i, s in state.sessions.items() if s.done.is_set())
+        await shell.call("end", id=gone)
+        assert gone not in state.sessions
+    finally:
+        for session in list(state.sessions.values()):
+            await session.end()
+        listening.close()

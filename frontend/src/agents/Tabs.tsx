@@ -24,6 +24,8 @@ export const Tabs = forwardRef<HTMLDivElement, Props>(function Tabs({ tabs, curr
   const [over, setOver] = useState<string | null>(null);
   const live = tabs.filter((t) => !t.ended);
   const row = useRef<HTMLDivElement>(null);
+  const back = useRef<string | null>(null); // the tab to focus once its rename box is gone
+  useEffect(() => { if (!editing && back.current) { row.current?.querySelector<HTMLElement>(`[data-tab="${back.current}"] [role="tab"]`)?.focus(); back.current = null; } }, [editing]);
   useEffect(() => { row.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }, [current, tabs.length]);
 
   const key = (e: KeyboardEvent, t: TabInfo) => {
@@ -55,7 +57,7 @@ export const Tabs = forwardRef<HTMLDivElement, Props>(function Tabs({ tabs, curr
   return (
     <div className={css.tabs} role="tablist" aria-label="Open terminals" ref={(el) => { row.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el; }}>
       {tabs.map((t) => (
-        <span key={t.id} className={css.tabWrap} data-shown={t.shown || undefined} data-current={t.id === current || undefined} data-ended={t.ended || undefined} data-over={over === t.id || undefined}
+        <span key={t.id} data-tab={t.id} className={css.tabWrap} data-shown={t.shown || undefined} data-current={t.id === current || undefined} data-ended={t.ended || undefined} data-over={over === t.id || undefined}
           draggable={!t.ended && editing !== t.id}
           onDragStart={(e) => { e.dataTransfer.setData(TAB_DRAG, t.id); e.dataTransfer.effectAllowed = "move"; }}
           onDragOver={(e) => { if (!t.ended && e.dataTransfer.types.includes(TAB_DRAG)) { e.preventDefault(); setOver(t.id); } }}
@@ -63,7 +65,7 @@ export const Tabs = forwardRef<HTMLDivElement, Props>(function Tabs({ tabs, curr
           {editing === t.id ? (
             <input className={css.rename} autoFocus defaultValue={t.label} maxLength={40} aria-label={`Name of ${t.label}`}
               onFocus={(e) => e.currentTarget.select()}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { const v = e.currentTarget.value.trim(); setEditing(null); if (v && v !== t.label) onRename(t.id, v); } else if (e.key === "Escape") setEditing(null); }}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { const v = e.currentTarget.value.trim(); back.current = t.id; setEditing(null); if (v && v !== t.label) onRename(t.id, v); } else if (e.key === "Escape") { back.current = t.id; setEditing(null); } }}
               onBlur={() => setEditing(null)} />
           ) : (
             <button type="button" role="tab" aria-selected={t.id === current} tabIndex={t.id === current || (!current && t === tabs[0]) ? 0 : -1} className={css.tab}

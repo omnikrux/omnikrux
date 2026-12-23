@@ -56,7 +56,8 @@ log = logging.getLogger("agents-shell")
 PORT = 7681
 HOME = Path(os.environ.get("HOME", "/home/agent"))
 KEEP_BYTES = 256 * 1024
-MAX_SESSIONS = 10
+MAX_SESSIONS = 10  # running ones
+KEEP_ENDED = 10  # ended ones kept so a late viewer still sees their output, oldest dropped first
 # shortcut: a free-space floor, not a quota on agents-home; a real quota needs xfs pquota
 DISK_FLOOR = 1024**3
 LEFT_FOR = 8 * 3600  # seconds a session runs on with nobody watching
@@ -147,6 +148,7 @@ class Session:
         self.viewers: set[asyncio.Queue] = set()
         self.left_at = time.monotonic()
         self.code: int | None = None
+        self.ended_at = 0.0
         self.done = asyncio.Event()
         self.proc: asyncio.subprocess.Process | None = None
         self.fd = -1
@@ -206,6 +208,7 @@ class Session:
         with contextlib.suppress(OSError):
             os.close(self.fd)
         self.code = code
+        self.ended_at = time.monotonic()
         self.done.set()
         for queue in list(self.viewers):
             _last(queue)
@@ -223,6 +226,8 @@ class Session:
                 await asyncio.sleep(0.01)
 
     def resize(self, cols: int, rows: int) -> None:
+        if self.done.is_set():  # the descriptor is closed and its number may be someone else's
+            return
         with contextlib.suppress(OSError):
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
@@ -246,6 +251,7 @@ class Session:
             "position": self.position,
             "started_at": self.started_at,
             "attached": bool(self.viewers),
+            "ended": self.done.is_set(),
         }
 
 
@@ -265,7 +271,7 @@ class Server:
         spec = self._spec(agent, program)
         if install and not spec.get("install"):
             raise Refused("unknown_agent")
-        if len(self.sessions) >= MAX_SESSIONS:
+        if sum(not s.done.is_set() for s in self.sessions.values()) >= MAX_SESSIONS:
             raise Refused("too_many")
         if shutil.disk_usage(HOME).free < DISK_FLOOR:
             raise Refused("disk_full")
@@ -293,8 +299,12 @@ class Server:
 
     async def _forget(self, session: Session) -> None:
         await session.done.wait()
-        self.sessions.pop(session.id, None)
         self._versions = None  # an install may have changed them
+        ended = sorted(
+            (s for s in self.sessions.values() if s.done.is_set()), key=lambda s: s.ended_at
+        )
+        for old in ended[: max(0, len(ended) - KEEP_ENDED)]:
+            self.sessions.pop(old.id, None)
 
     async def reap(self) -> None:
         """Ends the sessions nobody has watched for `LEFT_FOR`."""
@@ -302,13 +312,27 @@ class Server:
             await asyncio.sleep(60)
             now = time.monotonic()
             for session in list(self.sessions.values()):
-                if not session.viewers and now - session.left_at > LEFT_FOR:
+                if (
+                    not session.done.is_set()
+                    and not session.viewers
+                    and now - session.left_at > LEFT_FOR
+                ):
                     await session.end()
 
     async def agents(self) -> dict:
         """Each program: installed, its version and whether OmniKrux is in its settings."""
-        if self._versions and time.monotonic() - self._versions[0] < 60:
-            return self._versions[1]
+        cached = self._versions
+        # An install carries on in the same session, so nothing ends: look at what is installed now.
+        if (
+            cached
+            and time.monotonic() - cached[0] < 60
+            and all(
+                (shutil.which(AGENTS[a]["run"][0], path=_env()["PATH"]) is not None)
+                == f["installed"]
+                for a, f in cached[1].items()
+            )
+        ):
+            return cached[1]
         found = {}
         for agent in ("codex", "opencode"):
             version = await _version(AGENTS[agent]["version"])
@@ -347,6 +371,7 @@ class Server:
         """Take-over: every process of the old owner gone, then their whole home."""
         for session in list(self.sessions.values()):
             await session.end()
+        self.sessions.clear()
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(-1, signal.SIGKILL)  # anything they left running (never this process)
         wipe_home(HOME)
@@ -395,6 +420,7 @@ class Server:
             if session is None:
                 raise Refused("not_found")
             await session.end()
+            self.sessions.pop(session.id, None)  # its tab is closed: now it goes
             return {"ok": True}
         if op == "connect":
             write_mcp(HOME, str(ask.get("agent")), str(ask.get("token")))
@@ -414,6 +440,8 @@ class Server:
             return
         queue: asyncio.Queue = asyncio.Queue(QUEUE_CHUNKS)
         queue.put_nowait(bytes(session.buffer))  # what came before, shown again
+        if session.done.is_set():
+            queue.put_nowait(None)  # an ended one: the output, then the end
         session.viewers.add(queue)
         writer.write(b'{"ok": true}\n')
 

@@ -192,6 +192,31 @@ describe("agent terminal page", () => {
     expect(first.written).toContain("bye");
     expect(await screen.findByText("ended")).toBeTruthy(); // its tab stays, marked, until it is closed
   });
+  it("keeps a background tab that ended with its mark, and the server forgets it when the tab is closed", async () => {
+    withSessions(sess(), sess("shell", 2, { ended: true })); show();
+    await inSession();
+    expect(screen.getAllByText("ended")).toHaveLength(1); // the tab of the second terminal, which is not on screen
+    fireEvent.click(screen.getByRole("tab", { name: /Terminal 2/ }));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(1));
+    fireEvent.click(screen.getByRole("button", { name: "End Terminal 2" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/s2"))).toBe(true));
+  });
+  it("starts one terminal when only ended ones are listed", async () => {
+    withSessions(sess("shell", 1, { ended: true })); show();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toBe(true));
+  });
+  it("gives the focus back to the tab after a rename, and Keys is not a menu", async () => {
+    withSessions(sess()); show();
+    await inSession();
+    const tab = await screen.findByRole("tab", { name: /Terminal/ });
+    fireEvent.keyDown(tab, { key: "F2" });
+    const box = await screen.findByLabelText(/Name of/);
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Terminal/ })));
+    fireEvent.click(screen.getByRole("button", { name: "Keys" }));
+    expect(screen.getByRole("dialog", { name: "Keys" })).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
   it("says a locked terminal is locked when the socket closes with 4403", async () => {
     withSessions(sess()); show();
     await inSession();

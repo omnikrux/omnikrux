@@ -87,12 +87,14 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   const liveTabs: Tab[] = [...st.sessions].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, agent: s.agent, label: labelOf(s) }));
   liveTabs.forEach((t) => known.current.set(t.id, t));
   const live = new Set(liveTabs.map((t) => t.id));
+  const endedByServer = new Set(st.sessions.filter((s) => s.ended).map((s) => s.id));
+  const running = st.sessions.filter((s) => !s.ended).length;
   const tabs: Tab[] = [...liveTabs, ...ended.filter((e) => !live.has(e.id))].filter((t) => !undoing.some((u) => u.id === t.id));
   const ids = tabs.map((t) => t.id);
   const panes = panesOf(layout.root), current = panes.find((p) => p.id === layout.cur) ?? panes[0];
   const root = useRef<HTMLDivElement>(null), tablist = useRef<HTMLDivElement>(null);
   const claude = useClaudeNotice();
-  const full = st.sessions.length >= MAX_SESSIONS;
+  const full = running >= MAX_SESSIONS;
   const findRef = (id: string) => { let r = finds.current.get(id); if (!r) { r = { current: null }; finds.current.set(id, r); } return r; };
 
   // A session that is gone leaves its pane, and the pane with it when another is open.
@@ -113,13 +115,17 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
-    if (!st.sessions.length) { setStarting(true); void start("shell").finally(() => setStarting(false)); }
+    if (!st.sessions.some((s) => !s.ended)) { setStarting(true); void start("shell").finally(() => setStarting(false)); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Leaving the screen (to the window, to another page) does not cancel an end the person asked for: its timer still fires.
   const end = (t: Tab) => {
     setLayout((l) => drop(l, t.id));
-    if (!live.has(t.id)) { setEnded((e) => e.filter((x) => x.id !== t.id)); return; } // already ended: only close its tab
+    if (!live.has(t.id) || endedByServer.has(t.id)) { // already ended: close its tab, and let the server forget it
+      if (live.has(t.id)) void run(() => act.end(t.id));
+      setEnded((e) => e.filter((x) => x.id !== t.id));
+      return;
+    }
     setUndoing((u) => [...u, t]);
     timers.current.set(t.id, setTimeout(() => {
       timers.current.delete(t.id);
@@ -169,7 +175,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     );
   };
 
-  const tabInfo: TabInfo[] = tabs.map((t) => ({ id: t.id, label: t.label, shown: panes.some((p) => p.s === t.id), ended: !live.has(t.id) }));
+  const tabInfo: TabInfo[] = tabs.map((t) => ({ id: t.id, label: t.label, shown: panes.some((p) => p.s === t.id), ended: !live.has(t.id) || endedByServer.has(t.id) }));
   const noSplit = panes.length >= MAX_PANES ? "Four panes are open." : full ? FULL : narrow ? "Splitting needs a wider screen." : "";
   const cur = current.s;
   const node = narrow ? current : layout.root;
@@ -201,7 +207,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
               <button type="button" role="menuitem" onClick={() => bigger(0)}>Reset</button>
             </div>
           )}</Menu>
-          <Menu label="Keys" trigger={<Keys />} align="right">{() => (
+          <Menu label="Keys" trigger={<Keys />} align="right" role="dialog">{() => (
             <dl className={css.keys}>{KEYS.map(([k, d]) => <div key={k}><dt>{k}</dt><dd>{d}</dd></div>)}</dl>
           )}</Menu>
           {onWhere && <button type="button" className={css.iconBtn} aria-label={place === "page" ? "Open as a window" : "Put it back on this page"} title={place === "page" ? "Open as a window" : "Put it back on this page"} onClick={() => onWhere(place === "page" ? "window" : "page")}><Window /></button>}

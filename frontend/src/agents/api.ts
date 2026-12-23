@@ -3,7 +3,7 @@ import { getJson, postJson, deleteEmpty, HttpError, putJson, patchJson } from ".
 
 export type ProgramId = "codex" | "opencode";
 export interface Program { id: ProgramId; title: string; installed: boolean; version: string | null; connected: boolean }
-export interface AgentSession { id: string; agent: string; name: string | null; number: number; position: number; started_at: string; attached: boolean }
+export interface AgentSession { id: string; agent: string; name: string | null; number: number; position: number; started_at: string; attached: boolean; ended?: boolean }
 /** A program the owner added: started as a command in a terminal, never run by OmniKrux itself. */
 export interface CustomProgram { id: string; name: string; command: string; install: string }
 export interface ProgramInput { name: string; command: string; install: string }

@@ -199,7 +199,7 @@ async def _settling(state) -> None:
         await asyncio.sleep(SETTLE_SECONDS)
         with contextlib.suppress(ShellUnreachable, ShellRefused):
             answer = await state.shell.call("status")
-            await settle(state, {s["id"] for s in answer["sessions"]})
+            await settle(state, {s["id"] for s in answer["sessions"] if not s.get("ended")})
 
 
 # --- routes ----------------------------------------------------------------------------------
@@ -225,7 +225,7 @@ async def status(request: Request) -> dict:
     except (ShellUnreachable, ShellRefused):
         out["shell"] = "unreachable"
         return out
-    await settle(state, {s["id"] for s in answer["sessions"]})
+    await settle(state, {s["id"] for s in answer["sessions"] if not s.get("ended")})
     if mine:
         out["agents"] = [{"id": a, "title": TITLES[a], **answer["agents"][a]} for a in TITLES]
         out["sessions"] = answer["sessions"]
