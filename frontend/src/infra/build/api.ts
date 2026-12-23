@@ -47,7 +47,7 @@ export interface Approval {
 }
 export interface Plan {
   id: string; environment_id: string; status: PlanStatus; changes: Change[]; code: Record<string, string>;
-  apply_at: string | null; error: { code: string; message: string; key?: string | null } | null; created_at: string; adopt?: boolean;
+  apply_at: string | null; error: { code: string; message: string; key?: string | null; done?: string[] } | null; created_at: string; adopt?: boolean;
   approval?: Approval | null; asks_approval?: boolean;
   edit?: boolean; // from Code mode: applying it saves the code, even with no resource change
 }

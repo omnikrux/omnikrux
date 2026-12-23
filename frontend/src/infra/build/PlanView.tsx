@@ -275,7 +275,7 @@ export default function PlanView({ env, planId, focus, onBack, onPlan, onRun, on
           )}
           {plan?.status === "applying" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1}><span className={shared.spin} aria-hidden="true" /> Applying. You can leave this page, it keeps running.</p>}
           {plan?.status === "cancelled" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="warn"><span><b>Cancelled.</b> What was still waiting was not done.</span></p>}
-          {plan?.status === "failed" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}</span></p>}
+          {plan?.status === "failed" && <p ref={done as React.RefObject<HTMLParagraphElement>} tabIndex={-1} className={shared.alert} data-tone="bad" role="alert"><span><b>{plan.error?.key ? `${plan.error.key} failed. ` : "It failed. "}</b>{plan.error?.message}{!!plan.error?.done?.length && <> Done before it stopped: <b>{plan.error.done.join(", ")}</b>. The rest was not done.</>}</span></p>}
           {refused && <p className={shared.alert} data-tone="bad" role="alert">{refused}</p>}
           {plan && !["ready", "waiting", "approval"].includes(plan.status) && (
             <div className={styles.buttons}>

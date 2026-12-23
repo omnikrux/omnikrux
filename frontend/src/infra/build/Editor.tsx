@@ -405,6 +405,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
         {!planId && !applying && wholeApp && <button type="button" className={shared.btn} onClick={() => setReplica("copy")}>Copy</button>}
         {!planId && !applying && wholeApp && <button type="button" className={shared.btn} onClick={() => setReplica("template")}>Save as template</button>}
         {!planId && env.plan_id && <button ref={lastPlan} type="button" className={shared.btn} onClick={() => openPlan(env.plan_id!)}>Last plan</button>}
+        {!can && viewer && <span className={shared.hint}>Read only: changing this environment needs the Operator role.</span>}
         {can && !planId && !env.from_cloud && !from && defs.length === 0 && !env.last_apply_at && account && <span className={shared.hint}>Add a resource to plan.</span>}
         {can && !planId && <button ref={reviewButton} type="button" className={`${shared.btn} ${shared.btnPrimary}`} disabled={acting || applying || lost || (!env.from_cloud && defs.length === 0 && !env.last_apply_at)} onClick={review}>{env.from_cloud ? "Check against the cloud" : "Review plan"}</button>}
       </section>

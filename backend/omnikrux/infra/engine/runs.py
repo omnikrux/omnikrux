@@ -33,6 +33,7 @@ from omnikrux.infra.engine.tofu import (
     backend,
     compat_url,
     encryption,
+    key_of,
 )
 from omnikrux.infra.models import (
     Account,
@@ -502,6 +503,8 @@ class Runs:
             state = self.state.box.decrypt(environment.state) if environment.state else None
             session.add_all(snapshots.record(plan, state, owners, began, self.state.clock()))
             plan.output = self.lines.get(plan_id, [])
+            if plan.status == "failed" and plan.error:  # a half-done apply says which parts did land
+                plan.error = {**plan.error, "done": _done(plan.output)}
             plan.planfile = None  # applied or not, the state moved on: plan again
             record, plan.audit_id = plan.audit_id, None
             await history.record(
@@ -600,6 +603,16 @@ def _no_lock(environment: Environment) -> list[str]:
 def _error(exc: TofuFailed) -> dict:
     """`key` names the definition it failed on, when OpenTofu's message said."""
     return {"code": exc.code, "message": exc.message, "key": exc.key}
+
+
+def _done(lines: list[str]) -> list[str]:
+    """The definitions OpenTofu reported created, changed or destroyed, in order."""
+    keys: list[str] = []
+    for line in lines:
+        match = re.match(r"(\S+): (?:Creation|Modifications|Destruction) complete", line)
+        if match and (key := key_of(match[1])) and key not in keys:
+            keys.append(key)
+    return keys
 
 
 def _clean(listed: list[dict]) -> bool:

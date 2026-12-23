@@ -146,7 +146,7 @@ function Card({ ds, now, checkedAt, fromCloud, service, onDone, onLog }: { ds: D
             <div className={styles.now}><dt>In the cloud now</dt><dd>{value(x, "cloud")}</dd></div>
           </dl>
           <div className={styles.source}><SourceLine d={x} now={now} seen={seen} onLog={onLog} /></div>
-          {lines && operator && <div className={styles.lineacts}>{expect(x)}{x.suggestion === "put_back" && <b className={styles.security}> Security setting</b>}</div>}
+          {lines && operator && <div className={styles.lineacts}>{expect(x)}{x.suggestion === "put_back" && <b className={styles.security}>{x.field === "tags.managed-by" ? "OmniKrux's own tag" : "Security setting"}</b>}</div>}
         </div>
       ))}
       <div className={styles.acts}>
