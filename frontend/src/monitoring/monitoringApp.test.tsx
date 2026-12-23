@@ -81,6 +81,18 @@ describe("Monitoring app shell", () => {
     expect(tabs()[0].textContent).toContain("Payments");
   });
 
+  it("a dashboard made after the list was read opens at once, never 'no longer exists'", async () => {
+    const shop = seedProject("p1", "Shop");
+    const api = installFakeMonitoringApi({ projects: [shop] });
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+    await screen.findByRole("treeitem", { name: "Shop" });
+    // Made through the API or in another tab: the list on hand doesn't name it yet.
+    api.state.dashboards.d7 = seedDashboard("d7", { kind: "project", id: "p1", name: "Shop" }, spec("Made elsewhere", []));
+    app.navigate({ page: "dashboard", id: "d7" }, "replace");
+    await waitFor(() => expect(assistantState("detail")?.ref).toEqual({ kind: "dashboard", id: "d7", name: "Made elsewhere" }));
+    expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
   it("a removed group or source says so too", async () => {
     installFakeMonitoringApi();
     renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g9" }, { page: "source", id: "s9" }) });

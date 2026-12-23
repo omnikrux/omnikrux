@@ -172,7 +172,7 @@ function goneKind(view: MonitoringView, tree: TreeOut | undefined, sources: Sour
 }
 
 /** A list as PageView reads it: its data, and whether a newer copy is on its way. */
-interface Listed<T> { data: T | undefined; fetching: boolean }
+interface Listed<T> { data: T | undefined; fetching: boolean; reread(): void }
 
 /** Renders the page for a view, after checking that what it names still exists. */
 function PageView({ page, tree, sources, known, onHome }: {
@@ -190,12 +190,22 @@ function PageView({ page, tree, sources, known, onHome }: {
   // A list being read again may be about to name something just made: it isn't called gone until
   // that answer is in. Once a view is shown as gone, a later re-read doesn't take that back early.
   const shownGone = useRef<string | null>(null);
-  let gone = goneKind(view, tree.data, sources.data);
+  const raw = goneKind(view, tree.data, sources.data);
+  let gone = raw;
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
+  // The list on hand may be older than the item (made in another tab or through the API): ask once and wait for that answer before calling it gone.
+  const [asked, setAsked] = useState<string | null>(null);
+  const seen = useRef<string | null>(null);
+  const doubt = raw !== null && shownGone.current !== key && seen.current !== key;
+  const unsure = doubt && (asked !== key || fetching);
+  const list = view.page === "source" ? sources : tree;
+  useEffect(() => { if (doubt && asked !== key) { list.reread(); setAsked(key); } }, [doubt, asked, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (unsure) return <p className={s.loadingPage} role="status">Loading…</p>;
   // An open form with typed text on this very item keeps its page: it shows its own deleted notice, and Close lets the page go.
   if (gone && [...(alertFormMarks.get(page.tabId)?.values() ?? [])].some((m) => m.page === view.page && m.id === id)) gone = null;
   shownGone.current = gone ? key : null;
+  if (!raw) seen.current = key;
   if (gone) return <Gone key={key} what={gone} name={known} onHome={onHome} />;
   if ((need === "Admin" && !admin) || (need === "Operator" && !operator)) {
     return <p className={s.loadingPage} role="status">This page needs the {need} role in Monitoring.</p>;
@@ -705,7 +715,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
             onNew={() => dispatchTabs({ type: "newTab" })} />
           <div ref={scroller} className={s.page} data-monitoring-page data-monitoring-tab={tabId} onScroll={(e) => nav.setScroll(e.currentTarget.scrollTop)}>
             <PageView key={tabId} page={page} onHome={goHome} known={names.known(view)}
-              tree={{ data: tree.data, fetching: tree.isFetching }} sources={{ data: sources.data, fetching: sources.isFetching }} />
+              tree={{ data: tree.data, fetching: tree.isFetching, reread: () => void tree.refetch() }} sources={{ data: sources.data, fetching: sources.isFetching, reread: () => void sources.refetch() }} />
           </div>
         </div>
         {creating && (

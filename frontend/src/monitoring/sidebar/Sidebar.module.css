@@ -649,3 +649,11 @@
   font: 11px var(--okx-font-code);
   color: var(--bad);
 }
+
+/* A phone: every row and plus in the drawer is at least 44 px to tap (the plus looks the same, its hit area grows). */
+@media (max-width: 600px) {
+  .drawer .row { min-height: 44px; }
+  .drawer .navItem, .drawer .newDashboard { min-height: 44px; }
+  .drawer .importButton { min-height: 44px; min-width: 44px; }
+  .drawer .plus::after { inset: -12px; }
+}

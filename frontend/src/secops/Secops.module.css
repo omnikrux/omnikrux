@@ -189,3 +189,10 @@ p.tiny + button { margin-top: 8px; }
 .crumb span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 600px) { .seg button { min-height: 44px; } }
+
+/* A phone: pills, and every checkbox with its label, are at least 44 px to tap (one rule for all of Security). */
+@media (max-width: 600px) {
+  .chips :is(button, a), .chip { min-height: 44px; align-items: center; }
+  .app label:has(> input[type="checkbox"]) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; }
+  .app input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
+}
