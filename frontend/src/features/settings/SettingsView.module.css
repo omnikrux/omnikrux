@@ -23,6 +23,7 @@ ul.group { margin: 0; list-style: none; }
 .acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .page .formCard { max-width: none; padding: 16px 18px; }
 .notice { margin: 0; padding: 14px 18px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-lg); background: var(--okx-surface-2); color: var(--okx-text-muted); line-height: 1.5; }
+.panel > .notice { margin-bottom: 16px; }
 .lede { margin: 0 0 20px; max-width: 70ch; color: var(--ink-3); line-height: 1.5; }
 .list { position: relative; }
 .rows { position: relative; z-index: 1; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
@@ -129,3 +130,6 @@ ul.group { margin: 0; list-style: none; }
 
 .skipForm { position: absolute; left: -9999px; top: 8px; }
 .skipForm:focus { left: 8px; top: 8px; z-index: 5; padding: 6px 12px; border: 1px solid var(--okx-border-strong); border-radius: var(--okx-radius-sm); background: var(--okx-surface-2); color: var(--okx-text); font: inherit; }
+
+/* One link colour on every Settings page: a plain link is the accent, never the browser blue or the visited lavender. */
+.panel a:not([class]), .panel a:not([class]):visited { color: var(--okx-accent-text); text-decoration: underline; text-underline-offset: 2px; }

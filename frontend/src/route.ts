@@ -11,7 +11,7 @@ export const SETTINGS_TABS = ["kubernetes", "monitoring", "email", "calendar", "
 /** Every page of Settings, in menu order; the app pages are SETTINGS_TABS. */
 export type SettingsTab = "account" | "look" | "people" | "tokens" | "sessions" | "clusters" | "cloud-accounts" | "mail-accounts" | "channels"
   | "address" | "sign-in" | "encryption" | "audit" | "compliance" | "apps" | (typeof SETTINGS_TABS)[number];
-export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
+export type HashTarget = { app: import("./features/shell/workspace").AppId; tab?: string; section?: HubSection; settingsTab?: SettingsTab; missing?: string; rule?: string; dashboard?: DashboardLink; query?: Record<string, string> } | { legacyKind: string; select?: KindSelect } | null;
 /** One object in a kind's list (#kind=<kind>?cluster=&namespace=&name=&uid=): filtered to it, opened by uid. */
 export interface KindSelect { cluster: string; namespace?: string; name?: string; uid?: string }
 /** What a dashboard address carries over the saved dashboard: only the parts that read. */
@@ -75,6 +75,9 @@ export function parseHash(hash: string): HashTarget {
   if (settingsTab) return { app: "settings", settingsTab: settingsTab[1] as SettingsTab };
   const section = /^#\/settings\/(address|mail-accounts|channels|cloud-accounts)(?:\?(.*))?$/.exec(hash);
   if (section) return { app: "settings", section: section[1] as HubSection, query: Object.fromEntries(new URLSearchParams(section[2] ?? "")) };
+  // A page name nobody knows: Settings opens and says so, and the shell leaves the address to it.
+  const missing = /^#\/settings\/([^/?#]+)/.exec(hash);
+  if (missing) { try { return { app: "settings", missing: decodeURIComponent(missing[1]) }; } catch { return { app: "settings", missing: missing[1] }; } }
   if (hash === "#/kubernetes") return { app: "kubernetes" };
   if (hash === "#/monitoring") return { app: "monitoring" };
   // A firing alert's notice: #/monitoring/alerts/<rule id> opens that rule in Alerts.

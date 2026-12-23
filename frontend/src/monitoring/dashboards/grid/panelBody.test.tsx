@@ -314,9 +314,9 @@ describe("An empty panel's words on a refresh, fix round 1", () => {
     obs.observe(frame("p-1"), { childList: true, subtree: true, characterData: true });
     return { get hit() { return hit; }, stop: () => obs.disconnect() };
   }
-  /** Refresh now with "now" two minutes on, so the why-empty check asks about a new window. */
+  /** Refresh now with "now" five minutes on, one whole step of the why-empty window, so the check asks about a new window. */
   async function refreshLater() {
-    const later = Date.now() + 120_000;
+    const later = Date.now() + 5 * 60_000;
     vi.spyOn(Date, "now").mockReturnValue(later);
     await userEventClick(screen.getByRole("button", { name: "Refresh now" }));
   }

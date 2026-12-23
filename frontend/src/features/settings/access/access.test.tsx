@@ -138,9 +138,9 @@ describe("People and roles", () => {
     expect(screen.getByText("For ever")).toBeTruthy();
     expect(screen.getByText("Idle timeout")).toBeTruthy();
     expect(screen.getByText("30 minutes")).toBeTruthy();
-    expect(screen.getByText("When on: 30 minutes or less")).toBeTruthy();
-    expect(screen.getByText("When on: a break raises an alert")).toBeTruthy();
-    expect(screen.getByText("When on: OIDC only")).toBeTruthy();
+    expect(screen.getByText("30 minutes or less")).toBeTruthy();
+    expect(screen.getByText("A break raises an alert")).toBeTruthy();
+    expect(screen.getByText("OIDC only")).toBeTruthy();
     expect(screen.getByText("ana@example.com")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Turn off compliance mode" });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "moving clusters" } });

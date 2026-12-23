@@ -147,6 +147,8 @@ class FakeTools:
         self.age = None  # None means a minute old
         self.dry_results: list = []  # PolicyResult rows
         self.dry_error = None  # a ToolError
+        self.scan_fs_error = None  # a ToolError raised by scan_fs
+        self.calls = 0  # scan_fs calls
         self.dry_folders: list[tuple] = []  # (folder, its files while it existed)
 
     def db_age(self, cache):
@@ -167,6 +169,9 @@ class FakeTools:
         return list(self.dry_results)
 
     async def scan_fs(self, folder, cache):
+        self.calls += 1
+        if self.scan_fs_error:
+            raise self.scan_fs_error
         return list(self.hits), self.sbom
 
     async def scan_image(self, ref, cache, auth):

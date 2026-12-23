@@ -107,7 +107,7 @@ describe("Briefing", () => {
 
 const detail = (over: Partial<FindingDetail> = {}): FindingDetail => ({
   ...f("a", "high", "Container runs as root"), platform: "GitHub", why: "Root in the container.", evidence: "CMD node",
-  edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, ...over,
+  edits: [{ path: "Dockerfile", old: "CMD node", new: "USER app\nCMD node" }], steps: "", repoScore: 54, fixPr: null, due: null, sourceUrl: null, ...over,
 });
 const fp = { canFix: true, canAccept: true, today: "2026-12-15", busy: false, error: null, onBack: vi.fn(), onOpenFix: vi.fn(), onReopen: vi.fn(), onAccept: vi.fn() };
 
@@ -146,15 +146,36 @@ describe("FindingPage", () => {
     const onAccept = vi.fn();
     render(<FindingPage {...fp} f={detail()} onAccept={onAccept} />);
     fireEvent.click(screen.getByText("Accept risk"));
-    const submit = screen.getByText("Accept until this date", { selector: "button" }) as HTMLButtonElement;
+    const submit = screen.getAllByText("Accept risk", { selector: "button" })[1] as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Fixed next sprint" } });
-    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2028-01-01" } });
+    fireEvent.change(screen.getByLabelText("Accept until"), { target: { value: "2028-01-01" } });
     expect(submit.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Accept until this date"), { target: { value: "2026-12-31" } });
+    fireEvent.change(screen.getByLabelText("Accept until"), { target: { value: "2026-12-31" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
-    expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31", owner: "" });
+    expect(onAccept).toHaveBeenCalledWith({ reason: "Fixed next sprint", until: "2026-12-31" });
+  });
+  it("closes the accept form with Escape, returns focus and keeps a half-written reason", () => {
+    render(<FindingPage {...fp} f={detail()} />);
+    const opener = screen.getByText("Accept risk") as HTMLButtonElement;
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "half" } });
+    fireEvent.keyDown(screen.getByLabelText("Reason"), { key: "Escape" });
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    fireEvent.click(opener);
+    expect((screen.getByLabelText("Reason") as HTMLTextAreaElement).value).toBe("half");
+  });
+  it("says why Accept risk is off beside the button", () => {
+    render(<FindingPage {...fp} f={detail()} />);
+    fireEvent.click(screen.getByText("Accept risk"));
+    expect(screen.getByText("Add a reason first")).toBeTruthy();
+  });
+  it("shows Hidden for Viewers instead of an owner, and a source link only over https", () => {
+    render(<FindingPage {...fp} f={detail({ namesHidden: true, sourceUrl: "https://git.example/acme/web/-/blob/main/Dockerfile#L3" })} />);
+    expect(screen.getByText("Hidden for Viewers")).toBeTruthy();
+    expect(screen.getByText(/Open in/).getAttribute("href")).toMatch(/^https:/);
   });
   it("disables actions for a viewer", () => {
     render(<FindingPage {...fp} canFix={false} canAccept={false} f={detail()} />);

@@ -14,6 +14,7 @@ export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onO
   const kinds = Object.keys(CODE_KINDS) as CodeKind[];
   const shown = rows.filter(r => kind === "all" || r.kind === kind).filter(r => repo === "all" || r.repo === repo)
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  const unchecked = gaps.length > 0 && gaps.length >= reposRead; // every repo has a gap: a 0 would mean "clean"
   const repos = [...new Set(rows.map(r => r.repo))].sort();
   return (
     <>
@@ -21,10 +22,10 @@ export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onO
       {reposRead === 0 ? <Empty title="No repo read yet">Connect a code platform and run a scan. Code findings come from the files OmniKrux reads in each repo.</Empty> : (
         <>
           <div className={i.strip}>
-            {kinds.map(k => <div key={k}><b>{rows.filter(r => r.kind === k).length}</b>{CODE_KINDS[k][0]}</div>)}
+            {kinds.map(k => <div key={k}><b>{unchecked ? "Not checked" : rows.filter(r => r.kind === k).length}</b>{CODE_KINDS[k][0]}</div>)}
             <div><b>{reposRead}</b>Repos read</div>
           </div>
-          {gaps.length > 0 && <p className={s.tiny} role="status"><b>Not checked:</b> {gaps.join("; ")}</p>}
+          {gaps.length > 0 && <div className={s.warnnote} role="status"><b>Not checked</b>{gaps.map(g => <span key={g}>{g}</span>)}</div>}
           <div className={i.tools}>
             <div className={s.seg} role="group" aria-label="Kind">
               <button aria-pressed={kind === "all"} onClick={() => setKind("all")}>All</button>
@@ -47,15 +48,15 @@ export function CodePage({ rows, gaps = [], reposRead, canFix, busy, onOpen, onO
                         <span className={s.file}>{where(r.path, r.line)}</span><span className={s.file}>{r.check}</span></td>
                       <td className={s.hm}>{CODE_KINDS[r.kind][0]}</td>
                       <td>{r.repo}</td>
-                      <td style={{ color: "var(--okx-text-muted)" }}>{r.fix}</td>
-                      <td>{r.fixable ? <button className="okx-btn okx-btn--sm" disabled={!canFix || busy} onClick={e => { e.stopPropagation(); onOpenFix(r.id); }}>Open fix PR</button> : <span className={i.dim}>Manual</span>}</td>
+                      <td style={{ color: "var(--okx-text-muted)" }}>{r.kind === "config" ? "" : r.fix}</td>
+                      <td>{r.fixable ? <button className="okx-btn okx-btn--sm" disabled={!canFix || busy} onClick={e => { e.stopPropagation(); onOpenFix(r.id); }}>Open fix PR</button> : null}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-          <p className={s.tiny}>Git history is not scanned yet. Only the current files are read. Secrets are masked and never stored.</p>
+          <p className={s.tiny}>Dockerfile and pipeline checks are on <a href="#/secops/findings?area=dockerfile">Findings</a>. Git history is not scanned yet. Only the current files are read. Secrets are masked and never stored.</p>
         </>
       )}
     </>
