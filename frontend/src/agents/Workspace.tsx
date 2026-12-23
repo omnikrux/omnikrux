@@ -208,7 +208,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
             </div>
           )}</Menu>
           <Menu label="Keys" trigger={<Keys />} align="right" role="dialog">{() => (
-            <dl className={css.keys}>{KEYS.map(([k, d]) => <div key={k}><dt>{k}</dt><dd>{d}</dd></div>)}</dl>
+            <dl className={css.keys} tabIndex={0}>{KEYS.map(([k, d]) => <div key={k}><dt>{k}</dt><dd>{d}</dd></div>)}</dl>
           )}</Menu>
           {onWhere && <button type="button" className={css.iconBtn} aria-label={place === "page" ? "Open as a window" : "Put it back on this page"} title={place === "page" ? "Open as a window" : "Put it back on this page"} onClick={() => onWhere(place === "page" ? "window" : "page")}><Window /></button>}
         </span>
