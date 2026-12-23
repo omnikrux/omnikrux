@@ -350,8 +350,8 @@ def test_cluster_words_say_what_to_do_when_the_cluster_is_gone():
     assert messages.CLUSTER_UNREACHABLE.format(cluster="kind-gone") == (
         "OmniKrux can't reach kind-gone. Check that the cluster is running, then try again. " + gone
     )
-    assert messages.SOURCE_CLUSTER_DOWN.format(cluster="kind-gone", name="Prom") == (
-        "Can't reach kind-gone, so Prom can't be read. Check that the cluster is running. " + gone
+    assert messages.SOURCE_CLUSTER_DOWN.format(cluster="kind-gone") == (
+        "Can't reach kind-gone, so it can't be read. Check that the cluster is running. " + gone
     )
 
 

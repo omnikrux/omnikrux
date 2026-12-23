@@ -351,6 +351,14 @@ describe("silences", () => {
     expect(row.textContent).toContain(`Expired at ${yesterday.getDate()} ${MONTHS[yesterday.getMonth()]} 15:31`);
   });
 
+  it("an empty list with an unread source does not claim there are none", async () => {
+    const user = userEvent.setup();
+    open({ silenceProblems: [{ source_id: "am2", source_name: "Far AM", message: "Can't reach Far AM.", unreachable: true }] });
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    expect(await screen.findByText("No silences from the sources that answered.")).toBeTruthy();
+    expect(screen.queryByText("No silences.")).toBeNull();
+  });
+
   it("an unreachable Alertmanager can't be picked", async () => {
     const user = userEvent.setup();
     const far = { ...amLink, source_id: "am2", source_name: "Far AM" };

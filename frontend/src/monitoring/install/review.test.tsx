@@ -127,13 +127,13 @@ function Probe({ onReviews }: { onReviews?: (r: InstallReviews) => void }) {
   );
 }
 
-function renderHost(onReviews?: (r: InstallReviews) => void) {
+function renderHost(onReviews?: (r: InstallReviews) => void, onConnect?: (clusterId: string) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const out = render(
     <QueryClientProvider client={client}>
       <main tabIndex={-1}>
-        <InstallReviewHost>
+        <InstallReviewHost onConnect={onConnect}>
           <Probe onReviews={onReviews} />
         </InstallReviewHost>
       </main>
@@ -174,6 +174,31 @@ describe("install review", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["CPU request", "Memory request", "Memory limit"]);
     expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Prometheus", "Alertmanager", "Loki", "Grafana Alloy"]);
     expect((within(table).getByRole("textbox", { name: "Grafana Alloy Memory limit" }) as HTMLInputElement).value).toBe("256Mi");
+  });
+
+  it("a cluster with an operator of its own offers to connect that Prometheus and closes the review", async () => {
+    const user = userEvent.setup();
+    const { fallback } = pipeline();
+    installFakeMonitoringApi({
+      install: { plans: [planned({ blocked: ["This cluster already runs a Prometheus Operator (monitoring/other) that OmniKrux didn't install. Connect the Prometheus it runs instead."] })] },
+    }, fallback);
+    const onConnect = vi.fn();
+    renderHost(undefined, onConnect);
+    await user.click(screen.getByRole("button", { name: "Install tools" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Connect the Prometheus it runs" }));
+    expect(onConnect).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a block that is not about an operator has no connect button", async () => {
+    const user = userEvent.setup();
+    const { fallback } = pipeline();
+    installFakeMonitoringApi({ install: { plans: [planned({ blocked: ["Fix the settings first."] })] } }, fallback);
+    renderHost(undefined, vi.fn());
+    await user.click(screen.getByRole("button", { name: "Install tools" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: /Connect the Prometheus/ })).toBeNull();
   });
 
   it("settings open on a problem and focus its field", async () => {

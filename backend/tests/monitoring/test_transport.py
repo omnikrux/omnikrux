@@ -641,7 +641,7 @@ async def test_a_down_cluster_is_said_without_the_socket_error(
     with pytest.raises(SourceUnreachable) as caught:
         await source.request("GET", BUILDINFO, timeout=5)
     info = await registry.get(kube_cluster)
-    assert caught.value.message == messages.SOURCE_CLUSTER_DOWN.format(cluster=info.name, name=NAME)
+    assert caught.value.message == messages.SOURCE_CLUSTER_DOWN.format(cluster=info.name)
     assert "Errno" not in caught.value.message and str(port) not in caught.value.message
 
 
