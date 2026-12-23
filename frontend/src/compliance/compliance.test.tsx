@@ -253,11 +253,15 @@ describe("The process", () => {
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/risks/r-1/end")).toHaveLength(1));
   });
 
-  it("rates a risk from its likelihood and impact", async () => {
-    extra["GET /api/compliance/records/risk"] = [{ id: "k-1", updated_at: SCAN.started_at, fields: { title: "Lost laptop", likelihood: "medium", impact: "high" } }];
+  it("rates a risk with a chip, lists High first and says when a date is past", async () => {
+    const mk = (id: string, title: string, likelihood: string, impact: string, more: Record<string, string> = {}) => ({ id, updated_at: SCAN.started_at, fields: { title, likelihood, impact, status: "open", owner: "Sam", treatment: "reduce", ...more } });
+    extra["GET /api/compliance/records/risk"] = [mk("k-1", "Small thing", "low", "low"), mk("k-2", "Lost laptop", "medium", "high", { due: "2020-01-01" })];
     go("#/compliance/risks");
     show();
-    expect(await screen.findByText(/Rating: High/)).toBeTruthy();
+    const titles = (await screen.findAllByText(/Small thing|Lost laptop/)).map(n => n.textContent);
+    expect(titles).toEqual(["Lost laptop", "Small thing"]);
+    expect(screen.getAllByTitle("Likelihood times impact").map(n => n.textContent)).toEqual(["High", "Low"]);
+    expect(screen.getByText("(overdue)")).toBeTruthy();
   });
 
   it("shows one scan as kept evidence", async () => {

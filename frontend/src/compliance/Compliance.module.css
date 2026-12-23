@@ -212,3 +212,11 @@ button.scan { width: 100%; border: 0; background: none; font: inherit; color: in
   .chipcol > .li { grid-template-columns: 96px minmax(0, 1fr); }
   .chipcol > .li > .r { grid-column: 2; }
 }
+
+/* X114 round 2 */
+.actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.actions > .act, .actions > .inline { margin-left: auto; }
+.island .form { max-width: 90ch; }
+.exp { margin: 10px 0 12px; }
+.exp + .chips { margin: 0 0 8px; }
+.count .late { color: var(--okx-danger); font-weight: 600; }
