@@ -35,8 +35,8 @@ const APPS: [string, string][] = [["kubernetes", "Kubernetes"], ["monitoring", "
 const STARTING = APPS.filter(([a]) => a !== "email" && a !== "calendar").map(([a]) => `read:${a}`);
 
 /** A first question for the first app this person can read, so the agent is never sent to an app they do not have. */
-const FIRST: Record<string, string> = { kubernetes: "which pods are failing?", monitoring: "which alerts are firing?", infra: "what cloud resources do I have?", secops: "what are the most serious security findings?", compliance: "which controls are failing?", email: "what mail came in today?", calendar: "what is on my calendar today?" };
-export const firstQuestion = (grants: Parameters<typeof canDo>[0]) => { const a = APPS.find(([k]) => canDo(grants, k, "viewer")); return `Using omnikrux, ${a ? FIRST[a[0]] : "what can you read for me?"}`; };
+const FIRST: Record<string, string> = { kubernetes: "which pods are failing?", monitoring: "which alerts are firing?", infra: "what cloud resources do I have?", secops: "what are the most serious security findings?", compliance: "which controls are failing?" };
+export const firstQuestion = (grants: Parameters<typeof canDo>[0]) => { const a = APPS.find(([k]) => STARTING.includes(`read:${k}`) && canDo(grants, k, "viewer")); return `Using omnikrux, ${a ? FIRST[a[0]] : "what can you read for me?"}`; };
 
 /** The new switches after one is flipped, in the form the server stores them. */
 export function flipped(groups: string[], key: string, on: boolean): string[] {
@@ -85,7 +85,7 @@ export function Connect() {
   const byToken = new Map((conns.data ?? []).map(c => [c.token_id, c]));
   const [client, setClient] = useState<Client>("claude-code"), [name, setName] = useState(""), [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ client: Client; token: string } | null>(null), [problem, setProblem] = useState<string | null>(null);
-  const url = `${location.origin}/api/assistant/mcp`;
+  const url = `${location.origin}/api/assistant/mcp`, first = firstQuestion(me?.grants ?? []);
   const mine = (list.data ?? []).filter(t => !t.revoked_at && new Date(t.expires_at).getTime() > Date.now() && t.grants.some(g => g.app === "assistant"));
 
   async function make() {
@@ -117,7 +117,7 @@ export function Connect() {
       {guide ? <div role="status">
         <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>
         <pre className={h.mono} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} aria-label="Setup">{guide.text}</pre>
-        <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{firstQuestion(me?.grants ?? [])}</q> <CopyButton className={h.btn} text={firstQuestion(me?.grants ?? [])} label="Copy question" /></p>
+        <p className={h.sm}>Then start a new session of the agent and ask it a first question, for example: <q>{first}</q> <CopyButton className={h.btn} text={first} label="Copy question" /></p>
         <div className={h.foot}><CopyButton className={h.btn} text={guide.text} label="Copy setup" /><button type="button" className={h.primary} onClick={() => setMade(null)}>Done</button></div>
       </div> : <form id="as-connect-form" className={x.connectForm} noValidate onSubmit={e => { e.preventDefault(); void make(); }}>
         <fieldset className={x.seg} role="radiogroup"><legend>Agent <HelpTip label="About the agent sign-in">It signs in to your own account on your own computer. OmniKrux never sees that sign-in.</HelpTip></legend>
