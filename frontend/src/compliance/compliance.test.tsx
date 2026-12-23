@@ -853,6 +853,22 @@ describe("Safety steps", () => {
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/policies/custom-1/publish")).toHaveLength(1));
   });
 
+  it("keeps the saved text and sends the new stamp when the list read after a save still shows the old one", async () => {
+    extra = { "GET /api/compliance/policies": policies({ ...draft, stamp: "s1" }), "PUT /api/compliance/policies/custom-1": { ...draft, stamp: "s2", draft: "Mine" } };
+    go("#/compliance/policies");
+    show();
+    fireEvent.click(await screen.findByText("Clean desk"));
+    fireEvent.change(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text"), { target: { value: "Mine" } });
+    fireEvent.click(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    await vi.waitFor(() => expect(calls.filter(c => c.method === "GET" && c.url === "/api/compliance/policies").length).toBeGreaterThan(1)); // the stale read came back
+    expect((within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text") as HTMLTextAreaElement).value).toBe("Mine");
+    fireEvent.change(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByLabelText("Text"), { target: { value: "Mine again" } });
+    fireEvent.click(within(document.querySelector<HTMLElement>("form[aria-label=\"Clean desk\"]")!).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(sent("PUT", "/api/compliance/policies/custom-1")).toHaveLength(2));
+    expect(sent("PUT", "/api/compliance/policies/custom-1").map(c => (c.body as { stamp: string }).stamp)).toEqual(["s1", "s2"]);
+  });
+
   it("deletes a company policy that was never published, after a second click", async () => {
     extra = { "GET /api/compliance/policies": policies(draft) };
     status = 200;

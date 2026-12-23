@@ -322,8 +322,9 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   // The stamp the form was opened from: a refresh behind typed text does not move it.
   const [seen, setSeen] = useState(p.stamp);
   const [epoch, setEpoch] = useState(0); // the form starts again from the saved text when this changes
-  const show = () => { setSeen(p.stamp); setEpoch(n => n + 1); };
-  useEffect(() => { if (!dirty && p.stamp !== seen) show(); }, [dirty, p.stamp, seen]);
+  const [shownAt, setShownAt] = useState(p.stamp); // the list's stamp the form last started from, apart from the one sent
+  const show = () => { setSeen(p.stamp); setShownAt(p.stamp); setEpoch(n => n + 1); };
+  useEffect(() => { if (!dirty && p.stamp !== shownAt) show(); }, [dirty, p.stamp, shownAt]);
   const send = (f: HTMLFormElement, stamp: string) => {
     const at = edits.current;
     const d = new FormData(f);
