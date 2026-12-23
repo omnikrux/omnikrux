@@ -65,8 +65,19 @@ describe("DetectionsScreen", () => {
       : real(url, init));
     show();
     expect(await screen.findByText("1 of 2 sources read, 1 could not be read")).toBeTruthy();
-    expect(screen.getByText("The cluster did not answer.")).toBeTruthy();
+    expect(screen.queryByText("The cluster did not answer.")).toBeNull();
     expect(await screen.findByText("Nothing matched in what was read")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See which, under Sources" }));
+    expect(await screen.findAllByText("The cluster did not answer.")).toHaveLength(1);
+  });
+  it("shows the same detection found again as one row with a count and changes all of them", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }];
+    show();
+    expect(await screen.findAllByText("Shell opened in a container")).toHaveLength(1);
+    expect(screen.getByText("Found 2 times, newest shown")).toBeTruthy();
+    fireEvent.click(screen.getByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Mark as looked at"));
+    await vi.waitFor(() => expect(calls.filter(c => c.endsWith("/state"))).toHaveLength(2));
   });
   it("turns a rule off for an admin and keeps the switch read only for others", async () => {
     show();

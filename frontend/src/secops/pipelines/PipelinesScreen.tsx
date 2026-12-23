@@ -27,7 +27,7 @@ export function PipelinesScreen({ at, scanning }: { at?: [string, string]; scann
   return (
     <>
       <Head title="Pipelines">How your pipelines run: success, flaky jobs, time and minutes. Worst first.</Head>
-      <PipelinesPage data={list.data} days={days} onDays={setDays} scanning={scanning} gaps={(gaps.data?.not_checked ?? []).filter((g) => g.field === "runs")}
+      <PipelinesPage data={list.data} days={days} onDays={setDays} scanning={scanning} gaps={gaps.data?.not_checked ?? []}
         findings={found.data?.findings ?? []} onFinding={toFinding}
         onOpen={(r) => { location.hash = `#/secops/pipeline/${encodeURIComponent(r.repo.id)}/${encodeURIComponent(r.pipeline)}`; }} />
     </>

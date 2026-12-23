@@ -271,3 +271,10 @@ def test_place_text_is_readable_for_a_workload_and_for_the_cluster_itself():
     )
     assert store.place_text({"cluster": "prod"}) == "prod, the cluster itself"
     assert store.place_text({"account": "acme"}) == "acme"
+
+
+def test_a_cluster_error_says_cluster_once():
+    from omnikrux.secops.detections.sources import say
+
+    assert say("Can't reach the cluster while trying to read the cluster. Check the network and retry.") == "Can't reach the cluster. Check the network and retry."
+    assert say("not_installed") == "The Kubernetes app is not installed."

@@ -100,9 +100,10 @@
   .ba { grid-template-columns: minmax(0, 1fr); }
   .hm { display: none; }
   .nr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--okx-text-faint); }
+  .nr > * { flex: none; white-space: nowrap; }
   .tbl th, .tbl td { padding-left: 6px; padding-right: 6px; }
 }
-.connect { width: 100%; max-width: 460px; margin: 12px 0; }
+.connect { box-sizing: border-box; width: 100%; max-width: 460px; margin: 12px 0; }
 .connect label { display: flex; flex-direction: column; gap: 4px; }
 .connect label.chk { flex-direction: row; }
 
