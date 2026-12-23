@@ -90,7 +90,7 @@ button.envc:hover { background: var(--okx-surface-3); color: var(--okx-text); }
 .acctTop > button { flex: none; }
 .acct [data-tone="warn"] { color: var(--okx-warning); }
 .attention { padding: 4px 18px; }
-.nl { display: grid; grid-template-columns: 64px minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, .9fr) auto; align-items: center; gap: 12px; padding: 5px 0; border-top: 1px solid var(--okx-border); }
+.nl { display: grid; grid-template-columns: 64px minmax(0, 1.6fr) minmax(0, .9fr) minmax(0, 1.1fr) auto; align-items: center; gap: 12px; padding: 5px 0; border-top: 1px solid var(--okx-border); }
 .nl:first-child { border-top: 0; }
 .worst { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; overflow-wrap: anywhere; }
 .worst .link { margin-left: 0; text-align: left; }
