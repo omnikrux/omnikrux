@@ -172,7 +172,7 @@ function goneKind(view: MonitoringView, tree: TreeOut | undefined, sources: Sour
 }
 
 /** A list as PageView reads it: its data, and whether a newer copy is on its way. */
-interface Listed<T> { data: T | undefined; fetching: boolean; reread(): void }
+interface Listed<T> { data: T | undefined; fetching: boolean; /** Reads it again; true when that read worked. */ reread(): Promise<boolean> }
 
 /** Renders the page for a view, after checking that what it names still exists. */
 function PageView({ page, tree, sources, known, onHome }: {
@@ -195,12 +195,26 @@ function PageView({ page, tree, sources, known, onHome }: {
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
   // The list on hand may be older than the item (made in another tab or through the API): ask once and wait for that answer before calling it gone.
-  const [asked, setAsked] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; failed: boolean } | null>(null);
+  const started = useRef<string | null>(null);
   const seen = useRef<string | null>(null);
   const doubt = raw !== null && shownGone.current !== key && seen.current !== key;
-  const unsure = doubt && (asked !== key || fetching);
+  const unsure = doubt && (answer?.key !== key || fetching);
+  const failed = doubt && answer?.key === key && answer.failed;
   const list = view.page === "source" ? sources : tree;
-  useEffect(() => { if (doubt && asked !== key) { list.reread(); setAsked(key); } }, [doubt, asked, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!doubt || started.current === key) return;
+    started.current = key;
+    // Wait for the read itself, not for `fetching`: the answer is acted on only once the list holds it (a tick later, after its watchers were told).
+    void list.reread().then((ok) => setTimeout(() => setAnswer({ key, failed: !ok }), 0));
+  }, [doubt, key, answer]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (failed && raw) {
+    return (
+      <p className={s.loadingPage} role="status">
+        Could not check this {raw}. <button type="button" className="okx-btn" onClick={() => { started.current = null; setAnswer(null); }}>Try again</button>
+      </p>
+    );
+  }
   if (unsure) return <p className={s.loadingPage} role="status">Loading…</p>;
   // An open form with typed text on this very item keeps its page: it shows its own deleted notice, and Close lets the page go.
   if (gone && [...(alertFormMarks.get(page.tabId)?.values() ?? [])].some((m) => m.page === view.page && m.id === id)) gone = null;
@@ -715,7 +729,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
             onNew={() => dispatchTabs({ type: "newTab" })} />
           <div ref={scroller} className={s.page} data-monitoring-page data-monitoring-tab={tabId} onScroll={(e) => nav.setScroll(e.currentTarget.scrollTop)}>
             <PageView key={tabId} page={page} onHome={goHome} known={names.known(view)}
-              tree={{ data: tree.data, fetching: tree.isFetching, reread: () => void tree.refetch() }} sources={{ data: sources.data, fetching: sources.isFetching, reread: () => void sources.refetch() }} />
+              tree={{ data: tree.data, fetching: tree.isFetching, reread: () => tree.refetch().then((x) => !x.isError) }} sources={{ data: sources.data, fetching: sources.isFetching, reread: () => sources.refetch().then((x) => !x.isError) }} />
           </div>
         </div>
         {creating && (
