@@ -370,8 +370,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const settings = () => onOpenSettings("mail-accounts");
-  // A list that failed to load is said so, never drawn as an empty one ("Nobody on call").
-  const loadProblems = (lists: [string, { isError: boolean; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError).map(([name, q]) => (
+  // A list that failed to load (and has nothing older to show, so a form on screen keeps its typed text) is said so, never drawn as an empty one ("Nobody on call").
+  const loadProblems = (lists: [string, { isError: boolean; data: unknown; error: unknown; refetch(): unknown }][]) => lists.filter(([, q]) => q.isError && q.data === undefined).map(([name, q]) => (
     <div key={name} className={styles.alert} data-tone="bad" role="alert"><div><b>{name} could not be loaded</b>{failure(q.error)}</div><button type="button" className={styles.btn} onClick={() => void q.refetch()}>Try again</button></div>
   ));
   const rotaProblems = loadProblems([["On-call shifts", oncall], ["People", people]]);
@@ -495,7 +495,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       )}
       {panel && <EventPanel key={panel.event?.key ?? `new-${panel.slot?.day}-${panel.slot?.time}`} calendars={calendars} event={panel.event} day={panel.slot?.day ?? anchor} time={panel.slot?.time} zone={zone} channels={channels.data} onOpenChannels={() => onOpenSettings("channels")} onOpenSettings={settings} onClose={() => { clearLink(); setPanel(null); }} onChanged={() => void refreshEvents()} onDeleted={deleted} />}
       {winPanel && (
-        <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
+        <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} live={[...(windows.data ?? []), ...(allWindows.data ?? [])].find(x => x.id === winPanel.window?.id)} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />
       )}
       {taskPanel && (

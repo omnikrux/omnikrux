@@ -407,6 +407,17 @@ describe("ISMS core", () => {
     expect(puts[1]).toEqual({ version: "v2", title: "Mine" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Risk")));
   });
+  it("a record deleted by someone else keeps the typed text on screen and cannot be saved", () => {
+    const kind = { id: "risks", title: "Risk register", hint: "", controls: [], fields: [{ name: "title", label: "Risk", type: "text", required: true }] } as never;
+    const rec = { id: "r1", kind: "risks", version: "v1", fields: { title: "Old" }, created_at: "1", created_by: "a", updated_at: "1", updated_by: "a" };
+    const ui = (gone: boolean) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={rec} gone={gone} /></QueryClientProvider>;
+    const { rerender } = render(ui(false));
+    fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "Mine" } });
+    rerender(ui(true));
+    expect(screen.getByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Mine");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
   it("says a removed grant is removed, with no button, also after a reload", () => {
     const row = { area: "omnikrux", key: "k", subject: { kind: "User", name: "Bo" }, what: "Admin", revoke: { kind: "omnikrux", grant: "g1" }, removed: true } as never;
     render(<QueryClientProvider client={new QueryClient()}><RevokeAt row={row} /></QueryClientProvider>);

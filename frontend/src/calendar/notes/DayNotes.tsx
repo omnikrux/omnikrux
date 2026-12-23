@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { getNote, saveNote } from "../api/client";
 import type { TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -12,34 +13,50 @@ export function NoteBox(props: Parameters<typeof Box>[0]) {
   return <Box key={props.noteKey} {...props} />;
 }
 
+// A refused note outlives its box: leaving the day must not drop the words or the notice.
+const held = new Map<string, { text: string; version: string | undefined; error: unknown }>();
+
 function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; noteKey: string; label: string; hint: string; onDirty?(dirty: boolean): void }) {
   const client = useQueryClient();
   const saved = useQuery({ queryKey: ["calendar", "note", kind, noteKey], queryFn: () => getNote(kind, noteKey) });
   // Null until the person types: the box shows the stored text itself, so an untouched box can never save over it.
-  const [draft, setDraft] = useState<string | null>(null);
+  const id = `${kind}:${noteKey}`;
+  const [draft, setDraft] = useState<string | null>(() => held.get(id)?.text ?? null);
+  // The stamp of the note when typing began: a refresh behind the typed words must not move it.
+  const base = useRef<string | undefined>(held.get(id)?.version);
+  const [refused, setRefused] = useState<unknown>(() => held.get(id)?.error ?? null);
   const text = draft ?? saved.data?.text ?? "";
   const [state, setState] = useState<"idle" | "saving" | "saved" | string>("idle");
-  const save = async () => {
+  const save = async (version = base.current, words = text) => {
     setState("saving");
+    setRefused(null);
+    held.delete(id);
     try {
-      const out = await saveNote(kind, noteKey, text);
+      const out = await saveNote(kind, noteKey, words, version);
       client.setQueryData(["calendar", "note", kind, noteKey], out);
       // Words typed during the save stay.
-      setDraft(d => (d === text ? null : d));
+      setDraft(d => (d === words ? null : d));
+      base.current = out.version; // words typed during the save are still unsaved: they start from this stamp
       setState("saved");
-    } catch (err) { setState(failure(err)); }
+    } catch (err) {
+      if (isChanged(err)) { held.set(id, { text: words, version, error: err }); setRefused(err); setState("idle"); void client.invalidateQueries({ queryKey: ["calendar", "note", kind, noteKey] }); } else setState(failure(err));
+    }
   };
   const dirty = saved.data !== undefined && text !== saved.data.text;
   // Leaving the box saves it, so going to the next day never drops what was typed.
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty?.(false), [onDirty]);
   // Text typed back to what is stored is dropped, so a newer note from elsewhere is not saved over.
-  const leave = () => { if (!dirty) setDraft(null); else if (state !== "saving") void save(); };
+  const leave = () => { if (!dirty) setDraft(null); else if (state !== "saving" && !refused) void save(); };
   return (
     <div className={styles.field}>
       <label htmlFor={`note-${kind}`} className={styles.label}>{label}</label>
       <span className={styles.hint}>{hint}</span>
-      <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onBlur={leave} onChange={e => { e.stopPropagation(); setDraft(e.target.value); setState("idle"); }} />
+      <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onBlur={leave} onChange={e => { e.stopPropagation(); if (draft === null) base.current = saved.data?.version; setDraft(e.target.value); setState("idle"); const h = held.get(id); if (h) held.set(id, { ...h, text: e.target.value }); }} />
+      <ChangedNotice error={refused} busy={state === "saving"}
+        reread={() => client.refetchQueries({ queryKey: ["calendar", "note", kind, noteKey] }, { throwOnError: true })}
+        onLoad={() => { held.delete(id); setDraft(null); base.current = undefined; setRefused(null); }}
+        onKeep={() => void save(saved.data?.version, text)} />
       <div className={styles.row}>
         <button type="button" className={styles.btn} disabled={!dirty || state === "saving"} onClick={() => void save()}>Save note</button>
         <span className={styles.hint} role="status">{state === "saved" && !dirty ? "Saved" : ""}</span>

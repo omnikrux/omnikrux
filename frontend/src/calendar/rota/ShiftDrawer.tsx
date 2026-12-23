@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
+import { useReread } from "../api/reread";
 import { failure } from "../../api/http";
 import { addShifts, updateShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
@@ -42,9 +44,10 @@ interface Props {
   onPeople(): void;
   onClose(): void;
   onSaved(): void;
+  onRefresh?(): void;
 }
 
-export default function ShiftDrawer({ people, rota, pto, windows, handover, zone, now, editing, prefill, onPeople, onClose, onSaved }: Props) {
+export default function ShiftDrawer({ people, rota, pto, windows, handover, zone, now, editing, prefill, onPeople, onClose, onSaved, onRefresh }: Props) {
   const start = editing ? stamp(editing.starts_at, zone) : prefill?.from ?? nextHandover(now, zone, handover);
   const [picked, setPicked] = useState<string[]>(editing?.person_id ? [editing.person_id] : people.length === 1 ? [people[0].id] : []);
   const [personError, setPersonError] = useState<string | null>(null);
@@ -58,6 +61,13 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   const [count, setCount] = useState(4);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The stamp of the shift when the form opened: a refresh behind the typed times must not move it.
+  const [version, setVersion] = useState(editing?.version);
+  const [refused, setRefused] = useState<unknown>(null);
+  const live = editing ? rota.find(x => x.id === editing.id) : undefined;
+  // The rota list only covers a window of dates, so a shift missing from it is not proof of deletion: only a 404 is.
+  const gone = !!editing && isGone(refused);
+  const reread = useReread();
   const many = !editing && repeat !== "none";
 
   const pick = (id: string) => { setPersonError(null); setPicked(p => (many ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : [id])); };
@@ -89,23 +99,26 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
     if (!warn) notes.push("No PTO or freeze conflict.");
   }
 
-  const save = async () => {
+  const save = async (v = version) => {
     if (busy) return;
     if (!named.length) { setPersonError(many ? "Pick who is on call, in turn order." : "Pick who is on call."); tilesRef.current?.querySelector<HTMLElement>("button")?.focus(); return; }
     if (!a || !b) return setError("The end must be after the start.");
     const times = { starts_at: a.toISOString(), ends_at: b.toISOString() };
     setBusy(true);
+    setRefused(null);
     try {
-      if (editing) await updateShift(editing.id, { person_id: named[0].id, role, ...times });
+      if (editing) await updateShift(editing.id, { person_id: named[0].id, role, ...times, version: v }); // a 409 keeps the typed times on screen
       else await addShifts({ person_ids: named.map(p => p.id), role, ...times, repeat: many ? { cycle_days: repeat === "daily" ? 1 : repeat === "weekly" ? 7 : cycle, count } : null });
       onSaved();
-    } catch (err) { setError(failure(err)); } finally { setBusy(false); }
+    } catch (err) {
+      if (isChanged(err) || isGone(err)) { setRefused(err); setError(null); onRefresh?.(); } else setError(failure(err));
+    } finally { setBusy(false); }
   };
   const title = editing ? "Edit shift" : "Add shift";
 
   return (
-    <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => setError(null)} busy={busy} error={error ? { text: error } : null}
-      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{editing ? "Save shift" : "Add shift"}</button></>}>
+    <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => { setError(null); setRefused(null); }} busy={busy} error={error ? { text: error } : null}
+      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || gone}>{editing ? "Save shift" : "Add shift"}</button></>}>
       <div className={styles.field} role="group" aria-labelledby="shift-person" aria-describedby={personError ? "shift-person-err" : undefined}>
         <span id="shift-person">{many ? "People, in turn order" : "Person"}</span>
         {people.length ? (
@@ -170,6 +183,10 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
           <div><b>{named.map(p => p.name).join(", ")}, {ROLE_NAMES[role]}</b>{when(a, zone)} to {when(b, zone)}, {lengthText(b.getTime() - a.getTime())}. {notes.join(" ")}</div>
         </div>
       )}
+      <ChangedNotice error={refused} busy={busy} reread={reread} ready={!!live}
+        onLoad={() => { if (!live) return; setPicked(live.person_id ? [live.person_id] : []); setRole(live.role ?? "primary"); setFrom(stamp(live.starts_at, zone)); setTo(stamp(live.ends_at, zone)); setLen("custom"); setVersion(live.version); setRefused(null); }}
+        onKeep={() => { if (live) void save(live.version); }} />
+      <GoneNotice on={gone} onClose={onClose} />
     </Panel>
   );
 }
