@@ -226,6 +226,13 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, on
     return () => watch.disconnect();
   }, [onOpenHeight, openKey]);
 
+  // Explore only: the box grows under the list, so bring the opened line into the window.
+  useEffect(() => {
+    if (!onOpenHeight || openKey === null) return;
+    const id = requestAnimationFrame(() => openBox.current?.scrollIntoView?.({ block: "nearest" }));
+    return () => cancelAnimationFrame(id);
+  }, [onOpenHeight, openKey]);
+
   return (
     <div className={styles.logs}>
       <div
