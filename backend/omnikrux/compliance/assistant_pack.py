@@ -102,6 +102,7 @@ CHANGES = [
         ("POST", "/risks/{risk_id}/end"),
         {"risk_id": _t("The accepted risk's id.")},
         ["risk_id"],
+        destructive=True,
     ),
     _change(
         "record_create",
