@@ -2,4 +2,5 @@
 .notice p { margin: 0; flex: 1 1 100%; }
 .notice button { font: 500 13px var(--okx-font-ui); min-height: 32px; padding: 0 12px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-surface-2); color: var(--okx-text); cursor: pointer; }
 .notice button:hover { background: var(--okx-surface-3); }
+@media (pointer: coarse), (max-width: 640px) { .notice button { min-height: 44px; } }
 .notice:focus-visible, .notice button:focus-visible { outline: 2px solid var(--okx-focus); outline-offset: 1px; }

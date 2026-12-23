@@ -19,6 +19,7 @@ const channels = { channels: [{ id: "ch_omnikrux", kind: "omnikrux", name: "Omni
 let calls: { url: string; method: string; body?: any }[];
 let tasks: object[];
 let cols: { key: string; name: string }[] = FOUR_COLUMNS;
+let refuseColumns = 0;
 function serve() {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -28,6 +29,7 @@ function serve() {
     if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url.startsWith("/api/calendar/events?")) return answer({ calendars: [], events: [] });
     if (url.includes("/move")) return answer({});
+    if (url === "/api/calendar/columns" && method === "PUT" && refuseColumns-- > 0) return { ok: false, status: 409, json: async () => ({ detail: { code: "changed", message: "The board changed." } }), text: async () => "" } as Response;
     if (url === "/api/calendar/columns") return answer(cols);
     if (url === "/api/calendar/columns" && method === "PUT") return answer([]);
     if (url.startsWith("/api/calendar/tasks") && method === "GET") return answer({ tasks, labels: [] });
@@ -340,6 +342,22 @@ describe("Workflow editing", () => {
       columns: [{ key: "todo", name: "To do" }, { key: "doing", name: "In progress" }, { key: null, name: "Review" }, { key: "done", name: "Done" }],
       move: { waiting: "doing" },
     }));
+  });
+
+  it("Save mine over it sends no key for a column the other person removed", async () => {
+    tasks = [];
+    await edit();
+    cols = FOUR_COLUMNS.filter(c => c.key !== "waiting"); // someone else removed Waiting while this editor was open
+    refuseColumns = 1;
+    await userEvent.type(screen.getByLabelText("Name of column 2"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(calls.filter(c => c.method === "PUT" && c.url === "/api/calendar/columns").length).toBe(2));
+    const sent = calls.filter(c => c.method === "PUT" && c.url === "/api/calendar/columns")[1].body.columns;
+    expect(sent.find((c: { name: string }) => c.name === "Waiting").key).toBeNull();
+    expect(sent.find((c: { name: string }) => c.name === "To do").key).toBe("todo");
+    cols = FOUR_COLUMNS;
   });
 
   it("removes an empty column without asking, and keeps at least one", async () => {

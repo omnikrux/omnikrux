@@ -4,6 +4,7 @@ import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
 import { createWindow, removeWindow, setReminder, updateWindow } from "../api/client";
 import { useReminder } from "../api/hooks";
+import { useReread } from "../api/reread";
 import { KIND_HINTS, KIND_NAMES, isFreeze, isFreezeWin } from "../api/kinds";
 import type { ChannelsOut, ReminderIn, ShiftOut, TaskOut, WindowIn, WindowKind, WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -80,6 +81,7 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
   const [version, setVersion] = useState(w?.version);
   const [refused, setRefused] = useState<unknown>(null);
   // shortcut: found out when a save finds nothing (404), not from the lists, which cover only part of the calendar; upgrade with a read of the one window.
+  const reread = useReread();
   const gone = isGone(refused);
   const load = (x: WindowOut) => {
     const v = seed(x);
@@ -114,7 +116,6 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
     } catch (err) {
       setRefused(err);
       if (!isChanged(err) && !isGone(err)) setError({ text: failure(err) });
-      if (isChanged(err)) onChanged(); // so "Load the saved one" has it
       setConfirm(false);
     } finally { setBusy(false); }
   };
@@ -185,8 +186,8 @@ export default function WindowPanel({ window: opened, live, kind, day, zone, rot
         <p className={styles.hint} style={{ margin: 0 }}>On call {freeze ? "at the start" : "then"}: {then ? then.name : "nobody on the rota"}</p>
         <ReminderPicker value={reminder} channels={channels} anchor="window" hasDate zone={zone} error={error} onChange={setPicked} onOpenChannels={onOpenChannels} />
         <div className={styles.field}><label htmlFor="w-notes">Notes</label><textarea id="w-notes" maxLength={20000} value={notes} onChange={e => setNotes(e.target.value)} /></div>
-        <ChangedNotice error={refused} busy={busy} onLoad={() => { if (live) load(live); }}
-          onKeep={() => void save(live?.version)} />
+        <ChangedNotice error={refused} busy={busy} reread={reread} ready={!!live} onLoad={() => { if (live) load(live); }}
+          onKeep={() => { if (live) void save(live.version); }} />
         <GoneNotice on={gone} onClose={onClose} />
         {confirm && w && (
           <div className={styles.dialog} role="alertdialog" aria-label={`Delete ${noun}`}>

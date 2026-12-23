@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
+import { useReread } from "../api/reread";
 import { failure } from "../../api/http";
 import { addShifts, updateShift } from "../api/client";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
@@ -64,7 +65,9 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
   const [version, setVersion] = useState(editing?.version);
   const [refused, setRefused] = useState<unknown>(null);
   const live = editing ? rota.find(x => x.id === editing.id) : undefined;
-  const gone = !!editing && (isGone(refused) || (refused != null && !live));
+  // The rota list only covers a window of dates, so a shift missing from it is not proof of deletion: only a 404 is.
+  const gone = !!editing && isGone(refused);
+  const reread = useReread();
   const many = !editing && repeat !== "none";
 
   const pick = (id: string) => { setPersonError(null); setPicked(p => (many ? (p.includes(id) ? p.filter(x => x !== id) : [...p, id]) : [id])); };
@@ -115,7 +118,7 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
 
   return (
     <Panel label={title} title={title} onClose={onClose} onSubmit={() => void save()} onEdit={() => { setError(null); setRefused(null); }} busy={busy} error={error ? { text: error } : null}
-      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy}>{editing ? "Save shift" : "Add shift"}</button></>}>
+      footer={<><span className={styles.hint} style={{ marginRight: "auto" }}>Handover time {handover}</span><button type="button" className={styles.btn} data-keep onClick={onClose}>Cancel</button><button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || gone}>{editing ? "Save shift" : "Add shift"}</button></>}>
       <div className={styles.field} role="group" aria-labelledby="shift-person" aria-describedby={personError ? "shift-person-err" : undefined}>
         <span id="shift-person">{many ? "People, in turn order" : "Person"}</span>
         {people.length ? (
@@ -180,9 +183,9 @@ export default function ShiftDrawer({ people, rota, pto, windows, handover, zone
           <div><b>{named.map(p => p.name).join(", ")}, {ROLE_NAMES[role]}</b>{when(a, zone)} to {when(b, zone)}, {lengthText(b.getTime() - a.getTime())}. {notes.join(" ")}</div>
         </div>
       )}
-      <ChangedNotice error={refused} busy={busy}
+      <ChangedNotice error={refused} busy={busy} reread={reread} ready={!!live}
         onLoad={() => { if (!live) return; setPicked(live.person_id ? [live.person_id] : []); setRole(live.role ?? "primary"); setFrom(stamp(live.starts_at, zone)); setTo(stamp(live.ends_at, zone)); setLen("custom"); setVersion(live.version); setRefused(null); }}
-        onKeep={() => void save(live?.version)} />
+        onKeep={() => { if (live) void save(live.version); }} />
       <GoneNotice on={gone} onClose={onClose} />
     </Panel>
   );

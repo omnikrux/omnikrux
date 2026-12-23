@@ -11,13 +11,41 @@ export const isChanged = (e: unknown) => coded(e).status === 409 && coded(e).cod
  * Put inside the form. Shows when `error` is a `changed` refusal: the form keeps what was typed,
  * focus moves here, and each choice asks first. `onLoad` shows the saved version; `onKeep` saves
  * the typed one over it (leave it out when nothing was typed, as for Publish).
+ * With `reread` the choices wait until the saved copy has been read again (so Load never shows an old
+ * copy and Save mine never carries an old stamp); a failed read says so and offers to try again.
+ * `ready` is false when the saved copy is not among what is loaded (it may have moved out of range).
  */
-export function ChangedNotice({ error, onLoad, onKeep, busy }: { error: unknown; onLoad: () => void; onKeep?: () => void; busy?: boolean }) {
+export function ChangedNotice({ error, onLoad, onKeep, busy, reread, ready = true }: { error: unknown; onLoad: () => void; onKeep?: () => void; busy?: boolean; reread?: () => Promise<unknown>; ready?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [asked, setAsked] = useState<"load" | "keep">();
+  const [reading, setReading] = useState<"reading" | "failed" | "done">(reread ? "reading" : "done");
   const on = isChanged(error);
-  useEffect(() => { if (on) box.current?.focus(); }, [on]);
+  const again = useRef(reread);
+  again.current = reread;
+  const read = () => {
+    if (!again.current) return;
+    setReading("reading");
+    // the extra tick lets the lists that were just read reach the form before the choices appear
+    again.current().then(() => new Promise(r => setTimeout(r, 0))).then(() => setReading("done"), () => setReading("failed"));
+  };
+  useEffect(() => { if (on) { box.current?.focus(); read(); } }, [on, error]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!on) return null;
+  if (reread && reading !== "done") {
+    return (
+      <div ref={box} className={s.notice} role="alert" tabIndex={-1}>
+        {reading === "reading" ? <p>This was changed by someone else since you opened it. Reading the saved copy…</p>
+          : <><p>This was changed by someone else, and the saved copy could not be read. Your text is still here.</p><button type="button" onClick={read}>Try again</button></>}
+      </div>
+    );
+  }
+  if (!ready) {
+    return (
+      <div ref={box} className={s.notice} role="alert" tabIndex={-1}>
+        <p>This was changed by someone else, and the saved copy is not in what is loaded here. Your text is still here, copy it if you need it.</p>
+        {reread && <button type="button" onClick={read}>Try again</button>}
+      </div>
+    );
+  }
   const go = (run: () => void) => {
     // back into the form once the sheet has closed: the notice goes away with the choice
     // (the form may start again from the saved text, so look it up after, from the part that stays)

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone, useLastSeen } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { useNeeds } from "../../api/useNeeds";
+import { useReread } from "../api/reread";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -62,6 +63,7 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
   useEffect(() => { top.current?.scrollIntoView?.({ block: "nearest" }); }, []);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const reread = useReread();
   const { schedule: s } = form;
   const patch = (p: Partial<ChecklistIn>) => setForm(f => ({ ...f, ...p }));
   const sched = (p: Partial<ChecklistIn["schedule"]>) => setForm(f => ({ ...f, schedule: { ...f.schedule, ...p } }));
@@ -76,7 +78,6 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
     try { await work(); onChanged(); onDone(); } catch (err) {
       setRefused(err);
       if (!isChanged(err) && !isGone(err)) setError({ text: failure(err) });
-      if (isChanged(err)) onChanged(); // so "Load the saved one" has it
       setConfirm(false);
     } finally { setBusy(false); }
   };
@@ -154,7 +155,7 @@ function Editor({ existing, gone, onChanged, onDone }: { existing: ChecklistOut 
         </div>
       )}
       <p className={styles.hint} style={{ margin: 0 }}>New tasks start in To do{s.due_after_days === 0 ? ", with no reminder (due the day they are made)" : ", reminder 1 day before the due date, 09:00"}</p>
-      <ChangedNotice error={refused} busy={busy}
+      <ChangedNotice error={refused} busy={busy} reread={reread} ready={!gone}
         onLoad={() => { const f = formOf(existing!); setForm(f); first.current = JSON.stringify(f); setVersion(existing!.version); setRefused(null); }}
         onKeep={() => void save(existing!.version)} />
       <GoneNotice on={gone || isGone(refused)} onClose={onDone} />

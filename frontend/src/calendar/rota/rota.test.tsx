@@ -27,6 +27,7 @@ let oncallFails = false;
 let days: { pto_days: number | null; national_days: number | null } = { pto_days: 25, national_days: 10 };
 let oncallCut = false;
 let postHangs = false;
+let shiftRefusals = 0;
 
 beforeEach(() => {
   localStorage.clear();
@@ -49,6 +50,7 @@ beforeEach(() => {
   pto = [];
   ptoRefusal = "";
   oncallFails = oncallCut = postHangs = false;
+  shiftRefusals = 0;
   days = { pto_days: 25, national_days: 10 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -63,6 +65,10 @@ beforeEach(() => {
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
     if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
+    if (url === "/api/calendar/oncall/m1" && method === "PUT") {
+      if (shiftRefusals-- > 0) return { ok: false, status: 409, json: async () => ({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }), text: async () => "" } as Response;
+      return answer(rota[0]);
+    }
     if (url.startsWith("/api/calendar/oncall") && method === "GET") {
       if (oncallFails) return { ok: false, status: 500, statusText: "", json: async () => ({ detail: "The rota could not be read." }), text: async () => "" } as Response;
       return { ...answer(rota), headers: new Headers(oncallCut ? { "X-Truncated": "1" } : {}) } as Response;
@@ -150,6 +156,21 @@ describe("On call", () => {
     await user.click(drawer.getByRole("button", { name: "Add shift" }));
     expect(await screen.findByText(/end must be after the start/)).toBeTruthy();
     expect(calls.some(c => c.method === "POST")).toBe(false);
+  });
+
+  it("a shift changed by someone else: stamp stays, Save mine sends the live stamp, a shift that left the date window is not called deleted", async () => {
+    shiftRefusals = 1;
+    const user = await open();
+    await user.click(await bar(/^Maria, Primary, Mon 21 Dec/));
+    await user.click(within(await screen.findByRole("dialog", { name: "Shift of Maria" })).getByRole("button", { name: "Edit" }));
+    rota = rota.map(r => ((r as { id: string }).id === "m1" ? { ...r, version: "v2" } : r));
+    await user.click(await screen.findByRole("button", { name: "Save shift" }));
+    await screen.findByText(/changed by someone else/);
+    await user.click(await screen.findByRole("button", { name: "Save mine over it" }));
+    await user.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(calls.filter(c => c.method === "PUT" && c.url === "/api/calendar/oncall/m1").length).toBe(2));
+    expect(calls.filter(c => c.method === "PUT" && c.url === "/api/calendar/oncall/m1")[1].body!.version).toBe("v2");
+    expect(screen.queryByText(/was deleted by someone else/)).toBeNull();
   });
 
   it("says when no Primary is on call soon", async () => {

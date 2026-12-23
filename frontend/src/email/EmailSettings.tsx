@@ -106,7 +106,8 @@ export function EmailSettings() {
             <SaveFooter label={editing ? "Save template" : "Add template"} dirty={!!name.trim() && !gone} problem={error} />
           </>}>
             <p className={a.subtitle}>{editing ? `Edit ${editing.name}` : "New template"}</p>
-            <ChangedNotice error={refused} onLoad={() => { if (live) { edit(live); } }} onKeep={() => void save(live?.version)} />
+            <ChangedNotice error={refused} reread={() => client.refetchQueries({ queryKey: ["email", "templates"] }, { throwOnError: true })} ready={!!live}
+              onLoad={() => { if (live) { edit(live); } }} onKeep={() => { if (live) void save(live.version); }} />
             <GoneNotice on={gone || isGone(refused)} onClose={close} />
             <SettingsField label="Template name"><input aria-label="Template name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-first /></SettingsField>
             <SettingsField label="Shortcut" hint={<span id="shortcut-rule">Starts with / and then 1 to 20 letters, digits or dashes, for example /thanks.</span>}>

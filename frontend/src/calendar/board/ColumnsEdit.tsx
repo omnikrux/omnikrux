@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../../api/http";
 import { ChangedNotice, isChanged } from "../../api/Changed";
 import { saveColumns } from "../api/client";
+import { useReread } from "../api/reread";
 import type { BoardColumn, TaskOut } from "../api/types";
 import styles from "../Calendar.module.css";
 import { useDiscardGuard } from "../Panel";
@@ -15,6 +16,7 @@ let counter = 0;
 /** The board's columns as editable ones: rename, reorder (drag, or the arrow keys on the grip), add, remove. */
 export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
   const client = useQueryClient();
+  const reread = useReread();
   const [draft, setDraft] = useState<Draft[]>(() => columns.map(c => ({ id: c.key, key: c.key, name: c.name })));
   const [move, setMove] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState<string | null>(null); // the draft id being removed, waiting for where its tasks go
@@ -66,11 +68,14 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
     setBusy(true);
     setError(null);
     // A removed column with nothing in it needs no target; the others were asked.
-    const keep = new Set(draft.map(c => c.key));
-    const fallback = draft.find(c => c.key)?.key ?? "";
+    // A column the other person removed no longer exists: send it as a new one, not under its old key.
+    const fresh = new Set(columns.map(c => c.key));
+    const mine = draft.map(c => (c.key && fresh.has(c.key) ? c : { ...c, key: null }));
+    const keep = new Set(mine.map(c => c.key));
+    const fallback = mine.find(c => c.key)?.key ?? "";
     const moves: Record<string, string> = {};
     for (const c of columns) if (!keep.has(c.key)) moves[c.key] = keep.has(move[c.key]) ? move[c.key] : fallback;
-    await send({ columns: draft.map((c, i) => ({ key: c.key, name: names[i] })), move: moves }, v);
+    await send({ columns: mine.map((c, i) => ({ key: c.key, name: names[i] })), move: moves }, v);
   }
   async function send(body: { columns: { key: string | null; name: string }[]; move: Record<string, string> }, v: string | undefined) {
     setBusy(true);
@@ -102,7 +107,7 @@ export default function ColumnsEdit({ columns, tasks, onClose }: Props) {
         <button type="button" className={styles.btn} onClick={cancel} disabled={busy}>Cancel</button>
         <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void save()} disabled={busy || !!problem}>Save workflow</button>
       </div>
-      <ChangedNotice error={refused} busy={busy}
+      <ChangedNotice error={refused} busy={busy} reread={reread}
         onLoad={() => { setDraft(columns.map(c => ({ id: c.key, key: c.key, name: c.name }))); setMove({}); setVersion(columns[0]?.version); setRefused(null); }}
         onKeep={() => void save(true, columns[0]?.version)} />
       {discarding && (

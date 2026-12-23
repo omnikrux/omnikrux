@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { failure } from "../../api/http";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { useNeeds } from "../../api/useNeeds";
+import { useReread } from "../api/reread";
 import { addPerson, addPto, putOncallSettings, removePerson, removePto, updatePerson, updatePto } from "../api/client";
 import type { OncallSettings, PersonIn, PersonOut, PtoKind, PtoOut, ShiftOut } from "../api/types";
 import styles from "../Calendar.module.css";
@@ -34,6 +35,7 @@ const PEN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><
 const BIN = <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>;
 
 export default function PeopleAndPto({ people, pto, settings, rota, today, now, zone, onBack, onChanged }: Props) {
+  const reread = useReread();
   const needs = useNeeds("calendar", "operator", "Calendar");
   const me = people.find(p => p.is_me) ?? null;
   const mine = me ? pto.filter(p => p.person_id === me.id).sort((a, b) => a.start_date.localeCompare(b.start_date)) : [];
@@ -64,7 +66,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     if (sending.current) return;
     sending.current = true; setBusyP(true); setPRefused(null);
     try { await (id ? updatePerson(id, { ...body, version }) : addPerson(body)); setForm(null); onChanged("people"); } catch (err) {
-      if (isChanged(err) || isGone(err)) { setPRefused(err); onChanged("people"); } else setPError(failure(err));
+      if (isChanged(err) || isGone(err)) { setPRefused(err); if (isGone(err)) onChanged("people"); } else setPError(failure(err));
     } finally { sending.current = false; setBusyP(false); }
   };
   const saveP = async (version = form?.version) => {
@@ -109,7 +111,7 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
     if (sendingO.current) return;
     sendingO.current = true; setBusyO(true); setORefused(null);
     try { await (ptoId ? updatePto(ptoId, { ...body, version }) : addPto(body)); resetO(); onChanged("pto"); } catch (err) {
-      if (isChanged(err) || isGone(err)) { setORefused(err); onChanged("pto"); } else setOError(failure(err));
+      if (isChanged(err) || isGone(err)) { setORefused(err); if (isGone(err)) onChanged("pto"); } else setOError(failure(err));
     } finally { sendingO.current = false; setBusyO(false); }
   };
   const saveO = async (version = ptoVersion) => {
@@ -207,9 +209,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={() => setForm(null)}>Cancel</button>
                 <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busyP || pGone}>{form.id ? "Save changes" : "Add person"}</button>
               </>}>
-              <ChangedNotice error={pRefused} busy={busyP}
+              <ChangedNotice error={pRefused} busy={busyP} reread={reread} ready={!!editing}
                 onLoad={() => { if (editing) editP(editing); }}
-                onKeep={() => void saveP(editing?.version)} />
+                onKeep={() => { if (editing) void saveP(editing.version); }} />
               <GoneNotice on={pGone || isGone(pRefused)} onClose={() => setForm(null)} />
               <div className={css.grid2}>
                 <div className={styles.field}><label htmlFor="pp-name">Name</label><input id="pp-name" placeholder="Full name" maxLength={80} value={form.body.name} onChange={e => setP({ name: e.target.value })} /></div>
@@ -331,9 +333,9 @@ export default function PeopleAndPto({ people, pto, settings, rota, today, now, 
                 <button type="button" className={`${styles.btn} ${styles.push}`} data-keep onClick={resetO}>Cancel</button>
                 <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!me || busyO || oGone}>{ptoId ? "Save days off" : "Add days off"}</button>
               </>}>
-            <ChangedNotice error={oRefused} busy={busyO}
+            <ChangedNotice error={oRefused} busy={busyO} reread={reread} ready={!!livePto}
               onLoad={() => { if (livePto) editO(livePto); }}
-              onKeep={() => void saveO(livePto?.version)} />
+              onKeep={() => { if (livePto) void saveO(livePto.version); }} />
             <GoneNotice on={oGone || isGone(oRefused)} onClose={resetO} />
             {!me && <p className={styles.note} role="note">Mark yourself as Me in the people list to add days off.</p>}
             <div className={styles.field} role="group" aria-labelledby="pp-kind">

@@ -9,12 +9,16 @@ const row = (version: string, title: string) => ({ id: "c1", version, title, lab
 let live: ReturnType<typeof row> | null;
 let puts: { version: string; title: string }[];
 let refuse: number;
+let listGate: Promise<void> | null;
+let listFails: boolean;
 
 beforeEach(() => {
   localStorage.clear();
   live = row("v1", "Patch Tuesday");
   puts = [];
   refuse = 1;
+  listGate = null;
+  listFails = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const answer = (v: unknown, status = 200) => ({ ok: status < 400, status, json: async () => v, text: async () => "" }) as Response;
@@ -28,7 +32,11 @@ beforeEach(() => {
       if (refuse-- > 0) return answer({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }, 409);
       return answer(row("v3", b.title));
     }
-    if (url.startsWith("/api/calendar/checklists")) return answer(live ? [live] : []);
+    if (url.startsWith("/api/calendar/checklists")) {
+      if (listGate) await listGate;
+      if (listFails) return answer({ detail: "down" }, 500);
+      return answer(live ? [live] : []);
+    }
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", pto_days: 25 });
     if (url === "/api/calendar/people" || url === "/api/calendar/pto") return answer([]);
     if (url.startsWith("/api/calendar/windows") || url.startsWith("/api/calendar/oncall")) return answer([]);
@@ -59,7 +67,7 @@ describe("Checklists and other people's changes", () => {
     const notice = await screen.findByText(/changed by someone else/);
     expect(puts).toEqual([{ version: "v1", title: "Patch Tuesday mine" }]); // the stamp it was opened from
     expect(document.activeElement).toBe(notice.closest("[role=alert]"));
-    await userEvent.click(screen.getByRole("button", { name: "Save mine over it" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
     expect(puts.length).toBe(1); // asks first
     await userEvent.click(screen.getByRole("button", { name: "Save mine" }));
     await waitFor(() => expect(puts.length).toBe(2));
@@ -73,9 +81,39 @@ describe("Checklists and other people's changes", () => {
     await act(async () => { await qc.invalidateQueries(); });
     await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
     await screen.findByText(/changed by someone else/);
-    await userEvent.click(screen.getByRole("button", { name: "Load the saved one" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
     await userEvent.click(screen.getByRole("button", { name: "Load it" }));
     await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Theirs"));
+  });
+
+  it("the buttons wait for the saved copy to be read again, so Load never loads the old one", async () => {
+    await open();
+    await userEvent.type(await screen.findByLabelText("Checklist name"), " mine");
+    live = row("v2", "Theirs");
+    let release!: () => void;
+    listGate = new Promise<void>(r => { release = r; });
+    await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+    await screen.findByText(/Reading the saved copy/);
+    expect(screen.queryByRole("button", { name: "Load the saved one" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save mine over it" })).toBeNull();
+    release();
+    await userEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
+    await userEvent.click(screen.getByRole("button", { name: "Load it" }));
+    await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Theirs"));
+  });
+
+  it("a saved copy that cannot be read says so, offers to try again and never loads the old one", async () => {
+    await open();
+    await userEvent.type(await screen.findByLabelText("Checklist name"), " mine");
+    live = row("v2", "Theirs");
+    listFails = true;
+    await userEvent.click(screen.getByRole("button", { name: "Save checklist" }));
+    await screen.findByText(/could not be read/);
+    expect(screen.queryByRole("button", { name: "Load the saved one" })).toBeNull();
+    expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe("Patch Tuesday mine");
+    listFails = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
   });
 
   it("a checklist deleted by someone else keeps the typed text on screen and cannot be saved", async () => {

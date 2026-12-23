@@ -54,6 +54,7 @@ function Box({ kind, noteKey, label, hint, onDirty }: { kind: "day" | "event"; n
       <span className={styles.hint}>{hint}</span>
       <textarea id={`note-${kind}`} value={text} disabled={!saved.data} onBlur={leave} onChange={e => { e.stopPropagation(); if (draft === null) base.current = saved.data?.version; setDraft(e.target.value); setState("idle"); }} />
       <ChangedNotice error={refused} busy={state === "saving"}
+        reread={() => client.refetchQueries({ queryKey: ["calendar", "note", kind, noteKey] }, { throwOnError: true })}
         onLoad={() => { held.delete(id); setDraft(null); base.current = undefined; setRefused(null); }}
         onKeep={() => void save(saved.data?.version, text)} />
       <div className={styles.row}>

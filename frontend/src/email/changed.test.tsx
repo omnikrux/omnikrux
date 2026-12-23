@@ -35,7 +35,7 @@ it("a template changed by someone else: the stamp stays, the text stays, both ch
   const notice = await screen.findByText(/changed by someone else/);
   expect(puts).toEqual([{ version: "v1", body: "Mine" }]);
   expect(document.activeElement).toBe(notice.closest("[role=alert]"));
-  fireEvent.click(screen.getByRole("button", { name: "Save mine over it" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
   expect(puts.length).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "Save mine" }));
   await waitFor(() => expect(puts.length).toBe(2));
@@ -50,7 +50,7 @@ it("Load the saved one puts the other person's text in the form after asking", a
   await act(async () => { await qc.invalidateQueries({ queryKey: ["email", "templates"] }); });
   fireEvent.click(screen.getByRole("button", { name: "Save template" }));
   await screen.findByText(/changed by someone else/);
-  fireEvent.click(screen.getByRole("button", { name: "Load the saved one" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
   fireEvent.click(screen.getByRole("button", { name: "Load it" }));
   await waitFor(() => expect((screen.getByLabelText("Template text") as HTMLTextAreaElement).value).toBe("Theirs"));
 });
@@ -64,3 +64,28 @@ it("a template deleted by someone else keeps the typed text and cannot be saved"
   expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
   expect((screen.getByLabelText("Template text") as HTMLTextAreaElement).value).toBe("Mine");
 });
+
+it("a signature changed by someone else: Save mine sends the live stamp, Load shows their text", async () => {
+  let sig = { text: "Best", version: "v1" };
+  const puts: { text: string; version: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const json = (b: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", json: async () => b, text: async () => JSON.stringify(b) }) as Response;
+    if (url.endsWith("/signatures/a1") && init?.method === "PUT") {
+      const b = JSON.parse(String(init.body));
+      puts.push(b);
+      return puts.length === 1 ? json({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }, 409) : json({ text: b.text, version: "v3" });
+    }
+    if (url.endsWith("/signatures/a1")) return json(sig);
+    if (url.endsWith("/accounts")) return json({ accounts: [{ id: "a1", provider: "imap", address: "me@x.test", name: "me", state: "connected", needs: [], missing: [], folders: [], status: { phase: "done", updated_at: null, stale: false, problem: null } }] });
+    return json(url.endsWith("/templates") ? { templates: [] } : {});
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><EmailSettings /></QueryClientProvider>);
+  fireEvent.change(await screen.findByDisplayValue("Best"), { target: { value: "Mine" } });
+  sig = { text: "Theirs", version: "v2" };
+  fireEvent.click(screen.getByRole("button", { name: "Save signature for me@x.test" }));
+  await screen.findByText(/changed by someone else/);
+  fireEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save mine" }));
+  await waitFor(() => expect(puts.length).toBe(2));
+  expect(puts[1]).toEqual({ text: "Mine", version: "v2" });
+}, 20000);
