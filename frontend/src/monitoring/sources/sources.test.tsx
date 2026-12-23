@@ -764,4 +764,28 @@ describe("Sources page, audit fixes", () => {
     await screen.findByRole("button", { name: "Add a source" });
     await waitFor(() => expect(screen.queryByText("Connected · version fake")).toBeNull());
   });
+
+  it("a stale header list says so, keeps what was typed and sends the names stamp", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ sources: [source("s1", "Prom", { version: "v1" })] }, fallback);
+    const real = globalThis.fetch;
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/sources/s1") && init?.method === "PATCH") {
+        sent.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response(JSON.stringify({ detail: { code: "changed", message: "This was changed by someone else since you opened it." } }), { status: 409, headers: { "content-type": "application/json" } }));
+      }
+      return real(url, init);
+    });
+    open();
+    await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Header 1 name"), "X-Scope-OrgID");
+    await user.type(screen.getByLabelText("Header 1 value"), "tenant-1");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    expect(await screen.findByText(/changed by someone else/)).toBeTruthy();
+    expect((screen.getByLabelText("Header 1 name") as HTMLInputElement).value).toBe("X-Scope-OrgID");
+    expect((screen.getByLabelText("Header 1 value") as HTMLInputElement).value).toBe("tenant-1");
+    expect((sent[0] as { version: string }).version).toBe("v1");
+  });
 });

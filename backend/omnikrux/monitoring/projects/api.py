@@ -68,6 +68,7 @@ from omnikrux.monitoring.sources.types import (
     SourceConfig,
     SourceType,
 )
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -123,6 +124,8 @@ class GroupOut(BaseModel):
     id: str
     name: str
     project_ids: list[str]  # in the projects' name order
+    # The project list as read: a save of the list sends it back (X150c).
+    version: str
     created_at: datetime
     updated_at: datetime
 
@@ -261,6 +264,7 @@ class GroupPatch(BaseModel):
 
     name: str | None = None
     project_ids: list[str] | None = None
+    version: str | None = None  # the list `project_ids` started from; only that list is checked
 
 
 class SetupSourceIn(BaseModel):
@@ -415,6 +419,7 @@ def _group_out(group: Group, names: dict[str, str]) -> GroupOut:
         id=group.id,
         name=group.name,
         project_ids=_in_name_order(group.project_ids, names),
+        version=stamp(sorted(group.project_ids)),
         created_at=group.created_at,
         updated_at=group.updated_at,
     )
@@ -945,7 +950,16 @@ async def add_group(body: GroupIn, request: Request) -> GroupOut:
 async def change_group(id: str, body: GroupPatch, request: Request) -> GroupOut:
     """Rename the group and/or replace its projects; the projects themselves never change."""
     services = _services(request)
+    async with guard(f"group:{id}"):
+        return await _change_group(id, body, request, services)
+
+
+async def _change_group(
+    id: str, body: GroupPatch, request: Request, services: MonitoringServices
+) -> GroupOut:
     group = await _group(services, id)
+    if body.project_ids is not None:
+        check(body.version, stamp(sorted(group.project_ids)))
     names = await _project_names(services)
     name = checked_name(body.name) if body.name is not None else None
     details: dict = {}

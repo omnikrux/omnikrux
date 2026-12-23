@@ -35,7 +35,7 @@ export type Link = {
   indexer_password_set: boolean; ca_pem_set: boolean; agent_address: string | null; enrollment_password_set: boolean;
 };
 export type LinkBody = {
-  manager_url: string; manager_user: string; manager_password?: string; indexer_url: string; indexer_user: string; indexer_password?: string;
+  manager_url?: string; manager_user?: string; manager_password?: string; indexer_url?: string; indexer_user?: string; indexer_password?: string;
   ca_pem?: string; agent_address?: string; enrollment_password?: string;
 };
 export type LinkTest = { ok: boolean; manager: { ok: boolean; version: string | null; error: string | null }; indexer: { ok: boolean; error: string | null } };
@@ -73,8 +73,9 @@ export const useSourcePlan = () => useWrite((a: { id: string; secrets: Record<st
 export const useApplyPlan = () => useWrite((a: { id: string; body?: { confirm_text?: string; reason?: string } }) => postJson<ApplyResult>(`/api/actions/${encodeURIComponent(a.id)}/apply`, a.body ?? {}));
 export const useApplyAgents = () => useWrite((a: { id: string; reason?: string }) => postJson<unknown>(`/api/infra/agents/${encodeURIComponent(a.id)}/apply`, a.reason ? { reason: a.reason } : {}));
 export const useAgentStatus = (id: string | null) => useQuery({ queryKey: [...KEY, "agent-plan", id], enabled: id !== null, retry: false, queryFn: () => getJson<AgentStatus>(`/api/infra/agents/${encodeURIComponent(id!)}`), refetchInterval: d => (["done", "failed", "rejected", "expired"].includes(d.state.data?.status ?? "") ? false : 1500) });
+export type DestinationChange = Omit<Partial<DestinationBody>, "send"> & { send?: Partial<DestinationBody["send"]> };
 export const useAddDest = () => useWrite((b: DestinationBody) => postJson<Destination>(`${P}/destinations`, b));
-export const useChangeDest = () => useWrite((a: { id: string; body: Partial<DestinationBody> }) => patchJson<Destination>(`${P}/destinations/${encodeURIComponent(a.id)}`, a.body));
+export const useChangeDest = () => useWrite((a: { id: string; body: DestinationChange }) => patchJson<Destination>(`${P}/destinations/${encodeURIComponent(a.id)}`, a.body));
 export const useRemoveDest = () => useWrite((id: string) => deleteEmpty(`${P}/destinations/${encodeURIComponent(id)}`));
 export const useTestDest = () => useWrite((id: string) => postJson<{ ok: boolean; error: string | null }>(`${P}/destinations/${encodeURIComponent(id)}/test`));
 

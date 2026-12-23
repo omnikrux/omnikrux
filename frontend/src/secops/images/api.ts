@@ -23,7 +23,7 @@ interface DetailApi extends ImageApi {
 interface CodeApi { findings: { id: string; check: string; severity: Severity; title: string; repo: { full_name: string } | null; path: string; line: number | null; fixable: boolean; target: { rule?: string; package?: string } }[]; not_checked: { repo: { full_name: string }; need: string }[] }
 interface SearchApi { query: string; matches: { package: string; version: string; purl: string; in: { kind: "image" | "repo"; id: string; tag?: string | null; digest?: string | null; running?: boolean; full_name?: string; workloads?: { cluster?: string; namespace?: string; workload?: string; more?: number }[] } }[]; truncated: boolean }
 export interface RegistryApi { id: string; kind: RegistryKind; name: string; base_url: string | null; username: string | null; mode: "all" | "chosen" }
-interface SigningApi { keys: { name: string; pem: string }[]; identities: { name: string; issuer: string; identity: string }[]; defaults: { issuer: string; identity: string }[] }
+interface SigningApi { version?: string; keys: { name: string; pem: string }[]; identities: { name: string; issuer: string; identity: string }[]; defaults: { issuer: string; identity: string }[] }
 
 export const useImages = () => useQuery({ queryKey: [...KEY, "images"], queryFn: () => getJson<ImagesApi>("/api/secops/images") });
 export const useImage = (id: string) => useQuery({ queryKey: [...KEY, "image", id], queryFn: () => getJson<DetailApi>(`/api/secops/images/detail?id=${encodeURIComponent(id)}`) });
@@ -35,7 +35,7 @@ export const useSigning = (enabled: boolean) => useQuery({ queryKey: [...KEY, "s
 export const useAddRegistry = () => useWrite((b: RegistryBody) => postJson("/api/secops/registries", b));
 export const useRemoveRegistry = () => useWrite((id: string) => deleteEmpty(`/api/secops/registries/${encodeURIComponent(id)}`));
 export const useChangeRegistry = () => useWrite(({ id, ...b }: RegistryEdit & { id: string }) => patchJson(`/api/secops/registries/${encodeURIComponent(id)}`, b));
-export const useSaveSigning = () => useWrite((b: Pick<SigningView, "identities" | "keys">) => putJson("/api/secops/settings/signing", b));
+export const useSaveSigning = () => useWrite((b: Pick<SigningView, "identities" | "keys"> & { version?: string }) => putJson("/api/secops/settings/signing", b));
 
 const SIG: SigState[] = ["ours_keyless", "ours_key", "other", "unsigned", "not_checked"];
 const sigOf = (s: SigApi): SigState => (SIG.includes(s.state as SigState) ? (s.state as SigState) : "not_checked");

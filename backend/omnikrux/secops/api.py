@@ -42,8 +42,10 @@ from omnikrux.secops.router import (
     fail,
     finding_out,
     iso,
+    scope_stamp,
 )
 from omnikrux.security.identity import require
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter(prefix="/api/secops", dependencies=DEPENDS)
 IMAGE_GAPS = ("registry", "image_scan", "cluster", "trivy_db")
@@ -308,6 +310,7 @@ class RegistryChange(BaseModel):
     mode: Literal["all", "chosen"] | None = None
     chosen: Names | None = None
     excluded: Names | None = None
+    version: str | None = None  # the lists this save started from (X150c)
 
 
 def registry_url(kind: str, base_url: str | None) -> str | None:
@@ -325,7 +328,7 @@ def registry_url(kind: str, base_url: str | None) -> str | None:
 def registry_out(reg: RegistryConn) -> dict:
     return {"id": reg.id, "kind": reg.kind, "name": reg.name, "base_url": reg.base_url,
             "username": reg.username, "mode": reg.mode, "chosen": reg.chosen,
-            "excluded": reg.excluded, "created_at": iso(reg.created_at),
+            "excluded": reg.excluded, "version": scope_stamp(reg), "created_at": iso(reg.created_at),
             "created_by": reg.created_by, "token_set": True}  # fmt: skip
 
 
@@ -371,9 +374,11 @@ async def add_registry(body: RegistryIn, request: Request) -> dict:
 @router.patch("/registries/{registry_id}", dependencies=WRITE)
 async def change_registry(registry_id: str, body: RegistryChange, request: Request) -> dict:
     state = request.app.state
-    async with state.sessionmaker() as session:
+    async with guard(f"registry:{registry_id}"), state.sessionmaker() as session:
         reg = await registry_or_404(session, registry_id)
         changed = body.model_dump(exclude_unset=True)
+        if changed.keys() & {"mode", "chosen", "excluded"}:
+            check(body.version, scope_stamp(reg))
         if "base_url" in changed:
             new_url = registry_url(reg.kind, body.base_url)
             if (
@@ -395,7 +400,7 @@ async def change_registry(registry_id: str, body: RegistryChange, request: Reque
             await session.commit()
 
         await audited(request, "secops_registry_change", "registry", reg.name,
-                      {"fields": sorted(changed)}, work)  # fmt: skip
+                      {"fields": sorted(changed.keys() - {"version"})}, work)  # fmt: skip
         out = registry_out(reg)
     await scanner.start(state, scanner.IMAGES, actor_of(request))
     return out
@@ -433,6 +438,12 @@ class IdentityIn(BaseModel):
 class SigningIn(BaseModel):
     keys: Annotated[list[KeyIn], Field(max_length=50)] = []
     identities: Annotated[list[IdentityIn], Field(max_length=100)] = []
+    version: str | None = None  # the list this save started from (X150c)
+
+
+def signing_stamp(rows: list[Trust]) -> str:
+    """Public keys and identity patterns only: nothing secret is in the list."""
+    return stamp([(t.kind, t.name, t.pem, t.issuer, t.identity) for t in rows])
 
 
 @router.get("/settings/signing")
@@ -444,7 +455,8 @@ async def signing(request: Request) -> dict:
     return {"keys": [{"name": t.name, "pem": t.pem} for t in rows if t.kind == "key"],
             "identities": [{"name": t.name, "issuer": t.issuer, "identity": t.identity}
                            for t in rows if t.kind == "identity"],
-            "defaults": [{"issuer": i, "identity": rx} for i, rx in ids]}  # fmt: skip
+            "defaults": [{"issuer": i, "identity": rx} for i, rx in ids],
+            "version": signing_stamp(rows)}  # fmt: skip
 
 
 @router.put("/settings/signing", dependencies=WRITE)
@@ -483,7 +495,11 @@ async def set_signing(body: SigningIn, request: Request) -> dict:
                 row.signature, row.signed_checked = None, None
             await session.commit()
 
-    await audited(request, "secops_signing_change", "signing", "Signing",
-                  {"keys": len(body.keys), "identities": len(body.identities)}, work)  # fmt: skip
+    async with guard("signing"):  # the check and the write are one step
+        async with state.sessionmaker() as session:
+            rows = list(await session.scalars(select(Trust).order_by(Trust.created_at, Trust.name)))
+        check(body.version, signing_stamp(rows))
+        await audited(request, "secops_signing_change", "signing", "Signing",
+                      {"keys": len(body.keys), "identities": len(body.identities)}, work)  # fmt: skip
     await scanner.start(state, scanner.IMAGES, actor)
     return await signing(request)

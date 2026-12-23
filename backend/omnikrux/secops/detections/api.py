@@ -18,6 +18,7 @@ from omnikrux.secops.models import Detection, DetectionRule, DetectionState, utc
 from omnikrux.secops.router import WRITE, audited, fail, names_hidden, refuse_cross_origin
 from omnikrux.secops.siem import plans
 from omnikrux.security.identity import role_check
+from omnikrux.stamp import guard
 
 ADMIN = frozenset(
     {"/api/secops/detections/rules/{rule_id}", "/api/secops/detections/falco/{cluster_id}/plan"}
@@ -85,7 +86,9 @@ async def rules_out(request: Request) -> list[dict]:
 
 
 class RuleBody(BaseModel):
-    on: bool
+    """Only what the person changed: `on` and each setting left out keep what is stored."""
+
+    on: bool | None = None
     settings: dict = {}
 
 
@@ -105,11 +108,11 @@ def checked_settings(rule: R.Rule, given: dict) -> dict:
         out["production_only"] = given["production_only"]
     if "night" in given:
         n = given["night"]
-        if not isinstance(n, dict) or set(n) != {"from", "to"} or not all(
+        if not isinstance(n, dict) or not n or not set(n) <= {"from", "to"} or not all(
             isinstance(v, str) and HHMM.fullmatch(v) for v in n.values()
         ):  # fmt: skip
             raise fail(422, "bad_settings", "Night hours are two times like 22:00 and 06:00.")
-        out["night"] = {"from": n["from"], "to": n["to"]}
+        out["night"] = dict(n)  # one half may come alone; it is merged over the stored hours
     return out
 
 
@@ -122,19 +125,30 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
     state = request.app.state
 
     async def work() -> dict:
-        async with state.sessionmaker() as session:
-            row = await session.get(DetectionRule, rule_id) or DetectionRule(id=rule_id)
-            row.enabled, row.settings = body.on, settings
+        async with guard(f"rule:{rule_id}"), state.sessionmaker() as session:
+            # read and written in one step, so two savers of different fields both stay (X150c)
+            row = await session.get(DetectionRule, rule_id) or DetectionRule(
+                id=rule_id, enabled=True, settings={}
+            )
+            row.enabled = row.enabled if body.on is None else body.on
+            merged = {**row.settings, **settings}
+            if "night" in settings:
+                stored = row.settings.get("night") or R.defaults(rule).get("night") or {}
+                merged["night"] = {**stored, **settings["night"]}
+            row.settings = merged
             session.add(row)
             await session.commit()
-        return {
-            "id": rule_id,
-            "on": body.on,
-            "settings": {**R.defaults(rule), **settings},
-        }
+            return {
+                "id": rule_id,
+                "on": row.enabled,
+                "settings": {**R.defaults(rule), **row.settings},
+            }
 
-    return await audited(request, "secops_detection_rule_change", "detection rule", rule.title,
-                         {"on": body.on, "settings": settings}, work)  # fmt: skip
+    # `on` only when it was sent: a settings-only save leaves it out of the audit entry.
+    details = ({"on": body.on} if body.on is not None else {}) | {"settings": settings}
+    return await audited(
+        request, "secops_detection_rule_change", "detection rule", rule.title, details, work
+    )
 
 
 @router.get("/sources")

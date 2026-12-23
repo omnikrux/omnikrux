@@ -51,6 +51,7 @@ from omnikrux.secops.models import (
 )
 from omnikrux.secops.rules.base import mask
 from omnikrux.security.identity import can, identity_of, role_check
+from omnikrux.stamp import check, guard, stamp
 from omnikrux.web_security import is_cross_origin
 
 ACCEPT_DAYS = 365
@@ -166,6 +167,12 @@ class ConnectionChange(BaseModel):
     mode: Literal["all", "chosen"] | None = None
     chosen: Names | None = None
     excluded: Names | None = None
+    version: str | None = None  # the lists this save started from (X150c)
+
+
+def scope_stamp(rec) -> str:
+    """Mode, chosen and excluded only: public names, nothing secret."""
+    return stamp(rec.mode, sorted(rec.chosen or []), sorted(rec.excluded or []))
 
 
 def scan_out(scan: Scan | None) -> dict | None:
@@ -184,6 +191,7 @@ async def connection_out(session, conn: Connection) -> dict:
     )).first()  # fmt: skip
     return {"id": conn.id, "kind": conn.kind, "name": conn.name, "base_url": conn.base_url,
             "mode": conn.mode, "chosen": conn.chosen, "excluded": conn.excluded,
+            "version": scope_stamp(conn),
             "created_at": iso(conn.created_at), "created_by": conn.created_by,
             "token_set": True, "scan": scan_out(latest)}  # fmt: skip
 
@@ -227,9 +235,11 @@ async def add_connection(body: ConnectionIn, request: Request) -> dict:
 @router.patch("/connections/{connection_id}", dependencies=WRITE)
 async def change_connection(connection_id: str, body: ConnectionChange, request: Request) -> dict:
     state = request.app.state
-    async with state.sessionmaker() as session:
+    async with guard(f"connection:{connection_id}"), state.sessionmaker() as session:
         conn = await connection_or_404(session, connection_id)
         changed = body.model_dump(exclude_unset=True)
+        if changed.keys() & {"mode", "chosen", "excluded"}:
+            check(body.version, scope_stamp(conn))
         if "base_url" in changed:
             new_url = checked_url(conn.kind, body.base_url)
             if (
@@ -242,7 +252,7 @@ async def change_connection(connection_id: str, body: ConnectionChange, request:
                 setattr(conn, field, changed[field].strip() if field == "name" else changed[field])
         if body.token is not None:
             conn.token = state.box.encrypt(body.token.get_secret_value().strip().encode())
-        details = {"fields": sorted(changed)}  # never the token itself
+        details = {"fields": sorted(changed.keys() - {"version"})}  # never the token itself
 
         async def work():
             await session.commit()

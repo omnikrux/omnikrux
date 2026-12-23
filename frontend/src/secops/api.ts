@@ -10,7 +10,7 @@ import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanVie
 // The shapes /api/secops answers with (backend/omnikrux/secops/router.py), and the mapping into what the screens take.
 export type Kind = "github" | "gitlab" | "azure";
 interface ScanApi { id: string; connection_id: string; state: "running" | "waiting" | "done" | "failed"; finished_at: string | null; resume_at: string | null; repos_total: number; repos_done: number; error: string | null }
-export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; scan: ScanApi | null }
+export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; version?: string; scan: ScanApi | null }
 interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null; unread?: "never" | "nothing" | "unreadable" | null }
 interface FindingApi { due?: string | null; id: string; area?: string; owner?: string | null; names_hidden?: boolean; accept_until?: string | null; closed_at?: string | null; severity: Severity; title: string; repo: { full_name: string; url?: string; default_branch?: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null; rule?: string; also?: { tool: string; rule: string; severity: Severity } | null; source_url?: string }; status: string; first_seen: string | null; fixable: boolean }
 interface FullApi extends FindingApi { accept_reason?: string | null; accept_until?: string | null; accepted_by?: string | null; why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
@@ -45,7 +45,7 @@ export function useWrite<A>(run: (a: A) => Promise<unknown>) {
 }
 export const useScan = () => useWrite(() => postJson("/api/secops/scans", {}));
 export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; base_url?: string; token: string; mode: "all" | "chosen" }) => postJson("/api/secops/connections", b));
-export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[] }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
+export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[]; version?: string }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
 export const useAccept = () => useWrite(({ id, reason, until }: { id: string; reason: string; until: string }) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until }));
 export const useOwner = () => useWrite(({ id, owner }: { id: string; owner: string }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }));

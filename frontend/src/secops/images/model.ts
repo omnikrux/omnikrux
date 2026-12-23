@@ -38,6 +38,8 @@ export type Hit = { kind: "cluster" | "registry" | "repo"; where: string; detail
 export type SearchView = { hits: Hit[]; notChecked: string[]; read: string };
 
 export type SigningView = {
+  /** The list's stamp: sent back with a save so a change made meanwhile is noticed. */
+  version?: string;
   defaults: { issuer: string; identity: string }[];
   identities: { name: string; issuer: string; identity: string }[];
   keys: { name: string; pem: string }[];
