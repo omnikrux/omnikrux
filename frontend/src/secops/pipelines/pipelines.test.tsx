@@ -24,6 +24,23 @@ describe("Pipelines", () => {
     expect(onOpen).toHaveBeenCalledWith(row);
     expect(screen.getByRole("button", { name: "90 days" })).toBeTruthy();
   });
+  it("Not checked lists only run gaps, never one the table already shows, and hides when none is left", () => {
+    const gap = (field: string, id: string, name: string) => ({ connection_id: "c", platform: "github" as const, repo: { id, full_name: name }, org: null, field, need: `need ${name}` });
+    const own = { ...data, not_read: [{ repo, need: "Actions read on the repo" }] };
+    const { unmount } = render(<PipelinesPage data={own} days={30} onDays={() => {}} gaps={[gap("clusters", "k", "kind-dev"), gap("runs", "r1", "acme/web"), gap("runs", "r2", "acme/api")]} onOpen={() => {}} />);
+    expect(screen.getByText("Not checked")).toBeTruthy();
+    expect(screen.getByText("Add: need acme/api")).toBeTruthy();
+    expect(screen.queryByText("Add: need kind-dev")).toBeNull();
+    expect(screen.queryByText("Add: need acme/web")).toBeNull();
+    unmount();
+    render(<PipelinesPage data={own} days={30} onDays={() => {}} gaps={[gap("clusters", "k", "kind-dev"), gap("runs", "r1", "acme/web")]} onOpen={() => {}} />);
+    expect(screen.queryByText("Not checked")).toBeNull();
+  });
+  it("keeps the total minutes as text when there is one platform", () => {
+    render(<PipelinesPage data={data} days={30} onDays={() => {}} gaps={[]} onOpen={() => {}} />);
+    expect(screen.getByText("GitHub 120 min")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Minutes by platform" })).toBeNull();
+  });
   it("explains the empty state instead of showing zeros", () => {
     render(<PipelinesPage data={{ ...data, read: false, pipelines: [], not_read: [] }} days={30} onDays={() => {}} gaps={[]} onOpen={() => {}} />);
     expect(screen.getByText("No runs read yet")).toBeTruthy();
