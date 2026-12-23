@@ -139,7 +139,7 @@
 }
 
 .prompt {
-  color: var(--okx-accent);
+  color: var(--okx-accent-text);
   font-weight: 700;
 }
 

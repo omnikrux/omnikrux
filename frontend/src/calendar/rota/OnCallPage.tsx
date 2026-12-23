@@ -109,13 +109,13 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
     if (!p) return null;
     const style: CSSProperties = { left: `${p.left}%`, width: `${p.width}%`, top: row * ROW + 6 };
     const cl = `${css.bar} ${cls} ${p.cl ? css.cl : ""} ${p.cr ? css.cr : ""} ${p.narrow ? css.n : ""}`;
-    const right = p.left + p.width > 70;
+    const right = p.left + p.width > 70; // a narrow bar is drawn at least 11px wide (padding and border), so the name is placed from that width
     const inside = p.narrow ? (spill ? null : short) : body; // a name written beside the bar is not written inside it too
     return [
       onClick
         ? <button key={key} type="button" className={cl} style={style} aria-label={label} title={label} onClick={e => onClick(e.currentTarget)} {...extra}>{inside}</button>
         : <span key={key} className={cl} style={style} role="img" aria-label={label} title={label}>{inside}</span>,
-      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 6px)` } : { left: `calc(${p.left + p.width}% + 14px)` }) }}>{spill}</span> : null,
+      p.narrow && spill ? <span key={`${key}-s`} className={css.spill} aria-hidden="true" style={{ top: row * ROW + 6, ...(right ? { right: `calc(${100 - p.left}% + 14px)` } : { left: `calc(${p.left}% + max(${p.width}%, 11px) + 14px)` }) }}>{spill}</span> : null,
     ];
   };
   const shiftBar = (s: ShiftOut, row: number) => {
@@ -232,9 +232,11 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
         <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnIcon}`} aria-label="Later" title="Later" onClick={() => setOffset(o => o + (mode === "quarter" ? 28 : 7))}>›</button>
         <span className={styles.range} aria-live="polite">{dayText(first)} to {dayText(last)} {last.slice(0, 4)}</span>
         <button type="button" className={styles.btn} onClick={() => setOffset(0)}>Today</button>
-        <span className={`${css.chip} ${styles.push}`}>Handover {handover}</span>
-        <button type="button" className={`${styles.btn} ${css.people}`} onClick={onPeople}>People and PTO</button>
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${css.addShift}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
+        <div className={css.grp}>
+          <span className={css.chip}>Handover {handover}</span>
+          <button type="button" className={`${styles.btn} ${css.people}`} onClick={onPeople}>People and PTO</button>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${css.addShift}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setDrawer({ editing: null })}>Add shift</button>
+        </div>
       </div>
 
       <div className={css.now}>
@@ -364,7 +366,7 @@ export default function OnCall({ rota: loaded, windows, people, pto, settings, t
           </section>
 
           <section className={`${css.panel} ${css.sec}`} aria-labelledby="oc-windows">
-            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-expanded={adding} disabled={!!needs} title={needs ?? undefined} onClick={() => setAdding(a => !a)}>Add freeze or window</button></div>
+            <div className={css.head}><h3 id="oc-windows">Freezes and maintenance</h3><button type="button" className={styles.btn} aria-label="Add freeze or window" aria-expanded={adding} disabled={!!needs} title={needs ?? undefined} onClick={() => setAdding(a => !a)}>Add</button></div>
             {adding && (
               <div className={styles.row} style={{ flexWrap: "wrap" }}>
                 {(Object.keys(KIND_NAMES) as WindowKind[]).map(k => <button key={k} type="button" className={styles.btn} onClick={() => { setAdding(false); onNewWindow(k); }}>{KIND_NAMES[k]}</button>)}
