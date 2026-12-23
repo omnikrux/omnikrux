@@ -12,6 +12,7 @@ import { takeHeadingFocus } from "../dashboards/create/arrival";
 import { OwnerDashboards } from "../dashboards/OwnerDashboards";
 import { readyAddedBy, readyViewsPhrase } from "../dashboards/readyViews";
 import { EditableName } from "../EditableName";
+import { MadeBy } from "../MadeBy";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { escapeCloses } from "../focus";
 import { mayMixClusters, mixedLinkWords } from "../alerts/rules/clusterWarning";
@@ -534,7 +535,7 @@ function ProjectPageBody({ view, tabId, nav, openInNewTab, leaveDeleted }: Monit
     <section className={s.page} aria-labelledby="monitoring-project-title">
       <header className={s.head}>
         <EditableName key={project.id} name={project.name} titleId="monitoring-project-title" dot={projectDot(project)} onRename={admin ? rename : undefined} />
-        <p className={s.sub}>{kindLine(project, clusterName)}</p>
+        <p className={s.sub}>{kindLine(project, clusterName)} <MadeBy kind="project" id={project.id} /></p>
         {clusterGone && <p className={s.warn}>Cluster no longer connected</p>}
       </header>
 

@@ -101,6 +101,13 @@ describe("selecting a window on the time series", () => {
     expect(onSelect.mock.calls[0][0]).toEqual({ start: START + 420, end: START + 1860 });
   });
 
+  it("the words of a window are pulled inside the chart at its edges", () => {
+    render(<ChartView {...base({ onSelect: vi.fn() })} />);
+    drag(100, 140);
+    const words = document.querySelector<HTMLElement>("[data-chart-band] ~ span");
+    expect(words?.style.left).toContain("clamp(");
+  });
+
   it("a click is not a selection", () => {
     const onSelect = vi.fn();
     render(<ChartView {...base({ onSelect })} />);

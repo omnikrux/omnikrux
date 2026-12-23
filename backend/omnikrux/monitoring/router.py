@@ -9,6 +9,7 @@ from omnikrux.monitoring.assistant_plan import router as assistant_plan_router
 from omnikrux.monitoring.dashboards.api import router as dashboards_router
 from omnikrux.monitoring.explore.api import router as explore_router
 from omnikrux.monitoring.install.api import router as install_router
+from omnikrux.monitoring.made import router as made_router
 from omnikrux.monitoring.projects.api import router as projects_router
 from omnikrux.monitoring.projects.cluster_uses import router as cluster_uses_router
 from omnikrux.monitoring.query.api import router as query_router
@@ -35,6 +36,7 @@ def adopt(feature: APIRouter, into: APIRouter = router) -> None:
 
 adopt(assistant_pack_router)
 adopt(assistant_plan_router)
+adopt(made_router)
 adopt(sources_router)
 adopt(finding_router)
 adopt(projects_router)

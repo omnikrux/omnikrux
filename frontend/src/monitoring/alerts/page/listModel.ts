@@ -25,6 +25,8 @@ export interface ListRow {
   dot?: boolean;
   /** Firing, with every firing alert silenced: the row carries a muted "Silenced" tag. */
   silenced?: boolean;
+  /** A project or group heading: which word names it, how many rules it holds and how many of them fire. */
+  owner?: { word: "Project" | "Group"; name: string; count: number; firing: number };
 }
 
 /** A state as the list says it, in lower case (as the A2 prototype). */
@@ -46,7 +48,7 @@ const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensiti
 
 /**
  * The rows: **Firing** with one row per firing rule (in the overview's order: severity, then how
- * long), then one heading per project (its name) and per group (`Group · {name}`), projects first,
+ * long), then one heading per project and per group (its word, name, rule count and firing count), projects first,
  * each sorted by name, each listing its rules by name. With nothing firing there is no Firing
  * heading. `now` is milliseconds since the epoch.
  */
@@ -92,7 +94,11 @@ export function listRows(rules: RuleOut[], overview: OverviewOut | undefined, no
   }
   const ordered = [...owners.entries()].sort(([, a], [, b]) => (a.kind === b.kind ? byName(a.name, b.name) : a.kind === "project" ? -1 : 1));
   for (const [key, owner] of ordered) {
-    rows.push({ key: `heading:${key}`, kind: "heading", label: owner.kind === "group" ? `Group · ${owner.name}` : owner.name });
+    const firing = owner.rules.filter((r) => !r.paused && r.state === "firing").length;
+    rows.push({
+      key: `heading:${key}`, kind: "heading", label: owner.name,
+      owner: { word: owner.kind === "group" ? "Group" : "Project", name: owner.name, count: owner.rules.length, firing },
+    });
     for (const r of [...owner.rules].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))) {
       const state: TargetState = r.paused ? "paused" : r.state;
       const quiet = state === "firing" && silenced.get(r.id) ? true : undefined;

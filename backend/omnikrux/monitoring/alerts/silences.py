@@ -514,7 +514,6 @@ AM_SECONDS = 15.0
 AM_REFUSED = "{source} refused the silence: {message}"
 AM_SILENCE_GONE = "That silence no longer exists in {source}."
 AM_UNREADABLE = "{source} answered, but not with its silences. Check the source's address."
-CREATED_BY = "OmniKrux"
 MAX_SAID = 300
 _AM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _FRACTION = re.compile(r"(\.\d{6})\d+")
@@ -669,13 +668,13 @@ class AlertmanagerSilences:
             raise AlertmanagerFailed(AM_UNREADABLE.format(source=self._name))
         return [a for a in data if isinstance(a, dict)]
 
-    async def create(self, silence: NewSilence) -> str:
-        """The new silence's id. AlertmanagerFailed (422 with its words when it refused)."""
+    async def create(self, silence: NewSilence, created_by: str) -> str:
+        """The new silence's id, made by the person named. AlertmanagerFailed (422 with its words when it refused)."""
         body = {
             "matchers": [_am_matcher(m) for m in silence.matchers],
             "startsAt": silence.starts_at.isoformat(),
             "endsAt": silence.ends_at.isoformat(),
-            "createdBy": CREATED_BY,
+            "createdBy": created_by,
             "comment": silence.comment,
         }
         got = await self._request(

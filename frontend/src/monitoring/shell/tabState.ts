@@ -90,6 +90,11 @@ export function defaultMonitoringTabs(): AppTabs<MonitoringView> {
   return { tabs: [tab], active: tab.id, closed: [] };
 }
 
+/** A dashboard moved to another time range: a zoom step, so a push to it is a new step even though it is the same place. Opening the dashboard with no time is not one. */
+export function isZoomStep(from: MonitoringView, to: MonitoringView): boolean {
+  return from.page === "dashboard" && to.page === "dashboard" && to.time !== undefined && !equalValue(from.time, to.time);
+}
+
 /**
  * The same place: page and id, a dashboard's tab (no tab is the Dashboard tab) and Explore's project.
  * Variables, time, refresh and Explore's query are view state, not another place. Used for push
@@ -193,8 +198,9 @@ export function monitoringTabsReducer(tabs: AppTabs<MonitoringView>, action: Pre
     next = { ...tab, scrollTop: action.top };
 
   } else if (action.type === "navigate") {
-    // A push to the same place is a no-op; a replace lands whenever the view state differs.
-    if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
+    // A push to the same place is a no-op, except a dashboard moved to another time range (a zoom step Back undoes);
+    // a replace lands whenever the view state differs.
+    if (action.mode === "push" ? sameMonitoringView(tab.view, action.view) && !isZoomStep(tab.view, action.view) : equalMonitoringView(tab.view, action.view)) return tabs;
     next = action.mode === "replace"
       ? { ...tab, view: action.view }
       : { ...tab, view: action.view, back: [...tab.back, tab.view].slice(-MAX_BACK), forward: [] };

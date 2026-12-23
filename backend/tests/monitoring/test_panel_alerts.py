@@ -77,6 +77,9 @@ async def test_saving_a_panel_alert_creates_its_rule(monitoring_app, linked_proj
     assert saved["version"] == 2 and saved["alert_changes"] == []
     [rule] = await rules(http)
     assert rule["origin"] == "panel" and rule["name"] == "API latency high"
+    # No person wrote this rule: the panel's alert did, and the page says OmniKrux made it.
+    note = (await http.get(f"{API}/made/rule/{rule['id']}")).json()
+    assert (note["made_by"], note["automatic"]) == (None, True)
     assert rule["panel"] == {
         "dashboard_id": made["id"],
         "dashboard_title": "Latency",

@@ -84,6 +84,7 @@ vi.mock("../../monitoring/MonitoringApp", async () => {
       h("button", { type: "button", onClick: () => nav.navigate({ page: "project", id: "p1" }, "push") }, "Open project p1"),
       h("button", { type: "button", onClick: () => nav.navigate(() => ({ page: "group", id: "g1" }), "push") }, "Open group g1"),
       h("button", { type: "button", onClick: () => nav.navigate({ page: "dashboard", id: "d1", tab: "dashboard", time: { from: "now-1h", to: "now" } }, "push") }, "Open dashboard d1"),
+      h("button", { type: "button", onClick: () => nav.navigate({ page: "dashboard", id: "d1", tab: "dashboard" }, "push") }, "Reopen dashboard d1"),
       h("button", { type: "button", onClick: () => nav.navigate((v) => v.page === "dashboard" ? { ...v, time: { from: "now-6h", to: "now" } } : v, "replace") }, "Last 6 hours"),
       h("button", { type: "button", onClick: () => dispatchTabs({ type: "closeTab", id: tabs.active }) }, "Close this Monitoring tab")),
   };
@@ -304,8 +305,8 @@ it("a replace that changes only a dashboard's time lands, and keeps the back his
   fireEvent.click(screen.getByRole("button", { name: "Last 6 hours" }));
   expect(monitoringView()).toEqual({ page: "dashboard", id: "d1", tab: "dashboard", time: { from: "now-6h", to: "now" } });
   expect(history.state.omnikrux).toBe(entry);
-  // The same dashboard pushed again (its first time) is no new entry: it is the same view.
-  fireEvent.click(screen.getByRole("button", { name: "Open dashboard d1" }));
+  // The same dashboard opened again (no time given) is no new entry: it is the same view.
+  fireEvent.click(screen.getByRole("button", { name: "Reopen dashboard d1" }));
   expect(monitoringView()).toEqual({ page: "dashboard", id: "d1", tab: "dashboard", time: { from: "now-6h", to: "now" } });
   expect(history.state.omnikrux).toBe(entry);
   fireEvent.click(screen.getByRole("button", { name: "Back" }));

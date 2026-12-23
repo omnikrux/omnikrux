@@ -21,6 +21,7 @@ from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_messa
 from omnikrux.monitoring.install import messages
 from omnikrux.monitoring.install.settings import COMPONENT_ORDER
 from omnikrux.monitoring.install.values import RELEASES
+from omnikrux.monitoring.made import note_made
 from omnikrux.monitoring.projects.store import UnknownProject
 from omnikrux.monitoring.sources.connector import TestResult
 from omnikrux.monitoring.sources.health import run_test
@@ -119,6 +120,7 @@ async def _create(
                     session=session,
                 )
                 await services.sources.set_installed_by_omnikrux(created.id, True, session=session)
+            await note_made(services, "source", created.id, actor)
         except NameTaken as exc:
             await services.audit.finish(record, "failed", str(exc))
             if attempt + 1 == _NAME_ATTEMPTS:

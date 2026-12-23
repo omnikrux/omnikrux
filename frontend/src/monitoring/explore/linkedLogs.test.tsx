@@ -286,6 +286,20 @@ describe("Metrics and logs on one timeline", () => {
     expect(document.activeElement).toBe(screen.getByRole("img", { name: "Volume" }));
   });
 
+  it("Zoom to this makes the chosen window the time range", async () => {
+    shop();
+    batchItems();
+    const user = userEvent.setup();
+    await openExplore();
+    await linkByChip(user);
+    await within(section()).findByText("Last 1 hour · 3 log lines");
+    await user.click(screen.getByRole("button", { name: "Drag a window" }));
+    await user.click(await within(section()).findByRole("button", { name: "Zoom to this" }));
+    // The window is now the range: no band on the chart and no window left to show all of.
+    await waitFor(() => expect(screen.queryByText(/^band /)).toBeNull());
+    expect(within(section()).queryByRole("button", { name: "Show all" })).toBeNull();
+  });
+
   it("Esc on the chart shows all again", async () => {
     shop();
     const sent = batchItems();

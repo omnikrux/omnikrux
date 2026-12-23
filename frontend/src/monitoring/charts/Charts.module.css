@@ -50,6 +50,19 @@
 }
 
 /* The drag layer: exactly the plot area, only where a window can be chosen. */
+.bandWords {
+  position: absolute;
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border: 1px solid var(--focus);
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--surf-2);
+  color: var(--ink);
+}
+
 .brush {
   position: absolute;
   cursor: crosshair;

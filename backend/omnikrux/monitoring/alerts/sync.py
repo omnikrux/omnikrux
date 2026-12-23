@@ -62,6 +62,7 @@ from omnikrux.monitoring.alerts.types import (
     ToolKind,
 )
 from omnikrux.monitoring.dashboards.store import UnknownDashboard
+from omnikrux.monitoring.made import AUTOMATIC, note_made
 from omnikrux.monitoring.models import AlertRuleRow, DashboardRow, ProjectRecord, lock_first, now
 from omnikrux.monitoring.projects.types import (
     Link,
@@ -837,6 +838,7 @@ class AlertSync:
         """Write the panel's rule (in one transaction that reads it again under the write lock):
         (its id, whether an existing rule changed), or None when the dashboard went meanwhile."""
         alerts = self._services.alerts
+        new_id: str | None = None
         async with self._services.sessionmaker.begin() as session:
             await lock_first(session)
             if await session.get(DashboardRow, dashboard_id) is None:
@@ -852,11 +854,15 @@ class AlertSync:
                 .limit(1)
             )
             if row is None:
-                created = await alerts.create_rule(spec, session=session)
-                return created.id, False
-            before = row.version
-            updated = await alerts.update_rule(row.id, spec, base_version=None, session=session)
-            return updated.id, updated.version != before
+                new_id = (await alerts.create_rule(spec, session=session)).id
+                result = (new_id, False)
+            else:
+                before = row.version
+                updated = await alerts.update_rule(row.id, spec, base_version=None, session=session)
+                result = (updated.id, updated.version != before)
+        if new_id is not None:  # no person made this rule: the panel's alert did
+            await note_made(self._services, "rule", new_id, AUTOMATIC)
+        return result
 
     # -- owners that go away -------------------------------------------------------------------
 

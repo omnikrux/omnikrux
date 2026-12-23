@@ -58,6 +58,8 @@ export interface LinkedLogsProps {
   window: Range | null;
   range: Range;
   onShowAll(): void;
+  /** Make the chosen window the time range. */
+  onZoom?(): void;
   onRetry(): void;
   /** The next shorter range ("Last 6 hours"), offered when the lines ran out of time. */
   shorter?: { label: string; pick(): void };
@@ -70,7 +72,7 @@ export interface LinkedLogsProps {
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, labelWhy, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onZoom, onRetry, shorter, onLabel, labelWhy, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
@@ -162,6 +164,11 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             {window && (
               <button ref={showAllRef} type="button" className={s.showAll} onClick={onShowAll}>
                 Show all
+              </button>
+            )}
+            {window && onZoom && (
+              <button type="button" className={s.showAll} onClick={onZoom}>
+                Zoom to this
               </button>
             )}
           </div>
