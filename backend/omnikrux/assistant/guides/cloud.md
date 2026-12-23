@@ -28,6 +28,8 @@ You can also open Settings (`Alt 9`), go to **Cloud accounts** and choose **Conn
 - **Use my CLI login.** Offered when OmniKrux finds that provider's CLI login folder. The folder must be mounted into the container (see below). Settings lists each login it found, did not find, or could not read.
 - **Enter credentials.** Type the credentials in the dialog.
 
+Each provider's form has a **How to get this** box: numbered steps to make a read only user or token in that cloud, commands to copy, and a link to the cloud's own page.
+
 Fields by provider:
 
 | Provider | Use my CLI login | Enter credentials |

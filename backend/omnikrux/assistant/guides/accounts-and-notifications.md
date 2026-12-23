@@ -66,7 +66,7 @@ A mail or calendar account belongs to the person who connected it. Only they see
 
 ## Channels
 
-In Settings, "Channels" decides where notices go. The built-in OmniKrux channel (the bell) is always there and is the default on a new install.
+In Settings, "Channels" decides where notices go. Each channel form has a **How to get this** box with the steps to make the webhook, topic or key it asks for. The built-in OmniKrux channel (the bell) is always there and is the default on a new install.
 
 | Channel | What you give it |
 | --- | --- |

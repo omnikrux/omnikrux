@@ -108,6 +108,8 @@ Security downloads two free lists once a day over HTTPS: CISA's Known Exploited 
 
 Every finding has a severity, a status, an owner you can set and a due date that follows from the severity: critical in 7 days, high in 30, medium in 90, low without a date. A new critical finding also sends a notice to the bell.
 
+A finding with an owner is that person's task until it is fixed, accepted or gone. It shows in **Work** in Compliance, on the board and on its due day in the Calendar. The owner is picked from the list of people, and the due date is optional. The list shows the owner and the due day, and the finding also says who gave it (**Given by**). **What was found** always says something: for a detection the event as named fields (masked ones are marked), and when there is nothing to show, one sentence saying why.
+
 - **Fixed**: the next scan no longer finds it, for example after a fix pull request was merged.
 - **Accepted**: an Operator can accept a finding with a reason and an end date at most a year away. Its page shows the reason, who accepted it and until when. When the date passes, the finding is open again.
 - **Turned off**: an Admin can turn a check off for one repository or for all of them. Its findings are closed, and you can turn it back on.
@@ -124,7 +126,7 @@ Each repository gets a score from 0 to 100 from its open findings: a critical on
 
 ## Tokens and the rights they need
 
-The token is stored encrypted and is never shown again, not even to an Admin. To change it, type a new one. Scanning only reads; the write rights are needed only to open fix pull requests. The rights for settings, identity and run history are optional and listed under [what was not checked](#what-was-not-checked).
+The **How to get this** box on the connect form walks through making the token. The token is stored encrypted and is never shown again, not even to an Admin. To change it, type a new one. Scanning only reads; the write rights are needed only to open fix pull requests. The rights for settings, identity and run history are optional and listed under [what was not checked](#what-was-not-checked).
 
 | Platform | To scan files | To open fix pull requests |
 |---|---|---|
@@ -148,6 +150,10 @@ Once an hour Security looks at the fix pull requests it opened. A merged one sta
 ## SIEM: hosts and log sources
 
 The **SIEM** page shows what Wazuh sees, next to what Security knows about your machines. Link a Wazuh you already run (its server API, its indexer and a read login) or install one in a cluster from the page. Without a SIEM, Findings, Exposure and Identity keep working.
+
+**A Wazuh that is already in a cluster.** The page looks at every connected cluster you may read and lists each Wazuh it finds, by Service name, as "Wazuh is running in `cluster`, namespace `namespace`". A cluster it could not look at is named, so no answer is never read as "no Wazuh". **Link it** (Admins only) reads the logins from the Secrets that Wazuh's own pod uses and the certificate from the Secret that holds it, tests the manager and the indexer, and only then saves the link. You type nothing unless a part could not be read; then only that part is asked for. Reading the Secrets needs the right to act in that namespace, as revealing a Secret does, and it is written to the audit log (Secret names only, never a value) before the Secrets are read. The logins are stored encrypted and are never shown. OmniKrux finds a Wazuh whose manager answers on port 55000 and indexer on port 9200; one on other ports is linked by its addresses.
+
+**Getting the values.** Every form that asks for a token, key or address has a **How to get this** box with short numbered steps, commands you can copy and a link to the maker's own page. It is open the first time and stays folded once you fold it. The steps are written against the maker's current pages; where a page cannot be confirmed the step links to it instead of describing it.
 
 - **Hosts** lists your cloud machines and cluster nodes with their Wazuh agent, the alerts of the last 24 hours by level, and any other Security findings on the machine. Open a row for its latest alerts. Alerts show the rule, level, agent, time and place, never the raw log line.
 - A machine with no agent can get one with **Install agent**, or in bulk with ticks. Where OmniKrux cannot run it, the reason is shown with a command to copy and run yourself. **Add agent to every node** runs one agent per node in a cluster. Installs show their plan first and are in the audit log; with the Compliance switch on they wait for a second person (the button then reads **Ask for approval**).

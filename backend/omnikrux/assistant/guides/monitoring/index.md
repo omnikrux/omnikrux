@@ -15,3 +15,5 @@ Open it from the left rail, or press `Alt 2`.
 - A **group** combines projects you pick, so you can look at them together. The projects stay where they are, and a project can be in several groups.
 - An **alert rule** watches a query and tells you when it crosses a line. See [Alerts](https://omnikrux.com/docs/user/monitoring/alerts).
 - A **dashboard** is a page of panels that run queries against a project's sources (or, for a group, against each of its projects). Every dashboard belongs to one project or one group, and its title is unique among that owner's dashboards (letter case and spaces at either end don't make a new title). Dashboards are described in [Dashboards](https://omnikrux.com/docs/user/monitoring/dashboards) below.
+
+**Who made it.** The page of a rule, dashboard, project, group, source or contact point says "Created by" with the name of the person who made it and the date, and a silence carries that name too. Things made before OmniKrux kept this note show nothing. Only the name is shown, never an email address.
