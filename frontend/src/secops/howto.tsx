@@ -9,7 +9,7 @@ export const PLATFORM: Record<string, HowStep[]> = {
     { text: "Copy the token when GitHub shows it, and keep it safe." },
   ],
   gitlab: [
-    { text: "In GitLab make a personal access token with the read_repository scope. Add api to let OmniKrux open fix merge requests.", link: ["GitLab: personal access tokens", "https://docs.gitlab.com/user/profile/personal_access_tokens/"] },
+    { text: "In GitLab make a personal access token with the read_api scope. Add api to let OmniKrux open fix merge requests.", link: ["GitLab: personal access tokens", "https://docs.gitlab.com/user/profile/personal_access_tokens/"] },
     { text: "For a server of your own, type its address in the form." },
   ],
   azure: [
