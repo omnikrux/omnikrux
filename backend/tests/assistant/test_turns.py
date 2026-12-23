@@ -737,3 +737,35 @@ async def test_a_blocked_plan_says_why_and_a_proposal_names_its_cluster(asst, as
     _, got = await turn(admin, f"{pid}/fake-big")
     proposal = next(d for k, d in got if k == "proposal")
     assert proposal["cluster"]["name"] == "Dev one" and proposal["object_kind"] == "Deployment"
+
+
+async def test_a_failed_read_is_flagged_and_is_no_source(asst, as_role):
+    serve(asst)
+    asst.hub.answers[("kubernetes", "GET", "/api/kubernetes/clusters/c1/deployments/gone")] = (
+        403,
+        {"detail": "That path is not one of Kubernetes's."},
+    )
+    admin = await as_role()
+    pid = await provider(asst, admin)
+    asst.llm.script = [
+        {"calls": [{"name": "kubernetes__read_deployment",
+                    "arguments": {"cluster": "c1", "name": "gone"}}]},
+        {"calls": [{"name": "kubernetes__read_deployment", "arguments": {"cluster": "c1"}}]},
+        {"calls": [{"name": "kubernetes__read_deployment",
+                    "arguments": {"cluster": "c1", "name": "web"}}]},
+        {"text": "Done."},
+    ]  # fmt: skip
+    answer, got = await turn(admin, f"{pid}/fake-big")
+    tools = [d for k, d in got if k == "tool"]
+    assert [d.get("failed") for d in tools] == [True, True, None]
+    talk = (
+        await admin.get(f"/api/assistant/conversations/{answer.headers['x-conversation-id']}")
+    ).json()
+    assert [s["source"] for s in talk["messages"][1]["meta"]["sources"]] == [
+        "Kubernetes: read_deployment"
+    ]
+
+
+def test_the_rules_ask_for_utc_above_the_docs_paragraph():
+    above = loop.BASE_RULES.partition("\n\nA question about OmniKrux itself")[0]
+    assert 'write "UTC"' in above

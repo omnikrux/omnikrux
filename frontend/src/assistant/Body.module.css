@@ -43,7 +43,7 @@
 .ba ul { margin:0; padding:0; list-style:none; display:grid; gap:4px; }
 .ba li { padding:6px 8px; border:1px solid var(--rule); border-radius:8px; background:var(--surf-2); font-size:12.5px; }
 .ba li[data-gone] { background:var(--okx-danger-bg); } .ba li[data-new] { background:var(--okx-success-bg); }
-.composer { display:grid; gap:6px; padding:10px 12px; border-top:1px solid var(--rule); background:var(--surf-2); }
+.composer { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:10px 12px; border-top:1px solid var(--rule); background:var(--surf-2); }
 .composer textarea { width:100%; box-sizing:border-box; resize:none; padding:8px 10px; border:1px solid var(--okx-border-strong); border-radius:10px; background:var(--surf); color:var(--ink); font:inherit; line-height:1.4; }
 .composer textarea:disabled { opacity:.55; }
 .row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }

@@ -26,6 +26,7 @@ p.hint { margin: 6px 0; }
 .chip { font: 550 13px var(--okx-font-ui); padding: 3px 12px; border: 0; border-radius: 9px; background: none; color: var(--okx-text-muted); cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--okx-bg); color: var(--okx-text); box-shadow: inset 0 0 0 1px var(--okx-border-strong); }
 .search input { font: 13px var(--okx-font-ui); width: 220px; max-width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--okx-border-strong); border-radius: 10px; background: var(--okx-bg); color: var(--okx-text); }
+.h2 + .act { margin-top: 10px; } /* My tasks: the switch under a heading with no lede */
 .lede { margin: 10px 0 4px; color: var(--okx-text-muted); line-height: 1.5; max-width: 80ch; }
 .count { display: block; margin-top: 2px; font-size: 13px; color: var(--okx-text-faint); font-variant-numeric: tabular-nums; }
 .empty { padding: 18px 0; color: var(--okx-text-muted); }
