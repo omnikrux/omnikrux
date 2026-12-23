@@ -26,7 +26,9 @@ describe("logs panel", () => {
     expect(screen.getByText("cart")).toBeTruthy();
     const strip = document.getElementById(items[0].getAttribute("aria-describedby")!)!;
     expect(strip.textContent).toContain("cart");
-    expect(strip.getAttribute("role")).toBe("status");
+    // Only the line itself is read out as it opens, not its labels.
+    expect(strip.querySelector('[role="status"]')).toBeTruthy();
+    expect(strip.querySelector('[role="status"]')!.textContent).not.toContain("cart");
     fireEvent.keyDown(items[0], { key: "Enter" });
     expect(screen.queryByText("cart")).toBeNull();
   });
@@ -116,9 +118,10 @@ describe("logs panel", () => {
     const items = screen.getAllByRole("listitem");
     fireEvent.click(items[0]);
     expect(items[0].getAttribute("data-open")).toBe("true");
-    expect(within(screen.getByRole("status")).getByText("cart")).toBeTruthy();
+    const strip = document.getElementById(items[0].getAttribute("aria-describedby")!)!;
+    expect(within(strip).getByText("cart")).toBeTruthy();
     fireEvent.click(items[0]);
-    expect(within(screen.getByRole("status")).queryByText("cart")).toBeNull();
+    expect(within(strip).queryByText("cart")).toBeNull();
   });
 
   it("a click that ended a text selection does not open the line", () => {
@@ -137,7 +140,7 @@ describe("logs panel", () => {
     const long = "x".repeat(300);
     draw([logLine(1, long, { labels: { app: "cart" } })], { wrap: false });
     fireEvent.click(screen.getByRole("listitem"));
-    const strip = screen.getByRole("status");
+    const strip = screen.getByRole("status").parentElement as HTMLElement;
     const full = within(strip).getByText(long);
     const label = within(strip).getByText("cart");
     expect(full.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -179,7 +182,7 @@ describe("logs panel", () => {
     const titles = [...tags].map((t) => t.getAttribute("title"));
     expect(titles).toContain("k8s_pod_name=api-7d9f");
     expect(screen.getByText("api-7d9f")).toBeTruthy();
-    const long = screen.getByText(/^a-very-long-pod-/);
+    const long = screen.getByText(/^a-very-…/);
     expect(long.textContent!.length).toBeLessThanOrEqual(18);
     expect(long.getAttribute("title")).toBe("k8s_pod_name=a-very-long-pod-name-that-is-cut");
   });

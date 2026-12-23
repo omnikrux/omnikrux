@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Template } from "./api";
 import s from "./EmailApp.module.css";
 
-export function TemplatePicker({ templates, onPick, onClose }: { templates: Template[]; onPick(t: Template): void; onClose(): void }) {
+export function TemplatePicker({ templates, onPick, onClose, onManage }: { templates: Template[]; onPick(t: Template): void; onClose(): void; onManage?(): void }) {
   const [find, setFind] = useState("");
   const shown = templates.filter((t) => `${t.name} ${t.shortcut}`.toLowerCase().includes(find.toLowerCase()));
   return (
@@ -14,7 +14,7 @@ export function TemplatePicker({ templates, onPick, onClose }: { templates: Temp
         ))}
         {shown.length === 0 && <li className={s.dim}>{templates.length === 0 ? "No templates yet. Add one in Email settings." : "No template matches."}</li>}
       </ul>
-      <p className={s.dim}>One click inserts the text at the cursor. Edit templates in Email settings.</p>
+      <p className={s.dim}>One click inserts the text at the cursor. {onManage ? <>Edit templates in <button type="button" className={s.link} onClick={onManage}>Email settings</button>.</> : "Edit templates in Email settings."}</p>
     </div>
   );
 }

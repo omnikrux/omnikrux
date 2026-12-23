@@ -8,12 +8,18 @@ import { forwardRef, lazy, Suspense, useCallback, useMemo, useState, type Ref } 
 import { useEmptyReason } from "../dashboards/emptyReason";
 import type { PanelData } from "../dashboards/runPanel";
 import { newPanel, type PanelSpec } from "../dashboards/schema";
+import type { LabelMode } from "./labelFilter";
 import { LINES_LIMIT, countWords, lineTone, windowLabel } from "./logLinks";
 // After a text that can't run: `✗ {message} Fix the query to run it again.`
 import { FIX_QUERY, type LinesRunState } from "./useExploreRun";
 import s from "./LinkedLogs.module.css";
 
 const ChartView = lazy(() => import("../charts"));
+
+/** A log query that ran out of time, said once in the result: the real range and the way on. */
+// Only a preset has a name worth repeating ("Last 6 hours"); any other range is "this range". No seconds are named: the limit is the tool's.
+export const slowWords = (timeText: string | null) =>
+  `Loki did not finish reading ${timeText?.startsWith("Last ") ? timeText.slice(5) : "this range"} in time. Try a shorter range or add a label to the query.`;
 
 export const LINKED_HINT = "Pick values under Only, or write a LogQL selector, to see matching log lines here.";
 /** With no chips to pick from (a typed query), the hint points only to the field. */
@@ -38,6 +44,8 @@ export interface LinkedLogsProps {
   sourceName: string;
   /** Metrics mode: the Logs query field's text and its edits. */
   field?: { value: string; onChange(text: string): void };
+  /** Example for the empty Logs query box, from the source's own stream labels. */
+  example?: string;
   /** Metrics mode: the Only chips are shown, so the hint can point to them. */
   chips?: boolean;
   /** The whole text that runs (trimmed), named in the info line; `null` when nothing runs. */
@@ -51,16 +59,24 @@ export interface LinkedLogsProps {
   range: Range;
   onShowAll(): void;
   onRetry(): void;
+  /** The next shorter range ("Last 6 hours"), offered when the lines ran out of time. */
+  shorter?: { label: string; pick(): void };
+  /** An opened line's label value, as a button: only this value, or not this value. */
+  onLabel?(key: string, value: string, mode: LabelMode): void;
+  /** Why that button does nothing for this label (null when it works). */
+  labelWhy?(key: string, value: string, mode: LabelMode): string | null;
   showAllRef: Ref<HTMLButtonElement>;
   headingRef: Ref<HTMLHeadingElement>;
 }
 
 export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function LinkedLogs(props, ref) {
-  const { mode, sourceName, field, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, showAllRef, headingRef } = props;
+  const { mode, sourceName, field, example, chips = false, query, metricQuery, state, current, window, range, onShowAll, onRetry, shorter, onLabel, labelWhy, showAllRef, headingRef } = props;
   const [wrap, setWrap] = useState(readWrap);
   // The list is as tall as its rows measure (wrapped, or stacked in a narrow box), up to MAX_LIST.
   const [content, setContent] = useState<number | null>(null);
   const onContentHeight = useCallback((px: number) => setContent(px), []);
+  // The opened line's box adds to the container: the list keeps its height.
+  const [openPx, setOpenPx] = useState(0);
   const panel = useMemo<PanelSpec>(() => {
     const p = newPanel("logs", "explore:lines", { x: 0, y: 0, w: 12, h: 8 });
     p.title = "Log lines";
@@ -86,14 +102,16 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
   let said = "";
   if (done) {
     const n = state.lines.length;
-    said = state.window ? windowLabel(state.window, n) : `${state.timeText ?? ""} · ${countWords(n)}`;
+    // In Explore's log mode the query bar already says the range and the count; only a full page adds words.
+    said = state.window ? windowLabel(state.window, n)
+      : mode === "logs" ? (n >= LINES_LIMIT ? countWords(n) : "") : `${state.timeText ?? ""} · ${countWords(n)}`;
   }
 
   return (
     <section ref={ref} className={s.section} aria-label="Log lines">
       <header className={s.head}>
-        <h2 ref={headingRef} className={s.title} tabIndex={-1}>Log lines</h2>
-        {query !== null && !metricQuery && !invalid && (
+        <h2 ref={headingRef} className={s.title} tabIndex={-1}>{mode === "metrics" ? "Logs beside this chart" : "Log lines"}</h2>
+        {mode === "metrics" && query !== null && !metricQuery && !invalid && (
           <p className={s.info}>Logs from <code className={s.selector} title={query}>{query}</code> · {sourceName}</p>
         )}
         {query !== null && !metricQuery && !invalid && (
@@ -115,7 +133,7 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
-            placeholder='{namespace="api"}'
+            placeholder={example}
             value={field.value}
             onChange={(e) => field.onChange(e.target.value)}
           />
@@ -149,7 +167,8 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
           </div>
           {failed && (
             <div className={s.failure} role="group" aria-label="The log lines failed">
-              <p className={s.failureReason}>{state.message}</p>
+              <p className={s.failureReason}>{state.slow && shorter ? slowWords(state.timeText) : state.message}</p>
+              {state.slow && shorter && <button type="button" className={s.retry} onClick={shorter.pick}>{shorter.label}</button>}
               <button type="button" className={s.retry} onClick={onRetry}>Try again</button>
             </div>
           )}
@@ -157,10 +176,10 @@ export const LinkedLogs = forwardRef<HTMLElement, LinkedLogsProps>(function Link
             ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{reason}</p>
             : <p className={s.note}>{state.window ? "No log lines in this window." : "No log lines in this time range."}</p>)}
           {done && state.lines.length > 0 && (
-            <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) }}>
+            <div className={s.lines} style={{ height: Math.min(MAX_LIST, (content ?? state.lines.length * ROW) + 8) + openPx }}>
               <Suspense fallback={<p className={s.note}>Loading lines…</p>}>
                 <ChartView panel={panel} data={data} range={state.window ?? range} animate={false} changeId={0}
-                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} />
+                  lineTone={lineTone} listKeyshortcuts="l" onContentHeight={onContentHeight} onOpenHeight={setOpenPx} onLabel={onLabel} labelWhy={labelWhy} />
               </Suspense>
             </div>
           )}

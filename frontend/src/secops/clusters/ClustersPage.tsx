@@ -72,9 +72,9 @@ export function ClustersPage({ view, canFix, busy, error, detail, onExpand, onOp
           {tab === "cis" && !none && view.cis.map(x => <CisCard key={x.cluster} c={x} />)}
           {(rows.length > 0 || src !== "all" || place !== "all") && (
             <div className={i.tools}>
-              {["all", ...(none ? [] : ["live"]), "repo"].map(v => <button key={v} className={i.chip} aria-pressed={src === v} onClick={() => setSrc(v)}>{v === "all" ? "All sources" : v === "live" ? "Live" : "Repo"}</button>)}
+              {["all", ...(none ? [] : ["live"]), "repo"].map(v => <button key={v} className="okx-chip" aria-pressed={src === v} onClick={() => setSrc(v)}>{v === "all" ? "All sources" : v === "live" ? "Live" : "Repo"}</button>)}
               <span className={i.sep} />
-              {["all", ...places].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
+              {["all", ...places].map(p => <button key={p} className="okx-chip" aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
             </div>
           )}
           {rows.length > 0 ? (

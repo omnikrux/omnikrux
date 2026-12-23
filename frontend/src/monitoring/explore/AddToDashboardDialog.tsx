@@ -201,8 +201,8 @@ export function AddToDashboard({ project, source, expr, kind, defaultTitle, unit
         </label>
 
         <div className={s.actions}>
-          <button type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
-          <button type="submit" className={s.primary} aria-disabled={busy || undefined}>Add panel</button>
+          <button type="button" className={`${s.secondary} okx-btn`} aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
+          <button type="submit" className={`${s.primary} okx-btn`} aria-disabled={busy || undefined}>Add panel</button>
         </div>
       </form>
     </DialogShell>

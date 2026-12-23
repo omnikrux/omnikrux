@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNeeds } from "../api/useNeeds";
 import { api, words, type MailAccount, type Template } from "./api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Confirm } from "./Confirm";
@@ -27,7 +28,7 @@ function SignatureEditor({ account }: { account: MailAccount }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <SettingsCard footer={<SaveFooter label="Save signature" name={`Save signature for ${account.address}`} dirty={text !== base} done={note === "Saved"} problem={note && note !== "Saved" ? note : null} />}>
-        <SettingsField label={`Signature for ${account.address}`} hint="Added under every message you write from this account.">
+        <SettingsField label={`Signature for ${account.address}`} hint="Used by everyone who writes from this mailbox. Added under every message.">
           <textarea value={text} maxLength={2000} onChange={(e) => { setText(e.target.value); setNote(""); }} />
         </SettingsField>
       </SettingsCard>
@@ -49,18 +50,22 @@ export function EmailSettings() {
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Template | null>(null);
+  const needs = useNeeds("email", "admin", "Email");  // why templates cannot be changed, or null
+  const [open, setOpen] = useState(false);  // the form is only there while a template is added or changed
+  const newBtn = useRef<HTMLButtonElement>(null);
   const edit = (t: Template | null) => { setEditing(t); setName(t?.name ?? ""); setShortcut(t?.shortcut ?? "/"); setBody(t?.body ?? ""); setError(null); };
+  const close = () => { edit(null); setOpen(false); window.setTimeout(() => newBtn.current?.focus(), 0); };
   const save = async () => {
-    if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("A shortcut starts with / and then 1 to 20 letters, digits or dashes, for example /thanks."); return; }
+    if (!/^\/[a-z0-9-]{1,20}$/.test(shortcut)) { setError("That shortcut does not follow the rule above."); return; }
     try {
       const fields = { name, shortcut, body };
       if (editing) await api.changeTemplate(editing.id, fields); else await api.addTemplate(fields);
-      edit(null); onChanged();
+      close(); onChanged();
     } catch (e) { setError(words(e)); }
   };
   const remove = async (t: Template) => {
     setRemoving(null);
-    try { await api.removeTemplate(t.id); if (editing?.id === t.id) edit(null); onChanged(); } catch (e) { setError(words(e)); }
+    try { await api.removeTemplate(t.id); if (editing?.id === t.id) close(); onChanged(); } catch (e) { setError(words(e)); }
   };
   return (
     <SettingsPage title="Email" hint="Reply templates and signatures for your mail.">
@@ -68,17 +73,21 @@ export function EmailSettings() {
         <SettingsCard padded={false}>
           {templatesQ.isError && <p className={a.note} role="alert" style={{ padding: "14px 18px" }}>Could not load your templates. <button type="button" className={a.link} onClick={() => void templatesQ.refetch()}>Try again</button></p>}
           {templatesQ.isPending && <p className={a.note} style={{ padding: "14px 18px" }}>Loading…</p>}
-          {templates.length === 0 && templatesQ.isSuccess && <p className={a.note} style={{ padding: "14px 18px" }}>No templates yet. Add one below and insert it from the writing box.</p>}
+          {templates.length === 0 && templatesQ.isSuccess && <p className={a.note} style={{ padding: "14px 18px" }}>No templates yet. Choose New template, then insert it from the writing box.</p>}
           {templates.map((t) => (
             <SettingsRow key={t.id} title={t.name} hint={t.shortcut}>
-              <button type="button" aria-label={`Edit ${t.name}`} onClick={() => edit(t)}>Edit</button>
-              <button type="button" aria-label={`Remove ${t.name}`} onClick={() => setRemoving(t)}>Remove</button>
+              <button type="button" aria-label={`Edit ${t.name}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { edit(t); setOpen(true); }}>Edit</button>
+              <button type="button" aria-label={`Remove ${t.name}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setRemoving(t)}>Remove</button>
             </SettingsRow>
           ))}
         </SettingsCard>
-        <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        {!open && <div>
+          <button type="button" ref={newBtn} disabled={!!needs} title={needs ?? undefined} onClick={() => { edit(null); setOpen(true); }}>New template</button>
+          {needs && <p className={a.note}>{needs}</p>}
+        </div>}
+        {open && <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <SettingsCard footer={<>
-            {editing && <button type="button" onClick={() => edit(null)}>Cancel edit</button>}
+            <button type="button" onClick={close}>Cancel</button>
             <SaveFooter label={editing ? "Save template" : "Add template"} dirty={!!name.trim()} problem={error} />
           </>}>
             <p className={a.subtitle}>{editing ? `Edit ${editing.name}` : "New template"}</p>
@@ -88,7 +97,7 @@ export function EmailSettings() {
             </SettingsField>
             <SettingsField label="Text"><textarea aria-label="Template text" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></SettingsField>
           </SettingsCard>
-        </form>
+        </form>}
       </SettingsSection>
       {removing && <Confirm title="Remove template?" text={`The template ${removing.name} is deleted.`} action="Remove template" onYes={() => void remove(removing)} onNo={() => setRemoving(null)} />}
       {accountsQ.isSuccess && <SettingsSection title="Signatures" hint="One per mail account.">

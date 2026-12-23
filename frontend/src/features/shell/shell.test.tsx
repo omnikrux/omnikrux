@@ -185,7 +185,7 @@ it("an Explore address hands its query to Explore, also over a Monitoring tab op
   const open = async (expr: string) => {
     location.hash = `#/monitoring/explore?expr=${encodeURIComponent(expr)}`;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    await waitFor(() => expect(monitoringView()).toEqual({ page: "explore", expr }));
+    await waitFor(() => expect(monitoringView()).toMatchObject({ page: "explore", linked: true, expr }));
   };
   await open("up{job=\"a\"}");
   await open("rate(x[5m])"); // a second link replaces the query

@@ -65,6 +65,6 @@ export function seriesNames(labelSets: Record<string, string>[]): string[] {
   // One telling label that people recognise is the name by its value alone (`argocd`); any other
   // label keeps `k=v`, so a bare `500` or `0` never stands alone.
   const bare = chosen.length === 1 && chosen[0] !== "__name__" && (WELL_KNOWN.includes(chosen[0]) || chosen[0].startsWith("k8s_"));
-  if (bare) return labelSets.map((l) => (Object.hasOwn(l, chosen[0]) ? l[chosen[0]] : ""));
+  if (bare) return labelSets.map((l) => (Object.hasOwn(l, chosen[0]) ? l[chosen[0]] : `no ${chosen[0]}`));
   return labelSets.map((l) => chosen.filter((k) => Object.hasOwn(l, k)).map((k) => `${k}=${l[k]}`).join(", "));
 }

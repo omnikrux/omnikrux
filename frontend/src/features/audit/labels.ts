@@ -66,6 +66,10 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["loki_rule_write", "Wrote a Loki rule"],
   ["loki_rule_remove", "Removed a Loki rule"],
   ["mail_send", "Sent mail"],
+  ["mail_schedule", "Scheduled mail to send later"],
+  ["mail_schedule_change", "Changed the time of a scheduled mail"],
+  ["mail_schedule_discard", "Discarded a scheduled mail"],
+  ["signature_change", "Changed a mail signature"],
   ["mail_trash", "Moved mail to Trash"],
   ["mail_delete", "Deleted mail for good"],
   ["mail_folder_add", "Created a mail folder"],
@@ -368,7 +372,7 @@ export const VERBS: Record<string, string> = {
   "Removed": "remove", "Connected": "connect", "Replaced": "replace", "Restored": "restore", "Imported": "import", "Updated": "update", "Exported": "export", "Renamed": "rename", "Answered": "answer",
   "Granted": "grant", "Revoked": "revoke", "Ended": "end", "Invited": "invite", "Cancelled": "cancel", "Joined": "join", "Turned": "turn", "Planned": "plan", "Applied": "apply", "Adopted": "adopt",
   "Dismissed": "dismiss", "Reopened": "reopen", "Committed": "commit", "Disconnected": "disconnect", "Tested": "test", "Pulled": "pull", "Linked": "link", "Unlinked": "unlink", "Uploaded": "upload",
-  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign",
+  "Downloaded": "download", "Attested": "attest", "Accepted": "accept", "Published": "publish", "Marked": "mark", "Expired": "expire", "Signed": "sign", "Scheduled": "schedule", "Discarded": "discard",
 };
 
 /** The same sentence when the action failed ("Could not remove ...") or its end is not known ("Tried to remove ..."). */

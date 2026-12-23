@@ -170,6 +170,17 @@ it("a firing alert's link opens that rule in Alerts on the active Monitoring tab
  expect(tab.view).toEqual({page:"alerts",tab:"rules",rule:"r 1"});
 });
 
+it("an address that says what Explore already shows keeps the view with its Logs box text", () => {
+  history.replaceState(null, "", "#/monitoring");
+  const { result } = renderHook(() => { const { ws, dispatch } = useWorkspace(null); return { ws, nav: useTabNav(ws, dispatch), dispatch }; });
+  const id = result.current.ws.monitoring.active;
+  const open = { page: "explore", project: "p1", expr: "up", logs: "{a=\"b\"}", time: { from: "now-1h", to: "now" } } as const;
+  act(() => result.current.dispatch({ type: "monitoring", action: { type: "navigate", id, view: open, mode: "replace" } }));
+  act(() => { history.replaceState(null, "", "#/monitoring/explore?expr=up&project=p1&from=now-1h&to=now"); window.dispatchEvent(new PopStateEvent("popstate", { state: null })); });
+  const tab = result.current.ws.monitoring.tabs.find((t) => t.id === result.current.ws.monitoring.active)!;
+  expect(tab.view).toEqual({ ...open, linked: true });
+});
+
 it("pushes an entry when the app changes, and Back and Forward move between apps", () => {
   history.replaceState(null, "", "#/kubernetes");
   const { result } = renderHook(() => { const {ws,dispatch}=useWorkspace(null); useWorkspaceNav(ws,dispatch); return {ws,dispatch}; });

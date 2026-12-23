@@ -176,6 +176,7 @@ describe("Compose", () => {
 describe("Compose field names", () => {
   it("every address field and the subject have an accessible name", () => {
     open();
+    fireEvent.click(screen.getByRole("button", { name: "Cc and Bcc" }));
     for (const n of ["To", "Cc", "Bcc", "Subject"]) expect((screen.getByRole("textbox", { name: n }) as HTMLInputElement).name).toBe(n.toLowerCase());
   });
 });

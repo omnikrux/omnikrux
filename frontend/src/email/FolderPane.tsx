@@ -51,8 +51,8 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setMenu(null);
-      // focus goes back to the row the menu belonged to
-      (document.activeElement as Element | null)?.closest?.("[data-folder-menu]")?.querySelector<HTMLElement>("button")?.focus();
+      // focus goes back to the options button the menu opened from
+      (document.activeElement as Element | null)?.closest?.("[data-folder-menu]")?.querySelector<HTMLElement>("[data-opts]")?.focus();
     };
     document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
@@ -83,10 +83,10 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
           <div className={s.menu} role="menu" aria-label={`${f.name} options`} onBlur={(e) => { if (!e.currentTarget.closest("[data-folder-menu]")?.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             e.preventDefault();
-            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
             all[(all.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
           }}>
-            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} autoFocus>{lockedWhy(a, f)}</p> : <>
+            {lockedWhy(a, f) ? <p className={s.menuNote} role="menuitem" tabIndex={0} ref={(el) => el?.focus()}>{lockedWhy(a, f)}</p> : <>
               <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); setJob({ kind: "rename", account: a.id, folder: f }); }}>Rename</button>
               <button type="button" role="menuitem" className={s.danger} onClick={() => { setMenu(null); setJob({ kind: "delete", account: a.id, folder: f }); }}>Delete</button>
             </>}
@@ -113,7 +113,7 @@ export function FolderPane({ accounts, view, needs, templates, dragging, onDrop,
       {accounts.map((a) => (
         <div key={a.id} className={s.account}>
           <button type="button" className={`${s.nav} ${accountColour(accounts, a.id)}`} aria-current={sameView(view, { kind: "inbox", account: a.id }) ? "page" : undefined} onClick={() => onView({ kind: "inbox", account: a.id })} {...target(a, a.folders.find((f) => f.role === "inbox"))}>
-            <span className={s.acct}><i className={s.dot} aria-hidden="true" /><span className={s.name} title={a.address}>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
+            <span className={s.acct}><i className={s.dot} data-bad={a.status.problem || a.status.stale || isExpired(a) ? "true" : undefined} aria-hidden="true" />{(a.status.problem || a.status.stale) && !isExpired(a) && <span className={s.srOnly}>Not reachable. </span>}<span className={s.name} title={a.address}>{a.address}</span></span>{isExpired(a) && <span className={s.badge} data-tone="warning">Expired</span>}{!isExpired(a) && a.missing.includes("mail.send") && <span className={s.badge} data-tone="neutral">Read only</span>}
           </button>
           <span className={s.dim}>{updatedText(a, now) ?? ""}</span>
           {!isExpired(a) && systemFolders(a).map((f) => folderRow(a, f, s.sub))}
