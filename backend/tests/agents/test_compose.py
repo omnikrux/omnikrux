@@ -75,8 +75,11 @@ def test_the_shell_image_holds_no_omnikrux_code_but_its_server():
     end = text.find("\nFROM ", start + 1)
     shell = text[start : end if end != -1 else len(text)]
     copies = [line for line in shell.splitlines() if line.startswith("COPY")]
-    only = "COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py /opt/agents/"
-    assert copies == [only]
+    files = "server.py backend/omnikrux/agents/home.py backend/omnikrux/agents/bashrc"
+    assert copies == [
+        f"COPY backend/omnikrux/agents/{files} /opt/agents/",
+        "COPY --chmod=755 backend/omnikrux/agents/apk /opt/agents/bin/apk",
+    ]
     assert "JOIN_KEY" not in shell
     assert "USER 10001:10001" in shell
     assert "JOIN_KEY" not in stage("agents")

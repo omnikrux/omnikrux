@@ -279,6 +279,9 @@ Action = Literal[
     "agents_install",
     "agents_session",
     "agents_connect",
+    "agents_program_add",  # X173: the owner's own programs (never the command)
+    "agents_program_change",
+    "agents_program_remove",
 ]
 App = Literal[
     "kubernetes",

@@ -2,6 +2,7 @@
 wipe on take-over. Standard library only, no pty, so it is tested on every system."""
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -40,7 +41,10 @@ BEGIN = (
 )
 END = "<!-- omnikrux:end -->"
 # Each program's own user instructions file, in the person's home.
-INSTRUCTION_FILES = {"codex": (".codex", "AGENTS.md")}
+INSTRUCTION_FILES = {
+    "codex": (".codex", "AGENTS.md"),
+    "opencode": (".config", "opencode", "AGENTS.md"),
+}
 INSTRUCTIONS = """\
 You run in the agent terminal of OmniKrux, a console for Kubernetes, monitoring, cloud, security,
 mail, calendar and compliance. The person who started you owns this terminal.
@@ -55,13 +59,12 @@ mail, calendar and compliance. The person who started you owns this terminal.
 - This container has no kubectl, no Docker and no cluster files unless the person put them here.
 - Never ask for passwords, tokens or keys. Never print the token in your settings.
 - If the `omnikrux` tools are missing, tell the person to press "Connect to OmniKrux" on the
-  Programs tab of the agent terminal.
+  Programs list of the agent terminal.
 """
 
 
 def instructions_path(home: Path, agent: str) -> Path:
-    folder, name = INSTRUCTION_FILES[agent]
-    return home / folder / name
+    return home.joinpath(*INSTRUCTION_FILES[agent])
 
 
 def with_instructions(text: str) -> str | None:
@@ -104,10 +107,17 @@ def write_instructions(home: Path, agent: str) -> bool:
         return False
 
 
+OPENCODE_SETTINGS = (".config", "opencode", "opencode.json")
+
+
 def connected(home: Path, agent: str) -> bool:
     try:
+        if agent == "opencode":
+            return (
+                "omnikrux" in json.loads(_read(home.joinpath(*OPENCODE_SETTINGS)))["mcp"]["servers"]
+            )
         return "[mcp_servers.omnikrux]" in _read(home / ".codex" / "config.toml")
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, KeyError):
         return False
 
 
@@ -151,6 +161,24 @@ def write_mcp(home: Path, agent: str, token: str) -> None:
             f'http_headers = {{ "Authorization" = "Bearer {token}" }}',
         ]
         _write_private(path, "\n".join([*kept, "", *block]).lstrip("\n") + "\n")
+    elif agent == "opencode":
+        path = home.joinpath(*OPENCODE_SETTINGS)
+        try:
+            try:
+                settings = json.loads(_read(path))
+            except FileNotFoundError:
+                settings = {}
+            servers = settings.setdefault("mcp", {}).setdefault("servers", {})
+        except (OSError, ValueError, AttributeError):
+            raise Refused("unreadable_settings") from None
+        if not isinstance(servers, dict):
+            raise Refused("unreadable_settings")
+        servers["omnikrux"] = {
+            "type": "remote",
+            "url": MCP_URL,
+            "headers": {"Authorization": f"Bearer {token}"},
+        }
+        _write_private(path, json.dumps(settings, indent=2) + "\n")
     else:
         raise Refused("unknown_agent")
 

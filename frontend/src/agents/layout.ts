@@ -4,8 +4,6 @@ export interface Split { k: "split"; id: string; dir: "row" | "col"; r: number; 
 export type Node = Pane | Split;
 export interface Layout { root: Node; cur: string }
 
-/** The programs screen is shown in a pane like a session is. */
-export const PROGRAMS = "@programs";
 export const MAX_PANES = 4;
 const LOW = 0.15;
 let n = 0;
@@ -43,6 +41,19 @@ export function show(l: Layout, session: string): Layout {
   const held = panesOf(l.root).find((p) => p.s === session);
   if (held) return { ...l, cur: held.id };
   return { ...l, root: map(l.root, (x) => (x.k === "pane" && x.id === l.cur ? { ...x, s: session } : undefined)) };
+}
+/** A session is shown in this pane (dragged there): the pane that held it takes what this one showed. */
+export function put(l: Layout, id: string, session: string): Layout {
+  const all = panesOf(l.root), to = all.find((p) => p.id === id), from = all.find((p) => p.s === session);
+  if (!to || to === from) return { ...l, cur: id };
+  const root = map(l.root, (x) => (x.k !== "pane" ? undefined : x.id === id ? { ...x, s: session } : from && x.id === from.id ? { ...x, s: to.s } : undefined));
+  return { root, cur: id };
+}
+/** A session ended: its pane goes when there is another pane, else it shows nothing. */
+export function drop(l: Layout, session: string): Layout {
+  const held = panesOf(l.root).find((p) => p.s === session);
+  if (!held) return l;
+  return panesOf(l.root).length > 1 ? close(l, held.id) : empty(l, session);
 }
 /** The current pane shows nothing (its session was left). */
 export const empty = (l: Layout, session: string): Layout => ({ ...l, root: map(l.root, (x) => (x.k === "pane" && x.s === session ? { ...x, s: null } : undefined)) });

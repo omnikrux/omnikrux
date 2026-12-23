@@ -57,8 +57,8 @@ export default function TerminalLauncher({ app, stack, onRetry }: { app: HubApp;
     )}
     {(pill || (shown && hold)) && (
       <button type="button" className={s.pill} data-stack={stack || undefined} onClick={() => setTermWin({ mode: t.mode === "full" ? "full" : "normal" })}
-        aria-label={`Open the agent terminal window, ${sessions} ${sessions === 1 ? "session" : "sessions"} running`}>
-        <Ico /><span className={s.name}>Agent terminal</span><span className={s.count}>{sessions} {sessions === 1 ? "session" : "sessions"}</span>
+        aria-label={`Open the agent terminal window, ${sessions} ${sessions === 1 ? "terminal" : "terminals"}`}>
+        <Ico /><span className={s.name}>Agent terminal</span><span className={s.count}>{sessions} {sessions === 1 ? "terminal" : "terminals"}</span>
       </button>
     )}
   </>);

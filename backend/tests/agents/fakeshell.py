@@ -7,13 +7,16 @@ import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-LIMIT = 6
+LIMIT = 10
 
 
 @dataclass
 class FakeSession:
     id: str
     agent: str
+    name: str | None = None
+    number: int = 1
+    position: int = 0
     output: bytearray = field(default_factory=bytearray)
     viewers: list = field(default_factory=list)
     code: int | None = None
@@ -49,12 +52,20 @@ class FakeShell:
         if op == "status":
             agents = {
                 a: {"installed": a in self.installed, "version": None, "connected": False}
-                for a in ("codex",)
+                for a in ("codex", "opencode")
             }
             live = [s for s in self.sessions.values() if not s.ended]
             sessions = [
-                {"id": s.id, "agent": s.agent, "started_at": 0, "attached": bool(s.viewers)}
-                for s in live
+                {
+                    "id": s.id,
+                    "agent": s.agent,
+                    "name": s.name,
+                    "number": s.number,
+                    "position": s.position,
+                    "started_at": 0,
+                    "attached": bool(s.viewers),
+                }
+                for s in sorted(live, key=lambda s: s.position)
             ]
             return {"sessions": sessions, "agents": agents}
         if op == "start":
@@ -62,8 +73,27 @@ class FakeShell:
                 return {"error": "too_many"}
             self._next += 1
             sid = f"s{self._next}"
-            self.sessions[sid] = FakeSession(sid, str(ask.get("agent")))
+            agent = str(ask.get("agent"))
+            mine = {s.number for s in self.sessions.values() if not s.ended and s.agent == agent}
+            number = next(n for n in range(1, 12) if n not in mine)
+            position = max((s.position for s in self.sessions.values() if not s.ended), default=-1)
+            self.sessions[sid] = FakeSession(sid, agent, number=number, position=position + 1)
             return {"id": sid}
+        if op == "patch":
+            session = self.sessions.get(str(ask.get("id")))
+            if session is None or session.ended:
+                return {"error": "not_found"}
+            if "name" in ask:
+                session.name = ask["name"]
+            if "position" in ask:
+                order = sorted(
+                    (x for x in self.sessions.values() if not x.ended), key=lambda x: x.position
+                )
+                order.remove(session)
+                order.insert(ask["position"], session)
+                for index, item in enumerate(order):
+                    item.position = index
+            return {"ok": True}
         if op == "end":
             session = self.sessions.get(str(ask.get("id")))
             if session is None or session.ended:
