@@ -196,7 +196,7 @@ function said(r: Decided, also: string[]): Done {
   const d = r.decision;
   const id = d.id, name = [resourceName(d), d.field].filter(Boolean).join(" ");
   if (r.rule) return { id, also, name, rule: r.rule, text: `Hidden: ${plural(r.hidden, "change")} like this ${r.hidden === 1 ? "is" : "are"} now expected` };
-  if (r.plan) return { id, also, name, text: "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
+  if (r.plan) return { id, also, name: also.length ? resourceName(d) : name, text: also.length ? `Put-back plan ready for all ${also.length + 1} changes,` : "Put-back plan ready,", build: `#/infra/build/${encodeURIComponent(d.environment_id)}?plan=${encodeURIComponent(r.plan.id)}` };
   return { id, also, name: also.length ? resourceName(d) : name, text: also.length ? `Accepted all ${also.length + 1} changes into code` : "Accepted into code" };
 }
 

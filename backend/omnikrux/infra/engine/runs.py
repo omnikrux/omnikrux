@@ -503,7 +503,9 @@ class Runs:
             state = self.state.box.decrypt(environment.state) if environment.state else None
             session.add_all(snapshots.record(plan, state, owners, began, self.state.clock()))
             plan.output = self.lines.get(plan_id, [])
-            if plan.status == "failed" and plan.error:  # a half-done apply says which parts did land
+            if (
+                plan.status == "failed" and plan.error
+            ):  # a half-done apply says which parts did land
                 plan.error = {**plan.error, "done": _done(plan.output)}
             plan.planfile = None  # applied or not, the state moved on: plan again
             record, plan.audit_id = plan.audit_id, None
