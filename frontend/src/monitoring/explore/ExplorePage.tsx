@@ -886,8 +886,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <p className={s.heldText} role="status">{waiting ? BROAD_QUERY : ""}</p>
               {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
-            <div className={stoppedNote && (answerShown || oldFailure) ? s.dim : undefined}>
-              <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={stopRun} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+            <div className={stoppedNote && answerShown ? s.dim : undefined}>
+              {!oldFailure && <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={stopRun} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />}
             </div>
             {/* Always there, like the notes around it, so the stop is read when it comes. */}
             <div className={stoppedNote ? s.held : undefined} data-explore-stopped="">
@@ -903,7 +903,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               onDone={() => queryField.current?.focus()} />
             <div className={s.result}>{result}</div>
             {linesShown && linesSource && (
-              <div className={stoppedNote && kind === "logs" && (answerShown || oldFailure) ? s.dim : undefined}>
+              <div className={stoppedNote && kind === "logs" && answerShown ? s.dim : undefined}>
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}

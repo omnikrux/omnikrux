@@ -258,6 +258,7 @@ describe("Explore", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(document.querySelector("[data-explore-stopped] p")?.textContent).toBe("Stopped before it answered."));
     expect(screen.queryByRole("heading", { name: "Source unreachable" })).toBeNull();
+    expect(screen.queryByText(/Source unreachable/)).toBeNull();
     // Back to the text that failed: its failure is the current one and shows again.
     hold.on = false;
     fireEvent.change(query(), { target: { value: "up" } });
