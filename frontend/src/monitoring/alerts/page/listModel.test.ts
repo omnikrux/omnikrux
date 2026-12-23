@@ -45,7 +45,7 @@ describe("listRows", () => {
       ["rule", "HighErrorRate", "firing"],
       ["rule", "LatencyHigh", "ok"],
       ["rule", "LokiIngestErrors", "ok"],
-      ["heading", "Group · Production", null],
+      ["heading", "Production", null],
       ["rule", "ErrorBudgetBurn", "ok"],
     ]);
     // Pinned dots by severity; firing under the owner is rose; every key is its own.

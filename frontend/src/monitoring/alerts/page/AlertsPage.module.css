@@ -205,6 +205,94 @@
   overflow-wrap: anywhere;
 }
 
+.groupHead {
+  margin-top: 10px;
+}
+
+.groupHead:first-child {
+  margin-top: 0;
+}
+
+.groupToggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupToggle:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.groupToggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.groupCaret {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--ink-3);
+  border-bottom: 1.5px solid var(--ink-3);
+  transform: translateY(-2px) rotate(-45deg);
+  transition: transform 0.12s ease;
+}
+
+.groupHead[data-open] .groupCaret {
+  transform: translateY(-3px) rotate(45deg);
+}
+
+.groupWord {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.groupName {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.groupCount {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.groupFiring {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* The rules under a heading are indented, on a line that ties them to it. */
+.row[data-grouped] {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--rule);
+  border-radius: 0 6px 6px 0;
+}
+
 .groupLabel:first-child {
   padding-top: 2px;
 }
