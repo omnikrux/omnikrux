@@ -120,7 +120,9 @@ class LinkIn(BaseModel):
     person: str | None = Field(default=None, max_length=200)
     service: bool = False
     owner: str | None = Field(default=None, max_length=200)
-    owner_id: str | None = Field(default=None, max_length=64)  # a person: the server writes the name
+    owner_id: str | None = Field(
+        default=None, max_length=64
+    )  # a person: the server writes the name
     reason: str = Field(min_length=3, max_length=500)
 
     @model_validator(mode="after")
@@ -207,7 +209,9 @@ async def link(body: LinkIn, request: Request) -> Response:
         raise fail(404, "not_found", "That person is not in the latest read.")
     actor = actor_of(request)
     owner = (body.owner or "").strip() or None
-    if body.owner_id:  # shortcut: the link keeps the name only, as before; the id is checked, not kept
+    if (
+        body.owner_id
+    ):  # shortcut: the link keeps the name only, as before; the id is checked, not kept
         owner = (await resolve(state.hub, body.owner_id))[1]
     made = Link(area=body.area, subject=body.subject, person=body.person, service=body.service,
                 owner=owner, reason=body.reason.strip(), at=state.clock(), by=actor)  # fmt: skip

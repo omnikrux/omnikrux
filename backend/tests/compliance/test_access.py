@@ -307,7 +307,9 @@ async def test_an_admin_links_a_subject_and_sets_the_prefix(comp, app_for):
     by_id = body | {"person": None, "service": True, "owner_id": "u-bob"}
     assert (await admin.post("/api/compliance/access/links", json=by_id)).status_code == 204
     view = (await admin.get("/api/compliance/access")).json()
-    assert [r["owner"] for r in view["services"] if r["subject"]["name"] == "eve@x.io"] == ["Bob Builder"]
+    assert [r["owner"] for r in view["services"] if r["subject"]["name"] == "eve@x.io"] == [
+        "Bob Builder"
+    ]
     view = (await admin.get("/api/compliance/access")).json()
     assert view["unmatched"] == [] and "d:oid-bo" in view["leavers"]
     actions = [r["action"] for r in comp.hub.audit]

@@ -101,7 +101,9 @@ async def work(request: Request) -> dict:
             mine = f.owner_id == who.person
             if not (mine or everyone):
                 continue
-            head, sep, rest = f.place.partition("/")  # a live finding's place starts with its cluster id
+            head, sep, rest = f.place.partition(
+                "/"
+            )  # a live finding's place starts with its cluster id
             where = f"{names.get(head, head)}{sep}{rest}" if f.place else f.path
             title = f.title
             if hide and (f.area == "identity" or f.check_id in identity.NAMING):

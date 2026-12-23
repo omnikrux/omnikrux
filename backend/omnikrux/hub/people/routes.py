@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
-from omnikrux.team import shown
 from omnikrux.hub.accounts.routes import FORGET_SECONDS, _takers
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
@@ -62,6 +61,7 @@ from omnikrux.security.identity import (
     signed_out,
 )
 from omnikrux.stamp import check, guard, stamp
+from omnikrux.team import shown
 
 log = logging.getLogger(__name__)
 router = APIRouter()

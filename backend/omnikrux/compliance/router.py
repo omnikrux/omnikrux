@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from omnikrux import team
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
 from omnikrux.security.identity import identity_of, role_check
-from omnikrux import team
 from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
