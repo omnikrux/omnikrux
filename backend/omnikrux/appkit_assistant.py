@@ -6,7 +6,8 @@ Rules the schema keeps, so no app can widen what the assistant may do:
 - a read tool is a GET on the app's own browser paths; its args are flat values, filled into the
   path's `{name}` places (always through `fill_path`), the rest sent as the query string;
 - a change names a POST to one of the app's plan steps (a path ending in `/plan`, a dry run), never
-  a write; its args are the JSON body, minus the ones filled into the path;
+  a write; its args are the JSON body, minus the ones filled into the path; its `apply` names the
+  app's own write route the person's browser calls after they review it (same path rules);
 - `related` is the app's X71 `related` answer, asked through the hub (`/api/hub/across/related`).
 """
 
@@ -114,12 +115,29 @@ class Plan(_Strict):
     path: str = Field(pattern=PLAN_PATH)
 
 
+class Apply(_Strict):
+    """The write route that already exists, which the person's browser calls once they apply."""
+
+    method: Literal["POST", "PUT", "PATCH", "DELETE"]
+    path: str = Field(pattern=API_PATH)
+
+
 class Change(_Strict):
     kind: str = Field(pattern=NAME)
     description: str = Field(min_length=1, max_length=500)
     args_schema: ChangeArgs
     plan: Plan
-    destructive: bool  # true: the person types the object's name before it applies (D28)
+    # Outside Kubernetes (whose changes run through the action pipeline): without it, the draft
+    # is shown but can't be applied.
+    apply: Apply | None = None
+    destructive: bool  # true: the person types the object's name (or the plan's `confirm_text`) before it applies (D28)
+
+    @field_validator("args_schema")
+    @classmethod
+    def _then_is_ours(cls, args: ChangeArgs) -> ChangeArgs:
+        if "then" in args.properties:
+            raise ValueError("`then` is the assistant's own change arg")
+        return args
 
 
 class Related(_Strict):
@@ -147,9 +165,17 @@ class Pack(_Strict):
             raise ValueError(
                 "related is set exactly when the hub asks this app for it (APP_SHARES)"
             )
-        for path, args in [(t.path, t.args_schema) for t in self.tools] + [
-            (c.plan.path, c.args_schema) for c in self.changes
-        ]:
+        if self.app == "kubernetes" and any(c.apply for c in self.changes):
+            raise ValueError("Kubernetes changes apply through the action pipeline, not `apply`")
+        # The browser checks the same prefix before it writes (frontend `assistant/review.tsx`).
+        if bad := [c.kind for c in self.changes if c.apply and not
+                   c.apply.path.startswith(f"/api/{self.app}/")]:  # fmt: skip
+            raise ValueError(f"apply must be under /api/{self.app}/: {bad}")
+        for path, args in (
+            [(t.path, t.args_schema) for t in self.tools]
+            + [(c.plan.path, c.args_schema) for c in self.changes]
+            + [(c.apply.path, c.args_schema) for c in self.changes if c.apply]
+        ):
             if _owner(path) != self.app:
                 raise ValueError(f"{path} is not one of {self.app}'s paths")
             if loose := set(PLACE.findall(path)) - set(args.required):

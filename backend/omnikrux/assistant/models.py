@@ -97,7 +97,8 @@ class Message(Base):
 
 
 class Draft(Base):
-    """A change the assistant prepared for one person: never applied here (D23), 24 hours."""
+    """A change the assistant prepared for one person: never applied here (D23), 24 hours. Its
+    `state` is waiting, applied or dismissed; a waiting one past `expires_at` reads as expired."""
 
     __tablename__ = "assistant_drafts"
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -118,6 +119,11 @@ class Draft(Base):
     source: Mapped[str | None] = mapped_column(String, nullable=True)  # MCP: the client's name
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    state: Mapped[str] = mapped_column(String, default="waiting", server_default="waiting")
+    made: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {id, name} once applied
+    # The pack's {plan, method, path} at prepare time: the browser applies only through these.
+    route: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    next_step: Mapped[str | None] = mapped_column(String, nullable=True)  # the change's `then`
 
 
 class Connection(Base):

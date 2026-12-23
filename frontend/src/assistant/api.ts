@@ -18,6 +18,10 @@ export interface Draft extends Proposal {
   prepared_after: { source: string; at: string }[]; conversation_id: string | null; created_at: string; expires_at: string;
   cluster?: { id: string; name: string; provider: string; environment: string } | null; object_kind?: string | null;
   before?: unknown; after?: unknown; changes?: { path: string; before: unknown; after: unknown }[] | null;
+  /** The pack's dry run and write route (`{places}` still in them); null for Kubernetes and for drafts that cannot be applied. */
+  route?: { plan: string; method: "POST" | "PUT" | "PATCH" | "DELETE"; path: string } | null;
+  /** The one sentence the assistant does next once this is applied. */
+  then?: string | null; affects?: unknown;
 }
 export interface Said { role: "user" | "assistant"; text: string; meta?: { sources?: { source: string; at: string }[]; tools?: string[]; model?: string; stopped?: boolean }; at?: string }
 export interface Conversation { id: string; title: string; created_at: string; updated_at: string; answered?: boolean }

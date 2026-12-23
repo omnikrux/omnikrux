@@ -112,6 +112,14 @@ async function sendJson<T>(method: "PATCH" | "PUT", path: string, body: unknown)
   return (await res.json()) as T;
 }
 
+/** A write with any method; reads JSON back when there is some, so a 204 or an empty answer gives null, never an error after the write is done. */
+export async function writeJson<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T | null> {
+  const res = await fetch(path, method === "DELETE" ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  if (!res.ok) return fail(res);
+  const text = await res.text();
+  try { return text ? (JSON.parse(text) as T) : null; } catch { return null; }
+}
+
 /** PATCHes JSON and reads JSON back; the server's `detail` becomes the error's words. */
 export function patchJson<T>(path: string, body: unknown): Promise<T> {
   return sendJson("PATCH", path, body);

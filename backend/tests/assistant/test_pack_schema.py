@@ -141,3 +141,63 @@ def test_a_filled_path_stays_one_segment_per_value_and_in_its_app():
     ]:
         with pytest.raises(ValueError):
             fill_path("kubernetes", path, args)
+
+
+THIRD = {
+    "app": "email",
+    "version": "1.0.0",
+    "summary": "Mail.",
+    "instructions": "",
+    "tools": [],
+    "changes": [
+        {
+            "kind": "folder_rename",
+            "description": "Rename a folder.",
+            "args_schema": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                "required": ["id", "name"],
+                "additionalProperties": False,
+            },
+            "plan": {"method": "POST", "path": "/api/email/folders/{id}/plan"},
+            "apply": {"method": "PATCH", "path": "/api/email/folders/{id}"},
+            "destructive": False,
+        }
+    ],
+}
+
+
+def test_a_change_names_its_own_write_route_to_apply():
+    assert validate_pack(THIRD).changes[0].apply.method == "PATCH"
+    for method in ("POST", "PUT", "DELETE"):
+        third = copy.deepcopy(THIRD)
+        third["changes"][0]["apply"]["method"] = method
+        validate_pack(third)
+
+
+@pytest.mark.parametrize(
+    "apply",
+    [
+        {"method": "PATCH", "path": "/api/monitoring/dashboards/{id}"},  # another app's path
+        {"method": "PATCH", "path": "/api/hub/people/{id}"},  # the hub's own
+        {"method": "PATCH", "path": "/api/email/folders/{other}"},  # a place not required
+        {"method": "PATCH", "path": "/api/email/folders/../hub"},
+        {"method": "GET", "path": "/api/email/folders/{id}"},
+        {"method": "PATCH"},
+    ],
+)
+def test_an_apply_outside_the_app_is_refused(apply):
+    third = copy.deepcopy(THIRD)
+    third["changes"][0]["apply"] = apply
+    with pytest.raises(ValidationError):
+        validate_pack(third)
+
+
+def test_kubernetes_changes_have_no_apply_and_then_is_the_assistants_own():
+    with pytest.raises(ValidationError):
+        validate_pack(edited(lambda p: p["changes"][0].update(
+            apply={"method": "POST", "path": "/api/actions"})))  # fmt: skip
+    third = copy.deepcopy(THIRD)
+    third["changes"][0]["args_schema"]["properties"]["then"] = {"type": "string"}
+    with pytest.raises(ValidationError):
+        validate_pack(third)

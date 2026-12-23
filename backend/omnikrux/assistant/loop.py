@@ -34,7 +34,7 @@ from omnikrux.assistant.router import (
     signed_in,
     visible,
 )  # fmt: skip
-from omnikrux.assistant.wrapper import HIDDEN, _block, _dump, mask, shape, wrap
+from omnikrux.assistant.wrapper import HIDDEN, _block, _dump, mask, mask_text, shape, wrap
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import can, identity_of
@@ -52,6 +52,12 @@ SMALL_CONTEXT = 16_000  # under it: only the active app's tools (D16)
 VIEW_READS = 2  # tools the server runs itself for a model without tools (D7)
 DRAFT_HOURS = 24
 MAX_DRAFTS = 50  # waiting per person: an agent in a loop can't fill the disk
+THEN = 200  # the longest `then` a change tool takes
+# Where the person reviews a draft: the server can't tell its own public address for sure (the
+# hub's setting lives in the hub), so menu words and the link every OmniKrux has.
+REVIEW = "In OmniKrux: the assistant window (its button on every page, or the link #/assistant)."
+THEN_ARG = {"type": "string", "maxLength": THEN, "description": "Optional: one sentence on what "
+            "you do next once the person applies this, such as the next change to prepare."}  # fmt: skip
 LEFT_OUT = "[left out: it used data this provider may not receive]"
 KEEPALIVE_SECONDS = 15  # a proxy cuts a stream that is silent for 60 s
 MAX_RUNNING = 2  # answers one person runs at once: the token cap is read when a turn starts
@@ -76,6 +82,11 @@ connected, say what you could not see. Never call something healthy that you cou
 
 Say which tools you used and when the data was read. If you could not read something, say so; \
 never guess a value. Never show a secret value, and never ask for a password or a key.
+
+When the person asks for something to be made or changed, do it with the change tools, one step \
+at a time. If something it needs is missing (a project, a source, a board), prepare that first and \
+say what comes after. Say you cannot do something only after looking at the tools of the app it \
+belongs to; then say in one sentence what the person does, and where.
 
 Answer in plain, short sentences. Use the app's own names for things. Link to things with \
 OmniKrux links, which start with #/. Times in the data are UTC: write "UTC" after any time you \
@@ -134,7 +145,10 @@ async def purge(session, state) -> None:
     old = select(Conversation.id).where(Conversation.updated_at <= moment - timedelta(days=days))
     await session.execute(delete(Message).where(Message.conversation_id.in_(old)))
     await session.execute(delete(Conversation).where(Conversation.id.in_(old)))
-    await session.execute(delete(Draft).where(Draft.expires_at <= moment))
+    # a day past its end, so `change_status` can still say it expired
+    await session.execute(
+        delete(Draft).where(Draft.expires_at <= moment - timedelta(hours=DRAFT_HOURS))
+    )
 
 
 def message_of(answer: Any, status: int) -> str:
@@ -164,6 +178,8 @@ def draft_out(d: Draft) -> dict:
         "base_version": plan.get("base_version"), "destructive": d.destructive, "production": d.production, "confirm": d.confirm,
         "prepared_after": d.prepared_after, "source": d.source, "conversation_id": d.conversation_id,
         "created_at": iso(d.created_at), "expires_at": iso(d.expires_at),
+        "affects": plan.get("affects"), "route": d.route,
+        "then": d.next_step,
     }  # fmt: skip
 
 
@@ -229,10 +245,12 @@ class Turn:
                                "parameters": spec["parameters"]})  # fmt: skip
                 continue
             what = spec["description"]
+            params = spec["args_schema"]
             if kind == "change":
                 what = f"Prepare (never apply) a change: {what}"
+                params = {**params, "properties": {**params["properties"], "then": THEN_ARG}}
             listed.append({"name": name, "description": f"{TITLES.get(app, app)}: {what}",
-                           "parameters": spec["args_schema"]})  # fmt: skip
+                           "parameters": params})  # fmt: skip
         return listed
 
     def layers(self, notes: list[str], view_reads: list[str]) -> list[dict]:
@@ -317,7 +335,8 @@ class Turn:
     async def waiting(self, session=None) -> int:
         async def count(s) -> int:
             return await s.scalar(select(func.count()).select_from(Draft).where(
-                Draft.person == self.me.person, Draft.expires_at > utcnow(self.state)))  # fmt: skip
+                Draft.person == self.me.person, Draft.state == "waiting",
+                Draft.expires_at > utcnow(self.state)))  # fmt: skip
 
         if session is not None:
             return await count(session)
@@ -335,6 +354,11 @@ class Turn:
 
     async def change_tool(self, name: str, app: str, change: dict, args: Any):
         """(text for the model, draft or None)."""
+        then = args.get("then") if isinstance(args, dict) else None
+        if then is not None and (not isinstance(then, str) or len(then) > THEN):
+            return f"then must be one sentence of at most {THEN} characters.", None
+        if isinstance(args, dict):  # the assistant's own arg: it never reaches the app
+            args = {k: v for k, v in args.items() if k != "then"}
         if problem := args_problem(change["args_schema"], args, flat=False):
             return problem, None
         if HIDDEN in json.dumps(args):  # the model saw masked data: never write the mask back
@@ -377,6 +401,8 @@ class Turn:
             confirm=str(confirm)[:200] if confirm else None,
             prepared_after=list(sources.values()), source=self.source, created_at=created,
             expires_at=created + timedelta(hours=DRAFT_HOURS),
+            route={"plan": change["plan"]["path"], **change["apply"]} if change.get("apply") else None,
+            next_step=mask_text(" ".join(then.split()))[:THEN] if then else None,
         )  # fmt: skip
         async with self.state.writing, self.state.sessionmaker() as session:
             if (
@@ -387,9 +413,11 @@ class Turn:
             await session.commit()
         said = {
             "prepared": title,
+            "id": draft.id,
             "summary": plan.get("summary"),
             "warnings": plan.get("warnings"),
             "note": "Nothing changed. The person reviews and applies it in the window.",
+            "review": REVIEW,
         }
         return wrap(name, moment, said), draft
 
