@@ -299,6 +299,14 @@ async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
     async def state(cluster: str):
         return {"cluster": cluster}
 
+    @kube.post("/internal/wazuh/credentials")
+    async def credentials():
+        return {"read": True}
+
+    @kube.post("/internal/wazuh/find")
+    async def found():
+        return {"items": []}
+
     @kube.post("/internal/wazuh/{cluster}/plans/install")
     async def install(cluster: str):
         return {"plan": cluster}
@@ -331,6 +339,8 @@ async def test_wazuh_and_machine_relays_are_for_security_alone(tmp_path):
         await register(s, "infra", f"http://127.0.0.1:{i_sock.getsockname()[1]}")
         asks = (
             ("GET", "kubernetes/wazuh/c1/state", None, {"cluster": "c1"}),
+            ("POST", "kubernetes/wazuh/credentials", {}, {"read": True}),
+            ("POST", "kubernetes/wazuh/find", {}, {"items": []}),
             ("POST", "kubernetes/wazuh/c1/plans/install", {}, {"plan": "c1"}),
             ("GET", "infra/machines", None, {"machines": []}),
             ("POST", "infra/agents/plan", {"a": 1}, {"plan": {"a": 1}}),

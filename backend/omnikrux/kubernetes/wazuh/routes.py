@@ -3,6 +3,7 @@ relay lets only Security ask). All POST with a JSON body, since the relay drops 
 Reads may come from Security's scanner with no person; a plan needs the person, whose Operator
 role the action pipeline checks. Refusals are HTTP errors with `{code, message}`."""
 
+import asyncio
 import re
 from datetime import datetime
 from typing import Any, Literal
@@ -10,16 +11,18 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnikrux.actions import authz
 from omnikrux.actions.pipeline import PlanOut, Target, make_plan
 from omnikrux.actions.wazuh import AgentsAction, ConfigAction, InstallAction
 from omnikrux.appkit import HubAnswered
-from omnikrux.audit.store import actor_of
+from omnikrux.audit.store import AuditEntry, AuditUnavailable, actor_of
 from omnikrux.kube.http import KUBE_ERRORS
 from omnikrux.kubernetes.security import words
+from omnikrux.kubernetes.wazuh import found, reads
 from omnikrux.kubernetes.wazuh import manifests as m
-from omnikrux.kubernetes.wazuh import reads
 from omnikrux.resources.kinds import object_name_problem
-from omnikrux.security.identity import identity_of
+from omnikrux.security import compliance
+from omnikrux.security.identity import identity_of, refuse_assistant, scopes
 
 router = APIRouter(prefix="/internal/wazuh", include_in_schema=False)
 
@@ -31,9 +34,29 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+class Logins(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api: str = Field(max_length=500)
+    indexer: str = Field(max_length=500)
+    api_user: str = Field(max_length=500)
+    indexer_user: str = Field(max_length=500)
+
+
+class Place(BaseModel):
+    """A Wazuh that was already running: Security holds this in its link and sends it with each read."""
+
+    model_config = ConfigDict(extra="forbid")
+    namespace: str = Field(max_length=63)
+    manager_service: str = Field(max_length=253)
+    indexer_service: str = Field(max_length=253)
+    ca_pem: str = Field(max_length=20_000)
+    logins: Logins
+
+
 class ClusterIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     cluster_id: str = Field(min_length=1, max_length=200)
+    target: Place | None = None
 
 
 class AgentsIn(ClusterIn):
@@ -85,11 +108,15 @@ async def _cluster(request: Request, cluster_id: str, read):
         raise _refuse(502, "unreachable", message) from None
 
 
-async def _wazuh(request: Request, cluster_id: str, ask):
-    """`ask(wazuh)` on the Wazuh OmniKrux installed on the cluster."""
+async def _wazuh(request: Request, cluster_id: str, ask, target: Place | None = None):
+    """`ask(wazuh)` on the Wazuh OmniKrux installed on the cluster, or on `target`."""
+    for name in (target.manager_service, target.indexer_service) if target else ():
+        if problem := object_name_problem(name, target.namespace):
+            raise _refuse(422, "invalid", problem)
 
     async def read(api):
-        async with reads.opened(api, request.app.state.connections, cluster_id) as wazuh:
+        place = target.model_dump() if target else None
+        async with reads.opened(api, request.app.state.connections, cluster_id, place) as wazuh:
             return await ask(wazuh)
 
     return await _cluster(request, cluster_id, read)
@@ -102,13 +129,15 @@ async def check(body: ClusterIn, request: Request) -> dict:
 
 @router.post("/state")
 async def state(body: ClusterIn, request: Request) -> dict:
+    if body.target:
+        return await _wazuh(request, body.cluster_id, reads.target_state, body.target)
     return await _cluster(request, body.cluster_id, reads.state)
 
 
 @router.post("/agents")
 async def agents(body: AgentsIn, request: Request) -> dict:
     return await _wazuh(
-        request, body.cluster_id, lambda w: reads.agents(w, body.offset, body.limit)
+        request, body.cluster_id, lambda w: reads.agents(w, body.offset, body.limit), body.target
     )
 
 
@@ -120,19 +149,120 @@ async def alerts(body: AlertsIn, request: Request) -> dict:
         request,
         body.cluster_id,
         lambda w: reads.alerts(w, body.since, body.min_level, body.size, body.agent_id),
+        body.target,
     )
 
 
 @router.post("/source-counts")
 async def source_counts(body: SinceIn, request: Request) -> dict:
-    return await _wazuh(request, body.cluster_id, lambda w: reads.source_counts(w, body.since))
+    return await _wazuh(
+        request, body.cluster_id, lambda w: reads.source_counts(w, body.since), body.target
+    )
 
 
 @router.post("/index")
 async def index(body: IndexIn, request: Request) -> dict:
     if not body.events:
         return {"written": 0, "errors": 0}
-    return await _wazuh(request, body.cluster_id, lambda w: reads.index(w, body.events))
+    return await _wazuh(
+        request, body.cluster_id, lambda w: reads.index(w, body.events), body.target
+    )
+
+
+class NoBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CredentialsIn(ClusterIn):
+    namespace: str = Field(max_length=63)
+    manager_service: str = Field(max_length=253)
+    indexer_service: str = Field(max_length=253)
+    reason: str | None = Field(None, max_length=compliance.REASON_MAX)
+
+
+@router.post("/find")
+async def find(_: NoBody, request: Request) -> dict:
+    """Wazuh already running on the clusters this person may read: names only, no values."""
+    state, identity = request.app.state, identity_of(request)
+    items, not_checked = [], []
+
+    async def look(cluster):
+        try:
+            async with asyncio.timeout(5), state.connections.api(cluster.id) as api:
+                return cluster, await found.find(api)
+        except (TimeoutError, KeyError):
+            return cluster, "It did not answer in time."
+        except ValueError:
+            return cluster, "It gave an answer OmniKrux could not read."
+        except (*KUBE_ERRORS, HubAnswered) as exc:
+            cloud = await state.registry.is_cloud(cluster.id)
+            return cluster, words(exc, "look at the cluster", cloud=cloud)
+
+    seen = scopes(identity, authz.APP)
+    clusters = [
+        c for c in await state.registry.list() if identity is None or seen.sees_cluster(c.id)
+    ]
+    for cluster, got in await asyncio.gather(*(look(c) for c in clusters)):
+        if isinstance(got, str):
+            not_checked.append({"cluster_id": cluster.id, "cluster": cluster.name, "reason": got})
+        else:
+            items += [
+                {**i, "cluster_id": cluster.id, "cluster": cluster.name}
+                for i in got
+                if authz.sees(identity, cluster.id, i["namespace"])
+            ]
+    return {"items": items, "not_checked": not_checked}
+
+
+@router.post("/credentials")
+async def credentials(body: CredentialsIn, request: Request) -> dict:
+    """The logins of a found Wazuh, for the administrator who links it. The Secrets are read only
+    after the audit record is written, and only for a person who may act in that namespace (as a
+    Secret reveal does). The values go back to Security and nowhere else: they are not logged."""
+    refuse_assistant(request)
+    state, identity = request.app.state, identity_of(request)
+    if identity is None:
+        raise _refuse(403, "needs_person", "Reading logins needs the person who asks for it.")
+    for name in (body.manager_service, body.indexer_service):
+        if problem := object_name_problem(name, body.namespace):
+            raise _refuse(422, "invalid", problem)
+    try:
+        cluster = await state.registry.get(body.cluster_id)
+    except KeyError:
+        raise _refuse(404, "unknown_cluster", "OmniKrux doesn't know this cluster.") from None
+    try:
+        await authz.authorize(
+            identity, state.registry, "wazuh_credentials", body.cluster_id, body.namespace,
+            "secrets", None,
+        )  # fmt: skip
+    except authz.NotAllowed as exc:
+        raise exc.http() from None
+    on = await compliance.is_on(state)
+    entry = AuditEntry(
+        actor=actor_of(request), action="wazuh_credentials", cluster_id=body.cluster_id,
+        namespace=body.namespace, kind="secrets", name="wazuh",
+        details=compliance.reason_details(on, body.reason),
+    )  # fmt: skip
+    try:
+        audit_id = await state.audit.begin(entry)
+    except AuditUnavailable:
+        raise _refuse(
+            503, "audit_unavailable", "The audit log is not available, so no Secret was read."
+        ) from None
+
+    async def read(api):
+        return await found.read_logins(api, body.namespace, body.manager_service)
+
+    try:
+        got = await _cluster(request, body.cluster_id, read)
+    except Exception:  # whatever failed, the record says so; the person sees the error
+        await state.audit.finish(audit_id, "failed", "The Secrets could not be read.")
+        raise
+    if not await state.audit.finish(
+        audit_id, "succeeded", "Secrets read: " + ", ".join(got["read"])
+    ):
+        raise _refuse(503, "audit_unavailable", "The audit log could not be closed, so nothing is returned.")  # fmt: skip
+    return {**got, "cluster": cluster.name}
 
 
 def _problem(body: PlanIn) -> str | None:

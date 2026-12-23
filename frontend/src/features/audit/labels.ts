@@ -22,6 +22,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["wazuh_install", "Installed Wazuh"],
   ["wazuh_agents", "Installed the Wazuh agent on nodes"],
   ["wazuh_config", "Changed the Wazuh config"],
+  ["wazuh_credentials", "Read the logins of a Wazuh"],
   ["falco_install", "Installed Falco"],
   ["shell", "Opened a shell"],
   ["debug_container", "Started a debug container"],

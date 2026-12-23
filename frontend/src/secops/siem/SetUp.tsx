@@ -7,6 +7,8 @@ import { useClusters } from "../../api/useClusters";
 import s from "../Secops.module.css";
 import { useInstallCheck, useInstallPlan, useSaveLink, useTestLink, type InstallBody, type Link, type LinkBody } from "./api";
 import i from "./Siem.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { WAZUH_BY_HAND, GUIDE as SEC_GUIDE } from "../howto";
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => <label>{label}{children}</label>;
 
@@ -31,6 +33,7 @@ export function LinkForm({ initial, gone: goneProp = false, onDone, onCancel }: 
   const pw = (stored: boolean | undefined) => (stored ? "Set. Leave empty to keep it." : "");
   return (
     <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); if (!gone) save.mutate(changed(), { onSuccess: onDone }); }}>
+      <HowToGet id="wazuh-by-hand" steps={WAZUH_BY_HAND} docs={SEC_GUIDE} />
       <Field label="Server API address (port 55000)"><input className="okx-input" value={v.manager_url} placeholder="https://wazuh.example.com:55000" onChange={set("manager_url")} /></Field>
       <Field label="API user"><input className="okx-input" value={v.manager_user} autoComplete="off" onChange={set("manager_user")} /></Field>
       <Field label="API password"><input className="okx-input" type="password" autoComplete="off" value={v.manager_password} placeholder={pw(initial?.manager_password_set)} onChange={set("manager_password")} /></Field>

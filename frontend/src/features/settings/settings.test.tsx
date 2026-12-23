@@ -1275,7 +1275,7 @@ it("connects a DigitalOcean team with a token, and takes a Spaces key only whole
   const form = await openConnect(user);
   await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "DigitalOcean team" }));
   expect(form.queryByRole("radio")).toBeNull();
-  expect(form.getByText(/open API, then Tokens/)).toBeTruthy();
+  expect(form.getAllByText(/Read scopes are enough to scan/).length).toBeGreaterThan(0);
   fireEvent.change(form.getByLabelText("Team name", { exact: false }), { target: { value: "shop" } });
   fireEvent.change(form.getByLabelText("Personal access token", { exact: false }), { target: { value: "t".repeat(64) } });
   fireEvent.change(form.getByLabelText("Spaces access key", { exact: false }), { target: { value: "DO00KEY" } });
@@ -1301,7 +1301,7 @@ it("connects a Cloudflare account with its ID and a token, naming the permission
   fireEvent.change(form.getByLabelText("Account ID", { exact: false }), { target: { value: "nope" } });
   fireEvent.change(form.getByLabelText("API token", { exact: false }), { target: { value: "t".repeat(40) } });
   await user.click(form.getByRole("button", { name: "Connect" }));
-  expect(form.getByText(/32 letters and digits/)).toBeTruthy();
+  expect(form.getAllByText(/32 letters and digits/).length).toBeGreaterThan(0);
   expect(post).not.toHaveBeenCalled();
   const id = "0123456789abcdef0123456789abcdef";
   fireEvent.change(form.getByLabelText("Account ID", { exact: false }), { target: { value: id } });
@@ -1320,7 +1320,7 @@ it("connects a Proxmox server with its address, token and own CA, never skipping
   await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "Proxmox server or cluster" }));
   expect(form.queryByRole("radio")).toBeNull();
   expect(form.queryByRole("checkbox")).toBeNull(); // no "skip certificate check"
-  expect(form.getByText(/PVEAuditor on \/ is enough/)).toBeTruthy();
+  expect(form.getByText(/PVEAuditor is enough to scan/)).toBeTruthy();
   const fill = (label: RegExp, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
   fill(/^Address/, "https://pve.lan:8006");
   fill(/^Token ID/, "omnikrux");
@@ -1345,7 +1345,7 @@ it("connects a vCenter with its address, user, password and own CA, never skippi
   await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "vCenter" }));
   expect(form.queryByRole("radio")).toBeNull();
   expect(form.queryByRole("checkbox")).toBeNull(); // no "skip certificate check"
-  expect(form.getByText(/Read-only role on the vCenter/)).toBeTruthy();
+  expect(form.getAllByText(/Read-only role on the vCenter/).length).toBeGreaterThan(0);
   const fill = (label: RegExp, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
   fill(/^Address/, "http://vc.lan");
   fill(/^User/, "omnikrux@vsphere.local");

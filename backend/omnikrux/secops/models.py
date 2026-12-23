@@ -458,8 +458,11 @@ class SiemLink(Base):
 
     __tablename__ = "secops_siem_link"
     id: Mapped[str] = mapped_column(String, primary_key=True)  # always "wazuh"
-    mode: Mapped[str] = mapped_column(String)  # linked, installing, installed
-    cluster_id: Mapped[str | None] = mapped_column(String, nullable=True)  # installing, installed
+    mode: Mapped[str] = mapped_column(String)  # linked, found, installing, installed
+    cluster_id: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )  # found, installing, installed
+    place: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # found: namespace and Services
     manager_url: Mapped[str | None] = mapped_column(String, nullable=True)
     manager_user: Mapped[str | None] = mapped_column(String, nullable=True)
     manager_password: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)

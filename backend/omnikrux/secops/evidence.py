@@ -84,6 +84,7 @@ async def siem_part(session) -> dict | None:
     link = await session.get(SiemLink, "wazuh")
     linked = link is not None and link.mode in (
         "linked",
+        "found",
         "installed",
     )  # not while it is still installing
     if not sends and not linked:

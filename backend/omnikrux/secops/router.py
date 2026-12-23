@@ -80,6 +80,7 @@ ROLES = role_check(
                      "/api/secops/registries", "/api/secops/registries/{registry_id}",
                      "/api/secops/settings/signing",
                      "/api/secops/siem/link", "/api/secops/siem/link/test",
+                     "/api/secops/siem/link/found",
                      "/api/secops/siem/install/check", "/api/secops/siem/install/plan",
                      "/api/secops/siem/agents/plan", "/api/secops/siem/agents/nodes/plan",
                      "/api/secops/siem/sources/{source_id}/plan"}),

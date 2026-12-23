@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { HowToGet } from "./page/HowToGet";
+import { GUIDE, KUBECONFIG } from "./howto";
 import { onDialogOpened } from "../chrome/dialogLifecycle";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -73,6 +75,7 @@ export function ImportKubeconfig({ open }: { open: boolean }) {
   if (!open) return null;
   return <div className={s.import}>
     <form onSubmit={submit} autoComplete="off" className={s.importForm}>
+      <HowToGet id="kubeconfig" steps={KUBECONFIG} docs={GUIDE + "cloud"} />
       <label className={s.field} htmlFor={`${id}-file`}>Choose a kubeconfig file</label>
       <input id={`${id}-file`} type="file" disabled={busy} onChange={event => {
         const file = event.currentTarget.files?.[0];

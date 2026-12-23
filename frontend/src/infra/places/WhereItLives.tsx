@@ -10,6 +10,8 @@ import shared from "../Infra.module.css";
 import { applyMove, archiveUrl, getMove, placeName, placeText, planMove, planStateBucket, repoQuery, usePlace, type Move, type Place, type PlaceTarget } from "./api";
 import Download from "./Download";
 import styles from "./Places.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { STATE_BUCKET, GUIDE as CLOUD_GUIDE } from "../howto";
 
 /** The environment's folder in the repo, written the way the server writes it. */
 const folderPart = (text: string) => text.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "state";
@@ -153,6 +155,7 @@ function MoveForm({ env, account, place, busy, onPlan }: { env: Environment; acc
   return (
     <details className={styles.more}>
       <summary>Move it to {TO[kind]}</summary>
+      <HowToGet key={kind} id={`bucket-${kind}`} steps={STATE_BUCKET[kind]} docs={CLOUD_GUIDE} />
       <form onSubmit={e => {
         e.preventDefault();
         const key = f.key.trim() ? { key: f.key.trim() } : {};

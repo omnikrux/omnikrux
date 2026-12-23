@@ -20,7 +20,16 @@ class GitFailed(Exception):
         self.code = code
 
 
-def git_env(home: Path, token: str | None, protocols: str) -> dict[str, str]:
+def author_of(actor: str | None) -> str:
+    """A person's name for the commit author (an email is cut at the @); OmniKrux itself when
+    nobody did it."""
+    who = (actor or "").split("@")[0].strip()
+    return NAME if who in ("", "local", "omnikrux") else who
+
+
+def git_env(
+    home: Path, token: str | None, protocols: str, actor: str | None = None
+) -> dict[str, str]:
     env = {name: os.environ[name] for name in KEEP_ENV if name in os.environ}
     env |= {
         "HOME": str(home),
@@ -29,7 +38,7 @@ def git_env(home: Path, token: str | None, protocols: str) -> dict[str, str]:
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
         "GIT_ALLOW_PROTOCOL": protocols,  # https only, so no ssh or ext command can run
-        "GIT_AUTHOR_NAME": NAME, "GIT_AUTHOR_EMAIL": EMAIL,
+        "GIT_AUTHOR_NAME": author_of(actor), "GIT_AUTHOR_EMAIL": EMAIL,
         "GIT_COMMITTER_NAME": NAME, "GIT_COMMITTER_EMAIL": EMAIL,
     }  # fmt: skip
     config = {"core.symlinks": "false"}  # a pushed link is a plain file here, never followed

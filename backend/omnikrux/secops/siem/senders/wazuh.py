@@ -23,7 +23,8 @@ async def send(dest: Dest, events: list[dict]) -> None:
     if link["mode"] == "installed":
         try:
             got = await hub.call("POST", "/internal/relay/kubernetes/wazuh/index",
-                                 {"cluster_id": link["cluster_id"], "events": events})  # fmt: skip
+                                 {"cluster_id": link["cluster_id"], "events": events,
+                                  **({"target": link["target"]} if link.get("target") else {})})  # fmt: skip
         except (HubAnswered, HubUnreachable):
             raise SendError("The Kubernetes app could not write to the Wazuh indexer.") from None
         if got.get("errors"):

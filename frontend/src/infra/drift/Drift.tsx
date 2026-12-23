@@ -13,6 +13,7 @@ import shared from "../Infra.module.css";
 import { addRule, decide, DECISIONS_KEY, getSource, removeRule, RULES_KEY, useDecisions, type Choice, type Decided, type Decision, type Rule, type Source } from "./api";
 import Toast from "./Toast";
 import styles from "./Drift.module.css";
+import { madeBy } from "../../features/people/OwnerPicker";
 
 const NO_EVENT = "No activity-log event explains this change. It may be older than 90 days, or logging was off when it happened.";
 
@@ -180,7 +181,7 @@ function Expected({ environment, count, onStop }: { environment: string | null; 
             <li key={d.id}>
               <span><b>{d.environment_name}</b> <code>{resourceName(d)}</code> <code>{d.field}</code></span>
               <span><code>{value(d, "code")}</code> in your code, <code>{value(d, "cloud")}</code> in the cloud</span>
-              {d.rule && <small className={shared.hint}>Hidden by {d.rule.source === "builtin" ? "a built-in rule" : `a rule ${d.rule.created_by ?? "someone"} added`}: {d.rule.resource_type}, {d.rule.field}</small>}
+              {d.rule && <small className={shared.hint}>Hidden by {d.rule.source === "builtin" ? "a built-in rule" : `a rule ${d.rule.created_by ? madeBy(d.rule.created_by) : "someone"} added`}: {d.rule.resource_type}, {d.rule.field}</small>}
               {d.rule && onStop && <button type="button" className={`${shared.btn} ${shared.btnSm}`} aria-label={`Stop hiding ${d.rule.resource_type} ${d.rule.field}`} onClick={() => onStop(d.rule!)}>Stop hiding</button>}
             </li>
           ))}

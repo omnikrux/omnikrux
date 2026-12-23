@@ -19,6 +19,53 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
+describe("Wazuh found in a cluster", () => {
+  const none = status({ mode: "none", wazuh: null, coverage: null, sources: null });
+  const one = { cluster_id: "c1", cluster: "kind", namespace: "wazuh-test", manager_service: "wazuh", indexer_service: "idx" };
+  it("says where it runs, links it with one press and names a cluster it could not look at", async () => {
+    answers["GET /api/secops/siem"] = none;
+    answers["GET /api/secops/siem/found"] = { items: [one], not_checked: [{ cluster_id: "c2", cluster: "old", reason: "It did not answer in time." }] };
+    answers["POST /api/secops/siem/link/found"] = { linked: true, link: {} };
+    wrap(<SiemPage admin />);
+    expect(await screen.findByText("Wazuh is running in kind, namespace wazuh-test")).toBeTruthy();
+    expect(screen.getByText(/A SIEM collects security events/)).toBeTruthy();
+    expect(screen.getByText(/Could not look at old/)).toBeTruthy();
+    expect(screen.getByText("No Wazuh yet? Install it")).toBeTruthy();
+    fireEvent.click(screen.getByText("Link it"));
+    await waitFor(() => expect(calls.find(c => c.key === "POST /api/secops/siem/link/found")?.body).toEqual({ cluster_id: "c1", namespace: "wazuh-test" }));
+  });
+
+  it("asks only for the part that could not be read and never shows a stored value", async () => {
+    answers["GET /api/secops/siem"] = none;
+    answers["GET /api/secops/siem/found"] = { items: [one], not_checked: [] };
+    answers["POST /api/secops/siem/link/found"] = { linked: false, problem: "Wazuh is here, but the manager password could not be read from its Secrets.", missing: ["the manager password"], known: { cluster: "kind", namespace: "wazuh-test" } };
+    wrap(<SiemPage admin />);
+    fireEvent.click(await screen.findByText("Link it"));
+    expect(await screen.findByText(/manager password could not be read/)).toBeTruthy();
+    expect(screen.queryByLabelText("Indexer password")).toBeNull();
+    expect(screen.queryByLabelText(/Certificate authority/)).toBeNull();
+    const go = screen.getByText("Link it", { selector: "button[type=submit]" }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("API password"), { target: { value: "typed-1" } });
+    expect(go.disabled).toBe(false);
+  });
+
+  it("lists every Wazuh found and keeps Link it for an Admin", async () => {
+    answers["GET /api/secops/siem"] = none;
+    answers["GET /api/secops/siem/found"] = { items: [one, { ...one, cluster_id: "c2", cluster: "prod" }], not_checked: [] };
+    wrap(<SiemPage admin={false} />);
+    expect(await screen.findByText("Wazuh is running in prod, namespace wazuh-test")).toBeTruthy();
+    expect(screen.getAllByText("Link it").every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("shows nothing made up when none is found", async () => {
+    answers["GET /api/secops/siem"] = none;
+    answers["GET /api/secops/siem/found"] = { items: [], not_checked: [] };
+    wrap(<SiemPage admin />);
+    expect(await screen.findByText("No Wazuh was found in the clusters you can read.")).toBeTruthy();
+  });
+});
+
 describe("SIEM page", () => {
   it("offers to link or install when no SIEM is set up, for admins only", async () => {
     answers["GET /api/secops/siem"] = status({ mode: "none", wazuh: null, coverage: null, sources: null });

@@ -13,6 +13,7 @@ import { useInvites, usePeople, useReload, useScopes, useSso } from "./data";
 import { InviteDrawer, LinkResult } from "./InviteDrawer";
 import { GrantChip, GrantPicker, Summary } from "./GrantPicker";
 import { chips, choiceOf, emptyChoice, initials, plan, removalOrder, scopeWords, specs, type Chip, type Choice, type GrantRow, type Invite, type MadeInvite, type People, type Person, type SubjectKind } from "./model";
+import { madeBy } from "../../people/OwnerPicker";
 
 type Row = { kind: SubjectKind; id: string; name: string; sub: string; grants: GrantRow[]; local?: boolean; password?: boolean; invite?: Invite };
 type Editing = { subject: Row | null; chip: Chip | null };
@@ -36,7 +37,7 @@ function rows({ users, grants }: People, invites: Invite[]) {
     return { kind: "user", id: u.id, name: u.name, grants: own, sub: [u.email, through.length ? `Through groups: ${through.join(", ")}` : own.length ? null : "No access yet"].filter(Boolean).join(". ") };
   }).sort((x, y) => x.name.localeCompare(y.name));
   const invited: Row[] = invites.map(i => ({ kind: "user", id: i.id, name: i.name, invite: i, grants: i.grants.map((g, n) => ({ ...g, id: `${i.id}-${n}`, subject_kind: "user", subject: i.id })),
-    sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"}${i.created_by ? ` by ${i.created_by}` : ""}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
+    sub: [i.email, `${i.reset ? "Sign-in reset" : "Invited"}${i.created_by ? ` by ${madeBy(i.created_by)}` : ""}, the link works until ${day(i.expires_at)}`].filter(Boolean).join(". ") }));
   const local: Row[] = users.filter(u => u.kind === "break_glass").map(u => ({ kind: "user", id: u.id, name: u.username ?? u.name, sub: `Local administrator, ${u.totp ? "authenticator on, " : ""}${u.last_seen_at ? `last signed in ${formatAgo(u.last_seen_at, new Date())}` : "never signed in"}`, grants: [], local: true }));
   return { groups, people, invited, local };
 }

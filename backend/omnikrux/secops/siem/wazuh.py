@@ -205,12 +205,13 @@ class RelayReader:
 
     max_alerts = 500  # the Kubernetes read answers at most 500 alerts a call
 
-    def __init__(self, hub: Any, cluster_id: str):
-        self.hub, self.cid = hub, cluster_id
+    def __init__(self, hub: Any, cluster_id: str, target: dict | None = None):
+        self.hub, self.cid, self.target = hub, cluster_id, target
 
     async def _ask(self, path: str, body: dict) -> dict:
+        ask = {"cluster_id": self.cid, **body, **({"target": self.target} if self.target else {})}
         try:
-            got = await self.hub.call("POST", RELAY + path, {"cluster_id": self.cid, **body})
+            got = await self.hub.call("POST", RELAY + path, ask)
         except HubUnreachable:
             raise SiemError("The Kubernetes app could not be reached.") from None
         except HubAnswered as exc:
@@ -259,11 +260,21 @@ def link_dict(row, box) -> dict:
             "ca_pem": row.ca_pem}  # fmt: skip
 
 
+def relay_target(row, box) -> dict | None:
+    """Where a Wazuh found on a cluster is, with its logins, for the Kubernetes app to read it."""
+    if row.mode != "found":
+        return None
+    link = link_dict(row, box)
+    return {**row.place, "ca_pem": link["ca_pem"] or "",
+            "logins": {"api": link["manager_password"], "indexer": link["indexer_password"],
+                       "api_user": link["manager_user"], "indexer_user": link["indexer_user"]}}  # fmt: skip
+
+
 def reader_for(state: Any, row) -> Reader:
     """The reader for a stored link row (None means no SIEM: the caller checks first)."""
     if row.mode == "linked":
         return DirectReader(link_dict(row, state.box))
-    return RelayReader(state.hub, row.cluster_id)
+    return RelayReader(state.hub, row.cluster_id, relay_target(row, state.box))
 
 
 async def test_link(link: dict) -> dict:

@@ -9,6 +9,8 @@ import { Dialog } from "./Dialog";
 import { LinkForm } from "./SetUp";
 import { ago, KINDS, useAddDest, useChangeDest, useDestinations, useLink, useRemoveDest, useStatus, useTestDest, useUnlink, useTestLink, type Destination, type DestinationBody, type DestinationChange, type Kind } from "./api";
 import i from "./Siem.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { DESTINATION, GUIDE as SEC_GUIDE } from "../howto";
 
 // Fields per kind: [key, label, secret?, optional?]. Secrets are write-only: the server only says whether one is set.
 const FIELDS: Record<Kind, [string, string, boolean?, boolean?][]> = {
@@ -51,6 +53,7 @@ function DestForm({ d, wazuh, gone: goneProp, onClose }: { d: Destination | null
     <Dialog title={d ? `Edit ${d.name}` : "Add destination"} onClose={onClose}>
       <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
         {!d && <div className={s.chips} role="group" aria-label="Kind">{(Object.keys(KINDS) as Kind[]).map(k => <button key={k} type="button" className="okx-btn okx-btn--sm" aria-pressed={kind === k} disabled={k === "wazuh" && !wazuh} title={k === "wazuh" && !wazuh ? "Link a Wazuh first" : undefined} onClick={() => setKind(k)}>{KINDS[k]}</button>)}</div>}
+        {!d && DESTINATION[kind] && <HowToGet key={kind} id={`destination-${kind}`} steps={DESTINATION[kind]} docs={SEC_GUIDE} />}
         <label>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
         {d?.secret_set && !replace && fields.some(f => f[2]) && <div>Secrets: <span className={i.set}>set</span> <button type="button" className="okx-btn okx-btn--sm" onClick={() => setReplace(true)}>Replace</button></div>}
         {fields.map(([k, label, sec, opt]) => sec && !secretOpen ? null : <label key={k}>{label}{opt ? " (optional)" : ""}{k.endsWith("pem") || k.endsWith("cert") || (k.endsWith("key") && kind === "syslog")
@@ -105,14 +108,14 @@ function Wazuh({ onGo }: { onGo: () => void }) {
   return (
     <>
     <div className={`${s.card} ${s.connect}`}>
-      <div className={s.head}><div><b>Wazuh{w?.version ? ` ${w.version}` : ""}</b><small>{st.mode === "linked" ? "Linked" : st.mode === "installing" ? "Installing" : `Installed${w?.place ? ` in ${w.place}` : ""}`}</small></div><span className={s.grow} /><span className={i.cov} data-state={w?.status === "error" ? "Failing" : "Sending"}>{w?.status === "error" ? "Indexer unreachable" : w?.status === "installing" ? "Installing" : "Reading"}</span></div>
+      <div className={s.head}><div><b>Wazuh{w?.version ? ` ${w.version}` : ""}</b><small>{st.mode === "linked" ? "Linked" : st.mode === "found" ? `Found${w?.place ? ` in ${w.place}` : ""}` : st.mode === "installing" ? "Installing" : `Installed${w?.place ? ` in ${w.place}` : ""}`}</small></div><span className={s.grow} /><span className={i.cov} data-state={w?.status === "error" ? "Failing" : "Sending"}>{w?.status === "error" ? "Indexer unreachable" : w?.status === "installing" ? "Installing" : "Reading"}</span></div>
       {link && <p className={s.tiny}>API user {link.manager_user}, indexer user {link.indexer_user}. Passwords: <span className={i.set}>{link.manager_password_set && link.indexer_password_set ? "set" : "missing"}</span></p>}
       {w?.error && <p className={i.note} role="alert">{w.error}</p>}
       {test.data && <p className={s.tiny} aria-live="polite">{test.data.ok ? "Both checks passed." : `Check failed. ${test.data.manager.error ?? test.data.indexer.error ?? ""}`}</p>}
       {(unlink.error || test.error) && <p className={s.err} role="alert">{failure(unlink.error ?? test.error)}</p>}
-      {st.mode === "linked" && <div className={i.acts}>
-        <button className="okx-btn okx-btn--sm" onClick={() => test.mutate(null)}>Test again</button>
-        <button className="okx-btn okx-btn--sm" onClick={() => setEdit(true)}>Edit link</button>
+      {(st.mode === "linked" || st.mode === "found") && <div className={i.acts}>
+        {st.mode === "linked" && <><button className="okx-btn okx-btn--sm" onClick={() => test.mutate(null)}>Test again</button>
+        <button className="okx-btn okx-btn--sm" onClick={() => setEdit(true)}>Edit link</button></>}
         <button className="okx-btn okx-btn--sm" onClick={() => { unlink.reset(); setSure(true); }}>Unlink</button>
       </div>}
       {sure && <ReviewSheet title="Unlink Wazuh?" busy={unlink.isPending} confirmLabel="Unlink for good" danger error={unlink.error && failure(unlink.error)}

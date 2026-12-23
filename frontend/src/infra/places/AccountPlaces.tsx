@@ -11,6 +11,8 @@ import Download from "./Download";
 import styles from "./Places.module.css";
 import ap from "../../features/settings/appPages.module.css";
 import { SettingsCard } from "../../features/settings/page";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { REPO, GUIDE as CLOUD_GUIDE } from "../howto";
 
 /** The part of Cloud's Settings page about each account (its section heading is on the page): which login makes changes, and where its code is kept. */
 export default function AccountPlaces() {
@@ -155,6 +157,7 @@ function GitForm({ account, repo }: { account: Account; repo: Repo | null }) {
 
   return (
     <form onSubmit={e => { e.preventDefault(); void save(); }}>
+      <HowToGet id="repo" steps={REPO} docs={CLOUD_GUIDE} />
       {!repo && <p className={shared.hint}>The code stays inside OmniKrux. Connect a repo to also commit it there, one folder for each environment. Changes you push to that folder wait for your review before they are applied.</p>}
       <div className={styles.fields}>
         <label className={styles.fl}>Repo address (https)
