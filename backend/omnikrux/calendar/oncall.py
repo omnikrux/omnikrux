@@ -295,12 +295,28 @@ async def list_pto(session: Session) -> list[dict]:
     return [pto_out(t) for t in rows]
 
 
-@router.post("/pto")
-async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
+async def check_new_pto(session: AsyncSession, body: PtoIn) -> str:
+    """The checks of `POST /pto`: the id of the person it is for."""
     me = await session.scalar(select(Person.id).where(Person.is_me))
     if me is None:
         raise fail(422, "no_me", "Mark yourself as Me in the people list first.")
     await refuse_overlap(session, body, None)
+    return me
+
+
+async def check_pto_change(session: AsyncSession, t: Pto, body: PtoIn) -> None:
+    """The checks of `PUT /pto/{id}`."""
+    check(body.version, _pto_version(t))
+    if (body.start_date, body.end_date) != (
+        t.start_date,
+        t.end_date,
+    ):  # a note edit never trips on older overlaps
+        await refuse_overlap(session, body, t.id)
+
+
+@router.post("/pto")
+async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
+    me = await check_new_pto(session, body)
     t = Pto(id=new_id("t"), person_id=me, added_at=datetime.now(UTC))
     t.kind, t.start_date, t.end_date, t.note = body.kind, body.start_date, body.end_date, body.note
 
@@ -316,12 +332,7 @@ async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
 async def change_pto(pto_id: str, body: PtoIn, request: Request, session: Session) -> dict:
     async with guard(f"pto:{pto_id}"):
         t = await find_pto(session, pto_id)
-        check(body.version, _pto_version(t))
-        if (body.start_date, body.end_date) != (
-            t.start_date,
-            t.end_date,
-        ):  # a note edit never trips on older overlaps
-            await refuse_overlap(session, body, t.id)
+        await check_pto_change(session, t, body)
         t.kind, t.start_date, t.end_date, t.note = (
             body.kind,
             body.start_date,
@@ -491,8 +502,8 @@ async def list_oncall(
     return [shift_out(r) for r in rows[:LIST_MAX]]
 
 
-@router.post("/oncall")
-async def add_shifts(body: RotationIn, request: Request, session: Session) -> list[dict]:
+async def build_shifts(session: AsyncSession, body: RotationIn) -> list[Shift]:
+    """The shifts a `POST /oncall` would add, checked, not stored."""
     names = await people_named(session, body.person_ids)
     role = body.role
     if body.override_of:
@@ -503,68 +514,84 @@ async def add_shifts(body: RotationIn, request: Request, session: Session) -> li
     count = body.repeat.count if body.repeat else 1
     cycle = body.repeat.cycle_days if body.repeat else 0
     stamp = datetime.now(UTC)
-    rows = []
-    for i in range(count):
-        who = body.person_ids[i % len(body.person_ids)]
-        rows.append(
-            Shift(
-                id=new_id("o"),
-                person_id=who,
-                name=names[who],
-                role=role,
-                override_of=body.override_of,
-                starts_at=_on_day(body.starts_at, i * cycle, zone),
-                ends_at=_on_day(body.ends_at, i * cycle, zone),
-                added_at=stamp,
-            )
+    return [
+        Shift(
+            id=new_id("o"),
+            person_id=(who := body.person_ids[i % len(body.person_ids)]),
+            name=names[who],
+            role=role,
+            override_of=body.override_of,
+            starts_at=_on_day(body.starts_at, i * cycle, zone),
+            ends_at=_on_day(body.ends_at, i * cycle, zone),
+            added_at=stamp,
         )
+        for i in range(count)
+    ]
+
+
+def shifts_label(body: RotationIn, rows: list[Shift]) -> str:
+    return f"override by {rows[0].name}" if body.override_of else f"{len(rows)} shift(s)"
+
+
+@router.post("/oncall")
+async def add_shifts(body: RotationIn, request: Request, session: Session) -> list[dict]:
+    rows = await build_shifts(session, body)
 
     async def work() -> list[dict]:
         session.add_all(rows)
         await session.flush()
         return [shift_out(r) for r in rows]
 
-    label = f"override by {rows[0].name}" if body.override_of else f"{count} shift(s)"
-    return await run_audited(request, session, "calendar_oncall_set", "oncall", label, None, work)
+    return await run_audited(
+        request, session, "calendar_oncall_set", "oncall", shifts_label(body, rows), None, work
+    )
+
+
+async def check_shift_change(
+    session: AsyncSession, row: Shift, body: ShiftIn
+) -> tuple[dict[str, str], str]:
+    """Every check of `PUT /oncall/{id}`: the names and the role the shift would get."""
+    check(body.version, _shift_version(row))
+    names = await people_named(session, [body.person_id])
+    role = body.role
+    if row.override_of:
+        parent = await find_shift(session, row.override_of)
+        check_override(parent, body.person_id, body.starts_at, body.ends_at)
+        role = parent.role
+    else:
+        outside = await session.scalar(
+            select(Shift.id)
+            .where(
+                Shift.override_of == row.id,
+                (Shift.starts_at < body.starts_at.replace(tzinfo=None))
+                | (Shift.ends_at > body.ends_at.replace(tzinfo=None)),
+            )
+            .limit(1)
+        )
+        if outside:
+            raise fail(
+                422,
+                "overrides_outside",
+                "This shift has an override outside the new times. Change or remove it first.",
+            )
+        if await session.scalar(
+            select(Shift.id)
+            .where(Shift.override_of == row.id, Shift.person_id == body.person_id)
+            .limit(1)
+        ):
+            raise fail(
+                422,
+                "same_person",
+                "That person already covers part of this shift. Change or remove the override first.",
+            )
+    return names, role
 
 
 @router.put("/oncall/{shift_id}")
 async def change_shift(shift_id: str, body: ShiftIn, request: Request, session: Session) -> dict:
     async with guard(f"shift:{shift_id}"):
         row = await find_shift(session, shift_id)
-        check(body.version, _shift_version(row))
-        names = await people_named(session, [body.person_id])
-        role = body.role
-        if row.override_of:
-            parent = await find_shift(session, row.override_of)
-            check_override(parent, body.person_id, body.starts_at, body.ends_at)
-            role = parent.role
-        else:
-            outside = await session.scalar(
-                select(Shift.id)
-                .where(
-                    Shift.override_of == row.id,
-                    (Shift.starts_at < body.starts_at.replace(tzinfo=None))
-                    | (Shift.ends_at > body.ends_at.replace(tzinfo=None)),
-                )
-                .limit(1)
-            )
-            if outside:
-                raise fail(
-                    422,
-                    "overrides_outside",
-                    "This shift has an override outside the new times. Change or remove it first.",
-                )
-            if await session.scalar(
-                select(Shift.id)
-                .where(Shift.override_of == row.id, Shift.person_id == body.person_id)
-                .limit(1)
-            ):
-                raise fail(
-                    422,
-                    "same_person",
-                    "That person already covers part of this shift. Change or remove the override first.",
-                )
+        names, role = await check_shift_change(session, row, body)
         row.person_id, row.name, row.role = body.person_id, names[body.person_id], role
         row.starts_at, row.ends_at = body.starts_at, body.ends_at
 
