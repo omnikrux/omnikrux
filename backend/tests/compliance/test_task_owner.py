@@ -81,3 +81,25 @@ async def test_a_task_changes_with_the_version_and_only_for_an_operator(comp, ap
     assert (await (await app_for("viewer")).patch(url, json={"due": due})).status_code == 403
     past = (today() - timedelta(days=3)).isoformat()
     assert (await op.patch(url, json={"due": past})).status_code == 422
+
+
+async def test_risks_and_policies_are_matched_each_on_their_own(comp, app_for):
+    from datetime import date
+
+    from omnikrux.compliance.models import Policy, Risk
+
+    async with comp.app.state.sessionmaker() as s:
+        s.add_all([
+            Task(id="t", check_id="H1", title="T", owner="bob@example.com", created_by="x"),
+            Risk(id="r", check_id="H1", title="R", reason="r", owner="bob@example.com",
+                 expires=date(2030, 1, 1), created_by="x"),
+            Policy(id="p1", draft="d", updated_by="x", owner="bob@example.com"),
+        ])  # fmt: skip
+        await s.commit()
+    admin = await app_for()
+    await admin.get(f"{API}/tasks")  # the tasks table is matched first and must not stop the rest
+    await admin.get(f"{API}/process")
+    await admin.get(f"{API}/policies")
+    async with comp.app.state.sessionmaker() as s:
+        assert (await s.get(Risk, "r")).owner_id == "u-bob"
+        assert (await s.get(Policy, "p1")).owner_id == "u-bob"

@@ -329,6 +329,7 @@ async def policies(request: Request) -> dict:
     people, counted_over = found or (None, None)
     async with state.sessionmaker() as session:
         docs, rows = await all_policies(session)
+        await team.backfill(state, session, list(rows.values()), "policies")
         versions = await published(session)
         acks = (await session.scalars(select(Ack))).all()
     out = []
@@ -736,7 +737,7 @@ async def my_tasks(request: Request) -> dict:
         }
         training = await session.scalars(select(Record).where(Record.kind == "training"))
         open_tasks = list(await session.scalars(select(Task).where(Task.done_at.is_(None))))
-        await team.backfill(request.app.state, session, open_tasks)
+        await team.backfill(request.app.state, session, open_tasks, "tasks")
         docs, _ = await all_policies(session)
         return {
             "policies": [

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
+from omnikrux.team import shown
 from omnikrux.hub.accounts.routes import FORGET_SECONDS, _takers
 from omnikrux.hub.address import public_address, remember_origin
 from omnikrux.hub.api import audited_change
@@ -916,10 +917,9 @@ async def list_people(request: Request) -> dict[str, Any]:
 @router.get("/api/hub/team")
 async def team(request: Request) -> dict[str, Any]:
     """Who a task or a finding can be given to: id and name of everyone not removed, for any
-    signed-in person. Only an administrator's list carries emails, and only as a fallback name."""
-    admin = can(identity_of(request), HUB_APP, "admin")
+    signed-in person. A name that is an address shows as the part before the "@"."""
     return {"people": [
-        {"id": u["id"], "name": (u["name"] if u["name"] != u["email"] or admin else None) or (u["email"] if admin else None) or "Unnamed person"}
+        {"id": u["id"], "name": shown(u["name"], u["email"])}
         for u in await _people(request).users() if u["kind"] != "removed"
     ]}  # fmt: skip
 

@@ -23,15 +23,21 @@ async def people(hub: Any) -> list[dict]:
         ) from exc
 
 
+def shown(name: str | None, email: str | None) -> str:
+    """A person's name for display: an SSO name that is only the address shows as the part before "@"."""
+    name = (name or "").strip()
+    if name and "@" not in name:
+        return name
+    return (name or email or "").split("@")[0] or "Unnamed person"
+
+
 async def resolve(hub: Any, owner_id: str | None) -> tuple[str | None, str | None]:
     """(id, name) of the person to store, from the hub's own list; (None, None) for nobody."""
     if not owner_id:
         return None, None
     for person in await people(hub):
         if person["id"] == owner_id:
-            name = person["name"]
-            # an SSO name that is only the address must not leave as a name
-            return owner_id, "Unnamed person" if not name or name == person["email"] else name
+            return owner_id, shown(person["name"], person["email"])
     raise _fail(422, "unknown_owner", "That person is not in OmniKrux. Pick one from the list.")
 
 
@@ -46,11 +52,14 @@ def match(text: str | None, everyone: list[dict]) -> dict | None:
     return found[0] if len(found) == 1 else None
 
 
-async def backfill(state: Any, session: Any, rows: list, *, all_rows: bool = True) -> None:
+async def backfill(
+    state: Any, session: Any, rows: list, kind: str, *, all_rows: bool = True
+) -> None:
     """Give each row with a typed `owner` and no `owner_id` the person it exactly names, once.
-    A row nobody matches keeps its text and shows as "not a person in OmniKrux"."""
+    A row nobody matches keeps its text and shows as "not a person in OmniKrux".
+    `kind` names the table: each is matched once on its own."""
     loose = [r for r in rows if (r.owner or "").strip() and not r.owner_id]
-    if not loose or getattr(state, "owners_matched", False):
+    if not loose or kind in getattr(state, "owners_matched", set()):
         return
     try:
         everyone = await people(state.hub)
@@ -58,6 +67,7 @@ async def backfill(state: Any, session: Any, rows: list, *, all_rows: bool = Tru
         return  # read again next time; nothing is lost meanwhile
     for row in loose:
         if person := match(row.owner, everyone):
-            row.owner_id, row.owner = person["id"], person["name"] or row.owner
+            row.owner_id, row.owner = person["id"], shown(person["name"], person["email"])
     await session.commit()
-    state.owners_matched = all_rows  # one task read says nothing about the others
+    if all_rows:  # one row read says nothing about the others
+        state.owners_matched = getattr(state, "owners_matched", set()) | {kind}

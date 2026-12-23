@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import func, or_, select
 
+from omnikrux import team
 from omnikrux.secops.models import ClusterSummary, Finding
 from omnikrux.secops.router import names_hidden
 from omnikrux.secops.rules import identity
@@ -76,8 +77,16 @@ async def work(request: Request) -> dict:
         return {"items": [], "partial": []}
     everyone = can(who, "secops", "operator")
     state = request.app.state
+    hide = names_hidden(request)
     since = (state.clock() - timedelta(days=DONE_DAYS)).replace(tzinfo=None)
     async with state.sessionmaker() as session:
+        names = dict(
+            (await session.execute(select(ClusterSummary.cluster_id, ClusterSummary.name))).all()
+        )
+        loose = await session.scalars(
+            select(Finding).where(Finding.owner_id.is_(None), Finding.owner.is_not(None))
+        )
+        await team.backfill(state, session, list(loose), "findings")
         found = await session.scalars(
             select(Finding)
             .where(Finding.owner_id.is_not(None))
@@ -92,9 +101,14 @@ async def work(request: Request) -> dict:
             mine = f.owner_id == who.person
             if not (mine or everyone):
                 continue
+            head, sep, rest = f.place.partition("/")  # a live finding's place starts with its cluster id
+            where = f"{names.get(head, head)}{sep}{rest}" if f.place else f.path
+            title = f.title
+            if hide and (f.area == "identity" or f.check_id in identity.NAMING):
+                title, where = identity.scrub(title), where and identity.scrub(where)
             items.append({
-                "id": f"finding:{f.id}", "app": "secops", "title": f.title[:200],
-                "detail": (f.place or f.path or None) and (f.place or f.path)[:300],
+                "id": f"finding:{f.id}", "app": "secops", "title": title[:200],
+                "detail": where[:300] if where else None,
                 "due": f.due and f.due.isoformat(), "state": "open" if f.status == "open" else "done",
                 "owner": {"id": f.owner_id, "name": (f.owner or "Unnamed person")[:200]},
                 "mine": mine, "link": f"#/secops/finding/{f.id}",

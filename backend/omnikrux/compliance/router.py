@@ -11,6 +11,7 @@ from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
 from omnikrux.security.identity import identity_of, role_check
+from omnikrux import team
 from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
@@ -121,6 +122,7 @@ async def process(request: Request) -> dict:
         risks = list(
             await session.scalars(select(Risk).order_by(Risk.created_at.desc()).limit(200))
         )
+        await team.backfill(state, session, risks, "risks")
         open_tasks = {
             (t.check_id, t.target): t
             for t in await session.scalars(select(Task).where(Task.done_at.is_(None)))

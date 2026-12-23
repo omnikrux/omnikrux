@@ -112,7 +112,7 @@ async def hub_work(request: Request) -> dict:
     async with state.sessionmaker() as session:
         rows = list(await session.scalars(select(Task).where(
             Task.done_at.is_(None) | (Task.done_at >= since.replace(tzinfo=None)))))  # fmt: skip
-        await team.backfill(state, session, rows)
+        await team.backfill(state, session, rows, "tasks")
     items = []
     for t in rows:
         mine = mine_task(t, who)
