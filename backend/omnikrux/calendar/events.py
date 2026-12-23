@@ -263,6 +263,7 @@ class EventsService:
         return {
             "key": f"{account['id']}/{info.id}",
             "account_id": account["id"],
+            "calendar_id": info.id,
             "name": info.name,
             "provider": account["provider"],
             "address": account.get("address"),
@@ -561,10 +562,8 @@ async def one_event(account_id: str, calendar_id: str, event_id: str, request: R
     return event_out(account_id, calendar_id, event)
 
 
-async def _change(
-    request: Request, account_id: str, calendar_id: str, action, details, work, invites=False
-):
-    """Look up the account and calendar, write the audit record, make the change, finish it."""
+async def lookup(request: Request, account_id: str, calendar_id: str, invites=False):
+    """The provider and calendar a change goes to: the checks both a change and its plan make."""
     service: EventsService = request.app.state.events
     try:
         account = await service.account_named(account_id, identity_of(request))
@@ -574,6 +573,14 @@ async def _change(
             raise ProviderError("rejected", NO_INVITES)
     except ProviderError as exc:
         raise refused(exc) from None
+    return service, provider, info
+
+
+async def _change(
+    request: Request, account_id: str, calendar_id: str, action, details, work, invites=False
+):
+    """Look up the account and calendar, write the audit record, make the change, finish it."""
+    service, provider, info = await lookup(request, account_id, calendar_id, invites)
     record = await begin_change(request, action, "event", info.name, details)
     try:
         result = await work(provider)

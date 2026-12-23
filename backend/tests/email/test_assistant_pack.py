@@ -10,7 +10,7 @@ from tests.email.test_mail import ADDRESS, HTML_MAIL, synced
 
 async def test_the_pack_is_valid_served_and_every_tool_is_a_get_route(email_app):
     pack = validate_pack(PACK)
-    assert pack.changes == [] and pack.related is None
+    assert len(pack.changes) == 7 and pack.related is None
     served = {
         re.sub(r"\{[^}]+\}", "{}", p)
         for p, ops in email_app.email.openapi()["paths"].items()
@@ -18,6 +18,13 @@ async def test_the_pack_is_valid_served_and_every_tool_is_a_get_route(email_app)
     }
     for tool in pack.tools:
         assert re.sub(r"\{[^}]+\}", "{}", tool.path) in served, tool.path
+    posts = {
+        re.sub(r"\{[^}]+\}", "{}", p)
+        for p, ops in email_app.email.openapi()["paths"].items()
+        if "post" in ops
+    }
+    for change in pack.changes:
+        assert re.sub(r"\{[^}]+\}", "{}", change.plan.path) in posts, change.kind
     assert (await email_app.get(pack_path("email"))).json() == PACK
 
 
