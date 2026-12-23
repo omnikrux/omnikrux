@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFil
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from omnikrux import team
 from omnikrux.appkit import MB, HubAnswered, HubUnreachable
 from omnikrux.audit.store import actor_of
 from omnikrux.compliance import checks, documents, library, scan
@@ -292,7 +293,12 @@ def _policy_stamp(doc: documents.Policy, row: Policy | None) -> str:
     """What a policy form started from: the saved draft and details, not the published version."""
     due = row.review_due.isoformat() if row and row.review_due else None
     return stamp(
-        row.draft if row else doc.body, row.owner if row else None, due, doc.title, doc.controls
+        row.draft if row else doc.body,
+        row.owner if row else None,
+        row.owner_id if row else None,
+        due,
+        doc.title,
+        doc.controls,
     )
 
 
@@ -306,6 +312,7 @@ def _policy_out(doc: documents.Policy, row: Policy | None, v: PolicyVersion | No
         "custom": row is not None and row.title is not None,
         "draft": row.draft if row else doc.body,
         "owner": row.owner if row else None,
+        "owner_id": row.owner_id if row else None,
         "review_due": row.review_due.isoformat() if row and row.review_due else None,
         "version": v.version if v else 0,
         "published_at": _stamp(v.published_at) if v else None,
@@ -322,6 +329,7 @@ async def policies(request: Request) -> dict:
     people, counted_over = found or (None, None)
     async with state.sessionmaker() as session:
         docs, rows = await all_policies(session)
+        await team.backfill(state, session, list(rows.values()), "policies")
         versions = await published(session)
         acks = (await session.scalars(select(Ack))).all()
     out = []
@@ -348,7 +356,7 @@ async def policies(request: Request) -> dict:
 
 class PolicyIn(BaseModel):
     draft: str = Field(min_length=1, max_length=100_000)
-    owner: str | None = Field(default=None, max_length=200)
+    owner_id: str | None = Field(default=None, max_length=64)  # left out: the owner stays
     review_due: date | None = None
     # A company's own policy only, and only its Admin.
     title: str | None = Field(default=None, max_length=200)
@@ -364,12 +372,17 @@ async def _write_policy(
     if body.title is not None or body.controls is not None:
         details |= {"title": doc.title, "controls": list(doc.controls)}
 
+    if "owner_id" in body.model_fields_set:
+        owner_id, owner = await team.resolve(state.hub, body.owner_id)
+    else:
+        owner_id, owner = row.owner_id, row.owner
+
     async def work() -> None:
         row.title, row.controls = (
             (doc.title, list(doc.controls)) if doc.id not in POLICIES else (None, None)
         )
         row.draft = body.draft.replace("\r\n", "\n").strip()
-        row.owner, row.review_due = (body.owner or "").strip() or None, body.review_due
+        row.owner, row.owner_id, row.review_due = owner, owner_id, body.review_due
         row.updated_by, row.updated_at = actor, now()
         session.add(row)
         await session.commit()
@@ -704,10 +717,18 @@ async def coverage(period: str, request: Request) -> dict:
 # My tasks
 
 
+def mine_task(task: Task, who) -> bool:
+    """The task is the signed-in person's: their id, or an old typed owner that is their name."""
+    if task.owner_id:
+        return task.owner_id == who.person
+    return (task.owner or "").strip().casefold() in {
+        n.casefold() for n in (who.name, who.email) if n
+    }
+
+
 @mine.get("")
 async def my_tasks(request: Request) -> dict:
     who = identity_of(request)
-    names = {n.casefold() for n in (who.name, who.email) if n}
     async with request.app.state.sessionmaker() as session:
         versions = await published(session)
         acks = {
@@ -715,7 +736,8 @@ async def my_tasks(request: Request) -> dict:
             for a in await session.scalars(select(Ack).where(Ack.person_id == who.id))
         }
         training = await session.scalars(select(Record).where(Record.kind == "training"))
-        open_tasks = await session.scalars(select(Task).where(Task.done_at.is_(None)))
+        open_tasks = list(await session.scalars(select(Task).where(Task.done_at.is_(None))))
+        await team.backfill(request.app.state, session, open_tasks, "tasks")
         docs, _ = await all_policies(session)
         return {
             "policies": [
@@ -732,7 +754,6 @@ async def my_tasks(request: Request) -> dict:
             "training": [
                 {"id": r.id, **r.fields, "done": (f"training:{r.id}", 1) in acks} for r in training
             ],
-            # shortcut: a task's owner is free text, matched by name or email.
             "tasks": [
                 {
                     "id": t.id,
@@ -742,7 +763,7 @@ async def my_tasks(request: Request) -> dict:
                     "target": t.target,
                 }
                 for t in open_tasks
-                if (t.owner or "").strip().casefold() in names
+                if mine_task(t, who)
             ],
         }
 

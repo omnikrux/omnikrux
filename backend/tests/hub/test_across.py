@@ -229,3 +229,47 @@ async def test_related_leaves_out_the_asking_app_and_refuses_an_unnamed_object(t
         finally:
             for server in servers:
                 await server.__aexit__(None, None, None)
+
+
+WORK = {
+    "id": "task:t1",
+    "app": "compliance",
+    "title": "Rotate the key",
+    "detail": None,
+    "due": "2026-12-30",
+    "state": "open",
+    "owner": {"id": "u1", "name": "Ana"},
+    "mine": True,
+    "link": "#/compliance/task/t1",
+}
+
+
+async def test_work_asks_only_the_apps_the_person_uses_and_names_one_that_is_down(tmp_path):
+    async with split(tmp_path, apps=()) as s:
+        socks = {a: bind() for a in ("compliance", "secops")}
+        made = {
+            "compliance": fake_app("compliance", {"items": [WORK]}),
+            "secops": fake_app("secops", 503),
+        }
+        servers = [serving(made[a], [socks[a]]) for a in socks]
+        for server in servers:
+            await server.__aenter__()
+        try:
+            for app_id, sock in socks.items():
+                await register(s, app_id, sock)
+            people = s.hub.state.people
+            user = await people.sso_user("https://idp.example", "u1", "ana@example.com", "Ana", [])
+            await people.add_grant("user", user.id, Grant("member", "compliance"))
+            cookie = {"Cookie": f"{SESSION_COOKIE}={await people.start_session(user.id, 'sso')}"}
+            status, body = await call("GET", f"{s.public}/api/hub/across/work", headers=cookie)
+            assert status == 200, body
+            assert list(by_id(body)) == ["compliance"]  # no Security grant: Security is never asked
+            assert by_id(body)["compliance"]["items"][0]["link"] == "#/compliance/task/t1"
+            assert made["secops"].state.seen == []
+            await people.add_grant("user", user.id, Grant("viewer", "secops"))
+            status, body = await call("GET", f"{s.public}/api/hub/across/work", headers=cookie)
+            assert by_id(body)["secops"]["state"] == "failed"
+            assert by_id(body)["compliance"]["state"] == "answered"
+        finally:
+            for server in servers:
+                await server.__aexit__(None, None, None)

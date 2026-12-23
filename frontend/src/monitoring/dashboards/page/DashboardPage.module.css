@@ -356,6 +356,33 @@
   background: color-mix(in srgb, var(--focus) 8%, transparent);
 }
 
+.zoomOut {
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoomOut:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--focus) 8%, transparent);
+}
+
+.zoomOut:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.zoomNote {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
 .refreshEvery {
   padding: 3px 6px;
   border: 0;

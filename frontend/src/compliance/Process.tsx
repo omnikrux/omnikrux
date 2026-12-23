@@ -6,6 +6,7 @@ import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remind
 import { Across } from "../design/Across";
 import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
 import s from "./Compliance.module.css";
+import { madeBy, OwnerPicker } from "../features/people/OwnerPicker";
 
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
@@ -39,6 +40,16 @@ export function Failed({ error }: { error: unknown }) {
 }
 export function ControlLinks({ ids }: { ids: string[] }) {
   return <span className={s.maps}>{ids.map(id => <a key={id} href={controlHash(id)}>{id}</a>)}</span>;
+}
+const FOLD = 5; // a long run of green stays one calm group
+/** The checks that pass: one row each in the same card row as the other states, folded after a few. */
+export function PassedList({ rows }: { rows: { key: string; title: string; found: string; controls: string[] }[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, FOLD);
+  return <>
+    <ul className={s.list}>{shown.map(p => <li key={p.key} className={s.pass}><span className={s.badge} data-g="done">Passed</span><span className={s.stack}><b>{p.title}</b><span className={s.hint}>{p.found}</span></span><ControlLinks ids={p.controls} /></li>)}</ul>
+    {rows.length > FOLD && <button type="button" className={s.btn} aria-expanded={all} onClick={() => setAll(a => !a)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
+  </>;
 }
 export function Load({ q, what, children }: { q: { isError: boolean; error: unknown; data?: unknown; refetch: () => unknown }; what: string; children: () => ReactNode }) {
   if (q.isError) return <div className={s.alert} role="alert"><div><b>{what} could not be loaded</b>{failure(q.error)}</div><button type="button" className={s.btn} onClick={() => void q.refetch()}>Try again</button></div>;
@@ -108,7 +119,7 @@ function Results({ view }: { view: ProcessView }) {
         {view.passed.length > 0 && (
           <div className={s.group}>
             <h3>Passed<span>{view.passed.length}</span></h3>
-            <ul className={s.list}>{view.passed.map(p => <li key={p.check} className={s.pass}><b>{p.title}</b><span className={s.hint}>{p.found}</span><ControlLinks ids={p.controls} /></li>)}</ul>
+            <PassedList rows={view.passed.map(p => ({ key: p.check, ...p }))} />
           </div>
         )}
       </section>
@@ -165,8 +176,8 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           <Across from="compliance" object={shown && i.target ? { kind: "cluster", cluster: i.target } : null} />
           {fix.steps.length > 0 && <ol>{fix.steps.map(step => <li key={step}>{step}</li>)}</ol>}
           {fix.kind !== "apply" && fix.link && <p><a href={fix.link.href}>{fix.link.label}</a></p>}
-          {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
-          {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
+          {i.risk && <p className={s.hint}>Accepted by {madeBy(i.risk.created_by)} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
+          {i.task && <p className={s.hint}>Task made by {madeBy(i.task.created_by)}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} found={i.found} />}
           {fix.kind === "apply" && !admin && !i.risk && <div className={s.act}><Denied label={`${fix.label}…`} need="admin" primary /></div>}
           {operator && i.task?.owner && <AskOwner task={i.task} />}
@@ -199,7 +210,7 @@ function Apply({ fix, found }: { fix: Extract<Result["fix"], { kind: "apply" }>;
   );
 }
 
-function AskOwner({ task }: { task: Task }) {
+export function AskOwner({ task }: { task: Task }) {
   const m = useChange(remindOwner);
   const today = !!task.reminded_at && Date.now() - Date.parse(task.reminded_at) < 24 * 60 * 60 * 1000;
   return <div className={s.act}><button type="button" className={s.btn} disabled={today || m.isPending} onClick={() => m.mutate(task.id)}>Request from owner</button>
@@ -209,8 +220,8 @@ function AskOwner({ task }: { task: Task }) {
 function TaskForm({ issue }: { issue: Issue }) {
   const m = useChange(addTask);
   return (
-    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner: field(e, "owner"), due: field(e, "due") || null }); }}>
-      <label>Owner<input name="owner" maxLength={200} placeholder="Who does it" /></label>
+    <form className={s.form} aria-label="Make a task" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, owner_id: field(e, "owner"), due: field(e, "due") || null }); }}>
+      <OwnerPicker name="owner" />
       <label>Due<input name="due" type="date" defaultValue={inDays(14)} /></label>
       <button className={s.btn} disabled={m.isPending}>Make a task</button>
       <Failed error={m.error} />
@@ -218,7 +229,7 @@ function TaskForm({ issue }: { issue: Issue }) {
   );
 }
 
-function AttestForm({ id }: { id: string }) {
+export function AttestForm({ id }: { id: string }) {
   const m = useChange(attest);
   return (
     <form className={s.form} aria-label="Attest" onSubmit={e => { e.preventDefault(); m.mutate({ id, note: field(e, "note") }); }}>
@@ -233,9 +244,9 @@ function AttestForm({ id }: { id: string }) {
 function RiskForm({ issue }: { issue: Issue }) {
   const m = useChange(acceptRisk);
   return (
-    <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
+    <form className={s.form} aria-label="Accept as a risk" onSubmit={e => { e.preventDefault(); m.mutate({ check: issue.check, target: issue.target, reason: field(e, "reason"), owner_id: field(e, "risk-owner"), expires: field(e, "expires") }); }}>
       <label className={s.wide}>Why the company accepts it<textarea name="reason" required maxLength={2000} rows={2} /></label>
-      <label>Owner<input name="risk-owner" required maxLength={200} /></label>
+      <OwnerPicker name="risk-owner" />
       <label>Ends<input name="expires" type="date" required defaultValue={inDays(90)} /></label>
       <button className={s.btn} disabled={m.isPending}>Accept as a risk</button>
       <Failed error={m.error} />
@@ -249,7 +260,7 @@ function RiskRow({ risk: r }: { risk: ProcessView["risks"][number] }) {
   const [asked, setAsked] = useState(false);
   return (
     <li className={s.risk}>
-      <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
+      <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {madeBy(r.created_by)} on {when(r.created_at)}.{r.ended_at && ` Ended by ${madeBy(r.ended_by)} on ${when(r.ended_at)}.`}</span></div>
       <span className={s.badge} data-g={r.active ? "risk" : undefined}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
       {admin && r.active && <button type="button" className={s.btn} onClick={() => { end.reset(); setAsked(true); }}>End</button>}
       {asked && r.active && <ReviewSheet title={`End the accepted risk "${r.title}"?`} busy={end.isPending} confirmLabel="End it" cancelLabel="Keep it" danger
@@ -283,7 +294,8 @@ export function ScanPage({ id }: { id: string }) {
       </section>
       {x.facts.unread && <div className={s.alert}><div><b>The facts could not be read</b>{x.facts.unread}</div></div>}
       <section className={`${s.island} ${s.card}`}><h3>Results</h3>
-        <ul className={s.plain}>{x.results.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.status === "pass" ? "done" : r.status === "unread" ? "warn" : r.severity === "blocker" ? "blocks" : "warn"}>{r.status === "pass" ? "Passed" : r.status === "unread" ? "Not checked" : "Failed"}</span><span><b>{r.title}</b><br /><span className={s.hint}>{r.found}</span></span><ControlLinks ids={r.controls} /></li>)}</ul>
+        <ul className={s.plain}>{x.results.filter(r => r.status !== "pass").map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.status === "pass" ? "done" : r.status === "unread" ? "warn" : r.severity === "blocker" ? "blocks" : "warn"}>{r.status === "pass" ? "Passed" : r.status === "unread" ? "Not checked" : "Failed"}</span><span><b>{r.title}</b><br /><span className={s.hint}>{r.found}</span></span><ControlLinks ids={r.controls} /></li>)}</ul>
+        <PassedList rows={x.results.filter(r => r.status === "pass").map(r => ({ key: `${r.check}:${r.target ?? ""}`, title: r.title, found: r.found, controls: r.controls }))} />
       </section>
       {facts.length > 0 && <section className={`${s.island} ${s.card}`}><h3>What OmniKrux said about itself</h3>
         <ul className={s.plain}>{facts.map(f => <li key={f.id} className={s.li}><span className={s.id}>{f.id}</span><span>{f.title}</span><span className={s.r}>{typeof f.value === "string" ? f.value : JSON.stringify(f.value)}</span></li>)}</ul>

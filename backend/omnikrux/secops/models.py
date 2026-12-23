@@ -104,6 +104,8 @@ class Finding(Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)  # the person (X158)
+    owner_by: Mapped[str | None] = mapped_column(String, nullable=True)  # who gave it
     due: Mapped[date | None] = mapped_column(Date, nullable=True)
     accept_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     accept_until: Mapped[date | None] = mapped_column(Date, nullable=True)

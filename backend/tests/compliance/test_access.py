@@ -302,10 +302,18 @@ async def test_an_admin_links_a_subject_and_sets_the_prefix(comp, app_for):
     assert (await admin.post("/api/compliance/access/links", json=no_owner)).status_code == 422
     unknown = body | {"subject": "User:nobody"}
     assert (await admin.post("/api/compliance/access/links", json=unknown)).status_code == 404
+    stranger = body | {"person": None, "service": True, "owner_id": "u-nobody"}
+    assert (await admin.post("/api/compliance/access/links", json=stranger)).status_code == 422
+    by_id = body | {"person": None, "service": True, "owner_id": "u-bob"}
+    assert (await admin.post("/api/compliance/access/links", json=by_id)).status_code == 204
+    view = (await admin.get("/api/compliance/access")).json()
+    assert [r["owner"] for r in view["services"] if r["subject"]["name"] == "eve@x.io"] == [
+        "Bob Builder"
+    ]
     view = (await admin.get("/api/compliance/access")).json()
     assert view["unmatched"] == [] and "d:oid-bo" in view["leavers"]
     actions = [r["action"] for r in comp.hub.audit]
-    assert actions.count("compliance_access_link") == 1 and "compliance_access_prefix" in actions
+    assert actions.count("compliance_access_link") == 2 and "compliance_access_prefix" in actions
 
 
 async def test_a_review_runs_from_start_to_evidence(comp, app_for):

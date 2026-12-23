@@ -29,6 +29,7 @@ import { labelNames } from "../dashboards/api";
 import { TimeRangePicker } from "../dashboards/page/TimeRangePicker";
 import type { DashboardOwner } from "../dashboards/runPanel";
 import type { PanelSpec, TimeSpec } from "../dashboards/schema";
+import { zoomedTime } from "../dashboards/zoom";
 import { resolveTime, timeLabel, TIME_PRESETS } from "../dashboards/time";
 import { readRecent } from "../home/recent";
 import type { MonitoringPageProps } from "../MonitoringApp";
@@ -618,6 +619,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     if (range === null) { setWindowSel(null); return; }
     setWindowSel({ key: linesFor, range });
   }, [linesFor]);
+  const zoomToWindow = () => {
+    if (chosen) setTime(zoomedTime(chosen).time);
+    setWindowSel(null);
+  };
   const showAllLines = () => {
     // Show all leaves with the click: the keyboard goes to the chart, never <body>.
     (chartTarget() ?? linesHeading.current)?.focus({ preventScroll: true });
@@ -908,7 +913,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
                 example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onZoom={zoomToWindow} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} />
               </div>
             )}
           </div>

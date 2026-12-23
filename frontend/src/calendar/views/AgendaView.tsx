@@ -5,7 +5,7 @@ const label = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("
 
 /** A plain list of the days that have something on them. */
 export default function AgendaView({ d, days }: { d: ViewData; days: string[] }) {
-  const filled = days.map(day => ({ day, it: dayItems(d, day) })).filter(({ it }) => it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length > 0);
+  const filled = days.map(day => ({ day, it: dayItems(d, day) })).filter(({ it }) => it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length > 0);
   // A search that found nothing is said above the views.
   if (filled.length === 0) return d.query.trim() ? null : <p className={styles.hint}>Nothing on the calendar for these days.</p>;
   return (

@@ -11,12 +11,13 @@ import { ControlStatus, controlState, stateWord } from "./Readiness";
 import { useInstalled } from "../features/shell/installedApps";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
+import { TaskPage } from "./TaskPage";
 import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
 
 type Framework = "all" | "iso" | "soc2";
 const FRAMEWORKS: { id: Framework; label: string }[] = [{ id: "all", label: "All controls" }, { id: "iso", label: "ISO 27001" }, { id: "soc2", label: "SOC 2" }];
 
-const PLAIN = ["mine", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, SUMMARY, ...ACCESS] as const;
+const PLAIN = ["mine", "task", "risks", "policies", "records", "soa", "evidence", "audits", ...SECURITY, SUMMARY, ...ACCESS] as const;
 type Page = { page: "overview" | "controls" | (typeof PLAIN)[number]; id?: string } | { page: "control" | "scan"; id: string };
 function pageOf(hash: string): Page {
   const m = /^#\/compliance\/([a-z]+)(?:\/([^/?]+))?/.exec(hash);
@@ -39,21 +40,28 @@ const title = <h1 className={s.sr}>Compliance</h1>;
 // The company's records that have no page of their own.
 const OWN_PAGE = new Set(["risk", "audit-period", "soa"]);
 
-export default function ComplianceApp() {
-  const me = useMe();
-  const viewer = useCan("compliance", "viewer");
-  // A Member has only their own tasks: no menu, and nothing else is asked for.
-  if (!viewer) return <div className={s.app}>{title}<div className={s.main}>{me.data ? <Mine /> : <p className={s.hint} role="status">Loading…</p>}</div></div>;
-  return <Full />;
-}
-
-function Full() {
+function useHash() {
   const [hash, setHash] = useState(() => location.hash);
   useEffect(() => {
     const on = () => setHash(location.hash);
     addEventListener("hashchange", on);
     return () => removeEventListener("hashchange", on);
   }, []);
+  return hash;
+}
+
+export default function ComplianceApp() {
+  const me = useMe();
+  const viewer = useCan("compliance", "viewer");
+  // A Member has only their own tasks: no menu, and nothing else is asked for.
+  const hash = useHash();
+  const task = /^#\/compliance\/task\/([^/?]+)/.exec(hash);
+  if (!viewer) return <div className={s.app}>{title}<div className={s.main}>{!me.data ? <p className={s.hint} role="status">Loading…</p> : task ? <TaskPage id={decodeURIComponent(task[1])} /> : <Mine />}</div></div>;
+  return <Full />;
+}
+
+function Full() {
+  const hash = useHash();
   const library = useLibrary();
   const auditor = useCan("compliance", "auditor");
   const operator = useCan("compliance", "operator");
@@ -73,10 +81,10 @@ function Full() {
     <div className={s.app}>
       {title}
       <div className={s.body}>
-        <PageTabs label="Compliance sections" current={at.page === "scan" ? "overview" : at.page === "control" ? "controls" : at.page} groups={groups} />
+        <PageTabs label="Compliance sections" current={at.page === "scan" ? "overview" : at.page === "control" ? "controls" : at.page === "task" ? "mine" : at.page} groups={groups} />
         <div className={s.main}>
           {at.page === "overview" ? <Overview /> : at.page === "risks" ? <><Records title="Risks" only={id => id === "risk"} /><Risks /></>
-            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine />
+            : at.page === "records" ? <Records title="Records" only={id => !OWN_PAGE.has(id)} /> : at.page === "policies" ? <Policies key={at.id} open={at.id} /> : at.page === "mine" ? <Mine /> : at.page === "task" ? <TaskPage id={at.id ?? ""} />
             : at.page === "scan" ? <ScanPage id={at.id} /> : isSecurity(at.page) ? <Security page={at.page} /> : isAccess(at.page) ? <Access page={at.page} /> : library.isError ? (
             <div className={s.alert} role="alert"><div><b>The controls could not be loaded</b>{failure(library.error)}</div><button type="button" className={s.btn} onClick={() => void library.refetch()}>Try again</button></div>
           ) : !library.data ? (

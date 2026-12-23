@@ -48,6 +48,12 @@ class FakeHub:
     alerting: dict | tuple | None = None
     on_call: dict | tuple | None = None
     secops: dict | tuple | None = None  # the relay to Security's evidence; None: not installed
+    team: list[dict] = field(default_factory=lambda: [
+        {"id": "u-ada", "name": "Ada Admin", "email": "ada@example.com"},
+        {"id": "u-bob", "name": "Bob Builder", "email": "bob@example.com"},
+        {"id": "u-bo2", "name": "Bob Builder", "email": "bob2@example.com"},
+    ])  # GET /internal/team, who can be given work  # fmt: skip
+    team_down: bool = False
 
     def now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -74,6 +80,12 @@ class FakeHub:
         @api.get("/internal/clusters")
         async def clusters() -> list[dict]:
             return hub.clusters
+
+        @api.get("/internal/team")
+        async def team() -> dict:
+            if hub.team_down:
+                raise HTTPException(503)
+            return {"people": hub.team}
 
         @api.get("/internal/compliance")
         async def compliance(request: Request) -> dict:

@@ -4,7 +4,7 @@ answer is said so, never shown as having nothing."""
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import aiohttp
@@ -56,6 +56,30 @@ class AgendaItem(_Strict):
     shared: bool = False
 
 
+class WorkOwner(_Strict):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class WorkItem(_Strict):
+    """A task a person owns or gave to someone, as Calendar's board and days show it (X158)."""
+
+    id: str = Field(min_length=1, max_length=200)
+    app: Literal["compliance", "secops"]
+    title: str = Field(min_length=1, max_length=200)
+    detail: str | None = Field(default=None, max_length=300)
+    due: date | None = None
+    state: Literal["open", "done"]
+    owner: WorkOwner
+    mine: bool
+    link: str = Field(pattern=LINK)
+
+
+class WorkAnswer(_Strict):
+    items: list[WorkItem] = Field(max_length=MOST_ITEMS)
+    partial: list[Gap] = Field(default=[], max_length=20)
+
+
 class RelatedItem(_Strict):
     id: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=200)
@@ -98,6 +122,7 @@ ANSWERS: dict[str, type[_Strict]] = {
     "agenda": AgendaAnswer,
     "search": SearchAnswer,
     "related": RelatedAnswer,
+    "work": WorkAnswer,
 }
 # The names each kind of object is asked by (the X71 contract).
 RELATED_NAMES = {
@@ -204,6 +229,13 @@ async def agenda(
         raise HTTPException(400, {"code": "bad_range", "message": message})
     query = {"start": start.isoformat(), "end": end.isoformat()}
     return await ask(request, "agenda", query)
+
+
+@router.get("/api/hub/across/work")
+async def work(request: Request) -> dict[str, Any]:
+    """What the person owns and what they gave to others, from every app that hands out work.
+    Each app answers only with what this person may open."""
+    return await ask(request, "work")
 
 
 @router.get("/api/hub/across/related")

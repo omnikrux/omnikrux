@@ -92,14 +92,14 @@ async def test_a_task_closes_when_its_check_passes(comp, app_for):
     await admin.post("/api/compliance/scans")
     due = (today() + timedelta(days=7)).isoformat()
     made = await operator.post(
-        "/api/compliance/tasks", json={"check": "H12", "owner": "Platform", "due": due}
+        "/api/compliance/tasks", json={"check": "H12", "owner_id": "u-bob", "due": due}
     )
     assert made.status_code == 200, made.text
     assert comp.hub.audit[-1]["action"] == "compliance_task_add"
     again = await operator.post("/api/compliance/tasks", json={"check": "H12"})
     assert again.status_code == 409
     view = (await admin.get("/api/compliance/process")).json()
-    assert issue(view, "H12")["task"]["owner"] == "Platform"
+    assert issue(view, "H12")["task"]["owner"] == "Bob Builder"
     # not attestable: OmniKrux checks it itself
     refused = await admin.post(
         f"/api/compliance/tasks/{made.json()['id']}/attest", json={"note": "done"}
@@ -153,11 +153,16 @@ async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app
     admin = await app_for()
     await admin.post("/api/compliance/scans")
     expires = (today() + timedelta(days=90)).isoformat()
-    body = {"check": "H13", "reason": "Backups start with B1.", "owner": "CTO", "expires": expires}
+    body = {
+        "check": "H13",
+        "reason": "Backups start with B1.",
+        "owner_id": "u-bob",
+        "expires": expires,
+    }
     assert (
         await (await app_for("operator")).post("/api/compliance/risks", json=body)
     ).status_code == 403
-    for bad in ({"reason": " "}, {"owner": ""}, {"expires": today().isoformat()},
+    for bad in ({"reason": " "}, {"owner_id": ""}, {"expires": today().isoformat()},
                 {"expires": (today() + timedelta(days=400)).isoformat()}):  # fmt: skip
         assert (await admin.post("/api/compliance/risks", json=body | bad)).status_code == 422, bad
     risk = await admin.post("/api/compliance/risks", json=body)
@@ -168,7 +173,7 @@ async def test_an_accepted_risk_leaves_the_open_blockers_until_it_ends(comp, app
     assert (await admin.post("/api/compliance/risks", json=body)).status_code == 409
     view = (await admin.get("/api/compliance/process")).json()
     assert view["open_blockers"] == 5
-    assert issue(view, "H13")["risk"]["owner"] == "CTO"
+    assert issue(view, "H13")["risk"]["owner"] == "Bob Builder"
     assert view["risks"][0]["active"] is True
 
     ended = await admin.post(f"/api/compliance/risks/{risk.json()['id']}/end")
@@ -243,7 +248,7 @@ async def test_each_role_may_do_only_its_part(comp, app_for):
     risk = {
         "check": "H8",
         "reason": "r",
-        "owner": "o",
+        "owner_id": "u-bob",
         "expires": (today() + timedelta(days=30)).isoformat(),
     }
     writes = [
@@ -275,7 +280,10 @@ async def test_no_audit_no_change_for_every_write(comp, app_for):
         ("/api/compliance/scans", None),
         ("/api/compliance/tasks", {"check": "H1"}),
         (f"/api/compliance/tasks/{task['id']}/attest", {"note": "n"}),
-        ("/api/compliance/risks", {"check": "H8", "reason": "r", "owner": "o", "expires": expires}),
+        (
+            "/api/compliance/risks",
+            {"check": "H8", "reason": "r", "owner_id": "u-bob", "expires": expires},
+        ),
         ("/api/compliance/on", None),
     ]:
         assert (await admin.post(path, json=body)).status_code == 503, path
@@ -349,7 +357,7 @@ async def test_an_accepted_risk_lets_compliance_mode_turn_on(comp, app_for):
     facts_are(comp, with_ready("checks", "sso", False))
     await admin.post("/api/compliance/scans")
     expires = (today() + timedelta(days=30)).isoformat()
-    risk = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
+    risk = {"check": "H1", "reason": "SSO next quarter", "owner_id": "u-bob", "expires": expires}
     assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 200
     assert (await admin.post("/api/compliance/on")).status_code == 200
 
@@ -376,7 +384,7 @@ async def test_unread_facts_take_no_task_or_risk_and_never_turn_on(comp, app_for
     facts_are(comp, OUTAGE)
     await admin.post("/api/compliance/scans")
     expires = (today() + timedelta(days=30)).isoformat()
-    risk = {"check": "HUB", "reason": "r", "owner": "o", "expires": expires}
+    risk = {"check": "HUB", "reason": "r", "owner_id": "u-bob", "expires": expires}
     assert (await admin.post("/api/compliance/risks", json=risk)).status_code == 409
     assert (await admin.post("/api/compliance/tasks", json={"check": "HUB"})).status_code == 409
     answer = await admin.post("/api/compliance/on")
@@ -390,7 +398,7 @@ async def test_a_risk_that_ends_while_on_raises_its_blocker_as_new(comp, app_for
     facts_are(comp, with_ready("checks", "sso", False))
     await admin.post("/api/compliance/scans")
     expires = (today() + timedelta(days=30)).isoformat()
-    body = {"check": "H1", "reason": "SSO next quarter", "owner": "IT", "expires": expires}
+    body = {"check": "H1", "reason": "SSO next quarter", "owner_id": "u-bob", "expires": expires}
     risk = (await admin.post("/api/compliance/risks", json=body)).json()
     assert (await admin.post("/api/compliance/on")).status_code == 200
     assert comp.hub.notices == []

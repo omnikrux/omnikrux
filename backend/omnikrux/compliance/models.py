@@ -39,6 +39,7 @@ class Task(Base):
     target: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str] = mapped_column(String)
     owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)  # a person in OmniKrux
     due: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     created_by: Mapped[str] = mapped_column(String)
@@ -58,6 +59,7 @@ class Risk(Base):
     title: Mapped[str] = mapped_column(String)
     reason: Mapped[str] = mapped_column(Text)
     owner: Mapped[str] = mapped_column(String)
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)
     expires: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     created_by: Mapped[str] = mapped_column(String)
@@ -88,6 +90,7 @@ class Policy(Base):
     controls: Mapped[list | None] = mapped_column(JSON, nullable=True)
     draft: Mapped[str] = mapped_column(Text)
     owner: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String, nullable=True)
     review_due: Mapped[date | None] = mapped_column(Date, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_by: Mapped[str] = mapped_column(String)

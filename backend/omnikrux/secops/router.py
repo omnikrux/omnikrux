@@ -15,7 +15,7 @@ GET    /repos                          the repos in scope, with state and score 
 GET    /pipelines, /pipelines/detail, /not-checked   run history and parts not checked (pipelines.py)
 GET    /findings?status=&repo_id=&area=&severity=   worst first; status defaults to open
 GET    /findings/{id}                  one finding with its edits, steps and latest fix PR
-PATCH  /findings/{id} {owner}          set or clear the owner
+PATCH  /findings/{id} {owner_id, due}  set or clear the owner (a person's id) and the due date
 POST   /findings/{id}/accept {reason, until}   accepted until that day (at most a year)
 POST   /findings/{id}/reopen           ends an acceptance
 GET    /checks                         every check, with where it is turned off
@@ -36,9 +36,11 @@ from sqlalchemy import func, select
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.secops import reads, rules, scanner
+from omnikrux.secops.detections.store import HIDDEN_FIELDS
 from omnikrux.secops.models import (
     CheckOff,
     Connection,
+    Detection,
     Finding,
     Fix,
     Gap,
@@ -52,6 +54,7 @@ from omnikrux.secops.models import (
 from omnikrux.secops.rules.base import mask
 from omnikrux.security.identity import can, identity_of, role_check
 from omnikrux.stamp import check, guard, stamp
+from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
 ACCEPT_DAYS = 365
@@ -400,7 +403,16 @@ def names_hidden(request: Request) -> bool:
     return not can(identity_of(request), "secops", "operator")
 
 
-NAME_KEYS = ("owner", "accepted_by", "created_by", "started_by", "opened_by", "by")
+NAME_KEYS = (
+    "owner",
+    "owner_id",
+    "owner_by",
+    "accepted_by",
+    "created_by",
+    "started_by",
+    "opened_by",
+    "by",
+)
 
 
 def strip_names(node):
@@ -464,7 +476,7 @@ def finding_out(
                                               "url": repo.url,
                                               "default_branch": repo.default_branch},
            "target": {"kind": f.target_kind, **f.target}, "place": f.place, "path": f.path, "line": f.line,
-           "status": f.status, "owner": f.owner,
+           "status": f.status, "owner": f.owner, "owner_id": f.owner_id, "owner_by": f.owner_by,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
            "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,
@@ -562,9 +574,32 @@ async def latest_fix(session, finding_id: str) -> Fix | None:
     return (await session.scalars(query.limit(1))).first()
 
 
+async def found_of(session, f: Finding, hide: bool, evidence: str) -> dict:
+    """What was found, always in words: a detection's real event as named fields (the ones a
+    Viewer may not read are marked as hidden, not dropped), else the check's own evidence."""
+    d = (
+        await session.get(Detection, f.target.get("detection_id"))
+        if f.target.get("detection_id")
+        else None
+    )
+    if d is not None:
+        rows = [{"name": k, "value": None if hide and k in HIDDEN_FIELDS else str(v),
+                 "masked": hide and k in HIDDEN_FIELDS or v == "[hidden]"}
+                for k, v in d.fields.items()]  # fmt: skip
+        if rows:
+            return {"kind": "event", "fields": rows, "time": iso(d.time), "rule": d.rule_id}
+    if evidence.strip():
+        return {"kind": "text", "text": evidence}
+    return {
+        "kind": "none",
+        "text": "This check keeps no more detail than the title and place above.",
+    }
+
+
 async def full_finding(session, f: Finding, hide: bool = False) -> dict:
     fix = await latest_fix(session, f.id)
-    return finding_out(f, await session.get(Repo, f.repo_id), fix, True, hide)
+    out = finding_out(f, await session.get(Repo, f.repo_id), fix, True, hide)
+    return out | {"found": await found_of(session, f, hide, out["evidence"])}
 
 
 @router.get("/identity")
@@ -622,20 +657,34 @@ async def finding(finding_id: str, request: Request) -> dict:
 
 
 class OwnerIn(BaseModel):
-    owner: Annotated[str, Field(max_length=200)] | None
+    """What is sent is what changes: no `owner_id` leaves the owner, `null` clears it."""
+
+    owner_id: Annotated[str, Field(max_length=64)] | None = None
+    due: date | None = None
 
 
 @router.patch("/findings/{finding_id}", dependencies=WRITE)
 async def set_owner(finding_id: str, body: OwnerIn, request: Request) -> dict:
-    async with request.app.state.sessionmaker() as session:
+    state, sent = request.app.state, body.model_fields_set
+    async with state.sessionmaker() as session:
         f = await finding_or_404(session, finding_id)
-        f.owner = (body.owner or "").strip() or None
+        if "owner_id" in sent:
+            owner_id, owner = await resolve(state.hub, body.owner_id)
+        else:
+            owner_id, owner = f.owner_id, f.owner
+        if "due" in sent and body.due and body.due != f.due and body.due < state.clock().date():
+            raise fail(422, "due_past", "The due date is in the past.")
 
         async def work():
+            if "owner_id" in sent:
+                f.owner_id, f.owner = owner_id, owner
+                f.owner_by = identity_of(request).person if owner_id else None
+            if "due" in sent:
+                f.due = body.due
             await session.commit()
 
         await audited(request, "secops_owner_set", "finding", f.title,
-                      {"finding": f.id, "owner": f.owner}, work)  # fmt: skip
+                      {"finding": f.id, "owner": owner, "due": iso(body.due if "due" in sent else f.due)}, work)  # fmt: skip
         return await full_finding(session, f)
 
 

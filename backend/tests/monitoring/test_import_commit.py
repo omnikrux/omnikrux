@@ -552,6 +552,8 @@ async def test_group_export_into_a_new_group(monitoring_app, two_projects_on_one
     assert sorted(groups["Production"]["project_ids"]) == sorted([two.a, two.b])
     [made] = result["dashboards"]
     assert (made["owner_kind"], made["owner_id"], made["title"]) == ("group", gid, "Fleet")
+    for kind, id in (("group", gid), ("dashboard", made["id"])):
+        assert (await http.get(f"{API}/made/{kind}/{id}")).json()["made_by"] == "local"
     records = await monitoring_records(http)
     [added] = [r for r in records if r["action"] == "group_add" and r["name"] == "Production"]
     assert added["details"] == {"projects": ["Team A", "Team B"]}
@@ -570,6 +572,7 @@ async def test_import_from_a_grafana_instance(monitoring_app, linked_project, fa
         "cl-ov": grafana_entry(load("gridpos_v39_objects"), folder="Platform"),
     }
     g = await saved_grafana(http, fake_grafana_auth.url)
+    assert (await http.get(f"{API}/made/grafana/{g['id']}")).json()["made_by"] == "local"
     input = grafana_input(["api-lat", "cl-ov"], grafana_id=g["id"])
     to = target("project", linked_project.project_id)
     p = await preview(http, input, to)

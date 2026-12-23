@@ -32,7 +32,7 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
         versions = await isms.published(session)
         acks = {(a.item, a.version, a.person_id) for a in await session.scalars(select(Ack))}
         late = await session.scalars(select(Task).where(Task.done_at.is_(None), Task.due < today))
-        owners = [(t.id, t.owner.strip()) for t in late if (t.owner or "").strip()]
+        owners = [(t.id, t.owner.strip(), t.owner_id) for t in late if (t.owner or "").strip()]
     wanted = [
         v for i, v in versions.items() if i in docs and i != isms.DESCRIPTION.id
     ]  # fmt: skip
@@ -46,9 +46,9 @@ async def waiting(state: Any) -> dict[tuple[str, str], str] | None:
     by_name = {
         n.casefold(): u["id"] for u in users.values() for n in (u.get("name"), u.get("email")) if n
     }
-    for task, owner in owners:
-        person = by_name.get(owner.casefold())
-        name = (users[person]["name"] if person else None) or owner
+    for task, owner, owner_id in owners:
+        person = owner_id or by_name.get(owner.casefold())
+        name = (users.get(person, {}).get("name") if person else None) or owner
         out[person or f"owner:{owner.casefold()}", f"task:{task}"] = name
     return out
 

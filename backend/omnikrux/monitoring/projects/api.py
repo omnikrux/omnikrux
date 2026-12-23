@@ -32,6 +32,7 @@ from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.dashboards.ready_made import TITLES, project_ready_keys, ready_id
 from omnikrux.monitoring.dashboards.schema import OwnerKind
 from omnikrux.monitoring.dashboards.store import DashboardRef
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.models import AlertRuleRow, DashboardRow, utc
 from omnikrux.monitoring.projects.store import SetupLink
 from omnikrux.monitoring.projects.types import (
@@ -943,6 +944,7 @@ async def add_group(body: GroupIn, request: Request) -> GroupOut:
         await finish_change(request, record, False, GROUP_NOT_SAVED)
         raise
     await finish_change(request, record, True)
+    await made(request, "group", group.id)
     return _group_out(group, await _project_names(services))
 
 
@@ -1140,5 +1142,9 @@ async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
         await _finish_all(request, records, False, PROJECT_NOT_SAVED)
         raise
     await _finish_all(request, records, True)
+    await made(request, "project", project.id)
+    for source in await services.sources.list():
+        if source.created_by_project_id == project.id:
+            await made(request, "source", source.id)
     await _reconcile(services, "project", project.id)
     return await _project_out(request, project)

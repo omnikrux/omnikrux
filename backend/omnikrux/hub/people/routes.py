@@ -61,6 +61,7 @@ from omnikrux.security.identity import (
     signed_out,
 )
 from omnikrux.stamp import check, guard, stamp
+from omnikrux.team import shown
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -911,6 +912,16 @@ async def list_people(request: Request) -> dict[str, Any]:
         u if admin else u | {"email": None} for u in await people.users() if u["kind"] != "removed"
     ]
     return {"users": users, "grants": await people.grants()}
+
+
+@router.get("/api/hub/team")
+async def team(request: Request) -> dict[str, Any]:
+    """Who a task or a finding can be given to: id and name of everyone not removed, for any
+    signed-in person. A name that is an address shows as the part before the "@"."""
+    return {"people": [
+        {"id": u["id"], "name": shown(u["name"], u["email"])}
+        for u in await _people(request).users() if u["kind"] != "removed"
+    ]}  # fmt: skip
 
 
 def _admins(users: list[dict[str, Any]], grants: list[dict[str, Any]]) -> set[str]:

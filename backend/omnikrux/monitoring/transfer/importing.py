@@ -39,6 +39,7 @@ from omnikrux.monitoring.dashboards.schema import (
 from omnikrux.monitoring.dashboards.source_fill import fill_all
 from omnikrux.monitoring.dashboards.store import MAX_TITLE, title_key
 from omnikrux.monitoring.dashboards.writes import SyncFailed, reconcile_alerts
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.models import GrafanaRow, lock_first, now
 from omnikrux.monitoring.projects.api import CHOSEN_PROJECT_GONE, new_group_checked
 from omnikrux.monitoring.projects.types import UnknownGroup, UnknownProject
@@ -1151,6 +1152,12 @@ async def _write(
         raise TransferError(500, "not_imported", NOT_IMPORTED) from None
     for record in records:
         await finish_change(request, record, True)
+    for _, record in created:
+        await made(request, "dashboard", record.id)
+    if new_group is not None:
+        await made(request, "group", owner_id)
+    if new_grafana is not None and grafana_id is not None:
+        await made(request, "grafana", grafana_id)
     changes: list[AlertChangeOut] = []
     warnings: list[str] = []
     for _, record in created:

@@ -541,10 +541,16 @@ export default function TimeSeriesChart({
   const label = `${panel.title}: ${series.length} series.${latest.length > 0 ? ` Latest: ${latest.join(", ")}${leftOut > 0 ? `, and ${leftOut} more` : ""}.` : ""}${chosenText}`;
 
   // The band: the drag in progress, else the keys' band, else the selection (over the full range).
-  let band: { left: number; width: number } | null = null;
+  let band: { left: number; width: number; words?: string } | null = null;
   if (frame && span > 0) {
     const px = (t: number) => Math.min(frame.plot.w, Math.max(0, ((t - range.start) / span) * frame.plot.w));
-    if (drag) band = { left: Math.min(drag.from, drag.to), width: Math.abs(drag.to - drag.from) };
+    if (drag) {
+      const left = Math.min(drag.from, drag.to);
+      const width = Math.abs(drag.to - drag.from);
+      const at = (x: number) => range.start + (x / drag.width) * span;
+      // While dragging, the zone says where it starts and ends.
+      band = { left, width, words: width >= CLICK_PX ? `${formatTooltipTime(at(left))} to ${formatTooltipTime(at(left + width))}` : undefined };
+    }
     else if (keyBand && samples.length > 0) {
       const a = px(samples[Math.min(keyBand.anchor, keyBand.head)]);
       band = { left: a, width: px(samples[Math.max(keyBand.anchor, keyBand.head)]) - a };
@@ -620,7 +626,15 @@ export default function TimeSeriesChart({
           <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" />
           {band && frame ? (
             <div className={styles.band} data-chart-band="" aria-hidden="true"
-              style={{ left: frame.plot.x + band.left, top: frame.plot.y, width: Math.max(1, band.width), height: frame.plot.h }} />
+              style={{ left: frame.plot.x + band.left, top: frame.plot.y, width: Math.max(1, band.width), height: frame.plot.h }}>
+            </div>
+          ) : null}
+          {band?.words && frame ? (
+            // Kept apart from the band so it can be pulled inside the chart at either edge.
+            <span className={styles.bandWords} aria-hidden="true"
+              style={{ left: `clamp(110px, ${frame.plot.x + band.left + band.width / 2}px, calc(100% - 110px))`, top: frame.plot.y + 2 }}>
+              {band.words}
+            </span>
           ) : null}
           {onSelect && frame ? (
             <div

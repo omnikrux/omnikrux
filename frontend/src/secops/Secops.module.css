@@ -200,3 +200,7 @@ p.tiny + button { margin-top: 8px; }
   .app label:has(> input[type="checkbox"]) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; }
   .app input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
 }
+
+.found { display: grid; grid-template-columns: minmax(8em, max-content) minmax(0, 1fr); gap: 4px 16px; margin: 0; padding: 10px 12px; border: 1px solid var(--okx-border); border-radius: var(--okx-radius-md); background: var(--okx-bg); font-size: 13px; }
+.found dt { color: var(--okx-text-faint); }
+.found dd { margin: 0; font-family: var(--okx-font-code); overflow-wrap: anywhere; white-space: pre-wrap; }

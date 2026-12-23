@@ -24,6 +24,10 @@ class FakeHub:
     wazuh: dict[str, dict] = field(default_factory=dict)  # Kubernetes wazuh route to its answer
     machines: dict | None = None  # Cloud's machines read; None means the app is not installed
     agents_plan: dict = field(default_factory=dict)  # Cloud's answer to an agent plan
+    team: list[dict] = field(default_factory=lambda: [
+        {"id": "u-bob", "name": "Bob Builder", "email": "bob@example.com"},
+        {"id": "u-ada", "name": "Ada Admin", "email": "ada@example.com"},
+    ])  # GET /internal/team  # fmt: skip
     calls: list[dict] = field(default_factory=list)  # relayed POSTs: path, body, identity header
 
     def app(self) -> FastAPI:
@@ -57,6 +61,10 @@ class FakeHub:
         @api.get("/internal/clusters")
         async def clusters() -> list[dict]:
             return hub.clusters
+
+        @api.get("/internal/team")
+        async def team() -> dict:
+            return {"people": hub.team}
 
         @api.get("/internal/secops/people")
         async def people() -> dict:

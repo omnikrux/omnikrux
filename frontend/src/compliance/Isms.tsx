@@ -1,5 +1,7 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
+import { taskHash } from "./TaskPage";
+import { OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
 import { Fragment, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ChangedNotice, GoneNotice, isChanged, isGone, useKept } from "../api/Changed";
 import { failure } from "../api/http";
@@ -8,6 +10,7 @@ import { ReviewSheet } from "../features/shell/ReviewSheet";
 import {
   acceptItem, addEvidence, deleteEvidence, deletePolicy, publishPolicy, savePolicy, saveRecord, useChannel, useCoverage, useDeleteRecord, useEvidenceFiles,
   useIsmsChange, useLibrary, useMine, useMyReviews, usePolicies, useRecordKinds, useRecords, type CountedOver, type EvidenceFile, type Library, type MyTasks, type Policy, type Rec, type RecordKind,
+  useProcess,
 } from "./api";
 import s from "./Compliance.module.css";
 import { MyReviews } from "./Access";
@@ -269,7 +272,7 @@ function NewPolicy() {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
-    save.mutate({ title: field(e, "title"), draft: field(e, "draft"), controls: picked(e), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => { form.reset(); if (row.current) row.current.open = false; } });
+    save.mutate({ title: field(e, "title"), draft: field(e, "draft"), controls: picked(e), owner_id: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => { form.reset(); if (row.current) row.current.open = false; } });
   };
   return (
     <>
@@ -280,7 +283,7 @@ function NewPolicy() {
             <label className={s.wide}>Title<input name="title" required maxLength={200} /></label>
             <label className={s.wide}>Text<textarea name="draft" required rows={10} maxLength={100000} /></label>
             <ControlPicker library={library.data} label="Controls it covers" />
-            <label>Owner<input name="owner" maxLength={200} /></label>
+            <OwnerPicker name="owner" optional />
             <label>Review by<input name="review_due" type="date" /></label>
             <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>Add the policy</button>
             <Failed error={save.error} />
@@ -333,7 +336,7 @@ function PolicyRow({ policy: p, people, open, gone, typed, onClose }: { policy: 
     const d = new FormData(f);
     const get = (k: string) => String(d.get(k) ?? "").trim();
     const named = own ? { title: get("title"), controls: d.getAll("controls").map(String) } : {};
-    save.mutate({ id: p.id, stamp, ...named, draft: get("draft"), owner: get("owner") || null, review_due: get("review_due") || null }, { onSuccess: r => { setDirty(edits.current !== at); setSeen(r.stamp); } });
+    save.mutate({ id: p.id, stamp, ...named, draft: get("draft"), ...ownerChange(f, "owner", p.owner_id), review_due: get("review_due") || null }, { onSuccess: r => { setDirty(edits.current !== at); setSeen(r.stamp); } });
   };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -358,7 +361,7 @@ function PolicyRow({ policy: p, people, open, gone, typed, onClose }: { policy: 
               {own && <label className={s.wide}>Title<input name="title" required maxLength={200} defaultValue={p.title} /></label>}
               {own && <ControlPicker library={own} label="Controls it covers" value={p.controls} />}
               <label className={s.wide}>Text<textarea name="draft" required rows={14} maxLength={100000} defaultValue={p.draft} /></label>
-              <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
+              <OwnerPicker name="owner" optional id={p.owner_id} current={p.owner} />
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
               <button className={s.btn} disabled={save.isPending || gone || isGone(changed)}>Save</button>
               {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending || gone} onClick={() => { save.reset(); publish.reset(); setFrozen({ draft: p.draft, stamp: seen }); setAsked("publish"); }}>Publish…</button>}
@@ -544,7 +547,7 @@ function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; 
     {DUE_GROUPS.map(([g, name]) => { const list = rows.filter(x => dueGroup(x.due) === g).sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "")); return list.length > 0 && (
       <div key={g} className={s.group}><h3>{name}<span>{list.length}</span></h3><ul className={s.list}>{list.map(x => (
         <li key={x.key} className={s.risk}>
-          <div><span className={s.kind}>{x.kind}</span> <b>{x.title}</b>
+          <div><span className={s.kind}>{x.kind}</span> {x.kind === "Scan task" ? <a href={taskHash(x.id)}><b>{x.title}</b></a> : <b>{x.title}</b>}
             {x.note && <p>{/^https?:\/\//.test(x.note) ? <a href={x.note} target="_blank" rel="noreferrer">{x.note}</a> : x.note}</p>}
             <div className={s.hint} data-late={g === "overdue" || undefined}>{!x.due ? "No date." : g === "overdue" ? `${since(x.due)}.` : `Due ${day(x.due)}.`}</div></div>
           {x.kind === "Training" ? <button type="button" className={s.btn} disabled={busy} onClick={() => done(x.id)}>I did this training</button>
@@ -558,13 +561,35 @@ function Work({ training, tasks, busy, done }: { training: MyTasks["training"]; 
   </>;
 }
 
+/** Every open task with its owner, for those who manage tasks (X158). */
+function Everyones() {
+  const q = useProcess();
+  return <Load q={q} what="The tasks">{() => {
+    const open = q.data!.tasks.filter(t => !t.done_at).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+    return open.length === 0 ? <p className={s.empty}>No task is open.</p> : <ul className={s.list}>{open.map(t => (
+      <li key={t.id} className={s.risk}>
+        <div><a href={taskHash(t.id)}><b>{t.title}</b></a>
+          <div className={s.hint} data-late={(t.due && dueGroup(t.due) === "overdue") || undefined}>{t.owner ? `Owner ${t.owner}.` : "No owner."} {!t.due ? "No date." : dueGroup(t.due) === "overdue" ? `${since(t.due)}.` : `Due ${day(t.due)}.`}</div></div>
+        <span />
+      </li>
+    ))}</ul>;
+  }}</Load>;
+}
+
 export function Mine() {
+  const manage = useCan("compliance", "operator");
+  const [everyone, setEveryone] = useState(false);
   const q = useMine();
   const reviews = useMyReviews();
   const accept = useIsmsChange(acceptItem);
   return (
     <section className={s.island} aria-labelledby="cmp-mine">
       <h2 id="cmp-mine" className={s.h2}>My tasks</h2>
+      {manage && <div role="group" aria-label="Whose tasks" className={s.act}>
+        <button type="button" className={s.btn} aria-pressed={!everyone} onClick={() => setEveryone(false)}>Mine</button>
+        <button type="button" className={s.btn} aria-pressed={everyone} onClick={() => setEveryone(true)}>Everyone's</button>
+      </div>}
+      {everyone && manage ? <Everyones /> : <>
       <Load q={q} what="Your tasks">{() => {
         const { policies, training, tasks } = q.data!;
         const open = policies.filter(p => !p.accepted).length + training.filter(t => !t.done).length + tasks.length
@@ -585,7 +610,7 @@ export function Mine() {
           <Failed error={reviews.error} />
           <MyReviews />
         </>;
-      }}</Load>
+      }}</Load></>}
     </section>
   );
 }

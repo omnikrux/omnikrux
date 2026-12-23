@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import styles from "../Calendar.module.css";
 import { longDay } from "../time";
 import { useNarrow } from "../useNarrow";
-import { AllDayCell, daysBetween, dayItems, EventChip, onCallLine, PtoChip, RotaNote, TaskChip, WindowChip, weekdayIndex, type ViewData } from "./items";
+import { AllDayCell, daysBetween, dayItems, EventChip, onCallLine, PtoChip, RotaNote, TaskChip, WindowChip, WorkChip, weekdayIndex, type ViewData } from "./items";
 
 const NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -30,6 +30,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
           ...it.freezes.map(w => <WindowChip key={w.id} d={d} w={w} />),
           ...it.allDay.map(e => <EventChip key={e.key} d={d} e={e} day={day} keys="days" drag />),
           ...it.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
+          ...it.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
           ...it.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />),
           ...it.timed.map(({ event, part }) => <EventChip key={`${event.key}-${part.top}`} d={d} e={event} timed keys="days" drag part={part} />),
         ];
@@ -73,7 +74,7 @@ export default function MonthView({ d, grid, month }: { d: ViewData; grid: strin
 /** A phone: one dot per event on a date grid, and the chosen day's events as a list under it. */
 function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[]; month: string; sel: string; onSel(day: string): void }) {
   const it = dayItems(d, sel, false);
-  const empty = it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length + it.pto.length === 0;
+  const empty = it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length + it.pto.length === 0;
   return (
     <div className={styles.phoneMonth}>
       <div className={styles.monthHead} aria-hidden="true">{NAMES.map(n => <span key={n}>{n[0]}</span>)}</div>
@@ -81,7 +82,7 @@ function PhoneMonth({ d, grid, month, sel, onSel }: { d: ViewData; grid: string[
         {grid.map(day => {
           const x = dayItems(d, day, false);
           const dots = [...x.allDay, ...x.timed.map(t => t.event)].slice(0, 3);
-          const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length;
+          const rest = x.allDay.length + x.timed.length - dots.length + x.tasks.length + x.work.length;
           return (
             <button key={day} type="button" role="gridcell" className={styles.dotCell} data-out={!day.startsWith(month)} data-today={day === d.today} aria-selected={day === sel} aria-label={`${longDay(day)}, ${x.allDay.length + x.timed.length} events${x.freezes.length ? ", a code freeze" : ""}${x.maint.length ? ", maintenance" : ""}`} onClick={() => onSel(day)}>
               <span className={styles.dotNum}>{Number(day.slice(8))}</span>

@@ -6,7 +6,7 @@ export type Counts = Record<Severity, number>;
 export type Finding = {
   id: string; severity: Severity; title: string; repo: string; path: string; line: number | null;
   status: string; openFor: string;
-  area?: string; owner?: string | null; namesHidden?: boolean;
+  area?: string; owner?: string | null; due?: string | null; namesHidden?: boolean;
   spot?: string; // the place inside the repo or cluster: the file and line, or the namespace and workload
   also?: { tool: string; rule: string; severity: Severity } | null; // the same problem, found by Trivy too
   ends?: string | null; // accepted until, or closed on
@@ -22,7 +22,10 @@ export type RepoScore = {
 /** One text replacement of a fix: old is empty when the file is created. */
 export type FixEdit = { path: string; old: string; new: string };
 
+/** What was found, always in words (X158): a detection's event as named fields, the check's own text, or why there is no more. */
+export type Found = { kind: "event"; fields: { name: string; value: string | null; masked: boolean }[]; time?: string | null; rule?: string | null } | { kind: "text" | "none"; text: string };
 export type FindingDetail = Finding & {
+  ownerId?: string | null; ownerBy?: string | null; found?: Found | null;
   platform: string; why: string; evidence: string; edits: FixEdit[]; steps: string;
   accepted?: { reason: string; until: string; by: string } | null; prRepo?: string;
   repoScore: number | null; fixPr: { number: string; url: string } | null;

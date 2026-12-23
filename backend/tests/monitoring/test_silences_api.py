@@ -76,11 +76,11 @@ async def test_silences_in_omnikrux_and_alertmanager(
         "source_id": am["id"],
         "source_name": "Main AM",
     }
-    assert (held["state"], held["affects"], held["created_by"]) == ("pending", None, "OmniKrux")
+    assert (held["state"], held["affects"], held["created_by"]) == ("pending", None, "local")
     [posted] = [r for r in fake_alertmanager.requests if r.method == "POST"]
     assert posted.path == "/api/v2/silences"
     sent = posted.json
-    assert sent["createdBy"] == "OmniKrux" and sent["comment"] == "Deploying the new API"
+    assert sent["createdBy"] == "local" and sent["comment"] == "Deploying the new API"
     assert sent["matchers"] == [
         {"name": "team", "value": "web|api", "isRegex": True, "isEqual": True},
         {"name": "env", "value": "dev", "isRegex": False, "isEqual": False},

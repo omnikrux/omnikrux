@@ -6,11 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from omnikrux import team
 from omnikrux.appkit import HubAnswered, HubUnreachable
 from omnikrux.audit.store import AuditUnavailable, actor_of, no_audit_message
 from omnikrux.compliance import checks, library, scan
 from omnikrux.compliance.models import Risk, Scan, Task, utc
 from omnikrux.security.identity import identity_of, role_check
+from omnikrux.team import resolve
 from omnikrux.web_security import is_cross_origin
 
 RISK_DAYS = 365  # an accepted risk is looked at again within a year
@@ -60,6 +62,7 @@ def _task(t: Task) -> dict:
         "target": t.target,
         "title": t.title,
         "owner": t.owner,
+        "owner_id": t.owner_id,
         "due": t.due.isoformat() if t.due else None,
         "created_at": utc(t.created_at).isoformat(),
         "created_by": t.created_by,
@@ -78,6 +81,7 @@ def _risk(r: Risk, today: date) -> dict:
         "title": r.title,
         "reason": r.reason,
         "owner": r.owner,
+        "owner_id": r.owner_id,
         "expires": r.expires.isoformat(),
         "created_at": utc(r.created_at).isoformat(),
         "created_by": r.created_by,
@@ -118,6 +122,7 @@ async def process(request: Request) -> dict:
         risks = list(
             await session.scalars(select(Risk).order_by(Risk.created_at.desc()).limit(200))
         )
+        await team.backfill(state, session, risks, "risks")
         open_tasks = {
             (t.check_id, t.target): t
             for t in await session.scalars(select(Task).where(Task.done_at.is_(None)))
@@ -250,7 +255,7 @@ def _text(value: str, what: str) -> str:
 class TaskIn(BaseModel):
     check: str = Field(max_length=20)
     target: str | None = Field(default=None, max_length=200)
-    owner: str | None = Field(default=None, max_length=200)
+    owner_id: str | None = Field(default=None, max_length=64)  # a person in OmniKrux
     due: date | None = None
 
 
@@ -260,7 +265,7 @@ async def add_task(body: TaskIn, request: Request) -> dict:
     result = await _issue(request, body.check, body.target)
     if body.due and body.due < state.clock().date():
         raise fail(422, "due_past", "The due date is in the past.")
-    owner = body.owner.strip() if body.owner and body.owner.strip() else None
+    owner_id, owner = await resolve(state.hub, body.owner_id)
     async with state.sessionmaker() as session:
         if await session.scalar(
             select(Task.id).where(
@@ -269,13 +274,14 @@ async def add_task(body: TaskIn, request: Request) -> dict:
         ):
             raise fail(409, "task_open", "This issue already has an open task.")
         task = scan.make_task(result, actor_of(request), body.due, owner)
+        task.owner_id = owner_id
 
         async def save() -> dict:
             session.add(task)
             await session.commit()
             return _task(task)
 
-        details = {"check": body.check, "target": body.target, "owner": owner}
+        details = {"check": body.check, "target": body.target, "owner": owner, "owner_id": owner_id}
         return await _guarded(
             scan.audited(state, actor_of(request), "compliance_task_add", "task", task.title, details, save)
         )  # fmt: skip
@@ -342,7 +348,7 @@ class RiskIn(BaseModel):
     check: str = Field(max_length=20)
     target: str | None = Field(default=None, max_length=200)
     reason: str = Field(max_length=2000)
-    owner: str = Field(max_length=200)
+    owner_id: str = Field(max_length=64)
     expires: date
 
 
@@ -352,7 +358,8 @@ async def accept(body: RiskIn, request: Request) -> dict:
     state = request.app.state
     today = state.clock().date()
     result = await _issue(request, body.check, body.target)
-    reason, owner = _text(body.reason, "reason"), _text(body.owner, "owner")
+    reason = _text(body.reason, "reason")
+    owner_id, owner = await resolve(state.hub, _text(body.owner_id, "owner"))
     if not today < body.expires <= today + timedelta(days=RISK_DAYS):
         raise fail(422, "bad_expiry", f"The expiry is after today and within {RISK_DAYS} days.")
     async with state.sessionmaker() as session:
@@ -365,6 +372,7 @@ async def accept(body: RiskIn, request: Request) -> dict:
             title=result["title"],
             reason=reason,
             owner=owner,
+            owner_id=owner_id,
             expires=body.expires,
             created_by=actor_of(request),
         )

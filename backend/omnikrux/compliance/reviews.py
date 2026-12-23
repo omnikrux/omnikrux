@@ -14,6 +14,7 @@ from omnikrux.compliance.isms import a_member
 from omnikrux.compliance.models import AccessState, Link, Review, ReviewItem, utc
 from omnikrux.compliance.router import WRITE, fail, refuse_cross_origin
 from omnikrux.security.identity import can, identity_of, role_check
+from omnikrux.team import resolve
 
 LINKS = "/api/compliance/access/links"
 # GET needs more than Viewer here: each route asks for its own role below.
@@ -119,6 +120,9 @@ class LinkIn(BaseModel):
     person: str | None = Field(default=None, max_length=200)
     service: bool = False
     owner: str | None = Field(default=None, max_length=200)
+    owner_id: str | None = Field(
+        default=None, max_length=64
+    )  # a person: the server writes the name
     reason: str = Field(min_length=3, max_length=500)
 
     @model_validator(mode="after")
@@ -128,7 +132,7 @@ class LinkIn(BaseModel):
                 raise ValueError("A person is marked, not linked.")
         elif self.service == bool(self.person):
             raise ValueError("Link to one person, or mark a service identity.")
-        if self.service and not (self.owner or "").strip():
+        if self.service and not ((self.owner or "").strip() or self.owner_id):
             raise ValueError("A service identity needs an owner.")
         return self
 
@@ -204,8 +208,13 @@ async def link(body: LinkIn, request: Request) -> Response:
     if body.person and body.person not in people.by:
         raise fail(404, "not_found", "That person is not in the latest read.")
     actor = actor_of(request)
+    owner = (body.owner or "").strip() or None
+    if (
+        body.owner_id
+    ):  # shortcut: the link keeps the name only, as before; the id is checked, not kept
+        owner = (await resolve(state.hub, body.owner_id))[1]
     made = Link(area=body.area, subject=body.subject, person=body.person, service=body.service,
-                owner=(body.owner or "").strip() or None, reason=body.reason.strip(), at=state.clock(), by=actor)  # fmt: skip
+                owner=owner, reason=body.reason.strip(), at=state.clock(), by=actor)  # fmt: skip
     links = [lk for lk in held["links"] if (lk.area, lk.subject) != (body.area, body.subject)]
     async with state.sessionmaker() as session:
         moved, stuck = await _relink(session, held, [*links, made], body.area, body.subject, state.clock())  # fmt: skip

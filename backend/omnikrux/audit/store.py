@@ -198,6 +198,7 @@ Action = Literal[
     "compliance_evidence_download",
     "compliance_evidence_delete",
     "compliance_task_remind",
+    "compliance_task_edit",
     "compliance_export",
     "compliance_access_link",
     "compliance_access_unlink",
