@@ -131,6 +131,9 @@ function linesBody(lines: LinesRunState): ReactNode {
  * Running… beside it). Its time words are the ones that run read, not the picker's current range.
  * A log query has no chart: given `lines`, the line speaks for the log lines' run instead.
  */
+/** How long a run took: milliseconds under a second, then seconds with one decimal. */
+export const tookWords = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
+
 export const NO_SUCH_METRIC = "No metric named {name} in {source} for this project.";
 
 export function MetaLine({ state, expr, lines, missing, language, narrow = false, onCancel }: {
@@ -164,7 +167,7 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
     const n = `${count} series`;
     body = (
       <>
-        <span className={count > 0 ? s.metaOk : undefined}>{count > 0 ? "✓ " : ""}{n} · {state.tookMs ?? 0} ms</span>
+        <span className={count > 0 ? s.metaOk : undefined}>{count > 0 ? "✓ " : ""}{n} · {tookWords(state.tookMs ?? 0)}</span>
         {state.timeText && (
           <>
             <span className={s.metaSep}>·</span>

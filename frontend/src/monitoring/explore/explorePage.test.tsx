@@ -1,3 +1,4 @@
+import { tookWords } from "./QueryBar";
 import { EXPLORE_DEBOUNCE_MS } from "./useExploreRun";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -245,6 +246,31 @@ describe("Explore", () => {
     expect(screen.queryByText("Last good result")).toBeNull();
     fireEvent.click(within(screen.getByRole("group", { name: "Source unreachable" })).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(batches(api)).toHaveLength(2));
+  });
+
+  it("a failure of the old text is not shown under a stopped new one, and a failure of the text in the field stays (X153)", async () => {
+    shop({ up: { error: { code: "unreachable", message: "Prometheus didn't answer in time." }, status: 502 } });
+    const hold = holdBatches();
+    await openExplore();
+    expect(await screen.findByRole("heading", { name: "Source unreachable" })).toBeTruthy();
+    hold.on = true;
+    fireEvent.change(query(), { target: { value: "up2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.querySelector("[data-explore-stopped] p")?.textContent).toBe("Stopped before it answered."));
+    expect(screen.queryByRole("heading", { name: "Source unreachable" })).toBeNull();
+    // Back to the text that failed: its failure is the current one and shows again.
+    hold.on = false;
+    fireEvent.change(query(), { target: { value: "up" } });
+    expect(await screen.findByRole("heading", { name: "Source unreachable" })).toBeTruthy();
+  });
+
+  it("says how long a run took in seconds from one second on (X153)", async () => {
+    shop({}, { ...three, took_ms: 12009 });
+    await openExplore();
+    await waitFor(() => expect(meta().textContent).toContain("✓ 3 series · 12.0 s"));
+    expect(tookWords(340)).toBe("340 ms");
+    expect(tookWords(999)).toBe("999 ms");
+    expect(tookWords(1000)).toBe("1.0 s");
   });
 
   it("the trail restores a query by keyboard", async () => {

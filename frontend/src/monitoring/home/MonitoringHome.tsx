@@ -2,6 +2,7 @@ import { keyboardIsFree } from "../pages/Gone";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { failure } from "../../api/http";
 import type { Gap } from "../../design/Coverage";
+import { useCan } from "../../api/useCan";
 import { useClusters } from "../../api/useClusters";
 import { useMonitoringTree, useProjects, useSourceHealth, useSources } from "../api/hooks";
 import type { HealthOut, ProjectOut, SourceOut } from "../api/types";
@@ -12,6 +13,7 @@ import { FirstUse } from "./FirstUse";
 import { useAlertOverview } from "../alerts/api";
 import { FiringSection } from "./FiringSection";
 import { GroupCard } from "./GroupCard";
+import { NEEDS_OPERATOR } from "../needsOperator";
 import { stateOf } from "./ProjectCard";
 import { ProjectRows } from "./ProjectRows";
 import { readRecent } from "./recent";
@@ -106,6 +108,7 @@ function useNow(): number {
 }
 
 export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNewDashboard }: MonitoringPageProps) {
+  const operator = useCan("monitoring", "operator");
   const projects = useProjects();
   const tree = useMonitoringTree();
   const sources = useSources();
@@ -177,7 +180,13 @@ export default function MonitoringHome({ nav, openInNewTab, onOpenSettings, onNe
     <section className={s.home} aria-labelledby="monitoring-home-title" aria-busy={!projects.data}>
       <div className={s.top}>
         <h1 id="monitoring-home-title" className={s.title}>Monitoring</h1>
-        {onNewDashboard && <button type="button" className={s.primary} onClick={(e) => onNewDashboard(e.currentTarget)}>New dashboard</button>}
+        {onNewDashboard && (
+          <div className={s.newWrap}>
+            <button type="button" className={s.primary} aria-disabled={operator ? undefined : true} aria-describedby={operator ? undefined : "monitoring-home-new-why"}
+              title={operator ? undefined : NEEDS_OPERATOR} onClick={(e) => { if (operator) onNewDashboard(e.currentTarget); }}>New dashboard</button>
+            {!operator && <p id="monitoring-home-new-why" className={s.newWhy}>{NEEDS_OPERATOR}</p>}
+          </div>
+        )}
       </div>
       <HomeSearch index={index} mayFocus={mayFocus} onOpen={open} />
       {projects.data && (
