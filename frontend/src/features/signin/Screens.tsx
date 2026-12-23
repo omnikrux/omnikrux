@@ -132,14 +132,18 @@ export function NoAccess({ me }: { me: Me }) {
 export function Setup() {
   const [code, setCode] = useState("");
   const [key, setKey] = useState<Key | null>(null);
-  const [f, setF] = useState({ username: "", password: "", totp_code: "" });
+  const [f, setF] = useState({ username: "", password: "", again: "", totp_code: "" });
   const check = useSubmit(async () => setKey(await postJson("/api/hub/setup/check", { code })), () => {});
   // The authenticator is optional: its key goes along only when a code from the app was typed.
-  const make = useSubmit(() => postJson("/api/hub/setup", f.totp_code ? { code, ...f, totp_key: key!.totp_key } : { code, username: f.username, password: f.password }));
+  const make = useSubmit(() => {
+    if (f.password !== f.again) throw new Error("The two passwords are not the same.");
+    const { again: _again, ...body } = f;
+    return postJson("/api/hub/setup", f.totp_code ? { code, ...body, totp_key: key!.totp_key } : { code, username: f.username, password: f.password });
+  });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   if (!key) {
     return (
-      <Frame title="Set up OmniKrux" intro="Find the setup code in the container log, on the line that says OmniKrux is not set up. Run docker logs <container>, or kubectl logs <pod>. It looks like XXXX-XXXX-XXXX.">
+      <Frame title="Set up OmniKrux" intro="Find the setup code in the container log, on the line that says OmniKrux is not set up. Run docker logs <container>, or kubectl logs <pod>. It looks like XXXX-XXXX-XXXX. This proves you own this server.">
         <form className={s.form} onSubmit={check.submit}>
           <Alert text={check.error} />
           <Field label="Setup code" first autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} hint="Dashes and capital letters do not matter." />
@@ -157,6 +161,7 @@ export function Setup() {
           pattern="\s*[A-Za-z0-9][A-Za-z0-9._\-]*\s*" title="Letters, digits, dots, dashes or underscores. No @ or spaces."
           hint="A short name, not an email address: letters, digits, dots, dashes, underscores." />
         <Field label="Password" type="password" autoComplete="new-password" minLength={14} hint="At least 14 characters, and not your username." value={f.password} onChange={set("password")} />
+        <Field label="Password again" type="password" autoComplete="new-password" minLength={14} value={f.again} onChange={set("again")} />
         <Field label="6-digit code from the app" required={false} hint="Optional. Compliance mode makes it required." {...CODE} value={f.totp_code} onChange={set("totp_code")} />
         <button type="submit" className="okx-btn okx-btn--primary" disabled={make.busy}>Create account</button>
       </form>
