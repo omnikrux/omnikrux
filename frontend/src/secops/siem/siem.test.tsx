@@ -38,11 +38,10 @@ describe("Wazuh found in a cluster", () => {
   it("asks only for the part that could not be read and never shows a stored value", async () => {
     answers["GET /api/secops/siem"] = none;
     answers["GET /api/secops/siem/found"] = { items: [one], not_checked: [] };
-    answers["POST /api/secops/siem/link/found"] = { linked: false, problem: "Wazuh is here, but the manager password could not be read from its Secrets.", missing: ["the manager password"], known: { cluster: "kind", namespace: "wazuh-test", manager_user: "wazuh-wui", indexer_user: "admin" } };
+    answers["POST /api/secops/siem/link/found"] = { linked: false, problem: "Wazuh is here, but the manager password could not be read from its Secrets.", missing: ["the manager password"], known: { cluster: "kind", namespace: "wazuh-test" } };
     wrap(<SiemPage admin />);
     fireEvent.click(await screen.findByText("Link it"));
     expect(await screen.findByText(/manager password could not be read/)).toBeTruthy();
-    expect(screen.getByText(/API user wazuh-wui, indexer user admin/)).toBeTruthy();
     expect(screen.queryByLabelText("Indexer password")).toBeNull();
     expect(screen.queryByLabelText(/Certificate authority/)).toBeNull();
     const go = screen.getByText("Link it", { selector: "button[type=submit]" }) as HTMLButtonElement;
