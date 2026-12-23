@@ -1043,7 +1043,7 @@ describe("templates", () => {
 });
 
 describe("a save never overwrites another one", () => {
-  const CHANGED = /saved from another window or by someone else/;
+  const CHANGED = /changed by someone else since you opened it/;
   const refused = () => [409, { detail: { code: "changed", message: "Someone else saved this environment since you opened it. Your last change is not saved." } }] as [number, unknown];
   const theirs = () => environment({ version: "theirs", definitions: [def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [] }), def("their-queue", "disk")] });
   const conflict = async () => {
@@ -1067,7 +1067,7 @@ describe("a save never overwrites another one", () => {
 
   it("shows both choices, stops saving on its own and refuses to plan", async () => {
     await conflict();
-    expect(screen.getByRole("button", { name: "Load the saved version" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Load the saved one" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save mine over it" })).toBeTruthy();
     const puts = sent("PUT", "/api/infra/environments/e1/definitions").length;
     fireEvent.click(screen.getByRole("button", { name: "VM" }));
@@ -1081,13 +1081,11 @@ describe("a save never overwrites another one", () => {
     await conflict();
     const puts = () => sent("PUT", "/api/infra/environments/e1/definitions");
     const before = puts().length;
-    const mine = await screen.findByRole("button", { name: "Save mine over it" });
-    await waitFor(() => expect((mine as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(mine);
-    expect(screen.getByRole("button", { name: /this replaces what the other person saved/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
+    expect(await screen.findByText("Save yours over the saved one?")).toBeTruthy();
     expect(puts()).toHaveLength(before);
     routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [], version: "mine" }];
-    fireEvent.click(screen.getByRole("button", { name: /this replaces what the other person saved/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save mine" }));
     await waitFor(() => expect(puts()).toHaveLength(before + 1));
     expect(puts().at(-1)!.body.version).toBe("theirs");
     await waitFor(() => expect(screen.queryByText(CHANGED)).toBeNull());
@@ -1095,12 +1093,10 @@ describe("a save never overwrites another one", () => {
 
   it("Load the saved version replaces the canvas with what is stored, after asking", async () => {
     await conflict();
-    const load = await screen.findByRole("button", { name: "Load the saved version" });
-    await waitFor(() => expect((load as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(load);
-    expect(screen.getByRole("button", { name: /Press again: 3 blocks differ, yours will be dropped/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Load the saved one" }));
+    expect(await screen.findByText("Load the saved one?")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /their-queue/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Press again/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Load it" }));
     expect(await screen.findByRole("button", { name: /their-queue/ })).toBeTruthy();
     expect(screen.queryByText(CHANGED)).toBeNull();
   });

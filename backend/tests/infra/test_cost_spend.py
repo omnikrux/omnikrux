@@ -199,7 +199,12 @@ async def test_aws_reads_the_newest_export_of_a_month_and_only_the_window(billed
         {"name": "Untagged", "last30": 1.5, "month": 1.5},
     ]
     assert aws["environments"][0] == {"name": "prod", "last30": 4.0, "month": 4.0}
-    assert aws["aws"] == {"bucket": "bills", "prefix": "cur", "region": "eu-west-1"}
+    assert aws["aws"] | {"version": 0} == {
+        "bucket": "bills",
+        "prefix": "cur",
+        "region": "eu-west-1",
+        "version": 0,
+    }
 
 
 async def test_aws_without_csv_files_says_how_to_export(billed):

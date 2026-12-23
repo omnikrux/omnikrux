@@ -7,7 +7,7 @@ export interface SpendAccount {
   state: "ok" | "failed" | "setup" | "unavailable" | "waiting";
   message: string | null; fix: string | null;
   currency?: string; last30?: number; month?: number; services?: Named[]; environments?: Named[];
-  aws?: { bucket: string | null; prefix: string; region: string | null };
+  aws?: { bucket: string | null; prefix: string; region: string | null; version: string };
 }
 export interface SpendPage {
   accounts: SpendAccount[]; totals: { currency: string; last30: number; month: number }[];
@@ -20,8 +20,10 @@ const BASE = "/api/infra/spend";
 /** Polls quickly while a read runs, slowly otherwise. */
 export const useSpend = () =>
   useQuery({ queryKey: SPEND_KEY, queryFn: () => getJson<SpendPage>(BASE), refetchInterval: q => (q.state.data?.running ? 3_000 : 60_000) });
+/** A finished fresh read, for the choices after a refused save. */
+export const readSpend = () => getJson<SpendPage>(BASE);
 export const refreshSpend = () => postJson<{ started: string[] }>(`${BASE}/refresh`, {});
-export const saveSource = (id: string, body: { bucket: string; prefix: string; region: string }) => putJson(`${BASE}/accounts/${encodeURIComponent(id)}/aws`, body);
+export const saveSource = (id: string, body: { bucket: string; prefix: string; region: string; version: string }) => putJson<{ saved: true; version: string }>(`${BASE}/accounts/${encodeURIComponent(id)}/aws`, body);
 export const removeSource = (id: string) => deleteEmpty(`${BASE}/accounts/${encodeURIComponent(id)}/aws`);
 export const useInvalidateSpend = () => { const c = useQueryClient(); return () => c.invalidateQueries({ queryKey: SPEND_KEY }); };
 

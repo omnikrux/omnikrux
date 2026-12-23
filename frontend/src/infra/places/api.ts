@@ -4,7 +4,7 @@ import type { Plan } from "../build/api";
 
 export interface Logins { read_login_id: string; write_login_id: string | null; choices: { id: string; name: string }[] }
 export interface Repo {
-  url: string; branch: string; folder: string; connected_at: string | null; last_pull_at: string | null;
+  version: string; url: string; branch: string; folder: string; connected_at: string | null; last_pull_at: string | null;
   last_commit: { sha: string; message: string; at: string } | null; error: { code: string; message: string } | null;
 }
 export interface Incoming { sha: string; author: string; message: string; at: string; plan_id: string | null; why_not?: string }
@@ -26,7 +26,7 @@ const account = (id: string) => `${BASE}/accounts/${enc(id)}`;
 const env = (id: string) => `${BASE}/environments/${enc(id)}`;
 
 export const setWriteLogin = (id: string, write_login_id: string | null) => putJson<Logins>(`${account(id)}/logins`, { write_login_id });
-export const saveRepo = (id: string, body: { url: string; branch: string; folder: string; token?: string }) => putJson<Repo>(`${account(id)}/repo`, body);
+export const saveRepo = (id: string, body: { url: string; branch: string; folder: string; token?: string; version: string }) => putJson<Repo>(`${account(id)}/repo`, body);
 export const testRepo = (id: string) => postJson<{ ok: boolean; message: string }>(`${account(id)}/repo/test`);
 export const removeRepo = (id: string) => deleteEmpty(`${account(id)}/repo`);
 export const planMove = (id: string, target: PlaceTarget) => postJson<Move>(`${env(id)}/place/plan`, target);

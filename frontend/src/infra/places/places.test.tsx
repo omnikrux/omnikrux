@@ -55,7 +55,36 @@ describe("Settings, per account", () => {
     fireEvent.change(await screen.findByLabelText("Repo address (https)"), { target: { value: "https://git.example.com/me/infra.git" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Give the token again for a new repo address.")).toBeTruthy();
-    expect(sent("PUT", "/api/infra/accounts/a1/repo")[0].body).toEqual({ url: "https://git.example.com/me/infra.git", branch: "main", folder: "" });
+    expect(sent("PUT", "/api/infra/accounts/a1/repo")[0].body).toEqual({ url: "https://git.example.com/me/infra.git", branch: "main", folder: "", version: "none" });
+  });
+  it("keeps what was typed when someone else saved the repo first, and Save mine sends the fresh stamp", async () => {
+    const theirs = { version: "v2", url: "https://git.example.com/them/infra.git", branch: "main", folder: "", connected_at: null, last_pull_at: null, last_commit: null, error: null };
+    routes["GET /api/infra/accounts/a1/repo"] = [200, { ...theirs, version: "v1", url: "https://git.example.com/me/infra.git" }];
+    routes["PUT /api/infra/accounts/a1/repo"] = [409, { detail: { code: "changed", message: "This was changed by someone else since you opened it." } }];
+    show(<AccountPlaces />);
+    const address = await screen.findByLabelText("Repo address (https)");
+    await waitFor(() => expect((address as HTMLInputElement).value).toContain("/me/"));
+    fireEvent.change(address, { target: { value: "https://git.example.com/mine/infra.git" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    routes["GET /api/infra/accounts/a1/repo"] = [200, theirs];
+    fireEvent.click(await screen.findByRole("button", { name: "Save mine over it" }));
+    routes["PUT /api/infra/accounts/a1/repo"] = [200, { ...theirs, version: "v3", url: "https://git.example.com/mine/infra.git" }];
+    routes["POST /api/infra/accounts/a1/repo/test"] = [200, { ok: true, message: "" }];
+    fireEvent.click(await screen.findByRole("button", { name: "Save mine" }));
+    await waitFor(() => expect(sent("PUT", "/api/infra/accounts/a1/repo")).toHaveLength(2));
+    expect(sent("PUT", "/api/infra/accounts/a1/repo")[0].body.version).toBe("v1");
+    expect(sent("PUT", "/api/infra/accounts/a1/repo")[1].body).toMatchObject({ version: "v2", url: "https://git.example.com/mine/infra.git" });
+  });
+  it("says so when the repo was removed by someone else, and keeps the typed text", async () => {
+    routes["GET /api/infra/accounts/a1/repo"] = [200, { version: "v1", url: "https://git.example.com/me/infra.git", branch: "main", folder: "", connected_at: null, last_pull_at: null, last_commit: null, error: null }];
+    routes["PUT /api/infra/accounts/a1/repo"] = [404, { detail: { code: "gone", message: "This repo was removed by someone else." } }];
+    show(<AccountPlaces />);
+    const address = await screen.findByLabelText("Repo address (https)");
+    await waitFor(() => expect((address as HTMLInputElement).value).toContain("/me/"));
+    fireEvent.change(address, { target: { value: "https://git.example.com/typed/infra.git" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/deleted by someone else/)).toBeTruthy();
+    expect((address as HTMLInputElement).value).toContain("/typed/");
   });
   it("keeps the confirmation after the first connect", async () => {
     routes["PUT /api/infra/accounts/a1/repo"] = [200, { url: "https://git.example.com/me/infra.git", branch: "main", folder: "", connected_at: new Date().toISOString(), last_pull_at: null, last_commit: null, error: null }];

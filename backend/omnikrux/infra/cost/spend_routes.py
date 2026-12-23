@@ -13,6 +13,7 @@ from omnikrux.cloud.http import CloudError
 from omnikrux.infra.cost import spend
 from omnikrux.infra.models import Spend, SpendSource
 from omnikrux.infra.routes import Session, fail, iso
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 _BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
@@ -31,6 +32,14 @@ class AwsSource(BaseModel):
     bucket: str = Field(max_length=63)
     prefix: str = Field("", max_length=200)
     region: str = Field(max_length=30)
+    version: str | None = Field(default=None, max_length=40)  # what the form opened with
+
+
+def _source_version(source: SpendSource | None) -> str:
+    """The stamp of where the export is, never of what was read from it."""
+    if source is None or not source.bucket:
+        return "none"
+    return stamp(source.bucket, source.prefix or "", source.region)
 
 
 def _sums(rows: list[Spend], month_start: str, since: str) -> dict:
@@ -90,7 +99,7 @@ async def spend_page(request: Request, session: Session) -> dict:
         else:
             if a["provider"] == "aws":
                 item["aws"] = {"bucket": source.bucket if source else None, "prefix": (source.prefix if source else "") or "",
-                               "region": source.region if source else None}  # fmt: skip
+                               "region": source.region if source else None, "version": _source_version(source)}  # fmt: skip
                 if not (source and source.bucket):
                     item |= {
                         "state": "setup",
@@ -175,22 +184,25 @@ async def spend_aws(account_id: str, body: AwsSource, request: Request, session:
             "invalid_source",
             "Give a bucket name, a folder inside it (optional) and its AWS region, like eu-west-1.",
         )
-    record = await _begin(request, "infra_spend_source_set", account_id, body.bucket)
-    source = await session.get(SpendSource, account_id) or SpendSource(account_id=account_id)
-    session.add(source)
-    source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
-    source.error, source.fetched_at, source.tried_at = (
-        None,
-        None,
-        None,
-    )  # what was read is from another place
-    await session.execute(delete(Spend).where(Spend.account_id == account_id))
-    await session.commit()
+    async with guard(f"infra-spend:{account_id}"):
+        source = await session.get(SpendSource, account_id)
+        check(body.version, _source_version(source))
+        record = await _begin(request, "infra_spend_source_set", account_id, body.bucket)
+        source = source or SpendSource(account_id=account_id)
+        session.add(source)
+        source.bucket, source.prefix, source.region = body.bucket, prefix, body.region
+        source.error, source.fetched_at, source.tried_at = (
+            None,
+            None,
+            None,
+        )  # what was read is from another place
+        await session.execute(delete(Spend).where(Spend.account_id == account_id))
+        await session.commit()
     if running := state.spend_tasks.pop(account_id, None):
         running.cancel()  # it reads the old place
     await state.audit.finish(record, "succeeded", None)
     spend.refresh(state, [account])
-    return {"saved": True}
+    return {"saved": True, "version": _source_version(source)}
 
 
 @router.delete("/spend/accounts/{account_id}/aws")
