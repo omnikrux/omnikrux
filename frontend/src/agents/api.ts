@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getJson, postJson, deleteEmpty, HttpError } from "../api/http";
 
-export type ProgramId = "claude-code" | "codex";
+export type ProgramId = "codex";
 export interface Program { id: ProgramId; title: string; installed: boolean; version: string | null; connected: boolean }
 export interface AgentSession { id: string; agent: string; started_at: string; attached: boolean }
 export interface AgentsStatus {
@@ -17,7 +17,6 @@ export const STATUS_KEY = ["agents", "status"] as const;
 
 /** Where each program's maker explains the program and its terms. */
 export const MAKER: Record<ProgramId, { page: string; name: string }> = {
-  "claude-code": { page: "https://code.claude.com/docs/en/overview", name: "Anthropic" },
   codex: { page: "https://developers.openai.com/codex", name: "OpenAI" },
 };
 
