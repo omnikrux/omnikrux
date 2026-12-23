@@ -35,6 +35,7 @@ from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, n
 from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, probe
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.security.identity import SATISFIES, Identity, can, identity_of, require
+from omnikrux.stamp import check, guard, stamp
 from omnikrux.web_security import is_cross_origin
 
 log = logging.getLogger(__name__)
@@ -514,7 +515,8 @@ async def put_setting(session, key: str, value) -> None:
 async def settings_of(session) -> dict:
     return {
         "personal_keys": await personal_keys_on(session),
-        "team_instructions": await setting(session, "team_instructions", ""),
+        "team_instructions": (team := await setting(session, "team_instructions", "")),
+        "version": stamp(team),
         "retention_days": await setting(session, "retention_days", RETENTION_DAYS),
     }
 
@@ -523,6 +525,7 @@ class Settings(BaseModel):
     personal_keys: bool | None = None
     team_instructions: str | None = Field(default=None, max_length=TEAM_INSTRUCTIONS)
     retention_days: int | None = Field(default=None, ge=0, le=365)  # 0: nothing kept
+    version: str | None = None  # the team instructions text the form was opened with
 
 
 @router.get("/settings")
@@ -535,8 +538,10 @@ async def get_settings(request: Request):
 @router.put("/settings", dependencies=WRITE)
 async def put_settings(body: Settings, request: Request):
     admin(request)
-    given = body.model_dump(exclude_none=True)
-    async with request.app.state.sessionmaker() as session:
+    given = body.model_dump(exclude_none=True, exclude={"version"})
+    async with guard("assistant_settings"), request.app.state.sessionmaker() as session:
+        if "team_instructions" in given:  # a text: stamped; the separate values are not
+            check(body.version, stamp(await setting(session, "team_instructions", "")))
 
         async def work():
             for key, value in given.items():

@@ -38,6 +38,7 @@ from omnikrux.hub.api import audited, audited_change
 from omnikrux.hub.compliance import plain_mail
 from omnikrux.hub.people.gate import opens_accounts
 from omnikrux.joinkey import caller
+from omnikrux.stamp import check, guard, stamp
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(remember_origin)])
@@ -620,9 +621,15 @@ async def list_accounts(request: Request) -> dict[str, Any]:
             "mine": mine,
             "owner": owner,
             "shared_with": account.shared_with if mine else None,
+            "version": shares_version(account) if mine else None,
         }
 
     return {"accounts": [out(a) for a in await service.usable(request)]}
+
+
+def shares_version(account: Account) -> str:
+    """What the sharing form started from: the people list, in any order."""
+    return stamp(sorted(f"{s['kind']}:{s['id']}" for s in account.shared_with))
 
 
 async def _takers(service) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -665,6 +672,7 @@ class ShareIn(BaseModel):
 
 class SharesIn(BaseModel):
     shared_with: list[ShareIn] = Field(max_length=200)
+    version: str | None = None
 
 
 @router.put("/api/hub/accounts/{account_id}/shares")
@@ -677,11 +685,18 @@ async def share_account(account_id: str, body: SharesIn, request: Request) -> di
     unknown = [s["id"] for s in shares if s["kind"] == "user" and s["id"] not in users]
     if unknown:
         raise fail(422, "unknown_person", "That person isn't in OmniKrux.")
-    async with audited_change(
-        request, "account_share", "Account", account.address, {"shared_with": shares}
-    ):
-        shared = await service.store.set_people(account.id, shared_with=shares)
-    return service.out(shared) | {"mine": True, "shared_with": shared.shared_with}
+    async with guard(f"account_share:{account.id}"):
+        account = await _account(request, account_id)  # read again inside the guard
+        check(body.version, shares_version(account))
+        async with audited_change(
+            request, "account_share", "Account", account.address, {"shared_with": shares}
+        ):
+            shared = await service.store.set_people(account.id, shared_with=shares)
+    return service.out(shared) | {
+        "mine": True,
+        "shared_with": shared.shared_with,
+        "version": shares_version(shared),
+    }
 
 
 class OwnerIn(BaseModel):

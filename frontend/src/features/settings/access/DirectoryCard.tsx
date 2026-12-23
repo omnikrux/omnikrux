@@ -69,7 +69,8 @@ export function DirectoryCard({ admin }: { admin: boolean }) {
 function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
   const reload = useReload();
   const needs = NEEDS[dir.provider!];
-  const saved = dir.settings;
+  const [openedFor] = useState(dir.provider);
+  const [saved] = useState(dir.settings); // what the form was opened with; a background refresh never moves it
   const [clientId, setClientId] = useState(saved?.client_id ?? "");
   const [adminEmail, setAdminEmail] = useState(saved?.admin_email ?? "");
   const [group, setGroup] = useState(saved?.group ?? "");
@@ -84,10 +85,15 @@ function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
     try { await putJson(URL, body); await reload(); onClose(); } catch (e) { setProblem(failure(e)); }
     setBusy(false);
   }
-  const save = () => put({
-    client_id: clientId.trim() || null, admin_email: adminEmail.trim() || null, group: group || null,
-    ...(secret ? { secret } : {}),
-  });
+  // Only what was changed goes out, so a colleague's change to another field is kept; "" clears a field.
+  const save = () => {
+    const body: Record<string, string> = { provider: openedFor! };
+    if (clientId.trim() !== (saved?.client_id ?? "")) body.client_id = clientId.trim();
+    if (adminEmail.trim() !== (saved?.admin_email ?? "")) body.admin_email = adminEmail.trim();
+    if (group !== (saved?.group ?? "")) body.group = group;
+    if (secret) body.secret = secret;
+    return put(body);
+  };
 
   const [ask, sheet] = useConfirm();
   return <><Drawer title={`Directory: ${needs.name}`} hint={`${needs.how} OmniKrux only reads: it never invites, disables or changes anyone.`} onClose={onClose}>

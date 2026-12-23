@@ -7,7 +7,7 @@ import type { Invite, Names, People } from "./model";
 
 export type Environment = { id: string; service: string; name: string };
 export type Sso = {
-  configured: boolean; provider: string | null; label: string | null; redirect_uri: string;
+  configured: boolean; provider: string | null; label: string | null; redirect_uri: string; version?: string | null;
   settings: { provider: string; issuer: string; client_id: string; allowed_domain: string | null; label: string | null } | null;
 };
 

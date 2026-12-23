@@ -79,7 +79,7 @@ it("a stored optional token can be removed, and an empty optional field is not s
   await user.click(form.getByLabelText("Remove the stored value"));
   await user.click(form.getByRole("button", { name: "Save channel" }));
   await waitFor(() => expect(calls(f, "PATCH /channels/ch_ntfy")).toHaveLength(1));
-  expect(JSON.parse(String(calls(f, "PATCH /channels/ch_ntfy")[0][1]!.body))).toEqual({ name: "phone", settings: { topic: "ops" }, secrets: { token: "" } });
+  expect(JSON.parse(String(calls(f, "PATCH /channels/ch_ntfy")[0][1]!.body))).toEqual({ settings: {}, secrets: { token: "" } });
 });
 
 it("remove asks first with focus on Cancel", async () => {
