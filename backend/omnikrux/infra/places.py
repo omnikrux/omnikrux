@@ -44,6 +44,7 @@ from omnikrux.infra.environments import (
     make_plan,
     plan_out,
     render_input,
+    saving,
 )
 from omnikrux.infra.models import Account, Environment, PlaceMove, Plan, Repo, Secret
 from omnikrux.infra.routes import Session, fail, iso
@@ -1068,12 +1069,17 @@ async def plan_state_bucket(account_id: str, body: StateBucket, request: Request
             created_at=request.app.state.clock(),
         )  # fmt: skip
         session.add(environment)
-    environment.definitions = [{
+        await session.flush()
+    block = {
         "key": "states", "type": "bucket", "provider": account.provider,
         "account_id": account.id, "region": body.region, "links": [], "extras": extras,
         "core": {"public": False, "versioning": True, "encryption": True},
-    }]  # fmt: skip
-    await session.commit()
+    }  # fmt: skip
+    async with saving(environment.id):  # only this block changes, whatever else was saved
+        await session.refresh(environment)
+        others = [d for d in environment.definitions or [] if d.get("key") != "states"]
+        environment.definitions = [*others, block]
+        await session.commit()
     try:
         plan = await make_plan(request, session, environment)
     except Busy:

@@ -119,6 +119,13 @@ class EnvironmentPatch(BaseModel):
 
 class Definitions(BaseModel):
     definitions: list[Definition] = Field(max_length=500)
+    version: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The `version` of the definitions this list was made from. If another save "
+        "came in since, the answer is 409 `changed` and nothing is written. Left out, the save "
+        "overwrites whatever is stored, as it always did.",
+    )
 
 
 class Confirm(compliance.ReasonIn):
@@ -171,6 +178,22 @@ def label(environment: Environment) -> str:
 def version_of(code: dict | None) -> str:
     """What an edit of the written code started from: it plans only if the code is still this."""
     return hashlib.sha256(json.dumps(code or {}, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def definitions_version(definitions: list[dict] | None) -> str:
+    """The stamp of the stored definitions, from the same normal form a save compares with."""
+    return version_of({"definitions": _comparable(definitions)})
+
+
+CHANGED = "Someone else saved this environment since you opened it. Your last change is not saved."
+_saving: dict[str, asyncio.Lock] = {}
+
+
+def saving(environment_id: str) -> asyncio.Lock:
+    """One writer of an environment's definitions at a time: the check and the write of a save
+    must not be split by another request. shortcut: one process, move to a row condition if the
+    hub ever runs Cloud in several."""
+    return _saving.setdefault(environment_id, asyncio.Lock())
 
 
 async def environment_or_404(session, environment_id: str) -> Environment:
@@ -283,6 +306,7 @@ async def environment_out(
         .order_by(Snapshot.taken_at.desc())
     )
     return environment_dict(environment) | {
+        "version": definitions_version(environment.definitions),
         "snapshots": [snapshot_out(row) for row in snapshots],
         "status": status,
         "plan_id": plan_id,  # the newest plan that still matters, so a page can resume it
@@ -865,17 +889,26 @@ async def put_definitions(
             - {None}
         ):
             require(request, "infra", "operator")
-    changed = definitions != _comparable(environment.definitions)
-    environment.definitions = definitions
-    code, problems = await draft_of(request, session, environment)
-    if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
-        await session.execute(
-            update(Plan)
-            .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
-            .values(status="cancelled", planfile=None)
-        )
-    await session.commit()
-    return {"code": code, "problems": problems}
+    async with saving(environment.id):
+        await session.refresh(environment)  # what another request stored while this one waited
+        stored = _comparable(environment.definitions)
+        changed = definitions != stored
+        if (
+            changed
+            and body.version
+            and body.version != definitions_version(environment.definitions)
+        ):
+            raise fail(409, "changed", CHANGED)
+        environment.definitions = definitions
+        code, problems = await draft_of(request, session, environment)
+        if changed:  # a ready plan no longer matches the definitions; an unchanged save keeps it
+            await session.execute(
+                update(Plan)
+                .where(Plan.environment_id == environment.id, Plan.status.in_(approvals.STALE))
+                .values(status="cancelled", planfile=None)
+            )
+        await session.commit()
+    return {"code": code, "problems": problems, "version": definitions_version(definitions)}
 
 
 @router.post("/environments/{environment_id}/plans", status_code=201)
@@ -1324,7 +1357,10 @@ async def keep(
     the drift when nothing is left."""
     record = await begin(request, "infra_environment_change", "environment", label(environment),
                          {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
+    lock = saving(environment.id)  # read, change and write with no save in between
+    await lock.acquire()
     try:
+        await session.refresh(environment)
         now = request.app.state.clock()
         if code is not None:
             environment.code = code
@@ -1364,8 +1400,10 @@ async def keep(
             environment.drift["actor"] = actor_of(request)
         await session.commit()
     except BaseException:
+        lock.release()
         await finish(request, record, False, "The live value could not be kept.")
         raise
+    lock.release()
     await finish(request, record, True)
 
 
@@ -1394,15 +1432,21 @@ async def keep_imported(
     if not kept:
         raise fail(422, "cant_keep",
                    "These values can't be kept. Apply the import plan to put the definition back.")  # fmt: skip
-    definitions = [dict(d) for d in environment.definitions]
-    for definition in definitions:
-        if definition["key"] == key:
-            definition["extras"] = {**(definition.get("extras") or {}), **kept}
-    environment.definitions = definitions
-    try:
-        plan = await make_plan(request, session, environment, adopt=True)
-    except Busy:
-        raise fail(409, "run_going", RUN_GOING) from None
+    async with saving(environment.id):  # make_plan commits the change with the plan or not at all
+        await session.refresh(environment)
+        definitions = [dict(d) for d in environment.definitions]
+        for definition in definitions:
+            if definition["key"] == key:
+                definition["extras"] = {**(definition.get("extras") or {}), **kept}
+        environment.definitions = definitions
+        try:
+            plan = await make_plan(request, session, environment, adopt=True)
+        except Busy:
+            await session.rollback()
+            raise fail(409, "run_going", RUN_GOING) from None
+        except BaseException:
+            await session.rollback()
+            raise
     return {"environment": await environment_out(request, session, environment),
             "plan": plan_out(plan, environment)}  # fmt: skip
 
