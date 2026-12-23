@@ -450,7 +450,7 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 }
 
 /* a count that is part of a whole: a thin bar beside the words, never alone */
-.meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--okx-line, rgba(127, 127, 127, 0.3)); color: var(--okx-accent, currentColor); }
-.meter::-webkit-progress-bar { background: var(--okx-line, rgba(127, 127, 127, 0.3)); }
+.meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--okx-border, rgba(127, 127, 127, 0.3)); color: var(--okx-accent, currentColor); }
+.meter::-webkit-progress-bar { background: var(--okx-border, rgba(127, 127, 127, 0.3)); }
 .meter::-webkit-progress-value { background: var(--okx-accent, currentColor); }
 .meter::-moz-progress-bar { background: var(--okx-accent, currentColor); }
