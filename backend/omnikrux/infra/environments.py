@@ -1357,7 +1357,10 @@ async def keep(
     the drift when nothing is left."""
     record = await begin(request, "infra_environment_change", "environment", label(environment),
                          {"drift": key, "fields": [i["field"] for i in items]})  # fmt: skip
+    lock = saving(environment.id)  # read, change and write with no save in between
+    await lock.acquire()
     try:
+        await session.refresh(environment)
         now = request.app.state.clock()
         if code is not None:
             environment.code = code
@@ -1397,8 +1400,10 @@ async def keep(
             environment.drift["actor"] = actor_of(request)
         await session.commit()
     except BaseException:
+        lock.release()
         await finish(request, record, False, "The live value could not be kept.")
         raise
+    lock.release()
     await finish(request, record, True)
 
 
@@ -1427,18 +1432,21 @@ async def keep_imported(
     if not kept:
         raise fail(422, "cant_keep",
                    "These values can't be kept. Apply the import plan to put the definition back.")  # fmt: skip
-    async with saving(environment.id):  # read, change and write with no save in between
+    async with saving(environment.id):  # make_plan commits the change with the plan or not at all
         await session.refresh(environment)
         definitions = [dict(d) for d in environment.definitions]
         for definition in definitions:
             if definition["key"] == key:
                 definition["extras"] = {**(definition.get("extras") or {}), **kept}
         environment.definitions = definitions
-        await session.commit()
-    try:
-        plan = await make_plan(request, session, environment, adopt=True)
-    except Busy:
-        raise fail(409, "run_going", RUN_GOING) from None
+        try:
+            plan = await make_plan(request, session, environment, adopt=True)
+        except Busy:
+            await session.rollback()
+            raise fail(409, "run_going", RUN_GOING) from None
+        except BaseException:
+            await session.rollback()
+            raise
     return {"environment": await environment_out(request, session, environment),
             "plan": plan_out(plan, environment)}  # fmt: skip
 

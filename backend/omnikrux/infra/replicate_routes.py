@@ -283,19 +283,23 @@ async def rebuild(
             ):
                 raise fail(409, "still_there", "Something it made is back. Look again.")
             where = target["region"] if moving else environment.region
-            if moving:
-                async with saving(environment.id):  # no await between the look and the write
-                    await session.refresh(environment)
-                    if definitions_version(environment.definitions) != seen:
-                        raise fail(409, "changed", CHANGED)
-                    environment.definitions = made.definitions
             record = await begin(request, "infra_environment_change", "environment",
                                  label(environment), {"rebuild": where})  # fmt: skip
-            if moving:
-                environment.account_ids = [target["account_id"]]
-                environment.region = target["region"]
-            environment.state, environment.applied, environment.last_apply_at = None, None, None
-            await session.commit()
+            try:
+                async with saving(environment.id):  # the look, the writes and the commit in one
+                    await session.refresh(environment)
+                    if moving and definitions_version(environment.definitions) != seen:
+                        raise fail(409, "changed", CHANGED)
+                    if moving:
+                        environment.definitions = made.definitions
+                        environment.account_ids = [target["account_id"]]
+                        environment.region = target["region"]
+                    environment.state, environment.applied = None, None
+                    environment.last_apply_at = None
+                    await session.commit()
+            except BaseException:
+                await finish(request, record, False, "It was not rebuilt.")
+                raise
             await finish(request, record, True)
         finally:
             runs.release(environment.id)

@@ -52,7 +52,7 @@ async def test_no_caller_is_signed_out_and_a_viewer_only_reads(api):
     listed = await client.get(f"{V1}/environments", headers=viewer)
     assert [e["id"] for e in listed.json()] == [env["id"]]
     assert set(listed.json()[0]) == {
-        "id", "service", "name", "region", "protected", "account_ids", "definitions", "status",
+        "id", "service", "name", "region", "protected", "account_ids", "definitions", "version", "status",
         "plan_id", "last_apply_at", "from_cloud",
     }  # fmt: skip
     accounts = (await client.get(f"{V1}/accounts", headers=viewer)).json()

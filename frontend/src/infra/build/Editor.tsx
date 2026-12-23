@@ -163,7 +163,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   const [planId, setPlanId] = useState<string | null>(() => plan ?? (first && ["plan_waiting", "planning", "waiting_delete", "applying", "approval"].includes(env.status) ? env.plan_id : null));
   // A plan the user opened takes the focus; one that was already there when the page loaded does not.
   const [asked, setAsked] = useState(false);
-  const openPlan = (id: string) => { setAsked(true); setPlanId(id); };
+  const openPlan = (id: string) => { if (conflicted.current) { setNote(CHANGED); return; } setAsked(true); setPlanId(id); }; // a plan view would rebuild the page on Back and drop the refused work
   const lastPlan = useRef<HTMLButtonElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   // Back from a plan the page is rebuilt, so the button that led there is focused here.
@@ -190,6 +190,11 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   // An apply cannot be stopped, and what it works from must not change under it.
   const applying = env.status === "applying";
 
+  const readTheirs = () => getJson<Environment>(`/api/infra/environments/${encodeURIComponent(env.id)}`).then(
+    theirs => { if (conflicted.current) setConflict({ theirs }); },
+    err => { if (conflicted.current) setNote(failure(err)); }, // the buttons stay: pressing one reads again
+  );
+
   /** Sends what is unsent, one write at a time, so an older list can never land after a newer one. */
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -208,7 +213,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
           conflicted.current = true;
           setConflict(c => c ?? { theirs: null });
           // What is stored now, so Load and Save mine both know what they replace.
-          void getJson<Environment>(`/api/infra/environments/${encodeURIComponent(env.id)}`).then(theirs => setConflict({ theirs }), () => undefined);
+          void readTheirs();
         } else if (list === latest.current) setSaveError(failure(err));
         return null;
       },
@@ -310,14 +315,14 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
   /** Blocks that are not the same on screen and in what the other save stored. */
   const differ = theirs ? new Set([...defs, ...theirs.definitions].map(d => d.key)).size - [...defs].filter(d => JSON.stringify(theirs.definitions.find(t => t.key === d.key)) === JSON.stringify(d)).length : 0;
   const loadSaved = () => {
-    if (!theirs) return;
+    if (!theirs) { void readTheirs(); return; }
     if (arm !== "load") { setArm("load"); return; }
     unsent.current = null;
     clearTimeout(timer.current);
     onEnv(theirs, true); // the page is built again from what is stored
   };
   const saveMine = () => {
-    if (!theirs) return;
+    if (!theirs) { void readTheirs(); return; }
     if (arm !== "mine") { setArm("mine"); return; }
     stamp.current = theirs.version; // only now, after the yes
     conflicted.current = false;
@@ -326,7 +331,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     unsent.current = latest.current;
     void flush();
   };
-  const back = () => { returned.current = true; setPlanId(null); onEnv(env, true); };
+  const back = () => { returned.current = true; setPlanId(null); if (!conflicted.current) onEnv(env, true); };
 
   // Until the first save answers, what came with the environment holds for the list as it was opened.
   const problems = saved?.problems ?? (defs === opened ? env.problems ?? [] : []);
@@ -364,7 +369,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       <section className={`${shared.island} ${styles.envbar}`} aria-label="Environment">
         <span className={styles.crumb}><a href="#/infra/build">Services</a> / {env.service}</span>
         <nav className={styles.seg} aria-label={`Environments of ${env.service}`}>
-          {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined}>{s.name}</a>)}
+          {siblings.map(s => <a key={s.id} href={`#/infra/build/${encodeURIComponent(s.id)}`} aria-current={s.id === env.id ? "page" : undefined} onClick={e => { if (conflicted.current && !window.confirm("Your last change is not saved. Leave anyway?")) e.preventDefault(); }}>{s.name}</a>)}
         </nav>
         {!planId && (
           <span className={styles.seg} role="group" aria-label="View">
@@ -410,10 +415,10 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {conflict && (
         <p className={shared.alert} data-tone="bad" role="alert">
           <span><b>Not saved.</b> {CHANGED}</span>
-          <button type="button" className={`${shared.btn} ${arm === "load" ? styles.armed : ""}`} disabled={!theirs} onBlur={() => setArm(null)} onClick={loadSaved}>
-            {arm === "load" ? `Press again: ${plural(differ, "block")} on screen will be dropped` : "Load the saved version"}
+          <button type="button" className={`${shared.btn} ${arm === "load" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={loadSaved}>
+            {arm === "load" ? `Press again: ${plural(differ, "block")} differ, yours will be dropped` : "Load the saved version"}
           </button>
-          <button type="button" className={`${shared.btn} ${arm === "mine" ? styles.armed : ""}`} disabled={!theirs} onBlur={() => setArm(null)} onClick={saveMine}>
+          <button type="button" className={`${shared.btn} ${arm === "mine" ? styles.armed : ""}`} onBlur={() => setArm(null)} onClick={saveMine}>
             {arm === "mine" ? "Press again: this replaces what the other person saved" : "Save mine over it"}
           </button>
         </p>

@@ -94,6 +94,10 @@ async def test_no_stamp_saves_as_before(made):
         headers=token(("operator", None)),
     )
     assert v1.status_code == 200 and v1.json()["version"], v1.text
+    read = await client.get(
+        f"/api/infra/v1/environments/{env['id']}", headers=token(("operator", None))
+    )
+    assert read.json()["version"] == v1.json()["version"], read.text
 
 
 async def test_environment_stored_before_the_stamp_saves_without_conflict(made, infra):
