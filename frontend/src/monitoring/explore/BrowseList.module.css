@@ -182,11 +182,6 @@
   color: var(--ink);
 }
 
-.action[aria-disabled="true"] {
-  opacity: 0.6;
-  cursor: progress;
-}
-
 .action:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;

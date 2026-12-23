@@ -34,6 +34,11 @@ export function logTime(ts: string, now = Date.now()): string {
   return sameDay ? time : `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
 }
 
+/** The labels people look for first, then the rest by name. */
+const FIRST_LABELS = ["namespace", "k8s_namespace_name", "pod", "k8s_pod_name", "container", "k8s_container_name", "level", "detected_level"];
+const rank = (k: string) => { const i = FIRST_LABELS.indexOf(k); return i < 0 ? FIRST_LABELS.length : i; };
+const byLabel = ([a]: [string, string], [b]: [string, string]) => rank(a) - rank(b) || a.localeCompare(b);
+
 function byTime(a: ChartLogLine, b: ChartLogLine): number {
   return a.ts.length - b.ts.length || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 }
@@ -52,9 +57,22 @@ export interface LogsChartProps {
   listKeyshortcuts?: string;
   /** The list's content height in px (its rows, measured), each time it changes. */
   onContentHeight?: (px: number) => void;
+  /** Explore: the opened line's box height in px (0 when none), so the box grows the list's container instead of squeezing the list. */
+  onOpenHeight?: (px: number) => void;
+  /** Explore: each label value of an opened line is a button that narrows the query (not on a dashboard). */
+  onLabel?: (key: string, value: string, mode: "only" | "not") => void;
+  /** Explore: why a label button can do nothing (null when it can), so it shows off with the reason. */
+  labelWhy?: (key: string, value: string, mode: "only" | "not") => string | null;
 }
 
-export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight }: LogsChartProps) {
+/** A line that is one JSON object or array, indented; any other line as it is. */
+function indented(line: string): string {
+  const t = line.trim();
+  if (t[0] !== "{" && t[0] !== "[") return line;
+  try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return line; }
+}
+
+export default function LogsChart({ panel, logs, lineTone = levelTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: LogsChartProps) {
   const order = panel.options.order;
   const lines = useMemo(() => {
     const sorted = [...logs].sort(byTime);
@@ -62,7 +80,7 @@ export default function LogsChart({ panel, logs, lineTone = levelTone, listKeysh
   }, [logs, order]);
   if (lines.length === 0) return null;
   // Its own component, so the virtualizer binds to a fresh scroll box after an empty answer.
-  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} />;
+  return <LogList panel={panel} lines={lines} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts} onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} />;
 }
 
 /** Whether the list is narrower than `NARROW`, read on mount and whenever its width changes. */
@@ -81,7 +99,7 @@ function useNarrow(ref: RefObject<HTMLDivElement | null>): boolean {
   return narrow;
 }
 
-function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight">) {
+function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight, onOpenHeight, onLabel, labelWhy }: { panel: LogsPanel; lines: ChartLogLine[] } & Pick<LogsChartProps, "lineTone" | "listKeyshortcuts" | "onContentHeight" | "onOpenHeight" | "onLabel" | "labelWhy">) {
   const { wrap } = panel.options;
   const scrollRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(scrollRef);
@@ -100,7 +118,8 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
     const tag = lineTag(l.labels);
     if (tag === null) return null;
     const key = TAG_KEYS.find((k) => l.labels[k] === tag);
-    return { text: tag.length > 18 ? `${tag.slice(0, 17)}…` : tag, title: `${key}=${tag}` };
+    // Cut in the middle: the end of a pod name is what tells its pods apart.
+    return { text: tag.length > 18 ? `${tag.slice(0, 7)}…${tag.slice(-10)}` : tag, title: `${key}=${tag}` };
   }), [lines]);
   const showTags = useMemo(() => new Set(tags.filter((t) => t !== null).map((t) => t.title)).size > 1, [tags]);
 
@@ -192,7 +211,27 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
   };
 
   const openLine = open === null ? null : lines.find((l) => l.key === open) ?? null;
-  const labels = openLine ? Object.entries(openLine.labels).sort(([a], [b]) => a.localeCompare(b)) : [];
+  const labels = openLine ? Object.entries(openLine.labels).sort(byLabel) : [];
+  const openBox = useRef<HTMLDivElement>(null);
+  const openKey = openLine?.key ?? null;
+  useLayoutEffect(() => {
+    if (!onOpenHeight) return;
+    const el = openBox.current;
+    if (el === null || openKey === null) { onOpenHeight(0); return; }
+    const read = () => onOpenHeight(el.offsetHeight + 6);
+    read();
+    if (typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [onOpenHeight, openKey]);
+
+  // Explore only: the box grows under the list, so bring the opened line into the window.
+  useEffect(() => {
+    if (!onOpenHeight || openKey === null) return;
+    const id = requestAnimationFrame(() => openBox.current?.scrollIntoView?.({ block: "nearest" }));
+    return () => cancelAnimationFrame(id);
+  }, [onOpenHeight, openKey]);
 
   return (
     <div className={styles.logs}>
@@ -243,8 +282,8 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
       </div>
       <div
         id={labelsId}
-        role="status"
-        aria-live="polite"
+        ref={openBox}
+        data-grow={onOpenHeight ? "true" : undefined}
         className={openLine ? styles.logOpen : undefined}
         onKeyDown={(e) => {
           if (e.key === "Escape" && openLine) {
@@ -253,12 +292,17 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
           }
         }}
       >
-        {openLine ? (
-          <>
+        {/* Only the line itself is announced; the labels beside it are not read out again. */}
+        <div role="status" aria-live="polite">
+          {openLine ? (
             <div className={styles.logFull}>
-              <p className={styles.logFullText}>{openLine.line}</p>
+              <p className={styles.logFullText}>{indented(openLine.line)}</p>
               <CopyButton text={openLine.line} label="Copy line" className={styles.logCopy} />
             </div>
+          ) : null}
+        </div>
+        {openLine ? (
+          <>
             <div className={styles.logLabels}>
               {labels.length === 0
                 ? <span className={styles.logValue}>No labels on this line.</span>
@@ -266,6 +310,19 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
                   <span key={k} className={styles.logLabel}>
                     <span className={styles.logKey}>{k}</span>
                     <span className={styles.logValue}>{val}</span>
+                    {onLabel && (
+                      <span className={styles.logActs}>
+                        {(["only", "not"] as const).map((mode) => {
+                          const why = labelWhy?.(k, val, mode) ?? null;
+                          return (
+                            <button key={mode} type="button" className={styles.logAct} aria-disabled={why ? "true" : undefined}
+                              title={why ?? (mode === "only" ? "Only this value" : "Not this value")}
+                              aria-label={`${mode === "only" ? "Only" : "Not"} ${k} ${val}${why ? `. ${why}` : ""}`}
+                              onClick={() => { if (!why) onLabel(k, val, mode); }}>{mode}</button>
+                          );
+                        })}
+                      </span>
+                    )}
                   </span>
                 ))}
             </div>
@@ -279,7 +336,7 @@ function LogList({ panel, lines, lineTone, listKeyshortcuts, onContentHeight }: 
 /** The level column: a 6 px dot in the tone's colour, and the tone in words for screen readers. */
 function LevelCell({ tone }: { tone: LineTone }) {
   return (
-    <span className={styles.logLevel} data-tone={tone}>
+    <span className={styles.logLevel} data-tone={tone} title={tone}>
       <span className={styles.logDot} aria-hidden="true" />
       <span className={styles.srOnly}>{tone}</span>
     </span>

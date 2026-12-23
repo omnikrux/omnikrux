@@ -50,6 +50,8 @@ export interface ExploreView {
   expr?: string;
   logs?: string;
   time?: { from: string; to: string };
+  /** Opened from an address: a project or source it names that is gone is said, never swapped for another. */
+  linked?: boolean;
 }
 
 export const MONITORING_HOME: MonitoringView = { page: "home" };

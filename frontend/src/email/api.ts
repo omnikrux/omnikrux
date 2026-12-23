@@ -27,7 +27,7 @@ export interface MailMessage {
   unread?: boolean; // not read yet on the server: the reader keeps it open
 }
 export interface Template { id: number; name: string; shortcut: string; body: string }
-export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed"; subject?: string; to?: string }
+export interface ScheduledJob { id: number; account_id: string; draft_id: string; due_at: string; tz: string; state: "pending" | "missed" | "failed"; reason?: string; unsure?: boolean; subject?: string; to?: string }
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move" | "trash" | "delete";
 
 export class EmailError extends Error {
@@ -77,7 +77,7 @@ export interface ListQuery { view: "inbox" | "drafts" | "snoozed" | "flagged"; a
 export interface Draft { account_id: string; mode: "new" | "reply" | "reply_all" | "forward"; reply_to?: string; to: string; cc: string; bcc: string; subject: string; body: string; draft_id?: string; files: File[]; keep?: string[] }
 
 export const api = {
-  accounts: () => call<{ accounts: MailAccount[] }>("GET", "/accounts"),
+  accounts: () => call<{ accounts: MailAccount[]; attachment_limit?: number }>("GET", "/accounts"),
   createFolder: (account_id: string, name: string) => call<{ folder_id: string; name: string }>("POST", "/folders", { account_id, name }),
   renameFolder: (account_id: string, folder_id: string, name: string) => call<{ folder_id: string; name: string }>("PATCH", `/folders/${enc(account_id)}/${enc(folder_id)}`, { account_id, name }),
   deleteFolder: (account_id: string, folder_id: string) => call<{ done: boolean }>("DELETE", `/folders/${enc(account_id)}/${enc(folder_id)}`),
@@ -119,6 +119,8 @@ export const api = {
   unsnooze: (job: number) => call<void>("DELETE", `/snooze/${job}`),
   schedule: (account_id: string, draft_id: string, due: Date, tz: string) => call<{ id: number }>("POST", "/scheduled", { account_id, draft_id, due_at: due.toISOString(), tz }),
   scheduled: () => call<{ jobs: ScheduledJob[] }>("GET", "/scheduled"),
+  /** Moves a waiting, missed or failed mail to a new time; "running" once it began sending. */
+  changeTime: (id: number, due: Date, tz: string) => call<{ result: "changed" | "gone" | "running" }>("PUT", `/scheduled/${id}`, { due_at: due.toISOString(), tz }),
   sendNow: (id: number) => call<{ result: "sent" | "gone" | "running" }>("POST", `/scheduled/${id}/send-now`),
   unschedule: (id: number) => call<{ result: "unscheduled" | "gone" | "running" }>("DELETE", `/scheduled/${id}?keep_draft=true`),
   discard: (id: number) => call<{ result: "discarded" | "gone" | "running" }>("DELETE", `/scheduled/${id}`),

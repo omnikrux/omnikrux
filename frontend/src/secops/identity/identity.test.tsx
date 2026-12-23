@@ -49,4 +49,9 @@ describe("IdentityPage", () => {
     page({ ...identity, findings: [], places: [...identity.places, { kind: "gcp", id: "g", name: "gcp-core", read: false, read_at: null, not_checked: [{ check: "owners", reason: "no access" }] }] });
     expect(screen.getByText(/not a clean result/)).toBeTruthy();
   });
+  it("keeps a zero for what was read and says how many places were not (X117)", () => {
+    const g = { kind: "gcp", id: "g", name: "gcp-core", read: false, read_at: null, reason: "no access", not_checked: [] };
+    page({ ...identity, findings: [], topics: { ...identity.topics, no_mfa: 0 }, places: [...identity.places, g], unchecked: { no_mfa: ["g"] } });
+    expect(tab("No MFA").textContent).toContain("0 (1 not read)");
+  });
 });

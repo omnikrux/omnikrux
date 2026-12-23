@@ -40,6 +40,8 @@ interface QueryBarProps {
   expr: string;
   /** PromQL for a Prometheus-compatible source, LogQL for Loki. */
   language: "PromQL" | "LogQL";
+  /** An example written from the source's own labels or metrics; none while nothing is loaded. */
+  example?: string;
   onChange(expr: string): void;
   /** Enter or Ctrl+Enter: run now. */
   onRun(): void;
@@ -47,7 +49,7 @@ interface QueryBarProps {
   onLeave(): void;
 }
 
-export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function QueryBar({ expr, language, onChange, onRun, onLeave }, ref) {
+export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function QueryBar({ expr, language, example, onChange, onRun, onLeave }, ref) {
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => field.current as HTMLTextAreaElement);
   // A long line wraps: the field follows its wrapped height, not its count of line breaks (C16).
@@ -93,7 +95,7 @@ export const QueryBar = forwardRef<HTMLTextAreaElement, QueryBarProps>(function 
         autoCorrect="off"
         rows={1}
         value={expr}
-        placeholder={language === "LogQL" ? '{app="api"} |= "error"' : 'rate(http_requests_total{job="api"}[5m])'}
+        placeholder={example}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
       />
@@ -149,7 +151,7 @@ export function MetaLine({ state, expr, lines, missing, language, narrow = false
     else if (lines.shown === "done") body = linesBody(lines);
     else {
       tone = "bad";
-      body = `✗ ${lines.message ?? ""}`;
+      body = lines.slow ? "✗ Stopped before it finished" : `✗ ${lines.message ?? ""}`;
     }
   } else if (state.shown === "idle") {
     // Nothing ran, or an emptied field ended its run: the hint, only while the field is empty too

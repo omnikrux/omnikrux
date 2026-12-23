@@ -53,8 +53,11 @@ function toneOf(text: string): LineTone {
 export function lineTone(line: ChartLogLine): LineTone {
   for (const label of LEVEL_LABELS) {
     const value = line.labels[label];
-    if (value !== undefined && value !== "") return toneOf(value);
+    // Loki writes detected_level="unknown" when it found no level: that is no label at all.
+    if (value !== undefined && value !== "" && value.toLowerCase() !== "unknown") return toneOf(value);
   }
+  const klog = /^([IWEF])\d{4}\s/.exec(line.line);
+  if (klog) return klog[1] === "I" ? "info" : klog[1] === "W" ? "warn" : "error";
   return toneOf(line.line);
 }
 

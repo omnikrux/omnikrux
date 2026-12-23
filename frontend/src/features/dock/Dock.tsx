@@ -13,7 +13,6 @@ import {
   type Ref,
 } from "react";
 import { inTerminal, isDeleteKey, isEditable, pressed } from "../chrome/shortcuts";
-import { LogPane } from "../logs/LogPane";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { holdNote } from "./follow";
 import {
@@ -27,9 +26,8 @@ import {
   visibleSessions,
   type Session,
 } from "./dockState";
-import { LazyShellPane } from "./lazyShell";
+import { LazyLogPane, LazyShellContainerDialog, LazyShellPane } from "./lazyShell";
 import { SessionTabs, panelId, tabId } from "./SessionTabs";
-import { ShellContainerDialog } from "./ShellContainerDialog";
 import type { DockApi } from "./useDock";
 import s from "./Dock.module.css";
 
@@ -328,7 +326,7 @@ export const Dock = memo(function Dock({
 
   const dialog = ask
     ? <ConfirmDialog ask={ask} onConfirm={dock.confirm} onCancel={dock.cancel} onReason={dock.setReason} />
-    : shellChoice && <ShellContainerDialog choice={shellChoice} onCancel={dock.cancel} />;
+    : shellChoice && <LazyShellContainerDialog choice={shellChoice} onCancel={dock.cancel} />;
 
   if (state.sessions.length === 0) {
     return (
@@ -398,7 +396,7 @@ export const Dock = memo(function Dock({
             onFocus={() => dispatch({ type: "focus", id: x.id })}
           >
             {x.kind === "logs" ? (
-              <LogPane key={x.id} session={toLogSession(x)} active={x.id === activeLogs} visible={visible.includes(x)}
+              <LazyLogPane key={x.id} session={toLogSession(x)} active={x.id === activeLogs} visible={visible.includes(x)}
                 note={x.follow ? holdNote(x) : null} />
             ) : (
               <LazyShellPane

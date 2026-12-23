@@ -69,7 +69,7 @@ export function SettingsScreen({ admin }: { admin: boolean }) {
   return <><SigningSettings value={q.data} canEdit busy={save.isPending} error={save.error ? failure(save.error) : null} onSave={(n, done) => save.mutate(n, { onSuccess: done })} />{siem}</>;
 }
 
-/** The registries on the Connections page. The token is never read back: only its kind and name show. */
+/** The registries under Setup, Connections. The token is never read back: only its kind and name show. */
 export function Registries({ admin }: { admin: boolean }) {
   const [adding, setAdding] = useState(false);
   const q = useRegistries();

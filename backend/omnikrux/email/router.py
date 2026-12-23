@@ -5,6 +5,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from email.utils import getaddresses
 from html import unescape
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -75,11 +76,18 @@ async def account_in_reach(request: Request) -> None:
         await address_of(request, request.path_params["account_id"])
 
 
-async def job_in_reach(request: Request, job_id: int) -> None:
+async def job_in_reach(request: Request, job_id: int) -> tuple[JobRow | None, str]:
+    """The job and its mailbox address; a job already gone answers as before."""
     async with request.app.state.sessionmaker() as session:
         job = await session.get(JobRow, job_id)
-    if job is not None:  # a job already gone answers as before
-        await address_of(request, job.account_id)
+    return job, (await address_of(request, job.account_id) if job is not None else "")
+
+
+def mail_facts(address: str, *recipients: str) -> dict:
+    """What the audit log keeps of a mail: the mailbox and how many people, never the subject,
+    the text or the addresses."""
+    count = sum(1 for _, a in getaddresses(list(recipients)) if a)
+    return {"account": address, "recipients": count}
 
 
 # Viewer reads mail, Operator changes it, Admin changes the app's settings (shared templates)
@@ -197,7 +205,7 @@ async def list_accounts(request: Request) -> dict:
                 },
             }
         )
-    return {"accounts": out}
+    return {"accounts": out, "attachment_limit": compose.LIMIT}
 
 
 @router.post("/accounts/{account_id}/refresh", status_code=202)
@@ -987,6 +995,23 @@ async def save_draft(
                     )
             if sum(len(u.data) for u in carried + uploads) > compose.LIMIT:
                 raise fail(413, "too_large", "Attachments are larger than 25 MB.")
+        thread = None
+        if draft_id and not (reply_to and mode != "new"):  # keep the old draft's thread headers
+            try:
+                head = await asyncio.to_thread(mail.parse, await provider.draft(draft_id))
+                if head["In-Reply-To"]:
+                    thread = (
+                        str(head["In-Reply-To"]),
+                        str(head["References"] or head["In-Reply-To"]),
+                    )
+            except ProviderError as problem:
+                if problem.code == "not_found":  # another tab already replaced or removed it
+                    raise fail(
+                        409, "draft_changed", "This draft was changed in another tab."
+                    ) from None
+                raise  # any other error must not silently drop the thread
+            except mail.Unreadable:
+                pass  # an unreadable old draft has no thread to keep
         original = None
         if reply_to and mode != "new":
             try:
@@ -1002,6 +1027,7 @@ async def save_draft(
             uploads=carried + uploads,
             now=state.now(),
             tz=tz,
+            thread=thread,
         )
         return await provider.save_draft(message, draft_id)
 
@@ -1015,7 +1041,7 @@ async def save_draft(
         else:
             saved = await state.sync.use(account_id, save)
     except compose.BadAddress as error:
-        raise fail(422, "invalid_address", f"{error} is not a mail address.") from None
+        raise fail(422, "invalid_address", f'"{error}" is not an email address.') from None
     except mail.Unreadable as error:
         raise fail(422, "unreadable", str(error)) from None
     except ValueError:  # a line break in the subject or a bad content type
@@ -1091,13 +1117,21 @@ async def get_signature(account_id: str, request: Request) -> dict:
 
 @router.put("/signatures/{account_id}")
 async def put_signature(account_id: str, body: SignatureIn, request: Request) -> dict:
-    await address_of(request, account_id)
-    async with request.app.state.sessionmaker() as session, session.begin():
-        row = await session.get(SignatureRow, account_id)
-        if row is None:
-            session.add(SignatureRow(account_id=account_id, text=body.text))
-        else:
-            row.text = body.text
+    address = await address_of(request, account_id)
+    record = await audit.begin(
+        request, "signature_change", "signature", address, {"account": address}
+    )
+    try:
+        async with request.app.state.sessionmaker() as session, session.begin():
+            row = await session.get(SignatureRow, account_id)
+            if row is None:
+                session.add(SignatureRow(account_id=account_id, text=body.text))
+            else:
+                row.text = body.text
+    except BaseException:
+        await audit.finish(request, record, False)
+        raise
+    await audit.finish(request, record, True)
     return {"text": body.text}
 
 
@@ -1204,14 +1238,40 @@ async def unsnooze(job_id: int, request: Request) -> Response:
 
 @router.post("/scheduled")
 async def schedule(body: ScheduleIn, request: Request) -> dict:
-    await address_of(request, body.account_id)
+    address = await address_of(request, body.account_id)
+    state = request.app.state
     try:
-        job_id = await request.app.state.jobs.schedule(
-            body.account_id, body.draft_id, body.due_at, body.tz
-        )
-    except TimeInPast:
-        raise in_past() from None
+        head = mail.parse(await state.sync.use(body.account_id, lambda p: p.draft(body.draft_id)))
+    except (ProviderError, AccountProblem, mail.Unreadable):
+        head = None  # the job below reports a draft that is gone
+    details = mail_facts(
+        address, *(str(head[h] or "") for h in ("To", "Cc", "Bcc")) if head else ()
+    )
+    record = await audit.begin(request, "mail_schedule", "mail", None, details)
+    try:
+        job_id = await state.jobs.schedule(body.account_id, body.draft_id, body.due_at, body.tz)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        if isinstance(error, TimeInPast):
+            raise in_past() from None
+        raise
+    await audit.finish(request, record, True)
     return {"id": job_id}
+
+
+def row_state(row: JobRow) -> dict:
+    """`pending`, `missed` or `failed`, and for the last two the sentence that says why."""
+    if row.state not in ("missed", "unsure", "failed"):
+        return {"state": "pending"}
+    stored = json.loads(row.note or "{}").get("reason")
+    if row.state == "failed":
+        why = "OmniKrux tried several times and could not send it."
+    elif row.state == "unsure":
+        why = "OmniKrux restarted while sending it, so it may have gone out. Check Sent first."
+    else:
+        why = stored or "It was more than an hour late, so it was held back."
+    out = {"state": "failed" if row.state == "failed" else "missed", "reason": why}
+    return {**out, "unsure": True} if row.state == "unsure" else out
 
 
 @router.get("/scheduled")
@@ -1239,12 +1299,40 @@ async def scheduled(request: Request) -> dict:
                 "draft_id": r.message_id,
                 "due_at": iso(r.due_at.replace(tzinfo=UTC)),
                 "tz": r.tz,
-                "state": "missed" if r.state in ("missed", "unsure", "failed") else "pending",
-                **json.loads(r.note or "{}"),
+                **row_state(r),
+                **{k: v for k, v in json.loads(r.note or "{}").items() if k != "reason"},
             }
             for r in rows
         ]
     }
+
+
+class RescheduleIn(BaseModel):
+    due_at: datetime
+    tz: str
+
+
+@router.put("/scheduled/{job_id}")
+async def change_time(job_id: int, body: RescheduleIn, request: Request) -> dict:
+    """`{"result": "changed" | "gone" | "running"}`; the job stays one job, never passing through
+    Drafts, and a mail being sent is not touched."""
+    job, address = await job_in_reach(request, job_id)
+    if job is None:
+        return {"result": "gone"}
+    note = json.loads(job.note or "{}")
+    details = mail_facts(address, note.get("to", ""))
+    record = await audit.begin(request, "mail_schedule_change", "mail", None, details)
+    try:
+        result = await request.app.state.jobs.reschedule(job_id, body.due_at, body.tz)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        if isinstance(error, TimeInPast):
+            raise in_past() from None
+        raise
+    await audit.finish(
+        request, record, result == "changed", None if result == "changed" else result
+    )
+    return {"result": result}
 
 
 @router.post("/scheduled/{job_id}/send-now")
@@ -1270,9 +1358,23 @@ async def send_now(job_id: int, request: Request) -> dict:
 async def discard(job_id: int, request: Request, keep_draft: bool = False) -> dict:
     """`{"result": "discarded" | "unscheduled" | "gone" | "running"}`; a mail being sent is not
     touched. `keep_draft` only takes it off the schedule, so it can be edited."""
-    await job_in_reach(request, job_id)
+    job, address = await job_in_reach(request, job_id)
     jobs = request.app.state.jobs
-    return {"result": await (jobs.unschedule if keep_draft else jobs.discard)(job_id)}
+    if job is None:
+        return {"result": await jobs.discard(job_id)}
+    note = json.loads(job.note or "{}")
+    details = mail_facts(address, note.get("to", ""))
+    if keep_draft:
+        details["draft_kept"] = True
+    record = await audit.begin(request, "mail_schedule_discard", "mail", None, details)
+    try:
+        result = await (jobs.unschedule if keep_draft else jobs.discard)(job_id)
+    except BaseException as error:
+        await audit.finish(request, record, False, getattr(error, "message", None))
+        raise
+    done = result in ("discarded", "unscheduled")
+    await audit.finish(request, record, done, None if done else result)
+    return {"result": result}
 
 
 class AnswerIn(BaseModel):

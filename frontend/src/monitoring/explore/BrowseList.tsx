@@ -198,7 +198,7 @@ export const BrowseList = forwardRef<HTMLDivElement, BrowseListProps>(function B
       {error && (
         <div className={s.failed}>
           <p className={s.line}>{`Couldn't read the list: ${error}`}</p>
-          <button type="button" className={s.action} aria-disabled={refreshing || undefined} onClick={props.onRefresh}>
+          <button type="button" className={`${s.action} okx-btn`} aria-disabled={refreshing || undefined} onClick={props.onRefresh}>
             {refreshing ? "Trying again…" : "Try again"}
           </button>
         </div>
@@ -244,7 +244,7 @@ export const BrowseList = forwardRef<HTMLDivElement, BrowseListProps>(function B
       {!loading && !error && (
         <div className={s.footer}>
           {age && <span className={s.age}>{`Known ${mode === "metrics" ? "metrics" : "log streams"} from ${age}`}</span>}
-          <button type="button" className={s.action} aria-disabled={refreshing || undefined} onClick={props.onRefresh}>
+          <button type="button" className={`${s.action} okx-btn`} aria-disabled={refreshing || undefined} onClick={props.onRefresh}>
             {refreshing ? "Refreshing…" : "Refresh list"}
           </button>
           {refreshError && <span className={s.refreshError}>{`Couldn't refresh the list: ${refreshError}`}</span>}

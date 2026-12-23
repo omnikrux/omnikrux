@@ -1,6 +1,7 @@
 """Sending a saved draft: audit first, then the hub's credentials, then `omnikrux.mailsend`."""
 
 import logging
+import re
 from email.utils import getaddresses
 
 from omnikrux.email import audit
@@ -8,6 +9,11 @@ from omnikrux.email.mail import parse
 from omnikrux.mailsend import MailSendError, send_mail
 
 log = logging.getLogger(__name__)
+
+
+def for_people(message: str, address: str) -> str:
+    """The server's host and port stay in the log: a person reads the mailbox instead."""
+    return re.sub(r"\s(at|to)\s[^\s:]+:\d+", f" for {address}", message)
 
 
 class NoRecipient(Exception):
@@ -65,7 +71,9 @@ async def _send(state, account_id: str, draft_id: str, actor: str, thread_id) ->
                 if error.code == "auth_failed" and send_creds["kind"] == "oauth" and attempt == 1:
                     state.accounts.reject(account_id)
                     continue
-                raise
+                log.warning("A mail could not be sent from %s: %s", creds["address"], error.message)
+                message = for_people(error.message, creds["address"])
+                raise MailSendError(error.code, message) from None
     except BaseException as error:
         await audit.finish_state(state, record, False, getattr(error, "message", None))
         raise

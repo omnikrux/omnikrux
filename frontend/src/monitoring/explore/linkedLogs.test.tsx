@@ -135,7 +135,7 @@ describe("Metrics and logs on one timeline", () => {
     const user = userEvent.setup();
     await openExplore();
     const region = await screen.findByRole("region", { name: "Log lines" });
-    expect(within(region).getByRole("heading", { name: "Log lines" })).toBeTruthy();
+    expect(within(region).getByRole("heading", { name: "Logs beside this chart" })).toBeTruthy();
     // No chips yet (Task 25, C12): the hint points only to what can be done.
     expect(within(region).getByText("Write a LogQL selector to see matching log lines here.")).toBeTruthy();
     expect(within(region).queryByText(/Pick values under Only/)).toBeNull();
@@ -367,7 +367,7 @@ describe("Metrics and logs on one timeline", () => {
     const region = section();
     // The query bar is the logs query: no second field.
     expect(within(region).queryByRole("textbox", { name: "Logs query" })).toBeNull();
-    expect(await within(region).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    await within(region).findByRole("list", { name: "Log lines" });
     expect(within(region).getAllByRole("listitem")).toHaveLength(3);
     // Task 8: no volume read, no chart, so no ticks and no window to drag.
     expect(sent.some((q) => /count_over_time/.test(q.query))).toBe(false);
@@ -507,7 +507,7 @@ describe("Explore with Loki: one query, one result", () => {
     const sent = batchItems();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
     const region = await screen.findByRole("region", { name: "Log lines" });
-    expect(await within(region).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    await within(region).findByRole("list", { name: "Log lines" });
     await waitFor(() => expect(meta().textContent).toMatch(/^✓ 3 lines·Last 1 hour·updated \d\d:\d\d:\d\d$/));
     // No chart, no last good result, no volume read: the lines are the only read.
     expect(document.querySelector("[data-chart]")).toBeNull();
@@ -519,7 +519,7 @@ describe("Explore with Loki: one query, one result", () => {
     expect(meta().compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(add().getAttribute("aria-disabled")).toBeNull();
     // A run whose lines answered, left alone for two seconds, goes into the trail.
-    const trail = await screen.findByRole("toolbar", { name: "Recent queries" }, { timeout: 4000 });
+    const trail = await screen.findByRole("toolbar", { name: "Earlier queries" }, { timeout: 4000 });
     expect(within(trail).getByRole("button", { name: '{app="shop"}' }).getAttribute("aria-current")).toBe("true");
     // One line is one line.
     fireEvent.change(query(), { target: { value: '{app="one"}' } });
@@ -585,7 +585,7 @@ describe("Explore with Loki: one query, one result", () => {
     expect(invalidNote()).toBeNull();
     fail = false;
     await user.click(retry);
-    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    expect(await within(section()).findByRole("list", { name: "Log lines" })).toBeTruthy();
     await waitFor(() => expect(meta().textContent).toMatch(/^✓ 3 lines/));
     notBody();
   });
@@ -594,8 +594,9 @@ describe("Explore with Loki: one query, one result", () => {
     shop({ [BAD]: refusedBad });
     batchItems();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
-    expect(await within(await screen.findByRole("region", { name: "Log lines" })).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
-    expect(within(section()).getByText((_, el) => el?.tagName === "P" && el.textContent === 'Logs from {app="shop"} · l1 name')).toBeTruthy();
+    await within(await screen.findByRole("region", { name: "Log lines" })).findByRole("list", { name: "Log lines" });
+    // Said once, on the meta line: the box does not name the query again.
+    expect(within(section()).queryByText(/Logs from/)).toBeNull();
     fireEvent.change(query(), { target: { value: BAD } });
     await waitFor(() => expect(invalidNote()?.textContent).toBe(FIX));
     expect(meta().textContent).toBe(`✗ ${PARSE}`);
@@ -712,17 +713,34 @@ describe("Explore with Loki: one query, one result", () => {
     expect(within(section()).getByRole("button", { name: "Wrap lines" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("the header names the whole query that ran", async () => {
+  it("in logs mode the query bar holds the whole query and the box does not name it again", async () => {
     shop();
     const sent = batchItems();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{a="b"} |~ "x"' });
     await waitFor(() => expect(linesSent(sent).at(-1)).toMatchObject({ query: '{a="b"} |~ "x"' }));
-    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
-    const info = within(section()).getByText((_, el) => el?.tagName === "P" && el.textContent === 'Logs from {a="b"} |~ "x" · l1 name');
-    const code = info.querySelector("code")!;
-    expect(code.textContent).toBe('{a="b"} |~ "x"');
-    // Cut to its width on screen; the whole text on hover.
-    expect(code.getAttribute("title")).toBe('{a="b"} |~ "x"');
+    await within(section()).findByRole("list", { name: "Log lines" });
+    expect(query().value).toBe('{a="b"} |~ "x"');
+    expect(within(section()).queryByText(/Logs from/)).toBeNull();
+    expect(within(section()).getByRole("heading", { name: "Log lines" })).toBeTruthy();
+  });
+
+  it("an only or not button that could change nothing is off and says why", async () => {
+    shop();
+    const sent = batchItems();
+    const user = userEvent.setup();
+    await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{namespace="api"}' });
+    const list = await within(section()).findByRole("list", { name: "Log lines" });
+    await user.click(within(list).getAllByRole("listitem")[0]);
+    const only = await screen.findByRole("button", { name: "Only namespace api. The query already has this value" });
+    const not = screen.getByRole("button", { name: "Not namespace api. This is the only label in the query" });
+    expect(only.getAttribute("aria-disabled")).toBe("true");
+    expect(not.getAttribute("aria-disabled")).toBe("true");
+    const before = linesSent(sent).length;
+    await user.click(only);
+    await user.click(not);
+    await act(async () => { await new Promise((r) => setTimeout(r, 500)); });
+    expect(query().value).toBe('{namespace="api"}');
+    expect(linesSent(sent)).toHaveLength(before);
   });
 
   it("Wrap lines with three lines is shorter than 320 px", async () => {
@@ -730,7 +748,7 @@ describe("Explore with Loki: one query, one result", () => {
     batchItems();
     localStorage.setItem("omnikrux.monitoring.explore.wrap", "1");
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
-    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    expect(await within(section()).findByRole("list", { name: "Log lines" })).toBeTruthy();
     expect(within(section()).getByRole("button", { name: "Wrap lines" }).getAttribute("aria-pressed")).toBe("true");
     const list = await within(section()).findByRole("list", { name: "Log lines" });
     let box: HTMLElement | null = list.parentElement;
@@ -748,7 +766,7 @@ describe("Explore with Loki: one query, one result", () => {
     shop();
     batchItems();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="shop"}' });
-    expect(await within(section()).findByText("Last 1 hour · 3 log lines")).toBeTruthy();
+    expect(await within(section()).findByRole("list", { name: "Log lines" })).toBeTruthy();
     const list = await within(section()).findByRole("list", { name: "Log lines" });
     expect(within(list).getAllByRole("listitem").every((i) => i.getAttribute("data-narrow") === "true")).toBe(true);
     let box: HTMLElement | null = list.parentElement;

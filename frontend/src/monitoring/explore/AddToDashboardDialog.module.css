@@ -123,12 +123,6 @@
   color: var(--okx-text-on-accent);
 }
 
-.secondary[aria-disabled="true"],
-.primary[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: default;
-}
-
 .secondary:focus-visible,
 .primary:focus-visible {
   outline: 2px solid var(--focus);

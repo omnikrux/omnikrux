@@ -695,7 +695,12 @@
 }
 
 .logWrap .logText {
-  overflow: visible;
+  /* A wrapped line shows three rows at most; opening it shows all of it. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }
 
 .logProject {
@@ -703,19 +708,18 @@
 }
 
 .logLabels {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-wrap: wrap;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   padding: 6px 8px;
-  gap: 4px 14px;
+  gap: 2px 12px;
   color: var(--ink-2);
   font-family: var(--okx-font-code);
   font-size: 11px;
 }
 
 .logLabel {
-  display: flex;
-  gap: 6px;
+  display: contents;
 }
 
 .logKey {
@@ -725,6 +729,32 @@
 .logValue {
   margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.logActs {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.logAct {
+  padding: 0 5px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.logAct:hover {
+  background: var(--surf-2);
+  color: var(--ink);
+}
+
+.logAct:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 /* The small chart in a preview card. */
@@ -857,6 +887,10 @@
   margin: 6px 0 0;
   overflow-y: auto;
   border-top: 1px solid var(--rule);
+}
+
+.logOpen[data-grow="true"] {
+  max-height: 40vh;
 }
 
 .logFull {
