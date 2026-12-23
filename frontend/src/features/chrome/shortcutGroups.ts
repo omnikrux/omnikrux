@@ -4,7 +4,7 @@ import { appliesTo, SHORTCUTS, type Shortcut, type ShortcutId } from "./shortcut
 
 /** What each shortcut does, as the "?" sheet says it. A missing id fails the type check. */
 const LABELS: Record<ShortcutId, string> = {
-  apps: `Switch app (${APPS.map(a=>`${a.label} ${a.key}`).join(", ")})`,
+  apps: `Switch app (${APPS.filter(a=>a.key).map(a=>`${a.label} ${a.key}`).join(", ")})`,
   assistant: "Open or minimize the OmniKrux assistant",
   newTab: "New tab",
   closeTab: "Close tab",
@@ -120,14 +120,14 @@ const GROUP_TITLES: Record<Shortcut["scope"], string> = { shell: "Apps and tabs"
 export function allGroups(kindKey?: string, app?: AppId, installed?: readonly string[]): ShortcutGroup[] {
   const monitoring = app === "monitoring";
   // Email, Calendar, Audit and Settings have no table keys: the app switch and "?" work everywhere, plus the app's own.
-  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "audit", "settings"].includes(app!);
+  const plain = ["today", "email", "calendar", "infra", "compliance", "secops", "agents", "audit", "settings"].includes(app!);
   const scopes: Shortcut["scope"][] = app === "email" ? ["shell", "email", "global"] : app === "calendar" ? ["shell", "calendar", "global"] : plain ? ["shell", "global"] : monitoring ? ["shell", "monitoring", "dashboard", "explore", "alerts", "global", "logs", "dock"] : ["shell", "row", "logs", "global", "dock"];
   // Monitoring has no table, kinds, palette, dock or reviews, and the apps beside it only the switch and "?".
   const shown = (s: Shortcut, scope: Shortcut["scope"]) => s.scope === scope && (plain
     ? scope === "email" || scope === "calendar" || s.id === "apps" || s.id === "help" || s.id === "assistant" || s.id === "palette"
     : !monitoring || !["moveKind", "kinds", "palette", "filter", "newYaml", "deleteFocused", "confirmReview"].includes(s.id));
   // An app this hub does not run has no key to list.
-  const label = (s: Shortcut) => ({ ...s, label: s.id === "apps" && installed ? `Switch app (${APPS.filter((a) => !HUB_RUN.has(a.id) || installed.includes(a.id)).map((a) => `${a.label} ${a.key}`).join(", ")})` : LABELS[s.id] });
+  const label = (s: Shortcut) => ({ ...s, label: s.id === "apps" && installed ? `Switch app (${APPS.filter((a) => a.key && (!HUB_RUN.has(a.id) || installed.includes(a.id))).map((a) => `${a.label} ${a.key}`).join(", ")})` : LABELS[s.id] });
   return scopes.map((scope) => [
     GROUP_TITLES[scope],
     SHORTCUTS.filter((s) => shown(s, scope) && (kindKey === undefined || appliesTo(s, kindKey))).map(label),
@@ -135,4 +135,4 @@ export function allGroups(kindKey?: string, app?: AppId, installed?: readonly st
 }
 
 /** The apps the hub may or may not run (Audit and Settings are the hub's own). */
-const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops"]);
+const HUB_RUN = new Set<AppId>(["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "agents"]);

@@ -20,7 +20,7 @@ function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "omnikrux-startup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".cache/omnikrux"), { recursive: true });
-  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
+  for (const build of ["hub", "kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant", "agents"]) mkdirSync(join(dir, "dist", build, "assets"), { recursive: true });
   const chunk = (file, over = {}) => ({ file, entry: false, imports: [], modules: [], ...over });
   const graphs = {
     hub: [
@@ -37,6 +37,7 @@ function fixture(t) {
     compliance: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/compliance/entry.tsx", "/src/compliance/ComplianceApp.tsx"] })],
     secops: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/secops/entry.tsx", "/src/secops/SecopsApp.tsx"] })],
     assistant: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/assistant/entry.tsx", "/src/assistant/AssistantApp.tsx"] })],
+    agents: [chunk("entry.js", { entry: true, imports: ["@hub/x"], modules: ["/src/apps/agents/entry.tsx", "/src/agents/AgentsApp.tsx"] })],
   };
   const state = { graphs, preload: "/assets/shared-x.js" };
   const write = () => {

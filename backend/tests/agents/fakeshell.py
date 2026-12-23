@@ -26,6 +26,7 @@ class FakeShell:
         self.asks: list[dict] = []
         self.tokens: list[tuple[str, str]] = []
         self.wipes = 0
+        self.connect_error: str | None = None
         self.installed: set[str] = set()
         self._next = 0
 
@@ -70,6 +71,8 @@ class FakeShell:
             self._end(session, 0)
             return {"ok": True}
         if op == "connect":
+            if self.connect_error:
+                return {"error": self.connect_error}
             self.tokens.append((str(ask.get("agent")), str(ask.get("token"))))
             return {"ok": True}
         if op == "wipe":
