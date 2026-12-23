@@ -10,6 +10,8 @@ import type { AuthIn, AuthType, HeaderIn, SourceIn, SourceOut, SourcePatch, Sour
 import { escapeCloses } from "../focus";
 import { ADDRESS_EXAMPLE, autoTypeName, sourceTypeLabel } from "./sourceLabels";
 import s from "./SourceForm.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { SOURCE, GUIDE as MON_GUIDE } from "../howto";
 
 const MAX_HEADERS = 20;
 const KEEP = "Saved. Leave empty to keep it.";
@@ -374,6 +376,7 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
           </select>
         </div>
       )}
+      {!initial && !byCluster && <HowToGet key={type} id={`source-${type}`} steps={SOURCE[type]} docs={MON_GUIDE} />}
       {byCluster ? (
         <p className={s.fixed}>Reached inside the cluster. Its address and sign-in can&apos;t be changed here.</p>
       ) : (

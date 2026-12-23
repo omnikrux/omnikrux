@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { HowToGet } from "./page/HowToGet";
+import { CHANNEL, GUIDE } from "./howto";
 import { useQuery } from "@tanstack/react-query";
 import { addChannel, getAccounts, patchChannel, testDraftChannel, words, type Channel, type ChannelBody, type ChannelKind, type ChannelResult } from "./api/hubAccounts";
 import { GoneNotice, isGone } from "../../api/Changed";
@@ -70,6 +72,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
         {(Object.keys(FIELDS) as Kind[]).map(k => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}
       </select>
     </label>
+    <HowToGet key={kind} id={`channel-${kind}`} steps={CHANNEL[kind]} docs={GUIDE + "accounts-and-notifications#channels"} />
     <label className={s.field}>Name<input value={name} required maxLength={60} onChange={e => setName(e.target.value)} placeholder={kind === "slack" ? "For example, #it-alerts" : "A name for this channel"} /></label>
     {kind === "email" && <label className={s.field}>Send through
       <select value={account} required onChange={e => setAccount(e.target.value)}>

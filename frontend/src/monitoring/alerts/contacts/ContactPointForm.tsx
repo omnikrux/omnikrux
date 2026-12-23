@@ -19,6 +19,8 @@ import {
 import { DiscardDialog, useLeaveGuard, type LeaveRef } from "../leave";
 import { useToolReviews } from "../reviews/useToolReviews";
 import s from "./Contacts.module.css";
+import { HowToGet } from "../../../features/settings/page/HowToGet";
+import { CONTACT, GUIDE as MON_GUIDE } from "../../howto";
 
 export const TYPE_LABEL: Record<ContactPointType, string> = {
   slack: "Slack", email: "Email", teams: "Teams", pagerduty: "PagerDuty", webhook: "Webhook",
@@ -383,6 +385,7 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId, gone: goneP
   return (
     <form className={s.form} aria-label={title} noValidate onSubmit={(e) => void save(e)} onKeyDown={onKeyDown} data-contact-form="" autoComplete="off">
       <h2 className={s.formTitle}>{title}</h2>
+      {!initial && CONTACT[type] && <HowToGet key={type} id={`contact-${type}`} steps={CONTACT[type]} docs={MON_GUIDE} />}
       <div className={s.pair}>
         <div className={s.field}>
           <label className={s.label} htmlFor={`${ids}-type`}>Type</label>

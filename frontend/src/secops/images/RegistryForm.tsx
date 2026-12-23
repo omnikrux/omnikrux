@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { GoneNotice } from "../../api/Changed";
 import s from "../Secops.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { REGISTRY as REGISTRY_STEPS, GUIDE as SEC_GUIDE } from "../howto";
 
 export type RegistryKind = "ghcr" | "dockerhub" | "harbor" | "acr";
 export type RegistryBody = { kind: RegistryKind; name: string; base_url?: string; username?: string; token: string; mode: "all" | "chosen" };
@@ -44,6 +46,7 @@ export function RegistryForm({ busy, error, gone = false, reread, onCancel, ...p
       else p.onSave({ ...body, kind, token: token.trim(), mode: "all" });
     }}>
       <b>{was ? `Edit ${was.name}` : "Connect a registry"}</b>
+      {!was && <HowToGet key={kind} id={`registry-${kind}`} steps={REGISTRY_STEPS[kind]} docs={SEC_GUIDE} />}
       <label className={s.lbl}>Registry
         <select className="okx-select" disabled={!!was} value={kind} onChange={e => setKind(e.target.value as RegistryKind)}>
           {(Object.keys(REGISTRY) as RegistryKind[]).map(k => <option key={k} value={k}>{REGISTRY[k]}</option>)}

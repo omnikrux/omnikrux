@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { PLATFORM, type Kind } from "./api";
 import s from "./Secops.module.css";
+import { HowToGet } from "../features/settings/page/HowToGet";
+import { PLATFORM as PLATFORM_STEPS, GUIDE as SEC_GUIDE } from "./howto";
 
 type Body = { kind: Kind; name: string; base_url?: string; token: string; mode: "all" | "chosen" };
 const HINT: Record<Kind, string> = {
@@ -20,6 +22,7 @@ export function ConnectForm({ busy, error, onSave, onCancel }: { busy: boolean; 
   return (
     <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); if (ok) onSave({ kind, name: name.trim(), base_url: url.trim() || undefined, token: token.trim(), mode: "all" }); }}>
       <b>Connect a platform</b>
+      <HowToGet key={kind} id={`platform-${kind}`} steps={PLATFORM_STEPS[kind]} docs={SEC_GUIDE} />
       <label className={s.lbl}>Platform
         <select className="okx-select" autoFocus value={kind} onChange={e => setKind(e.target.value as Kind)}>
           {(Object.keys(PLATFORM) as Kind[]).map(k => <option key={k} value={k}>{PLATFORM[k]}</option>)}

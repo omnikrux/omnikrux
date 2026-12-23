@@ -22,6 +22,8 @@ import {
   RETYPE_TO_TEST, URL_RULE, enterWords, sameGrafanaWords, testWords,
 } from "./grafanaLabels";
 import s from "./GrafanaForm.module.css";
+import { HowToGet } from "../../features/settings/page/HowToGet";
+import { GRAFANA, GUIDE as MON_GUIDE } from "../howto";
 
 export interface GrafanaFormProps {
   /** The connection being edited (save mode). Its reach can't change. */
@@ -257,6 +259,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
     <form className={s.form} onSubmit={submit} noValidate autoComplete="off" aria-labelledby={labelledBy}
       aria-label={labelledBy ? undefined : initial ? `Edit ${initial.name}` : "Connect a Grafana"}
       onKeyDown={closeOnEscape ? escapeCloses(cancel, busy) : undefined}>
+      {!initial && <HowToGet id="grafana" steps={GRAFANA} docs={MON_GUIDE} />}
       <fieldset className={s.reach} role="radiogroup" aria-label="Reach it">
         <legend className={s.label}>Reach it</legend>
         <div className={s.choices}>

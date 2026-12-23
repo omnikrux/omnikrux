@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { HowToGet } from "../page/HowToGet";
+import { DIRECTORY } from "../howto";
 import { failure, postJson, putJson } from "../../../api/http";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
@@ -96,8 +98,9 @@ function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
   };
 
   const [ask, sheet] = useConfirm();
-  return <><Drawer title={`Directory: ${needs.name}`} hint={`${needs.how} OmniKrux only reads: it never invites, disables or changes anyone.`} onClose={onClose}>
+  return <><Drawer title={`Directory: ${needs.name}`} hint="OmniKrux only reads: it never invites, disables or changes anyone." onClose={onClose}>
     <form className={a.form} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <HowToGet id={`directory-${dir.provider}`} steps={DIRECTORY(needs.how, needs.name)} />
       {needs.clientId && <label className={h.field}>Client ID<input className={h.mono} value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" placeholder={reuses ? "The sign-in client" : ""} /></label>}
       {dir.provider === "google" && <label className={h.field}>Admin to read as<input type="email" required value={adminEmail} onChange={e => setAdminEmail(e.target.value)} placeholder="admin@example.com" /></label>}
       {dir.provider === "google"

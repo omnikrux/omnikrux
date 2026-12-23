@@ -1,4 +1,6 @@
 import { useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { HowToGet } from "./page/HowToGet";
+import { CLOUD_ACCOUNT, GUIDE } from "./howto";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure, HttpError } from "../../api/http";
@@ -337,6 +339,7 @@ export function ConnectAccountDialog({ logins, onClose, onConnected, initial = "
             Enter credentials
           </label>
         </fieldset>}
+        {source === "entered" && <HowToGet key={provider} id={`cloud-${provider}`} steps={CLOUD_ACCOUNT[provider]} docs={GUIDE + "cloud"} />}
         <AccountFields key={`${provider}/${source}`} provider={provider} source={source} login={login} />
         {source === "entered" && <>
           {provider === "gcp" || provider === "oci"

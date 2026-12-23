@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { HowToGet } from "../page/HowToGet";
+import { SSO } from "../howto";
 import { failure, getJson, putJson } from "../../../api/http";
 import { ChangedNotice, isChanged } from "../../../api/Changed";
 import h from "../HubSettings.module.css";
@@ -113,6 +115,7 @@ function SsoForm({ sso, onClose }: { sso: Sso; onClose(): void }) {
   const [ask, sheet] = useConfirm();
   return <><Drawer title="Single sign-on" hint="Register OmniKrux as a web application at your provider, then copy its details here." onClose={onClose}>
     <form className={a.form} onChange={() => setDone(false)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <HowToGet id="sso" steps={SSO} docs="https://omnikrux.com/docs/user/sign-in#single-sign-on" />
       <label className={h.field}>Callback URL to register at the provider
         <span className={h.copy}><input readOnly value={sso.redirect_uri} /><CopyButton className={h.btn} text={sso.redirect_uri} /></span>
       </label>
