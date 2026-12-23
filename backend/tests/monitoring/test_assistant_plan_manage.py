@@ -185,7 +185,8 @@ async def test_one_answer_names_every_missing_dashboard_field(monitoring_app, li
             "spec": {"panels": [{"type": "stat"}]},
         },
     )
-    assert got.status_code == 422
+    assert got.status_code == 200
+    assert len(got.json()["blocked"]) >= 5
     text = got.text
     for field in ("schemaVersion", "title", "panels[0].id", "panels[0].layout", "queries"):
         assert field in text, field

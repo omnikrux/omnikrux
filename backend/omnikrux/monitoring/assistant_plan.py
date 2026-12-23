@@ -46,13 +46,25 @@ async def _free_title(request: Request, owner_kind: str, owner_id: str, title: s
             raise dash.name_taken(exc) from None
 
 
+def _problems(exc: HTTPException) -> list[str] | None:
+    """Every problem of an invalid dashboard document, so one answer names them all."""
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    found = detail.get("problems") if detail.get("code") == "invalid_dashboard" else None
+    return [f"{p['path']}: {p['message']}" for p in found] if found else None
+
+
 @router.post("/dashboards/plan")
 async def plan_dashboard_create(request: Request) -> dict:
     """What `POST /dashboards` would create."""
     body = await dash._body(request, dash.DashboardCreateIn)
     services = request.app.state.monitoring
     owner = await owner_of(services, body.owner_kind, body.owner_id)
-    doc = check_document(body.spec, owner)
+    try:
+        doc = check_document(body.spec, owner)
+    except HTTPException as exc:
+        if problems := _problems(exc):
+            return {"blocked": problems}
+        raise
     await check_notify(services, doc)
     await _free_title(request, owner.kind, owner.id, doc["title"], None)
     target = {"kind": "dashboard", "id": None, "name": doc["title"], "owner": owner.name}
@@ -67,7 +79,12 @@ async def plan_dashboard_save(id: str, request: Request) -> dict:
     services = request.app.state.monitoring
     current = await dashboard_record(services, id)
     owner = await owner_of(services, current.owner_kind, current.owner_id)
-    doc = check_document(body.spec, owner)
+    try:
+        doc = check_document(body.spec, owner)
+    except HTTPException as exc:
+        if problems := _problems(exc):
+            return {"blocked": problems}
+        raise
     await check_notify(services, doc)
     if current.version != body.base_version:
         raise version_conflict(VersionConflict(current.version))
