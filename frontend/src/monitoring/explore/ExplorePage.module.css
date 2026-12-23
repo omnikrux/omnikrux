@@ -167,7 +167,7 @@
   border-right: 0;
   border-radius: 8px 0 0 8px;
   background: color-mix(in srgb, var(--focus) 10%, var(--bg));
-  color: var(--focus);
+  color: var(--okx-text-muted);
   font: 600 11px/1 var(--okx-font-code);
   letter-spacing: 0.02em;
 }

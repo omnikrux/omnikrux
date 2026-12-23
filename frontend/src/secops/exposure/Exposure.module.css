@@ -2,7 +2,8 @@
 .bd { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--okx-surface-3, var(--okx-border)); color: var(--okx-text-muted); }
 .bd[data-k="inet"] { background: rgb(255 95 109 / .14); color: var(--okx-danger); }
 .bd[data-k="may"] { background: rgb(242 177 74 / .14); color: var(--sev-m); }
-.bd[data-k="kev"] { background: var(--okx-danger); color: #fff; }
+.bd[data-k="kev"] { background: var(--okx-danger); color: #10131c; }
+:global([data-theme="light"]) .bd[data-k="kev"] { color: #fff; }
 .bd[data-k="epss"] { background: rgb(255 154 95 / .16); color: var(--sev-h); }
 .bd[data-k="adm"] { background: rgb(255 154 95 / .16); color: var(--sev-h); }
 .bd[data-k="idb"] { background: rgb(91 140 255 / .14); color: var(--sev-l); }

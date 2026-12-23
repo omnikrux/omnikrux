@@ -74,7 +74,7 @@
 .cell[data-week="true"] { background: var(--okx-surface-3); color: var(--okx-text); }
 .cell[data-first="true"] { border-radius: 8px 0 0 8px; }
 .cell[data-last="true"] { border-radius: 0 8px 8px 0; }
-.cell[data-out="true"] { color: var(--okx-text-faint); opacity: .6; }
+.cell[data-out="true"] { color: var(--okx-text-faint); }
 .cell[data-today="true"] span { background: var(--today-bg); color: var(--today-fg); font-weight: 700; }
 .cell[aria-current="date"]:not([data-today="true"]) span { box-shadow: inset 0 0 0 1px var(--okx-focus); }
 .grp { padding: 14px 6px 6px; font-size: 12px; font-weight: 600; color: var(--okx-text-faint); }
