@@ -147,6 +147,13 @@ describe("Cloud", () => {
     expect(within(alert).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  it("hides the old failure while the account syncs again", async () => {
+    ov = overview({ accounts: [account({ state: "syncing", phase: "Reading", updated_at: iso(90), error: { code: "net", message: "Old failure text.", fix: "Try later." } })] });
+    show();
+    await screen.findByText(/Syncing: Reading/);
+    expect(screen.queryByText("Old failure text.")).toBeNull();
+  });
+
   it("searches with the keyboard: / focuses, arrows move, Enter opens, Escape clears", async () => {
     show();
     await screen.findByText("Services and environments");

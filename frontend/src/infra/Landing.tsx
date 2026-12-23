@@ -89,7 +89,7 @@ function AccountRow({ a, now, busy, onRefresh }: { a: Account; now: Date; busy: 
         {syncing ? `Syncing: ${a.phase ?? "starting"}` : a.state === "never" ? "Not synced yet" : a.updated_at ? `Updated ${ago(a.updated_at, now)}` : "Never synced successfully"}
         {!a.current && !syncing && a.state !== "never" && ", not current"}
       </small>
-      {a.error && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b> {a.error.fix}{a.updated_at && ` Last worked ${ago(a.updated_at, now)}.`}</span></p>}
+      {a.error && !syncing && <p className={styles.alert} data-tone="bad" role="alert"><span><b>{a.error.message}</b> {a.error.fix}{a.updated_at && ` Last worked ${ago(a.updated_at, now)}.`}</span></p>}
       {a.notices.map(n => <p key={n.code} className={styles.alert} data-tone="info"><span>{n.message}</span>{n.link && <a href={n.link} target="_blank" rel="noopener noreferrer">Open the console</a>}</p>)}
       {a.problems.map((p, i) => <p key={i} className={styles.alert} data-tone="warn">{p}</p>)}
     </li>
@@ -134,11 +134,14 @@ function Removals({ snapshots }: { snapshots: NonNullable<Row["snapshots"]> }) {
 
 /** What needs a look, above the grid, riskiest first. Nothing to say means no box. */
 export function Attention({ o, now, onLook, onOpen }: { o: Overview; now: Date; onLook(code: string): void; onOpen(id: string): void }) {
-  if (!o.needs_look.length) return null;
+  // A failure from the last sync is old news while a new sync is running.
+  const syncing = o.accounts.some(a => a.state === "syncing");
+  const rows = o.needs_look.filter(n => !(syncing && n.code === "accounts_failing"));
+  if (!rows.length) return null;
   return (
     <section className={`${styles.island} ${styles.attention}`} aria-label="Needs a look">
       <ul className={styles.plain}>
-        {o.needs_look.slice(0, 5).map(n => {
+        {rows.slice(0, 5).map(n => {
           let [label, tone, next] = LOOK[n.code] ?? ["Check", "info", ""];
           const left = n.expires ? daysLeft(n.expires, now) : null;
           if (left?.tone === "bad") tone = "bad";
