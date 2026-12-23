@@ -1,11 +1,14 @@
 """What Compliance tells the hub's Today view for one person (X71): read only, never audited."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import select
 
-from omnikrux.compliance.isms import my_tasks
+from omnikrux import team
+from omnikrux.compliance.isms import mine_task, my_tasks
 from omnikrux.compliance.library import AREAS, CONTROLS
+from omnikrux.compliance.models import Task
 from omnikrux.compliance.router import process
 from omnikrux.security.identity import can, identity_of
 
@@ -91,6 +94,44 @@ async def hub_agenda(request: Request, start: str, end: str) -> dict:
             )
     items.sort(key=lambda i: i["start"])
     return {"items": items[:50], "partial": []}
+
+
+DONE_DAYS = 14  # a finished task stays on Calendar's board this long
+
+
+@internal.get("/hub/work")
+async def hub_work(request: Request) -> dict:
+    """Tasks given to a person, and for an Operator or Admin every task given to someone, open or
+    finished in the last 14 days. A person with a lower role gets only their own."""
+    who = identity_of(request)
+    if not can(who, "compliance", "member"):
+        return NONE
+    everyone = can(who, "compliance", "operator")
+    state = request.app.state
+    since = state.clock() - timedelta(days=DONE_DAYS)
+    async with state.sessionmaker() as session:
+        rows = list(await session.scalars(select(Task).where(
+            Task.done_at.is_(None) | (Task.done_at >= since.replace(tzinfo=None)))))  # fmt: skip
+        await team.backfill(state, session, rows)
+    items = []
+    for t in rows:
+        mine = mine_task(t, who)
+        if not t.owner_id or not (mine or everyone):
+            continue
+        items.append({
+            "id": f"task:{t.id}", "app": "compliance", "title": t.title[:200],
+            "detail": (t.target or None) and str(t.target)[:300], "due": t.due and t.due.isoformat(),
+            "state": "done" if t.done_at else "open",
+            "owner": {"id": t.owner_id, "name": (t.owner or "Unnamed person")[:200]},
+            "mine": mine, "link": f"#/compliance/task/{t.id}",
+        })  # fmt: skip
+    items.sort(key=lambda i: (i["state"] == "done", i["due"] or "9999"))
+    partial = (
+        [{"name": "Compliance", "why": f"Only the first 50 of {len(items)} are shown."}]
+        if len(items) > 50
+        else []
+    )
+    return {"items": items[:50], "partial": partial}
 
 
 @internal.get("/hub/related")

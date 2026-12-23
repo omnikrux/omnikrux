@@ -1,8 +1,10 @@
 """What Security tells the hub's palette (X73): findings whose title or place matches. Read only,
 never audited, from the findings Security already holds."""
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Query, Request
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from omnikrux.secops.models import ClusterSummary, Finding
 from omnikrux.secops.router import names_hidden
@@ -60,3 +62,47 @@ async def search(request: Request, q: str = Query(max_length=100)) -> dict:
                 }
             )
     return {"items": items, "partial": []}
+
+
+DONE_DAYS = 14  # a closed finding stays on Calendar's board this long
+
+
+@internal.get("/hub/work")
+async def work(request: Request) -> dict:
+    """Findings given to a person, and for an Operator or Admin every finding given to someone,
+    until it is fixed, accepted or gone and 14 days after. A Viewer gets only their own."""
+    who = identity_of(request)
+    if not can(who, "secops", "viewer"):
+        return {"items": [], "partial": []}
+    everyone = can(who, "secops", "operator")
+    state = request.app.state
+    since = (state.clock() - timedelta(days=DONE_DAYS)).replace(tzinfo=None)
+    async with state.sessionmaker() as session:
+        found = await session.scalars(
+            select(Finding)
+            .where(Finding.owner_id.is_not(None))
+            .where(
+                (Finding.status == "open")
+                | (func.coalesce(Finding.closed_at, Finding.last_seen) >= since)
+            )
+            .order_by(Finding.due.is_(None), Finding.due, Finding.first_seen)
+        )
+        items = []
+        for f in found:
+            mine = f.owner_id == who.person
+            if not (mine or everyone):
+                continue
+            items.append({
+                "id": f"finding:{f.id}", "app": "secops", "title": f.title[:200],
+                "detail": (f.place or f.path or None) and (f.place or f.path)[:300],
+                "due": f.due and f.due.isoformat(), "state": "open" if f.status == "open" else "done",
+                "owner": {"id": f.owner_id, "name": (f.owner or "Unnamed person")[:200]},
+                "mine": mine, "link": f"#/secops/finding/{f.id}",
+            })  # fmt: skip
+    items.sort(key=lambda i: i["state"] == "done")
+    partial = (
+        [{"name": "Security", "why": f"Only the first 50 of {len(items)} are shown."}]
+        if len(items) > 50
+        else []
+    )
+    return {"items": items[:50], "partial": partial}

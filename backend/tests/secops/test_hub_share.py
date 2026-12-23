@@ -114,3 +114,30 @@ async def test_search_keeps_people_names_from_viewers_but_not_operators(sec, app
         got = await (await app_for(role)).get("/internal/hub/search", params={"q": "alice"})
         seen[role] = len(got.json()["items"])
     assert seen == {"viewer": 0, "operator": 1}
+
+
+async def test_work_holds_findings_given_to_people_by_role(sec, app_for):
+    from omnikrux.hub.across import WorkAnswer
+
+    mine, theirs, none = (
+        finding(11, "code", "high"),
+        finding(12, "code", "low"),
+        finding(13, "code", "low"),
+    )
+    mine.owner_id, mine.owner = "u-ada", "Ada Admin"
+    theirs.owner_id, theirs.owner = "u-bob", "Bob Builder"
+    mine.due = dt.date(2030, 1, 3)
+    gone = finding(14, "code", "low", status="fixed")
+    gone.owner_id, gone.owner, gone.closed_at = "u-ada", "Ada Admin", dt.datetime(2000, 1, 1)
+    await seed(sec, mine, theirs, none, gone)
+    got = await (await app_for("operator", "u-ada")).get("/internal/hub/work")
+    WorkAnswer.model_validate(got.json())
+    by = {i["id"]: i for i in got.json()["items"]}
+    assert set(by) == {"finding:f11", "finding:f12"}  # no owner: not work; closed long ago: gone
+    assert by["finding:f11"]["mine"] and not by["finding:f12"]["mine"]
+    assert (
+        by["finding:f11"]["due"] == "2030-01-03"
+        and by["finding:f11"]["link"] == "#/secops/finding/f11"
+    )
+    own = (await (await app_for("viewer", "u-bob")).get("/internal/hub/work")).json()["items"]
+    assert [i["id"] for i in own] == ["finding:f12"]
