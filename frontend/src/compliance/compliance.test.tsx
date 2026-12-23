@@ -958,6 +958,18 @@ describe("X113 logic", () => {
 const TASK = { id: "t-1", check: "H19", target: null, title: "MFA at the identity provider", owner: "Bo Builder", owner_id: "u-bo", due: "2026-12-27", created_at: SCAN.started_at, created_by: "Ada Admin", done_at: null, done_by: null, note: null, reminded_at: null, version: "v1" };
 const TASK_VIEW = { task: TASK, issue: { status: "fail", found: "OmniKrux cannot see this.", fix: { kind: "task", steps: ["Turn on MFA."] }, attest: true }, controls: [{ id: "OPS-3", title: "Backups that restore" }] };
 
+describe("Passed list (X158)", () => {
+  it("folds a long run of passed checks behind Show all and badges each as Passed", async () => {
+    view = { ...scanned, passed: Array.from({ length: 7 }, (_, i) => ({ check: `P${i}`, title: `Check ${i}`, found: "Fine.", controls: ["GOV-1"] })) };
+    go("#/compliance");
+    show();
+    await screen.findByText("Check 0");
+    expect(screen.queryByText("Check 6")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getByText("Check 6")).toBeTruthy();
+  });
+});
+
 describe("One task (X158)", () => {
   it("opens from My tasks and reads what was found, why and how to fix it, who made it", async () => {
     extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW };

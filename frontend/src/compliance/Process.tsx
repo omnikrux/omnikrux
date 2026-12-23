@@ -41,6 +41,16 @@ export function Failed({ error }: { error: unknown }) {
 export function ControlLinks({ ids }: { ids: string[] }) {
   return <span className={s.maps}>{ids.map(id => <a key={id} href={controlHash(id)}>{id}</a>)}</span>;
 }
+const FOLD = 5; // a long run of green stays one calm group
+/** The checks that pass: one row each in the same card row as the other states, folded after a few. */
+export function PassedList({ rows }: { rows: { key: string; title: string; found: string; controls: string[] }[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, FOLD);
+  return <>
+    <ul className={s.list}>{shown.map(p => <li key={p.key} className={s.pass}><span className={s.badge} data-g="done">Passed</span><span className={s.stack}><b>{p.title}</b><span className={s.hint}>{p.found}</span></span><ControlLinks ids={p.controls} /></li>)}</ul>
+    {rows.length > FOLD && <button type="button" className={s.btn} aria-expanded={all} onClick={() => setAll(a => !a)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}
+  </>;
+}
 export function Load({ q, what, children }: { q: { isError: boolean; error: unknown; data?: unknown; refetch: () => unknown }; what: string; children: () => ReactNode }) {
   if (q.isError) return <div className={s.alert} role="alert"><div><b>{what} could not be loaded</b>{failure(q.error)}</div><button type="button" className={s.btn} onClick={() => void q.refetch()}>Try again</button></div>;
   if (!q.data) return <p className={s.hint} role="status">Loading…</p>;
@@ -109,7 +119,7 @@ function Results({ view }: { view: ProcessView }) {
         {view.passed.length > 0 && (
           <div className={s.group}>
             <h3>Passed<span>{view.passed.length}</span></h3>
-            <ul className={s.list}>{view.passed.map(p => <li key={p.check} className={s.pass}><b>{p.title}</b><span className={s.hint}>{p.found}</span><ControlLinks ids={p.controls} /></li>)}</ul>
+            <PassedList rows={view.passed.map(p => ({ key: p.check, ...p }))} />
           </div>
         )}
       </section>
@@ -284,7 +294,8 @@ export function ScanPage({ id }: { id: string }) {
       </section>
       {x.facts.unread && <div className={s.alert}><div><b>The facts could not be read</b>{x.facts.unread}</div></div>}
       <section className={`${s.island} ${s.card}`}><h3>Results</h3>
-        <ul className={s.plain}>{x.results.map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.status === "pass" ? "done" : r.status === "unread" ? "warn" : r.severity === "blocker" ? "blocks" : "warn"}>{r.status === "pass" ? "Passed" : r.status === "unread" ? "Not checked" : "Failed"}</span><span><b>{r.title}</b><br /><span className={s.hint}>{r.found}</span></span><ControlLinks ids={r.controls} /></li>)}</ul>
+        <ul className={s.plain}>{x.results.filter(r => r.status !== "pass").map(r => <li key={`${r.check}:${r.target ?? ""}`} className={s.li}><span className={s.badge} data-g={r.status === "pass" ? "done" : r.status === "unread" ? "warn" : r.severity === "blocker" ? "blocks" : "warn"}>{r.status === "pass" ? "Passed" : r.status === "unread" ? "Not checked" : "Failed"}</span><span><b>{r.title}</b><br /><span className={s.hint}>{r.found}</span></span><ControlLinks ids={r.controls} /></li>)}</ul>
+        <PassedList rows={x.results.filter(r => r.status === "pass").map(r => ({ key: `${r.check}:${r.target ?? ""}`, title: r.title, found: r.found, controls: r.controls }))} />
       </section>
       {facts.length > 0 && <section className={`${s.island} ${s.card}`}><h3>What OmniKrux said about itself</h3>
         <ul className={s.plain}>{facts.map(f => <li key={f.id} className={s.li}><span className={s.id}>{f.id}</span><span>{f.title}</span><span className={s.r}>{typeof f.value === "string" ? f.value : JSON.stringify(f.value)}</span></li>)}</ul>
