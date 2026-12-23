@@ -9,6 +9,7 @@ import { failure } from "../api/http";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
 import s from "./Compliance.module.css";
 import { Failed, Load, when } from "./Process";
+import { OwnerPicker } from "../features/people/OwnerPicker";
 
 // The Access area: who reaches what in OmniKrux, each cluster's RBAC and each cloud account's IAM, read only.
 // Compliance never changes RBAC, IAM or the identity provider: each grant says where it is removed.
@@ -143,18 +144,18 @@ function LinkForm({ row }: { row: AccessRow }) {
   const look = async () => { setFound(await findPeople(q)); setPerson(""); };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner: owner.trim() } : { person }) }, { onSuccess: backTo(service ? "acc-loose" : "acc-people") });
+    link.mutate({ area: row.area, subject: row.subject.id!, reason: reason.trim(), ...(service ? { service: true, owner_id: owner } : { person }) }, { onSuccess: backTo(service ? "acc-loose" : "acc-people") });
   };
   return (
     <form className={s.form} onSubmit={submit}>
       <label>This is<select value={service ? "service" : "person"} onChange={e => setService(e.target.value === "service")}><option value="person">a person</option><option value="service">a service identity</option></select></label>
-      {service ? <label>Owner<input value={owner} onChange={e => setOwner(e.target.value)} required maxLength={200} /></label> : <>
+      {service ? <OwnerPicker name="owner" onPick={id => setOwner(id ?? "")} /> : <>
         <label>Find a person<input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void look(); } }} placeholder="Name or email" /></label>
         <button type="button" className={s.btn} disabled={q.trim().length < 2} onClick={() => void look()}>Find</button>
         {found && <label>Person<select value={person} onChange={e => setPerson(e.target.value)} required><option value="">{found.length ? "Pick one" : "Nobody found"}</option>{found.map(p => <option key={p.key} value={p.key}>{p.name}{p.email ? ` (${p.email})` : ""}</option>)}</select></label>}
       </>}
       <label className={s.wide}>Why<input value={reason} onChange={e => setReason(e.target.value)} required minLength={3} maxLength={500} /></label>
-      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={link.isPending || (!service && !person)}>{service ? "Mark as service identity" : "Link to this person"}</button>
+      <button type="submit" className={`${s.btn} ${s.primary}`} disabled={link.isPending || (service ? !owner : !person)}>{service ? "Mark as service identity" : "Link to this person"}</button>
       <Failed error={link.error} />
     </form>
   );

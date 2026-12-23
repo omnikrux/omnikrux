@@ -9,6 +9,8 @@ import { browserZone, eventsQuery, useChannels, useChecklists, useEvents, useOnc
 import type { CalendarOut, Column, EventOut, Scope, TaskOut, WindowKind, WindowOut } from "./api/types";
 import Board from "./board/Board";
 import TaskPanel from "./board/TaskPanel";
+import WorkPanel from "./board/WorkPanel";
+import { useWork, type WorkItem } from "./api/work";
 import Checklists from "./recurring/Checklists";
 import OnCall from "./rota/OnCallPage";
 import PeopleAndPto from "./rota/PeopleAndPto";
@@ -162,7 +164,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const [winPanel, setWinPanel] = useState<{ window: WindowOut | null; kind: WindowKind } | null>(null);
   const [taskPanel, setTaskPanel] = useState<{ task: TaskOut | null; column: Column } | null>(null);
   // Opening another form replaces the open one: ask first when it holds typed text, and do nothing for the one already open.
-  const swap = (same: boolean, go: () => void) => { if (!same) orAsk(go); };
+  const swap = (same: boolean, go: () => void) => { if (!same) orAsk(() => { setWorkPanel(null); go(); }); };
 
   const phone = useNarrow();
   const { days, month } = rangeOf(view, anchor, widen && options.query.trim() !== "", phone);
@@ -178,6 +180,8 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
     }
   }, [client, view, anchor, zone, phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const tasks = useTasks();
+  const work = useWork();
+  const [workPanel, setWorkPanel] = useState<WorkItem | null>(null);
   const windows = useWindows(first, last);
   const allWindows = useWindows(addDays(today, -30), addDays(today, 365));
   // The rota is asked for by window: the days on show and the On call tab (from 30 days back to a year ahead).
@@ -226,7 +230,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       seen.current = h;
       const p = parseCalendarPlace(h);
       if (p) { setTabState(p.tab as (typeof TABS)[number]); if (p.view) setViewState(p.view as View); if (p.day) setAnchor(p.day); }
-      if (!parseCalendarHash(h)) { pushed.current = false; setPanel(null); setWinPanel(null); setTaskPanel(null); }
+      if (!parseCalendarHash(h)) { pushed.current = false; setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(null); }
     };
     window.addEventListener("hashchange", back);
     return () => window.removeEventListener("hashchange", back);
@@ -346,12 +350,12 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
   const step = (dir: 1 | -1) => setAnchor(a => (view === "month" ? shiftMonth(a, dir) : addDays(a, dir * span(view))));
   const needs = useNeeds("calendar", "operator", "Calendar");
   const data: ViewData = {
-    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
+    zone, now, today, events: visible, colours, names, tasks: tasks.data?.tasks ?? [], work: work.items, onWork: (w: WorkItem) => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); }), windows: windows.data ?? [], windowsFailed: windows.isError, rota: oncall.isError ? undefined : (oncall.data?.shifts ?? []), pto: myPto, show: kept, query: options.query, writable, onShift: (e, days, minutes, resize, keyboard) => shift(e, days, minutes, resize, undefined, keyboard),
     onEvent: e => swap(panel?.event?.key === e.key, () => setPanel({ event: e })), onTask: t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column })), onWindow: w => swap(winPanel?.window?.id === w.id, () => setWinPanel({ window: w, kind: w.kind })), onPickDay: day => { setAnchor(day); setView("day"); }, onSlot: needs ? undefined : (day, time) => swap(false, () => setPanel({ event: null, slot: { day, time } })),
   };
   const search = options.query.trim();
-  const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.freezes.length + it.maint.length === 0; });
-  const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || pick !== null;
+  const nothing = !!search && !!events.data && !events.isPlaceholderData && days.every(day => { const it = dayItems(data, day); return it.allDay.length + it.timed.length + it.tasks.length + it.work.length + it.freezes.length + it.maint.length === 0; });
+  const anyPanel = panel !== null || winPanel !== null || taskPanel !== null || workPanel !== null || pick !== null;
   const newSlot = () => (days.includes(today) && (view !== "month" || today.startsWith(month)) ? nextWorkHour(now, zone) : { day: view === "month" ? `${month}-01` : anchor, time: "09:00" });
   const loading = events.isPending;
   const latest = useRef({ step, setView, setAnchor, today, anyPanel, tab, newSlot, loading, needs });
@@ -411,6 +415,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
           </aside>
           <div className={`${styles.island} ${styles.main} ${view === "day" ? styles.mainScroll : ""}`}>
             <div className={styles.alerts}>
+              {work.notices.map(n => <p key={n} className={styles.hint} role="status">{n}</p>)}
               {status.data?.dropped.filter(d => !gone.includes(d.id)).map(d => (
                 <div key={d.id} className={styles.alert} data-tone="warn"><div>{d.text}</div><button type="button" className={styles.btn} onClick={() => dismiss(d.id, () => dismissDropped(d.id))}>Dismiss</button></div>
               ))}
@@ -467,8 +472,9 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
       {needs && tab !== "Calendar" && <p className={styles.hint} role="note" style={{ margin: "0 18px 8px" }}>{needs}</p>}
       {tab === "Board" && (
         <div className={`${styles.island} ${styles.main}`}>
+          {work.notices.map(n => <p key={n} className={styles.hint} role="status" style={{ margin: "8px 18px 0" }}>{n}</p>)}
           {tasks.isPending ? <div className={styles.scroll} aria-busy="true" aria-label="Loading tasks"><div className={styles.skeleton} style={{ width: "50%" }} /></div> : (
-            <Board shifted={taskPanel !== null} tasks={data.tasks} today={today} onOpen={t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column }))} onNew={column => swap(false, () => setTaskPanel({ task: null, column: column ?? "" }))} onMoved={() => void refresh()} />
+            <Board shifted={taskPanel !== null} work={work.items} onWork={w => swap(workPanel?.id === w.id, () => { setPanel(null); setWinPanel(null); setTaskPanel(null); setWorkPanel(w); })} tasks={data.tasks} today={today} onOpen={t => swap(taskPanel?.task?.id === t.id, () => setTaskPanel({ task: t, column: t.column }))} onNew={column => swap(false, () => setTaskPanel({ task: null, column: column ?? "" }))} onMoved={() => void refresh()} />
           )}
         </div>
       )}
@@ -504,6 +510,7 @@ export default function CalendarApp({ onOpenSettings }: CalendarAppProps) {
         <WindowPanel key={winPanel.window?.id ?? `new-${winPanel.kind}`} window={winPanel.window} live={[...(windows.data ?? []), ...(allWindows.data ?? [])].find(x => x.id === winPanel.window?.id)} kind={winPanel.kind} day={today} zone={zone} rota={data.rota ?? []} tasks={data.tasks} channels={channels.data}
           onOpenChannels={() => onOpenSettings("channels")} onClose={() => { clearLink(); setWinPanel(null); }} onChanged={() => void refresh()} />
       )}
+      {workPanel && <WorkPanel item={workPanel} today={today} onClose={() => setWorkPanel(null)} />}
       {taskPanel && (
         <TaskPanel key={taskPanel.task?.id ?? `new-${taskPanel.column}`} task={taskPanel.task} column={taskPanel.column} labels={tasks.data?.labels ?? []} channels={channels.data}
           checklists={checklists.data ?? []} zone={zone} today={today} onOpenSettings={onOpenSettings} onClose={() => { clearLink(); setTaskPanel(null); }} onChanged={() => void refresh()} />

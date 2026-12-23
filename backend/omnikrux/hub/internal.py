@@ -88,6 +88,18 @@ async def check_people(body: RefsIn, request: Request) -> dict[str, dict[str, li
     return {"grants": grants, "by_id": by_id}
 
 
+@router.get("/team")
+async def team(request: Request) -> dict[str, list[dict[str, str | None]]]:
+    """For the apps that give work to a person: id, name and email of everyone not removed. The
+    app checks an owner id against this and may match an old typed owner by name or email; it
+    never passes an email on to a person who is not an administrator."""
+    if caller(request) not in ("compliance", "secops"):
+        raise HTTPException(403, {"code": "not_your_app", "message": "This app does not ask this."})
+    users = await request.app.state.people.users()
+    return {"people": [{"id": u["id"], "name": u["name"], "email": u["email"]}
+                       for u in users if u["kind"] != "removed"]}  # fmt: skip
+
+
 @router.get("/public-address")
 async def internal_public_address(request: Request) -> dict[str, str]:
     return {"address": await public_address(request.app.state)}

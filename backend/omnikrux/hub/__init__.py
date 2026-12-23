@@ -67,8 +67,8 @@ APP_SHARES = {
     "email": {"search"},
     "calendar": {"agenda", "search", "related"},
     "infra": {"attention", "related"},
-    "compliance": {"attention", "agenda", "search", "related"},
-    "secops": {"attention", "search", "related"},
+    "compliance": {"attention", "agenda", "search", "related", "work"},
+    "secops": {"attention", "search", "related", "work"},
     "assistant": {"attention"},
     "agents": set(),
 }

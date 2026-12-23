@@ -49,6 +49,7 @@ let extra: Record<string, unknown> = {};
 function answer(method: string, url: string): unknown {
   const key = `${method} ${url.split("?")[0]}`;
   if (key in extra) return extra[key];
+  if (url === "/api/hub/team") return { people: [{ id: "u-bo", name: "Bo Builder" }, { id: "u-cy", name: "Cy Coder" }] };
   if (url === "/api/compliance/me/reviews") return [];
   if (url === "/api/compliance/controls") return library;
   if (url === "/api/compliance/process" || (method === "POST" && url === "/api/compliance/scans")) return view;
@@ -234,10 +235,10 @@ describe("The process", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Accept as a risk" })[0]);
     const form = screen.getByRole("form", { name: "Accept as a risk" });
     fireEvent.change(form.querySelector("textarea")!, { target: { value: "Legal keeps a copy." } });
-    fireEvent.change(form.querySelector('input[name="risk-owner"]')!, { target: { value: "Cy" } });
+    fireEvent.change(await within(form).findByRole("combobox"), { target: { value: "u-cy" } });
     fireEvent.submit(form);
     await vi.waitFor(() => expect(sent("POST", "/api/compliance/risks")).toHaveLength(1));
-    expect(sent("POST", "/api/compliance/risks")[0].body).toMatchObject({ check: "H8", target: null, reason: "Legal keeps a copy.", owner: "Cy" });
+    expect(sent("POST", "/api/compliance/risks")[0].body).toMatchObject({ check: "H8", target: null, reason: "Legal keeps a copy.", owner_id: "u-cy" });
   });
 
   it("attests a check OmniKrux cannot see", async () => {
@@ -951,5 +952,76 @@ describe("X113 logic", () => {
     expect(row.textContent).toMatch(/Accepted/);
     expect(row.textContent).toMatch(/Until/);
     expect(row.textContent).not.toMatch(/Not checked/);
+  });
+});
+
+const TASK = { id: "t-1", check: "H19", target: null, title: "MFA at the identity provider", owner: "Bo Builder", owner_id: "u-bo", due: "2026-12-27", created_at: SCAN.started_at, created_by: "Ada Admin", done_at: null, done_by: null, note: null, reminded_at: null, version: "v1" };
+const TASK_VIEW = { task: TASK, issue: { status: "fail", found: "OmniKrux cannot see this.", fix: { kind: "task", steps: ["Turn on MFA."] }, attest: true }, controls: [{ id: "OPS-3", title: "Backups that restore" }] };
+
+describe("Passed list (X158)", () => {
+  it("folds a long run of passed checks behind Show all and badges each as Passed", async () => {
+    view = { ...scanned, passed: Array.from({ length: 7 }, (_, i) => ({ check: `P${i}`, title: `Check ${i}`, found: "Fine.", controls: ["GOV-1"] })) };
+    go("#/compliance");
+    show();
+    await screen.findByText("Check 0");
+    expect(screen.queryByText("Check 6")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getByText("Check 6")).toBeTruthy();
+  });
+});
+
+describe("One task (X158)", () => {
+  it("opens from My tasks and reads what was found, why and how to fix it, who made it", async () => {
+    extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW };
+    view = scanned;
+    go("#/compliance/task/t-1");
+    show();
+    expect(await screen.findByRole("heading", { name: "MFA at the identity provider" })).toBeTruthy();
+    expect(screen.getByText("OmniKrux cannot see this.")).toBeTruthy();
+    expect(screen.getByText(/Turn on MFA/)).toBeTruthy();
+    expect(screen.getByText(/By Ada Admin/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open the check" })).toBeTruthy();
+  });
+
+  it("lets a manager change the owner to a listed person with the version it was opened from", async () => {
+    extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW, "PATCH /api/compliance/tasks/t-1": TASK };
+    go("#/compliance/task/t-1");
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Change owner or due date" }));
+    const pick = await screen.findByRole("combobox");
+    fireEvent.change(pick, { target: { value: "u-cy" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Change the task" }));
+    await vi.waitFor(() => expect(sent("PATCH", "/api/compliance/tasks/t-1")).toHaveLength(1));
+    expect(sent("PATCH", "/api/compliance/tasks/t-1")[0].body).toMatchObject({ owner_id: "u-cy", version: "v1" });
+  });
+
+  it("gives a Member only the page, without the manager's buttons", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW };
+    go("#/compliance/task/t-1");
+    show();
+    expect(await screen.findByRole("heading", { name: "MFA at the identity provider" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Change owner or due date" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open the check" })).toBeNull();
+  });
+
+  it("tells a stranger there is no such task", async () => {
+    status = 404;
+    go("#/compliance/task/t-9");
+    show();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("OmniKrux cannot see this.")).toBeNull();
+  });
+
+  it("says the people cannot be read, and keeps the owner, instead of an empty list", async () => {
+    extra = { "GET /api/compliance/tasks/t-1": TASK_VIEW, "GET /api/hub/team": undefined };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url === "/api/hub/team"
+      ? ({ ok: false, status: 503, json: async () => ({ detail: "down" }) } as Response)
+      : ({ ok: true, status: 200, json: async () => TASK_VIEW } as Response)));
+    go("#/compliance/task/t-1");
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Change owner or due date" }));
+    expect(await screen.findByText(/people could not be read/)).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });

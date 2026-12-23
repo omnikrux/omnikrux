@@ -96,7 +96,7 @@ export function FindingsTable({ findings, onOpen, status = "open" }: { findings:
                 {f.also && <span className={s.also}>Also found by {f.also.tool} ({f.also.rule}), rated {f.also.severity[0].toUpperCase() + f.also.severity.slice(1)}</span>}
               </td>
               <td><b className={s.wh}>{f.repo}</b>{f.spot && <span className={s.file}>{f.spot}</span>}</td>
-              <td className={s.own}>{f.namesHidden ? <span className={s.faint}>Hidden for Viewers</span> : f.owner ?? <span className={s.faint}>No owner</span>}</td>
+              <td className={s.own}>{f.namesHidden ? <span className={s.faint}>Hidden for Viewers</span> : f.owner ?? <span className={s.faint}>No owner</span>}{f.owner && f.due && !f.namesHidden && <span className={s.file}>Due {day(f.due)}</span>}</td>
               <td className={s.age}>{status === "open" ? f.openFor : day(f.ends) || "-"}</td>
             </tr>
           ))}

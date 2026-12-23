@@ -1,6 +1,7 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { KIND_NAMES, isFreezeWin } from "../api/kinds";
 import type { EventOut, PtoOut, ShiftOut, TaskOut, WindowOut } from "../api/types";
+import { APP_NAME, type WorkItem } from "../api/work";
 import styles from "../Calendar.module.css";
 import { PTO_NAMES, ptoTone } from "../rota/bits";
 import { onCallOnDay } from "../rota/oncall";
@@ -15,6 +16,9 @@ export interface ViewData {
   /** Calendar name by key, for views that show which calendar an event is in. */
   names: Record<string, string>;
   tasks: TaskOut[];
+  /** Tasks other apps gave to people, on their due day (X158). */
+  work?: WorkItem[];
+  onWork?(w: WorkItem): void;
   windows: WindowOut[];
   /** True when the freezes and maintenance could not be read: the week strip then says so instead of showing none. */
   windowsFailed?: boolean;
@@ -68,10 +72,10 @@ function windowParts(w: WindowOut, day: string, zone: string): Placed[] {
   return partsOf(w, { start: w.starts_at, end: w.ends_at, all_day: false } as EventOut, zone).filter(p => p.day === day);
 }
 
-export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
+export interface DayItems { allDay: EventOut[]; timed: { event: EventOut; part: Placed }[]; tasks: TaskOut[]; work: WorkItem[]; freezes: WindowOut[]; maint: { w: WindowOut; part: Placed }[]; pto: PtoOut[]; /** Ids of the PTO that carries its name on this day: a run is named once, on its first day, on Monday, or on the first day shown. */ ptoNamed: Set<string> }
 
 export function dayItems(d: ViewData, day: string, lead = true): DayItems {
-  const out: DayItems = { allDay: [], timed: [], tasks: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
+  const out: DayItems = { allDay: [], timed: [], tasks: [], work: [], freezes: [], maint: [], pto: [], ptoNamed: new Set() };
   for (const event of d.events) {
     for (const part of partsOf(event, event, d.zone)) {
       if (part.day !== day) continue;
@@ -82,6 +86,7 @@ export function dayItems(d: ViewData, day: string, lead = true): DayItems {
   const q = d.query.trim().toLowerCase();
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   out.tasks = d.tasks.filter(t => t.due_date === day && (t.checklist ? d.show.checklists : d.show.tasks) && match(t.title));
+  out.work = (d.work ?? []).filter(w => w.due === day && d.show.tasks && match(w.title));
   if (d.show.windows) for (const w of d.windows.filter(x => match(x.title))) for (const part of windowParts(w, day, d.zone)) { if (isFreezeWin(w)) out.freezes.push(w); else out.maint.push({ w, part }); }
   if (d.show.oncall) out.pto = (d.pto ?? []).filter(p => p.start_date <= day && day <= p.end_date);
   // By time of day, so the rest of an event that began the day before comes first.
@@ -152,6 +157,18 @@ export function TaskChip({ d, t }: { d: ViewData; t: TaskOut }) {
   );
 }
 
+export function WorkChip({ d, w }: { d: ViewData; w: WorkItem }) {
+  const late = w.state === "open" && w.due !== null && w.due < d.today;
+  const cls = [styles.item, styles.task, late ? styles.taskLate : "", w.state === "done" ? styles.taskDone : ""].join(" ");
+  return (
+    <button type="button" className={cls} aria-label={`${APP_NAME[w.app]} task: ${w.title}${late ? " (overdue)" : ""}`} title={`${APP_NAME[w.app]}: ${w.title}`} onClick={() => d.onWork?.(w)}>
+      <span className={`${styles.box} ${w.state === "done" ? styles.on : ""}`} aria-hidden="true" />
+      <span>{w.title}</span>
+      <span className={styles.due} aria-hidden="true">{late ? "Overdue" : APP_NAME[w.app]}</span>
+    </button>
+  );
+}
+
 export function WindowChip({ d, w, at }: { d: ViewData; w: WindowOut; at?: number }) {
   const label = `${at === undefined ? "" : `${clock(at)} `}${w.kind === "maintenance" ? "Maintenance" : KIND_NAMES[w.kind]}: ${w.title}`;
   const cls = `${styles.item} ${isFreezeWin(w) ? styles.freeze : styles.maint}`;
@@ -192,6 +209,7 @@ export function AllDayCell({ d, items, grid, detail, keys, drag, cap, day }: { d
     ...items.pto.map(p => <PtoChip key={p.id} p={p} named={items.ptoNamed.has(p.id)} />),
     ...items.allDay.map(e => <EventChip key={e.key} d={d} e={e} detail={detail} keys={keys === "grid" ? "days" : keys} drag={drag} />),
     ...items.tasks.map(t => <TaskChip key={t.id} d={d} t={t} />),
+    ...items.work.map(w => <WorkChip key={w.id} d={d} w={w} />),
     ...(!grid ? items.maint.map(({ w, part }) => <WindowChip key={`${w.id}-${part.top}`} d={d} w={w} at={part.top} />) : []),
   ];
   // A phone gives the all-day row two lines: what does not fit is one chip that opens the day.

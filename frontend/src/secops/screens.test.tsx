@@ -6,6 +6,7 @@ import type { Gap } from "../design/Coverage";
 import { sourceChips, type Setup } from "./Home";
 import { ConnectForm } from "./ConnectForm";
 import { Connections } from "./Connections";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FindingPage } from "./FindingPage";
 import { Layout } from "./Layout";
 import type { Finding, FindingDetail } from "./model";
@@ -122,6 +123,67 @@ describe("overviewSources names and limits", () => {
     expect(img("Vulnerability report pending for 4 running images: not counted.")).toBe("Images, running images");
   });
 
+});
+
+describe("FindingPage owner and what was found (X158)", () => {
+  afterEach(() => cleanup());
+  const withQuery = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+  it("shows a detection's event as named fields and marks a hidden one", () => {
+    const found = { kind: "event" as const, rule: "Shell in container", time: null, fields: [{ name: "container", value: "web-1", masked: false }, { name: "user", value: null, masked: true }] };
+    render(<FindingPage {...fp} f={detail({ found })} />);
+    expect(screen.getByText("web-1")).toBeTruthy();
+    expect(screen.getByText("Hidden for Viewers")).toBeTruthy();
+  });
+  it("says in a sentence why there is nothing more to show", () => {
+    render(<FindingPage {...fp} f={detail({ found: { kind: "none", text: "This check keeps no more detail than the title and place above." } })} />);
+    expect(screen.getByText(/keeps no more detail/)).toBeTruthy();
+  });
+  it("picks the owner from the people that exist and sends the person's id with the date", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ people: [{ id: "u-bo", name: "Bo Builder" }] }) }) as Response));
+    const onOwner = vi.fn();
+    withQuery(<FindingPage {...fp} f={detail()} onOwner={onOwner} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "u-bo" } });
+    fireEvent.change(screen.getByLabelText("Due"), { target: { value: "2027-01-10" } });
+    fireEvent.click(screen.getByText("Save owner"));
+    expect(onOwner).toHaveBeenCalledWith({ owner_id: "u-bo", due: "2027-01-10" });
+    vi.unstubAllGlobals();
+  });
+  const people = (list: object[] | null) => vi.stubGlobal("fetch", vi.fn(async () => list ? ({ ok: true, status: 200, json: async () => ({ people: list }) }) as Response : ({ ok: false, status: 500, json: async () => ({}), text: async () => "" }) as Response));
+  it("leaves the owner out when the people cannot be read, so a date change clears nobody", async () => {
+    people(null);
+    const onOwner = vi.fn();
+    withQuery(<FindingPage {...fp} f={detail({ owner: "Pat", ownerId: "u-pat" })} onOwner={onOwner} />);
+    await screen.findByRole("alert");
+    fireEvent.change(screen.getByLabelText("Due"), { target: { value: "2027-01-10" } });
+    fireEvent.click(screen.getByText("Save owner"));
+    expect(onOwner).toHaveBeenCalledWith({ due: "2027-01-10" });
+    vi.unstubAllGlobals();
+  });
+  it("keeps an old text owner when only the due date changes", async () => {
+    people([{ id: "u-bo", name: "Bo Builder" }]);
+    const onOwner = vi.fn();
+    withQuery(<FindingPage {...fp} f={detail({ owner: "old text", ownerId: null })} onOwner={onOwner} />);
+    await screen.findByRole("combobox");
+    fireEvent.change(screen.getByLabelText("Due"), { target: { value: "2027-01-10" } });
+    fireEvent.click(screen.getByText("Save owner"));
+    expect(onOwner).toHaveBeenCalledWith({ due: "2027-01-10" });
+    vi.unstubAllGlobals();
+  });
+  it("keeps the picked person when a search hides them", async () => {
+    people(Array.from({ length: 12 }, (_, i) => ({ id: `u${i}`, name: i === 1 ? "Bob" : `Person ${i}` })));
+    withQuery(<FindingPage {...fp} f={detail()} onOwner={vi.fn()} />);
+    const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "u1" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Person 7" } });
+    expect(select.value).toBe("u1");
+    vi.unstubAllGlobals();
+  });
+  it("shows a removed person by name until someone is picked", async () => {
+    people([{ id: "u-bo", name: "Bo" }]);
+    withQuery(<FindingPage {...fp} f={detail({ owner: "Gone Gary", ownerId: "u-gone" })} onOwner={vi.fn()} />);
+    expect(await screen.findByRole("option", { name: /Gone Gary \(no longer in OmniKrux/ })).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("FindingPage", () => {
@@ -282,5 +344,15 @@ describe("Connections, deleted by someone else and refused excludes", () => {
     expect((screen.getByText("+ Add exclude") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByLabelText("Exclude a repo, as owner/name")).toBeNull();
+  });
+});
+
+describe("Given by (X158)", () => {
+  afterEach(() => cleanup());
+  it("names who gave the finding to its owner", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ people: [{ id: "u-ann", name: "Ann Lee" }] }) }) as Response));
+    render(<QueryClientProvider client={new QueryClient()}><FindingPage {...fp} f={detail({ owner: "Bo", ownerId: "u-bo", ownerBy: "u-ann" })} /></QueryClientProvider>);
+    expect(await screen.findByText("Ann Lee")).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });

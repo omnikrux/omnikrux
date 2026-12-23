@@ -1,29 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { FindingDetail } from "./model";
 import { Score, Sev, plain, where } from "./parts";
 import { Across, type Related } from "../design/Across";
 import s from "./Secops.module.css";
+import { OwnerPicker, ownerChange, usePeople } from "../features/people/OwnerPicker";
 
 type Props = {
   f: FindingDetail; across?: Related | null; canFix: boolean; canAccept: boolean; today: string; // today: YYYY-MM-DD, the clock stays outside
   busy: boolean; error: string | null;
   back?: { label: string; href: string }; // the page you came from, with its filters
   onBack?: () => void; onOpenFix: () => void; onReopen: () => void; onAccept: (a: { reason: string; until: string }) => void;
-  onOwner?: (owner: string) => void;
+  onOwner?: (a: { owner_id?: string | null; due: string | null }) => void;
 };
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
 const long = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 
+/** The finding's own words: an event as a two-column list with hidden fields marked, else the text. */
+function Found({ f }: { f: FindingDetail }) {
+  const v = f.found;
+  if (v?.kind === "event") return (
+    <dl className={s.found}>
+      {v.rule && <><dt>Rule</dt><dd>{v.rule}</dd></>}
+      {v.time && <><dt>Time</dt><dd>{v.time}</dd></>}
+      {v.fields.map(x => <Fragment key={x.name}><dt>{x.name}</dt><dd>{x.masked ? <span className={s.faint}>Hidden for Viewers</span> : x.value}</dd></Fragment>)}
+    </dl>
+  );
+  return <pre className={s.evi}>{v ? v.text : f.evidence}</pre>;
+}
+
+/** Who gave the finding to its owner, by name from the people list; nothing while that is unknown. */
+function GivenBy({ id }: { id: string }) {
+  const name = usePeople().data?.people.find(p => p.id === id)?.name;
+  return name ? <div className={s.kv}><span>Given by</span><span>{name}</span></div> : null;
+}
+
 /** One finding on its own page: what, why, the ready fix (or steps), and the action column. */
 export function FindingPage({ f, across = null, canFix, canAccept, today, busy, error, back, onBack, onOpenFix, onReopen, onAccept, onOwner }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState(""); // kept when the form closes, so a mistaken Escape loses nothing
   const [until, setUntil] = useState(addDays(today, 90));
-  const [owner, setOwner] = useState(f.owner ?? "");
+  const [due, setDue] = useState(f.due ?? "");
   const why = useRef<HTMLTextAreaElement>(null), opener = useRef<HTMLButtonElement>(null), closing = useRef(false);
-  useEffect(() => setOwner(f.owner ?? ""), [f.owner]);
+  useEffect(() => setDue(f.due ?? ""), [f.due]);
   useEffect(() => { if (open) why.current?.focus(); else if (closing.current) { closing.current = false; opener.current?.focus(); } }, [open]);
   const max = addDays(today, 365);
   const valid = reason.trim() !== "" && until > today && until <= max;
@@ -43,7 +63,7 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
           {f.also && <p className={s.also}>Also found by {f.also.tool} ({f.also.rule}), rated {cap(f.also.severity)}. Counted once, here.</p>}
           <div className={s.where}>{f.platform && <span className={s.plat}>{f.platform[0]}</span>}<b>{f.repo}</b><span className={s.file} style={{ margin: 0 }}>{where(f.path, f.line)}</span>
             {f.sourceUrl && <a className={s.out} href={f.sourceUrl} target="_blank" rel="noreferrer">Open in {f.platform}</a>}</div>
-          <section><h3>What was found</h3><pre className={s.evi}>{f.evidence}</pre></section>
+          <section><h3>What was found</h3><Found f={f} /></section>
           <section><h3>Why this matters</h3><p>{plain(f.why)}</p></section>
           <Across from="secops" object={across} />
           {fixable ? (
@@ -73,11 +93,13 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
             {(f.status === "fixed" || f.status === "gone") && <div className={s.kv}><span>{f.status === "fixed" ? "Fixed on" : "Closed on"}</span><span>{long(f.ends) || "-"}</span></div>}
             {f.namesHidden ? <div className={s.kv}><span>Owner</span><span className={s.faint}>Hidden for Viewers</span></div>
               : canAccept && onOwner && f.status !== "gone" ? (
-                <form className={s.ownerf} onSubmit={e => { e.preventDefault(); if (owner.trim() !== (f.owner ?? "")) onOwner(owner.trim()); }}>
-                  <label className="okx-field">Owner<input className="okx-input" value={owner} placeholder="No owner" onChange={e => setOwner(e.target.value)} /></label>
-                  <button className="okx-btn okx-btn--sm" type="submit" disabled={busy || owner.trim() === (f.owner ?? "")}>Save owner</button>
+                <form className={s.ownerf} onSubmit={e => { e.preventDefault(); onOwner({ ...ownerChange(e.currentTarget, "owner", f.ownerId), due: due || null }); }}>
+                  <OwnerPicker name="owner" optional className="okx-field" selectClass="okx-select" id={f.ownerId} current={f.owner} />
+                  <label className="okx-field">Due<input className="okx-input" type="date" min={addDays(today, 1)} value={due} onChange={e => setDue(e.target.value)} /></label>
+                  <button className="okx-btn okx-btn--sm" type="submit" disabled={busy}>Save owner</button>
                 </form>
               ) : <div className={s.kv}><span>Owner</span><span>{f.owner ?? "No owner"}</span></div>}
+            {!f.namesHidden && f.owner && f.ownerBy && <GivenBy id={f.ownerBy} />}
             {f.repoScore !== null && <div className={s.kv}><span>Repo score</span><a href="#/secops/repos" aria-label={`Repo score of ${f.repo}, open the repositories`}><Score n={f.repoScore} /></a></div>}
           </div>
           <div className={s.box}>

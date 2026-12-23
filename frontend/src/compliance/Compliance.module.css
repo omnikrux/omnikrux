@@ -66,7 +66,7 @@ a.row:hover { background: var(--okx-surface-2); }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 a.primary { color: var(--okx-bg) !important; }
 .wrap { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-top: 8px; }
-.facts { display: grid; gap: 4px; margin: 0; }
+.facts { display: grid; gap: 4px; margin: 0 0 16px; }
 .facts div { display: grid; grid-template-columns: 12em minmax(0, 1fr); gap: 10px; }
 .facts dt { color: var(--okx-text-faint); }
 .facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -126,7 +126,9 @@ a.primary { color: var(--okx-bg) !important; }
 .form .picker label { flex-direction: row; align-items: baseline; gap: 8px; padding: 3px 0; font-size: 13px; color: var(--okx-text); cursor: pointer; }
 .form .picker input[type="checkbox"] { height: auto; flex: none; align-self: center; }
 .picker label .id { flex: none; width: 56px; }
-.pass { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 12px; padding: 7px 6px; }
+.pass { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 6px; }
+.pass .stack { display: grid; gap: 2px; min-width: 0; }
+.pass .maps a { font: 12px var(--okx-font-code); color: var(--okx-text-faint); }
 .pass b { font-weight: 550; }
 .cover { display: grid; grid-template-columns: 76px minmax(0, 2fr) minmax(0, 3fr); align-items: center; gap: 12px; padding: 7px 6px; }
 .cover .maps { justify-content: flex-start; }

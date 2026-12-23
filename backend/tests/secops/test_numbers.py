@@ -154,7 +154,7 @@ async def test_a_viewer_gets_no_names_and_an_operator_still_does(sec, app_for):
     root = next(f for f in await findings(admin) if f["check"] == "docker.runs-as-root")
     operator = await app_for("operator", "u-olga")
     assert (
-        await operator.patch(f"/api/secops/findings/{root['id']}", json={"owner": "Olivia"})
+        await operator.patch(f"/api/secops/findings/{root['id']}", json={"owner_id": "u-bob"})
     ).status_code == 200
     ok = await operator.post(
         f"/api/secops/findings/{root['id']}/accept",
@@ -171,10 +171,15 @@ async def test_a_viewer_gets_no_names_and_an_operator_still_does(sec, app_for):
     for name, answer in asked.items():
         assert answer.status_code == 200, (name, answer.text)
         text = answer.text
-        assert "Olivia" not in text and "u-olga" not in text and "u-ada" not in text, name
+        assert (
+            "Bob Builder" not in text
+            and "u-bob" not in text
+            and "u-olga" not in text
+            and "u-ada" not in text
+        ), name
     assert asked["one"].json()["names_hidden"] is True
     seen = (await operator.get(f"/api/secops/findings/{root['id']}")).json()
-    assert seen["owner"] == "Olivia" and seen["accepted_by"] and "names_hidden" not in seen
+    assert seen["owner"] == "Bob Builder" and seen["accepted_by"] and "names_hidden" not in seen
     assert (await operator.get("/api/secops/connections")).json()["connections"][0]["created_by"]
 
 

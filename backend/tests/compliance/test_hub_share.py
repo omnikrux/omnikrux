@@ -97,3 +97,27 @@ async def test_search_finds_controls_by_id_or_title(comp, app_for):
     assert re.fullmatch(r"^#(/|kind=)\S{1,500}$", got["items"][0]["link"])
     nobody = await (await app_for(None)).get("/internal/hub/search", params={"q": "gov"})
     assert nobody.json() == {"items": [], "partial": []}
+
+
+async def test_work_has_given_tasks_by_role_and_each_person_their_own(comp, app_for):
+    from omnikrux.hub.across import WorkAnswer
+
+    async with comp.app.state.sessionmaker() as s:
+        s.add_all([
+            Task(id="m", check_id="H1", title="Mine", owner="Ada Admin", owner_id="u-ada", due=date(2030, 1, 3), created_by="x"),
+            Task(id="o", check_id="H1", title="Other", owner="Bob Builder", owner_id="u-bob", created_by="x"),
+            Task(id="n", check_id="H1", title="Nobody", created_by="x"),
+            Task(id="d", check_id="H1", title="Done", owner="Bob Builder", owner_id="u-bob", created_by="x", done_at=datetime.now(UTC)),
+            Task(id="old", check_id="H1", title="Old", owner="Bob Builder", owner_id="u-bob", created_by="x", done_at=datetime(2000, 1, 1)),
+        ])  # fmt: skip
+        await s.commit()
+    op = await (await app_for("operator", person="u-ada", email=ME)).get("/internal/hub/work")
+    WorkAnswer.model_validate(op.json())
+    by = {i["id"]: i for i in op.json()["items"]}
+    assert set(by) == {"task:m", "task:o", "task:d"}
+    assert by["task:m"]["mine"] and not by["task:o"]["mine"] and by["task:d"]["state"] == "done"
+    assert by["task:m"]["link"] == "#/compliance/task/m"
+    me = await (await app_for("member", person="u-ada", email=ME)).get("/internal/hub/work")
+    assert [i["id"] for i in me.json()["items"]] == ["task:m"]
+    nobody = await (await app_for(None, person="u-ada", email=ME)).get("/internal/hub/work")
+    assert nobody.json() == {"items": [], "partial": []}

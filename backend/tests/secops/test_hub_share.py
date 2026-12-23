@@ -114,3 +114,54 @@ async def test_search_keeps_people_names_from_viewers_but_not_operators(sec, app
         got = await (await app_for(role)).get("/internal/hub/search", params={"q": "alice"})
         seen[role] = len(got.json()["items"])
     assert seen == {"viewer": 0, "operator": 1}
+
+
+async def test_work_holds_findings_given_to_people_by_role(sec, app_for):
+    from omnikrux.hub.across import WorkAnswer
+
+    mine, theirs, none = (
+        finding(11, "code", "high"),
+        finding(12, "code", "low"),
+        finding(13, "code", "low"),
+    )
+    mine.owner_id, mine.owner = "u-ada", "Ada Admin"
+    theirs.owner_id, theirs.owner = "u-bob", "Bob Builder"
+    mine.due = dt.date(2030, 1, 3)
+    gone = finding(14, "code", "low", status="fixed")
+    gone.owner_id, gone.owner, gone.closed_at = "u-ada", "Ada Admin", dt.datetime(2000, 1, 1)
+    await seed(sec, mine, theirs, none, gone)
+    got = await (await app_for("operator", "u-ada")).get("/internal/hub/work")
+    WorkAnswer.model_validate(got.json())
+    by = {i["id"]: i for i in got.json()["items"]}
+    assert set(by) == {"finding:f11", "finding:f12"}  # no owner: not work; closed long ago: gone
+    assert by["finding:f11"]["mine"] and not by["finding:f12"]["mine"]
+    assert (
+        by["finding:f11"]["due"] == "2030-01-03"
+        and by["finding:f11"]["link"] == "#/secops/finding/f11"
+    )
+    own = (await (await app_for("viewer", "u-bob")).get("/internal/hub/work")).json()["items"]
+    assert [i["id"] for i in own] == ["finding:f12"]
+
+
+async def test_work_matches_an_old_typed_owner_and_names_the_cluster(sec, app_for):
+    old = finding(21, "clusters", "high")
+    old.owner, old.place = "bob@example.com", "c1/ns/Deployment/web"  # no owner_id yet
+    stranger = finding(22, "code", "low")
+    stranger.owner = "Platform"
+    named = ClusterSummary(cluster_id="c1", name="prod-eu", read_at=dt.datetime(2026, 12, 1))
+    await seed(sec, old, stranger, named)
+    items = (await (await app_for("operator", "u-ada")).get("/internal/hub/work")).json()["items"]
+    (item,) = items  # the one nobody matches is not work for a person
+    assert item["owner"] == {"id": "u-bob", "name": "Bob Builder"}
+    assert item["detail"] == "prod-eu/ns/Deployment/web"
+
+
+async def test_work_scrubs_names_in_an_identity_finding_for_a_viewer(sec, app_for):
+    f = finding(31, "identity", "high")
+    f.owner_id, f.owner = "u-bob", "Bob Builder"
+    f.title, f.place = "Admin role for ann@example.com", "ann@example.com"
+    await seed(sec, f)
+    viewer = (await (await app_for("viewer", "u-bob")).get("/internal/hub/work")).json()["items"]
+    assert "@" not in viewer[0]["title"] + viewer[0]["detail"]
+    operator = (await (await app_for("operator", "u-bob")).get("/internal/hub/work")).json()
+    assert "ann@example.com" in operator["items"][0]["title"]
