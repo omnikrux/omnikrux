@@ -350,7 +350,7 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --e
     --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=logs --exclude=metrics --exclude=portforward --exclude=resources \
     --exclude=watch --exclude=stream_sessions.py --exclude=kube/source.py \
-    --exclude=agents/server.py --exclude=agents/home.py \
+    --exclude=agents/server.py \
     backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/agents /app/static
 LABEL org.opencontainers.image.title="omnikrux-agents" \

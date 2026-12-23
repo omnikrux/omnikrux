@@ -21,10 +21,14 @@ export const MAKER: Record<ProgramId, { page: string; name: string }> = {
   codex: { page: "https://developers.openai.com/codex", name: "OpenAI" },
 };
 
-/** The server's state, read again every 5 s while the page is open (a session that ended by itself shows up). */
-export function useStatus() {
-  return useQuery({ queryKey: STATUS_KEY, queryFn: ({ signal }) => getJson<AgentsStatus>("/api/agents/status", signal), refetchInterval: 5000, retry: false });
+/** The server's state, read again every 5 s while the page is open (a session that ended by itself shows up); slowly while the window is closed. */
+export function useStatus(idle = false) {
+  return useQuery({ queryKey: STATUS_KEY, queryFn: ({ signal }) => getJson<AgentsStatus>("/api/agents/status", signal), refetchInterval: idle ? 30_000 : 5000, retry: false });
 }
+
+/** What the terminal tells a program when it starts (one text, kept by the server). */
+export interface Told { text: string; begin: string; end: string; files: Record<string, string> }
+export const useTold = (on: boolean) => useQuery({ queryKey: ["agents", "instructions"], enabled: on, staleTime: 60_000, retry: false, queryFn: ({ signal }) => getJson<Told>("/api/agents/instructions", signal) });
 
 /** Every call that changes something, then the state is read again. */
 export function useActions() {

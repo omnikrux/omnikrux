@@ -7,7 +7,7 @@
  */
 
 export type ShortcutId =
-  | "apps" | "assistant" | "newTab" | "closeTab" | "nextTab" | "previousTab" | "back" | "forward"
+  | "apps" | "assistant" | "terminal" | "splitRight" | "splitDown" | "nextPane" | "newTab" | "closeTab" | "nextTab" | "previousTab" | "back" | "forward"
   | "move"
   | "moveKind"
   | "details"
@@ -63,7 +63,7 @@ export interface Shortcut {
    * in the dock, in the Monitoring app, on a Monitoring dashboard, in Explore or on the Alerts page.
    * Also the "?" sheet's group.
    */
-  scope: "row" | "global" | "logs" | "dock" | "shell" | "monitoring" | "dashboard" | "explore" | "alerts" | "email" | "calendar";
+  scope: "row" | "global" | "logs" | "dock" | "shell" | "monitoring" | "dashboard" | "explore" | "alerts" | "email" | "calendar" | "agents";
   /** The kinds it acts on; absent: every kind (a row key still needs the row to offer it). */
   kinds?: string[];
   /** `KeyboardEvent.key` values that trigger it, where something reads them from here. */
@@ -88,6 +88,11 @@ const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 export const SHORTCUTS: readonly Shortcut[] = [
   { id:"assistant",scope:"shell",keys:["Alt A"],code:["KeyA"],alt:true },
+  // The agent terminal. None of these is a key Claude Code, Codex, a shell or the browser uses on its own (checked: Ctrl C D Z L R A E U W K and Alt B F D, Tab, Esc).
+  { id:"terminal",scope:"shell",keys:["Ctrl `"],code:["Backquote"],ctrl:true },
+  { id:"splitRight",scope:"agents",keys:["Ctrl Shift \\"],code:["Backslash"],ctrl:true,shift:true },
+  { id:"splitDown",scope:"agents",keys:["Ctrl Shift Enter"],match:["Enter"],ctrl:true,shift:true },
+  { id:"nextPane",scope:"agents",keys:["Ctrl Shift `"],code:["Backquote"],ctrl:true,shift:true },
   { id:"apps",scope:"shell",keys:["Alt 1–9"],alt:true },
   { id:"newTab",scope:"shell",keys:["Alt T"],code:["KeyT"],alt:true },
   { id:"closeTab",scope:"shell",keys:["Alt W"],code:["KeyW"],alt:true },
