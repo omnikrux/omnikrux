@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from omnikrux.appkit_plan import answer
 from omnikrux.monitoring.alerts import api as alerts
 from omnikrux.monitoring.alerts.silences import matchers_text
 from omnikrux.monitoring.dashboards import api as dash
@@ -31,57 +32,6 @@ from omnikrux.monitoring.models import now as now_utc
 from omnikrux.monitoring.sources.types import NameTaken
 
 router = APIRouter()
-MAX_CHANGES = 200
-
-
-def _flat(value: Any, path: str, out: dict[str, Any]) -> None:
-    """Leaves of a document by path; a list of objects with an `id` is keyed by it."""
-    if isinstance(value, dict):
-        for key, inner in value.items():
-            _flat(inner, f"{path}.{key}" if path else str(key), out)
-    elif (
-        isinstance(value, list) and value and all(isinstance(v, dict) and "id" in v for v in value)
-    ):
-        for item in value:
-            _flat(item, f"{path}[{item['id']}]", out)
-    else:
-        out[path] = value
-
-
-def diff(before: dict | None, after: dict) -> list[dict]:
-    """The paths whose value differs, `before` null when the object is new."""
-    old: dict[str, Any] = {}
-    new: dict[str, Any] = {}
-    _flat(before or {}, "", old)
-    _flat(after, "", new)
-    paths = [p for p in [*old, *(p for p in new if p not in old)] if old.get(p) != new.get(p)]
-    return [
-        {"path": p, "before": old.get(p), "after": new.get(p)} for p in paths[:MAX_CHANGES]
-    ]  # shortcut: cut at MAX_CHANGES, when a plan needs more
-
-
-def _answer(
-    kind: str,
-    title: str,
-    target: dict,
-    before: dict | None,
-    after: dict,
-    *,
-    base_version: int | None = None,
-    affects: dict | None = None,
-    apply: dict | None = None,
-) -> dict:
-    return {
-        "kind": kind,
-        "title": title,
-        "target": target,
-        "changes": diff(before, after),
-        "before": before,
-        "after": after,
-        "base_version": base_version,
-        "affects": affects,
-        **({"apply": apply} if apply else {}),  # the body to send, when it differs from the draft
-    }
 
 
 # -- dashboards ---------------------------------------------------------------------------------
@@ -96,17 +46,35 @@ async def _free_title(request: Request, owner_kind: str, owner_id: str, title: s
             raise dash.name_taken(exc) from None
 
 
+async def checked_document(
+    services: Any, spec: dict, owner: Any
+) -> tuple[dict | None, dict | None]:
+    """The checked document, or the answer `{"blocked": [...]}` naming every problem of an
+    invalid one (a contact point that is gone counts), so the assistant fixes them in one go."""
+    try:
+        doc = check_document(spec, owner)
+        await check_notify(services, doc)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        found = detail.get("problems") if detail.get("code") == "invalid_dashboard" else None
+        if not found:
+            raise
+        return None, {"blocked": [f"{p['path']}: {p['message']}" for p in found]}
+    return doc, None
+
+
 @router.post("/dashboards/plan")
 async def plan_dashboard_create(request: Request) -> dict:
     """What `POST /dashboards` would create."""
     body = await dash._body(request, dash.DashboardCreateIn)
     services = request.app.state.monitoring
     owner = await owner_of(services, body.owner_kind, body.owner_id)
-    doc = check_document(body.spec, owner)
-    await check_notify(services, doc)
+    doc, blocked = await checked_document(services, body.spec, owner)
+    if blocked:
+        return blocked
     await _free_title(request, owner.kind, owner.id, doc["title"], None)
     target = {"kind": "dashboard", "id": None, "name": doc["title"], "owner": owner.name}
-    return _answer("dashboard_create", f"Add dashboard {doc['title']}", target, None, doc)
+    return answer("dashboard_create", f"Add dashboard {doc['title']}", target, None, doc)
 
 
 @router.post("/dashboards/{id}/plan")
@@ -117,13 +85,14 @@ async def plan_dashboard_save(id: str, request: Request) -> dict:
     services = request.app.state.monitoring
     current = await dashboard_record(services, id)
     owner = await owner_of(services, current.owner_kind, current.owner_id)
-    doc = check_document(body.spec, owner)
-    await check_notify(services, doc)
+    doc, blocked = await checked_document(services, body.spec, owner)
+    if blocked:
+        return blocked
     if current.version != body.base_version:
         raise version_conflict(VersionConflict(current.version))
     await _free_title(request, owner.kind, owner.id, doc["title"], id)
     target = {"kind": "dashboard", "id": id, "name": current.title, "owner": owner.name}
-    return _answer(
+    return answer(
         "dashboard_save",
         f"Save dashboard {current.title}",
         target,
@@ -183,7 +152,7 @@ async def plan_rule_create(body: alerts.RuleIn, request: Request) -> dict:
     """What `POST /alerts/rules` would create."""
     _, spec, names = await _rule_after(request, body)
     target = {"kind": "alert_rule", "id": None, "name": spec.name}
-    return _answer(
+    return answer(
         "alert_rule_create", f"Add alert {spec.name}", target, None, _rule_view(spec, names)
     )
 
@@ -248,7 +217,7 @@ async def plan_rule_save(id: str, patch: RulePatchIn, request: Request) -> dict:
         raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from None
     _, spec, names = await _rule_after(request, body)
     target = {"kind": "alert_rule", "id": id, "name": rule.name}
-    return _answer(
+    return answer(
         "alert_rule_save",
         f"Change alert {rule.name}",
         target,
@@ -281,7 +250,7 @@ async def plan_silence_create(body: alerts.SilenceIn, request: Request) -> dict:
         "comment": silence.comment,
     }
     target = {"kind": "silence", "id": None, "name": after["matchers"]}
-    return _answer(
+    return answer(
         "silence_create",
         f"Silence {after['matchers']}",
         target,
