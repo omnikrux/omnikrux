@@ -30,13 +30,13 @@ function Found({ f }: { f: FindingDetail }) {
   return <pre className={s.evi}>{v ? v.text : f.evidence}</pre>;
 }
 
-/** One finding on its own page: what, why, the ready fix (or steps), and the action column. */
 /** Who gave the finding to its owner, by name from the people list; nothing while that is unknown. */
 function GivenBy({ id }: { id: string }) {
   const name = usePeople().data?.people.find(p => p.id === id)?.name;
   return name ? <div className={s.kv}><span>Given by</span><span>{name}</span></div> : null;
 }
 
+/** One finding on its own page: what, why, the ready fix (or steps), and the action column. */
 export function FindingPage({ f, across = null, canFix, canAccept, today, busy, error, back, onBack, onOpenFix, onReopen, onAccept, onOwner }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState(""); // kept when the form closes, so a mistaken Escape loses nothing
