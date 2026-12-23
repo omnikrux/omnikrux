@@ -245,7 +245,7 @@ RECORDS = (
         _f("title*", "Risk"), _f("description:long", "What could happen"), _f("owner*:person", "Owner"),
         _level("likelihood", "Likelihood"), _level("impact", "Impact"),
         _f("treatment*:choice=reduce,accept,avoid,pass on", "Treatment"),
-        _f("plan:long", "Plan"), _f("due:date", "Due"), _f("status*:choice=open,closed", "Status"),
+        _f("due:date", "Due"), _f("status*:choice=open,closed", "Status"), _f("plan:long", "Plan"),
     ),
     _kind(
         "access-review", "Access review records", "ACC-4 ACC-5", "Who had access, and what was kept or removed.",
