@@ -429,9 +429,22 @@ describe("ISMS core", () => {
     expect((screen.getByLabelText("Risk") as HTMLInputElement).value).toBe("Theirs");
     expect(screen.queryByText(/changed by someone else/)).toBeNull();
   });
+  it("never writes over an answer that appeared after a form opened with none", async () => {
+    const kind = { id: "soa", title: "Applicability", hint: "", controls: [], fields: [{ name: "note", label: "Note", type: "text", required: false }] } as never;
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => { sent.push(JSON.parse(String(init?.body)).version); return new Response(JSON.stringify({ detail: { code: "changed", message: "x" } }), { status: 409 }); }));
+    const ui = (r?: { id: string; kind: string; version: string; fields: Record<string, string>; created_at: string; created_by: string; updated_at: string; updated_by: string }) => <QueryClientProvider client={new QueryClient()}><RecordForm kind={kind} record={r} /></QueryClientProvider>;
+    const { rerender } = render(ui());
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Mine" } });
+    rerender(ui({ id: "r9", kind: "soa", version: "v1", fields: { note: "Theirs" }, created_at: "1", created_by: "a", updated_at: "1", updated_by: "a" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed by someone else/);
+    expect(sent).toEqual([""]);
+    expect((screen.getByLabelText("Note") as HTMLInputElement).value).toBe("Mine");
+  });
 });
 
-const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const at =(days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const vuln = { namespace: "shop", workload: "ReplicaSet/web", container: "app", image: "docker.io/shop:1.2", updated: at(0),
   counts: { critical: 2, high: 1, medium: 0, low: 0 }, top: [{ id: "CVE-2026-1", severity: "CRITICAL", package: "openssl", installed: "3.0.1", fixed: "3.0.9", published: "2026-10-01T00:00:00Z" }] };
 const prod = {

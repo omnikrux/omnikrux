@@ -303,7 +303,9 @@ async def review(review_id: str, request: Request) -> dict:
         items = list(
             await session.scalars(select(ReviewItem).where(ReviewItem.review_id == review_id))
         )
-    return _review(found, items) | {"rows": [_item(i) for i in items]}
+    out = _review(found, items) | {"rows": [_item(i) for i in items]}
+    await access.mark_removed(request.app.state, out)
+    return out
 
 
 class ReviewIn(BaseModel):

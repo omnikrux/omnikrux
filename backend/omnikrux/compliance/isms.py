@@ -212,8 +212,9 @@ async def delete_record(kind: str, record_id: str, request: Request) -> Response
         async def work() -> None:
             if kind == "audit-period":
                 await _hold(state, session, row.id, None)
-            await session.delete(row)
-            await session.commit()
+            async with guard(f"record:{row.id}"):
+                await session.delete(row)
+                await session.commit()
 
         await scan.audited(
             state,
@@ -425,8 +426,9 @@ async def delete_policy(policy_id: str, request: Request) -> None:
         row = await session.get(Policy, policy_id)
 
         async def work() -> None:
-            await session.delete(row)
-            await session.commit()
+            async with guard(f"policy:{policy_id}"):
+                await session.delete(row)
+                await session.commit()
 
         await scan.audited(
             state, actor_of(request), "compliance_record_delete", "Policy", doc.title,
