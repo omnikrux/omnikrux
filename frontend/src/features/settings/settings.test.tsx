@@ -1361,3 +1361,10 @@ it("connects a vCenter with its address, user, password and own CA, never skippi
   expect(readBody(post.mock.calls[0][1])).toEqual({ provider: "vsphere", source: "entered", endpoint: "https://vc.lan",
     username: "omnikrux@vsphere.local", password: "p", ca_cert: "-----BEGIN CERTIFICATE-----" });
 });
+
+it("opens the page the address names, not the page the shell saw last", () => {
+  // A click from another app renders the view with the previous page in its props before the shell reads the address.
+  history.replaceState(null, "", "#/settings/look");
+  render(<SettingsView tab="kubernetes" kinds={KINDS.kinds} />);
+  expect(location.hash).toBe("#/settings/look");
+});

@@ -90,7 +90,11 @@ export function SettingsView({ kinds, saveProblem = null, section, tab, mailRetu
   const admin = useCan("omnikrux", "admin");
   const emails = useCan("email", "viewer");
   const calendars = useCan("calendar", "viewer");
-  const [asked, setAsked] = useState<SettingsTab | undefined>(canon(tab) ?? tabOf(section));
+  // The address is the truth when it names a page: a link from another app renders this view before the shell has read it, so the props can be the page seen last.
+  const [asked, setAsked] = useState<SettingsTab | undefined>(() => {
+    const t = parseHash(location.hash);
+    return (t && "app" in t && t.app === "settings" ? canon(t.settingsTab) ?? tabOf(t.section) : undefined) ?? canon(tab) ?? tabOf(section);
+  });
   const dirty = useRef<Element | null>(null); // the open panel that has input in it
   const installed = hub.data?.apps.map(a => a.id);
   const shown = (p: SettingsTab) => {
