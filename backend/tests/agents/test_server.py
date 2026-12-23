@@ -112,6 +112,15 @@ async def test_a_program_that_ended_keeps_its_output_for_a_late_viewer(monkeypat
         await until(late, b"not found")
         assert (await late.read())[0] == STATUS
 
+        # Moving counts running tabs only: an ended one in front does not swallow the move.
+        one = (await shell.call("start", agent="shell", install=False))["id"]
+        two = (await shell.call("start", agent="shell", install=False))["id"]
+        await shell.call("patch", id=two, position=0)
+        order = [s["id"] for s in (await shell.call("status"))["sessions"]]
+        assert order[:2] == [two, one] and order[2] == sid
+        await shell.call("end", id=one)
+        await shell.call("end", id=two)
+
         # Ended ones do not count toward the ten running, and only the newest ten are kept.
         for _ in range(3):
             for _ in range(5):

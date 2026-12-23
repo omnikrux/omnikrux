@@ -105,7 +105,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
     panes.forEach((p) => { if (p.s && !ids.includes(p.s) && !fresh.current.has(p.s)) setLayout((l) => drop(l, p.s!)); });
   }, [panes, ids, setLayout]);
   // One pane and nothing in it: the first terminal is shown there.
-  useEffect(() => { const t = tabs[0]; if (t && panes.length === 1 && current.s === null) setLayout((l) => show(l, t.id)); }, [tabs, panes, current.s, setLayout]);
+  useEffect(() => { const t = tabs.find((x) => live.has(x.id) && !endedByServer.has(x.id)); if (t && panes.length === 1 && current.s === null) setLayout((l) => show(l, t.id)); }, [tabs, panes, current.s, setLayout]);
 
   const choose = useCallback((id: string) => { setSheet(false); setLayout((l) => show(l, id)); }, [setLayout]);
   const start = useCallback((agent: string) => { setSheet(false); return run(() => act.start(agent)).then((id) => { if (id) { fresh.current.add(id); choose(id); } return id; }); }, [run, act, choose]);

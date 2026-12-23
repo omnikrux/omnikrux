@@ -360,10 +360,13 @@ class Server:
         if position is not None:
             if type(position) is not int or position < 0:
                 raise Refused("bad_request")
-            order = sorted(self.sessions.values(), key=lambda s: s.position)
-            order.remove(session)
-            order.insert(min(position, len(order)), session)
-            for index, item in enumerate(order):
+            # The page counts running tabs only: ended ones keep their place after them.
+            by_place = sorted(self.sessions.values(), key=lambda s: s.position)
+            order = [s for s in by_place if not s.done.is_set()]
+            if session in order:
+                order.remove(session)
+                order.insert(min(position, len(order)), session)
+            for index, item in enumerate(order + [s for s in by_place if s.done.is_set()]):
                 item.position = index
         return {"ok": True}
 
