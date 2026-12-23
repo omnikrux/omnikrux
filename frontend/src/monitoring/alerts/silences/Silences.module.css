@@ -8,6 +8,9 @@
   flex-direction: column;
   gap: 14px;
   max-width: 880px;
+  width: 100%;
+  margin-inline: auto;
+  box-sizing: border-box;
   padding: 14px 18px 24px;
   min-width: 0;
 }

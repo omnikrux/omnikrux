@@ -59,7 +59,7 @@ p.hint { margin: 6px 0; }
 .sug:hover { color: var(--okx-text); }
 
 /* Landing */
-.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.grid { max-width: var(--okx-page-overview); width: 100%; margin-inline: auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; align-items: start; }
 .tile { padding: 14px 18px; min-width: 0; }
 .tile h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .tile h2 small { font-weight: 400; color: var(--okx-text-faint); font-size: 12.5px; }

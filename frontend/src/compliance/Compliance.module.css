@@ -1,5 +1,5 @@
 /* Compliance in the Territories layout: two rows of links on top, then the page island. Colours come from the okx tokens; ISO is violet, SOC 2 is cyan, everywhere. */
-.app { container-type: inline-size; position: relative; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 14px; overflow: hidden; }
+.app { max-width: var(--okx-page-overview); width: 100%; margin-inline: auto; container-type: inline-size; position: relative; flex: 1; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; color: var(--okx-text); font-size: 14px; overflow: hidden; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .main { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .island { background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: var(--okx-radius-xl); padding: 14px 16px; }

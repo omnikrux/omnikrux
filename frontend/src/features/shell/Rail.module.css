@@ -1,5 +1,5 @@
-/* The rail sits on the floor: 72px, 48px items, the current app on surface-2 with an inset ring (Islands). */
-.rail { display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 0; min-height:0; }
+/* The rail is its own surface, a step above the floor, with a line on its right edge: 72px, 48px items, the current app on surface-2 with an inset ring. */
+.rail { background:var(--surf); border-right:1px solid var(--rule); display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 0; min-height:0; }
 .mark { position:relative; width:32px; height:32px; margin-bottom:16px; flex:none; padding:0; border:0; background:none; border-radius:var(--okx-radius-sm); cursor:pointer; }
 .mark img { display:block; }
 .mark:focus-visible { outline:2px solid var(--okx-accent, currentColor); outline-offset:3px; }
@@ -13,10 +13,10 @@
 .tip { display:none; position:absolute; z-index:50; left:56px; top:50%; transform:translateY(-50%); background:var(--okx-text); color:var(--bg); border-radius:var(--okx-radius-sm); padding:4px 8px; white-space:nowrap; font-size:12px; pointer-events:none; }
 .tip kbd { font-family:var(--okx-font-code); opacity:.7; margin-left:6px; }
 .item:hover .tip,.item:focus-visible .tip { display:block; }
-.dot { position:absolute; top:9px; right:9px; width:8px; height:8px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px var(--bg); }
+.dot { position:absolute; top:9px; right:9px; width:8px; height:8px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px var(--surf); }
 .dot[data-tone=critical] { background:var(--bad); }
 /* Could not be read: hollow grey, so a silent app never looks clean. */
-.dot[data-tone=unread] { background:var(--bg); box-shadow:inset 0 0 0 1.5px var(--ink-3), 0 0 0 2px var(--bg); }
+.dot[data-tone=unread] { background:var(--surf); box-shadow:inset 0 0 0 1.5px var(--ink-3), 0 0 0 2px var(--surf); }
 .count[data-tone=critical] { background:var(--bad); color:var(--bg); }
 .count { display:none; margin-left:auto; min-width:20px; padding:1px 6px; border-radius:10px; background:var(--surf-3); color:var(--ink); font-size:12px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
 
@@ -46,7 +46,7 @@
 .badge[data-tone=warning] { background:var(--warn); }
 .badge { margin-left:6px; padding:1px 6px; border-radius:10px; background:var(--bad); color:var(--bg); font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
 @media (max-width: 720px) {
-  .rail { position:relative; flex-direction:row; justify-content:space-around; align-items:center; gap:0; padding:6px 8px; border-top:1px solid var(--rule); background:var(--bg); }
+  .rail { position:relative; flex-direction:row; justify-content:space-around; align-items:center; gap:0; padding:6px 8px; border-top:1px solid var(--rule); border-right:0; background:var(--surf); }
 }
 
 /* A name tip has nowhere to go on a narrow bar, and on touch it sticks after the tap. */

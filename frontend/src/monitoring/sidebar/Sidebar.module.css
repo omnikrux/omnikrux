@@ -3,7 +3,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surf);
+  background: var(--bg);
   border-right: 1px solid var(--rule);
   font-size: 13px;
   line-height: 1.45;
