@@ -37,6 +37,8 @@ from omnikrux.hub.accounts.routes import router as accounts_router
 from omnikrux.hub.accounts.service import AccountService
 from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.across import router as across_router
+from omnikrux.hub.agents import Unlocks
+from omnikrux.hub.agents import router as agents_router
 from omnikrux.hub.api import router as hub_router
 from omnikrux.hub.apps import AppDirectory, RemoteApps
 from omnikrux.hub.compliance import internal as compliance_internal
@@ -193,6 +195,7 @@ def create_app(
             sessionmaker, box, people, outside, audit
         )
         app.state.streams = streams = Streams(people)
+        app.state.unlocks = Unlocks()
         app.state.failures = Failures()
         app.state.setup_lock = asyncio.Lock()
         app.state.setup_code = None
@@ -301,6 +304,7 @@ def create_app(
     app.include_router(clusters_router)
     app.include_router(cloud_router)
     app.include_router(audit_router)
+    app.include_router(agents_router)  # the agent terminal's unlock: the hub checks passwords
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:

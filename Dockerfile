@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
-# Eight images from one file: hub (the default target), kubernetes, monitoring, email, calendar,
-# infra (the Cloud app), compliance, secops (the Security app), assistant.
+# Ten images from one file: hub (the default target), kubernetes, monitoring, email, calendar,
+# infra (the Cloud app), compliance, secops (the Security app), assistant, agents (the agent
+# terminal app) and agents-shell (the agent terminal's shell, which holds no OmniKrux code).
 # Every runtime image is Alpine, runs as uid and gid 10001 (the same ids as every earlier
 # image, so old volumes keep working) and shares the base and Python dependency layers.
 # Base images are pinned by tag and digest, each at least two weeks old when chosen.
@@ -199,7 +200,7 @@ ENTRYPOINT ["/sbin/tini", "--"]
 # app, so a change to one app's folder rebuilds only that app's image.
 
 FROM python AS kubernetes
-COPY --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=agents --exclude=hub --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
 # The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
 COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/kubernetes /app/static
@@ -216,7 +217,7 @@ CMD ["python", "-m", "omnikrux.kubernetes"]
 FROM python AS monitoring
 COPY --from=monitoring-tools /out/helm /usr/local/bin/helm
 COPY --from=monitoring-tools /out/charts /app/charts
-COPY --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
 # The pack contract reads the hub's path tables (omnikrux/hub/__init__.py, constants only).
 COPY backend/omnikrux/hub/__init__.py ./omnikrux/hub/__init__.py
 COPY --from=frontend /ui/monitoring /app/static
@@ -234,7 +235,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.monitoring"]
 
 FROM python AS email
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py backend/omnikrux ./omnikrux
 COPY --from=frontend /ui/email /app/static
 LABEL org.opencontainers.image.title="omnikrux-email" \
       org.opencontainers.image.description="OmniKrux Email app"
@@ -248,7 +249,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.email"]
 
 FROM python AS calendar
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -271,7 +272,7 @@ RUN apk add --no-cache git
 # Providers are fetched on first use into /data/providers (the volume: /tmp is mounted noexec)
 # and reused from there.
 COPY --from=cloud-tools /out/tofu /usr/local/bin/tofu
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -290,7 +291,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.infra"]
 
 FROM python AS compliance
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=secops --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -309,7 +310,7 @@ CMD ["python", "-m", "omnikrux.compliance"]
 
 FROM python AS secops
 COPY --from=security-tools /out/trivy /out/cosign /out/kyverno /usr/local/bin/
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=compliance --exclude=assistant --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -327,7 +328,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["python", "-m", "omnikrux.secops"]
 
 FROM python AS assistant
-COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+COPY --exclude=agents --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
     --exclude=infra --exclude=compliance --exclude=secops --exclude=main.py --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \
@@ -344,11 +345,59 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/api/health')"]
 CMD ["python", "-m", "omnikrux.assistant"]
 
+FROM python AS agents
+COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar \
+    --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+    --exclude=actions --exclude=logs --exclude=metrics --exclude=portforward --exclude=resources \
+    --exclude=watch --exclude=stream_sessions.py --exclude=kube/source.py \
+    --exclude=agents/server.py --exclude=agents/home.py \
+    backend/omnikrux ./omnikrux
+LABEL org.opencontainers.image.title="omnikrux-agents" \
+      org.opencontainers.image.description="OmniKrux agent terminal app"
+# Bytecode at build time: the root filesystem is read-only at run time.
+RUN python -m compileall -q omnikrux
+USER 10001:10001
+VOLUME /data
+EXPOSE 8090
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/api/health')"]
+CMD ["python", "-m", "omnikrux.agents"]
+
+# The agent terminal's shell: the person's own home and the vendors' programs, nothing of
+# OmniKrux's but the small terminal server (standard library only). bash, curl and git for the
+# vendors' installers and the agents' work; libgcc, libstdc++ and ripgrep for Claude Code on musl.
+FROM ${PYTHON_IMAGE} AS agents-shell
+RUN set -eu; \
+    apk upgrade --no-cache; \
+    apk add --no-cache tini bash curl git ripgrep libgcc libstdc++ ca-certificates; \
+    rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip /usr/local/bin/pip*; \
+    addgroup -g 10001 -S agent; \
+    adduser -u 10001 -G agent -S -D -h /home/agent -s /bin/bash agent; \
+    chmod 700 /home/agent
+COPY backend/omnikrux/agents/server.py backend/omnikrux/agents/home.py /opt/agents/
+ENV HOME=/home/agent \
+    USE_BUILTIN_RIPGREP=0 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+LABEL org.opencontainers.image.vendor="OmniKrux" \
+      org.opencontainers.image.source="https://github.com/omnikrux/omnikrux" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.title="omnikrux-agents-shell" \
+      org.opencontainers.image.description="OmniKrux agent terminal shell"
+WORKDIR /home/agent
+USER 10001:10001
+VOLUME /home
+EXPOSE 7681
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 7681), 3).close()"]
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["python", "/opt/agents/server.py"]
+
 # The hub last: a plain `docker build .` builds it.
 FROM python AS hub
 COPY --from=plugins /out/kubelogin /out/gke-gcloud-auth-plugin /usr/local/bin/
 # Nor the Kubernetes app's code: the hub only lends clusters, it never reads them.
-COPY --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
+COPY --exclude=agents --exclude=kubernetes --exclude=monitoring --exclude=email --exclude=calendar --exclude=infra --exclude=compliance --exclude=secops --exclude=assistant --exclude=main.py \
     --exclude=actions --exclude=exec --exclude=logs --exclude=metrics \
     --exclude=portforward --exclude=resources --exclude=watch \
     --exclude=stream_sessions.py --exclude=kube/source.py \

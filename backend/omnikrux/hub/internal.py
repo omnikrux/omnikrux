@@ -285,7 +285,16 @@ class AuditIn(BaseModel):
     cluster_name: str | None = Field(default=None, max_length=200)
     provider: str | None = Field(default=None, max_length=200)
     app: (
-        Literal["monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant"]
+        Literal[
+            "monitoring",
+            "email",
+            "calendar",
+            "infra",
+            "compliance",
+            "secops",
+            "assistant",
+            "agents",
+        ]
         | None
     ) = None  # for scope "app"
 
