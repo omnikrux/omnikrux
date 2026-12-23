@@ -34,7 +34,7 @@ export function DetectionsScreen({ operator, admin }: { operator: boolean; admin
         <div className={s.seg} role="group" aria-label="Detections view">{VIEWS.map(([v, l]) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
         <button className="okx-btn okx-btn--sm" onClick={refresh}>Refresh</button>
       </div>
-      <Head title="Detections">{sub}</Head>
+      <Head title={VIEWS.find(([v]) => v === view)![1]}>{sub}</Head>
       <StatusBar rows={src.data} onView={setView} />
       {view === "detections" && <List operator={operator} rows={src.data} onView={setView} />}
       {view === "rules" && <Rules admin={admin} />}

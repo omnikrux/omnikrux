@@ -25,6 +25,8 @@ export interface PipelinesPageProps {
 
 // Data comes in as props; the screen holds no numbers of its own.
 export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFinding, scanning, onOpen }: PipelinesPageProps) {
+  const shown = new Set(data.not_read.map((g) => g.repo.id));
+  const rest = gaps.filter((g) => !(g.repo && shown.has(g.repo.id)));
   const total = Object.values(data.minutes_by_platform).reduce((a, b) => a + (b ?? 0), 0);
   if (!data.read && data.pipelines.length === 0 && data.not_read.length === 0) {
     return (
@@ -46,7 +48,7 @@ export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFindi
             {([30, 90] as const).map((d) => <button key={d} aria-pressed={days === d} onClick={() => onDays(d)}>{d} days</button>)}
           </div>
         </div>
-        {total > 0 && (
+        {total > 0 && Object.keys(data.minutes_by_platform).length > 1 && (
           <>
             <div className={s.bar} role="img" aria-label="Minutes by platform">
               {(Object.entries(data.minutes_by_platform) as [Platform, number][]).map(([p, m]) => <span key={p} className={s[p]} style={{ flex: m }} />)}
@@ -71,13 +73,13 @@ export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFindi
                       <button className={s.name} onClick={() => onOpen(r)}>{r.pipeline}</button>
                       <span className={s.sub}>{r.repo.full_name} · {PLATFORM_NAME[r.repo.platform]}</span>
                     </td>
-                    <td className={s.num}>{r.runs}</td>
-                    <td><Weeks weekly={r.weekly} />{percent(r.success_rate)}</td>
-                    <td>{r.flaky_jobs.length === 0 ? "-" : r.flaky_jobs.map((j) => `${j.job} (${j.times})`).join(", ")}</td>
-                    <td className={s.num}>{duration(r.p50_seconds)}</td>
-                    <td className={s.num}>{duration(r.p95_seconds)}</td>
-                    <td className={s.num}>{duration(r.queue_p50_seconds)}</td>
-                    <td className={s.num}>{Math.round(r.minutes).toLocaleString()}</td>
+                    <td className={s.num} data-l="Runs">{r.runs}</td>
+                    <td data-l="Success"><Weeks weekly={r.weekly} />{percent(r.success_rate)}</td>
+                    <td data-l="Flaky jobs">{r.flaky_jobs.length === 0 ? "-" : r.flaky_jobs.map((j) => `${j.job} (${j.times})`).join(", ")}</td>
+                    <td className={s.num} data-l="p50">{duration(r.p50_seconds)}</td>
+                    <td className={s.num} data-l="p95">{duration(r.p95_seconds)}</td>
+                    <td className={s.num} data-l="Queue">{duration(r.queue_p50_seconds)}</td>
+                    <td className={s.num} data-l="Minutes">{Math.round(r.minutes).toLocaleString()}</td>
                   </tr>
                 );
               })}
@@ -92,7 +94,7 @@ export function PipelinesPage({ data, days, onDays, gaps, findings = [], onFindi
         </div>
       </section>
       <div className={s.side}>
-        <NotChecked gaps={gaps} />
+        {rest.length > 0 && <NotChecked gaps={rest} />}
         <section className={s.island} aria-labelledby="pl-find">
           <h2 id="pl-find">Findings from runs</h2>
           {findings.length === 0 ? <p className={s.muted}>None open.</p> : (
