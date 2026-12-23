@@ -86,7 +86,7 @@ export default function Board({ work = [], onWork, tasks: recent, today, shifted
               onDragOver={e => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)}
               onDrop={e => { e.preventDefault(); setOver(null); if (dragged.current) void move(dragged.current, key); dragged.current = null; }}>
               <header className={styles.bh}>
-                <span>{title}</span> <span className="count">{cards.length}</span>
+                <span>{title}</span> <span className="count">{cards.length + (showWork && !active ? work.filter(w => w.state === (index === 0 ? "open" : "done") && (index === 0 || index === COLUMNS.length - 1)).length : 0)}</span>
               </header>
               <div className={styles.bcards}>
                 {showWork && !active && work.filter(w => (index === 0 && w.state === "open") || (index === COLUMNS.length - 1 && w.state === "done")).map(w => {
