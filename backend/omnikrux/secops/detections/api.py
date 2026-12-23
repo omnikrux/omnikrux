@@ -15,10 +15,10 @@ from omnikrux.audit.store import actor_of
 from omnikrux.secops.detections import rules as R
 from omnikrux.secops.detections import store
 from omnikrux.secops.models import Detection, DetectionRule, DetectionState, utc
-from omnikrux.stamp import guard
 from omnikrux.secops.router import WRITE, audited, fail, names_hidden, refuse_cross_origin
 from omnikrux.secops.siem import plans
 from omnikrux.security.identity import role_check
+from omnikrux.stamp import guard
 
 ADMIN = frozenset(
     {"/api/secops/detections/rules/{rule_id}", "/api/secops/detections/falco/{cluster_id}/plan"}
