@@ -81,6 +81,7 @@ class EnvironmentChange(BaseModel):
 class DraftOut(BaseModel):
     code: dict
     problems: list[dict]
+    version: str
 
 
 class PlanOut(BaseModel):

@@ -17,7 +17,7 @@ const environment = (over: Partial<Environment> = {}): Environment => ({
   id: "e1", service: "orders", name: "prod", protected: true, account_ids: ["a1"], region: "eu-west-1", status: "in_sync", last_apply_at: iso(60), plan_id: null,
   secrets: [{ id: "s1", key: "orders-db", name: "password" }], snapshots: [],
   definitions: [def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [] }), def("orders-db", "database", { engine: "postgres", size: "db.t3.micro", storage_gb: 20 }, [{ to: "orders-net", kind: "network" }])],
-  ...over,
+  version: "v0", ...over,
 });
 const plan = (over: Partial<Plan> = {}): Plan => ({
   id: "p1", environment_id: "e1", status: "ready", code: {}, apply_at: null, error: null, created_at: iso(),
@@ -34,6 +34,7 @@ let calls: { method: string; url: string; body: any }[];
 let env: Environment;
 let current: Plan;
 let routes: Record<string, (body: any) => [number, unknown]>;
+let stamps = 0;
 function serve() {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -45,7 +46,7 @@ function serve() {
     if (url === "/api/infra/overview") return answer(overview);
     if (url === "/api/infra/environments" && method === "GET") return answer({ environments: [env], suggested: [{ service: "shop", environment: "prod", resources: 2 }] });
     if (url === "/api/infra/environments/e1") return answer(env);
-    if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [] });
+    if (url === "/api/infra/environments/e1/definitions") return answer({ code: { "main.tf": `resource "x" {}\n# ${body.definitions.length}` }, problems: [], version: `v${++stamps}` });
     if (url === "/api/infra/environments/e1/code") return answer({ files: [{ name: "main.tf", text: `resource "x" {}\n# ${env.definitions.length}` }] });
     if (url === "/api/infra/environments/e1/history") return answer({ items: [] });
     if (url === "/api/infra/environments/e1/drift") return answer({ items: [], checked_at: iso() });
@@ -62,7 +63,7 @@ const open = (hash: string) => {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InfraApp /></QueryClientProvider>);
 };
 
-beforeEach(() => { calls = []; env = environment(); current = plan(); routes = {}; serve(); });
+beforeEach(() => { stamps = 0; calls = []; env = environment(); current = plan(); routes = {}; serve(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); location.hash = ""; });
 
 describe("model", () => {
@@ -1016,4 +1017,68 @@ describe("templates", () => {
     expect(field.getAttribute("aria-describedby")).toBe(hint.id);
   });
 
+});
+
+describe("a save never overwrites another one", () => {
+  const CHANGED = /saved from another window or by someone else/;
+  const refused = () => [409, { detail: { code: "changed", message: "Someone else saved this environment since you opened it. Your last change is not saved." } }] as [number, unknown];
+  const theirs = () => environment({ version: "theirs", definitions: [def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [] }), def("their-queue", "queue")] });
+  const conflict = async () => {
+    routes["PUT /api/infra/environments/e1/definitions"] = () => { env = theirs(); return refused(); }; // what is stored now
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
+    await screen.findByText(CHANGED);
+  };
+
+  it("sends the stamp each answer returned, one after the other, and never conflicts with itself", async () => {
+    open("#/infra/build/e1");
+    const vm = await screen.findByRole("button", { name: "VM" });
+    env = { ...env, version: "newer" }; // a page refresh reads another stamp: it must not be the one sent
+    fireEvent.click(vm);
+    await waitFor(() => expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(1), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "VM" }));
+    await waitFor(() => expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(2), { timeout: 3000 });
+    expect(sent("PUT", "/api/infra/environments/e1/definitions").map(c => c.body.version)).toEqual(["v0", "v1"]);
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+
+  it("shows both choices, stops saving on its own and refuses to plan", async () => {
+    await conflict();
+    expect(screen.getByRole("button", { name: "Load the saved version" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save mine over it" })).toBeTruthy();
+    const puts = sent("PUT", "/api/infra/environments/e1/definitions").length;
+    fireEvent.click(screen.getByRole("button", { name: "VM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    await new Promise(r => setTimeout(r, 900));
+    expect(sent("PUT", "/api/infra/environments/e1/definitions")).toHaveLength(puts);
+    expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
+  });
+
+  it("sends the newest stamp only after the second press of Save mine", async () => {
+    await conflict();
+    const puts = () => sent("PUT", "/api/infra/environments/e1/definitions");
+    const before = puts().length;
+    const mine = await screen.findByRole("button", { name: "Save mine over it" });
+    await waitFor(() => expect((mine as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(mine);
+    expect(screen.getByRole("button", { name: /this replaces what the other person saved/ })).toBeTruthy();
+    expect(puts()).toHaveLength(before);
+    routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [], version: "mine" }];
+    fireEvent.click(screen.getByRole("button", { name: /this replaces what the other person saved/ }));
+    await waitFor(() => expect(puts()).toHaveLength(before + 1));
+    expect(puts().at(-1)!.body.version).toBe("theirs");
+    await waitFor(() => expect(screen.queryByText(CHANGED)).toBeNull());
+  });
+
+  it("Load the saved version replaces the canvas with what is stored, after asking", async () => {
+    await conflict();
+    const load = await screen.findByRole("button", { name: "Load the saved version" });
+    await waitFor(() => expect((load as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(load);
+    expect(screen.getByRole("button", { name: /Press again: 3 blocks on screen will be dropped/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /their-queue/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Press again/ }));
+    expect(await screen.findByRole("button", { name: /their-queue/ })).toBeTruthy();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
 });
