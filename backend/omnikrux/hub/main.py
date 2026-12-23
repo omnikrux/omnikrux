@@ -38,6 +38,7 @@ from omnikrux.hub.accounts.routes import router as accounts_router
 from omnikrux.hub.accounts.service import AccountService
 from omnikrux.hub.accounts.store import AccountStore
 from omnikrux.hub.across import router as across_router
+from omnikrux.hub.agent_apply import router as agent_apply_router
 from omnikrux.hub.agents import Unlocks
 from omnikrux.hub.agents import router as agents_router
 from omnikrux.hub.api import router as hub_router
@@ -291,6 +292,7 @@ def create_app(
         SecurityHeaders, static_dir=settings.static_dir
     )  # on every answer, refusals included
     app.include_router(internal_router)
+    app.include_router(agent_apply_router)
     app.include_router(compliance_internal)
     app.include_router(secops_internal)
     app.include_router(compliance_router)

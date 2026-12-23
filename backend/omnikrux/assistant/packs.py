@@ -20,6 +20,8 @@ from omnikrux.joinkey import HEADER as JOIN_HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 
 HUB_SECONDS = 40  # above the hub's own 35 (ASSISTANT_SECONDS), so its answer arrives first
+# the hub reads the draft and the pack, plans (Kubernetes: and lets a plan go), then writes
+APPLY_SECONDS = 5 * HUB_SECONDS + 5
 PACK_SECONDS = 5
 PACK_TTL = 60
 READ_LIMIT = 4_000_000  # the hub's own limit for these answers
@@ -58,11 +60,22 @@ class Hub:
         seconds: float = HUB_SECONDS,
     ) -> tuple[int, Any]:
         """(status, JSON answer or None); 503 when the hub or the app could not be reached."""
-        if self.http is None:
-            self.http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         url = f"{self.url}/internal/assistant/{app}{path.removeprefix('/api')}"
         if query:
             url += "?" + urlencode(query)
+        return await self._send(method, url, identity, body, seconds)
+
+    async def apply(self, draft_id: str, identity: str) -> tuple[int, Any]:
+        """The hub applies the person's own agent's draft when its switch lets it (X172); only the
+        id goes, the hub reads the draft and the pack itself."""
+        url = f"{self.url}/internal/assistant-apply/{quote(draft_id, safe='')}"
+        return await self._send("POST", url, identity, None, APPLY_SECONDS)
+
+    async def _send(
+        self, method: str, url: str, identity: str, body: Any, seconds: float
+    ) -> tuple[int, Any]:
+        if self.http is None:
+            self.http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         headers = {JOIN_HEADER: self.join_key, IDENTITY_HEADER: identity}
         try:
             async with self.http.request(
@@ -185,23 +198,3 @@ def fill(path: str, args: dict) -> tuple[str, dict]:
     filled = PLACE.sub(one, path)
     used = set(PLACE.findall(path))
     return filled, {k: v for k, v in args.items() if k not in used}
-
-
-def args_problem(schema: dict, args: Any, *, flat: bool) -> str | None:
-    """Why `args` don't fit the tool's schema (the app checks them again), or None."""
-    if not isinstance(args, dict):
-        return "The arguments must be an object."
-    if unknown := set(args) - set(schema["properties"]):
-        return f"Unknown arguments: {', '.join(sorted(unknown))}."
-    if missing := [r for r in schema["required"] if args.get(r) in (None, "")]:
-        return f"Missing arguments: {', '.join(missing)}."
-    fixed = {
-        k: s["const"]
-        for k, s in schema["properties"].items()
-        if isinstance(s, dict) and "const" in s
-    }
-    if wrong := sorted(k for k, v in fixed.items() if k in args and args[k] != v):
-        return f"These arguments must stay as the tool gives them: {', '.join(wrong)}."
-    if flat and any(isinstance(v, (dict, list)) for v in args.values()):
-        return "A read tool takes plain values only."
-    return None
