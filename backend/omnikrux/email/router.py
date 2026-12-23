@@ -10,7 +10,7 @@ from html import unescape
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi import Query as QueryParam
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -101,7 +101,13 @@ router = APIRouter(
                 reads=frozenset(
                     {"/api/email/threads-read", "/api/email/accounts/{account_id}/refresh"}
                 ),
-                admin=frozenset({"/api/email/templates", "/api/email/templates/{template_id}"}),
+                admin=frozenset(
+                    {
+                        "/api/email/templates",
+                        "/api/email/templates/plan",
+                        "/api/email/templates/{template_id}",
+                    }
+                ),
             )
         ),
         Depends(account_in_reach),
@@ -934,30 +940,65 @@ async def read_upload(upload, left: int) -> bytes:
     return b"".join(chunks)
 
 
+class DraftFields(BaseModel):
+    """The fields of a saved draft: from a form (the editor, with files) or JSON (a change prepared
+    in the assistant window, which carries no files)."""
+
+    account_id: str
+    mode: compose.Mode = "new"
+    reply_to: str | None = None
+    to: str = ""
+    cc: str = ""
+    bcc: str = ""
+    subject: str = ""
+    body: str = ""
+    draft_id: str | None = None
+    tz: str | None = None
+    keep: list[str] | None = None
+
+
+async def draft_form(request: Request) -> tuple[DraftFields, list[UploadFile]]:
+    try:
+        if "json" in request.headers.get("content-type", ""):
+            return DraftFields.model_validate(await request.json()), []
+        form = await request.form()
+        data = {k: form.get(k) for k in DraftFields.model_fields if k != "keep" and k in form}
+        data["keep"] = form.getlist("keep") or None
+        return DraftFields.model_validate(data), [
+            f for f in form.getlist("files") if hasattr(f, "read")
+        ]
+    except ValueError as error:  # bad JSON or a field of the wrong kind
+        raise fail(422, "invalid_draft", "The draft's fields are not valid.") from error
+
+
 @router.post("/drafts")
 async def save_draft(
-    request: Request,
-    account_id: Annotated[str, Form()],
-    mode: Annotated[compose.Mode, Form()] = "new",
-    reply_to: Annotated[str | None, Form()] = None,
-    to: Annotated[str, Form()] = "",
-    cc: Annotated[str, Form()] = "",
-    bcc: Annotated[str, Form()] = "",
-    subject: Annotated[str, Form()] = "",
-    body: Annotated[str, Form()] = "",
-    draft_id: Annotated[str | None, Form()] = None,
-    tz: Annotated[str | None, Form()] = None,
-    files: Annotated[list[UploadFile] | None, File()] = None,
-    keep: Annotated[list[str] | None, Form()] = None,
+    request: Request, sent: Annotated[tuple[DraftFields, list[UploadFile]], Depends(draft_form)]
 ) -> dict:
     """Saves the draft on the provider, replacing `draft_id` when given. `keep` names the attachments
     of that saved draft to carry over, so a reopened draft keeps its files.
     shortcut: new files are sent again with every save; upgrade when large drafts make autosave slow."""
+    fields, files = sent
+    account_id, mode, reply_to, draft_id = (
+        fields.account_id,
+        fields.mode,
+        fields.reply_to,
+        fields.draft_id,
+    )
+    to, cc, bcc, subject, body, tz, keep = (
+        fields.to,
+        fields.cc,
+        fields.bcc,
+        fields.subject,
+        fields.body,
+        fields.tz,
+        fields.keep,
+    )
     state = request.app.state
     address = await address_of(request, account_id)
     uploads: list[compose.Upload] = []
     left = compose.LIMIT
-    for f in files or []:
+    for f in files:
         data = await read_upload(f, left)
         left -= len(data)
         uploads.append(compose.Upload(f.filename or "", f.content_type or "", data))
@@ -1564,3 +1605,12 @@ async def remove_from_calendar(body: RemoveIn, request: Request) -> dict:
         "down": (503, "calendar_down", "Calendar did not answer. Try again in a moment."),
     }
     raise fail(*words.get(outcome, (502, "calendar_failed", "The event could not be removed.")))
+
+
+# last: the plan steps import the checks defined above
+from omnikrux.email import assistant_plan
+
+# Added to this router itself, not included: an included router is one opaque entry, and the hub
+# can only let the assistant reach a plan step it finds by its full path.
+for plan_route in assistant_plan.router.routes:
+    router.add_api_route(plan_route.path, plan_route.endpoint, methods=sorted(plan_route.methods))

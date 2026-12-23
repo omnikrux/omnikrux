@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from omnikrux.calendar import (
     assistant_pack,
+    assistant_plan,
     checklists,
     columns,
     events,
@@ -35,6 +36,10 @@ router = APIRouter(
     prefix="/api/calendar", dependencies=[Depends(refuse_cross_origin), Depends(ROLES)]
 )
 router.include_router(assistant_pack.router)
+# Added to this router itself, not included: an included router is one opaque entry, and the hub
+# can only let the assistant reach a plan step it finds by its full path.
+for plan_route in assistant_plan.router.routes:
+    router.add_api_route(plan_route.path, plan_route.endpoint, methods=sorted(plan_route.methods))
 router.include_router(zones.router)
 router.include_router(events.router)
 router.include_router(columns.router)
