@@ -165,7 +165,7 @@ export default function Form({ def, defs, before, env, problems, onChange, onRen
       {env.last_apply_at && <p className={shared.hint}>Renaming something already applied destroys it and creates a new one. The plan shows it first.</p>}
       {fields.map(f => {
         const why = mine.filter(p => topField(p.field) === f.name);
-        const rest = f.type === "rows" ? why.filter(p => !inRow(p.field)) : why; // a row's own problems are said beside its fields
+        const rest = f.type === "rows" ? why.filter(p => { const m = inRow(p.field); return !m || !f.fields?.some(c => c.name === m[2]); }) : why; // a row's own problems are said beside its fields
         const errorId = rest.length ? `${id}-${f.name}` : undefined;
         const set = (v: unknown) => onChange({ ...def, core: { ...def.core, [f.name]: v } });
         const was = before && f.type !== "rows" && JSON.stringify(before.core[f.name]) !== JSON.stringify(def.core[f.name]) ? before.core[f.name] : undefined;

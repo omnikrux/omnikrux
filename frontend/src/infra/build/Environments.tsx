@@ -75,7 +75,7 @@ export function Panel({ title, onClose, children }: { title: string; onClose(): 
 const KEY = String.raw`[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?`;
 const KEY_HINT = "Lowercase letters, numbers and hyphens.";
 // The hint is described, not named: the label stays "Service" or "Name". The browser still says it when the pattern fails.
-const keyRule = { "aria-describedby": "okx-key-hint", onInvalid: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity(KEY_HINT), onInput: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity("") };
+const keyRule = { "aria-describedby": "okx-key-hint", onInvalid: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity(e.currentTarget.validity.patternMismatch ? KEY_HINT : ""), onInput: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.setCustomValidity("") };
 
 function NewEnvironment({ o, services, onClose }: { o: Overview; services: string[]; onClose(): void }) {
   const [v, setV] = useState({ service: "", name: "", account_id: o.accounts[0]?.id ?? "", region: "" });
