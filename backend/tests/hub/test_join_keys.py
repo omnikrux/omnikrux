@@ -1,10 +1,12 @@
 """SA-5: each app has its own join key, and the hub takes the caller's identity from it."""
 
 import pytest
+from fastapi.testclient import TestClient
 
-from omnikrux.config import Settings
+from omnikrux.config import Settings, get_settings, load_settings, missing_join_keys
 from omnikrux.hub.main import create_app
-from tests.hub.conftest import beat
+from omnikrux.joinkey import HEADER, key_matches, key_owner
+from tests.hub.conftest import INTERNAL, beat
 from tests.hub.split import HUB_KEYS, KEYS
 from tests.hub.test_lending import ALL, _oauth_account
 
@@ -82,11 +84,10 @@ def test_hub_with_the_old_single_key_stops_with_upgrade_steps(tmp_path):
     "keys",
     [
         HUB_KEYS | {"join_key_email": "short"},
-        {k: v for k, v in HUB_KEYS.items() if k != "join_key_calendar"},
         HUB_KEYS | {"join_key_calendar": KEYS["email"]},
     ],
 )
-def test_hub_refuses_missing_short_or_shared_keys(tmp_path, keys):
+def test_hub_refuses_short_or_shared_keys(tmp_path, keys):
     with pytest.raises(SystemExit, match="can't start"):
         create_app(settings(tmp_path, **keys))
 
@@ -178,3 +179,64 @@ def test_an_address_that_showed_a_join_key_is_refused_on_the_public_port(tmp_pat
         with HubClient(app, client=(browser, 4000)) as other:
             sign_in(other)
             assert other.get("/api/clusters").status_code == 200
+
+
+def _hub_with(tmp_path, **keys):
+    return TestClient(create_app(settings(tmp_path, **keys), internal_port=8081))
+
+
+def test_hub_starts_with_no_keys_and_refuses_every_internal_call(tmp_path):
+    with _hub_with(tmp_path) as hub:
+        for sent in ({}, {HEADER: ""}, {HEADER: "x" * 40}):
+            answer = hub.get(INTERNAL + "/internal/accounts?app=email", headers=sent)
+            assert answer.status_code in (401, 403, 404)
+        assert hub.get("/api/health").status_code == 200
+
+
+def test_hub_with_only_emails_key_accepts_email_and_refuses_the_rest(tmp_path):
+    with _hub_with(tmp_path, join_key_email=KEYS["email"]) as hub:
+        mail = hub.post(
+            INTERNAL + "/internal/apps/heartbeat",
+            headers={HEADER: KEYS["email"]},
+            json=beat("email"),
+        )
+        assert mail.status_code == 200
+        other = hub.post(
+            INTERNAL + "/internal/apps/heartbeat",
+            headers={HEADER: KEYS["calendar"]},
+            json=beat("calendar"),
+        )
+        assert other.status_code in (401, 403)
+
+
+def test_the_hub_names_the_apps_without_a_key():
+    only_email = Settings(join_key_email=KEYS["email"])
+    line = missing_join_keys(only_email)
+    assert "Kubernetes" in line and "OMNIKRUX_JOIN_KEY_KUBERNETES" in line
+    assert "Email" not in line
+    assert missing_join_keys(Settings(**HUB_KEYS)) is None
+    two = missing_join_keys(
+        Settings(**{k: v for k, v in HUB_KEYS.items() if k[9:] not in ("email", "infra")})
+    )
+    assert two == (
+        "No join key for Email and Cloud: these apps can't join until "
+        "OMNIKRUX_JOIN_KEY_EMAIL and OMNIKRUX_JOIN_KEY_INFRA are set."
+    )
+
+
+@pytest.mark.parametrize("sent", [None, b"", b"wrong" * 10])
+def test_an_empty_key_never_matches(sent):
+    headers = [] if sent is None else [(HEADER.encode(), sent)]
+    scope = {"type": "http", "headers": headers}
+    assert not key_matches(scope, "")
+    assert key_owner(scope, {"email": ""}) is None
+
+
+def test_an_app_with_an_empty_key_does_not_start(monkeypatch):
+    monkeypatch.setenv("OMNIKRUX_JOIN_KEY", "")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit, match="OMNIKRUX_JOIN_KEY must be set"):
+            load_settings(join_key=True)
+    finally:
+        get_settings.cache_clear()
