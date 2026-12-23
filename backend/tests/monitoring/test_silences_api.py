@@ -88,6 +88,7 @@ async def test_silences_in_omnikrux_and_alertmanager(
 
     listed = (await http.get(SILENCES)).json()
     assert listed["problems"] == []
+    assert listed["answered"] >= 1
     # Newest first: the one that starts in an hour, then OmniKrux's.
     assert [(s["where"]["kind"], s["id"]) for s in listed["silences"]] == [
         ("alertmanager", held["id"]),
@@ -139,6 +140,7 @@ async def test_unreachable_alertmanager_is_a_problem_not_a_failure(monitoring_ap
     [problem] = body["problems"]
     assert problem["source_name"] == "Gone AM"
     assert problem["message"].startswith("Can't reach Gone AM")
+    assert body["answered"] == 0  # counts Alertmanagers that answered; the only one did not
 
 
 @pytest.mark.parametrize(

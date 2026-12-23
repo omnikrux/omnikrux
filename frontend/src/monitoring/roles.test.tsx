@@ -24,3 +24,10 @@ it("does not open setup for a viewer", async () => {
   renderMonitoringApp({ tabs: tabsWith({ page: "setup" }) });
   expect(await screen.findByText("This page needs the Admin role in Monitoring.")).toBeTruthy();
 });
+
+it("shows a viewer New alert rule switched off, with the reason", async () => {
+  renderMonitoringApp({ tabs: tabsWith({ page: "alerts" }) });
+  const button = await screen.findByRole("button", { name: "New alert rule" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.getAttribute("title")).toBe("To change alerts, ask for Operator on Monitoring.");
+});

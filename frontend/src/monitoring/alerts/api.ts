@@ -404,6 +404,8 @@ export interface SilencesOut {
   silences: SilenceOut[];
   /** Alertmanagers that couldn't be read; they never hide the others. */
   problems: SilenceProblemOut[];
+  /** Alertmanagers that answered; none while problems exist means nothing could be read. */
+  answered?: number;
 }
 
 export interface SilencePreviewOut {

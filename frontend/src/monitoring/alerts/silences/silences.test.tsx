@@ -6,6 +6,7 @@ import { installFakeMonitoringApi, type FakeMonitoringState } from "../../test/f
 import { renderMonitoringApp, seedProject, tabsWith } from "../../test/renderMonitoringApp";
 import type { RuleOut, SilenceOut, TargetOut } from "../api";
 import { noAlertmanager } from "./SilenceForm";
+import { NO_SILENCES_READ } from "./SilencesTab";
 
 afterEach(() => {
   cleanup();
@@ -357,6 +358,32 @@ describe("silences", () => {
     await user.click(await screen.findByRole("tab", { name: "Silences" }));
     expect(await screen.findByText("No silences from the sources that answered.")).toBeTruthy();
     expect(screen.queryByText("No silences.")).toBeNull();
+  });
+
+  it("when no source answered at all, it says nothing could be read", async () => {
+    const user = userEvent.setup();
+    open({});
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      String(url).endsWith("/alerts/silences") && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(json({
+          silences: [], answered: 0,
+          problems: [{ source_id: "am2", source_name: "Far AM", message: "Can't reach Far AM.", unreachable: true }],
+        }))
+        : real(url, init));
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    expect(await screen.findByText(NO_SILENCES_READ)).toBeTruthy();
+    expect(screen.queryByText("No silences from the sources that answered.")).toBeNull();
+  });
+
+  it("the expire question shows what the silence matches", async () => {
+    const user = userEvent.setup();
+    open({ silences: [silence()] });
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    const row = (await screen.findByText("Deploy window")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: /^Expire/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Expire this silence?" });
+    expect(within(dialog).getByText('alertname="Slow"')).toBeTruthy();
   });
 
   it("an unreachable Alertmanager can't be picked", async () => {

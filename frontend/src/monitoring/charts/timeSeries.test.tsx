@@ -227,6 +227,18 @@ describe("buildFrame and drawTimeSeries", () => {
     expect(f2.bars![0].w).toBeLessThan(frame.plot.w / 20);
   });
 
+  it("a series that skips every other step is a row of lone points when the step is known", () => {
+    const o = { ...options, thresholds: [], min: null, max: null };
+    const hours = { start: START, end: START + 3600 };
+    const pts: ChartSeries["points"] = [];
+    for (let t = 0; t < 3600; t += 120) pts.push([START + t, 1]);
+    const flap: ChartSeries = { ...series("a", []), points: pts };
+    const bridged = buildFrame([flap], o, SIZE, hours, new Set());
+    const known = buildFrame([flap], o, SIZE, hours, new Set(), null, 60);
+    const holes = (f: typeof known) => Array.from(f.series[0].values).filter((v) => v !== v).length;
+    expect(holes(known)).toBeGreaterThan(holes(bridged));
+  });
+
   it("breaks the line at a gap", () => {
     const frame = buildFrame([series("a", [1, null, 3])], options, SIZE, RANGE, new Set());
     const ys = frame.series[0].ys;

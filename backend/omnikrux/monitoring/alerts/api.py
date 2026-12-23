@@ -2123,6 +2123,8 @@ class SilenceProblemOut(BaseModel):
 class SilencesOut(BaseModel):
     silences: list[SilenceOut]
     problems: list[SilenceProblemOut]
+    # Alertmanagers that answered: none while some are linked means nothing could be read.
+    answered: int
 
 
 class SilencePreviewOut(BaseModel):
@@ -2293,7 +2295,7 @@ async def list_silences(request: Request) -> SilencesOut:
             continue
         out += [_tool_out(s, source) for s in held if s.state != "expired" or s.ends_at >= since]
     out.sort(key=lambda s: (s.starts_at, s.id), reverse=True)
-    return SilencesOut(silences=out, problems=problems)
+    return SilencesOut(silences=out, problems=problems, answered=len(managers) - len(problems))
 
 
 @router.post("/silences/preview")

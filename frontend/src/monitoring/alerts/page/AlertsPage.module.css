@@ -708,3 +708,16 @@
     min-width: 0;
   }
 }
+
+/* A phone: what a finger taps is 44 px high (tabs, New alert rule, rule rows, Back). */
+@media (max-width: 640px) {
+  .tab,
+  .primary,
+  .back {
+    min-height: 44px;
+  }
+
+  .row {
+    min-height: 44px;
+  }
+}

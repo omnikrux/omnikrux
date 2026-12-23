@@ -498,9 +498,14 @@ export function InstallReviewHost({ children, place, onConnect }: {
       {children}
       {dialog}
       {watched.map((w) => <JobWatch key={w.jobId} jobId={w.jobId} onEnd={onWatchedEnd} />)}
-      <div ref={region} className={hasLines ? t.tray : t.idle} style={hasLines && lift > 0 ? { bottom: 20 + lift } : undefined}
+      <div ref={region} className={hasLines || planning ? t.tray : t.idle} style={hasLines && lift > 0 ? { bottom: 20 + lift } : undefined}
         data-testid="install-review-status">
         <div role="status" aria-live="polite" className={t.lines}>
+          {planning && (
+            <ul className={t.list}>
+              <li className={t.line} data-tone="wait"><span className={t.shape} aria-hidden="true" /><span>Reading the cluster to prepare the review. This can take up to 20 seconds.</span></li>
+            </ul>
+          )}
           {hasLines && (
             <ul className={t.list}>
               {lines.map((line) => (
