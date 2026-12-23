@@ -90,9 +90,9 @@ export function defaultMonitoringTabs(): AppTabs<MonitoringView> {
   return { tabs: [tab], active: tab.id, closed: [] };
 }
 
-/** A dashboard moved to another time range: a zoom step, so a push to it is a new step even though it is the same place. */
+/** A dashboard moved to another time range: a zoom step, so a push to it is a new step even though it is the same place. Opening the dashboard with no time is not one. */
 export function isZoomStep(from: MonitoringView, to: MonitoringView): boolean {
-  return from.page === "dashboard" && to.page === "dashboard" && !equalValue(from.time, to.time);
+  return from.page === "dashboard" && to.page === "dashboard" && to.time !== undefined && !equalValue(from.time, to.time);
 }
 
 /**
