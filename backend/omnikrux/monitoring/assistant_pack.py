@@ -59,7 +59,13 @@ _RULE_BODY = {
 }
 
 
-def _change(kind, description, path, props, required):
+def _change(kind, description, path, props, required, apply=None, *, destructive=False):
+    """`apply`: (method, path) of the write the plan stands for; by default `POST /x` adds and
+    `PUT /x/{id}` saves."""
+    method, write = apply or (
+        "PUT" if path.endswith("/{id}/plan") else "POST",
+        path.removesuffix("/plan"),
+    )
     return {
         "kind": kind,
         "description": description,
@@ -70,13 +76,34 @@ def _change(kind, description, path, props, required):
             "additionalProperties": False,
         },
         "plan": {"method": "POST", "path": f"{API}{path}"},
-        # The write each plan stands for: `POST /x` adds, `PUT /x/{id}` saves.
-        "apply": {
-            "method": "PUT" if path.endswith("/{id}/plan") else "POST",
-            "path": f"{API}{path.removesuffix('/plan')}",
-        },
-        "destructive": False,
+        "apply": {"method": method, "path": f"{API}{write}"},
+        "destructive": destructive,
     }
+
+
+_ID = {"type": "string"}
+# The smallest document the validator accepts, and what a panel needs. A DELETE has no body: its
+# plan's `apply` goes as the query string.
+DOCUMENT = (
+    "The whole dashboard document. Smallest valid: "
+    '{"schemaVersion":1,"title":"T","panels":[{"id":"p1","type":"stat","title":"Up",'
+    '"layout":{"x":0,"y":0,"w":6,"h":4},'
+    '"queries":[{"ref":"A","source":{"type":"prometheus","id":null},"expr":"up"}]}]}. '
+    "Panel types: timeseries, stat, gauge, bar, table, logs (logs: one loki query). Panel id: "
+    "lower-case letters, digits, dashes. layout: x 0-22, y 0-999, w 2-24, h 2-40, x+w at most 24, "
+    "panels may not overlap. query ref: a different capital letter each. source id null: the "
+    "project's own source of that type. Every wrong field is named at once."
+)
+_SOURCE_PICK = {
+    "type": "object",
+    "description": (
+        "One of {source_id} (a saved source id from list_projects) or {tool:{type: prometheus"
+        "|loki|alertmanager, namespace, service, port}} copied from find_tools; optional "
+        'filter: a label filter like cluster="a", left out it is the one the setup page '
+        'suggests, "" for none'
+    ),
+}
+_RULE_ONLY = {"id": _ID}
 
 
 PACK = {
@@ -87,14 +114,66 @@ PACK = {
         "and silences."
     ),
     "instructions": (
-        "Start with list_projects to learn project ids and their linked sources. A query always "
-        "names a project; it is filtered to that project and refused otherwise. Say which source "
-        "and time range you read. A rule or dashboard that shows no data may be a source that is "
-        "down: say so, never call it healthy. Changes (dashboards, alert rules, silences) are "
-        "prepared as a plan with a diff; the person reviews and applies them. A panel's own "
-        "alert is part of its dashboard, not a separate rule."
+        "No project yet for what was asked (or no data source)? Do not stop: monitoring_clusters, "
+        "find_tools for the cluster, pod_data_in_cluster to pick the Prometheus that holds "
+        "Kubernetes objects (a Prometheus without kube_pod_* cannot chart pods), then prepare "
+        "project_setup (then: the dashboard you will prepare next), then the dashboard or rule "
+        "asked for. Otherwise start with list_projects for project ids and sources. A query "
+        "always names a project; say which source and time range you read. No data may be a "
+        "source that is down: say so, never call it healthy. Everything you change is prepared "
+        "for the person to apply; a panel's own alert is not a separate rule. Deleting always "
+        "needs the person's typed name. Pod crash queries (kube-state-metrics): waiting reasons "
+        "sum by (namespace,pod,reason) (kube_pod_container_status_waiting_reason == 1) (reason "
+        "CrashLoopBackOff, ImagePullBackOff); restarts "
+        "sum by (namespace,pod) (increase(kube_pod_container_status_restarts_total[$__rate_interval])) > 0; "
+        "last end reason sum by (namespace,pod,reason) "
+        '(kube_pod_container_status_last_terminated_reason{reason=~"OOMKilled|Error"} == 1); not ready '
+        'kube_pod_status_ready{condition="false"} == 1. A pod crash dashboard: a timeseries of '
+        "restarts, a table of waiting reasons and one of last end reasons, a stat of not-ready "
+        "pods. Read a panel's data with query before saving it."
     ),
     "tools": [
+        _tool(
+            "monitoring_clusters",
+            "The clusters OmniKrux knows: id, name, provider. Use the id for find_tools.",
+            "/assistant/clusters",
+            keep=["id", "name", "provider", "environment"],
+        ),
+        _tool(
+            "find_tools",
+            "Prometheus, Loki, Alertmanager and Grafana found in one cluster, by their Services: "
+            "namespace, service, port and whether each answers. Needs a cluster id from "
+            "monitoring_clusters. Use these to set up a project.",
+            "/discovery/{cluster_id}",
+            {"cluster_id": _str("Cluster id")},
+            ["cluster_id"],
+            keep=["found", "state", "message"],
+            items="found",
+        ),
+        _tool(
+            "pod_data_in_cluster",
+            "For each Prometheus found in a cluster: does it hold Kubernetes object data "
+            "(kube-state-metrics: pods, restarts) and container data (cAdvisor). Needs a "
+            "cluster id. Pick one that holds the objects for pod charts.",
+            "/assistant/pod-data/{cluster_id}",
+            {"cluster_id": _str("Cluster id")},
+            ["cluster_id"],
+            keep=["prometheus", "state", "message"],
+            items="prometheus",
+        ),
+        _tool(
+            "list_groups",
+            "Groups of projects: id, name, project ids.",
+            "/groups",
+            keep=["id", "name", "project_ids", "version"],
+        ),
+        _tool(
+            "list_contact_points",
+            "Contact points by id, name and type (never the address). A rule or panel alert "
+            "names them by id.",
+            "/assistant/contact-points",
+            keep=["id", "name", "type"],
+        ),
         _tool(
             "list_projects",
             "Projects with their linked sources (ids you need for queries).",
@@ -210,7 +289,7 @@ PACK = {
             {
                 "owner_kind": {"type": "string", "enum": ["project", "group"]},
                 "owner_id": {"type": "string"},
-                "spec": {**_OBJ, "description": "The whole dashboard document"},
+                "spec": {**_OBJ, "description": DOCUMENT},
             },
             ["owner_kind", "owner_id", "spec"],
         ),
@@ -221,7 +300,7 @@ PACK = {
             {
                 "id": {"type": "string"},
                 "base_version": {"type": "integer"},
-                "spec": {**_OBJ, "description": "The whole dashboard document"},
+                "spec": {**_OBJ, "description": DOCUMENT},
             },
             ["id", "base_version", "spec"],
         ),
@@ -254,6 +333,134 @@ PACK = {
                 "comment": {"type": "string"},
             },
             ["where", "matchers", "ends_at", "comment"],
+        ),
+        _change(
+            "project_setup",
+            "Set up a project from tools find_tools found (or saved sources), with their filters. "
+            "Needs a cluster id for a Kubernetes project.",
+            "/setup/plan",
+            {
+                "name": {"type": "string"},
+                "kind": {"type": "string", "enum": ["kubernetes", "docker", "servers", "custom"]},
+                "cluster_id": {"type": "string"},
+                "sources": {"type": "array", "items": _SOURCE_PICK},
+            },
+            ["name"],
+            ("POST", "/setup"),
+        ),
+        _change(
+            "project_rename",
+            "Rename a project (id from list_projects).",
+            "/projects/{id}/plan",
+            {"id": _ID, "name": {"type": "string"}},
+            ["id", "name"],
+            ("PATCH", "/projects/{id}"),
+        ),
+        _change(
+            "project_link_source",
+            "Link a source to a project, or change its filter (ids from list_projects).",
+            "/projects/{id}/sources/{source_id}/plan",
+            {"id": _ID, "source_id": _ID, "filter": {"type": "string"}},
+            ["id", "source_id"],
+            ("PUT", "/projects/{id}/sources/{source_id}"),
+        ),
+        _change(
+            "project_unlink_source",
+            "Take a source from a project; the source stays (ids from list_projects).",
+            "/projects/{id}/sources/{source_id}/unlink/plan",
+            {"id": _ID, "source_id": _ID},
+            ["id", "source_id"],
+            ("DELETE", "/projects/{id}/sources/{source_id}"),
+        ),
+        _change(
+            "group_create",
+            "Create a group of projects (project ids from list_projects).",
+            "/groups/plan",
+            {"name": {"type": "string"}, "project_ids": {"type": "array", "items": _ID}},
+            ["name", "project_ids"],
+            ("POST", "/groups"),
+        ),
+        _change(
+            "group_save",
+            "Rename a group and/or replace its projects; send the group's version from "
+            "list_groups with project_ids.",
+            "/groups/{id}/plan",
+            {
+                "id": _ID,
+                "name": {"type": "string"},
+                "project_ids": {"type": "array", "items": _ID},
+                "version": {"type": "string"},
+            },
+            ["id"],
+            ("PATCH", "/groups/{id}"),
+        ),
+        _change(
+            "dashboard_copy",
+            "Copy a dashboard to a project or group (ids from list_dashboards, list_projects).",
+            "/dashboards/{from_id}/copy/plan",
+            {
+                "from_id": _ID,
+                "owner_kind": {"type": "string", "enum": ["project", "group"]},
+                "owner_id": _ID,
+                "title": {"type": "string"},
+            },
+            ["from_id", "owner_kind", "owner_id"],
+            ("POST", "/dashboards/copy"),
+        ),
+        _change(
+            "dashboard_restore",
+            "Save an older version of a dashboard as its newest (id and version from "
+            "list_dashboards and get_dashboard).",
+            "/dashboards/{id}/versions/{v}/restore/plan",
+            {"id": _ID, "v": {"type": "integer"}, "base_version": {"type": "integer"}},
+            ["id", "v", "base_version"],
+            ("POST", "/dashboards/{id}/versions/{v}/restore"),
+        ),
+        _change(
+            "dashboard_delete",
+            "Delete a dashboard and all its versions (id and version from get_dashboard).",
+            "/dashboards/{id}/delete/plan",
+            {"id": _ID, "version": {"type": "integer"}},
+            ["id", "version"],
+            ("DELETE", "/dashboards/{id}"),
+            destructive=True,
+        ),
+        _change(
+            "alert_rule_pause",
+            "Stop checking an alert rule (id from list_alert_rules).",
+            "/alerts/rules/{id}/pause/plan",
+            _RULE_ONLY,
+            ["id"],
+            ("POST", "/alerts/rules/{id}/pause"),
+        ),
+        _change(
+            "alert_rule_resume",
+            "Check a paused alert rule again (id from list_alert_rules).",
+            "/alerts/rules/{id}/resume/plan",
+            _RULE_ONLY,
+            ["id"],
+            ("POST", "/alerts/rules/{id}/resume"),
+        ),
+        _change(
+            "alert_rule_delete",
+            "Delete an alert rule (id from list_alert_rules).",
+            "/alerts/rules/{id}/delete/plan",
+            _RULE_ONLY,
+            ["id"],
+            ("DELETE", "/alerts/rules/{id}"),
+            destructive=True,
+        ),
+        _change(
+            "silence_end",
+            "End a silence now (kind and id from list_silences; source_id for Alertmanager).",
+            "/alerts/silences/{kind}/{id}/end/plan",
+            {
+                "kind": {"type": "string", "enum": ["omnikrux", "alertmanager"]},
+                "id": _ID,
+                "source_id": _ID,
+            },
+            ["kind", "id"],
+            ("DELETE", "/alerts/silences/{kind}/{id}"),
         ),
     ],
     "related": {"path": "/internal/hub/related"},

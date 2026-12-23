@@ -6,6 +6,9 @@ from omnikrux.actions.pipeline import cancel_job, get_job
 from omnikrux.monitoring.alerts.router import router as alerts_router
 from omnikrux.monitoring.assistant_pack import router as assistant_pack_router
 from omnikrux.monitoring.assistant_plan import router as assistant_plan_router
+from omnikrux.monitoring.assistant_plan_manage import router as assistant_manage_router
+from omnikrux.monitoring.assistant_plan_setup import router as assistant_setup_router
+from omnikrux.monitoring.assistant_reads import router as assistant_reads_router
 from omnikrux.monitoring.dashboards.api import router as dashboards_router
 from omnikrux.monitoring.explore.api import router as explore_router
 from omnikrux.monitoring.install.api import router as install_router
@@ -36,6 +39,9 @@ def adopt(feature: APIRouter, into: APIRouter = router) -> None:
 
 adopt(assistant_pack_router)
 adopt(assistant_plan_router)
+adopt(assistant_manage_router)
+adopt(assistant_setup_router)
+adopt(assistant_reads_router)
 adopt(made_router)
 adopt(sources_router)
 adopt(finding_router)

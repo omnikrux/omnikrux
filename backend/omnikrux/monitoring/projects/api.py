@@ -1067,10 +1067,12 @@ async def remove_group(id: str, request: Request, token: str | None = None) -> R
 # --- Setup -------------------------------------------------------------------------------------
 
 
-@router.post("/setup", status_code=201)
-async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
-    """Create the project with its new sources and its links, all at once or not at all."""
-    services, registry = _services(request), _registry(request)
+async def setup_checked(
+    body: SetupIn, services: MonitoringServices, registry: ClusterRegistry
+) -> tuple[str, str | None, str | None, list[SetupLink], list[str], list[tuple[str, dict]]]:
+    """Every check of `POST /setup`, with nothing stored or audited: the project's name, its
+    cluster's id and name, the links, every source's name in the order given, and each new
+    source's name and audit details. The assistant's plan step runs these same checks."""
     name = checked_name(body.name)
     cluster_id = cluster_name = None
     if body.kind == "kubernetes":
@@ -1112,7 +1114,16 @@ async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
             linked.append(config.name)
             created.append((config.name, await details_of(registry, config)))
             links.append(SetupLink(matchers, entry.origin, new=new_source_of(config)))
+    return name, cluster_id, cluster_name, links, linked, created
 
+
+@router.post("/setup", status_code=201)
+async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
+    """Create the project with its new sources and its links, all at once or not at all."""
+    services, registry = _services(request), _registry(request)
+    name, cluster_id, cluster_name, links, linked, created = await setup_checked(
+        body, services, registry
+    )
     details = {
         "kind": body.kind,
         "cluster": cluster_name,

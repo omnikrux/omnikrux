@@ -46,14 +46,32 @@ async def _free_title(request: Request, owner_kind: str, owner_id: str, title: s
             raise dash.name_taken(exc) from None
 
 
+async def checked_document(
+    services: Any, spec: dict, owner: Any
+) -> tuple[dict | None, dict | None]:
+    """The checked document, or the answer `{"blocked": [...]}` naming every problem of an
+    invalid one (a contact point that is gone counts), so the assistant fixes them in one go."""
+    try:
+        doc = check_document(spec, owner)
+        await check_notify(services, doc)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        found = detail.get("problems") if detail.get("code") == "invalid_dashboard" else None
+        if not found:
+            raise
+        return None, {"blocked": [f"{p['path']}: {p['message']}" for p in found]}
+    return doc, None
+
+
 @router.post("/dashboards/plan")
 async def plan_dashboard_create(request: Request) -> dict:
     """What `POST /dashboards` would create."""
     body = await dash._body(request, dash.DashboardCreateIn)
     services = request.app.state.monitoring
     owner = await owner_of(services, body.owner_kind, body.owner_id)
-    doc = check_document(body.spec, owner)
-    await check_notify(services, doc)
+    doc, blocked = await checked_document(services, body.spec, owner)
+    if blocked:
+        return blocked
     await _free_title(request, owner.kind, owner.id, doc["title"], None)
     target = {"kind": "dashboard", "id": None, "name": doc["title"], "owner": owner.name}
     return answer("dashboard_create", f"Add dashboard {doc['title']}", target, None, doc)
@@ -67,8 +85,9 @@ async def plan_dashboard_save(id: str, request: Request) -> dict:
     services = request.app.state.monitoring
     current = await dashboard_record(services, id)
     owner = await owner_of(services, current.owner_kind, current.owner_id)
-    doc = check_document(body.spec, owner)
-    await check_notify(services, doc)
+    doc, blocked = await checked_document(services, body.spec, owner)
+    if blocked:
+        return blocked
     if current.version != body.base_version:
         raise version_conflict(VersionConflict(current.version))
     await _free_title(request, owner.kind, owner.id, doc["title"], id)
