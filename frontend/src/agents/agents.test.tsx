@@ -13,7 +13,11 @@ const fake = vi.hoisted(() => {
     reset() { this.resets += 1; }
     onData() { return { dispose() {} }; }
     onResize() { return { dispose() {} }; }
-    attachCustomKeyEventHandler() {}
+    handler: ((e: KeyboardEvent) => boolean) | null = null; selection = "";
+    attachCustomKeyEventHandler(h: (e: KeyboardEvent) => boolean) { this.handler = h; }
+    getSelection() { return this.selection; }
+    hasSelection() { return !!this.selection; }
+    clearSelection() { this.selection = ""; }
   }
   return { FakeTerminal };
 });
@@ -50,7 +54,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const show = () => render(<QueryClientProvider client={new QueryClient()}><AgentsApp /></QueryClientProvider>);
+const inSession = () => screen.findByRole("group", { name: "Agent terminal" });
+const show = (props: object = {}) => render(<QueryClientProvider client={new QueryClient()}><AgentsApp {...props} /></QueryClientProvider>);
 
 describe("agent terminal page", () => {
   it("says how to turn it on when the container is not running", async () => {
@@ -104,7 +109,7 @@ describe("agent terminal page", () => {
   });
   it("opens the programs again from a session tab", async () => {
     status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }] }; show();
-    await screen.findByText(/leave it/);
+    await inSession();
     fireEvent.click(screen.getByRole("tab", { name: "Programs" }));
     expect(await screen.findAllByText("Install")).toHaveLength(2);
   });
@@ -114,7 +119,7 @@ describe("agent terminal page", () => {
     status = { ...base, agents: programs([{ installed: true, connected: true }, {}]), sessions: [{ id: "s1", agent: "claude-code", started_at: "x", attached: false }] };
     fireEvent.click(start);
     await waitFor(() => expect(calls.find((c) => c.url === "/api/agents/sessions")?.body).toEqual({ agent: "claude-code" }));
-    expect(await screen.findByText(/Press Alt and Up Arrow to leave it/)).toBeTruthy();
+    await inSession();
     act(() => FakeWebSocket.last.emit({ type: "stdout", data: "hello" }));
     expect(fake.FakeTerminal.last.written).toContain("hello");
   });
@@ -123,7 +128,7 @@ describe("agent terminal page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       withSession(); show();
-      await screen.findByText(/leave it/);
+      await inSession();
       act(() => FakeWebSocket.last.drop(1006));
       expect(screen.getByText(/Reconnecting by itself/)).toBeTruthy();
       await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
@@ -132,7 +137,7 @@ describe("agent terminal page", () => {
   });
   it("shows the last output and Start again when the program ended", async () => {
     withSession(); show();
-    await screen.findByText(/leave it/);
+    await inSession();
     act(() => FakeWebSocket.last.emit({ type: "exit", code: 0, message: "done" }));
     fireEvent.click(await screen.findByText("Start again"));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/sessions" && c.method === "POST")).toBe(true));
@@ -140,7 +145,7 @@ describe("agent terminal page", () => {
   });
   it("says a locked terminal is locked when the socket closes with 4403", async () => {
     withSession(); show();
-    await screen.findByText(/leave it/);
+    await inSession();
     act(() => FakeWebSocket.last.drop(4403));
     expect(screen.getByRole("alert").textContent).toMatch(/locked/);
   });
@@ -159,6 +164,96 @@ describe("agent terminal page", () => {
     expect(go.disabled).toBe(true);
     fireEvent.change(name, { target: { value: "Bo" } });
     expect(go.disabled).toBe(false);
+  });
+});
+
+describe("panes, tabs and keys", () => {
+  const two = () => { status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }, { id: "s2", agent: "shell", started_at: "x", attached: true }] }; };
+  const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { cancelable: true, ...init });
+  it("ends a session with a middle click at once and brings it back with Undo", async () => {
+    two(); show();
+    await inSession();
+    fireEvent(screen.getByRole("tab", { name: "Shell 1" }), new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(screen.getAllByRole("tab")).toHaveLength(2); // gone at once (one shell and Programs), no dialog
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false); // the program is still running
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findAllByRole("tab")).toHaveLength(3);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+  it("really ends it after five seconds", async () => {
+    two(); show();
+    await inSession();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "End Shell 1" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/agents/sessions/s1")).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+  it("moves the focus to the current tab on Alt and Up Arrow, and Left, Right and Enter work from there", async () => {
+    two(); show();
+    await inSession();
+    const e = key({ altKey: true, key: "ArrowUp" });
+    expect(fake.FakeTerminal.last.handler!(e)).toBe(false);
+    expect(e.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Shell 1" }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Shell 2" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Shell 2" }));
+  });
+  it("splits into at most four panes, one session in one pane", async () => {
+    two(); show();
+    await inSession();
+    fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+    expect(screen.getByText("Show a session here")).toBeTruthy(); // the new pane starts with the list
+    fireEvent.click(screen.getAllByRole("button", { name: "Shell 2" })[0]);
+    expect(screen.getAllByRole("group", { name: "Agent terminal" })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Split down" })); fireEvent.click(screen.getByRole("button", { name: "Split down" })); fireEvent.click(screen.getByRole("button", { name: "Split down" }));
+    expect(screen.getAllByRole("separator")).toHaveLength(3);
+    expect((screen.getByRole("button", { name: "Split right" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("moves a divider with the arrow keys", async () => {
+    two(); show();
+    await inSession();
+    fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+    const d = screen.getByRole("separator");
+    fireEvent.keyDown(d, { key: "ArrowRight" });
+    expect(d.getAttribute("aria-valuenow")).toBe("55");
+  });
+  it("copies the selection on Ctrl C and lets it reach the program otherwise", async () => {
+    two(); show();
+    await inSession();
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const t = fake.FakeTerminal.last;
+    expect(t.handler!(key({ ctrlKey: true, key: "c", code: "KeyC" }))).toBe(true);
+    t.selection = "kubectl get pods";
+    expect(t.handler!(key({ ctrlKey: true, key: "c", code: "KeyC" }))).toBe(false);
+    expect(writeText).toHaveBeenCalledWith("kubectl get pods");
+    expect(t.selection).toBe("");
+  });
+  it("leaves Ctrl and the backquote key to the page and stops at the sixth session", async () => {
+    status = { ...base, sessions: Array.from({ length: 6 }, (_, i) => ({ id: `s${i}`, agent: "shell", started_at: "x", attached: true })) }; show();
+    await inSession();
+    expect(fake.FakeTerminal.last.handler!(key({ ctrlKey: true, key: "`", code: "Backquote" }))).toBe(false);
+    expect((screen.getByRole("button", { name: "New shell" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("shows what a program is told at the start, from the server", async () => {
+    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) };
+    const f = fetch as unknown as ReturnType<typeof vi.fn>, was = f.getMockImplementation()!;
+    f.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/agents/instructions" ? new Response(JSON.stringify({ text: "You are in OmniKrux.", begin: "b", end: "e", files: { "claude-code": "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md" } }), { status: 200, headers: { "content-type": "application/json" } }) : was(url, init));
+    show();
+    fireEvent.click((await screen.findAllByText("What it is told at the start"))[0]);
+    expect(await screen.findByText("You are in OmniKrux.")).toBeTruthy();
+    expect(screen.getByText(/outside the two marker lines/)).toBeTruthy();
+  });
+  it("says the terminal is a window and can show it or put it back", async () => {
+    const onShow = vi.fn(), onWhere = vi.fn();
+    show({ where: "window", onShow, onWhere, canWindow: true });
+    fireEvent.click(await screen.findByText("Show the window"));
+    fireEvent.click(screen.getByText("Put it back on this page"));
+    expect(onShow).toHaveBeenCalled(); expect(onWhere).toHaveBeenCalledWith("page");
   });
 });
 
