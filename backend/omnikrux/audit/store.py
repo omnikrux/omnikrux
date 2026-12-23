@@ -247,6 +247,7 @@ Action = Literal[
     "grant_remove",
     "token_create",
     "token_revoke",
+    "token_asks_change",
     "sso_change",
     "directory_change",
     "directory_read",

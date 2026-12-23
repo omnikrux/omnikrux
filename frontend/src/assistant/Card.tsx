@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ago } from "../features/shell/NoticeBell";
 import { appName } from "../features/shell/apps";
 import type { Draft } from "./api";
-import { canReview, type Applied } from "./review";
+import { canReview, label, type Applied } from "./review";
 import s from "./Card.module.css";
 
 const SHOWN = 8;
@@ -51,7 +51,7 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
   const { on: at, what } = wherein(draft);
   const changed = draft.diff && typeof draft.diff !== "string" ? differing(draft.diff.before, draft.diff.after) : null;
   const text = typeof draft.diff === "string" ? draft.diff.split("\n") : null;
-  const lines = draft.changes?.length ? draft.changes.map(c => `${c.path}: ${c.before == null ? "(none)" : JSON.stringify(c.before)} to ${JSON.stringify(c.after)}`) : null;
+  const lines = draft.changes?.length ? draft.changes.map(c => `${label(c.path)}: ${c.before == null ? "" : `${JSON.stringify(c.before)} to `}${JSON.stringify(c.after)}`) : null;
   const left = changed ? more(changed.removed, changed.added) : text ? more(text) : lines ? more(lines) : 0;
   return (
     <article className={s.card} aria-label={draft.title}>
@@ -81,13 +81,13 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
 }
 
 /** What it did, from the app, with the way back. */
-export function Done({ title, result, onReverse }: { title: string; result: Applied; onReverse: () => void }) {
+export function Done({ title, result, onReverse }: { title: string; result: Applied; onReverse?: () => void }) {
   return (
     <article className={s.card} data-done aria-label={`${title}, applied`}>
       <header><strong>{title}</strong></header>
       <p role="status">{result.message}</p>
       <p className={s.sub}><time dateTime={result.at}>{ago(result.at, Date.now())}</time></p>
-      <footer><button type="button" onClick={onReverse}>Prepare the reverse change</button></footer>
+      {onReverse && <footer><button type="button" onClick={onReverse}>Prepare the reverse change</button></footer>}
     </article>
   );
 }

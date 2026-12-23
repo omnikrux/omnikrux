@@ -17,6 +17,7 @@ from omnikrux.hub import ADMIN_APPS, KNOWN_APPS
 from omnikrux.hub.apps import utcnow
 from omnikrux.hub.models import (
     COMPLIANCE_KEY,
+    AgentApplyRecord,
     GrantRecord,
     HubSetting,
     InviteRecord,
@@ -116,6 +117,8 @@ def token_out(row: TokenRecord, grants: Iterable[GrantRecord]) -> dict[str, Any]
         "revoked_at": when(row.revoked_at),
         "last_used_at": when(row.last_used_at),
         "grants": [grant_out(g) for g in grants],
+        "asks_apply": row.applies_since is None,
+        "asks_delete": row.asks_delete is not False,
     }
 
 
@@ -798,6 +801,60 @@ class People:
             row.revoked_at = self._clock()
             await session.commit()
             return row.name
+
+    # A personal agent's switches (X172): "Ask me before applying changes" and "before deleting"
+
+    async def agent_switches(self, token_id: str) -> tuple[datetime | None, bool] | None:
+        """(applies_since, asks_delete), or None without such a token; applies_since None: it asks."""
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None:
+                return None
+            since = aware(row.applies_since) if row.applies_since else None
+            return since, row.asks_delete is not False
+
+    async def set_agent_switches(self, token_id: str, asks_apply: bool, asks_delete: bool) -> None:
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None:
+                return
+            if asks_apply:
+                row.applies_since = None
+            elif row.applies_since is None:  # since now: drafts made while it asked never apply
+                row.applies_since = self._clock()
+            row.asks_delete = asks_delete
+            await session.commit()
+
+    async def claim_apply(self, draft_id: str, token_id: str, app: str, limit: int) -> str | None:
+        """Takes the draft's one apply: None when taken, or "busy" when the token applied `limit`
+        drafts in the last hour, or "taken" when this draft was applied (or is being) already."""
+        now = self._clock()
+        async with self._sessionmaker() as session:
+            used = await session.scalar(
+                select(func.count())
+                .select_from(AgentApplyRecord)
+                .where(
+                    AgentApplyRecord.token_id == token_id,
+                    AgentApplyRecord.at > now - timedelta(hours=1),
+                )
+            )
+            if used >= limit:
+                return "busy"
+            session.add(AgentApplyRecord(draft_id=draft_id, token_id=token_id, app=app, at=now))
+            try:
+                await session.commit()
+            except IntegrityError:  # the primary key: of two calls at once, one gets it
+                return "taken"
+        return None
+
+    async def settle_apply(self, draft_id: str, outcome: str) -> None:
+        async with self._sessionmaker() as session:
+            await session.execute(
+                update(AgentApplyRecord)
+                .where(AgentApplyRecord.draft_id == draft_id)
+                .values(outcome=outcome)
+            )
+            await session.commit()
 
     async def token_identity(self, secret: str) -> Identity | None:
         if not secret.startswith(TOKEN_PREFIX):

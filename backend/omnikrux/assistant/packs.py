@@ -20,6 +20,7 @@ from omnikrux.joinkey import HEADER as JOIN_HEADER
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 
 HUB_SECONDS = 40  # above the hub's own 35 (ASSISTANT_SECONDS), so its answer arrives first
+APPLY_SECONDS = 2 * HUB_SECONDS + 5  # the hub reads the draft and the pack, plans, then writes
 PACK_SECONDS = 5
 PACK_TTL = 60
 READ_LIMIT = 4_000_000  # the hub's own limit for these answers
@@ -58,11 +59,22 @@ class Hub:
         seconds: float = HUB_SECONDS,
     ) -> tuple[int, Any]:
         """(status, JSON answer or None); 503 when the hub or the app could not be reached."""
-        if self.http is None:
-            self.http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         url = f"{self.url}/internal/assistant/{app}{path.removeprefix('/api')}"
         if query:
             url += "?" + urlencode(query)
+        return await self._send(method, url, identity, body, seconds)
+
+    async def apply(self, draft_id: str, identity: str) -> tuple[int, Any]:
+        """The hub applies the person's own agent's draft when its switch lets it (X172); only the
+        id goes, the hub reads the draft and the pack itself."""
+        url = f"{self.url}/internal/assistant-apply/{quote(draft_id, safe='')}"
+        return await self._send("POST", url, identity, None, APPLY_SECONDS)
+
+    async def _send(
+        self, method: str, url: str, identity: str, body: Any, seconds: float
+    ) -> tuple[int, Any]:
+        if self.http is None:
+            self.http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
         headers = {JOIN_HEADER: self.join_key, IDENTITY_HEADER: identity}
         try:
             async with self.http.request(

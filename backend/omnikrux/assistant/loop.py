@@ -203,6 +203,7 @@ class Turn:
         self.spent = 0  # this provider's tokens used before the turn
         self.apps: set[str] = set()  # apps whose data reached the model this turn
         self.source: str | None = None  # the client, for a draft made over MCP
+        self.token: str | None = None  # and the agent's hub token (X172)
         self.action: str | None = (
             None  # what the window offers after an error: usage, signin, retry
         )
@@ -403,6 +404,7 @@ class Turn:
             expires_at=created + timedelta(hours=DRAFT_HOURS),
             route={"plan": change["plan"]["path"], **change["apply"]} if change.get("apply") else None,
             next_step=mask_text(" ".join(then.split()))[:THEN] if then else None,
+            token_id=self.token,
         )  # fmt: skip
         async with self.state.writing, self.state.sessionmaker() as session:
             if (
@@ -419,7 +421,29 @@ class Turn:
             "note": "Nothing changed. The person reviews and applies it in the window.",
             "review": REVIEW,
         }
+        if self.token:  # the person's own agent: the hub applies it when their switch lets it
+            said = await self.agent_apply(draft, said)
         return wrap(name, moment, said), draft
+
+    async def agent_apply(self, draft: Draft, said: dict) -> dict:
+        """The hub decides from its own records and writes through the app's route; whatever it
+        answers, a draft it did not apply stays waiting for the person's click (X172)."""
+        status, answer = await self.state.assistant_hub.apply(draft.id, self.identity)
+        outcome = answer.get("outcome") if status == 200 and isinstance(answer, dict) else None
+        if outcome != "applied":
+            told = answer.get("message") if outcome else message_of(answer, status)
+            return {**said, "note": f"Nothing changed. {str(told)[:500]}"}
+        got = answer.get("made") if isinstance(answer.get("made"), dict) else {}
+        made = {k: mask_text(" ".join(str(got[k]).split()))[:200]
+                for k in ("id", "name") if got.get(k)} or None  # fmt: skip
+        async with self.state.writing, self.state.sessionmaker() as session:
+            d = await session.get(Draft, draft.id)
+            if d is not None and d.state == "waiting":
+                d.state, d.made = "applied", made
+                await session.commit()
+        draft.state, draft.made = "applied", made
+        return {"applied": draft.title, "id": draft.id, "made": made,
+                "note": "Applied through the app's own route, as the person; it is in the audit log."}  # fmt: skip
 
     async def view_reads(self) -> list[str]:
         """For a model without tools: the active app's reads that the view's object fills."""

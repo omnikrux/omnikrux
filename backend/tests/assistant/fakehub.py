@@ -16,6 +16,9 @@ class FakeHub:
     # an app that is not installed (404), as the hub answers.
     answers: dict[tuple[str, str, str], tuple[int, object]] = field(default_factory=dict)
     relayed: list[dict] = field(default_factory=list)  # method, app, path, query, headers, body
+    # The agent apply route (X172): what the hub answers for a draft id, and the ids it was sent.
+    apply_answer: tuple[int, object] = (200, {"outcome": "waits", "message": "It asks first."})
+    applies: list[dict] = field(default_factory=list)
 
     def app(self) -> FastAPI:
         api, hub = FastAPI(), self
@@ -47,6 +50,13 @@ class FakeHub:
             status, answer = hub.answers.get(
                 (app, request.method, path), (404, {"detail": {"code": "app_not_installed"}})
             )
+            return JSONResponse(answer, status_code=status)
+
+        @api.post("/internal/assistant-apply/{draft_id}")
+        async def apply(draft_id: str, request: Request):
+            hub.applies.append({"id": draft_id, "body": await request.body(),
+                                "headers": dict(request.headers)})  # fmt: skip
+            status, answer = hub.apply_answer
             return JSONResponse(answer, status_code=status)
 
         return api

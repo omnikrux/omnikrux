@@ -124,6 +124,9 @@ class Draft(Base):
     # The pack's {plan, method, path} at prepare time: the browser applies only through these.
     route: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     next_step: Mapped[str | None] = mapped_column(String, nullable=True)  # the change's `then`
+    # The person's own agent's hub token, for a draft made over MCP: only those may apply
+    # without the click, and only through the hub (X172).
+    token_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class Connection(Base):

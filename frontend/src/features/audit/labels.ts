@@ -127,6 +127,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["grant_remove", "Removed a role"],
   ["token_create", "Made a service token"],
   ["token_revoke", "Revoked a service token"],
+  ["token_asks_change", "Changed when an agent asks before applying"],
   ["sso_change", "Changed single sign-on"],
   ["directory_change", "Changed the directory read"],
   ["directory_read", "Read the sign-in directory"],
