@@ -6,11 +6,14 @@ case "${1:-}" in
   *) echo "apk here works on your own packages: add, del, update, upgrade, search, info and list." >&2; exit 1 ;;
 esac
 mkdir -p "$root" "$HOME/.cache/apk" || exit 1
-/sbin/apk --root "$root" --usermode --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-  --cache-dir "$HOME/.cache/apk" "$@"
+cmd=$1; shift
+# apk 3 starts a database and works without root only through these two options of add
+[ "$cmd" = add ] && set -- --initdb --usermode "$@"
+/sbin/apk --root "$root" --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
+  --cache-dir "$HOME/.cache/apk" "$cmd" "$@"
 code=$?
 [ "$code" -eq 0 ] || exit "$code"
-case "$1" in add|del|upgrade) ;; *) exit 0 ;; esac
+case "$cmd" in add|del|upgrade) ;; *) exit 0 ;; esac
 # A program from the folder needs the folder's libraries: a small wrapper per program sets them for that program only.
 cut -d. -f1,2 /etc/alpine-release > "$root/.alpine" 2>/dev/null
 wrap="$root/wrap"

@@ -21,7 +21,7 @@ export interface SessionHooks {
  * keys, the find key, the text size keys and the window key (Ctrl and the backquote key) are taken before the
  * program; every other key belongs to the program. Notices sit over the bottom of the terminal, never in its way.
  */
-export function Session({ id, label, size, find, hooks, onAgain, onEnded, onPrograms }: { id: string; label: string; size: number; find: RefObject<TermFind | null>; hooks: SessionHooks; onAgain: () => void; onEnded: () => void; onPrograms: () => void }) {
+export function Session({ id, label, size, current, find, hooks, onAgain, onEnded, onPrograms }: { id: string; label: string; size: number; current: boolean; find: RefObject<TermFind | null>; hooks: SessionHooks; onAgain: () => void; onEnded: () => void; onPrograms: () => void }) {
   const termRef = useRef<Terminal | null>(null);
   const write = useCallback((d: string) => termRef.current?.write(d), []);
   const clear = useCallback(() => termRef.current?.reset(), []);
@@ -41,7 +41,7 @@ export function Session({ id, label, size, find, hooks, onAgain, onEnded, onProg
     return true;
   }, []);
   const extras = useMemo(() => ({ fontSize: size, find, links: true, rightClick: true }), [size, find]);
-  const host = useTerminal({ termRef, send: s.send, resize: s.resize, active: s.state === "open", filter, extras });
+  const host = useTerminal({ termRef, send: s.send, resize: s.resize, active: s.state === "open" && current, filter, extras });
 
   return (
     <div className={css.stage}>

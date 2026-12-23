@@ -151,7 +151,7 @@ export function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: 
         onDragOver={(e) => { if (e.dataTransfer.types.includes(TAB_DRAG)) e.preventDefault(); }} onDrop={(e) => dropOn(e, id)}>
         {panes.length > 1 && <button type="button" className={css.paneX} aria-label="Close pane" title="Close pane. Its terminal stays as a tab." onClick={() => setLayout((l) => close(l, id))}>×</button>}
         {tab ? (
-          <Session key={tab.id} id={tab.id} label={tab.label} size={size} find={findRef(tab.id)} hooks={hooks} onPrograms={() => setSheet(true)}
+          <Session key={tab.id} id={tab.id} label={tab.label} size={size} current={cur} find={findRef(tab.id)} hooks={hooks} onPrograms={() => setSheet(true)}
             onEnded={() => setEnded((e) => (e.some((x) => x.id === tab.id) ? e : [...e, known.current.get(tab.id) ?? tab]))}
             onAgain={() => (tab.agent === "claude-code" ? claude.show() : void start(tab.agent.startsWith("custom:") || tab.agent === "codex" || tab.agent === "opencode" ? tab.agent : "shell"))} />
         ) : (
