@@ -107,9 +107,10 @@ async def stored(request: Request) -> SiemLink | None:
 
 def link_out(row: SiemLink) -> dict:
     """The stored link without its logins: each says only whether it is set."""
+    shown = row.mode != "found"  # a found link's user names came from a Secret: never sent on
     return {"mode": row.mode, "cluster_id": row.cluster_id, "manager_url": row.manager_url,
-            "manager_user": row.manager_user, "manager_password_set": bool(row.manager_password),
-            "indexer_url": row.indexer_url, "indexer_user": row.indexer_user,
+            "manager_user": row.manager_user if shown else "", "manager_password_set": bool(row.manager_password),
+            "indexer_url": row.indexer_url, "indexer_user": row.indexer_user if shown else "",
             "indexer_password_set": bool(row.indexer_password), "ca_pem_set": bool(row.ca_pem),
             "agent_address": row.agent_address, "place": row.place,
             "enrollment_password_set": bool(row.enrollment_password)}  # fmt: skip
@@ -288,8 +289,7 @@ async def _link_found(body: FoundBody, request: Request) -> dict:
             tls_context(ca)
         except (ssl.SSLError, ValueError, SiemError):
             raise fail(422, "bad_ca", "The certificate could not be read. Paste a PEM certificate.") from None  # fmt: skip
-    known = {"cluster": got.get("cluster"), "cluster_id": body.cluster_id, "namespace": body.namespace,
-             "manager_user": logins.get("api_user"), "indexer_user": logins.get("indexer_user")}  # fmt: skip
+    known = {"cluster": got.get("cluster"), "cluster_id": body.cluster_id, "namespace": body.namespace}  # fmt: skip
     missing = [t for k, t in (("api", "the manager password"), ("indexer", "the indexer password"))
                if not logins.get(k)] + ([] if ca else ["the certificate"])  # fmt: skip
     if missing:

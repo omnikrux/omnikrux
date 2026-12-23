@@ -432,7 +432,9 @@ async def _write_and_push(state, session, repo: Repo, message: str, actor: str, 
     except GitFailed:
         if not again:
             raise
-        return await _write_and_push(state, session, repo, message, actor, again=False)  # pushed meanwhile
+        return await _write_and_push(
+            state, session, repo, message, actor, again=False
+        )  # pushed meanwhile
     sha = (await git(folder, env, "rev-parse", "HEAD")).strip()
     if seen == repo.seen or repo.seen is None:  # else the pull still has others' pushes to plan
         repo.seen = sha

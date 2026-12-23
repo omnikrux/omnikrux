@@ -44,7 +44,7 @@ export type Found = { cluster_id: string; cluster: string; namespace: string; ma
 export type FoundList = { items: Found[]; not_checked: { cluster_id: string; cluster: string; reason: string }[] };
 export type FoundBody = { cluster_id: string; namespace: string; manager_password?: string; indexer_password?: string; ca_pem?: string; reason?: string };
 /** `linked: false` carries what was found and what is still missing, never a value. */
-export type FoundResult = { linked: boolean; problem?: string; missing?: string[]; known?: { cluster: string | null; namespace: string; manager_user: string | null; indexer_user: string | null } };
+export type FoundResult = { linked: boolean; problem?: string; missing?: string[]; known?: { cluster: string | null; namespace: string } };
 export type InstallCheck = { ok: boolean; kubernetes_version: string | null; storage_class: string | null; needs: { name: string; need: string; have: string; ok: boolean }[]; existing: { namespace: string; version: string | null } | null };
 export type InstallBody = { cluster_id: string; namespace: string; service_type: "ClusterIP" | "NodePort" | "LoadBalancer"; agents_on_nodes: boolean; agent_group: string; enrollment_password?: string };
 export type AgentPlan = {

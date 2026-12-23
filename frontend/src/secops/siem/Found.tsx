@@ -34,7 +34,7 @@ export function FoundWazuh({ admin }: { admin: boolean }) {
       </div>)}
       {open && <form onSubmit={e => { e.preventDefault(); if (ready) send(open); }} className={s.connect}>
         {out?.problem && <p className={i.note} role="alert">{out.problem}</p>}
-        {out?.known && <p className={s.tiny}>Found: {out.known.cluster ?? open.cluster}, namespace {out.known.namespace}{out.known.manager_user ? `, API user ${out.known.manager_user}` : ""}{out.known.indexer_user ? `, indexer user ${out.known.indexer_user}` : ""}. Only what is missing is asked for.</p>}
+        {out?.known && <p className={s.tiny}>Found: {out.known.cluster ?? open.cluster}, namespace {out.known.namespace}. Only what is missing is asked for.</p>}
         {ask("manager") && <label>API password<input className="okx-input" type="password" autoComplete="off" value={v.manager_password} onChange={set("manager_password")} /></label>}
         {ask("indexer") && <label>Indexer password<input className="okx-input" type="password" autoComplete="off" value={v.indexer_password} onChange={set("indexer_password")} /></label>}
         {ask("certificate") && <label>Certificate authority, PEM<textarea className="okx-field" rows={3} value={v.ca_pem} onChange={set("ca_pem")} /></label>}

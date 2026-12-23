@@ -110,6 +110,9 @@ async def _cluster(request: Request, cluster_id: str, read):
 
 async def _wazuh(request: Request, cluster_id: str, ask, target: Place | None = None):
     """`ask(wazuh)` on the Wazuh OmniKrux installed on the cluster, or on `target`."""
+    for name in (target.manager_service, target.indexer_service) if target else ():
+        if problem := object_name_problem(name, target.namespace):
+            raise _refuse(422, "invalid", problem)
 
     async def read(api):
         place = target.model_dump() if target else None
@@ -189,6 +192,8 @@ async def find(_: NoBody, request: Request) -> dict:
                 return cluster, await found.find(api)
         except (TimeoutError, KeyError):
             return cluster, "It did not answer in time."
+        except ValueError:
+            return cluster, "It gave an answer OmniKrux could not read."
         except (*KUBE_ERRORS, HubAnswered) as exc:
             cloud = await state.registry.is_cloud(cluster.id)
             return cluster, words(exc, "look at the cluster", cloud=cloud)
@@ -218,8 +223,9 @@ async def credentials(body: CredentialsIn, request: Request) -> dict:
     state, identity = request.app.state, identity_of(request)
     if identity is None:
         raise _refuse(403, "needs_person", "Reading logins needs the person who asks for it.")
-    if problem := object_name_problem(body.namespace, None):
-        raise _refuse(422, "invalid", f"Namespace: {problem}")
+    for name in (body.manager_service, body.indexer_service):
+        if problem := object_name_problem(name, body.namespace):
+            raise _refuse(422, "invalid", problem)
     try:
         cluster = await state.registry.get(body.cluster_id)
     except KeyError:
@@ -249,10 +255,13 @@ async def credentials(body: CredentialsIn, request: Request) -> dict:
 
     try:
         got = await _cluster(request, body.cluster_id, read)
-    except HTTPException:
+    except Exception:  # whatever failed, the record says so; the person sees the error
         await state.audit.finish(audit_id, "failed", "The Secrets could not be read.")
         raise
-    await state.audit.finish(audit_id, "succeeded", "Secrets read: " + ", ".join(got["read"]))
+    if not await state.audit.finish(
+        audit_id, "succeeded", "Secrets read: " + ", ".join(got["read"])
+    ):
+        raise _refuse(503, "audit_unavailable", "The audit log could not be closed, so nothing is returned.")  # fmt: skip
     return {**got, "cluster": cluster.name}
 
 

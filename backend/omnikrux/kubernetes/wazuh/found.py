@@ -9,6 +9,7 @@ from kubernetes_asyncio.client import ApiClient
 
 from omnikrux.kubernetes.wazuh import manifests as m
 from omnikrux.kubernetes.wazuh.reads import WazuhUnreachable, _get, _items, _pod_of
+from omnikrux.resources.kinds import object_name_problem
 
 # What the official manifests, the OmniKrux install and the common charts agree on: the manager's
 # API on 55000 and the indexer's on 9200, in Services that say wazuh or indexer.
@@ -37,9 +38,20 @@ def _ports(svc: dict) -> set[int]:
     return {p.get("port") for p in (svc.get("spec") or {}).get("ports") or []}
 
 
+async def _all_services(api: ApiClient) -> list[dict]:
+    services, token = [], None
+    while True:  # every page; the caller's time limit ends a cluster that has too many
+        query = [("limit", "500")] + ([("continue", token)] if token else [])
+        got = await _get(api, "/api/v1/services", query=query)
+        services += _items(got)
+        token = ((got or {}).get("metadata") or {}).get("continue")
+        if not token:
+            return services
+
+
 async def find(api: ApiClient) -> list[dict]:
     """Namespaces with a manager Service and an indexer Service that OmniKrux did not install."""
-    services = _items(await _get(api, "/api/v1/services", query=[("limit", "1000")]))
+    services = await _all_services(api)
     by_ns: dict[str, dict[str, list[str]]] = {}
     for svc in services:
         meta = svc["metadata"]
@@ -58,6 +70,11 @@ async def find(api: ApiClient) -> list[dict]:
         for ns, p in sorted(by_ns.items())
         if p["manager"] and p["indexer"]
     ]  # fmt: skip
+
+
+def _safe(name: object, namespace: str) -> bool:
+    """A Secret name from a pod is data: it goes into a URL only when it is a plain object name."""
+    return isinstance(name, str) and object_name_problem(name, namespace) is None
 
 
 def _value(secret: dict | None, key: str) -> str | None:
@@ -83,14 +100,14 @@ async def read_logins(api: ApiClient, namespace: str, manager_service: str) -> d
     wanted: dict[str, tuple[str, str]] = {}  # login part -> (Secret, key)
     for env in (e for c in spec.get("containers") or [] for e in c.get("env") or []):
         ref = ((env.get("valueFrom") or {}).get("secretKeyRef")) or {}
-        if env.get("name") in ENV_NAMES and ref.get("name") and ref.get("key"):
+        if env.get("name") in ENV_NAMES and _safe(ref.get("name"), namespace) and ref.get("key"):
             wanted[ENV_NAMES[env["name"]]] = (ref["name"], ref["key"])
     if not {"api", "indexer"} <= wanted.keys():
         wanted = {**OMNIKRUX_LAYOUT, **wanted}
     mounted = [
         (v.get("secret") or {}).get("secretName") for v in spec.get("volumes") or []
     ]  # the CA lives in a Secret the pod mounts, or in one of the usual names
-    ca_names = [n for n in (*mounted, *CA_SECRETS) if n]
+    ca_names = [n for n in (*mounted, *CA_SECRETS) if _safe(n, namespace)]
     names = list(dict.fromkeys([s for s, _ in wanted.values()] + ca_names))
     secrets = dict(
         zip(
@@ -105,8 +122,7 @@ async def read_logins(api: ApiClient, namespace: str, manager_service: str) -> d
         part: v for part, (s, k) in wanted.items() if (v := _value(secrets.get(s), k)) is not None
     }
     ca = next((v for n in ca_names if (v := _value(secrets.get(n), CA_KEY))), None)
-    used = {s for part, (s, _) in wanted.items() if part in logins}
-    used |= {n for n in ca_names if ca and _value(secrets.get(n), CA_KEY) == ca}
+    used = {n for n, got in secrets.items() if got is not None}  # every Secret that answered
     # the user names have a plain default when no Secret holds them
     logins.setdefault("api_user", m.API_USER)
     logins.setdefault("indexer_user", m.INDEXER_USER)

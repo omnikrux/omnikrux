@@ -27,7 +27,9 @@ def author_of(actor: str | None) -> str:
     return NAME if who in ("", "local", "omnikrux") else who
 
 
-def git_env(home: Path, token: str | None, protocols: str, actor: str | None = None) -> dict[str, str]:
+def git_env(
+    home: Path, token: str | None, protocols: str, actor: str | None = None
+) -> dict[str, str]:
     env = {name: os.environ[name] for name in KEEP_ENV if name in os.environ}
     env |= {
         "HOME": str(home),

@@ -56,6 +56,7 @@ Action = Literal[
     "wazuh_install",  # S6: the Wazuh Security asks the Kubernetes app for
     "wazuh_agents",
     "wazuh_config",
+    "wazuh_credentials",  # X159: the logins of a Wazuh that was already running
     "falco_install",  # S7: the Falco Security asks the Kubernetes app for
     "change_request",
     "change_review",

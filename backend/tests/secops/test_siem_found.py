@@ -19,7 +19,7 @@ LOGINS = {
     "api": "api-pw-7f3a",
     "indexer": "idx-pw-9c1d",
     "api_user": "wazuh-wui",
-    "indexer_user": "admin",
+    "indexer_user": "idx-user-5b2e",
 }
 READ = {
     "logins": LOGINS,
@@ -47,7 +47,13 @@ def served(sec):
 
 def no_secret(*texts: str) -> None:
     for text in texts:
-        for value in (LOGINS["api"], LOGINS["indexer"], CA[:60]):
+        for value in (
+            LOGINS["api"],
+            LOGINS["indexer"],
+            LOGINS["api_user"],
+            LOGINS["indexer_user"],
+            CA[:60],
+        ):
             assert value not in text
 
 
@@ -105,7 +111,7 @@ async def test_a_missing_part_asks_only_for_that_part_and_saves_nothing(served, 
     admin = await app_for("admin")
     out = (await admin.post("/api/secops/siem/link/found", json=PAIR)).json()
     assert out["linked"] is False and out["missing"] == ["the manager password"]
-    assert out["known"]["indexer_user"] == "admin" and out["known"]["cluster"] == "kind"
+    assert out["known"]["cluster"] == "kind" and "indexer_user" not in out["known"]
     no_secret(str(out))
     async with served.app.state.sessionmaker() as session:
         assert await session.get(SiemLink, "wazuh") is None

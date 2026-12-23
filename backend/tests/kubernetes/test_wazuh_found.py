@@ -172,3 +172,32 @@ async def test_a_pod_that_is_not_running_falls_back_to_the_omnikrux_layout(wazuh
     r = await as_in(wazuh, "operator", "credentials")
     assert r.status_code == 200 and "the manager password" in r.json()["missing"]
     assert m.LOGINS not in r.json()["read"]
+
+
+async def test_a_secret_name_that_climbs_out_of_the_namespace_is_never_requested(wazuh):
+    fake = wazuh.fakes["dev-a"]
+    seed_found(fake)
+    pod = fake.pods[("found", "wazuh-manager-master-0")]["spec"]
+    pod["containers"][0]["env"].append(
+        ref("INDEXER_USERNAME", "../../kube-system/secrets/admin", "u")
+    )
+    pod["volumes"] = [{"name": "v", "secret": {"secretName": "../../demo/secrets/x"}}]
+    r = await as_in(wazuh, "operator", "credentials")
+    assert r.status_code == 200, r.text
+    asked = [path for _, path, _ in fake.requests if "/secrets/" in path]
+    assert asked and all("/namespaces/found/secrets/" in p and ".." not in p for p in asked)
+
+
+async def test_service_names_that_are_not_names_are_refused_before_any_read(wazuh):
+    fake = wazuh.fakes["dev-a"]
+    seed_found(fake)
+    r = await as_in(wazuh, "operator", "credentials", manager_service="../x")
+    assert r.status_code == 422
+    assert not [p for _, p, _ in fake.requests if "/secrets/" in p]
+    assert await audit_actions(wazuh) == []
+
+
+async def test_the_hub_audit_accepts_the_credentials_action(wazuh):
+    from omnikrux.audit.store import Action
+
+    assert "wazuh_credentials" in Action.__args__
