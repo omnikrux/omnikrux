@@ -1,3 +1,4 @@
+import { onRetryLoad } from "../features/shell/retries";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardKey, getDashboard } from "./dashboards/api";
 import { useAssistantContext } from "../features/shell/assistant";
@@ -103,12 +104,15 @@ function useNarrow(): boolean {
 type Page = MonitoringView["page"];
 
 /** Explore, Alerts and the Monitoring tools are their own chunks: each loads when a tab first shows it. */
-/** A page that loads again after a failed load: React keeps a rejected lazy for good, so the shell's Try again could never bring the page back. */
+/**
+ * A page that loads again after a failed load: React keeps a rejected lazy for good. The fresh one is
+ * made only when the shell's Try again forgets the failure, never on the failure itself (that loops).
+ */
 export function lazyPage(load: () => Promise<{ default: ComponentType<MonitoringPageProps> }>): ComponentType<MonitoringPageProps> {
-  let Page = lazy(forget);
-  function forget() {
-    return load().catch((e) => { Page = lazy(forget); throw e; });
-  }
+  let failed = false;
+  const make = () => lazy(() => load().catch((e) => { failed = true; throw e; }));
+  let Page = make();
+  onRetryLoad(() => { if (failed) { failed = false; Page = make(); } });
   return function LazyPage(props) { return <Page {...props} />; };
 }
 const ExplorePage = lazyPage(() => import("./explore/ExplorePage"));
@@ -669,7 +673,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     <div ref={root} className={s.app} data-narrow={narrow || undefined}>
       {/* Install, uninstall and contact-point reviews, one at a time; around the tool review queue,
           which hands it the contact points' review (F21). */}
-      <InstallReviewHost place={`${tabs.active}:${view.page}`}>
+      <InstallReviewHost place={`${tabs.active}:${view.page}`} onConnect={(clusterId) => pageNav.navigate({ page: "setup", clusterId }, "push")}>
       {/* Cluster reviews of tool-run alert rules, one at a time, for every page of the app. */}
       <ToolReviewHost place={`${tabs.active}:${view.page}`}>
         {narrow && (

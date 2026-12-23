@@ -70,7 +70,7 @@ describe("the rule form", () => {
     await waitFor(() => expect(forSelect.selectedOptions[0]?.textContent).toBe("dev"));
     expect([...forSelect.options].map((o) => o.textContent)).toEqual(["dev", "prod-east", "prod-west", "Group · Production"]);
     const source = screen.getByLabelText("Source") as HTMLSelectElement;
-    expect([...source.options].map((o) => o.textContent)).toEqual(["Prometheus (Prometheus-compatible)", "Logs (Loki)"]);
+    expect([...source.options].map((o) => o.textContent)).toEqual(["Prometheus", "Logs (Loki)"]);
     await user.selectOptions(forSelect, "Group · Production");
     expect([...source.options].map((o) => o.textContent)).toEqual(["Each project's Prometheus-compatible source", "Each project's Loki source"]);
     const query = screen.getByLabelText("Query") as HTMLTextAreaElement;
@@ -105,7 +105,7 @@ describe("the rule form", () => {
     expect(document.activeElement).not.toBe(document.body);
     // The source names its full choice where the select cuts it short.
     const source = screen.getByLabelText("Source") as HTMLSelectElement;
-    expect(source.getAttribute("title")).toBe("Central Prometheus (Prometheus-compatible)");
+    expect(source.getAttribute("title")).toBe("Central Prometheus");
     localStorage.clear();
     cleanup();
     for (const id of [...ruleFormSessions.keys()]) endRuleForm(id);
@@ -511,7 +511,7 @@ describe("the rule form, fix round 1", () => {
     const source = await screen.findByLabelText("Source") as HTMLSelectElement;
     await waitFor(() => expect(source.selectedOptions[0]?.textContent).toBe("The first Prometheus-compatible source (now Prometheus)"));
     expect([...source.options].map((o) => o.textContent)).toEqual([
-      "The first Prometheus-compatible source (now Prometheus)", "Prometheus (Prometheus-compatible)", "Logs (Loki)",
+      "The first Prometheus-compatible source (now Prometheus)", "Prometheus", "Logs (Loki)",
     ]);
     await user.type(screen.getByLabelText("Name"), "!");
     await user.click(screen.getByRole("button", { name: "Save rule" }));
