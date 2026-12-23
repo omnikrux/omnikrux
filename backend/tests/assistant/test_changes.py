@@ -223,9 +223,15 @@ async def test_an_agents_draft_goes_to_the_hub_which_alone_decides(asst, agent, 
     assert [d["id"] for d in (await window.get("/api/assistant/proposals")).json()] == [
         sent["id"]]  # the applied one is no longer waiting  # fmt: skip
 
+    asst.hub.apply_answer = (403, {"detail": {"message": "This connection can't make changes."}})
+    made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
+    assert "Nothing changed. This connection can't make changes." in made["content"][0]["text"]
+    # no answer: the hub may still have written, so it never says nothing changed (nor applied)
     asst.hub.apply_answer = (503, {"detail": {"message": "The hub is not responding."}})
     made = await call(client, "calendar__prepare_board_create", {"name": "Ops"})
-    assert "Nothing changed." in made["content"][0]["text"]  # an error never says applied
+    said = made["content"][0]["text"]
+    assert "It is not known whether it was applied" in said and "Check Calendar" in said
+    assert "Nothing changed" not in said and '"applied"' not in said
     _, text = await status(client, asst.hub.applies[-1]["id"])
     assert '"state": "waiting"' in text
 

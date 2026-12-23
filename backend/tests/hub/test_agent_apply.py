@@ -78,7 +78,9 @@ def fake_apps(environment: list[str]) -> tuple[FastAPI, dict, list]:
     @api.post("/api/actions/plan")
     async def plan_action(request: Request):
         seen.append(("plan", await request.json()))
-        return {"plan_id": "p1", "cluster": {"environment": environment[0]}, "blocked": []}
+        label = "Ask for approval" if environment[0] == "staging" else "Restart"  # a 2nd person
+        return {"plan_id": "p1", "cluster": {"environment": environment[0]}, "blocked": [],
+                "apply_label": label}  # fmt: skip
 
     @api.post("/api/actions/p1/apply")
     async def apply_action(request: Request):
@@ -248,7 +250,7 @@ async def test_a_delete_waits_while_asking_before_deleting_is_on(tmp_path):
         assert seen == [("DELETE", "/api/monitoring/alerts/silences/s1", "version=3", b"")]
 
 
-async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_path):
+async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_path, monkeypatch):
     environment = ["development"]
     api, drafts, seen = fake_apps(environment)
     sock = bind()
@@ -261,6 +263,7 @@ async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_pat
         args = {
             "action": "restart",
             "target": {"cluster_id": "c1", "kind_key": "deployments.apps", "name": "web"},
+            "params": {},
         }
         asked = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
         assert (await apply(s, asked, told))[1]["outcome"] == "waits" and seen == []
@@ -268,7 +271,7 @@ async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_pat
         one = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
         _, said = await apply(s, one, told)
         assert (said["outcome"], said["made"]) == ("applied", {"name": "web"})
-        assert seen[0] == ("plan", {**args, "params": {}, "origin": {"assistant_proposal": one}})
+        assert seen[0] == ("plan", {**args, "origin": {"assistant_proposal": one}})
         assert seen[1] == ("apply", {}, "token laptop agent for ana@example.com")
         seen.clear()
         environment[0] = "production"
@@ -276,6 +279,23 @@ async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_pat
         _, said = await apply(s, two, told)
         assert said["outcome"] == "waits" and "production" in said["message"]
         assert [e[0] for e in seen] == ["plan", "discard"]  # planned, let go, never applied
+        seen.clear()
+        environment[0] = "staging"  # a plan a second person approves waits for the person too
+        three = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
+        _, said = await apply(s, three, told)
+        assert said["outcome"] == "waits" and "second person" in said["message"]
+        assert [e[0] for e in seen] == ["plan", "discard"]
+        seen.clear()
+        # a forged draft whose action is not its change's never reaches the pipeline
+        environment[0] = "development"
+        drain = {**args, "action": "drain"}
+        forged = draft(drafts, user_id, token_id, "restart", drain, app="kubernetes", route=None)
+        assert (await apply(s, forged, told))[1]["outcome"] == "refused" and seen == []
+        # a claim refused after planning lets that plan go (here: the hourly limit)
+        monkeypatch.setattr(agent_apply, "APPLY_LIMIT", 1)
+        four = draft(drafts, user_id, token_id, "restart", args, app="kubernetes", route=None)
+        assert (await apply(s, four, told))[1]["outcome"] == "waits"
+        assert [e[0] for e in seen] == ["plan", "discard"]
 
 
 async def test_these_drafts_are_refused(tmp_path):
@@ -335,6 +355,22 @@ async def test_above_the_hourly_limit_changes_wait(tmp_path, monkeypatch):
             outcomes.append((await apply(s, d, told))[1])
         assert [o["outcome"] for o in outcomes] == ["applied", "applied", "waits"]
         assert "2 changes in the last hour" in outcomes[2]["message"] and len(seen) == 2
+
+
+async def test_asking_turned_back_on_stops_a_change_already_on_its_way(tmp_path):
+    async with split_hub(tmp_path, apps=()) as s:
+        _, _, user_id = await signed_in(s, Grant("operator", "assistant"))
+        token_id, _ = await agent(s, user_id)
+        people = s.hub.state.people
+        await people.set_agent_switches(token_id, False, True)
+        # read again at the claim, right before the write
+        assert await people.claim_apply("d1", token_id, "monitoring", 60, deletes=True) == "asks"
+        await people.set_agent_switches(token_id, True, False)
+        assert await people.claim_apply("d2", token_id, "monitoring", 60, deletes=False) == "asks"
+        assert await people.agent_switches(token_id) == (None, True)  # asks before deleting too
+        await people.set_agent_switches(token_id, False, False)
+        assert await people.claim_apply("d3", token_id, "monitoring", 60, deletes=True) is None
+        assert await people.claim_apply("d3", token_id, "monitoring", 60, deletes=True) == "taken"
 
 
 def test_h0012_keeps_every_existing_token_asking_and_goes_back(tmp_path):

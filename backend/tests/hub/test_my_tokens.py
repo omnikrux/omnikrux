@@ -240,7 +240,7 @@ def test_the_agent_asks_before_applying_until_its_person_turns_that_off(hub):
     assert hub.run(people.agent_switches(made["id"])) == (since, False)
     back = hub.put(f"/api/hub/my-tokens/{made['id']}/asks", json={"apply": True, "delete": False})
     assert back.json()["asks_apply"] is True
-    assert hub.run(people.agent_switches(made["id"]))[0] is None
+    assert hub.run(people.agent_switches(made["id"])) == (None, True)  # deleting asks again
     assert audited(hub).count(("token_asks_change", "succeeded")) == 3
     # nothing else goes in the body, and another person's token is a 404
     extra = {"apply": False, "delete": False, "token": "x"}

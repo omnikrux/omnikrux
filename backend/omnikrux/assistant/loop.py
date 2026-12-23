@@ -21,9 +21,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
+from omnikrux.appkit_args import args_problem
 from omnikrux.assistant import chat, chatgpt, consent, docs, usage
 from omnikrux.assistant.models import Conversation, Draft, Message, Provider, ProviderModel, new_id
-from omnikrux.assistant.packs import APPS, TITLES, args_problem, fill
+from omnikrux.assistant.packs import APPS, TITLES, fill
 from omnikrux.assistant.router import (
     MY_INSTRUCTIONS,
     RETENTION_DAYS,
@@ -430,6 +431,10 @@ class Turn:
         answers, a draft it did not apply stays waiting for the person's click (X172)."""
         status, answer = await self.state.assistant_hub.apply(draft.id, self.identity)
         outcome = answer.get("outcome") if status == 200 and isinstance(answer, dict) else None
+        if outcome is None and status >= 500:  # no answer from the hub: it may still write
+            title = TITLES.get(draft.app, draft.app)
+            return {**said, "note": f"It is not known whether it was applied "
+                    f"({message_of(answer, status)}). Check {title} before applying it again."}  # fmt: skip
         if outcome != "applied":
             told = answer.get("message") if outcome else message_of(answer, status)
             return {**said, "note": f"Nothing changed. {str(told)[:500]}"}

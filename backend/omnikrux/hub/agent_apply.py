@@ -14,6 +14,7 @@ import aiohttp
 from fastapi import APIRouter, Request
 from pydantic import ValidationError
 
+from omnikrux.appkit_args import args_problem
 from omnikrux.appkit_assistant import PLACE, fill_path, pack_path, validate_pack
 from omnikrux.hub.apps import AppDirectory, utcnow
 from omnikrux.hub.internal import (
@@ -37,6 +38,8 @@ ASKS = (
 )
 DELETES = f'It deletes something and "Ask me before deleting" is on. {WINDOW}'
 PRODUCTION = f"It changes a production cluster, which always needs the person. {WINDOW}"
+APPROVAL = f"It needs a second person's approval. {WINDOW}"
+ASK_LABEL = "Ask for approval"  # the pipeline's label for a plan a second person approves
 
 
 def _answer(outcome: str, message: str, made: dict | None = None) -> dict[str, Any]:
@@ -158,6 +161,9 @@ async def agent_apply(draft_id: str, request: Request) -> dict[str, Any]:
         ) if status == 200 and isinstance(pack, dict) else None  # fmt: skip
         if change is None:
             return _answer("refused", f"{app.title} no longer offers this change.")
+        # the stored args against the pack again: for Kubernetes this ties `action` to the change
+        if args_problem(change.args_schema.model_dump(by_alias=True), args, flat=False):
+            return _answer("refused", f"This draft does not fit {app.title}'s change. {WINDOW}")
         if app_id == "kubernetes":
             return await _kubernetes(people, call, app, extra, d, args, change, asks_delete)
         if change.apply is None:
@@ -175,7 +181,8 @@ async def agent_apply(draft_id: str, request: Request) -> dict[str, Any]:
         if blocked := plan.get("blocked"):
             text = " ".join(map(str, blocked)) if isinstance(blocked, list) else str(blocked)
             return _answer("waits", f"{text[:300]} {WINDOW}")
-        if asks_delete and (change.destructive or d.get("destructive") or plan.get("confirm_text")):
+        deletes = bool(change.destructive or d.get("destructive") or plan.get("confirm_text"))
+        if asks_delete and deletes:
             return _answer("waits", DELETES)
         write = fill_path(app_id, change.apply.path, args)
         used = set(PLACE.findall(change.apply.path))
@@ -190,18 +197,24 @@ async def agent_apply(draft_id: str, request: Request) -> dict[str, Any]:
         return _answer("refused", f"This change can't be applied by itself. {WINDOW}")
     except (aiohttp.ClientError, TimeoutError):
         return _answer("refused", f"{app.title} is not responding.")
-    return await _write(people, call, app, extra, d, change.apply.method, write, body)
+    return await _write(people, call, app, extra, d, change.apply.method, write, body, deletes)
 
 
-async def _write(people, call, app, extra, d, method, path, body, made=None) -> dict[str, Any]:
-    """The one write, after the draft's one claim: a second call for it, or one over the hourly
-    limit, never reaches the app."""
-    claimed = await people.claim_apply(d["id"], d["token_id"], app.id, APPLY_LIMIT)
-    if claimed == "busy":
-        return _answer(
-            "waits", f"This connection applied {APPLY_LIMIT} changes in the last hour. {WINDOW}"
-        )
-    if claimed == "taken":
+async def _write(
+    people, call, app, extra, d, method, path, body, deletes, made=None, discard=None
+) -> dict[str, Any]:
+    """The one write, after the draft's one claim: a second call for it, one over the hourly
+    limit, or one after the person turned asking back on, never reaches the app."""
+    claimed = await people.claim_apply(d["id"], d["token_id"], app.id, APPLY_LIMIT, deletes=deletes)
+    if claimed:
+        if discard:  # a Kubernetes plan this call made is let go, not left holding a place
+            await _discard(call, app, extra, discard)
+        if claimed == "asks":
+            return _answer("waits", DELETES if deletes else ASKS)
+        if claimed == "busy":
+            return _answer(
+                "waits", f"This connection applied {APPLY_LIMIT} changes in the last hour. {WINDOW}"
+            )
         return _answer("refused", "This draft is already being applied.")
     try:
         status, answer = await call(app, method, path, body, extra)
@@ -214,9 +227,6 @@ async def _write(people, call, app, extra, d, method, path, body, made=None) -> 
     if status >= 400:
         await people.settle_apply(d["id"], "refused")
         return _answer("refused", _said(answer, status))
-    if isinstance(answer, dict) and answer.get("outcome") == "pending":  # a second person's turn
-        await people.settle_apply(d["id"], "pending")
-        return _answer("waits", "It waits for a second person's approval in OmniKrux, Approvals.")
     await people.settle_apply(d["id"], "applied")
     return _answer("applied", f"Applied: {d.get('title')}.", _made(answer, made))
 
@@ -242,17 +252,24 @@ async def _kubernetes(people, call, app, extra, d, args, change, asks_delete) ->
         wait = f"{' '.join(map(str, plan['blocked']))[:300]} {WINDOW}"
     elif cluster.get("environment") == "production" or plan.get("needs_reason"):
         wait = PRODUCTION
-    elif asks_delete and (change.destructive or d.get("destructive") or confirm):
+    elif plan.get("apply_label") == ASK_LABEL:
+        wait = APPROVAL
+    deletes = bool(change.destructive or d.get("destructive") or confirm)
+    if not wait and asks_delete and deletes:
         wait = DELETES
-    if wait:
-        try:  # the review the window will make is its own; this one is let go
-            await call(app, "DELETE", f"/api/actions/{plan_id}", None, extra)
-        except (aiohttp.ClientError, TimeoutError, ValueError):
-            pass
+    if wait:  # the review the window will make is its own; this one is let go
+        await _discard(call, app, extra, f"/api/actions/{plan_id}")
         return _answer("waits", wait)
     target = args.get("target") if isinstance(args.get("target"), dict) else {}
     body = {"confirm_text": confirm} if confirm else {}
     return await _write(
-        people, call, app, extra, d, "POST", f"/api/actions/{plan_id}/apply", body,
-        made=target.get("name"),
+        people, call, app, extra, d, "POST", f"/api/actions/{plan_id}/apply", body, deletes,
+        made=target.get("name"), discard=f"/api/actions/{plan_id}",
     )  # fmt: skip
+
+
+async def _discard(call, app, extra, path: str) -> None:
+    try:
+        await call(app, "DELETE", path, None, extra)
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        pass

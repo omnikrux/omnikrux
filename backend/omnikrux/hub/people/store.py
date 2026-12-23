@@ -811,7 +811,7 @@ class People:
             if row is None:
                 return None
             since = aware(row.applies_since) if row.applies_since else None
-            return since, row.asks_delete is not False
+            return since, row.asks_delete
 
     async def set_agent_switches(self, token_id: str, asks_apply: bool, asks_delete: bool) -> None:
         async with self._sessionmaker() as session:
@@ -822,14 +822,30 @@ class People:
                 row.applies_since = None
             elif row.applies_since is None:  # since now: drafts made while it asked never apply
                 row.applies_since = self._clock()
-            row.asks_delete = asks_delete
+            # turning asking back on asks before deleting again too, so no later "off" hides it
+            row.asks_delete = asks_delete or asks_apply
             await session.commit()
 
-    async def claim_apply(self, draft_id: str, token_id: str, app: str, limit: int) -> str | None:
-        """Takes the draft's one apply: None when taken, or "busy" when the token applied `limit`
-        drafts in the last hour, or "taken" when this draft was applied (or is being) already."""
+    async def claim_apply(
+        self, draft_id: str, token_id: str, app: str, limit: int, *, deletes: bool
+    ) -> str | None:
+        """Takes the draft's one apply: None when taken; "asks" when the person turned asking (or
+        asking before deleting, for a delete) back on meanwhile; "busy" when the token applied
+        `limit` drafts in the last hour; "taken" when this draft was applied (or is being)."""
         now = self._clock()
         async with self._sessionmaker() as session:
+            # a claim is kept a day past its draft's own end (24 hours), then the draft is gone
+            await session.execute(
+                delete(AgentApplyRecord).where(AgentApplyRecord.at < now - timedelta(hours=25))
+            )
+            row = await session.get(TokenRecord, token_id)
+            if row is None or row.applies_since is None or (deletes and row.asks_delete):
+                return "asks"
+            session.add(AgentApplyRecord(draft_id=draft_id, token_id=token_id, app=app, at=now))
+            try:  # inserted first, then counted: SQLite holds its one writer until the commit
+                await session.flush()
+            except IntegrityError:  # the primary key: of two calls at once, one gets it
+                return "taken"
             used = await session.scalar(
                 select(func.count())
                 .select_from(AgentApplyRecord)
@@ -838,13 +854,9 @@ class People:
                     AgentApplyRecord.at > now - timedelta(hours=1),
                 )
             )
-            if used >= limit:
-                return "busy"
-            session.add(AgentApplyRecord(draft_id=draft_id, token_id=token_id, app=app, at=now))
-            try:
-                await session.commit()
-            except IntegrityError:  # the primary key: of two calls at once, one gets it
-                return "taken"
+            if used > limit:
+                return "busy"  # the session rolls back on leaving
+            await session.commit()
         return None
 
     async def settle_apply(self, draft_id: str, outcome: str) -> None:
