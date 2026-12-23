@@ -150,7 +150,7 @@ function Finding({ id, operator, repoRows, from }: { id: string; operator: boole
   return (
     <FindingPage across={across} f={{ ...toDetail(f, platform, r?.score ?? null, Date.now(), names), prRepo: repoRows.find(x => x.id === f.target?.fix_repo)?.name }} canFix={operator} canAccept={operator} today={new Date().toISOString().slice(0, 10)}
       busy={fix.isPending || accept.isPending || reopen.isPending || owner.isPending} error={err ? failure(err) : null} back={back}
-      onOpenFix={() => act(fix, id)} onReopen={() => act(reopen, id)} onOwner={o => act(owner, { id, owner: o })}
+      onOpenFix={() => act(fix, id)} onReopen={() => act(reopen, id)} onOwner={a => act(owner, { id, ...a })}
       onAccept={a => act(accept, { id, ...a })} />
   );
 }

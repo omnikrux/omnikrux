@@ -12,8 +12,8 @@ const SEARCH_FROM = 11; // with more people than this, a search box narrows the 
  * A dropdown of the people that exist. The form reads the picked person's id from the select named `name`
  * (empty means Nobody). A text owner kept from before is shown as `current` until someone is picked.
  */
-export function OwnerPicker({ name, label = "Owner", optional = false, id, current, onPick, className }: {
-  name: string; label?: string; optional?: boolean; id?: string | null; current?: string | null; onPick?: (id: string | null) => void; className?: string;
+export function OwnerPicker({ name, label = "Owner", optional = false, id, current, onPick, className, selectClass }: {
+  name: string; label?: string; optional?: boolean; id?: string | null; current?: string | null; onPick?: (id: string | null) => void; className?: string; selectClass?: string;
 }) {
   const q = usePeople();
   const [find, setFind] = useState("");
@@ -30,7 +30,7 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
   return (
     <label className={className}>{label}
       {people.length >= SEARCH_FROM && <input type="search" aria-label={`Search ${label.toLowerCase()}`} placeholder="Search people" value={find} onChange={e => setFind(e.target.value)} />}
-      <select name={name} defaultValue={id ?? ""} required={!optional} onChange={e => onPick?.(e.target.value || null)}>
+      <select name={name} className={selectClass} defaultValue={id ?? ""} required={!optional} onChange={e => onPick?.(e.target.value || null)}>
         <option value="">{optional ? "Nobody" : "Pick a person"}</option>
         {shown.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>

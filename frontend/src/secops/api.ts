@@ -5,7 +5,7 @@ import type { IdentityPlace } from "./identity/api";
 import { useRef } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, getJson, patchJson, postJson } from "../api/http";
-import type { ConnectionView, Counts, Finding, FindingDetail, RepoScore, ScanView, Severity } from "./model";
+import type { ConnectionView, Counts, Finding, Found, FindingDetail, RepoScore, ScanView, Severity } from "./model";
 
 // The shapes /api/secops answers with (backend/omnikrux/secops/router.py), and the mapping into what the screens take.
 export type Kind = "github" | "gitlab" | "azure";
@@ -13,7 +13,7 @@ interface ScanApi { id: string; connection_id: string; state: "running" | "waiti
 export interface ConnApi { id: string; kind: Kind; name: string; base_url: string | null; mode: "all" | "chosen"; chosen: string[]; excluded: string[]; version?: string; scan: ScanApi | null }
 interface RepoApi { id: string; connection_id: string; full_name: string; state: string; note: string | null; score: number | null; open: Counts | null; unread?: "never" | "nothing" | "unreadable" | null }
 interface FindingApi { due?: string | null; id: string; area?: string; owner?: string | null; names_hidden?: boolean; accept_until?: string | null; closed_at?: string | null; severity: Severity; title: string; repo: { full_name: string; url?: string; default_branch?: string } | null; path: string; line: number | null; place?: string; target?: { image?: string; source?: string; cluster?: string; fix_repo?: string | null; rule?: string; also?: { tool: string; rule: string; severity: Severity } | null; source_url?: string }; status: string; first_seen: string | null; fixable: boolean }
-interface FullApi extends FindingApi { accept_reason?: string | null; accept_until?: string | null; accepted_by?: string | null; why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
+interface FullApi extends FindingApi { owner_id?: string | null; found?: Found; accept_reason?: string | null; accept_until?: string | null; accepted_by?: string | null; why: string; evidence: string; steps: string; edits: { path: string; old: string; new: string }[]; fix: { id: string; status: string; number: string | null; url: string | null } | null }
 interface FixPlan { id: string; can_write: boolean }
 
 export const PLATFORM: Record<Kind, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" };
@@ -48,7 +48,7 @@ export const useAddConnection = () => useWrite((b: { kind: Kind; name: string; b
 export const useChangeConnection = () => useWrite(({ id, ...b }: { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[]; version?: string }) => patchJson(`/api/secops/connections/${encodeURIComponent(id)}`, b));
 export const useRemoveConnection = () => useWrite((id: string) => deleteEmpty(`/api/secops/connections/${encodeURIComponent(id)}`));
 export const useAccept = () => useWrite(({ id, reason, until }: { id: string; reason: string; until: string }) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/accept`, { reason, until }));
-export const useOwner = () => useWrite(({ id, owner }: { id: string; owner: string }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, { owner }));
+export const useOwner = () => useWrite(({ id, ...body }: { id: string; owner_id: string | null; due: string | null }) => patchJson(`/api/secops/findings/${encodeURIComponent(id)}`, body));
 export const useReopen = () => useWrite((id: string) => postJson(`/api/secops/findings/${encodeURIComponent(id)}/reopen`));
 /** Plan, then apply: the plan reads the real files, apply writes the audit record and opens the PR. */
 export const useOpenFix = () => useWrite(async (findingId: string) => {
@@ -72,7 +72,7 @@ export const subject = (f: Pick<FindingApi, "repo" | "path"> & { place?: string;
 const spotOf = (f: FindingApi) => (f.path ? (f.line ? `${f.path}:${f.line}` : f.path) : f.target?.image ? "" : (f.place ?? "").split("/").slice(-3).join("/"));
 export const toFinding = (f: FindingApi, now: number, names?: Map<string, string>): Finding => ({
   id: f.id, severity: f.severity, title: f.title, repo: subject(f, names), path: f.path, line: f.line,
-  status: f.status, openFor: openFor(f.first_seen, now), area: f.area, owner: f.owner ?? null, namesHidden: !!f.names_hidden,
+  status: f.status, openFor: openFor(f.first_seen, now), area: f.area, owner: f.owner ?? null, due: f.due ?? null, namesHidden: !!f.names_hidden,
   spot: spotOf(f), also: f.target?.also ?? null, ends: (f.status === "accepted" ? f.accept_until : f.closed_at) ?? null,
 });
 /** The file and line where the platform shows them: https only, built from the repo's own address. */
@@ -88,7 +88,7 @@ export function sourceUrl(f: Pick<FindingApi, "repo" | "path" | "line">, platfor
 export function toDetail(f: FullApi, platform: string, repoScore: number | null, now: number, names?: Map<string, string>): FindingDetail {
   const fix = f.fix && f.fix.status === "open" && f.fix.url ? { number: f.fix.number ?? "", url: f.fix.url } : null;
   return { ...toFinding(f, now, names), platform, why: f.why, evidence: names ? placeName(f.evidence, names) : f.evidence, edits: f.edits, steps: f.steps, repoScore, fixPr: fix, due: f.due ?? null, sourceUrl: sourceUrl(f, platform),
-    accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null, owner: f.owner ?? null, namesHidden: !!f.names_hidden };
+    accepted: f.status === "accepted" ? { reason: f.accept_reason ?? "", until: f.accept_until ?? "", by: f.accepted_by ?? "" } : null, owner: f.owner ?? null, ownerId: f.owner_id ?? null, found: f.found ?? null, namesHidden: !!f.names_hidden };
 }
 export function toRepo(r: RepoApi, conns: ConnApi[]): RepoScore {
   const c = conns.find(x => x.id === r.connection_id);
