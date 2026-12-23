@@ -501,3 +501,12 @@ async def test_keep_through_the_old_route_with_drift_left_is_its_own_history_lin
     assert answer.status_code == 200, answer.text
     line = await decided_while_drifted(t)
     assert line["message"] == "Kept the live value of web."
+
+
+def test_a_map_whose_keys_are_listed_is_not_a_decision_of_its_own():
+    from omnikrux.infra.decisions import found_in
+
+    fields = [{"name": "tags", "before": {}, "after": None},
+              {"name": "tags.env", "before": None, "after": "dev"}]  # fmt: skip
+    out = found_in([{"key": "b", "type": "bucket", "action": "update", "fields": fields}])
+    assert [d["field"] for d in out] == ["tags.env"]

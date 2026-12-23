@@ -158,6 +158,12 @@ describe("editor", () => {
     await waitFor(() => expect(sent("PUT", "/api/infra/environments/e1/definitions").at(-1)!.body.definitions).toHaveLength(3), { timeout: 3000 });
     await waitFor(() => expect(screen.getByText("# 3")).toBeTruthy());
   });
+  it("puts the keyboard focus on the new block's first field after adding from the palette", async () => {
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
+    const settings = screen.getByRole("region", { name: "Settings" });
+    await waitFor(() => expect(settings.contains(document.activeElement)).toBe(true));
+  });
   it("shows a problem at its field and does not plan", async () => {
     routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: [{ key: "orders-db", field: "core.size", message: "Choose a size." }] }];
     open("#/infra/build/e1");
@@ -165,6 +171,17 @@ describe("editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
     expect(await screen.findByText("Choose a size.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/plans")).toHaveLength(0);
+  });
+  it("clears 'Fix the marked fields first.' once the save answers with no problems", async () => {
+    let bad = true;
+    routes["PUT /api/infra/environments/e1/definitions"] = () => [200, { code: {}, problems: bad ? [{ key: "orders-db", field: "core.size", message: "Choose a size." }] : [] }];
+    open("#/infra/build/e1");
+    fireEvent.click(await screen.findByRole("button", { name: "VM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    expect(await screen.findByText("Fix the marked fields first.")).toBeTruthy();
+    bad = false;
+    fireEvent.click(screen.getByRole("button", { name: "Disk" }));
+    await waitFor(() => expect(screen.queryByText("Fix the marked fields first.")).toBeNull(), { timeout: 3000 });
   });
   it("marks the fields that came with the environment, before any save answers", async () => {
     env = environment({ problems: [{ key: "orders-db", field: "core.size", message: "Choose a size." }] });
@@ -667,6 +684,12 @@ describe("what the screens say", () => {
     open("#/infra/build/e1");
     expect((await screen.findByText("Destroy for good:")).parentElement!.textContent).toContain("old-vm");
     expect(screen.getByText("Destroy and make again:").parentElement!.textContent).toContain("web");
+  });
+  it("turns Apply red when a plan destroys something and no approval is asked", async () => {
+    env = environment({ plan_id: "p1", status: "plan_waiting" });
+    current = plan({ asks_approval: false, changes: [{ key: "old-vm", action: "delete", note: null, fields: [] }] });
+    open("#/infra/build/e1");
+    expect((await screen.findByRole("button", { name: "Apply 1 change" })).className).toMatch(/applyBad/);
   });
 });
 

@@ -262,7 +262,14 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
     edit((onKey && connect(next, key, onKey)) || next);
     select(key);
     setDriftOpen(false);
+    if (!onKey) setFocusNew(key); // from the palette: the new block's first field takes the focus
   };
+  const [focusNew, setFocusNew] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusNew || selected !== focusNew) return;
+    document.querySelector<HTMLElement>('section[aria-label="Settings"] input, section[aria-label="Settings"] select')?.focus();
+    setFocusNew(null);
+  }, [focusNew, selected]);
   /** The lists as they were before each delete, newest last. */
   const [removed, setRemoved] = useState<{ key: string; before: Definition[] }[]>([]);
   const drop = (key: string) => {
