@@ -283,3 +283,25 @@ def test_a_cluster_error_says_cluster_once():
         == "Can't reach the cluster. Check the network and retry."
     )
     assert say("not_installed") == "The Kubernetes app is not installed."
+
+
+async def test_a_detection_finding_shows_the_event_as_named_fields(sec, app_for):
+    state = sec.state
+    m = R.omnikrux(rec("compliance_off"), R.Ctx())
+    async with state.sessionmaker() as session:
+        await store.record(state, session, m, "omnikrux", "7", NOW, set(R.RULES))
+        await session.commit()
+        fid = (await session.scalars(select(Finding).where(Finding.check_id == m.rule_id))).one().id
+        det = (await session.scalars(select(Detection))).one()
+        det.fields = {"command": "ls", "message": "who did it", "api_token": "[hidden]"}
+        await session.commit()
+    url = f"/api/secops/findings/{fid}"
+    seen = (await (await app_for("operator")).get(url)).json()["found"]
+    assert seen["kind"] == "event"
+    rows = {r["name"]: r for r in seen["fields"]}
+    assert rows["command"]["value"] == "ls" and not rows["command"]["masked"]
+    assert rows["api_token"]["masked"] and rows["message"]["value"] == "who did it"
+    viewer = (await (await app_for("viewer")).get(url)).json()["found"]
+    hidden = {r["name"]: r for r in viewer["fields"]}
+    assert hidden["message"]["value"] is None and hidden["message"]["masked"]
+    assert "who did it" not in str(viewer)
