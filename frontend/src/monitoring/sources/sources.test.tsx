@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { SourceOut } from "../api/types";
 import { installFakeMonitoringApi } from "../test/fakeMonitoringApi";
@@ -808,5 +808,36 @@ describe("Sources page, audit fixes", () => {
     expect(screen.getByRole("button", { name: "Save source" }).getAttribute("aria-disabled")).toBe("true");
     await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+  });
+
+  it("a source the list drops while the Sources list form has text keeps the text; Close works", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ sources: [source("s1", "Prom", { version: "v1" })] }, fallback);
+    const { client } = open();
+    await user.click(await screen.findByRole("button", { name: "Edit Prom" }));
+    await user.type(screen.getByLabelText("Name"), " two");
+    api.state.sources = [];
+    await act(async () => { await client.invalidateQueries(); });
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Prom two");
+    expect(screen.getByRole("button", { name: "Save source" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+  });
+
+  it("a source the list drops while its page form has text keeps the page and the text; Close leaves it", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ sources: [source("s1", "Prom", { version: "v1" })] }, fallback);
+    const { client } = renderMonitoringApp({ tabs: tabsWith({ page: "source", id: "s1" }) });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Name"), " two");
+    api.state.sources = [];
+    await act(async () => { await client.invalidateQueries(); });
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Prom two");
+    expect(screen.getByRole("button", { name: "Save source" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
+    expect(screen.queryByText("Loading source…")).toBeNull();
   });
 });

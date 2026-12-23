@@ -273,4 +273,14 @@ describe("Connections, deleted by someone else and refused excludes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByText("acme")).toBeNull();
   });
+  it("a card with a typed exclude stays, with the text and a notice, when the list drops it; Close lets it go", () => {
+    const view = render(<Connections {...base} connections={[conn]} onExclude={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Exclude a repo, as owner/name"), { target: { value: "acme/scratch" } });
+    view.rerender(<Connections {...base} connections={[]} onExclude={vi.fn()} />);
+    expect(screen.getByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Exclude a repo, as owner/name") as HTMLInputElement).value).toBe("acme/scratch");
+    expect((screen.getByText("+ Add exclude") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByLabelText("Exclude a repo, as owner/name")).toBeNull();
+  });
 });

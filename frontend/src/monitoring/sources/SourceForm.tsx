@@ -480,7 +480,7 @@ function SourceFormBody(props: SourceFormProps & { saved?: () => Promise<SourceO
       </div>}
 
       {changedErr !== null && <ChangedNotice error={changedErr} busy={busy} reread={reread} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />}
-      <GoneNotice on={gone} onClose={() => { release(); onCancel(); }} />
+      <GoneNotice on={gone} onClose={() => { release(); void invalidateMonitoring(client); onCancel(); }} />
       {problem && problem.field === null && <p className={s.error} role="alert">{problem.text}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       <div ref={actions} className={s.actions}>

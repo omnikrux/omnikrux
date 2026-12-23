@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { SiemSettings } from "../siem/SiemSettings";
 import { useState } from "react";
 import { isChanged, isGone, useLastSeen } from "../../api/Changed";
@@ -74,6 +75,7 @@ export function SettingsScreen({ admin }: { admin: boolean }) {
 /** The registries under Setup, Connections. The token is never read back: only its kind and name show. */
 export function Registries({ admin }: { admin: boolean }) {
   const [adding, setAdding] = useState(false);
+  const qc = useQueryClient();
   const q = useRegistries();
   const add = useAddRegistry();
   const change = useChangeRegistry();
@@ -107,7 +109,7 @@ export function Registries({ admin }: { admin: boolean }) {
           ))}
         </div>
       )}
-      {edited && admin && <RegistryForm key={edited.id} initial={edited} gone={editedGone || isGone(change.error)} busy={change.isPending} error={change.error ? failure(change.error) : null}
+      {edited && admin && <RegistryForm key={edited.id} initial={edited} gone={editedGone || isGone(change.error)} reread={() => void qc.invalidateQueries({ queryKey: ["secops"] })} busy={change.isPending} error={change.error ? failure(change.error) : null}
         onCancel={() => setEditing(null)} onSave={b => change.mutate({ id: edited.id, ...b }, { onSuccess: () => setEditing(null) })} />}
       {gone && admin && (
         <ReviewSheet title={`Remove ${gone.name}?`} busy={remove.isPending} confirmLabel="Remove registry" danger error={remove.error && failure(remove.error)}

@@ -87,9 +87,11 @@ export interface ContactPointFormProps {
   leaveRef?: LeaveRef;
   /** The Monitoring tab the form is in: its other ways out ask while the form has changes. */
   tabId?: string;
+  /** The list no longer has it: someone else deleted it while this was open. */
+  gone?: boolean;
 }
 
-export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPointFormProps) {
+export function ContactPointForm({ initial, onDone, leaveRef, tabId, gone: goneProp = false }: ContactPointFormProps) {
   const ids = useId();
   const refresh = useRefreshAfterContactPoint();
   const reviews = useToolReviews();
@@ -102,7 +104,8 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   const base = baseRef.current;
   const [changedErr, setChangedErr] = useState<HttpError | null>(null);
   // Someone else deleted it while this form was open: the text stays, Save is off, Close works.
-  const [gone, setGone] = useState(false);
+  const [goneSaved, setGone] = useState(false);
+  const gone = goneSaved || goneProp;
   const [plain, setPlain] = useState<Plain>(start);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});

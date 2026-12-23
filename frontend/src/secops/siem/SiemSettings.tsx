@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Swap } from "../../design/Swap";
 import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
@@ -20,6 +21,7 @@ const FIELDS: Record<Kind, [string, string, boolean?, boolean?][]> = {
 
 /** `gone`: the destination was deleted by someone else while this was open; the typed text stays, saving is off. */
 function DestForm({ d, wazuh, gone: goneProp, onClose }: { d: Destination | null; wazuh: boolean; gone: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
   const add = useAddDest(), change = useChangeDest(), remove = useRemoveDest();
   const [kind, setKind] = useState<Kind>(d?.kind ?? (wazuh ? "wazuh" : "splunk")), [name, setName] = useState(d?.name ?? "");
   const [send, setSend] = useState(d?.send ?? { findings: true, audit: false }), [vals, setVals] = useState<Record<string, string>>({}), [replace, setReplace] = useState(false), [sure, setSure] = useState(false);
@@ -59,7 +61,7 @@ function DestForm({ d, wazuh, gone: goneProp, onClose }: { d: Destination | null
         <fieldset className={i.fs}><legend className={s.lbl}>What to send</legend>
           <label className={s.chk}><input type="checkbox" checked={send.findings} onChange={e => setSend({ ...send, findings: e.target.checked })} />Security findings</label>
           <label className={s.chk}><input type="checkbox" checked={send.audit} onChange={e => setSend({ ...send, audit: e.target.checked })} />OmniKrux audit log</label></fieldset>
-        <GoneNotice on={gone} onClose={onClose} />
+        <GoneNotice on={gone} onClose={() => { void qc.invalidateQueries({ queryKey: ["secops"] }); onClose(); }} />
         {err && !gone && <p className={s.err} role="alert">{failure(err)}</p>}
         <div className={i.foot}>
           {d && <button type="button" className="okx-btn" disabled={gone} onClick={() => { remove.reset(); setSure(true); }}>Remove destination</button>}

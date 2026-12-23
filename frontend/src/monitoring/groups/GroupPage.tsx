@@ -1,5 +1,6 @@
 import { useCan } from "../../api/useCan";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { markAlertForm } from "../alerts/rules/formSessions";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChangedNotice, GoneNotice, isChanged, isGone, useLastSeen } from "../../api/Changed";
 import { failure, HttpError } from "../../api/http";
@@ -31,17 +32,26 @@ function memberHealth(p: ProjectOut, health: Record<string, HealthOut> | undefin
 
 /** The panel behind Edit projects: tick the projects the group combines, then Save. */
 /** `gone`: someone else deleted the group while this was open; `onGone` closes the panel and leaves the page. */
-function EditProjects({ group, gone: goneProp, onDone, onGone }: { group: GroupOut; gone: boolean; onDone(): void; onGone(): void }) {
+function EditProjects({ group, tabId, gone: goneProp, onDone, onGone }: { group: GroupOut; tabId: string; gone: boolean; onDone(): void; onGone(): void }) {
   const client = useQueryClient();
   const projects = useProjects();
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(group.project_ids));
   // The list's stamp as it was when the panel opened (or last loaded): a background refresh never moves it.
   const [shown, setShown] = useState(group.version);
+  // The saved ticks as opened (or last loaded): what "typed something" is measured against, so a refresh by someone else's save is not a change of mine.
+  const [base, setBase] = useState(group.project_ids);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [deleted, setDeleted] = useState(false);
   const gone = deleted || goneProp;
   const first = useRef<HTMLFormElement>(null);
+  // Ticks that differ from the saved ones hold the tab (and keep this page even if the group is deleted meanwhile).
+  const formId = useId();
+  const changed = picked.size !== base.length || base.some((id) => !picked.has(id));
+  useEffect(() => {
+    markAlertForm(tabId, formId, changed ? { title: group.name, page: "group", id: group.id } : null);
+    return () => markAlertForm(tabId, formId, null);
+  }, [tabId, formId, changed, group.name, group.id]);
   const cancel = useRef<HTMLButtonElement>(null);
   // The first project, or Cancel when there are none to tick: the button that opened this is gone.
   useEffect(() => { (first.current?.querySelector("input") ?? cancel.current)?.focus(); }, [projects.data?.length]);
@@ -73,6 +83,7 @@ function EditProjects({ group, gone: goneProp, onDone, onGone }: { group: GroupO
     try {
       const now = await saved();
       setPicked(new Set(now.project_ids));
+      setBase(now.project_ids);
       setShown(now.version);
       setError(null);
     } catch (err) { if (isGone(err)) setDeleted(true); else setError(err); }
@@ -87,19 +98,22 @@ function EditProjects({ group, gone: goneProp, onDone, onGone }: { group: GroupO
     await save(version);
   };
 
+  // Once the group is gone, every way out (Close, Cancel, Escape) leaves the page: it has nothing left to show.
+  const closeGone = () => { markAlertForm(tabId, formId, null); void invalidateMonitoring(client); onGone(); };
+  const leave = gone ? closeGone : onDone;
   return (
-    <form ref={first} className={s.panel} onSubmit={(e) => e.preventDefault()} onKeyDown={escapeCloses(onDone, busy)}>
+    <form ref={first} className={s.panel} onSubmit={(e) => e.preventDefault()} onKeyDown={escapeCloses(leave, busy)}>
       {projects.isError && !projects.data && <p className={s.bad} role="alert">{failure(projects.error)}</p>}
       {projects.data && (
         <ProjectPicker projects={projects.data} picked={picked} legend="Pick the projects"
           onToggle={(id, on) => setPicked((cur) => { const next = new Set(cur); if (on) next.add(id); else next.delete(id); return next; })} />
       )}
       <ChangedNotice error={gone ? null : error} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
-      <GoneNotice on={gone} onClose={onGone} />
+      <GoneNotice on={gone} onClose={closeGone} />
       {error !== null && !isChanged(error) && <p className={s.bad} role="alert">{failure(error, "try again")}</p>}
       <div className={s.actions}>
         <button type="button" className={s.primary} aria-disabled={busy || gone || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
-        <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onDone(); }}>Cancel</button>
+        <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) leave(); }}>Cancel</button>
       </div>
     </form>
   );
@@ -119,6 +133,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
   const deleteButton = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
   const [editing, setEditing] = useState(false);
+  useEffect(() => setEditing(false), [id]); // another group in this tab never inherits an open panel
   const [review, setReview] = useState<GroupDeleteReviewOut | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -234,7 +249,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
             ))}
           </ul>
         )}
-        {editing ? <EditProjects group={group} gone={groupGone} onDone={() => setEditing(false)}
+        {editing ? <EditProjects key={group.id} group={group} tabId={tabId} gone={groupGone} onDone={() => setEditing(false)}
           onGone={() => { setEditing(false); if (leaveDeleted) leaveDeleted(); else nav.navigate(MONITORING_HOME, "replace"); }} /> : admin && (
           <button ref={editButton} type="button" className={s.secondary} onClick={() => setEditing(true)}>Edit projects</button>
         )}

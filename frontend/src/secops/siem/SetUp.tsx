@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import type { Plan } from "../../api/types";
@@ -13,6 +14,7 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
 /** `gone`: someone else unlinked it while this was open, so the typed text stays but saving is off. */
 export function LinkForm({ initial, gone: goneProp = false, onDone, onCancel }: { initial?: Link | null; gone?: boolean; onDone: () => void; onCancel?: () => void }) {
   const [v, setV] = useState({ manager_url: initial?.manager_url ?? "", manager_user: initial?.manager_user ?? "", manager_password: "", indexer_url: initial?.indexer_url ?? "", indexer_user: initial?.indexer_user ?? "", indexer_password: "", ca_pem: "", agent_address: initial?.agent_address ?? "" });
+  const qc = useQueryClient();
   const [base] = useState(initial); // as opened: a refresh behind the form never changes what counts as changed
   const test = useTestLink(), save = useSaveLink(), set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { test.reset(); setV({ ...v, [k]: e.target.value }); };
   const body = (): LinkBody => ({ ...v, ca_pem: v.ca_pem || undefined, agent_address: v.agent_address || undefined, manager_password: v.manager_password || undefined, indexer_password: v.indexer_password || undefined });
@@ -47,7 +49,7 @@ export function LinkForm({ initial, gone: goneProp = false, onDone, onCancel }: 
         <li>{r.manager.ok ? `API login and agents read: passed${r.manager.version ? ` (Wazuh ${r.manager.version})` : ""}` : `API login and agents read: failed. ${r.manager.error ?? ""}`}</li>
         <li>{r.indexer.ok ? "Alerts read: passed" : `Alerts read: failed. ${r.indexer.error ?? ""}`}</li></ul>}
       {!passed && filled && !r && <p className={s.tiny}>Link turns on after the checks pass.</p>}
-      <GoneNotice on={gone} onClose={onCancel ?? onDone} />
+      <GoneNotice on={gone} onClose={() => { void qc.invalidateQueries({ queryKey: ["secops"] }); (onCancel ?? onDone)(); }} />
       {(test.error || save.error) && !gone && <p className={s.err} role="alert">{failure(test.error ?? save.error)}</p>}
     </form>
   );

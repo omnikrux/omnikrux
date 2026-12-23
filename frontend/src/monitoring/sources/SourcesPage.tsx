@@ -313,7 +313,7 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
       {editing ? (
         <SourceForm key={source.id} mode="save" closeOnEscape tabId={tabId} page="source" pageId={source.id} initial={source} gone={sourceGone}
           onSaved={(done, info) => { clear(done.id); setSaved(info?.failedTest ? savedAfterFailedTest(done.name) : `Saved ${done.name}.`); setEditing(false); }}
-          onCancel={() => setEditing(false)} />
+          onCancel={() => { setEditing(false); if (sourceGone) nav.navigate({ page: "sources" }, "replace"); }} />
       ) : (
         <dl className={s.facts}>
           {byAddress ? (

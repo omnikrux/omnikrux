@@ -193,6 +193,8 @@ function PageView({ page, tree, sources, known, onHome }: {
   let gone = goneKind(view, tree.data, sources.data);
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
+  // An open form with typed text on this very item keeps its page: it shows its own deleted notice, and Close lets the page go.
+  if (gone && [...(alertFormMarks.get(page.tabId)?.values() ?? [])].some((m) => m.page === view.page && m.id === id)) gone = null;
   shownGone.current = gone ? key : null;
   if (gone) return <Gone key={key} what={gone} name={known} onHome={onHome} />;
   if ((need === "Admin" && !admin) || (need === "Operator" && !operator)) {
@@ -633,12 +635,12 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
     const { tabs: t, dispatchTabs: d } = latest.current;
     const from = t.active;
     const home = t.tabs.find((x) => x.id !== from && x.view.page === "home");
+    // What was open about the deleted item has nothing left to hold the tab for.
+    clearAlertForms(from);
     if (!home) {
       pageNavRef.current?.navigate(MONITORING_HOME, "replace");
       return;
     }
-    // What was open about the deleted item has nothing left to hold the tab for.
-    clearAlertForms(from);
     handOff();
     if (d({ type: "activateTab", id: home.id }) !== true) d({ type: "closeTab", id: from });
   }, [handOff]);

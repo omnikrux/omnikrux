@@ -156,6 +156,7 @@ function Finding({ id, operator, repoRows, from }: { id: string; operator: boole
 }
 
 function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean }) {
+  const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
   const add = useAddConnection();
   const change = useChangeConnection();
@@ -168,7 +169,7 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
         ? <ChangedNotice error={change.error} onLoad={() => change.reset()} busy={change.isPending} />
         : <p className={s.err} role="alert">{failure(change.error)}</p>)}
       <ConnectionsList conns={conns} admin={admin} busy={change.isPending || remove.isPending} writeError={writeError ? failure(writeError) : null} writeGone={isGone(change.error)}
-        onDialogClose={() => { change.reset(); remove.reset(); }} onRemove={(id, done) => remove.mutate(id, { onSuccess: done })}
+        onDialogClose={() => { change.reset(); remove.reset(); }} reread={() => void qc.invalidateQueries({ queryKey: ["secops"] })} onRemove={(id, done) => remove.mutate(id, { onSuccess: done })}
         onConnect={() => setAdding(true)} onChange={(b, done) => change.mutate(b, { onSuccess: done })} />
       {adding && admin && <ConnectForm busy={add.isPending} error={add.error ? failure(add.error) : null} onCancel={() => { add.reset(); setAdding(false); }} onSave={b => add.mutate(b, { onSuccess: () => setAdding(false) })} />}
       <Registries admin={admin} />
@@ -177,14 +178,14 @@ function ConnectionsPage({ conns, admin }: { conns: ConnApi[]; admin: boolean })
 }
 
 type Change = { id: string; name?: string; token?: string; mode?: "all" | "chosen"; excluded?: string[]; chosen?: string[]; version?: string };
-function ConnectionsList({ conns, admin, busy, writeError, writeGone, onConnect, onChange, onRemove, onDialogClose }: { conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; writeGone: boolean; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
+function ConnectionsList({ conns, admin, busy, writeError, writeGone, onConnect, onChange, onRemove, onDialogClose, reread }: { reread: () => void; conns: ConnApi[]; admin: boolean; busy: boolean; writeError: string | null; writeGone: boolean; onConnect: () => void; onChange: (c: Change, done?: () => void) => void; onRemove: (id: string, done: () => void) => void; onDialogClose: () => void }) {
   // Repos to tick come from the connection's own list; one query per connection in Chosen mode.
   const lists = useConnectionRepos(conns);
   const views = conns.map((c, i) => toConnection(c, lists[i]?.data ?? []));
   const stamp = (id: string) => conns.find(x => x.id === id)?.version;
   return (
     <Connections connections={views} canEdit={admin} busy={busy} onConnect={onConnect}
-      writeError={writeError} writeGone={writeGone} onRemove={onRemove} onDialogClose={onDialogClose} onEdit={(id, b, done) => onChange({ id, ...b }, done)}
+      writeError={writeError} writeGone={writeGone} onRemove={onRemove} onDialogClose={onDialogClose} reread={reread} onEdit={(id, b, done) => onChange({ id, ...b }, done)}
       onMode={(id, mode) => onChange({ id, mode, version: stamp(id) })} onExclude={(id, excluded, done) => onChange({ id, excluded, version: stamp(id) }, done)}
       onChoose={(id, repo, on) => { const c = conns.find(x => x.id === id)!; onChange({ id, chosen: on ? [...c.chosen, repo] : c.chosen.filter(x => x !== repo), version: c.version }); }} />
   );

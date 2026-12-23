@@ -335,7 +335,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
         )}
       </div>
 
-      <GoneNotice on={gone} onClose={onCancel} />
+      <GoneNotice on={gone} onClose={() => { void invalidateMonitoring(client); onCancel(); }} />
       {error && <p className={s.error} role="alert">{error}</p>}
       {result && <p className={result.ok ? s.ok : s.error} role="status">{result.text}</p>}
       {result?.same && <p className={s.hint}>{sameGrafanaWords(result.same)}</p>}

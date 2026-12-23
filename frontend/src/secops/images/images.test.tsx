@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../../api/http";
@@ -8,6 +9,7 @@ import { ImagePage } from "./ImagePage";
 import { ImagesPage } from "./ImagesPage";
 import type { ImagesView } from "./model";
 import { RegistryForm } from "./RegistryForm";
+import { Registries } from "./screens";
 import { SigningSettings } from "./SigningSettings";
 import { WherePage } from "./WherePage";
 
@@ -198,5 +200,28 @@ describe("RegistryForm, deleted by someone else", () => {
     expect(onSave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("Registries, dropped by the list while the form has text", () => {
+  it("keeps the form and the text, turns Save off, and Close works", async () => {
+    let list = [{ id: "r1", kind: "harbor", name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci", mode: "all" }];
+    const imageList = { rows: [], gaps: [] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const body = String(url).includes("/registries") ? { registries: list } : imageList;
+      return { ok: true, status: 200, json: async () => body } as Response;
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Registries admin /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit registry acme" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "acme two" } });
+    list = [];
+    await act(async () => { await client.invalidateQueries(); });
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("acme two");
+    expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

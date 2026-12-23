@@ -17,21 +17,24 @@ type Props = {
   writeGone?: boolean; // the last change found its connection deleted by someone else
   writeError?: string | null; // why the last change did not go through, shown in the open dialog
   onDialogClose?: () => void;
+  reread?: () => void; // closing a deleted connection reads the lists again
 };
 
 // `gone`: deleted by someone else while its Edit window was open; `typed` and `release` keep and drop that open card.
-type CardProps = { c: ConnectionView; canEdit: boolean; busy?: boolean; gone?: boolean; typed?: () => void; release?: () => void } & Pick<Props, "onMode" | "onExclude" | "onChoose" | "onEdit" | "onRemove" | "writeError" | "writeGone" | "onDialogClose">;
+type CardProps = { c: ConnectionView; canEdit: boolean; busy?: boolean; gone?: boolean; typed?: () => void; release?: () => void } & Pick<Props, "onMode" | "onExclude" | "onChoose" | "onEdit" | "onRemove" | "writeError" | "writeGone" | "onDialogClose" | "reread">;
 
-function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, onMode, onExclude, onChoose, onEdit, onRemove, writeError, writeGone, onDialogClose }: CardProps) {
+function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, onMode, onExclude, onChoose, onEdit, onRemove, writeError, writeGone, onDialogClose, reread }: CardProps) {
   const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
   const [name, setName] = useState(c.label);
   const [token, setToken] = useState("");
-  const close = () => { setDialog(null); setToken(""); onDialogClose?.(); release?.(); };
+  // Closing a dialog keeps the card held while an exclude is still typed (the Edit button marked it typed, the box may too).
+  const close = () => { setDialog(null); setToken(""); onDialogClose?.(); if (gone || !draft.trim()) release?.(); };
   const canEdit = editor && !busy && !gone;
   const deleted = gone || (dialog === "edit" && !!writeGone);
   const [draft, setDraft] = useState("");
   const bad = !!draft.trim() && !/^[^\s/]+\/\S+$/.test(draft.trim()); // owner/name, or group/sub/name
-  const add = () => { const v = draft.trim(); if (!v || bad) return; if (c.excludes.includes(v)) setDraft(""); else onExclude(c.id, [...c.excludes, v], () => setDraft("")); }; // cleared only once saved: a refused one stays to fix or copy
+  const clear = () => { setDraft(""); if (dialog !== "edit") release?.(); }; // nothing typed left to protect
+  const add = () => { const v = draft.trim(); if (!v || bad || gone) return; if (c.excludes.includes(v)) clear(); else onExclude(c.id, [...c.excludes, v], clear); }; // cleared only once saved: a refused one stays to fix or copy
   return (
     <div className={s.card}>
       <div className={s.head}>
@@ -51,10 +54,10 @@ function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, 
             {c.excludes.length === 0 && <span className={s.tiny} style={{ margin: 0 }}>Nothing excluded. New repos are read on the next scan.</span>}
             {c.excludes.map(x => <span key={x} className={s.ex}>{x}{canEdit && <button aria-label={`Remove exclude ${x}`} onClick={() => onExclude(c.id, c.excludes.filter(e => e !== x))}>&times;</button>}</span>)}
           </div>
-          {canEdit && (
+          {(canEdit || (gone && draft)) && (
             <form className={s.excl} style={{ marginTop: 8 }} onSubmit={e => { e.preventDefault(); add(); }}>
-              <input className="okx-input" title="owner/name, like acme/api" placeholder="owner/name, like acme/api" aria-label="Exclude a repo, as owner/name" value={draft} onChange={e => setDraft(e.target.value)} />
-              <button type="submit" className="okx-btn okx-btn--sm" disabled={!draft.trim() || bad}>+ Add exclude</button>
+              <input className="okx-input" title="owner/name, like acme/api" placeholder="owner/name, like acme/api" aria-label="Exclude a repo, as owner/name" value={draft} onChange={e => { setDraft(e.target.value); if (e.target.value.trim()) typed?.(); else if (dialog !== "edit") release?.(); }} />
+              <button type="submit" className="okx-btn okx-btn--sm" disabled={!draft.trim() || bad || gone}>+ Add exclude</button>
               {bad && <span className={s.tiny} role="status" style={{ margin: 0 }}>Write it as owner/name.</span>}
             </form>
           )}
@@ -68,6 +71,8 @@ function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, 
         </div>
       )}
       <small className={s.tiny} style={{ margin: 0 }}>Reads: {c.reads}</small>
+      {gone && dialog === null && <GoneNotice on onClose={() => { reread?.(); close(); }} />}
+      {/* a Remove that went through drops the card with its dialog: nothing left to keep */}
       {editor && <div className={s.chips}>
         <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Edit connection ${c.label}`} onClick={() => { setName(c.label); onDialogClose?.(); typed?.(); setDialog("edit"); }}>Edit</button>
         <button className="okx-btn okx-btn--sm" disabled={busy} aria-label={`Remove connection ${c.label}`} onClick={() => { onDialogClose?.(); setDialog("remove"); }}>Remove</button>
@@ -76,7 +81,7 @@ function Card({ c, canEdit: editor, busy = false, gone = false, typed, release, 
         <form onSubmit={e => { e.preventDefault(); if (name.trim() && !deleted) onEdit(c.id, { name: name.trim(), ...(token.trim() && { token: token.trim() }) }, close); }}>
           <label className={s.lbl}>Name<input className="okx-input" value={name} onChange={e => setName(e.target.value)} /></label>
           <label className={s.lbl}>New access token<input className="okx-input" type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} placeholder="Leave empty to keep the current one" /></label>
-          <GoneNotice on={deleted} onClose={close} />
+          <GoneNotice on={deleted} onClose={() => { reread?.(); close(); }} />
           {writeError && !deleted && <p className={s.err} role="alert">{writeError}</p>}
           <div className={s.chips}><button type="submit" className="okx-btn okx-btn--primary" disabled={!name.trim() || busy || deleted}>Save</button>
             <button type="button" className="okx-btn" onClick={close}>Cancel</button></div>

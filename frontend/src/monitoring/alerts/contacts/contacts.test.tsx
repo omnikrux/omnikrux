@@ -490,4 +490,19 @@ describe("contact points sent from an Alertmanager OmniKrux installed", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByLabelText("To")).toBeNull());
   });
+
+  it("a contact point the list drops while its form has text keeps the form, turns Save off, and Close works", async () => {
+    const user = userEvent.setup();
+    const mail = point({ id: "c2", name: "Mail", type: "email", settings: { host: "mail.example.test", port: 587, security: "starttls", from_address: "o@example.test", to: ["a@example.test"] }, secrets_set: [], version: "v1" });
+    const { api, app } = open({ contactPoints: [mail] });
+    await user.click(await screen.findByRole("button", { name: "Edit Mail" }));
+    await user.type(screen.getByLabelText("To"), ", b@example.test");
+    api.state.contactPoints = [];
+    await act(async () => { await app.client.invalidateQueries(); });
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByLabelText("To") as HTMLInputElement).value).toBe("a@example.test, b@example.test");
+    expect(screen.getByRole("button", { name: "Save contact point" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByLabelText("To")).toBeNull());
+  });
 });
