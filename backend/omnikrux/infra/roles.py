@@ -109,6 +109,13 @@ OPERATOR_WRITES = frozenset(
         "/agents/{agent_plan_id}/apply",
         "/agents/{agent_plan_id}/approve",
         "/agents/{agent_plan_id}/reject",
+        # The assistant's dry runs: the write's own role, since they run its checks (X170).
+        "/refresh/plan",
+        "/drift/check/plan",
+        "/drift/decisions/{decision_id}/plan",
+        "/grade/findings/{finding_id}/dismiss/plan",
+        "/grade/findings/{finding_id}/reopen/plan",
+        "/environments/{environment_id}/plans/plan",
     ]
 )
 

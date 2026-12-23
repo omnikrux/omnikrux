@@ -13,11 +13,39 @@ def _get_paths(app) -> set[str]:
 
 def test_the_pack_is_valid_and_every_tool_is_a_get_route_of_the_app(infra):
     pack = validate_pack(PACK)
-    assert pack.changes == []
     served = _get_paths(infra.app)
     for tool in pack.tools:
         assert re.sub(r"\{[^}]+\}", "{}", tool.path) in served, tool.path
-        assert tool.shape.coverage or tool.name in {"cloud_resource", "cloud_coverage"}
+        assert tool.shape.coverage or tool.name not in {
+            "cloud_overview",
+            "cloud_inventory",
+            "cloud_search",
+        }
+
+
+def test_every_change_is_a_plan_step_and_never_reaches_a_cloud_account(infra):
+    pack = validate_pack(PACK)
+    posts = {
+        re.sub(r"\{[^}]+\}", "{}", p)
+        for p, ops in infra.app.openapi()["paths"].items()
+        if "post" in ops
+    }
+    assert {c.kind for c in pack.changes} == {
+        "cloud_refresh",
+        "cloud_drift_check",
+        "cloud_drift_decision",
+        "cloud_finding_dismiss",
+        "cloud_finding_reopen",
+        "cloud_plan_start",
+    }
+    for change in pack.changes:
+        assert re.sub(r"\{[^}]+\}", "{}", change.plan.path) in posts, change.plan.path
+        assert re.sub(r"\{[^}]+\}", "{}", change.apply.path) in posts, change.apply.path
+        assert not change.destructive
+        # a plan is started, never applied, approved, rejected or cancelled
+        assert not re.search(r"apply|approve|reject|cancel|reveal", change.apply.path)
+    decision = next(c for c in pack.changes if c.kind == "cloud_drift_decision")
+    assert decision.args_schema.properties["choice"]["enum"] == ["accept", "expect"]
 
 
 async def test_the_pack_is_served_and_cross_account_answers_carry_partial(infra):

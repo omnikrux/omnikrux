@@ -55,6 +55,14 @@ PLANS = {
         "/api/monitoring/alerts/rules/{id}/delete/plan",
         "/api/monitoring/alerts/silences/{kind}/{id}/end/plan",
     },
+    "infra": {
+        "/api/infra/refresh/plan",
+        "/api/infra/drift/check/plan",
+        "/api/infra/drift/decisions/{decision_id}/plan",
+        "/api/infra/grade/findings/{finding_id}/dismiss/plan",
+        "/api/infra/grade/findings/{finding_id}/reopen/plan",
+        "/api/infra/environments/{environment_id}/plans/plan",
+    },
     "calendar": {
         "/api/calendar/tasks/plan",
         "/api/calendar/tasks/{task_id}/plan",

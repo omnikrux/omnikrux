@@ -28,6 +28,7 @@ from omnikrux.infra import (
     access,
     agents,
     approvals,
+    assistant_plan,
     audit_events,
     debug,
     drift,
@@ -168,6 +169,7 @@ def create_app(
 
     app.include_router(api_v1.router)  # before the UI routes: none may shadow /v1
     app.include_router(router)
+    app.include_router(assistant_plan.router)
     app.include_router(grade.internal)
     app.include_router(hub_share.internal)
     app.include_router(access.internal)
