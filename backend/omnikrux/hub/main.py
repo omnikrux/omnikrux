@@ -29,7 +29,7 @@ from omnikrux.cloud.store import CloudAccountStore
 from omnikrux.cloud.tokens import CloudServices, TokenBroker
 from omnikrux.clusters.api import router as clusters_router
 from omnikrux.clusters.registry import ClusterRegistry
-from omnikrux.config import Settings, join_key_problem, load_settings
+from omnikrux.config import Settings, join_key_problem, load_settings, missing_join_keys
 from omnikrux.db import HUB_CHAIN, init_db, make_engine, make_sessionmaker
 from omnikrux.hub import INTERNAL_PORT, KNOWN_APPS
 from omnikrux.hub.accounts.routes import internal as accounts_internal
@@ -141,6 +141,8 @@ def create_app(
         settings = load_settings()
     if problem := join_key_problem(settings):
         raise SystemExit(f"OmniKrux can't start: {problem}")
+    if note := missing_join_keys(settings):
+        log.warning(note)
     try:
         endpoints = settings.endpoints
         if settings.cloud_discovery_seconds < 60:

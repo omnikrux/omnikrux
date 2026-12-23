@@ -8,7 +8,7 @@
 #   docker compose --profile compliance up -d   the hub and Compliance only
 #   docker compose --profile secops up -d       the hub and Security only
 #   docker compose --profile assistant up -d    the hub and the Assistant only
-# Needs one join key per app in a .env file next to this one (see the README):
+# Needs a join key for each app you start, in a .env file next to this one (see the README):
 # OMNIKRUX_JOIN_KEY_KUBERNETES, _MONITORING, _EMAIL, _CALENDAR, _INFRA, _COMPLIANCE, _SECOPS and _ASSISTANT, each different.
 # Only the hub's port is published; the apps are reached through it. At first start the hub
 # logs a setup code (docker compose logs hub) that creates the first administrator in the
@@ -41,16 +41,17 @@ x-app: &app
   extra_hosts:
     - host.docker.internal:127.0.0.1
 
-# Every key is required whatever the profile: compose checks them all.
+# A key may be empty: the hub then starts without that app, and an app with an empty key
+# stops at start and says which variable to set.
 x-keys:
-  kubernetes: &key-kubernetes "${OMNIKRUX_JOIN_KEY_KUBERNETES:?Set OMNIKRUX_JOIN_KEY_KUBERNETES in .env (openssl rand -hex 32)}"
-  monitoring: &key-monitoring "${OMNIKRUX_JOIN_KEY_MONITORING:?Set OMNIKRUX_JOIN_KEY_MONITORING in .env (openssl rand -hex 32)}"
-  email: &key-email "${OMNIKRUX_JOIN_KEY_EMAIL:?Set OMNIKRUX_JOIN_KEY_EMAIL in .env (openssl rand -hex 32)}"
-  calendar: &key-calendar "${OMNIKRUX_JOIN_KEY_CALENDAR:?Set OMNIKRUX_JOIN_KEY_CALENDAR in .env (openssl rand -hex 32)}"
-  infra: &key-infra "${OMNIKRUX_JOIN_KEY_INFRA:?Set OMNIKRUX_JOIN_KEY_INFRA in .env (openssl rand -hex 32)}"
-  compliance: &key-compliance "${OMNIKRUX_JOIN_KEY_COMPLIANCE:?Set OMNIKRUX_JOIN_KEY_COMPLIANCE in .env (openssl rand -hex 32)}"
-  secops: &key-secops "${OMNIKRUX_JOIN_KEY_SECOPS:?Set OMNIKRUX_JOIN_KEY_SECOPS in .env (openssl rand -hex 32)}"
-  assistant: &key-assistant "${OMNIKRUX_JOIN_KEY_ASSISTANT:?Set OMNIKRUX_JOIN_KEY_ASSISTANT in .env (openssl rand -hex 32)}"
+  kubernetes: &key-kubernetes "${OMNIKRUX_JOIN_KEY_KUBERNETES:-}"
+  monitoring: &key-monitoring "${OMNIKRUX_JOIN_KEY_MONITORING:-}"
+  email: &key-email "${OMNIKRUX_JOIN_KEY_EMAIL:-}"
+  calendar: &key-calendar "${OMNIKRUX_JOIN_KEY_CALENDAR:-}"
+  infra: &key-infra "${OMNIKRUX_JOIN_KEY_INFRA:-}"
+  compliance: &key-compliance "${OMNIKRUX_JOIN_KEY_COMPLIANCE:-}"
+  secops: &key-secops "${OMNIKRUX_JOIN_KEY_SECOPS:-}"
+  assistant: &key-assistant "${OMNIKRUX_JOIN_KEY_ASSISTANT:-}"
 
 services:
   hub:

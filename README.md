@@ -9,9 +9,9 @@
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, your clusters and the audit log, and each app (Kubernetes, Monitoring) runs in its own container next to it. Point it at your kubeconfig and cloud logins, and it shows every cluster in one place: what is running, what is failing, its logs and metrics, and safe ways to change it.
+OmniKrux is a web console for your infrastructure that runs on your own machine or in a cluster. A small hub holds the shell, sign-in, Today and the audit log, and each app (Kubernetes, Monitoring, Email, Calendar, Cloud, Compliance, Security and the Assistant) runs in its own container next to it. Install only the apps you want. Point it at your kubeconfig, cloud logins and mail accounts, and it shows what needs someone in one place, with safe ways to change it.
 
-> **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Roles inside each app are still coming: anyone with access to an app can change things in it, so give app access only to people you trust with it.
+> **Early alpha.** Sign in with your single sign-on provider, or with the break-glass administrator created from the setup code in the log at first start. Each person gets a role on each app: Admin, Operator (changes things), Viewer (looks), Auditor (reads the audit trail), and Member (Compliance only). Give Operator and Admin only to people you trust with that app.
 
 ## What it does
 
@@ -19,7 +19,13 @@ OmniKrux is a web console for your infrastructure that runs on your own machine 
 | --- | --- |
 | **Kubernetes** | Every cluster and every kind, custom resources included. Live logs, shells, port-forwards, CPU and memory. Changes (edit, scale, restart, roll back, drain, delete) are shown as a diff first and run only after you confirm. |
 | **Monitoring** | Connects to the Prometheus and Loki you already run. Ready-made views, your own dashboards, Explore for metrics and logs, and alerts. Imports dashboards from a file or straight from Grafana. |
-| **Cloud accounts** | Connects Azure, AWS, Google Cloud, Oracle Cloud, Hetzner and DigitalOcean, and finds the Kubernetes clusters of the first four for you. |
+| **Email** | Your own mail accounts: read, search, write and send, with invites that reach Calendar. |
+| **Calendar** | Meetings, tasks and on call, with freezes that Kubernetes and Monitoring respect. |
+| **Cloud** | Connects Azure, AWS, Google Cloud, Oracle Cloud, Hetzner and DigitalOcean, grades their security, and finds the Kubernetes clusters of the first four for you. |
+| **Compliance** | Checks your setup against ISO 27001 and SOC 2 controls and tracks the work. It helps you meet controls; it does not certify anything. |
+| **Security** | Findings from your clusters and accounts in one list. |
+| **Assistant** | Answers questions about what the other apps show, using a model you choose. |
+| **Today** | One page across the apps you installed: what needs attention, what changed, your work. |
 | **Audit** | A record of every change, shell and secret reveal, with how it ended. |
 
 Everything works from the keyboard: `Ctrl K` opens commands, `:` jumps to a kind, `?` lists every shortcut.
@@ -46,9 +52,11 @@ git clone https://github.com/omnikrux/omnikrux.git; cd omnikrux
 "KUBERNETES","MONITORING","EMAIL","CALENDAR","INFRA","COMPLIANCE","SECOPS","ASSISTANT" | ForEach-Object { "OMNIKRUX_JOIN_KEY_$_=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))" } | Out-File -Encoding ascii .env
 ```
 
-Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with these eight lines. Compose stops and names the missing key until you do.
+You only need a key for each app you start; the one-line loop above makes all eight, which is the easy way. The hub runs with any of them, or none. An app with no key stops at start and its log says which one to set (`docker compose logs <app>`); a missing key never stops the hub. The hub logs the apps that have no key. Cloud's key is `INFRA` and Security's is `SECOPS`.
 
-Upgrading an install that already has its own join keys: add the lines it is missing, `OMNIKRUX_JOIN_KEY_COMPLIANCE`, `OMNIKRUX_JOIN_KEY_SECOPS` or `OMNIKRUX_JOIN_KEY_ASSISTANT`, each with a new key of its own, before the hub starts again. Cloud's key is `INFRA` and Security's is `SECOPS`.
+Upgrading from a single `OMNIKRUX_JOIN_KEY`: replace it with one line per app you run. The hub then refuses that single key and says so.
+
+Upgrading an install that already has its own join keys: for an app you add later (`COMPLIANCE`, `SECOPS`, `ASSISTANT`), add its line with a new key of its own. That app waits until you do.
 
 **2. Build and start it**
 
@@ -56,7 +64,9 @@ Upgrading an install that already has its own join keys: add the lines it is mis
 docker compose --profile all up -d --build
 ```
 
-The first build takes a few minutes. Pick the apps with the profile: `all`, or any of `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security) and `assistant`. The hub is always started. To change the choice later, run the command again with another profile and `--remove-orphans`.
+The first build takes a few minutes. Pick the apps with the profile: `all`, or any of `kubernetes`, `monitoring`, `email`, `calendar`, `infra` (Cloud), `compliance`, `secops` (Security) and `assistant`. The hub is always started. The hub alone is `docker compose up -d hub`, and you can add apps later, for example `docker compose --profile email --profile calendar up -d`.
+
+To drop an app: `docker compose stop <app>`, then `docker compose rm -f <app>`, then remove its entry in Settings, Apps and versions. Running again with fewer profiles does not remove a running app, and `--remove-orphans` does not either.
 
 **3. Open http://localhost:8080**
 
@@ -77,7 +87,7 @@ helm install omnikrux deploy/helm/omnikrux -n omnikrux --create-namespace --set 
 kubectl -n omnikrux port-forward svc/omnikrux-omnikrux-hub 8080:8080
 ```
 
-The chart expects the three images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image` and `monitoring.image`). Port-forwards made from the console stay inside the pod in this setup.
+The chart has an image for the hub and one for each of the eight apps. It expects the hub's and the enabled apps' images in a registry your cluster can pull from (set `hub.image`, `kubernetes.image`, `monitoring.image` and so on). Only `kubernetes` and `monitoring` are on by default; turn another on with `--set <app>.enabled=true`. Port-forwards made from the console stay inside the pod in this setup.
 
 ## Good to know
 
