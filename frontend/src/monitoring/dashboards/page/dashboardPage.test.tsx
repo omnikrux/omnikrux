@@ -1064,7 +1064,7 @@ describe("A copy of a ready-made view", () => {
 describe("A dashboard whose sources are gone", () => {
   const BANNER = "No source of this dashboard answers, so its panels can't be read.";
   const PAUSED = "Paused while no source answers.";
-  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const GONE = "Can't reach kind-gone, so it can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
   const down = { error: { code: "unreachable" as const, message: GONE }, status: 502 };
   const doc = () => spec("Cluster overview", [
     panel("p-1", "CPU", "cpu", { x: 0, y: 0, w: 12 }),
@@ -1262,7 +1262,7 @@ describe("A dashboard whose sources are gone", () => {
 describe("A dashboard whose sources are gone, fix round 1", () => {
   const BANNER = "No source of this dashboard answers, so its panels can't be read.";
   const PAUSED = "Paused while no source answers.";
-  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const GONE = "Can't reach kind-gone, so it can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
   const down = { error: { code: "unreachable" as const, message: GONE }, status: 502 };
   const allDown = new Proxy({} as never, { get: () => down });
   const banner = () => screen.getByText(BANNER).closest("[data-sources-down]") as HTMLElement;

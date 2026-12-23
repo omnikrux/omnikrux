@@ -569,7 +569,7 @@ class ClusterServiceTransport:
                     exc,
                     info.name,
                     f"reach {name}",
-                    unreachable=messages.SOURCE_CLUSTER_DOWN.format(cluster=info.name, name=name),
+                    unreachable=messages.SOURCE_CLUSTER_DOWN.format(cluster=info.name),
                 )
             )
             raise SourceUnreachable("unreachable", message) from None

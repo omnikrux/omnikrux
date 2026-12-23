@@ -35,7 +35,7 @@ CLUSTER_UNREACHABLE = (
 
 
 SOURCE_CLUSTER_DOWN = (
-    "Can't reach {cluster}, so {name} can't be read. Check that the cluster is running. "
+    "Can't reach {cluster}, so it can't be read. Check that the cluster is running. "
     + GONE_FOR_GOOD
 )
 

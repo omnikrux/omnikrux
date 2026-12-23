@@ -61,7 +61,7 @@ function sourceChoices(owner: Owner | null, projects: readonly ProjectOut[], fir
   if (owner.kind === "group") return QUERYABLE.map((type) => ({ pick: { type, id: null }, label: `Each project's ${SOURCE_WORDS[type]} source` }));
   const project = projects.find((p) => p.id === owner.id);
   const links = (project?.links ?? []).filter((l): l is typeof l & { source_type: SourceType } => QUERYABLE.includes(l.source_type as SourceType));
-  const named = links.map((l) => ({ pick: { type: l.source_type, id: l.source_id } as SourcePick, label: `${l.source_name} (${SOURCE_WORDS[l.source_type]})` }));
+  const named = links.map((l) => ({ pick: { type: l.source_type, id: l.source_id } as SourcePick, label: l.source_name.toLowerCase().includes(l.source_type) ? l.source_name : `${l.source_name} (${SOURCE_WORDS[l.source_type]})` }));
   if (!first) return named;
   const now = links.find((l) => l.source_type === first);
   return [{ pick: { type: first, id: null }, label: firstSourceWords(first, now?.source_name ?? null) }, ...named];

@@ -37,7 +37,7 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
   return (
     <>
       <Head title="Images" action={<span className={s.chips}><button className="okx-btn okx-btn--sm" onClick={onConnect}>Add a registry</button>{whereBtn}</span>}>Running images from each cluster's Trivy Operator reports, and registry images that are not deployed yet.</Head>
-      {view.databaseNote && <p className={s.tiny} role="status">{view.databaseNote}</p>}
+      {view.databaseNote && <p className={`${s.tiny} ${i.dbnote}`} role="status">{view.databaseNote}</p>}
       <div className={i.boxes}>
         <div className={s.box}><h3>Clusters read</h3><p className={s.tiny}>{view.clustersRead}</p></div>
         <div className={s.box}><h3>Registries read</h3><p className={s.tiny}>{view.registriesRead} ECR comes later through the Cloud app.</p></div>
@@ -59,7 +59,7 @@ export function ImagesPage({ view, onOpen, onWhere, onConnect }: { view: ImagesV
             <tbody>
               {rows.map(r => (
                 <tr key={r.id} onClick={() => onOpen(r.id)}>
-                  <td><div className={i.imgn}><button className={s.link} onClick={e => { e.stopPropagation(); onOpen(r.id); }}><b>{r.image}</b></button><small>{r.digest}</small><span className={s.nr}>{where(r)} <SigBadge v={r.sig} /></span></div></td>
+                  <td><div className={i.imgn}><button className={s.link} onClick={e => { e.stopPropagation(); onOpen(r.id); }}><b>{r.image}</b></button><small>{r.digest}</small><span className={s.nr}>{where(r)} <span className={`okx-badge okx-badge--${SIGNATURE[r.sig][0]}`}>{r.sig === "not_checked" ? "Signature not checked" : SIGNATURE[r.sig][1]}</span></span></div></td>
                   <td className={s.hm}>{where(r)}</td>
                   {KEYS.map(k => <Num key={k} n={r.counts ? r.counts[k] : null} k={k} />)}
                   <td className={`${i.num} ${s.hm}`}>{r.counts ? `${r.fixable} of ${total(r)}` : <span className={i.dim}>-</span>}</td>

@@ -11,8 +11,9 @@ const falcoRow = { key: "falco:c1", source: "falco", place: "prod-1", state: "no
 let items: object[] = [];
 let calls: string[] = [];
 let urls: string[] = [];
+let failing = "";
 beforeEach(() => {
-  items = [det, low]; calls = []; urls = [];
+  items = [det, low]; calls = []; urls = []; failing = "";
   grantsFixture.current = [{ app: "secops", role: "admin", scope: {} }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
@@ -26,6 +27,7 @@ beforeEach(() => {
       "PUT /api/secops/detections/rules/det.night": {},
       "GET /api/secops/detections/sources": [{ key: "omnikrux", source: "omnikrux", place: "OmniKrux", state: "ok", last_read_at: "2026-12-15T03:00:00Z", error: null }, falcoRow],
     };
+    if (failing && url.includes(failing) && init?.method === "POST") return { ok: false, status: 500, json: async () => ({ detail: "Disk full." }) } as Response;
     return { ok: true, status: 200, json: async () => body[key] ?? {} } as Response;
   }));
 });
@@ -65,8 +67,36 @@ describe("DetectionsScreen", () => {
       : real(url, init));
     show();
     expect(await screen.findByText("1 of 2 sources read, 1 could not be read")).toBeTruthy();
-    expect(screen.getByText("The cluster did not answer.")).toBeTruthy();
+    expect(screen.queryByText("The cluster did not answer.")).toBeNull();
     expect(await screen.findByText("Nothing matched in what was read")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See which, under Sources" }));
+    expect(await screen.findAllByText("The cluster did not answer.")).toHaveLength(1);
+  });
+  it("shows the same detection found again as one row with a count and changes all of them", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }];
+    show();
+    expect(await screen.findAllByText("Shell opened in a container")).toHaveLength(1);
+    expect(screen.getByText("Found 2 times, newest shown")).toBeTruthy();
+    fireEvent.click(screen.getByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Mark as looked at"));
+    await vi.waitFor(() => expect(calls.filter(c => c.endsWith("/state"))).toHaveLength(2));
+  });
+  it("says how many of a group were changed when one write fails, and keeps the row open", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z" }, { ...det, id: "d4", time: "2026-12-15T02:06:00Z", finding_id: null }];
+    failing = "/d3/state";
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    fireEvent.click(await screen.findByText("Dismiss"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/2 of 3 were dismissed\. 1 were not: .*Try again\./);
+    expect(screen.getByRole("button", { name: /Mark as looked at/ })).toBeTruthy();
+  });
+  it("lists every time of a group and opens one event's own fields", async () => {
+    items = [det, { ...det, id: "d3", time: "2026-12-15T02:08:00Z", finding_id: null }];
+    show();
+    fireEvent.click(await screen.findByText("Shell opened in a container"));
+    const one = await screen.findByRole("button", { name: /^.*Dec.*$/ , pressed: false });
+    fireEvent.click(one);
+    await vi.waitFor(() => expect(calls).toContain("GET /api/secops/detections/d3"));
   });
   it("turns a rule off for an admin and keeps the switch read only for others", async () => {
     show();

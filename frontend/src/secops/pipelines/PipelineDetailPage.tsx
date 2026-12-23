@@ -48,7 +48,7 @@ export function PipelineDetailPage({ data: d, onBack, onFinding }: DetailProps) 
         <section className={s.island} aria-labelledby="pd-flaky">
           <h2 id="pd-flaky">Flaky jobs</h2>
           {d.flaky_jobs.length === 0 ? <p className={s.muted}>No job passed on a rerun of the same commit.</p> : (
-            <ul className={s.list}>{d.flaky_jobs.map((j) => <li key={j.job}>{j.job}: {j.times} times</li>)}</ul>
+            <ul className={s.list}>{d.flaky_jobs.map((j) => <li key={j.job}>{j.job}: failed {j.times} {j.times === 1 ? "time" : "times"}</li>)}</ul>
           )}
         </section>
         <section className={s.island} aria-labelledby="pd-find">
