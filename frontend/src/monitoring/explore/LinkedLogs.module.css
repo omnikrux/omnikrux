@@ -89,6 +89,11 @@
 }
 
 /* The window line: what the list holds, and Show all while a window is chosen. */
+.windowRow:not(:has(.windowText:not(:empty), .loading, .showAll)) {
+  min-height: 0;
+  margin: 0;
+}
+
 .windowRow {
   display: flex;
   flex-wrap: wrap;

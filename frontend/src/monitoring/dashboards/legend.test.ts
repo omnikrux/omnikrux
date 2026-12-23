@@ -43,6 +43,8 @@ describe("seriesNames", () => {
     // A lone series keeps the style it had among its siblings.
     expect(seriesNames([{ namespace: "demo" }])).toEqual(["demo"]);
     expect(seriesNames([{ code: "200" }])).toEqual([""]);
+    // A series without the telling label says so, not the empty text.
+    expect(seriesNames([{ namespace: "a" }, {}])).toEqual(["a", "no namespace"]);
     // A number alone reads as nothing: other labels keep their name.
     expect(seriesNames([{ code: "200" }, { code: "500" }])).toEqual(["code=200", "code=500"]);
     // Two or more labels keep k=v.

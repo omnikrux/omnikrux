@@ -8,7 +8,7 @@ import type { PanelSpec } from "../dashboards/schema";
 import BarChart from "./BarChart";
 import type { AlertBand, ChartMark, ChartRange } from "./drawTimeSeries";
 import GaugeChart from "./GaugeChart";
-import LogsChart from "./LogsChart";
+import LogsChart, { type LogsChartProps } from "./LogsChart";
 import StatChart from "./StatChart";
 import TableChart from "./TableChart";
 import TimeSeriesChart from "./TimeSeriesChart";
@@ -38,6 +38,11 @@ export interface ChartViewProps {
   onContentHeight?: (px: number) => void;
   /** Logs only (Explore): the key that brings the keyboard to the list (`aria-keyshortcuts`). */
   listKeyshortcuts?: string;
+  /** Logs only (Explore): the opened line's box height in px (0 when none). */
+  onOpenHeight?: LogsChartProps["onOpenHeight"];
+  /** Logs only (Explore): an opened line's label values become buttons that narrow the query. */
+  onLabel?: LogsChartProps["onLabel"];
+  labelWhy?: LogsChartProps["labelWhy"];
   /**
    * An alert rule's threshold (the Alerts page, the rule form). Given (null too), it wins over the
    * panel's own alert; absent, the panel's alert draws it. A time series draws the dashed line and
@@ -64,7 +69,7 @@ function usePanelBand(panel: PanelSpec): AlertBand | null {
 const NO_LOGS: ChartLogLine[] = [];
 
 export default function ChartView({
-  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight,
+  panel, data, range, animate, changeId, selection, onSelect, marks, step, lineTone, listKeyshortcuts, alert, onContentHeight, onOpenHeight, onLabel, labelWhy,
 }: ChartViewProps) {
   // A panel that couldn't answer draws nothing, whatever its type: never the old answer.
   const answered = data.state !== "unreachable" && data.state !== "error" && data.state !== "noQuery";
@@ -88,7 +93,7 @@ export default function ChartView({
     case "logs":
       return (
         <LogsChart panel={panel} logs={answered ? data.logs : NO_LOGS} lineTone={lineTone} listKeyshortcuts={listKeyshortcuts}
-          onContentHeight={onContentHeight} />
+          onContentHeight={onContentHeight} onOpenHeight={onOpenHeight} onLabel={onLabel} labelWhy={labelWhy} />
       );
   }
 }

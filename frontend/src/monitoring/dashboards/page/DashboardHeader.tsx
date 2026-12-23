@@ -145,7 +145,7 @@ export async function copyAddress(): Promise<boolean> {
 }
 
 /** The Copy link button: the address of the dashboard as it is now (range, refresh and variables included). */
-function CopyLink() {
+export function CopyLink({ title = "Copy a link to this dashboard with its time range, refresh and variables" }: { title?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
@@ -158,7 +158,7 @@ function CopyLink() {
   return (
     <>
       <button type="button" className={`${s.edit} ${s.copyLink}`} onClick={copy}
-        title="Copy a link to this dashboard with its time range, refresh and variables">
+        title={title}>
         Copy link
       </button>
       {/* Beside the button, not inside its name, so a screen reader announces the result. */}

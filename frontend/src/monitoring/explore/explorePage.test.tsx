@@ -1,3 +1,4 @@
+import { EXPLORE_DEBOUNCE_MS } from "./useExploreRun";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -111,6 +112,29 @@ describe("Explore", () => {
     await waitFor(() => expect(meta().textContent).toContain("0 series · 5 ms"));
     expect(meta().textContent).not.toContain("✓");
     expect(meta().querySelector("span")?.className ?? "").not.toMatch(/metaOk/);
+  });
+
+  it("a link to a project that is gone runs nothing, writes nothing, and says it again after a remount", async () => {
+    const api = shop();
+    for (const gone of [
+      { page: "explore", linked: true, project: "gone", expr: "up" },
+      { page: "explore", linked: true, project: "p1", source: "gone", expr: "up" },
+    ] as ExploreView[]) {
+      const { current } = await openExplore(gone);
+      await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+      await pause(EXPLORE_DEBOUNCE_MS + 200);
+      expect(batches(api)).toHaveLength(0);
+      // What the tab holds is still what the address said: nothing was written over it.
+      const held = current().tabs[0].view as ExploreView;
+      expect(held.linked).toBe(true);
+      expect(held.project).toBe(gone.project);
+      expect(held.source).toBe(gone.source);
+      cleanup();
+      const again = await openExplore(gone);
+      await waitFor(() => expect(document.querySelector("[data-link-missing]")).toBeTruthy());
+      expect(batches(api)).toHaveLength(0);
+      again.unmount();
+    }
   });
 
   it("an unknown metric is named", async () => {
@@ -230,7 +254,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", expr: "rate(x[5m])" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     const current = within(trail).getByRole("button", { name: "rate(x[5m])" });
     expect(current.getAttribute("aria-current")).toBe("true");
     query().focus();
@@ -313,7 +337,7 @@ describe("Explore", () => {
     await waitFor(() => expect(query().value).toMatch(/^rate\(http_requests_total\[/));
     await waitFor(() => expect(batches(api)).toHaveLength(before + 1));
     expect(batches(api)[before].queries[0].query).toMatch(/^rate\(http_requests_total\[\d+[smh]\]\)$/);
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     expect(within(trail).getByRole("button", { name: "http_requests_total" })).toBeTruthy();
     expect(document.activeElement).toBe(query());
   });
@@ -647,7 +671,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "l1", expr: '{app="x"}' });
     await waitFor(() => expect(batches(api).length).toBeGreaterThan(0));
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     // The chip names where it came from, and that the project no longer links it.
     const named = within(trail).getByRole("button", { name: "rate(http_requests_total[5m]) · Old Prometheus (not linked)" });
     expect(named.getAttribute("title")).toBe("rate(http_requests_total[5m]) · Old Prometheus (not linked)");
@@ -677,7 +701,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "s1", expr: "up" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     await user.click(within(trail).getByRole("button", { name: "rate(x[5m]) · s3 name" }));
     const said = within(trail.parentElement as HTMLElement).getByRole("status");
     await waitFor(() => expect(said.textContent).toBe("Switched to s3 name."));
@@ -750,7 +774,7 @@ describe("Explore", () => {
     const user = userEvent.setup();
     await openExplore({ page: "explore", project: "p1", source: "s1", expr: "up" });
     await screen.findByText("chart 3");
-    const trail = screen.getByRole("toolbar", { name: "Recent queries" });
+    const trail = screen.getByRole("toolbar", { name: "Earlier queries" });
     const mine = within(trail).getByRole("button", { name: "up" });
     expect(mine.getAttribute("title")).toBe("up · s1 name");
     expect(mine.textContent).toBe("up");

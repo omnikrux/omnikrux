@@ -111,7 +111,8 @@ const REFUSED_RUN = `${REFUSED} ${FIX_QUERY}`;
 /** The panel Explore runs and draws: full width, one query on the chosen source. */
 export function explorePanel(id: string, expr: string, source: Pick<LinkOut, "source_id" | "source_type"> | null, kind: ExploreKind): PanelSpec {
   const panel = newPanel(kind === "logs" ? "logs" : "timeseries", id, { x: 0, y: 0, w: GRID_COLUMNS, h: 8 });
-  panel.title = "Query result";
+  // A series without labels is named by its query (the legend cuts it and shows the whole on hover).
+  panel.title = expr.replace(/\s+/g, " ").trim() || "Query result";
   panel.queries[0] = {
     ...panel.queries[0],
     expr,
@@ -301,6 +302,8 @@ export type LinesRunState = {
   runId: number;
   /** The request whose lines are shown (set on `done`; its window included): what empty lines are asked about. */
   request: QueryRequest | null;
+  /** A failure that is the query running out of time (a range too wide), not a tool that is down. */
+  slow: boolean;
 };
 
 export interface LinesRunInput {
@@ -317,7 +320,7 @@ export interface LinesRunInput {
 
 const LINES_INITIAL: LinesRunState = {
   status: "idle", shown: "idle", at: null, lines: [], message: null, window: null, timeText: null, marks: [], marksFor: null, key: null, runId: 0,
-  request: null,
+  request: null, slow: false,
 };
 const NO_LINES = "The log lines didn't answer. Try again.";
 
@@ -375,8 +378,8 @@ export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry
     const ctl = new AbortController();
     controller.current = ctl;
     setState((s) => ({ ...s, status: "running", runId }));
-    const failed = (message: string) => setState((s) => ({
-      ...LINES_INITIAL, status: "failed", shown: "failed", at: Date.now(), message, window, timeText, key: forKey, runId,
+    const failed = (message: string, slow = false) => setState((s) => ({
+      ...LINES_INITIAL, status: "failed", shown: "failed", at: Date.now(), message, slow, window, timeText, key: forKey, runId,
       // A failed window keeps the whole range's ticks; a failed whole range has none.
       marks: window && s.marksFor === forKey ? s.marks : [], marksFor: window && s.marksFor === forKey ? forKey : null,
     }));
@@ -387,19 +390,19 @@ export function useLinesRun(input: LinesRunInput): { state: LinesRunState; retry
       if (!first?.ok || !first.response) {
         // A text the tool refused is the text's to fix; anything else can be tried again.
         if (INVALID.has(first?.error?.code ?? "")) invalid(first?.error?.message || REFUSED);
-        else failed(first?.error?.message || NO_LINES);
+        else failed(first?.error?.message || NO_LINES, first?.error?.code === "timeout");
         return;
       }
       const lines = mergePanelResults(panel, run, results, "project").logs;
       setState((s) => ({
-        status: "done", shown: "done", at: Date.now(), lines, message: null, window, timeText, key: forKey, runId, request,
+        status: "done", shown: "done", at: Date.now(), lines, message: null, slow: false, window, timeText, key: forKey, runId, request,
         marks: window ? (s.marksFor === forKey ? s.marks : []) : lines,
         marksFor: window ? (s.marksFor === forKey ? forKey : null) : forKey,
       }));
     } catch (err) {
       if (isAbort(err) || ctl.signal.aborted || runId !== runIds.current) return;
       if (err instanceof DashboardRequestError && INVALID.has(err.code)) invalid(err.message || REFUSED);
-      else failed(failure(err, "try again") || NO_LINES);
+      else failed(failure(err, "try again") || NO_LINES, err instanceof DashboardRequestError && err.code === "timeout");
     } finally {
       if (controller.current === ctl) controller.current = null;
     }

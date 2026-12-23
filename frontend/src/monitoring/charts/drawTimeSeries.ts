@@ -303,15 +303,17 @@ export function buildFrame(
     // The extent is the data's own; the width follows from the labels.
     let dMin = Infinity;
     let dMax = -Infinity;
+    let whole = true;
     for (const s of visible) {
       for (const p of s.points) {
         const v = p[1];
         if (v === null || p[0] < range.start || p[0] > range.end) continue;
+        if (!Number.isInteger(v)) whole = false;
         if (v > dMax) dMax = v;
         if (v < dMin) dMin = v;
       }
     }
-    dom = domainFor(dMin, dMax);
+    dom = domainFor(dMin, dMax, whole);
     left = dom.left;
     columns = colsFor(left);
     allValues = valuesFor(columns);

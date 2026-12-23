@@ -31,6 +31,17 @@
   --series-8: #E0F800;
   /* Chart series 5 (rose): the grey it replaces sat too near the sky blue beside it. Charts only. */
   --series-5: #F27A9A;
+  /* Chart series, in the order they are taken (charts only; provider and brand colours stay as they are).
+     Apart from each other, from ok, warn and bad, and readable on the chart background in every theme:
+     charts/colors.test.ts measures it (CIEDE2000, contrast). Dark, dim and high contrast share one set. */
+  --series-a: #25A0FD;
+  --series-b: #F16600;
+  --series-c: #8E81F4;
+  --series-d: #A29127;
+  --series-e: #F09EF8;
+  --series-f: #A9E433;
+  --series-g: #F84BAE;
+  --series-h: #55A14C;
   --scroll-thumb: var(--okx-border-strong);
   --scroll-thumb-hover: var(--okx-text-faint);
   /* Added to the kit: the variable font package names its family "JetBrains Mono Variable". */
@@ -41,6 +52,15 @@
 [data-theme="light"] {
   /* Lime is invisible on a white chart; this keeps its hue with enough weight. */
   --series-8: #7C8A00;
+  /* The chart series on white. */
+  --series-a: #338EEB;
+  --series-b: #DA6E05;
+  --series-c: #4252AC;
+  --series-d: #857804;
+  --series-e: #B167FB;
+  --series-f: #25A128;
+  --series-g: #E36070;
+  --series-h: #9E2185;
 }
 
 body {

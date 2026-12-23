@@ -591,7 +591,7 @@ describe("Browse metrics and log streams", () => {
     pushTrail("p1", { expr: '{app="web"} |= "x"', sourceId: "l1", at: 2 });
     const user = userEvent.setup();
     await openExplore();
-    const trail = await screen.findByRole("toolbar", { name: "Recent queries" });
+    const trail = await screen.findByRole("toolbar", { name: "Earlier queries" });
     // The chips' choice tells the entry apart, not the first characters of its text.
     const chosen = within(trail).getByRole("button", { name: '{app="api",level="error"}' });
     expect(chosen.textContent).toBe("app=api · level=error");
