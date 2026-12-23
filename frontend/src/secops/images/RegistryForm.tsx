@@ -8,12 +8,6 @@ export type RegistryKind = "ghcr" | "dockerhub" | "harbor" | "acr";
 export type RegistryBody = { kind: RegistryKind; name: string; base_url?: string; username?: string; token: string; mode: "all" | "chosen" };
 export type RegistryEdit = Partial<Omit<RegistryBody, "kind" | "mode">>;
 export const REGISTRY: Record<RegistryKind, string> = { ghcr: "GHCR", dockerhub: "Docker Hub", harbor: "Harbor", acr: "Azure Container Registry" };
-const HINT: Record<RegistryKind, string> = {
-  ghcr: "A GitHub token with read:packages.",
-  dockerhub: "A Docker Hub access token with read-only rights. The name is the Docker Hub user or organization.",
-  harbor: "A Harbor robot account with pull and list rights.",
-  acr: "A token with the AcrPull right on the registry.",
-};
 const NEED_URL: RegistryKind[] = ["harbor", "acr"];
 const NEED_USER: RegistryKind[] = ["dockerhub", "harbor", "acr"];
 
@@ -56,7 +50,7 @@ export function RegistryForm({ busy, error, gone = false, reread, onCancel, ...p
       {needUrl && <label className={s.lbl}>Registry address<input className="okx-input" value={url} onChange={e => setUrl(e.target.value)} placeholder={kind === "acr" ? "https://acme.azurecr.io" : "https://harbor.example.com"} /></label>}
       {needUser && <label className={s.lbl}>User name<input className="okx-input" autoComplete="off" value={user} onChange={e => setUser(e.target.value)} /></label>}
       <label className={s.lbl}>{was ? "New access token" : "Access token"}<input className="okx-input" type="password" autoComplete="new-password" placeholder={was ? "Leave empty to keep the current one" : ""} value={token} onChange={e => setToken(e.target.value)} /></label>
-      <p className={s.tiny}>{HINT[kind]} The token is stored encrypted and never shown again. It is only used to read images.</p>
+      <p className={s.tiny}>The token is stored encrypted and never shown again. It is only used to read images.</p>
       <GoneNotice on={gone} onClose={() => { reread?.(); onCancel(); }} />
       {error && !gone && <p className={s.err} role="alert">{error}</p>}
       <div className={s.chips}>

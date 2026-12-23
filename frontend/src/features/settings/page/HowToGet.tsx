@@ -4,13 +4,13 @@ import s from "./howto.module.css";
 export type HowStep = { text: ReactNode; command?: string; link?: [label: string, url: string] };
 
 const KEY = "okx-howto-";
-const seen = (id: string) => { try { return localStorage.getItem(KEY + id) !== null; } catch { return false; } };
+const saved = (id: string) => { try { return localStorage.getItem(KEY + id); } catch { return null; } };
 const mark = (id: string, open: boolean) => { try { localStorage.setItem(KEY + id, open ? "open" : "folded"); } catch { /* private mode: it stays open each visit */ } };
 
 /** "How to get this": short numbered steps for someone who has never done it, commands to copy and the maker's own pages.
  *  Open the first time, then it stays as the person left it. `docs` is the page of omnikrux.com/docs that covers the form. */
 export function HowToGet({ id, steps, docs, title = "How to get this" }: { id: string; steps: HowStep[]; docs?: string; title?: string }) {
-  const [open, setOpen] = useState(() => !seen(id) || localStorage.getItem(KEY + id) === "open");
+  const [open, setOpen] = useState(() => saved(id) !== "folded");
   const [copied, setCopied] = useState<number | null>(null);
   async function copy(i: number, text: string) {
     try { await navigator.clipboard.writeText(text); setCopied(i); } catch { setCopied(null); }

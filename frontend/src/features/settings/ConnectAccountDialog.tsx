@@ -197,11 +197,11 @@ export function inputProblem(body: AccountIn): string | null {
 
 export const SECRET_LABEL = { azure: "Client secret", aws: "Secret access key", gcp: "Service account key JSON", oci: "Private key (PEM)", hetzner: "API token", digitalocean: "Personal access token", cloudflare: "API token", proxmox: "Token secret", vsphere: "Password" };
 export const TOKEN_HINT: Partial<Record<CloudProvider, string>> = {
-  hetzner: "In the Hetzner Console, open the project, then Security, API tokens. A Read token is enough to scan. Applying changes needs Read & Write.",
-  digitalocean: "In DigitalOcean, open API, then Tokens. Read scopes are enough to scan: droplet, block_storage, vpc, firewall, database, domain, load_balancer, certificate, kubernetes, ssh_key, reserved_ip and snapshot. Applying changes also needs create, update and delete for what they touch.",
-  cloudflare: "In Cloudflare, open My Profile, API Tokens, then Create Token. Read access is enough to scan: Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read, and Account Settings Read for drift. Applying changes needs Zone Edit, DNS Edit, SSL and Certificates Edit and Workers R2 Storage Edit.",
-  proxmox: "In Proxmox, open Datacenter, Permissions, API Tokens. The role PVEAuditor on / is enough to scan. Applying changes needs more on what they touch, e.g. PVEAdmin. With privilege separation on, give the role to the token itself.",
-  vsphere: "In the vSphere Client, give the user the Read-only role on the vCenter, with Propagate to children. That is enough to scan. Applying changes needs a role that may change what they touch, e.g. Administrator.",
+  hetzner: "A Read token is enough to scan. Applying changes needs Read & Write.",
+  digitalocean: "Read scopes are enough to scan: droplet, block_storage, vpc, firewall, database, domain, load_balancer, certificate, kubernetes, ssh_key, reserved_ip and snapshot. Applying changes also needs create, update and delete for what they touch.",
+  cloudflare: "Read access is enough to scan: Zone Read, DNS Read, SSL and Certificates Read, Workers R2 Storage Read, and Account Settings Read for drift. Applying changes needs Zone Edit, DNS Edit, SSL and Certificates Edit and Workers R2 Storage Edit.",
+  proxmox: "The role PVEAuditor is enough to scan. Applying changes needs more on what they touch, e.g. PVEAdmin.",
+  vsphere: "The Read-only role on the vCenter is enough to scan. Applying changes needs a role that may change what they touch, e.g. Administrator.",
 };
 const KEY_FILES = { gcp: ".json,application/json", oci: ".pem,.key" };
 // A service-account JSON or a PEM key is a few KB; anything far larger isn't a key.

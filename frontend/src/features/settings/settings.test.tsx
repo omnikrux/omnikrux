@@ -1275,7 +1275,7 @@ it("connects a DigitalOcean team with a token, and takes a Spaces key only whole
   const form = await openConnect(user);
   await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "DigitalOcean team" }));
   expect(form.queryByRole("radio")).toBeNull();
-  expect(form.getAllByText(/open API, then Tokens/).length).toBeGreaterThan(0);
+  expect(form.getAllByText(/Read scopes are enough to scan/).length).toBeGreaterThan(0);
   fireEvent.change(form.getByLabelText("Team name", { exact: false }), { target: { value: "shop" } });
   fireEvent.change(form.getByLabelText("Personal access token", { exact: false }), { target: { value: "t".repeat(64) } });
   fireEvent.change(form.getByLabelText("Spaces access key", { exact: false }), { target: { value: "DO00KEY" } });
@@ -1320,7 +1320,7 @@ it("connects a Proxmox server with its address, token and own CA, never skipping
   await user.selectOptions(form.getByRole("combobox", { name: "Provider" }), form.getByRole("option", { name: "Proxmox server or cluster" }));
   expect(form.queryByRole("radio")).toBeNull();
   expect(form.queryByRole("checkbox")).toBeNull(); // no "skip certificate check"
-  expect(form.getByText(/PVEAuditor on \/ is enough/)).toBeTruthy();
+  expect(form.getByText(/PVEAuditor is enough to scan/)).toBeTruthy();
   const fill = (label: RegExp, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
   fill(/^Address/, "https://pve.lan:8006");
   fill(/^Token ID/, "omnikrux");

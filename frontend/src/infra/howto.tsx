@@ -17,11 +17,11 @@ export const STATE_BUCKET: Record<string, HowStep[]> = {
     { text: "Type its name and its region. The account's login must be able to read and write that bucket." },
   ],
   gcs: [
-    { text: "Make a bucket in the same Google Cloud project and turn on Object Versioning.", link: ["Google: create a bucket", "https://cloud.google.com/storage/docs/creating-buckets"] },
+    { text: "Make a bucket in the same Google Cloud project and turn on Object Versioning.", link: ["Google: use Object Versioning", "https://docs.cloud.google.com/storage/docs/using-object-versioning"] },
     { text: "Type its name. The account's service account must be able to read and write objects in it." },
   ],
   oci: [
-    { text: "Make a bucket in Object Storage. The namespace is shown on the bucket's page and in the tenancy details.", link: ["Oracle: manage buckets", "https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets.htm"] },
+    { text: "Make a bucket in Object Storage. The namespace is shown in the tenancy details and on the bucket's Details tab.", link: ["Oracle: manage buckets", "https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets.htm"] },
     { text: "Type the namespace, the bucket's name and its region." },
   ],
   azurerm: [
