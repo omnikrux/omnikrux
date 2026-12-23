@@ -92,8 +92,12 @@ async def test_settings_save_only_what_changed(cal):
 async def test_note_two_savers(cal):
     body = {"kind": "day", "key": "2026-12-02"}
     start = (await cal.client.get(f"{API}/notes", params=body)).json()
-    one = await cal.client.put(f"{API}/notes", json={**body, "text": "A", "version": start["version"]})
-    two = await cal.client.put(f"{API}/notes", json={**body, "text": "B", "version": start["version"]})
+    one = await cal.client.put(
+        f"{API}/notes", json={**body, "text": "A", "version": start["version"]}
+    )
+    two = await cal.client.put(
+        f"{API}/notes", json={**body, "text": "B", "version": start["version"]}
+    )
     assert one.status_code == 200 and two.status_code == 409
     assert (await cal.client.get(f"{API}/notes", params=body)).json()["text"] == "A"
     over = await cal.client.put(
