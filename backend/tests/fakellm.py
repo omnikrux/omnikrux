@@ -27,6 +27,9 @@ class FakeLLM:
     # "arguments"}], "cut": bool (the stream stops with no end)}, or a function of the request
     # body that returns one (a model that acts on what it read); empty: `reply` every time.
     script: list[dict] = field(default_factory=list)
+    loaded: dict[str, int] = field(
+        default_factory=dict
+    )  # Ollama /api/ps: model -> context in memory
     seen: list[dict] = field(default_factory=list)  # every request: path, auth, host, body
 
     def app(self) -> FastAPI:
@@ -60,6 +63,11 @@ class FakeLLM:
                 "capabilities": ["completion", *(["tools"] if llm.tools.get(name) else [])],
                 "model_info": {"llama.context_length": llm.context.get(name, 4096)},
             }
+
+        @api.get("/api/ps")
+        async def running(request: Request):
+            note(request)
+            return {"models": [{"model": m, "context_length": n} for m, n in llm.loaded.items()]}
 
         @api.get("/api/v1/models")
         async def lmstudio(request: Request):

@@ -143,7 +143,7 @@ def unreachable(target: Target, exc: BaseException) -> str:
                 "that port (on Linux, also on the Docker bridge, for Ollama OLLAMA_HOST=0.0.0.0)."
             )
         return (
-            f"{said} {target.host} is the Assistant's own container, not this computer: "
+            f"{said} {target.host} is the OmniKrux assistant's own container, not this computer: "
             f"to reach a server on this computer, type host.docker.internal:{target.port}."
         )
     return said

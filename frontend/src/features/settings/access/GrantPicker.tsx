@@ -53,7 +53,7 @@ export function GrantPicker({ value, onChange, scopes, label = "" }: { value: Ch
     </label>)}</fieldset>
     <div className={a.group} role="group" aria-label={`App${label}`}><b>App</b><div className={a.pills}>
       {role !== "member" && <Pill on={app === ALL_APPS} onClick={() => set({ app: ALL_APPS })}>All apps</Pill>}
-      {app === ALL_BUT_ASSISTANT && <Pill on onClick={() => undefined}>All apps except Assistant</Pill>}
+      {app === ALL_BUT_ASSISTANT && <Pill on onClick={() => undefined}>All apps except the OmniKrux assistant</Pill>}
       {apps.filter(id => role !== "member" || id === "compliance").map(id => <Pill key={id} on={app === id} onClick={() => set({ app: id })}>{APPS[id] ?? id}</Pill>)}
     </div></div>
     {app === "kubernetes" && <div className={a.group} role="group" aria-label={`Clusters${label}`}><b>Clusters</b><div className={a.pills}>

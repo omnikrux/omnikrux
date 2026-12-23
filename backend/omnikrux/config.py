@@ -225,7 +225,7 @@ APP_TITLES = {
     "infra": "Cloud",
     "compliance": "Compliance",
     "secops": "Security",
-    "assistant": "Assistant",
+    "assistant": "OmniKrux assistant",
 }
 MAKE_KEY = "make each with `openssl rand -hex 32`"
 

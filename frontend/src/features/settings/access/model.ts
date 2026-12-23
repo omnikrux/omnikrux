@@ -11,7 +11,7 @@ export type Invite = { id: string; email: string | null; name: string; grants: H
 /** What the hub answers for a new invite or a reset: the link is shown once. */
 export type MadeInvite = { invite: Invite; link: string };
 
-export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security", assistant: "Assistant" };
+export const APPS: Record<string, string> = { omnikrux: "OmniKrux", kubernetes: "Kubernetes", monitoring: "Monitoring", email: "Email", calendar: "Calendar", infra: "Cloud", compliance: "Compliance", secops: "Security", assistant: "OmniKrux assistant" };
 /** One chip or one drawer choice for the same role everywhere: it is stored as one grant per app. */
 export const ALL_APPS = "*";
 /** Every app but the Assistant: what "all apps" meant before the Assistant could be granted. */
@@ -50,7 +50,7 @@ export type Names = { cluster(id: string): string; environment(id: string): stri
 
 export function scopeWords(app: string, scope: Scope | null, names: Names): string {
   if (app === ALL_APPS) return "all apps";
-  if (app === ALL_BUT_ASSISTANT) return "all apps except Assistant";
+  if (app === ALL_BUT_ASSISTANT) return "all apps except the OmniKrux assistant";
   const title = APPS[app] ?? app;
   if (app === "kubernetes") return `${title}, ${scope?.cluster ? names.cluster(scope.cluster) + (scope.namespace ? ` / ${scope.namespace}` : "") : "all clusters"}`;
   if (app === "infra" && scope?.environment) return `${title}, ${names.environment(scope.environment)}`;
@@ -61,7 +61,7 @@ export type Chip = { key: string; role: Role; app: string; scope: Scope | null; 
 
 const whole = (g: Held) => !g.scope?.cluster && !g.scope?.namespace && !g.scope?.environment;
 
-/** A role held unscoped on every app is one "all apps" chip (or "all apps except Assistant", as
+/** A role held unscoped on every app is one "all apps" chip (or "all apps except the OmniKrux assistant", as
  * granted before the Assistant was in the list); everything else is a chip per grant. */
 export function chips(grants: (Held & { id?: string })[]): Chip[] {
   const out: Chip[] = [];

@@ -225,12 +225,12 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["secops_siem_destination_change", "Changed a SIEM destination"],
   ["secops_siem_destination_remove", "Removed a SIEM destination"],
   ["secops_siem_destination_test", "Tested a SIEM destination"],
-  ["assistant_provider_add", "Added an Assistant model provider"],
-  ["assistant_provider_change", "Changed an Assistant model provider"],
-  ["assistant_provider_remove", "Removed an Assistant model provider"],
-  ["assistant_consent_change", "Changed the Assistant's consent"],
-  ["assistant_setting_change", "Changed an Assistant setting"],
-  ["assistant_connection_change", "Changed an Assistant connection"],
+  ["assistant_provider_add", "Added an OmniKrux assistant model provider"],
+  ["assistant_provider_change", "Changed an OmniKrux assistant model provider"],
+  ["assistant_provider_remove", "Removed an OmniKrux assistant model provider"],
+  ["assistant_consent_change", "Changed the OmniKrux assistant's consent"],
+  ["assistant_setting_change", "Changed an OmniKrux assistant setting"],
+  ["assistant_connection_change", "Changed an OmniKrux assistant connection"],
   ["agents_unlock", "Unlocked the agent terminal"],
   ["agents_claim", "Set up the agent terminal"],
   ["agents_take_over", "Took over the agent terminal"],
@@ -246,7 +246,7 @@ const BY_ACTION = new Map(ACTION_LABELS);
 const GROUP_STARTS: Record<string, string> = {
   scale: "Kubernetes", cloud_account_add: "Cloud accounts", source_add: "Monitoring", mail_send: "Email",
   calendar_event_add: "Calendar", account_connect: "Console", sign_in: "Sign-in", infra_environment_add: "Cloud",
-  compliance_scan: "Compliance", secops_connection_add: "Security", assistant_provider_add: "Assistant",
+  compliance_scan: "Compliance", secops_connection_add: "Security", assistant_provider_add: "OmniKrux assistant",
 };
 export const ACTION_GROUPS = ACTION_LABELS.reduce<{ label: string; actions: (typeof ACTION_LABELS)[number][] }[]>((groups, entry) => {
   if (Object.hasOwn(GROUP_STARTS, entry[0])) groups.push({ label: GROUP_STARTS[entry[0]], actions: [] });
@@ -414,7 +414,7 @@ function told(r: Pick<AuditRecord, "app" | "action" | "kind" | "name" | "details
   if (r.action === "sign_in") return name && name !== who ? `${name} signed in` : "Signed in";
   if (r.action === "invite_accept") return name && name !== who ? `${name} joined from an invite` : "Joined from an invite";
   if (r.action === "audit_keep_change" && typeof r.details?.days === "number") return `Changed how long the audit log keeps records to ${keepWords(r.details.days)}`;
-  if (r.action === "assistant_setting_change" && name) return `Changed the Assistant settings: ${settingWords(name)}`;
+  if (r.action === "assistant_setting_change" && name) return `Changed the OmniKrux assistant settings: ${settingWords(name)}`;
   const label = recordActionLabel(r);
   if (!name || r.kind === "Setting") return label;
   const the = label.replace(/ an? /, " the ");

@@ -5,7 +5,7 @@ import { appliesTo, SHORTCUTS, type Shortcut, type ShortcutId } from "./shortcut
 /** What each shortcut does, as the "?" sheet says it. A missing id fails the type check. */
 const LABELS: Record<ShortcutId, string> = {
   apps: `Switch app (${APPS.map(a=>`${a.label} ${a.key}`).join(", ")})`,
-  assistant: "Open or minimize the assistant",
+  assistant: "Open or minimize the OmniKrux assistant",
   newTab: "New tab",
   closeTab: "Close tab",
   nextTab: "Next tab",

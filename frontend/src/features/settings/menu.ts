@@ -6,7 +6,7 @@ export const MENU: [string, [SettingsTab, string][]][] = [
   ["People", [["people", "People and roles"], ["tokens", "Service tokens"], ["sign-in", "Sign-in and sessions"]]],
   ["Connections", [["clusters", "Clusters"], ["cloud-accounts", "Cloud accounts"], ["mail-accounts", "Mail and calendars"], ["channels", "Channels"]]],
   ["System", [["address", "Address and secret key"], ["audit", "Audit log"], ["compliance", "Compliance mode"], ["apps", "Apps and versions"]]],
-  ["App settings", [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["email", "Email"], ["calendar", "Calendar"], ["infra", "Cloud"], ["assistant", "Assistant"]]],
+  ["App settings", [["kubernetes", "Kubernetes"], ["monitoring", "Monitoring"], ["email", "Email"], ["calendar", "Calendar"], ["infra", "Cloud"], ["assistant", "OmniKrux assistant"]]],
 ];
 /** Old page titles that "Find a setting" still answers to. */
 export const FIND_ALSO: Partial<Record<SettingsTab, string>> = { "mail-accounts": "Mail and calendar accounts", apps: "Apps" };

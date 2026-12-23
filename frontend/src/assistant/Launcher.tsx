@@ -90,7 +90,7 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
     if (!open) return;
     let frame = 0;
     // A sheet inside the window (Monitoring's review) must not send the window away: it would take the sheet with it.
-    const look = () => { frame = 0; put({ hold: [...document.querySelectorAll('[aria-modal="true"]')].some(m => !m.closest('[role="dialog"][aria-label="Assistant"]')) }); };
+    const look = () => { frame = 0; put({ hold: [...document.querySelectorAll('[aria-modal="true"]')].some(m => !m.closest('[role="dialog"][aria-label="OmniKrux assistant"]')) }); };
     const watch = new MutationObserver(() => { frame ||= requestAnimationFrame(look); });
     look();
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal"] });
@@ -106,8 +106,8 @@ export default function Launcher({ app, page }: { app: string; page?: string }) 
   return (<>
     {frame}
     {(!framed || hold) && !bar && <button type="button" className={s.pill} data-phone={phone || undefined} onClick={usable ? () => setWin({ mode: win.mode === "full" ? "full" : "normal" }) : onSetup}
-      aria-label={usable ? `Open the assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the assistant"}>
-      <Icon name="assistant" /><span className={s.name}>{usable ? "Assistant" : "Set up the assistant"}</span>
+      aria-label={usable ? `Open the OmniKrux assistant, ${chip(ctx, ctx ? appName(ctx.app) : "", true)}` : "Set up the OmniKrux assistant"}>
+      <Icon name="assistant" /><span className={s.name}>{usable ? "OmniKrux assistant" : "Set up the OmniKrux assistant"}</span>
       {usable && ctx && <span className={s.ctx}>{chip(ctx, appName(ctx.app), true)}</span>}
       {count > 0 && <span className={s.wait} role="status"><i className={s.dot} aria-hidden="true" />{count} {count === 1 ? "change" : "changes"} waiting</span>}
     </button>}

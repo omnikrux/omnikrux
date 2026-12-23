@@ -19,7 +19,7 @@ describe("access model", () => {
     const [chip, ...rest] = chips(before);
     expect(rest).toEqual([]);
     expect(chip).toMatchObject({ app: ALL_BUT_ASSISTANT, ids: before.map(g => g.id) });
-    expect(scopeWords(chip.app, null, names)).toBe("all apps except Assistant");
+    expect(scopeWords(chip.app, null, names)).toBe("all apps except the OmniKrux assistant");
     expect(specs({ ...emptyChoice(ALL_BUT_ASSISTANT) }).map(s => s.app)).toEqual(before.map(g => g.app));
   });
 

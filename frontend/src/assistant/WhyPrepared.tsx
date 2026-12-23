@@ -18,7 +18,7 @@ export function WhyPrepared({ why, sources, changed, now = Date.now() }: { why: 
   return (
     <section className={s.why} aria-labelledby={id}>
       <h3 id={id} className={s.head}>
-        Why the assistant prepared it
+        Why the OmniKrux assistant prepared it
       </h3>
       {changed && <p className={s.changed}>This changed since it was prepared. Read the changes again before you apply.</p>}
       {why.map((line, i) => (

@@ -10,8 +10,8 @@ export function ghostFor(proposals: readonly Proposal[], at: AssistantRef): Prop
 export function GhostTag({ proposals }: { proposals: readonly Proposal[] }) {
   if (proposals.length === 0) return null;
   return (
-    <span className={s.tag} role="note" title={`Proposed by the assistant: ${proposals.map(p => p.title).join(", ")}`}>
-      <b>Proposed by the assistant</b>
+    <span className={s.tag} role="note" title={`Proposed by the OmniKrux assistant: ${proposals.map(p => p.title).join(", ")}`}>
+      <b>Proposed by the OmniKrux assistant</b>
       <span>{proposals.map(p => p.title).join(", ")}</span>
     </span>
   );

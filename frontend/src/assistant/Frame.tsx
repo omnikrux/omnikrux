@@ -74,9 +74,9 @@ export default function Frame({ phone }: { phone: boolean }) {
   const toggleFull = () => setWin({ mode: full ? "normal" : "full" });
   const title = ctx ? chip(ctx, appName(ctx.app)) : "";
   return (
-    <section ref={box} className={s.win} style={style} data-mode={win.mode} data-phone={phone || undefined} role="dialog" aria-modal="false" aria-label="Assistant" onKeyDown={leave}>
-      <header className={s.bar} tabIndex={0} aria-label="Assistant window. Arrow keys move it." onPointerDown={e => gesture(e, "move")} onDoubleClick={e => { if (!phone && !(e.target as HTMLElement).closest("button")) toggleFull(); }} onKeyDown={step}>
-        <strong className={s.name}><Icon name="assistant" />Assistant</strong>
+    <section ref={box} className={s.win} style={style} data-mode={win.mode} data-phone={phone || undefined} role="dialog" aria-modal="false" aria-label="OmniKrux assistant" onKeyDown={leave}>
+      <header className={s.bar} tabIndex={0} aria-label="OmniKrux assistant window. Arrow keys move it." onPointerDown={e => gesture(e, "move")} onDoubleClick={e => { if (!phone && !(e.target as HTMLElement).closest("button")) toggleFull(); }} onKeyDown={step}>
+        <strong className={s.name}><Icon name="assistant" />OmniKrux assistant</strong>
         <span className={s.grow} />
         <button type="button" onClick={() => setWin({ mode: "min" })} aria-label="Minimize to the pill"><Icon name="min" size={15} /></button>
         {!phone && <button type="button" onClick={toggleFull} aria-label={full ? "Restore the window" : "Fullscreen"}><Icon name={full ? "restore" : "full"} size={15} /></button>}
