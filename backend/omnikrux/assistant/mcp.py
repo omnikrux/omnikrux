@@ -26,6 +26,7 @@ from omnikrux.assistant.packs import APPS
 from omnikrux.assistant.router import WRITE, audited, fail, refuse_cross_origin, signed_in
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import Identity, can, identity_of
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter(
     prefix="/api/assistant", dependencies=[Depends(refuse_cross_origin), Depends(signed_in)]
@@ -46,6 +47,7 @@ def cleaned(name: object) -> str:
 
 def connection_out(c: Connection) -> dict:
     return {"token_id": c.token_id, "client": c.client, "name": c.name, "groups": c.groups,
+            "version": stamp(c.client, sorted(c.groups)),
             "created_at": iso(c.created_at),
             "last_used_at": iso(c.last_used_at) if c.last_used_at else None}  # fmt: skip
 
@@ -194,6 +196,7 @@ def person_of(request: Request) -> Identity:
 class ConnectionIn(BaseModel):
     client: str = Field(min_length=1, max_length=80)
     groups: list[Annotated[str, Field(max_length=40)]] = Field(max_length=len(GROUPS))
+    version: str | None = None  # what the form was opened with; the switches are a list
 
 
 @router.get("/connections")
@@ -229,8 +232,17 @@ async def put_connection(token_id: str, body: ConnectionIn, request: Request) ->
             return connection_out(await session.get(Connection, (token_id, me.person)))
 
     details = {"client": client, "groups": groups}
-    return await audited(request, "assistant_connection_change", "connection", token_id,
-                         details, work)  # fmt: skip
+    async with guard(f"connection:{me.person}:{token_id}"):
+        if body.version is not None:  # checked before anything is written or audited
+            async with request.app.state.sessionmaker() as session:
+                row = await session.get(Connection, (token_id, me.person))
+            if (
+                row is None and body.version != "none"
+            ):  # "none": the form was opened before any switch was saved
+                raise fail(404, "gone", "This was deleted by someone else.")
+            check(body.version, "none" if row is None else connection_out(row)["version"])
+        return await audited(request, "assistant_connection_change", "connection", token_id,
+                             details, work)  # fmt: skip
 
 
 @router.delete("/connections/{token_id}", status_code=204, dependencies=WRITE)

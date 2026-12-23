@@ -10,7 +10,7 @@ import { parseHash } from "../route";
 
 let status: { configured: boolean } | Error = { configured: true };
 let admin = true;
-vi.mock("../api/http", () => ({ getJson: vi.fn(async (url: string) => {
+vi.mock("../api/http", () => ({ HttpError: class extends Error {}, getJson: vi.fn(async (url: string) => {
   if (url.endsWith("/status")) { if (status instanceof Error) throw status; return status; }
   return { proposals: [{ id: "p1", app: "kubernetes", kind: "x", title: "Scale" }] };
 }) }));

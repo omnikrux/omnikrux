@@ -25,6 +25,7 @@ from sqlalchemy import delete, select
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.hub.api import audited_change
 from omnikrux.hub.models import HubSetting, UserRecord
+from omnikrux.stamp import guard
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -703,6 +704,9 @@ class DirectoryIn(BaseModel):
     admin_email: str | None = Field(default=None, max_length=200)
     group: str | None = Field(default=None, max_length=300)
     secret: str | None = Field(default=None, max_length=20_000)  # a Google key file is ~2 KB
+    provider: str | None = Field(
+        default=None, max_length=40
+    )  # the provider the form was opened for
 
 
 @router.get("/api/hub/sso/directory")
@@ -718,20 +722,43 @@ async def put_directory(body: DirectoryIn | None, request: Request) -> dict[str,
     if body is None:
         if directory.reading.locked():
             raise _fail(409, "reading", "A read is running. Stop reading when it ends.")
-        async with audited_change(request, "directory_change", "Setting", "Directory", None):
+        async with (
+            guard("sso_directory"),
+            audited_change(request, "directory_change", "Setting", "Directory", None),
+        ):
             await directory.remove()
         return await directory.status()
-    sso = await request.app.state.people.sso()
-    if sso is None or sso["provider"] not in READERS:
-        raise _fail(409, "no_directory", "This sign-in provider has no directory OmniKrux reads.")
-    provider = sso["provider"]
+    async with guard("sso_directory"):
+        sso = await request.app.state.people.sso()
+        if sso is None or sso["provider"] not in READERS:
+            raise _fail(
+                409, "no_directory", "This sign-in provider has no directory OmniKrux reads."
+            )
+        provider = sso["provider"]
+        if (
+            body.provider is not None and body.provider != provider
+        ):  # a key for another provider must not be stored
+            raise _fail(
+                409,
+                "changed",
+                "The sign-in provider changed since you opened this. Close it and open it again.",
+            )
+        return await _save_directory(body, request, directory, provider)
+
+
+async def _save_directory(
+    body: DirectoryIn, request: Request, directory: Directory, provider: str
+) -> dict[str, Any]:
     saved = await directory.config()
     secret = body.secret.strip() if body.secret and body.secret.strip() else None
     has_secret = bool(secret or (saved and saved["secret_saved"]))
+    # Separate values: a field that was not sent keeps what is saved; an empty one clears it.
     fields = {
-        "client_id": (body.client_id or "").strip() or None,
-        "admin_email": (body.admin_email or "").strip() or None,
-        "group": (body.group or "").strip() or None,
+        k: (
+            (getattr(body, k) if k in body.model_fields_set else (saved or {}).get(k)) or ""
+        ).strip()
+        or None
+        for k in ("client_id", "admin_email", "group")
     }
     if provider == "google":
         if not fields["admin_email"] or "@" not in fields["admin_email"]:

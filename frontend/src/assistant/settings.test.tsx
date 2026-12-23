@@ -85,9 +85,9 @@ it("sends the whole switch list through the PUT when one is flipped", async () =
   expect((within(group).getByRole("checkbox", { name: "Read Kubernetes" }) as HTMLInputElement).checked).toBe(true);
   expect((within(group).getByRole("checkbox", { name: "Read Email" }) as HTMLInputElement).checked).toBe(false);
   fireEvent.click(within(group).getByRole("checkbox", { name: "Read Email" }));
-  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes", "read:email", "read:kubernetes"] }));
+  await waitFor(() => expect(put).toHaveBeenCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes", "read:email", "read:kubernetes"], version: "none" }));
   fireEvent.click(within(group).getByRole("checkbox", { name: "Read Kubernetes" }));
-  await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes"] }));
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/assistant/connections/t1", { client: "Claude Code", groups: ["changes"], version: "none" }));
   tokenRows.length = 0;
 });
 
