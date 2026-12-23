@@ -21,3 +21,23 @@ describe("Md", () => {
     expect(container.textContent).toContain("b");
   });
 });
+
+describe("Md blocks", () => {
+  it("draws headings, quotes, fenced code with Copy and tables", () => {
+    const { container } = render(<Md text={"## Summary\n\n> careful\n\n```yaml\nreplicas: 3\n```\n\n| a | b |\n|---|---|\n| 1 | **2** |\n| 3 | 4 |\n"} />);
+    expect(container.querySelector("h4")?.textContent).toBe("Summary");
+    expect(container.querySelector("blockquote")?.textContent).toBe("careful");
+    expect(container.querySelector("pre code")?.textContent).toBe("replicas: 3");
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    expect([...container.querySelectorAll("th")].map(h => h.textContent)).toEqual(["a", "b"]);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(container.querySelector("td strong")?.textContent).toBe("2");
+    expect(container.textContent).not.toContain("```");
+  });
+  it("leaves a lone pipe line as text and keeps code content unrendered", () => {
+    const { container } = render(<Md text={"a | b\n\n```\n**not bold** <b>x</b>\n```"} />);
+    expect(container.querySelector("table")).toBeNull();
+    expect(container.querySelector("pre code")?.textContent).toBe("**not bold** <b>x</b>");
+    expect(container.querySelector("b,strong")).toBeNull();
+  });
+});

@@ -149,3 +149,31 @@ it("marks an answer the person stopped", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(await screen.findByText("You stopped this answer.")).toBeTruthy();
 });
+
+it("keeps the typed question when the turn fails, and puts tool lines above the answer", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  stream = async function* () {
+    yield { event: "tool", data: { name: "monitoring__list", read_from: "Monitoring", at: "" } };
+    yield { event: "error", data: { message: "Fake is busy." } };
+    yield { event: "done", data: { conversation_id: "c1", tools: 1 } };
+  };
+  body();
+  const box = await screen.findByLabelText("Message the assistant") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "How are the dashboards?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Fake is busy.")).toBeTruthy();
+  await waitFor(() => expect(box.value).toBe("How are the dashboards?"));
+  const kinds = [...screen.getByRole("list", { name: "Conversation" }).children].map(li => li.textContent);
+  expect(kinds.indexOf("Read Monitoring")).toBeLessThan(kinds.indexOf("Fake is busy."));
+});
+
+it("offers suggestions on an empty start and sends one when pressed", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  let asked = "";
+  stream = async function* () { yield { event: "done", data: { conversation_id: "c1", tools: 0 } }; };
+  const real = stream;
+  stream = async function* (s) { asked = "sent"; yield* real(s); };
+  body();
+  fireEvent.click(await screen.findByRole("button", { name: /Is anything here unhealthy/ }));
+  await waitFor(() => expect(asked).toBe("sent"));
+});

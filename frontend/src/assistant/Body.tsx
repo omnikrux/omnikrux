@@ -4,11 +4,12 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { deleteEmpty, failure, getJson, patchJson, postJson } from "../api/http";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
-import { get, put, useAssistant } from "../features/shell/assistant";
+import { get, put, useAssistant, type AssistantContext } from "../features/shell/assistant";
 import { useConfirm } from "../features/shell/ReviewSheet";
 import { settingsHash } from "../route";
 import { modelId, streamTurn, tokens, useConversations, useProviders, type Conversation, type Draft, type Prov, type Said } from "./api";
 import { Card, Done } from "./Card";
+import { appName } from "../features/shell/apps";
 import { useContext_ } from "./ctx";
 import { useReview, type Applied } from "./review";
 import s from "./Body.module.css";
@@ -20,6 +21,9 @@ const VIEW_ONLY = "You can view only, so I can explain but not prepare changes."
 let seq = 0;
 const entry = (k: Entry["k"], text: string): Entry => ({ id: ++seq, k, text });
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const suggestions = (c: AssistantContext | null | undefined, alone: boolean) => alone || !c || c.app === "hub"
+  ? ["What can you help me with here?"]
+  : [c.ref?.name ? `Explain ${c.ref.name} to me` : `What am I looking at in ${appName(c.app)}?`, "Is anything here unhealthy or unusual?"];
 const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unknown })?.panels) ? (doc as { panels: { title?: string }[] }).panels.map(p => p.title ?? "Untitled panel") : [];
 
 /** Why there is no model: nothing added, all off, or one that failed its check (with a button to check again). */
@@ -46,6 +50,7 @@ export default function Body() {
   const [mode, setMode] = useState<Mode>("chat");
   const [conv, setConv] = useState<string | null>(() => localStorage.getItem(KEY_CONV));
   const [log, setLog] = useState<Entry[]>([]);
+  const [loading, setLoading] = useState(false);
   const [applied, setApplied] = useState<{ d: Draft; r: Applied; conv: string | null }[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,6 +58,7 @@ export default function Body() {
   const [chosen, setChosen] = useState(() => localStorage.getItem(KEY_MODEL) ?? "");
   const [renaming, setRenaming] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null), stop = useRef<AbortController | null>(null), fresh = useRef<string | null>(null);
+  const panel = useRef<HTMLDivElement>(null), near = useRef(true);
   const { review, sheet } = useReview();
   const [ask, confirm] = useConfirm();
 
@@ -61,14 +67,19 @@ export default function Body() {
   // The box is disabled until a model is known, so focus waits for it.
   useEffect(() => { if (model) box.current?.focus({ preventScroll: true }); }, [!!model]);
   useEffect(() => () => stop.current?.abort(), []);
+  // Follow the newest text, but never pull the page down when the person has scrolled up to read.
+  useEffect(() => { const p = panel.current; if (p && near.current) p.scrollTop = p.scrollHeight; }, [log, proposals.length]);
+  // A fresh look at the models each time the window opens, so a provider added a moment ago shows at once.
+  useEffect(() => { void qc.invalidateQueries({ queryKey: ["assistant", "providers"] }); }, [qc]);
   useEffect(() => { if (conv) localStorage.setItem(KEY_CONV, conv); else localStorage.removeItem(KEY_CONV); }, [conv]);
 
   // The conversation comes from the server; a turn that just made its id already holds the log.
   useEffect(() => {
-    if (!conv || fresh.current === conv) return;
+    if (!conv || fresh.current === conv) { setLoading(false); return; }
     const gone = new AbortController();
+    setLoading(true);
     getJson<{ messages: Said[] }>(`/api/assistant/conversations/${encodeURIComponent(conv)}`, gone.signal)
-      .then(c => setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])), e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); } });
+      .then(c => { setLog(c.messages.filter(m => m.text).flatMap(m => m.meta?.stopped ? [entry(m.role, m.text), entry("stopped", "This answer was stopped.")] : [entry(m.role, m.text)])); near.current = true; setLoading(false); }, e => { if (!gone.signal.aborted) { setLog([entry("error", failure(e))]); setConv(null); setLoading(false); } });
     return () => gone.abort();
   }, [conv]);
 
@@ -83,7 +94,9 @@ export default function Body() {
     const c = ctx ?? { app: "hub" };
     const context = alone ? { app: c.app } : { ...c, selection: c.selection?.slice(0, 20) };
     const mine = entry("assistant", "");
+    setText(t => t === words ? "" : t);
     setLog(l => [...l, ...(own ?? [entry("user", words)]), mine]);
+    near.current = true;
     setBusy(true);
     const ctl = stop.current = new AbortController();
     const edit = (f: (e: Entry) => Entry) => setLog(l => l.map(e => e.id === mine.id ? f(e) : e));
@@ -93,13 +106,16 @@ export default function Body() {
         if (ctl.signal.aborted) break;
         if (ev.event === "id") { fresh.current = ev.data; setConv(ev.data); }
         else if (ev.event === "text") edit(e => ({ ...e, text: e.text + ev.data.text }));
-        else if (ev.event === "tool") setLog(l => ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : [...l, entry("prep", "Preparing a change…")]) : [...l, entry("tool", `Read ${ev.data.read_from}`)]);
+        else if (ev.event === "tool") setLog(l => { // lines about the work sit above the answer they belong to
+          const at = l.findIndex(e => e.id === mine.id), add = (e: Entry) => at < 0 ? [...l, e] : [...l.slice(0, at), e, ...l.slice(at)];
+          return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add(entry("tool", `Read ${ev.data.read_from}`));
+        });
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
-        else if (ev.event === "error") setLog(l => [...l, entry("error", ev.data.message)]);
+        else if (ev.event === "error") { setLog(l => [...l, entry("error", ev.data.message)]); setText(t => t || words); }
         else if (ev.event === "usage") void qc.invalidateQueries({ queryKey: ["assistant", "providers"] });
         else if (ev.event === "done") { sawDone = true; cut = !!ev.data.stopped; }
       }
-    } catch (e) { failed = true; if (!ctl.signal.aborted) setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); }
+    } catch (e) { failed = true; if (!ctl.signal.aborted) { setLog(l => [...l.filter(x => x.id !== mine.id || x.text), entry("error", failure(e))]); setText(t => t || words); } }
     if (ctl.signal.aborted) { if (stop.current === ctl) setLog(l => [...l, entry("stopped", "You stopped this answer.")]); }
     else if (!failed && (!sawDone || cut)) setLog(l => [...l, entry("error", "This answer is incomplete.")]);
     if (stop.current !== ctl) return;
@@ -111,7 +127,7 @@ export default function Body() {
     if (!at || at === document.body || at === box.current) box.current?.focus({ preventScroll: true });
   }, [alone, busy, conv, ctx, model, qc, refresh]);
 
-  const submit = () => { if (busy || !model || !text.trim()) return; const t = text; setText(""); void send(t); };
+  const submit = () => { if (busy || !model || !text.trim()) return; void send(text); };
   const key = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
   const fresh_ = () => { stop.current?.abort(); fresh.current = null; setConv(null); setLog([]); setBusy(false); };
   const remove = async (d: Draft) => { put({ proposals: get("proposals").filter(p => p.id !== d.id) }); try { await deleteEmpty(`/api/assistant/proposals/${encodeURIComponent(d.id)}`); } catch { /* it expires anyway */ } };
@@ -153,11 +169,14 @@ export default function Body() {
             : <><button type="button" onClick={() => setRenaming(current.id)}>Rename</button><button type="button" onClick={() => void drop(current)}>Delete</button></>)}
         </div>
       </div>
-      <div id="as-panel" role="tabpanel" aria-labelledby={`as-tab-${shown}`} className={s.panel} tabIndex={-1}>
+      <div id="as-panel" role="tabpanel" aria-labelledby={`as-tab-${shown}`} className={s.panel} tabIndex={-1} ref={panel} onScroll={e => { const p = e.currentTarget; near.current = p.scrollHeight - p.scrollTop - p.clientHeight < 48; }}>
         {shown === "chat" && <>
           {!providers.isPending && !model && <Empty list={providers.data?.providers ?? []} qc={qc} />}
           {providers.isError && <p role="alert" className={s.err}>The models could not be read. {failure(providers.error)}</p>}
-          {log.length === 0 && model && <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>}
+          {loading && log.length === 0 && <p className={s.note} role="status">Opening the conversation…</p>}
+          {log.length === 0 && model && !loading && <>
+            <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>
+            <div className={s.start} role="group" aria-label="Suggestions">{suggestions(ctx, alone).map(q => <button key={q} type="button" onClick={() => void send(q)}>{q}</button>)}</div></>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
             {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.text}</li>)}
           </ul>

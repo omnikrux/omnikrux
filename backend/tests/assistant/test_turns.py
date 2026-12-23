@@ -264,7 +264,9 @@ async def test_a_provider_that_is_down_is_an_error_without_fallback(asst, as_rol
     before = len(asst.llm.seen)
     _, got = await turn(admin, f"{pid}/fake-big")
     assert kinds(got) == ["error", "usage", "done"]
-    assert got[0][1]["message"] == "Local answered HTTP 500."
+    assert (
+        got[0][1]["message"] == "Local had an error on its side (HTTP 500). Try again in a moment."
+    )
     assert len(asst.llm.seen) == before + 1  # one call, to the provider the person picked
 
 
@@ -699,3 +701,12 @@ async def test_the_review_names_only_what_really_changed_since_it_was_prepared(a
     assert (await admin.post(url, json={"diff": moved})).json() == {"changed": ["spec.replicas"]}
     other = await as_role("operator", "u-bob")
     assert (await other.post(url, json={"diff": diff})).status_code == 404
+
+
+def test_provider_statuses_are_said_in_words():
+    from omnikrux.assistant.chat import refused
+
+    assert "refused the key" in refused("A", 401)
+    assert "busy" in refused("A", 429) and "ask again" in refused("A", 429)
+    assert "error on its side" in refused("A", 503)
+    assert refused("A", 418) == "A answered HTTP 418."

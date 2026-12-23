@@ -165,3 +165,10 @@ it("shows no raw ids in the chip and starts a new window below the page header",
   expect(chip({ app: "kubernetes", ref: { kind: "Pod", name: "crasher" } }, "Kubernetes")).toBe("Kubernetes: Pod crasher");
   expect(fit({}, 1280, 800).y).toBeGreaterThanOrEqual(72);
 });
+
+import { differing } from "./Card";
+it("a change card shows the lines that differ, not the shared top", () => {
+  const top = "kind: Deployment\napiVersion: apps/v1\nmetadata:\n  name: coredns";
+  expect(differing(`${top}\nspec:\n  replicas: 2`, `${top}\nspec:\n  replicas: 3`)).toEqual(["  replicas: 2", "  replicas: 3"]);
+  expect(differing("same", "same")).toEqual(["same", "same"]);
+});

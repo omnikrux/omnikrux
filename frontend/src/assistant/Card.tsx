@@ -7,6 +7,12 @@ import s from "./Card.module.css";
 
 const where = (t: Draft["target"], d: Draft) => t ? Object.values(t).filter(v => typeof v === "string" && v).join(" / ") : d.ref?.name ?? "";
 const cut = (t: string) => t.split("\n").slice(0, 8).join("\n");
+/** Before and after show the lines that differ, not the shared top of the file where nothing changes. */
+export const differing = (before: string, after: string): [string, string] => {
+  const a = before.split("\n"), b = after.split("\n"), inA = new Set(a), inB = new Set(b);
+  const x = a.filter(l => !inB.has(l)), y = b.filter(l => !inA.has(l));
+  return a.length === b.length && x.length + y.length ? [cut(x.join("\n")), cut(y.join("\n"))] : [cut(before), cut(after)];
+};
 
 /** A prepared change, summary only (D24 level 1): what, where, what it would change, and what the assistant read first. */
 export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; canApply: boolean; onReview: (d: Draft) => Promise<void>; onDismiss: (d: Draft) => void }) {
@@ -20,7 +26,7 @@ export function Card({ draft, canApply, onReview, onDismiss }: { draft: Draft; c
         {draft.production && <span className={s.prod}>Production</span>}{draft.destructive && <span className={s.bad}>Deletes or removes</span>}</header>
       <p className={s.sub}>{appName(draft.app)}{at && <> on <span className={s.mono}>{at}</span></>}</p>
       {typeof draft.diff === "string" ? <pre className={s.new} aria-label="Changes">{cut(draft.diff)}</pre>
-        : draft.diff ? <div className={s.diff}><pre className={s.old} aria-label="Before">{cut(draft.diff.before)}</pre><pre className={s.new} aria-label="After">{cut(draft.diff.after)}</pre></div>
+        : draft.diff ? <div className={s.diff}>{(([x, y]) => <><pre className={s.old} aria-label="Before">{x}</pre><pre className={s.new} aria-label="After">{y}</pre></>)(differing(draft.diff.before, draft.diff.after))}</div>
         : lines ? <pre className={s.new} aria-label="Changes">{cut(lines)}</pre> : null}
       {draft.warnings?.map(w => <p key={w} className={s.warn}>{w}</p>)}
       {draft.prepared_after.length > 0 && <p className={s.sub}>Prepared after reading {draft.prepared_after.map((p, i) => <span key={i}>{i > 0 && ", "}{p.source} <time dateTime={p.at}>{ago(p.at, Date.now())}</time></span>)}</p>}
