@@ -12,6 +12,7 @@ import { takeHeadingFocus } from "../dashboards/create/arrival";
 import { OwnerDashboards } from "../dashboards/OwnerDashboards";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { EditableName } from "../EditableName";
+import { MadeBy } from "../MadeBy";
 import { escapeCloses } from "../focus";
 import { ageNote, projectDot, stateOf } from "../home/ProjectCard";
 import type { MonitoringPageProps } from "../MonitoringApp";
@@ -226,7 +227,7 @@ export default function GroupPage({ view, tabId, nav, openInNewTab, leaveDeleted
     <section className={s.page} aria-labelledby="monitoring-group-title">
       <header className={s.head}>
         <EditableName key={group.id} name={group.name} titleId="monitoring-group-title" onRename={admin ? rename : undefined} />
-        <p className={s.sub}>{members.length === 1 ? "1 project" : `${members.length} projects`}</p>
+        <p className={s.sub}>{members.length === 1 ? "1 project" : `${members.length} projects`} <MadeBy kind="group" id={group.id} /></p>
       </header>
 
       <section aria-labelledby="monitoring-group-projects" className={s.section}>

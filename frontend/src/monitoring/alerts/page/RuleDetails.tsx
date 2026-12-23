@@ -26,6 +26,7 @@ import { mixedClusterWarnings } from "../rules/clusterWarning";
 import { RuleChart } from "./RuleChart";
 import { RuleHistory } from "./RuleHistory";
 import { clockTime, labelsText, secondsSince, silencedWords } from "./words";
+import { MadeBy } from "../../MadeBy";
 import s from "./AlertsPage.module.css";
 
 /** Silence, when the rule is not checked anywhere yet. */
@@ -380,6 +381,7 @@ export function RuleDetails({ rule, now, headingRef, onOpen, onDeleted, onEscape
       <div className={s.detailsHead}>
         <h2 id={`${id}-name`} ref={headingRef} tabIndex={-1} className={s.ruleName}>{rule.name}</h2>
         {wherePlaces(rule).map((w) => <span key={w} className={s.where}>{w}</span>)}
+        <MadeBy kind="rule" id={rule.id} />
         {operator && <div className={s.detailsActions}>
           <button type="button" className={s.button} aria-keyshortcuts="s" aria-disabled={onSilence ? undefined : true}
             title={onSilence ? undefined : NOTHING_TO_SILENCE} onClick={onSilence}>Silence</button>

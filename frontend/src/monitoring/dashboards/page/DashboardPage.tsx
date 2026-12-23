@@ -14,6 +14,7 @@
 // name only their state) and auto-refresh waits until Try again, a new range or value, or an answer.
 import { useCan } from "../../../api/useCan";
 import { clockText } from "../../clockText";
+import { MadeBy } from "../../MadeBy";
 import { copyAddress } from "./DashboardHeader";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1017,7 +1018,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
             if (editor.state.mode === "edit") editor.dispatch({ type: "setDashboard", key: "refresh", update: (d) => ({ ...d, refresh: r }) });
           }} />{!editing && <UpdatedLine status={ctx.status} />}</>}
         editRef={editButton} canEdit={operator} onEdit={copyToEdit.busy ? undefined : edit} moreRef={moreButton} actions={actions}
-        badge={editing ? <EditingPill /> : undefined}
+        badge={editing ? <EditingPill /> : <MadeBy kind="dashboard" id={dashboard.id} />}
         titleField={editing ? { value: editing.draft.title, onChange: retitle, inputRef: titleInput, problem: titleProblem } : undefined}
         afterTitle={offer.draft && !editing
           ? <DraftBanner draft={offer.draft} current={dashboard.spec} version={dashboard.version} onRestore={restoreDraft} onDiscard={() => setAskDraft(true)}

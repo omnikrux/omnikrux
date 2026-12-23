@@ -13,6 +13,7 @@ import { SourceDeleteReview } from "./SourceDeleteReview";
 import { useLastSeen } from "../../api/Changed";
 import { CA_UNUSED, SourceForm, savedAfterFailedTest } from "./SourceForm";
 import { sourceTypeLabel, stateWords, whereLabel } from "./sourceLabels";
+import { MadeBy } from "../MadeBy";
 import s from "./SourcesPage.module.css";
 
 const UNKNOWN: HealthOut = { state: "unknown", message: null, version: null, checked_at: null };
@@ -278,7 +279,8 @@ export function SourcePage({ view, nav, tabId, openInNewTab }: MonitoringPagePro
       <header className={s.sourceHead}>
         <h1 id="monitoring-source-title" tabIndex={-1} className={s.title}>{source.name}</h1>
         <p className={s.sub}>
-          {`${sourceTypeLabel(source.type)}, ${byAddress ? "reached by its address" : `reached inside ${source.cluster_name ?? "a cluster OmniKrux no longer knows"}`}`}
+          {`${sourceTypeLabel(source.type)}, ${byAddress ? "reached by its address" : `reached inside ${source.cluster_name ?? "a cluster OmniKrux no longer knows"}`}`}{" "}
+          <MadeBy kind="source" id={source.id} />
         </p>
         {source.installed_by_omnikrux && (
           <span className={s.ours}>
