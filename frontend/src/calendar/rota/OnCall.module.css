@@ -11,7 +11,10 @@
 .head > :last-child:not(:first-child) { margin-left: auto; }
 .faint { color: var(--okx-text-faint); }
 .muted { color: var(--okx-text-muted); }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--okx-border); background: var(--okx-surface-2); font-size: 12.5px; color: var(--okx-text-muted); }
+/* Handover, People and PTO and Add shift stay one group: on one line, or all of it on the next. */
+.page > .tbar { gap: 6px; } /* with the page scrollbar showing, the head still fits one line at 1280 */
+.grp { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--okx-border); background: var(--okx-surface-2); font-size: 12.5px; color: var(--okx-text-muted); }
 
 /* People */
 .av { --c: var(--okx-green); display: inline-grid; place-items: center; flex: none; border-radius: 50%; font-weight: 700; letter-spacing: .02em; color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--okx-surface-2)); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
@@ -177,7 +180,7 @@
 @container (max-width: 760px) {
   .now { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .now > :last-child { grid-column: 1 / -1; }
-  .page > :first-child .push { margin-left: 0; }
+  .grp { display: contents; }
   /* The title, People and PTO and Add shift on the first row; the view, the dates and Today on the second. */
   .tbar > h2 { order: 0; margin-right: auto; }
   .tbar .people { order: 1; }
@@ -187,7 +190,7 @@
   .tbar > [aria-label="Earlier"] { order: 5; }
   .tbar > [aria-live] { order: 6; flex: 1 1 0; min-width: 0; margin: 0; text-align: center; font-size: 16px; white-space: normal; }
   .tbar > [aria-label="Later"] { order: 7; }
-  .tbar > :not(h2):not([role="group"]):not([aria-label]):not([aria-live]):not(.people):not(.addShift):not(.push) { order: 8; }
+  .tbar > :not(h2):not([role="group"]):not([aria-label]):not([aria-live]):not(.grp) { order: 8; }
   .tbar > .push { order: 9; margin-left: 0; }
   .tl { --lab: 96px; }
   .grid2, .tiles { grid-template-columns: minmax(0, 1fr); }

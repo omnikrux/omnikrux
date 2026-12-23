@@ -27,7 +27,7 @@ export function Coverage({ total, noun, gaps, when, onRetry }: { total: number; 
   return (
     <div className={s.line} data-gaps={gaps.length > 0 || undefined}>
       <p className={s.sum}>
-        {total <= MOST_MARKS && (
+        {total >= 3 && total <= MOST_MARKS && ( /* one or two marks say nothing the words do not */
           <span className={s.marks} aria-hidden="true">
             {Array.from({ length: total }, (_, i) => <i key={i} data-read={i < read || undefined} />)}
           </span>

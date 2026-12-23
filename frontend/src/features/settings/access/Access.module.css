@@ -108,3 +108,5 @@
   .comp td:nth-child(2)::before { content: "Now: "; }
   .comp td:nth-child(3)::before { content: "With compliance mode: "; }
 }
+
+.role small.reach { display: block; margin-top: 4px; }

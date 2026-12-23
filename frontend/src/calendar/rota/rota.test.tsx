@@ -92,6 +92,13 @@ const posted = (url: string) => calls.find(c => c.method === "POST" && c.url ===
 const bar = (name: RegExp) => screen.findByRole("button", { name });
 
 describe("On call", () => {
+  it("keeps Handover, People and PTO and Add shift in one group, so the head wraps them together", async () => {
+    await open();
+    const add = await screen.findByRole("button", { name: "Add shift" });
+    expect(screen.getByRole("button", { name: "People and PTO" }).parentElement).toBe(add.parentElement);
+    expect(screen.getAllByText(/^Handover /).map(e => e.parentElement)).toContain(add.parentElement);
+  });
+
   it("shows the override as on call now and keeps the original shift", async () => {
     await open();
     const card = (await screen.findByText("On call now, Primary")).parentElement!;
