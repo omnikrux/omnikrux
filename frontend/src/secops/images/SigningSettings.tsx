@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChangedNotice, isChanged } from "../../api/Changed";
 import { ReviewSheet } from "../../features/shell/ReviewSheet";
 import { Head } from "../parts";
@@ -34,7 +34,11 @@ export function SigningSettings({ value, canEdit, busy, error, changed, onLoad, 
     setGone({ ...gone, tried: true });
     save(gone.kind === "keys" ? { keys: value.keys.filter(k => k.name !== gone.id) } : { identities: value.identities.filter(d => d.identity + d.issuer !== gone.id) }, () => setGone(null));
   };
-  useEffect(() => { if (isChanged(changed)) setGone(null); }, [changed]);
+  const notice = useRef<HTMLDivElement>(null);
+  // The sheet gives focus back to its Remove button when it closes: the notice is where the person must look.
+  useEffect(() => { if (isChanged(changed)) { setGone(null); setTimeout(() => notice.current?.querySelector<HTMLElement>("[role=alert]")?.focus(), 0); } }, [changed]);
+  // After loading the saved list the notice is gone: focus goes back into the forms.
+  const load = () => { onLoad?.(); setTimeout(() => { const f = notice.current?.parentElement?.querySelector<HTMLElement>("form input"); if (!document.activeElement || document.activeElement === document.body) f?.focus(); }, 400); };
   const off = !canEdit || busy;
   return (
     <>
@@ -72,7 +76,7 @@ export function SigningSettings({ value, canEdit, busy, error, changed, onLoad, 
           <div><button type="submit" className="okx-btn okx-btn--sm" disabled={off || !name.trim() || !pem.trim()}>Add key</button></div>
         </form>
       )}
-      <ChangedNotice error={changed} busy={busy} onLoad={() => onLoad?.()} />
+      <div ref={notice}><ChangedNotice error={changed} busy={busy} onLoad={load} /></div>
       {(bad || error) && <p className={s.err} role="alert">{bad ?? error}</p>}
       {gone && <ReviewSheet title={gone.title} busy={busy} confirmLabel={gone.button} danger error={gone.tried && error} onConfirm={remove} onCancel={() => setGone(null)}
         facts={[["What changes", gone.what], ["Can it be undone", "Yes. Add it again."]]} />}

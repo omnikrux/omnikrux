@@ -130,6 +130,16 @@ describe("RegistryForm edit", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
     expect(onSave).toHaveBeenCalledWith({ username: "robot$new", token: undefined });
   });
+  it("a refresh behind the form does not change what counts as changed", () => {
+    const onSave = vi.fn();
+    const first = { kind: "harbor" as const, name: "acme", base_url: "https://harbor.acme.io", username: "robot$ci" };
+    const props = { busy: false, error: null, onSave, onCancel: vi.fn() };
+    const { rerender } = render(<RegistryForm {...props} initial={first} />);
+    rerender(<RegistryForm {...props} initial={{ ...first, username: "robot$other" }} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "acme 2" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    expect(onSave).toHaveBeenCalledWith({ name: "acme 2", token: undefined });
+  });
 });
 
 describe("SigningSettings", () => {

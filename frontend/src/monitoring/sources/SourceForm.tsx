@@ -137,6 +137,8 @@ export function SourceForm(props: SourceFormProps) {
   const busyRef = useRef(false);
   const byCluster = initial?.reach === "cluster";
   const stored = initial?.auth;
+  // The record as it was when the form opened: a refresh behind the form never changes what counts as changed.
+  const opened = useRef(initial);
 
   const [type, setType] = useState<SourceType>(initial?.type ?? "prometheus");
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -237,15 +239,16 @@ export function SourceForm(props: SourceFormProps) {
     };
     const caPatch = removeCa ? { ca_pem: "" } : ca.trim() ? { ca_pem: ca } : {};
     // Only what was changed goes: a save never puts back what someone else saved in the meantime.
+    const base = opened.current;
     const typedSecret = Object.values(secrets).some((v) => v !== "");
-    const authSame = !!initial && !typedSecret && authType === initial.auth.type
-      && username === (initial.auth.username ?? "") && headerName === (initial.auth.header_name ?? "");
-    const headersSame = !!initial && JSON.stringify(headers.map((h) => [h.name, h.value !== ""]))
-      === JSON.stringify(initial.headers.map((h) => [h.name, false]));
+    const authSame = !!base && !typedSecret && authType === base?.auth.type
+      && username === (base?.auth.username ?? "") && headerName === (base?.auth.header_name ?? "");
+    const headersSame = !!base && JSON.stringify(headers.map((h) => [h.name, h.value !== ""]))
+      === JSON.stringify(base?.headers.map((h) => [h.name, false]));
     const patch: SourcePatch = {
-      ...(typed && typed !== initial?.name ? { name: typed } : {}),
+      ...(typed && typed !== base?.name ? { name: typed } : {}),
       ...(byCluster ? {} : {
-        ...(url.trim() !== initial?.url ? { url: url.trim() } : {}),
+        ...(url.trim() !== base?.url ? { url: url.trim() } : {}),
         ...(authSame ? {} : { auth }), ...(headersSame ? {} : { headers: hdrs }),
       }), ...caPatch,
     };

@@ -108,11 +108,11 @@ def checked_settings(rule: R.Rule, given: dict) -> dict:
         out["production_only"] = given["production_only"]
     if "night" in given:
         n = given["night"]
-        if not isinstance(n, dict) or set(n) != {"from", "to"} or not all(
+        if not isinstance(n, dict) or not n or not set(n) <= {"from", "to"} or not all(
             isinstance(v, str) and HHMM.fullmatch(v) for v in n.values()
         ):  # fmt: skip
             raise fail(422, "bad_settings", "Night hours are two times like 22:00 and 06:00.")
-        out["night"] = {"from": n["from"], "to": n["to"]}
+        out["night"] = dict(n)  # one half may come alone; it is merged over the stored hours
     return out
 
 
@@ -131,7 +131,11 @@ async def set_rule(rule_id: str, body: RuleBody, request: Request) -> dict:
                 id=rule_id, enabled=True, settings={}
             )
             row.enabled = row.enabled if body.on is None else body.on
-            row.settings = {**row.settings, **settings}
+            merged = {**row.settings, **settings}
+            if "night" in settings:
+                stored = row.settings.get("night") or R.defaults(rule).get("night") or {}
+                merged["night"] = {**stored, **settings["night"]}
+            row.settings = merged
             session.add(row)
             await session.commit()
             return {

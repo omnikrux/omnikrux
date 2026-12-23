@@ -19,7 +19,7 @@ type Props = { busy: boolean; error: string | null; onCancel: () => void }
   & ({ initial?: undefined; onSave: (b: RegistryBody) => void } | { initial: { kind: RegistryKind; name: string; base_url: string | null; username: string | null }; onSave: (b: RegistryEdit) => void });
 
 export function RegistryForm({ busy, error, onCancel, ...p }: Props) {
-  const was = p.initial;
+  const [was] = useState(p.initial); // as opened: a refresh behind the form never changes what counts as changed
   const [kind, setKind] = useState<RegistryKind>(was?.kind ?? "ghcr");
   const [name, setName] = useState(was?.name ?? "");
   const [url, setUrl] = useState(was?.base_url ?? "");

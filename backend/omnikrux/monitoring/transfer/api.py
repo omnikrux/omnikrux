@@ -54,6 +54,7 @@ from omnikrux.monitoring.transfer.grafana_store import (
     same_grafana,
 )
 from omnikrux.monitoring.transfer.types import TransferError
+from omnikrux.stamp import guard
 
 EXPORT_KIND_CHOICE = 'Choose "dashboard", "project" or "group" to export.'
 EXPORT_ID_NEEDED = "Choose the dashboard, project or group to export by its id."
@@ -587,23 +588,25 @@ async def _change(
 async def change_grafana(id: str, request: Request) -> GrafanaOut:
     body = await read_body(request, GrafanaPatch)
     services, registry = _services(request), _registry(request)
-    old = await _stored(services, id)
-    change, after = await _change(registry, old, body)
-    record = await begin_change(
-        request, "grafana_change", "grafana", after.name, await _details(registry, after)
-    )
-    try:
-        updated = await services.grafana.update(id, change)
-    except NameTaken as exc:
-        await finish_change(request, record, False, str(exc))
-        raise _taken(exc) from None
-    except UnknownGrafana:
-        await finish_change(request, record, False, GRAFANA_GONE)
-        raise _gone() from None
-    except Exception:
-        await finish_change(request, record, False, GRAFANA_NOT_SAVED)
-        raise
-    await finish_change(request, record, True)
+    # read, merged and written in one step, so two savers of different fields both stay (X150c)
+    async with guard(f"grafana:{id}"):
+        old = await _stored(services, id)
+        change, after = await _change(registry, old, body)
+        record = await begin_change(
+            request, "grafana_change", "grafana", after.name, await _details(registry, after)
+        )
+        try:
+            updated = await services.grafana.update(id, change)
+        except NameTaken as exc:
+            await finish_change(request, record, False, str(exc))
+            raise _taken(exc) from None
+        except UnknownGrafana:
+            await finish_change(request, record, False, GRAFANA_GONE)
+            raise _gone() from None
+        except Exception:
+            await finish_change(request, record, False, GRAFANA_NOT_SAVED)
+            raise
+        await finish_change(request, record, True)
     services.transports.forget(f"grafana:{id}")
     [out] = await _outs(services, registry, [updated])
     return out

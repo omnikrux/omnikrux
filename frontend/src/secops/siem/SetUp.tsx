@@ -11,13 +11,14 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
 /** Link an existing Wazuh. Passwords are write-only: when a link exists, empty means keep the stored one. */
 export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null; onDone: () => void; onCancel?: () => void }) {
   const [v, setV] = useState({ manager_url: initial?.manager_url ?? "", manager_user: initial?.manager_user ?? "", manager_password: "", indexer_url: initial?.indexer_url ?? "", indexer_user: initial?.indexer_user ?? "", indexer_password: "", ca_pem: "", agent_address: initial?.agent_address ?? "" });
+  const [base] = useState(initial); // as opened: a refresh behind the form never changes what counts as changed
   const test = useTestLink(), save = useSaveLink(), set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { test.reset(); setV({ ...v, [k]: e.target.value }); };
   const body = (): LinkBody => ({ ...v, ca_pem: v.ca_pem || undefined, agent_address: v.agent_address || undefined, manager_password: v.manager_password || undefined, indexer_password: v.indexer_password || undefined });
   // A link that exists is saved with only the fields that were changed, so a save never puts back what another Admin set meanwhile.
   const changed = (): LinkBody => {
-    if (!initial) return body();
+    if (!base) return body();
     const all = body(), out: LinkBody = {};
-    for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user", "agent_address"] as const) if (all[k] !== undefined && all[k] !== (initial[k] ?? "")) out[k] = all[k];
+    for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user", "agent_address"] as const) if (all[k] !== undefined && all[k] !== (base[k] ?? "")) out[k] = all[k];
     return { ...out, ca_pem: all.ca_pem, manager_password: all.manager_password, indexer_password: all.indexer_password };
   };
   const filled = v.manager_url.trim() && v.manager_user.trim() && v.indexer_url.trim() && v.indexer_user.trim() && (initial || (v.manager_password && v.indexer_password));

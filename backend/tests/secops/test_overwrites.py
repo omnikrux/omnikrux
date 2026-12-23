@@ -141,3 +141,18 @@ async def test_two_connection_and_registry_savers_of_different_fields_both_stay(
     assert a.status_code == b.status_code == 200
     [got] = (await admin.get("/api/secops/registries")).json()["registries"]
     assert got["name"] == "Renamed" and got["mode"] == "chosen"
+
+
+async def test_two_night_half_savers_both_stay(sec, app_for):
+    admin = await app_for("admin")
+    rid = "det.omnikrux-exec-night"
+    url = f"/api/secops/detections/rules/{rid}"
+    a, b = await asyncio.gather(
+        admin.put(url, json={"settings": {"night": {"from": "21:00"}}}),
+        admin.put(url, json={"settings": {"night": {"to": "05:00"}}}),
+    )
+    assert a.status_code == b.status_code == 200
+    rule = next(
+        r for r in (await admin.get("/api/secops/detections/rules")).json() if r["id"] == rid
+    )
+    assert rule["settings"]["night"] == {"from": "21:00", "to": "05:00"}

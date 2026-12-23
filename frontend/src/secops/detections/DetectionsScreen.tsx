@@ -212,7 +212,7 @@ function Rules({ admin }: { admin: boolean }) {
   if (!q.data) return <p role="status" className={s.tiny}>Loading...</p>;
   const rules = q.data;
   // Only what was changed is sent, so a save never puts back what another Admin set meanwhile.
-  const change = (r: Rule, over: { on?: boolean; settings?: Partial<Rule["settings"]> }) => set.mutate({ id: r.id, ...over });
+  const change = (r: Rule, over: { on?: boolean; settings?: Omit<Partial<Rule["settings"]>, "night"> & { night?: { from?: string; to?: string } } }) => set.mutate({ id: r.id, ...over });
   return (
     <>
       <div className={d.bar}><span><b>{rules.filter(r => r.on).length} of {rules.length}</b> rules on</span><span>Built in. There is no rule builder.</span>{!admin && <span className="w"><b>Read only.</b> Only an Admin turns rules on or off.</span>}</div>
@@ -228,8 +228,8 @@ function Rules({ admin }: { admin: boolean }) {
                 <div><div className={d.rn}>{r.title}</div><div className={d.rd}>{r.why}</div>
                   {r.settings.night && (
                     <div className={d.ro}>
-                      <label>From <select className={d.sel} aria-label={`${r.title}: night from`} disabled={!admin || set.isPending} value={r.settings.night.from} onChange={e => change(r, { settings: { night: { ...r.settings.night!, from: e.target.value } } })}>{HOURS(20).map(h => <option key={h}>{h}</option>)}</select></label>
-                      <label>to <select className={d.sel} aria-label={`${r.title}: night to`} disabled={!admin || set.isPending} value={r.settings.night.to} onChange={e => change(r, { settings: { night: { ...r.settings.night!, to: e.target.value } } })}>{HOURS(4).map(h => <option key={h}>{h}</option>)}</select></label>
+                      <label>From <select className={d.sel} aria-label={`${r.title}: night from`} disabled={!admin || set.isPending} value={r.settings.night.from} onChange={e => change(r, { settings: { night: { from: e.target.value } } })}>{HOURS(20).map(h => <option key={h}>{h}</option>)}</select></label>
+                      <label>to <select className={d.sel} aria-label={`${r.title}: night to`} disabled={!admin || set.isPending} value={r.settings.night.to} onChange={e => change(r, { settings: { night: { to: e.target.value } } })}>{HOURS(4).map(h => <option key={h}>{h}</option>)}</select></label>
                       <span>Server time, {r.tz ?? "UTC"}</span>
                       <label><input type="checkbox" disabled={!admin || set.isPending} checked={r.settings.production_only !== false} onChange={e => change(r, { settings: { production_only: e.target.checked } })} />Production only</label>
                     </div>

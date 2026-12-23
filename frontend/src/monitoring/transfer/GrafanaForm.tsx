@@ -176,7 +176,7 @@ export function GrafanaForm({ initial, preset, mode, onSaved, onCollect, onCance
     };
     // A secret left out keeps the stored one while the sign-in stays the same.
     const all = !initial || plain.reach !== start.reach;
-    const authSame = !all && password === "" && token === "" && authType === (initial?.auth.type ?? "none")
+    const authSame = !all && password === "" && token === "" && authType === start.authType
       && plain.username.trim() === start.username;
     const patch: GrafanaPatch = {
       ...(typed ? { name: typed } : {}), ...(all ? { reach: "url" as const } : {}),

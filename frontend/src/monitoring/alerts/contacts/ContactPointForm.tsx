@@ -93,6 +93,8 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
   const refresh = useRefreshAfterContactPoint();
   const reviews = useToolReviews();
   const start = useRef(plainOf(initial)).current;
+  // The record as it was when the form opened: a refresh behind the form never changes what counts as changed.
+  const base = useRef(initial).current;
   const [plain, setPlain] = useState<Plain>(start);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
@@ -167,12 +169,14 @@ export function ContactPointForm({ initial, onDone, leaveRef, tabId }: ContactPo
     }
 
     // Only what was changed goes, so a save never puts back what someone else saved meanwhile.
-    const was = initial?.settings ?? {};
-    const changedSettings = Object.fromEntries(Object.entries(settings).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])));
+    const was = base?.settings ?? {};
+    // An empty text and a missing value are the same thing here.
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b) || (a === "" && (b === undefined || b === null));
+    const changedSettings = Object.fromEntries(Object.entries(settings).filter(([k, v]) => !same(v, was[k])));
     return {
       body: { name, type, settings, secrets: sent },
       patch: {
-        ...(name !== initial?.name ? { name } : {}),
+        ...(name !== base?.name ? { name } : {}),
         ...(Object.keys(changedSettings).length ? { settings: changedSettings } : {}),
         ...(Object.keys(sent).length ? { secrets: sent } : {}),
       },

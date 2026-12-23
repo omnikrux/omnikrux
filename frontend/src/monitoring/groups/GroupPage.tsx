@@ -38,7 +38,7 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
   const [shown, setShown] = useState(group.version);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const first = useRef<HTMLDivElement>(null);
+  const first = useRef<HTMLFormElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   // The first project, or Cancel when there are none to tick: the button that opened this is gone.
   useEffect(() => { (first.current?.querySelector("input") ?? cancel.current)?.focus(); }, [projects.data?.length]);
@@ -64,16 +64,26 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
   };
   /** The saved list, shown in place of what was ticked. */
   const loadSaved = async () => {
-    const now = await saved();
-    setPicked(new Set(now.project_ids));
-    setShown(now.version);
-    setError(null);
+    setBusy(true);
+    try {
+      const now = await saved();
+      setPicked(new Set(now.project_ids));
+      setShown(now.version);
+      setError(null);
+    } catch (err) { setError(err); }
+    setBusy(false);
   };
   /** Keep what was ticked: save it against the list as it is now. */
-  const keepMine = async () => save((await saved()).version);
+  const keepMine = async () => {
+    setBusy(true);
+    let version: string | undefined;
+    try { version = (await saved()).version; } catch (err) { setError(err); setBusy(false); return; }
+    setBusy(false);
+    await save(version);
+  };
 
   return (
-    <div ref={first} className={s.panel} onKeyDown={escapeCloses(onDone, busy)}>
+    <form ref={first} className={s.panel} onSubmit={(e) => e.preventDefault()} onKeyDown={escapeCloses(onDone, busy)}>
       {projects.isError && !projects.data && <p className={s.bad} role="alert">{failure(projects.error)}</p>}
       {projects.data && (
         <ProjectPicker projects={projects.data} picked={picked} legend="Pick the projects"
@@ -85,7 +95,7 @@ function EditProjects({ group, onDone }: { group: GroupOut; onDone(): void }) {
         <button type="button" className={s.primary} aria-disabled={busy || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
         <button ref={cancel} type="button" className={s.secondary} aria-disabled={busy || undefined} onClick={() => { if (!busy) onDone(); }}>Cancel</button>
       </div>
-    </div>
+    </form>
   );
 }
 
