@@ -135,6 +135,7 @@ def build_message(
     uploads: list[Upload],
     now: datetime | None = None,
     tz: str | None = None,
+    thread: tuple[str, str] | None = None,
 ) -> EmailMessage:
     message = EmailMessage()
     to, cc = recipients(draft, from_addr, original, mode)
@@ -153,6 +154,8 @@ def build_message(
             message["In-Reply-To"] = str(original["Message-ID"])
             refs = f"{original['References'] or ''} {original['Message-ID']}".strip()
             message["References"] = refs
+    if thread and "In-Reply-To" not in message:  # a reopened reply draft keeps its thread
+        message["In-Reply-To"], message["References"] = thread
     message["Subject"] = subject
     message["Date"] = format_datetime(now or datetime.now(UTC))
     message["Message-ID"] = make_msgid(domain=from_addr.rsplit("@", 1)[-1])

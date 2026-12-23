@@ -36,10 +36,11 @@ export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: Re
   };
   return (
     <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { dirty.current = true; }}>
+      {!record && <p className={s.formhead}>Add to {kind.title}</p>}
       <Fragment key={shownAt}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
         const common = { name: f.name, required: f.required, defaultValue: record?.fields[f.name] ?? "" };
         return (
-          <label key={f.name} className={f.type === "long" ? s.wide : undefined}>{f.label}
+          <label key={f.name} className={f.type === "long" || f.name === "title" ? s.wide : undefined}>{f.label}
             {f.type === "long" ? <textarea {...common} rows={2} maxLength={10000} />
               : f.type === "choice" ? <select {...common}><option value="">Choose</option>{f.choices.map(c => <option key={c} value={c}>{cap(c)}</option>)}</select>
               : <input {...common} type={f.type === "date" ? "date" : "text"} maxLength={500} />}
@@ -47,9 +48,11 @@ export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: Re
         );
       })}</Fragment>
       {stale && dirty.current && <span className={s.hint} role="status">This record changed. <button type="button" className={s.btn} onClick={() => { dirty.current = false; setShownAt(record?.updated_at); }}>Reload it</button></span>}
-      <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
-      {extra}
-      {record && save.isSuccess && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
+      <div className={s.actions}>
+        <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
+        {record && save.isSuccess && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
+        {extra}
+      </div>
       <Failed error={save.error} />
     </form>
   );
@@ -73,6 +76,13 @@ function Delete({ kind, record, label = "Delete", ask, yes = "Delete it", title 
 // What a row says about a record before it is opened.
 const AT_A_GLANCE = ["likelihood", "impact", "severity", "risk", "owner"];
 
+/** A risk's rating is likelihood times impact, as the lede promises. */
+const LEVEL = ["low", "medium", "high"];
+const score = (r: Rec) => (LEVEL.indexOf(r.fields.likelihood) + 1) * (LEVEL.indexOf(r.fields.impact) + 1);
+const RATING = (n: number) => n >= 6 ? ["High", "blocks"] as const : n >= 3 ? ["Medium", "warn"] as const : ["Low", "done"] as const;
+/** High first, closed last, then the most recently changed. */
+const byRating = (a: Rec, b: Rec) => Number(a.fields.status === "closed") - Number(b.fields.status === "closed") || score(b) - score(a) || b.updated_at.localeCompare(a.updated_at);
+
 function RecordList({ kind }: { kind: RecordKind }) {
   const q = useRecords(kind.id);
   // changing an audit period can lift the retention hold, so it takes Admin
@@ -84,17 +94,21 @@ function RecordList({ kind }: { kind: RecordKind }) {
     <>
       <p className={s.lede}>{kind.hint}</p>
       <Load q={q} what={kind.title}>{() => q.data!.length === 0 ? <p className={s.empty}>Nothing here yet.{operator && " Add the first one below."}</p> : (
-        <ul className={s.list}>{q.data!.map(r => {
+        <ul className={s.list}>{(kind.id === "risk" ? [...q.data!].sort(byRating) : q.data!).map(r => {
           const status = r.fields.status ?? r.fields.result;
-          const glance = kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
+          const risk = kind.id === "risk";
+          const glance = risk ? [status && cap(status), r.fields.owner && `Owner: ${r.fields.owner}`, r.fields.treatment && `Treatment: ${cap(r.fields.treatment)}`, r.fields.due && `Due ${day(r.fields.due)}`].filter(Boolean).join(", ")
+            : kind.fields.filter(f => AT_A_GLANCE.includes(f.name) && r.fields[f.name]).map(f => `${f.label}: ${shown(f.type, r.fields[f.name])}`).join(", ");
+          const late = risk && status !== "closed" && !!r.fields.due && r.fields.due < inDays(0);
+          const [word, tone] = RATING(score(r));
           return (
             <li key={r.id}>
               <details className={s.issue}>
-                <summary><span className={s.badge}>{status ? cap(status) : "Record"}</span><span><b>{r.fields.title}</b>{glance && <span className={s.count}>{glance}</span>}</span><span className={s.r}>Changed {when(r.updated_at)}</span></summary>
+                <summary>{risk ? (score(r) ? <span className={s.badge} data-g={tone} title="Likelihood times impact">{word}</span> : <span className={s.badge}>Not rated</span>) : <span className={s.badge}>{status ? cap(status) : "Record"}</span>}<span><b>{r.fields.title}</b>{(glance || late) && <span className={s.count}>{glance}{late && <> <span data-late className={s.late}>(overdue)</span></>}</span>}</span><span className={s.r}>Changed {when(r.updated_at)}</span></summary>
                 <div className={s.fix}>
-                  {operator ? <RecordForm kind={kind} record={r} />
+                  {operator ? <RecordForm kind={kind} record={r} extra={<Delete kind={kind.id} record={r} />} />
                     : <dl className={s.facts}>{kind.fields.filter(f => f.name !== "title" && r.fields[f.name]).map(f => <div key={f.name}><dt>{f.label}</dt><dd>{shown(f.type, r.fields[f.name])}</dd></div>)}</dl>}
-                  <Delete kind={kind.id} record={r} />
+                  {!operator && <Delete kind={kind.id} record={r} />}
                 </div>
               </details>
             </li>
@@ -257,7 +271,7 @@ function NewPolicy() {
             <ControlPicker library={library.data} label="Controls it covers" />
             <label>Owner<input name="owner" maxLength={200} /></label>
             <label>Review by<input name="review_due" type="date" /></label>
-            <button className={s.btn} disabled={save.isPending}>Add the policy</button>
+            <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>Add the policy</button>
             <Failed error={save.error} />
           </form>
         </div>
@@ -411,7 +425,7 @@ export function Evidence({ library }: { library: Library }) {
           <label>Date of the evidence<input name="evidence_date" type="date" required defaultValue={inDays(0)} /></label>
           <ControlPicker library={library} label="Controls it is evidence for" />
           <label className={s.wide}>Note<input name="note" maxLength={2000} /></label>
-          <button className={s.btn} disabled={add.isPending}>{add.isPending ? "Uploading…" : "Upload"}</button>
+          <button className={`${s.btn} ${s.primary}`} disabled={add.isPending}>{add.isPending ? "Uploading…" : "Upload"}</button>
           <Failed error={add.error} />
         </form>
       )}
@@ -451,6 +465,7 @@ export function Audits({ library }: { library: Library }) {
 
 function Coverage({ id, framework, library }: { id: string; framework: string; library: Library }) {
   const q = useCoverage(id);
+  const [show, setShow] = useState<"all" | "held" | "empty">("all");
   const auditor = useCan("compliance", "auditor");
   const zip = (layout: string) => `/api/compliance/export?period=${encodeURIComponent(id)}&layout=${layout}`;
   return (
@@ -458,20 +473,22 @@ function Coverage({ id, framework, library }: { id: string; framework: string; l
       const rows = library.controls.map(c => ({ ...c, n: q.data!.controls[c.id] })).filter(r => r.n);
       const total = (n: Record<string, number>) => Object.values(n).reduce((a, b) => a + b, 0);
       const gaps = rows.filter(r => total(r.n) === 0);
+      const held = rows.filter(r => total(r.n) > 0);
       return <>
         <p className={s.lede}>{gaps.length === 0 ? "Every control has something for this period." : `${gaps.length} of ${rows.length} controls have nothing for this period.`} Something on file is not the same as enough: the auditor decides that.</p>
         {auditor ? (
-          <div className={s.act}>
+          <div className={`${s.act} ${s.exp}`}>
             {framework !== "SOC 2" && <a className={`${s.btn} ${s.primary}`} href={zip("iso")} download>Export for ISO 27001</a>}
             {framework !== "ISO 27001" && <a className={framework === "SOC 2" ? `${s.btn} ${s.primary}` : s.btn} href={zip("soc2")} download>Export for SOC 2</a>}
             <span className={s.hint}>A zip with the files, records, policies, scans and audit records of the period.</span>
           </div>
         ) : <p className={s.hint}>An auditor or admin of Compliance can export this period.</p>}
-        <ul className={s.list}>{[...gaps, ...rows.filter(r => total(r.n) > 0)].map(r => (
-          <li key={r.id} className={s.pass}>
-            <b>{r.id} {r.title}</b>
-            <span className={s.hint}>{Object.entries(r.n).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${v === 1 ? k.replace(/ies$/, "y").replace(/s$/, "") : k}`).join(", ") || "Nothing yet"}</span>
+        <div className={`${s.chips} ${s.wrap}`} role="group" aria-label="Show controls">{([["all", "All", rows.length], ["held", "With something", held.length], ["empty", "Nothing yet", gaps.length]] as const).map(([k, name, n]) => <button key={k} type="button" className={s.chip} aria-pressed={show === k} onClick={() => setShow(k)}>{name} {n}</button>)}</div>
+        <ul className={s.list}>{(show === "held" ? held : show === "empty" ? gaps : [...held, ...gaps]).map(r => (
+          <li key={r.id} className={s.cover}>
             <ControlLinks ids={[r.id]} />
+            <b>{r.title}</b>
+            <span className={s.hint}>{Object.entries(r.n).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${v === 1 ? k.replace(/ies$/, "y").replace(/s$/, "") : k}`).join(", ") || "Nothing yet"}</span>
           </li>
         ))}</ul>
       </>;

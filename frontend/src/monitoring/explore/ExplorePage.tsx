@@ -29,12 +29,14 @@ import { labelNames } from "../dashboards/api";
 import { TimeRangePicker } from "../dashboards/page/TimeRangePicker";
 import type { DashboardOwner } from "../dashboards/runPanel";
 import type { PanelSpec, TimeSpec } from "../dashboards/schema";
-import { resolveTime, timeLabel } from "../dashboards/time";
+import { resolveTime, timeLabel, TIME_PRESETS } from "../dashboards/time";
 import { readRecent } from "../home/recent";
 import type { MonitoringPageProps } from "../MonitoringApp";
 import { isQueryable } from "../sources/sourceLabels";
 import { keyboardIsFree } from "../pages/Gone";
 import { equalMonitoringView, type ExploreView, type MonitoringView } from "../shell/tabState";
+import { CopyLink } from "../dashboards/page/DashboardHeader";
+import { NEEDS_OPERATOR } from "../needsOperator";
 import { DEFAULT_EXPLORE_TIME, defaultExploreProject, defaultExploreSource, exploreTime } from "./exploreDefaults";
 import { AddToDashboard, type Added } from "./AddToDashboardDialog";
 import { BROAD_QUERY, broadSelector } from "./broadQuery";
@@ -42,6 +44,8 @@ import { BrowseList } from "./BrowseList";
 import { builderActive, builderQuery, builderReducer, EMPTY_BUILDER, isAttached, writableLabel, type BuilderAction, type ExploreBuilder, metricMatch } from "./builderState";
 import { LabelChips } from "./LabelChips";
 import { LinkedLogs } from "./LinkedLogs";
+import { dataStarts } from "./dataStart";
+import { quoteValue, withLabel, type LabelMode } from "./labelFilter";
 import { linkedLogSelector, logMarks } from "./logLinks";
 import { FAILED_TITLE, MetaLine, NO_SUCH_METRIC, QueryBar } from "./QueryBar";
 import { Trail, trailKey } from "./Trail";
@@ -58,6 +62,9 @@ const ChartView = lazy(() => import("../charts"));
 
 /** A run that answered and whose text stayed this long goes into the trail. */
 const TRAIL_SETTLE_MS = 2000;
+/** The name, and the type only when the name does not already say it. */
+const sourceLabel = (name: string, type: keyof typeof SOURCE_WORDS) =>
+  name.toLowerCase().includes(type) ? name : `${name} · ${SOURCE_WORDS[type]}`;
 const SOURCE_WORDS = { prometheus: "Prometheus-compatible", loki: "Loki", alertmanager: "Alertmanager" } as const;
 /** Under this width the list folds away behind a button. */
 const NARROW_QUERY = "(max-width: 959px)";
@@ -137,10 +144,24 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const showAll = useRef<HTMLButtonElement>(null);
 
   // --- project and source ---------------------------------------------------------------------
-  const project = tree.data ? defaultExploreProject({ project: projectId }, tree.data, recent) : null;
+  // Opened from an address: a project or source it names that can't be found is said, never swapped for another.
+  const [fromLink] = useState(explore.linked === true);
+  const projectGone = fromLink && !!projectId && tree.data !== undefined && !tree.data.projects.some((p) => p.id === projectId);
+  const project = tree.data && !projectGone ? defaultExploreProject({ project: projectId }, tree.data, recent) : null;
   const projectQuery = useQuery({ queryKey: projectKey(project ?? ""), queryFn: () => getProject(project as string), enabled: project !== null });
   const projectOut = project !== null && projectQuery.data?.id === project ? projectQuery.data : null;
-  const source = projectOut ? defaultExploreSource(projectOut, sourceId, keepType) : null;
+  const sourceGone = fromLink && !!sourceId && projectOut !== null && !projectOut.links.some((l) => l.source_id === sourceId && isQueryable(l.source_type));
+  const source = projectOut && !sourceGone ? defaultExploreSource(projectOut, sourceId, keepType) : null;
+  // A link that names no source: the first source of the project that reads its language runs it.
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!fromLink || fitted.current || !projectOut || explore.source) return;
+    fitted.current = true;
+    const from = textLanguage(expr);
+    if (from === null || (source && languageOf(source.source_type) === from)) return;
+    const fit = projectOut.links.find((l) => isQueryable(l.source_type) && languageOf(l.source_type) === from);
+    if (fit) setSourceId(fit.source_id);
+  }, [fromLink, projectOut, explore.source, expr, source]);
   const language: Language = source ? languageOf(source.source_type) : "PromQL";
   // A text in the other language is held (C1): nothing runs or is kept until it fits.
   const languageHold = useLanguageHold(source, expr);
@@ -176,7 +197,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const mountedTab = useRef(tabId);
   const logs = logsText ?? undefined;
   useEffect(() => {
-    if (!ready) return;
+    // A link whose project or source is gone writes nothing: the address keeps naming it until a pick is made.
+    if (!ready || projectGone || sourceGone) return;
     const next: ExploreView = { page: "explore", time };
     if (project) next.project = project;
     if (source) next.source = source.source_id;
@@ -189,7 +211,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       write(next);
     }, EXPLORE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [ready, project, source, expr, time, logs, write]);
+  }, [ready, projectGone, sourceGone, project, source, expr, time, logs, write]);
   // Leaving before the pause is over (another tab, another app): the last change still goes to this
   // tab's own view, and only if that view is still the one this page wrote (not a page opened since).
   useEffect(() => () => {
@@ -365,6 +387,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       : []),
     [catalog, browseMode, source?.source_id],
   );
+  const metricExample = useMemo(() => {
+    const m = metrics.find((x) => !x.name.includes("{"));
+    return m ? (m.kind === "counter" ? `rate(${m.name}[5m])` : m.name) : undefined;
+  }, [metrics]);
   /** `keyed`: a chip picked with the keyboard is an explicit run, kept on its answer like Ctrl+Enter. */
   const applyBuilder = (action: BuilderAction, keyed = false) => {
     const next = builderReducer(builder, action);
@@ -466,12 +492,42 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
       : []),
     [catalog, linesSource],
   );
+  // The empty boxes show an example from what the source really has; nothing loaded, no example.
+  const logExample = useMemo(() => {
+    // A plain value reads as an example; an id or a very long name does not, so those come last.
+    const plain = (v: string) => v.length <= 30 && !/[0-9a-f]{8}-[0-9a-f]{4}/i.test(v);
+    const mine = (catalog?.streams ?? []).filter((x) => (x.sourceId === null || x.sourceId === linesSource?.source_id) && writableLabel(x.name) && x.values.length > 0);
+    const st = mine.find((x) => x.values.some(plain)) ?? mine[0];
+    return st ? `{${st.name}=${quoteValue(st.values.find(plain) ?? st.values[0])}}` : undefined;
+  }, [catalog, linesSource]);
   // The Only chips' labels that Loki has, written by the Task 5 writer (F16).
   const linked = !logsMode && builder.metric !== null ? linkedLogSelector(builder.only, lokiLabels) : null;
   const fieldText = logsText ?? linked ?? "";
   // An emptied field (or one of only spaces) follows the chips again.
   const editLogs = (text: string) => setLogsText(text.trim() === "" ? null : text);
   const linesText = logsMode ? expr : fieldText;
+  // The next shorter range for lines that ran out of time: 6 hours, or 1 hour when it is 6 or less.
+  const spanNow = resolveTime(time, Math.floor(Date.now() / 1000));
+  const spanSeconds = spanNow ? spanNow.end - spanNow.start : 0;
+  const shortPreset = spanSeconds > 3600 ? TIME_PRESETS.find((p) => p.from === (spanSeconds > 6 * 3600 ? "now-6h" : "now-1h")) : undefined;
+  const shorter = shortPreset ? { label: shortPreset.label, pick: () => setTime({ from: shortPreset.from, to: "now" }) } : undefined;
+  // An opened line's label: narrow the query that listed it (a stream label inside the selector, any other behind it).
+  const labelWhy = (key: string, value: string, mode: LabelMode) => {
+    const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
+    return next === null ? "This is the only label in the query" : next === linesText.trim() ? "The query already has this value" : null;
+  };
+  const labelLine = (key: string, value: string, mode: LabelMode) => {
+    const next = withLabel(linesText, key, value, mode, lokiLabels.includes(key));
+    if (next === null || next === linesText.trim()) return;
+    // The opened line goes away with the click; keep focus on the lines section, not the page.
+    linesHeading.current?.focus({ preventScroll: true });
+    if (!logsMode) { editLogs(next); return; }
+    if (source && endedDone(expr)) record({ expr, sourceId: source.source_id });
+    setSwitched(null);
+    setExpr(next);
+    followText(next);
+    runNow();
+  };
   // Only a held query in the Loki source's own field lists nothing (P24); under a Prometheus source
   // the Log lines box holds LogQL of its own, and runs the text it shows (Q15).
   const heldLines = holding && logsMode;
@@ -609,6 +665,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
     // A log query: no chart, no last good result. The Log lines section is the whole answer.
   } else if (state.shown === "done" && state.data && state.range) {
     const empty = state.data.state === "empty";
+    const started = empty ? null : dataStarts(state.data.series, state.range);
     result = empty ? (
       emptyReason
         ? <p className={`${s.note} ${s.reason}`} data-empty-reason="">{emptyReason}</p>
@@ -623,6 +680,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               step={state.step ?? undefined} />
           </Suspense>
         </div>
+        {started && <p className={s.dataStarts}>{started}</p>}
       </>
     );
   } else if (state.shown === "invalid" && state.lastGood && lastGoodPanel) {
@@ -692,6 +750,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                   setAdded(null);
                   setSwitched(null);
                 }}>
+                {projectGone && <option value="" disabled>Pick a project</option>}
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
@@ -699,8 +758,9 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <label className={s.field}>
                 <span className={s.fieldLabel}>Source</span>
                 <select className={s.select} value={source?.source_id ?? ""} onChange={(e) => { setSourceId(e.target.value); setBuilder(EMPTY_BUILDER); setSwitched(null); }}>
+                  {sourceGone && <option value="" disabled>Pick a source</option>}
                   {queryable.map((l) => (
-                    <option key={l.source_id} value={l.source_id}>{`${l.source_name} · ${SOURCE_WORDS[l.source_type]}`}</option>
+                    <option key={l.source_id} value={l.source_id}>{sourceLabel(l.source_name, l.source_type)}</option>
                   ))}
                 </select>
               </label>
@@ -711,9 +771,10 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
                 onClose={(restore) => { setTimeOpen(false); if (restore) timeButton.current?.focus(); }}
                 onPick={(t) => { setTime(t); setTimeOpen(false); timeButton.current?.focus(); }} />
             )}
-            {operator && working && (
-              <button ref={addButton} type="button" className={s.add} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
-                title={canAdd ? undefined : ADD_FIRST} onClick={() => openAdd.current()}>
+            {working && <CopyLink title="Copy a link to this view: the query, project, source and time range" />}
+            {working && (
+              <button ref={addButton} type="button" className={`${s.add} okx-btn`} aria-keyshortcuts="a" aria-disabled={canAdd ? undefined : "true"}
+                title={canAdd ? undefined : operator ? ADD_FIRST : NEEDS_OPERATOR} onClick={() => openAdd.current()}>
                 Add to dashboard
               </button>
             )}
@@ -766,6 +827,15 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
         </div>
       )}
 
+      {(projectGone || sourceGone) && (
+        <div className={s.empty} role="alert" data-link-missing="">
+          <p className={s.emptyText}>{projectGone
+            ? "The project in this link is gone, or you can't open it. The query is kept here. Pick a project to run it."
+            : "The source in this link is gone, or this project doesn't link it any more. The query is kept here. Pick a source to run it."}</p>
+          {expr && <pre className={s.heldQuery}>{expr}</pre>}
+        </div>
+      )}
+
       {project !== null && projectOut === null && projectQuery.isError && (
         <p className={s.note} role="alert">{`Couldn't read ${projectName || "this project"}. Pick it again, or try again later.`}</p>
       )}
@@ -796,11 +866,18 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
           )}
           <div className={s.work}>
           <div className={s.card}>
-            <QueryBar ref={queryField} expr={expr} language={language} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
+            <QueryBar ref={queryField} expr={expr} language={language} example={language === "LogQL" ? logExample : metricExample} onChange={onType} onRun={runExplicitly} onLeave={leaveQuery} />
             {chipsShown && (
               <LabelChips key={`${pickSeq}-${chipsSeq}-${chipLabels.length > 0}`} builder={builder} labels={chipLabels} loki={lokiLabels} known={known} read={read} logs={readLogs}
                 onSplit={(label, keyed) => applyBuilder({ type: "split", label }, keyed)}
                 onOnly={(label, value, keyed) => applyBuilder({ type: "only", label, value }, keyed)} />
+            )}
+            {/* The labels of a metric the catalog did not list were asked for and did not come: say so, and let them be asked again. */}
+            {unlisted !== null && asked.isError && (
+              <p className={s.note} role="status">
+                {`Couldn't read the labels of ${builder.metric ?? "this metric"}. `}
+                <button type="button" className={s.retry} onClick={() => { void asked.refetch(); }}>Try again</button>
+              </p>
             )}
             {/* Always there (empty while the query names its metric), so the warning is read when it comes. */}
             <div className={waiting ? s.held : undefined} data-explore-broad="">
@@ -827,9 +904,9 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               <div className={stoppedNote && kind === "logs" && answerShown ? s.dim : undefined}>
               <LinkedLogs ref={linesBox} headingRef={linesHeading} showAllRef={showAll}
                 mode={logsMode ? "logs" : "metrics"} sourceName={linesSource.source_name}
-                field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
+                example={logExample} field={logsMode ? undefined : { value: fieldText, onChange: editLogs }} chips={chipsShown && chipLabels.length > 0}
                 query={linesNamed} metricQuery={metricQuery} state={lines} current={linesCurrent}
-                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} />
+                window={chosen} range={linesRange} onShowAll={showAllLines} onRetry={retryLines} shorter={shorter} onLabel={labelLine} labelWhy={labelWhy} />
               </div>
             )}
           </div>

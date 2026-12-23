@@ -116,7 +116,8 @@ export function Trail({ entries, currentKey, sourceId, sourceNames, note, onPick
 
   return (
     <div className={s.trailRow}>
-      <div role="toolbar" aria-label="Recent queries" aria-orientation="horizontal" className={s.trail}>
+      <span className={s.trailTitle}>Earlier queries</span>
+      <div role="toolbar" aria-label="Earlier queries" aria-orientation="horizontal" className={s.trail}>
         {entries.map((entry, i) => {
           const k = keys[i];
           const here = entry.sourceId === sourceId;

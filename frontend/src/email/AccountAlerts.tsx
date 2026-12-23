@@ -11,7 +11,14 @@ export const isDown = (a: MailAccount) => a.state === "unreachable" || a.status.
 export function updatedText(a: MailAccount, now: Date): string | null {
   if (!a.status.updated_at) return null;
   const secs = Math.max(0, Math.floor((now.getTime() - new Date(a.status.updated_at).getTime()) / 1000));
-  return secs < 60 ? "Updated just now" : `Updated ${Math.floor(secs / 60)} min ago`;
+  return secs < 60 ? "Updated just now" : `Updated ${howLong(Math.floor(secs / 60), true)} ago`;
+}
+
+/** A length of time in the largest whole unit: "5 min", "7 hours", "2 days" (long: "5 minutes"). */
+export function howLong(minutes: number, short = false): string {
+  const n = minutes < 60 ? minutes : minutes < 1440 ? Math.round(minutes / 60) : Math.round(minutes / 1440);
+  const unit = minutes < 60 ? (short ? "min" : n === 1 ? "minute" : "minutes") : `${minutes < 1440 ? "hour" : "day"}${n === 1 ? "" : "s"}`;
+  return `${n} ${unit}`;
 }
 
 /** What is wrong with each account, above the list; an account that works says nothing. */
@@ -48,7 +55,7 @@ export function AccountAlerts({ accounts, now, onTry, onSettings }: {
             <div key={a.id} className={s.alert}>
               {/* the minute count changes every minute, so it stays out of the alert and is not announced */}
               <strong role="alert">No update from {a.address}: {a.status.problem?.message ?? "the server has not answered."}</strong>
-              {minutes && <span role="status" aria-live="off">For {minutes} {minutes === 1 ? "minute" : "minutes"}.</span>}
+              {minutes && <span role="status" aria-live="off">For {howLong(minutes)}.</span>}
               <button type="button" className={s.ghost} onClick={() => onTry(a.id)}>Try now</button>
             </div>
           );

@@ -23,10 +23,11 @@ it("a template shortcut without the slash is explained before anything is sent",
   });
   vi.stubGlobal("fetch", fetchMock);
   render(<QueryClientProvider client={new QueryClient()}><EmailSettings /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "New template" }));
   fireEvent.change(await screen.findByLabelText("Template name"), { target: { value: "Thanks" } });
   fireEvent.change(screen.getByLabelText("Shortcut"), { target: { value: "thx" } });
   fireEvent.click(screen.getByRole("button", { name: "Add template" }));
-  expect((await screen.findByRole("alert")).textContent).toMatch(/starts with \//);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/does not follow the rule/);
   expect(fetchMock.mock.calls.some(([, init]: unknown[]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
 });
 

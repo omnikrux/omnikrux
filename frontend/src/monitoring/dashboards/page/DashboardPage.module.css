@@ -1051,8 +1051,11 @@
   font-size: 13px;
 }
 
+/* Stays in the tree while empty so a screen reader hears the text when it arrives; nothing shows. */
 .linkSaid:empty {
-  display: none;
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 /* What Undo did, said to screen readers only (the page shows the change itself). */

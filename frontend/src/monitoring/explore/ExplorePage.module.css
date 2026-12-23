@@ -9,8 +9,6 @@
 /* --- header: title, project, source, time, Add to dashboard ---------------------------------- */
 
 .header {
-  position: sticky;
-  top: 0;
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
@@ -85,12 +83,6 @@
   cursor: pointer;
 }
 
-.add[aria-disabled="true"] {
-  background: color-mix(in srgb, var(--focus) 35%, var(--surf-2));
-  color: var(--ink-2);
-  cursor: not-allowed;
-}
-
 .add:focus-visible,
 .primary:focus-visible,
 .retry:focus-visible,
@@ -112,9 +104,9 @@
 
 .browse {
   position: sticky;
-  top: 49px;
+  top: 0;
   box-sizing: border-box;
-  height: calc(100vh - 49px);
+  height: 100vh;
   min-height: 420px;
   border-right: 1px solid var(--rule);
   background: var(--surf);
@@ -379,8 +371,23 @@
   min-width: 0;
 }
 
+.dataStarts {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.trailTitle {
+  flex: none;
+  padding-top: 2px;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* A chip may use up to half the row before it is cut. */
 .trailChip {
-  max-width: 100%;
+  max-width: 50%;
   padding: 2px 10px;
   overflow: hidden;
   border: 1px solid var(--rule);
@@ -431,6 +438,16 @@
 .emptyText {
   margin: 0 0 12px;
   color: var(--ink-2);
+}
+
+.heldQuery {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font: 12px/1.5 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .primary {
@@ -539,6 +556,11 @@
   overflow: hidden;
 }
 
+/* Nothing to say, no strip: the row grows by the one line only when a panel was added. */
+.addRow:not(:has(.addMessage)) {
+  height: 0;
+}
+
 .addRow .addMessage {
   flex-wrap: nowrap;
 }
@@ -588,4 +610,10 @@
   margin: 0;
   color: var(--ink-2);
   font-size: 12px;
+}
+
+/* A short window lets the header scroll away: it takes 120 px of a 768 px screen. */
+@media (min-height: 800px) {
+  .header { position: sticky; top: 0; }
+  .browse { top: 49px; height: calc(100vh - 49px); }
 }
