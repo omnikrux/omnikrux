@@ -266,3 +266,10 @@ async def test_event_save_sends_a_rule_only_when_one_is_asked(cal_two):  # noqa:
     assert "repeat" not in plain["apply"]["event"]
     ask = key | {"repeat": "daily", "scope": "all"}
     assert (await _plan(cal, "/events/change/plan", ask))["blocked"]
+
+    # a series that ends after a number of times, asked to end on a day: only the day is sent
+    cal.google.events[key["event_id"]]["recurrence"] = ["RRULE:FREQ=WEEKLY;COUNT=10"]
+    ends = await _plan(cal, "/events/change/plan", key | {"until": "2027-03-01", "scope": "all"})
+    assert {c["path"] for c in ends["changes"]} == {"until", "count"}
+    sent = ends["apply"]["event"]
+    assert sent["until"] == "2027-03-01" and "count" not in sent

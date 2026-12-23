@@ -10,7 +10,6 @@ import asyncio
 from datetime import UTC
 from email.utils import getaddresses
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, ValidationError
@@ -18,7 +17,7 @@ from sqlalchemy import select
 
 from omnikrux.appkit_plan import answer
 from omnikrux.email import compose, mail, templates
-from omnikrux.email.jobs import TimeInPast
+from omnikrux.email.jobs import TimeInPast, zone_of
 from omnikrux.email.models import FolderRow, HeaderRow, JobRow, SignatureRow
 from omnikrux.email.providers import ProviderError
 from omnikrux.email.router import SHORTCUT_TAKEN as _TAKEN
@@ -64,10 +63,10 @@ def _people(value: str) -> set[str]:
 
 def _at(when, tz: str | None) -> str:
     """A time in the zone that was asked for, with the zone's name."""
-    zone = ZoneInfo(tz or "UTC")
+    zone, _ = zone_of(tz or "UTC")  # an unknown zone is UTC, as in the write route
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
-    return f"{when.astimezone(zone):%Y-%m-%d %H:%M} {zone.key}"
+    return f"{when.astimezone(zone):%Y-%m-%d %H:%M} {getattr(zone, 'key', 'UTC')}"
 
 
 async def _names(request: Request, account_id: str, ids: list[str]) -> list[str]:

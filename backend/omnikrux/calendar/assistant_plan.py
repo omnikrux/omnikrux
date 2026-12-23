@@ -539,18 +539,12 @@ async def plan_event_save(body: Body, request: Request, session: Session) -> dic
     current = before | (
         dict.fromkeys(("repeat", "until", "count")) if now.repeat == "custom" else {}
     )
-    event = _event_in(current | {k: v for k, v in body.items() if k in _EVENT})
+    merged = current | {k: v for k, v in body.items() if k in _EVENT}
+    if "until" in asked or "count" in asked:  # a new end replaces how the stored one ended
+        merged |= {"until": asked.get("until"), "count": asked.get("count")}
+    event = _event_in(merged)
     if asked:  # like the form: the rule goes only when it changed, with the saved zone
-        ends = ("until", "count")
-        if not any(k in asked for k in ends):  # a new repeat keeps how the stored one ends
-            asked |= {k: current[k] for k in ends if current[k] is not None}
-        send = _event_in(
-            current
-            | {k: v for k, v in body.items() if k in _EVENT and k not in ("repeat", *ends)}
-            | {"repeat": current["repeat"], "until": None, "count": None}
-            | asked
-        )
-        send = send.model_copy(update={"zone": (await get_zone(session)).key})
+        send = event.model_copy(update={"zone": (await get_zone(session)).key})
     else:
         send = event.model_copy(update={"repeat": None, "until": None, "count": None})
     kept = {k: before[k] for k in ("repeat", "until", "count")}
