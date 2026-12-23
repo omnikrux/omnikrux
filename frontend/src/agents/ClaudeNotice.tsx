@@ -6,8 +6,8 @@ import { settingsHash } from "../route";
 import css from "./Agents.module.css";
 
 /** Where Anthropic says its terms apply to a product that installs or runs Claude Code. */
-export const ANTHROPIC_TERMS = "https://code.claude.com/docs/en/legal-and-compliance";
-export const NOT_OFFERED = "Anthropic asks products that install or run Claude Code to accept its Commercial Terms. OmniKrux has not accepted them, so it can't start Claude Code here.";
+const ANTHROPIC_TERMS = "https://code.claude.com/docs/en/legal-and-compliance";
+const NOT_OFFERED = "Anthropic asks products that install or run Claude Code to accept its Commercial Terms. OmniKrux has not accepted them, so it can't start Claude Code here.";
 
 /** Takes the person to "Connect your own agent" in Settings, where Claude Code is the agent chosen first. */
 function toConnect() {

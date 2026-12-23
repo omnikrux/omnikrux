@@ -199,7 +199,7 @@ function Workspace({ st, act, place, onWhere }: { st: AgentsStatus; act: ReturnT
   const live = new Set(st.sessions.map((s) => s.id));
   const tabs: Tab[] = [...st.sessions.map((s) => ({ id: s.id, agent: s.agent })), ...ended.filter((e) => !live.has(e.id))].filter((t) => !undoing.some((u) => u.id === t.id));
   const ids = tabs.map((t) => t.id);
-  const title = (agent: string) => (agent === "shell" ? "Shell" : (st.agents.find((a) => a.id === agent)?.title ?? agent));
+  const title = (agent: string) => (agent === "shell" ? "Shell" : agent === "claude-code" ? "Claude Code" : (st.agents.find((a) => a.id === agent)?.title ?? agent));
   const panes = panesOf(layout.root), current = panes.find((p) => p.id === layout.cur)!;
   const root = useRef<HTMLDivElement>(null), tablist = useRef<HTMLDivElement>(null);
   // A session that is gone leaves its pane, which then shows the list.
