@@ -138,3 +138,12 @@ it("lists Clusters, Cloud accounts and Mail only when an installed app reads the
   view("cloud-accounts");
   expect(heading("Cloud accounts")).toBeTruthy();
 });
+
+it("Compliance and Security alone still list Clusters and Cloud accounts: both read the cluster list", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "secops"].map((id) => hubApp(id)), available: [] };
+  view("look");
+  expect(link("Clusters")).toBeTruthy();
+  expect(link("Cloud accounts")).toBeTruthy();
+  expect(link("Mail and calendars")).toBeNull();
+});

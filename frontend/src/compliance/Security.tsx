@@ -1,4 +1,5 @@
 import { OpenIn } from "./OpenIn";
+import { useInstalled } from "../features/shell/installedApps";
 import type { ReactNode } from "react";
 import { Coverage, type Gap } from "../design/Coverage";
 import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy, type Unread } from "./api";
@@ -105,6 +106,7 @@ function Row({ a, unread }: { a: SecopsArea; unread: boolean }) {
 
 function Summary({ id }: { id: string }) {
   const q = useEvidence(id);
+  const secops = useInstalled().has("secops");
   return (
     <Load q={q} what="The scan">{() => {
       const scan = q.data!;
@@ -126,7 +128,7 @@ function Summary({ id }: { id: string }) {
           <section className={s.island} aria-labelledby="sec-areas">
             <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
             {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} unread={missed.has(a.area)} />)}</ul>
-              : <Empty title="Security has not scanned yet">Connect a code platform on Security's <OpenIn app="secops" href="#/secops/connections">Connections</OpenIn> page and scan, then scan again here.</Empty>}
+              : <Empty title="Security has not scanned yet">{secops ? <>Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</> : "Security is not installed, so nothing is scanned. An administrator can install it from Apps and versions."}</Empty>}
           </section>
           <section className={s.island} aria-labelledby="sec-feeds">
             <div className={s.head}><h2 id="sec-feeds">SIEM and detections</h2></div>

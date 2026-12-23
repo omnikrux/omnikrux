@@ -1664,6 +1664,19 @@ it("a typed address of an app that is not installed says so, with a way on for a
   renderShell();
   expect(await screen.findByRole("heading", { name: "Email is not installed" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Apps and versions" }).getAttribute("href")).toBe("#/settings/apps");
+  expect(screen.getByText("Install it from Apps and versions.")).toBeTruthy();
+  // The page and the tab say Email; no other app stays current behind it.
+  await waitFor(() => expect(document.title).toBe("Email · OmniKrux"));
+  expect(document.querySelector('[aria-current="page"]')).toBeNull();
+  location.hash = "";
+});
+it("a typed address of a missing app tells a person who is not an administrator to ask", async () => {
+  stubClusters([]);
+  grantsFixture.current = [{ app: "monitoring", role: "viewer", scope: {} }];
+  location.hash = "#/email";
+  renderShell();
+  expect(await screen.findByText("Ask an administrator to install it.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open Apps and versions" })).toBeNull();
   location.hash = "";
 });
 it("a person without a role on an app does not see it in the rail", async () => {

@@ -80,7 +80,7 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
       </>
     );
   }
-  if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
+  if (r.kind === "kubernetes") return <OpenIn app="kubernetes" className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</OpenIn>;
   if (r.kind === "cloud") return <OpenIn app="infra" className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</OpenIn>;
   if (r.kind === "token") return <a className={s.btn} href="#/settings/tokens">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;

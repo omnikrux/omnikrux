@@ -142,6 +142,7 @@ describe("the Today page", () => {
     expect(await within(start).findByText("Connect mail and calendar")).toBeTruthy();
     expect(within(start).queryByText("Connect a cluster")).toBeNull();
     expect(within(start).queryByText("Add a cloud account")).toBeNull();
+    expect(within(start).queryByText("Set up Monitoring")).toBeNull();
     expect((await screen.findByText(/report no problems here/)).textContent).toContain("Email");
   });
 

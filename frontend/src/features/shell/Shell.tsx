@@ -29,7 +29,6 @@ import { anyGrant, canDo, useAnyGrant, useCan } from "../../api/useCan";
 import { HUB_ONLY, wantsPage } from "../settings/pages";
 import { usePeople } from "../settings/access/data";
 import { useHubApps, type HubApp } from "./hubApps";
-
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
@@ -166,7 +165,7 @@ export function Shell() {
   const known = ["today", "audit", "settings"].includes(ws.app) || !hubApps || !!appById(ws.app);
   // An address typed for an app that is not installed says so; a saved app that is gone still falls back quietly.
   const missingApp = !memberOnly && !known && location.hash.startsWith(`#/${ws.app}`) ? ws.app : undefined;
-  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : known ? ws.app : fallback ?? "settings";
+  const current: AppId = missingApp ?? (memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : known ? ws.app : fallback ?? "settings");
   // The tab says where you are, so several OmniKrux tabs can be told apart.
   const titleOf = (id: string) => APPS.find((a) => a.id === id)?.title;
   const pageTitle = titleOf(current);
@@ -414,13 +413,13 @@ export function Shell() {
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {kube && !noAccess && !missingApp && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {kube && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || undefined} data-keys={keyBar || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
-            {missingApp ? <AppStop title={`${titleOf(missingApp)} is not installed`} text="Ask an administrator to install it in Apps and versions.">
+            {missingApp ? <AppStop title={`${titleOf(missingApp)} is not installed`} text={isAdmin ? "Install it from Apps and versions." : "Ask an administrator to install it."}>
                 {isAdmin && <a className="okx-btn" href="#/settings/apps">Open Apps and versions</a>}</AppStop>
             : kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (

@@ -64,7 +64,7 @@ function answer(method: string, url: string): unknown {
 beforeEach(() => {
   status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
-  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops"].map((id) => hubApp(id)), available: [] };
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops", "kubernetes"].map((id) => hubApp(id)), available: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
