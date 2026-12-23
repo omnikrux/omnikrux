@@ -1,3 +1,4 @@
+import { OpenIn } from "./OpenIn";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useCan } from "../api/useCan";
 import {
@@ -79,8 +80,8 @@ export function RevokeAt({ row, person }: { row: AccessRow; person?: string }) {
       </>
     );
   }
-  if (r.kind === "kubernetes") return <a className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</a>;
-  if (r.kind === "cloud") return <a className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</a>;
+  if (r.kind === "kubernetes") return <OpenIn app="kubernetes" className={s.btn} href={bindingLink(r)}>Open {r.name} in Kubernetes</OpenIn>;
+  if (r.kind === "cloud") return <OpenIn app="infra" className={s.btn} href={`#/infra/resource/${encodeURIComponent(r.resource)}`}>Open in Cloud</OpenIn>;
   if (r.kind === "token") return <a className={s.btn} href="#/settings/tokens">Revoke the token in Settings</a>;
   if (r.kind === "idp") return <span className={s.hint}>Ask your identity provider's admin to take {person ?? "them"} out of the group {r.group}.</span>;
   return <span className={s.hint}>Always there, for when sign-in fails.</span>;

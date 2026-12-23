@@ -5,6 +5,8 @@ import { rowActions, type RowAction } from "../actions/tools";
 import { useStartAction } from "../actions/useActions";
 import { capsOf, pressed } from "../chrome/shortcuts";
 import { usePinnedKinds } from "../settings/pinnedKinds";
+import { MENU } from "../settings/menu";
+import { settingsHash } from "../../route";
 import { rowTitle } from "../territories/model";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { useAcrossSearch } from "./acrossSearch";
@@ -86,7 +88,7 @@ export function CommandPalette({
   onAudit, onSettings, onNewTab, onCloseTab,
   onForwards,
   onNewYaml,
-  places,
+  places, pageOk,
   placesOnly = false,
   onClose,
   onFocusLost,
@@ -106,6 +108,8 @@ export function CommandPalette({
   onForwards?: () => void;
   onNewYaml?: () => void;
   places?: readonly Place[];
+  /** Which Settings pages are listed for this person and install. */
+  pageOk?: (tab: string) => boolean;
   /** Outside Kubernetes: apps, clusters and views only, no kinds. */
   placesOnly?: boolean;
   onClose: () => void;
@@ -135,8 +139,8 @@ export function CommandPalette({
         workloadLogs: true,
       }),
     };
-    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places });
-  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places]);
+    return buildCommands({ pinned, kinds: kinds ?? NO_KINDS, onKind, selected, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places: [...(places ?? []), ...MENU.flatMap(([, pages]) => pages).filter(([tab]) => pageOk?.(tab)).map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } }))] });
+  }, [pinned, kinds, selection, canChange, onKind, onRowAction, onAudit, onSettings, onNewTab, onCloseTab, onForwards, onNewYaml, places, pageOk]);
 
   const split = splitQuery(query);
   const kindsOnly = mode === "kinds" || split.kindsOnly;

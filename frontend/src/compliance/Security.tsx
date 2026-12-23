@@ -1,3 +1,5 @@
+import { OpenIn } from "./OpenIn";
+import { useInstalled } from "../features/shell/installedApps";
 import type { ReactNode } from "react";
 import { Coverage, type Gap } from "../design/Coverage";
 import { useEvidence, useProcess, type AuditReport, type ClusterRead, type Part, type SecopsArea, type SecopsFact, type SecopsSummary, type SecretReport, type SecurityRead, type Trivy, type Unread } from "./api";
@@ -97,13 +99,14 @@ function Row({ a, unread }: { a: SecopsArea; unread: boolean }) {
         <b>{label}</b>
         <span className={s.count}>{LEVELS.map(k => `${a.open[k]} ${k}`).join(", ")}{a.overdue > 0 && `, ${a.overdue} overdue`}</span>
       </span>
-      <span className={s.r}>{a.last_scan_at ? `Scanned ${when(a.last_scan_at)}` : "Not scanned yet"} <a href={`#/secops/${page}`}>Open in Security</a></span>
+      <span className={s.r}>{a.last_scan_at ? `Scanned ${when(a.last_scan_at)}` : "Not scanned yet"} <OpenIn app="secops" href={`#/secops/${page}`}>Open in Security</OpenIn></span>
     </li>
   );
 }
 
 function Summary({ id }: { id: string }) {
   const q = useEvidence(id);
+  const secops = useInstalled().has("secops");
   return (
     <Load q={q} what="The scan">{() => {
       const scan = q.data!;
@@ -125,7 +128,7 @@ function Summary({ id }: { id: string }) {
           <section className={s.island} aria-labelledby="sec-areas">
             <div className={s.head}><h2 id="sec-areas">Open findings by area</h2></div>
             {f.areas.length ? <ul className={s.plain}>{f.areas.map(a => <Row key={a.area} a={a} unread={missed.has(a.area)} />)}</ul>
-              : <Empty title="Security has not scanned yet">Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</Empty>}
+              : <Empty title="Security has not scanned yet">{secops ? <>Connect a code platform on Security's <a href="#/secops/connections">Connections</a> page and scan, then scan again here.</> : "Security is not installed, so nothing is scanned. An administrator can install it from Apps and versions."}</Empty>}
           </section>
           <section className={s.island} aria-labelledby="sec-feeds">
             <div className={s.head}><h2 id="sec-feeds">SIEM and detections</h2></div>
@@ -133,12 +136,12 @@ function Summary({ id }: { id: string }) {
               <li className={s.li}>
                 <span className={s.badge} data-g={siem && (siem.sending || siem.wazuh_linked) ? "done" : "warn"}>{!siem ? "Not set up" : siem.sending || siem.wazuh_linked ? "On" : "Off"}</span>
                 <span><b>SIEM</b><span className={s.count}>{!siem ? "No destination and no Wazuh link." : `${siem.destinations} destination${siem.destinations === 1 ? "" : "s"}${siem.wazuh_linked ? ", Wazuh linked" : ""}${siem.last_sent_at ? `, last sent ${when(siem.last_sent_at)}` : ""}`}</span></span>
-                <span className={s.r}><a href="#/secops/siem">Open in Security</a></span>
+                <span className={s.r}><OpenIn app="secops" href="#/secops/siem">Open in Security</OpenIn></span>
               </li>
               <li className={s.li}>
                 <span className={s.badge} data-g={d && d.critical_new_over_7_days === 0 && d.rules_on === d.rules_total && !missed.has("detections") ? "done" : "warn"}>{!d ? "Not set up" : d.critical_new_over_7_days ? `${d.critical_new_over_7_days} critical waiting` : d.rules_on < d.rules_total ? "Rules off" : missed.has("detections") ? "Not all read" : "No critical waiting"}</span>
                 <span><b>Detections</b><span className={s.count}>{!d ? "No detection source is connected." : `${d.rules_on} of ${d.rules_total} default rules on, ${d.last_7_days.critical} critical and ${d.last_7_days.high} high in 7 days`}</span></span>
-                <span className={s.r}><a href="#/secops/detections">Open in Security</a></span>
+                <span className={s.r}><OpenIn app="secops" href="#/secops/detections">Open in Security</OpenIn></span>
               </li>
             </ul>
           </section>
@@ -356,7 +359,7 @@ function Cloud({ read }: { read: SecurityRead["cloud"] }) {
         <h2 id={`cloud-${a.id}`}>{a.name}</h2>
         {a.letter && <span className={s.badge}>Security {a.letter}{a.score !== null && `, ${a.score} of 100`}</span>}
         {a.graded_at ? <Fresh at={a.graded_at} /> : <span className={s.badge} data-g="warn">Not graded yet</span>}
-        <a className={s.btn} href="#/infra/grade">Open in Cloud</a>
+        <OpenIn app="infra" className={s.btn} href="#/infra/grade">Open in Cloud</OpenIn>
       </div>
       <p className={s.hint}>{a.provider.toUpperCase()} account. {a.graded_at ? `Graded by the Cloud app ${when(a.graded_at)}.` : "The Cloud app has not graded it yet."}{a.error && ` Its last read failed: ${a.error}`}</p>
       <div className={s.group}>

@@ -12,5 +12,4 @@ export const MENU: [string, [SettingsTab, string][]][] = [
 export const FIND_ALSO: Partial<Record<SettingsTab, string>> = { "mail-accounts": "Mail and calendar accounts", apps: "Apps" };
 /** Pages that were joined into another: their old addresses open the page that holds them now. */
 export const JOINED: Partial<Record<SettingsTab, SettingsTab>> = { sessions: "sign-in", encryption: "address" };
-/** The pages the hub answers only to a Viewer on OmniKrux: nobody else sees them. */
-export const HUB_ONLY: SettingsTab[] = ["people", "tokens", "cloud-accounts", "channels", "address", "sign-in", "compliance"];
+export { HUB_ONLY, READERS, wantsPage } from "./pages";

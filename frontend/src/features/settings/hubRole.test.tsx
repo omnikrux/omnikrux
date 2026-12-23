@@ -51,6 +51,7 @@ it("a link to a hidden page says so, and Mail and calendars opens to a role on E
   expect(link("Mail and calendars")).toBeNull();
   cleanup();
   grantsFixture.current = [{ app: "email", role: "viewer", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["kubernetes", "monitoring", "email"].map((id) => hubApp(id)), available: [] };
   view("look");
   expect(link("Mail and calendars")).toBeTruthy();
 });
@@ -124,4 +125,25 @@ it("App settings lists only the apps a person has a role in", async () => {
   await waitFor(() => expect(screen.getAllByRole("link").map(l => l.textContent).join("|")).toContain("Monitoring"));
   const pills = screen.getAllByRole("link").map(l => l.textContent).join("|");
   expect(pills).not.toContain("Kubernetes");
+});
+
+it("lists Clusters, Cloud accounts and Mail only when an installed app reads them, and still opens a page asked for by address", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["email"].map((id) => hubApp(id)), available: [] };
+  view("look");
+  expect(link("Mail and calendars")).toBeTruthy();
+  expect(link("Clusters")).toBeNull();
+  expect(link("Cloud accounts")).toBeNull();
+  cleanup();
+  view("cloud-accounts");
+  expect(heading("Cloud accounts")).toBeTruthy();
+});
+
+it("Compliance and Security alone still list Clusters and Cloud accounts: both read the cluster list", () => {
+  grantsFixture.current = [{ app: "omnikrux", role: "admin", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "secops"].map((id) => hubApp(id)), available: [] };
+  view("look");
+  expect(link("Clusters")).toBeTruthy();
+  expect(link("Cloud accounts")).toBeTruthy();
+  expect(link("Mail and calendars")).toBeNull();
 });
