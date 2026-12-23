@@ -110,7 +110,7 @@ export default function Body() {
         else if (ev.event === "tool") setLog(l => { // lines about the work sit above the answer they belong to
           const at = l.findIndex(e => e.id === mine.id), add = (e: Entry) => at < 0 ? [...l, e] : [...l.slice(0, at), e, ...l.slice(at)];
           if (ev.data.not_prepared) { const k = l.filter(e => e.k !== "prep"), i = k.findIndex(e => e.id === mine.id), w = entry("tool", `Nothing prepared: ${ev.data.not_prepared}`); return i < 0 ? [...k, w] : [...k.slice(0, i), w, ...k.slice(i)]; }
-          return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add({ ...entry("tool", `Read ${ev.data.read_from}`), href: ev.data.link });
+          return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add({ ...entry("tool", `${ev.data.failed ? "Couldn't read" : "Read"} ${ev.data.read_from}`), href: ev.data.link });
         });
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
         else if (ev.event === "error") { setLog(l => [...l, entry("error", ev.data.message)]); setText(t => t || words); }

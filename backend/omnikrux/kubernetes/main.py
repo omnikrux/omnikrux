@@ -83,6 +83,7 @@ PREFIXES = [
     "/api/clusters/*/nodes",
     "/api/clusters/*/secrets",
     "/api/clusters/*/kind-counts",
+    "/api/clusters/*/assistant",  # the assistant pack's list route
 ]
 HOLD_SECONDS = 60  # a removal the hub never finishes lets go of its hold after this long
 REMOVING_WAIT_SECONDS = 38  # under the hub's 40 s call limit

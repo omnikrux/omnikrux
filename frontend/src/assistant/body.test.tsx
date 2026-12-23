@@ -167,6 +167,21 @@ it("keeps the typed question when the turn fails, and puts tool lines above the 
   expect(kinds.indexOf("Read Monitoring")).toBeLessThan(kinds.indexOf("Fake is busy."));
 });
 
+it("says a failed read could not be read, and a good one was read", async () => {
+  localStorage.removeItem("omnikrux.assistant.conversation");
+  stream = async function* () {
+    yield { event: "tool", data: { name: "kubernetes__list_resources", read_from: "Kubernetes", at: "", failed: true } };
+    yield { event: "tool", data: { name: "monitoring__list", read_from: "Monitoring", at: "" } };
+    yield { event: "done", data: { conversation_id: "c1", tools: 2 } };
+  };
+  body();
+  const box = await screen.findByLabelText("Message the OmniKrux assistant") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "Anything unusual?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Couldn't read Kubernetes")).toBeTruthy();
+  expect(screen.getByText("Read Monitoring")).toBeTruthy();
+});
+
 it("offers suggestions on an empty start and sends one when pressed", async () => {
   localStorage.removeItem("omnikrux.assistant.conversation");
   let asked = "";

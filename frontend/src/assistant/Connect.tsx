@@ -100,7 +100,7 @@ function RunInside() {
   const cmd = composeCommand("agents");
   return <SettingsCard>
     <div className={pg.row}>
-      <div><strong>Run it inside OmniKrux</strong>
+      <div className={pg.label}><strong>Run it inside OmniKrux</strong>
         <p className={x.sub}>{running ? "Claude Code or Codex runs on the server, in a terminal only you can use. No setup on your own computer." : "The agent terminal is off. Turn it on next to your OmniKrux install with this command:"}</p>
         {!running && <code>{cmd}</code>}</div>
       {running ? <button type="button" className={pg.save} onClick={() => { location.hash = "#/agents"; }}>Open</button> : <CopyButton text={cmd} />}

@@ -78,7 +78,8 @@ Say which tools you used and when the data was read. If you could not read somet
 never guess a value. Never show a secret value, and never ask for a password or a key.
 
 Answer in plain, short sentences. Use the app's own names for things. Link to things with \
-OmniKrux links, which start with #/.
+OmniKrux links, which start with #/. Times in the data are UTC: write "UTC" after any time you \
+give.
 
 A question about OmniKrux itself (how do I, where is, what does this mean, how do I set it up) is \
 answered from the documentation: call docs_search first, then answer in short steps, name the \
@@ -264,20 +265,22 @@ class Turn:
         moment = iso(utcnow(self.state))
         event = {"name": name, "args": args, "read_from": TITLES.get(app, app), "at": moment}
         if problem := args_problem(tool["args_schema"], args, flat=True):
-            return problem, event
+            return problem, event | {"failed": True}
         try:
             path, rest = fill(tool["path"], args)
         except ValueError as exc:
-            return f"Those arguments can't be used: {exc}.", event
+            return f"Those arguments can't be used: {exc}.", event | {"failed": True}
         query = {k: str(v).lower() if isinstance(v, bool) else str(v)
                  for k, v in rest.items() if v is not None}  # fmt: skip
         self.apps.add(app)
         status, answer = await self.state.assistant_hub.call(
             "GET", app, path, self.identity, query=query
         )
+        if status >= 400:  # a failed call is no source of a prepared change
+            return wrap(name, moment, {"error": message_of(answer, status)}), event | {
+                "failed": True
+            }
         self.read.append({"source": f"{TITLES.get(app, app)}: {tool['name']}", "at": moment})
-        if status >= 400:
-            return wrap(name, moment, {"error": message_of(answer, status)}), event
         return wrap(name, moment, shape(mask(answer), tool["shape"])), event
 
     def docs_tool(self, name: str, args: Any) -> tuple[str, dict]:
