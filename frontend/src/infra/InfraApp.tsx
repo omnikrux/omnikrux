@@ -1,5 +1,5 @@
 import { useAssistantContext } from "../features/shell/assistant";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
@@ -14,7 +14,7 @@ import { getJson } from "../api/http";
 import { setMode, useMode, type Mode } from "./code/mode";
 import ModeToggle from "./code/ModeToggle";
 import CodeBar from "./discovery/CodeBar";
-import Discovery, { viewOf } from "./discovery/Discovery";
+import Discovery, { useMissedReads, viewOf } from "./discovery/Discovery";
 import { useDecisions } from "./drift/api";
 import Drift from "./drift/Drift";
 import { GRADE_KEY } from "./grade/api";
@@ -99,6 +99,7 @@ export default function InfraApp() {
   const [hash, setHash] = useState(() => (canvasOf(location.hash) ? "#/infra" : location.hash));
   const client = useQueryClient();
   const overview = useOverview();
+  const missed = useMissedReads();
   const held = useEnvironments().data?.environments.length;
   // A person with only environment grants has no account-wide views.
   const viewer = useCan("infra", "viewer");
@@ -228,6 +229,8 @@ export default function InfraApp() {
   // One rule for every tab: no account, no tabs. Build stays reachable while environments are still held (EmptyState links there).
   if (o && !o.has_logins && (!building || held === 0)) return <div className={styles.app}><EmptyState /></div>;
 
+  // Before the first answer there is nothing true to show: no tabs and a search box that would then vanish.
+  if (!o && overview.isPending) return <section className={styles.app} aria-label="Cloud"><h1 className={styles.sr}>Cloud</h1><p className={styles.hint} role="status">Loading Cloud…</p></section>;
   const view = viewOf(hash);
   const here = spending ? "spend" : grading ? "grade" : drifting ? "drift" : building ? "build" : view ? view.name : "";
   // Code mode's home is an environment's folder, so switching on Overview or the list goes there.
@@ -242,11 +245,14 @@ export default function InfraApp() {
   const views = (
     <><nav ref={showCurrent} className={styles.views} aria-label="Cloud views">
       {[["", "Overview"], ["inventory", "Inventory"], ["map", "Map"], ["coverage", "Coverage"], ["split", "Split"], ["code", "Write the code"], ["build", "Build"], ["drift", "Drift"], ["grade", "Grade"], ["spend", "Spend"]].filter(([id]) => viewer || !ACCOUNT_VIEWS.has(id)).map(([id, label]) =>
-        <a key={id} href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
-          {label}
-          {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
-        </a>)}
-    </nav><ModeToggle onChange={switchMode} />
+        <Fragment key={id}>
+          {(id === "split" || id === "drift") && <span className={styles.vsep} aria-hidden="true" />}
+          <a href={id ? `#/infra/${id}` : "#/infra"} aria-current={here === id ? "page" : undefined}>
+            {label}
+            {id === "drift" && pending > 0 && <span className={styles.count}> {pending}<span className={styles.sr}> to decide</span></span>}
+          </a>
+        </Fragment>)}
+    </nav><span className={styles.modeWrap}>Show as<ModeToggle onChange={switchMode} /></span>
     {mode === "code" && !building && view?.name !== "code" && <p className={styles.codeNote} role="status">Code mode shows the code of a resource you open, and of an environment in Build.{viewer && <> <a href="#/infra/code">Write the code</a> for what is not written yet.</>}</p>}</>
   );
   const checkPath = (r: Resource) => setPath(p => ({ n: (p?.n ?? 0) + 1, ...endsFor(r) }));
@@ -310,7 +316,7 @@ export default function InfraApp() {
   const stamps = o?.accounts.map(a => a.updated_at) ?? [];
   const oldest = stamps.length && stamps.every(Boolean) ? stamps.reduce((a, b) => (a! < b! ? a : b)) : null;
   const unscanned = o?.accounts.some(a => a.state === "never") ?? false;
-  const headline = !o ? "" : syncing ? "Syncing" : oldest ? `Synced ${ago(oldest, now)}` : unscanned ? "First scan starting" : "Not synced yet";
+  const headline = !o ? "" : syncing ? "Syncing" : oldest ? `Synced ${ago(oldest, now)}${missed > 0 ? `, ${missed === 1 ? "1 read" : `${missed} reads`} failed` : ""}` : unscanned ? "First scan starting" : "Not synced yet";
   const chosenClouds = text.split(/\s+/);
   let index = -1;
 
@@ -319,7 +325,7 @@ export default function InfraApp() {
       <header className={styles.top}>
         <h1 className={styles.sr}>Cloud</h1>
         {views}
-        {o && <span className={styles.sync} role="status"><i className={styles.dot} data-tone={syncing || !o.accounts.every(a => a.current) ? "warn" : "ok"} />{headline}</span>}
+        {o && <span className={styles.sync} role="status"><i className={styles.dot} data-tone={syncing || missed > 0 || !o.accounts.every(a => a.current) ? "warn" : "ok"} />{headline}</span>}
         {o && <span className={styles.push}><GradeLink /></span>}
       </header>
       <div className={`${styles.island} ${styles.band}`}>
@@ -328,7 +334,7 @@ export default function InfraApp() {
           <span className={styles.sr}>Search everything in your clouds</span>
           <input ref={input} type="text" role="combobox" aria-expanded={searching && rows.length > 0} aria-controls="infra-results" aria-autocomplete="list"
             aria-activedescendant={searching && rows[cur] ? `infra-r-${rows[cur].id}` : undefined} autoComplete="off" spellCheck={false}
-            placeholder={o ? `Search ${o.totals.resources.toLocaleString()} resources` : "Search"}
+            placeholder={o ? (o.accounts.some(a => a.updated_at) ? `Search ${o.totals.resources.toLocaleString()} resources` : "Nothing has been read yet") : "Search"}
             value={text} onChange={e => { setText(e.target.value); dropLook(); }} onKeyDown={onKey} />
           <kbd aria-hidden="true">/</kbd>
         </label>

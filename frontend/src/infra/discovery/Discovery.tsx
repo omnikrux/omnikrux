@@ -40,8 +40,10 @@ export function viewOf(hash: string): View | null {
 }
 
 /** Reads that failed keep their older rows, so the lists must not pass for fresh. */
+export const useMissedReads = () => useCoverage("").data?.accounts.flatMap(a => a.services.filter(s => s.status === "failed" || s.status === "denied")).length ?? 0;
+
 function Unread() {
-  const missed = useCoverage("").data?.accounts.flatMap(a => a.services.filter(s => s.status === "failed" || s.status === "denied")).length ?? 0;
+  const missed = useMissedReads();
   return missed === 0 ? null : (
     <p className={base.alert} data-tone="warn" role="status"><span>{plural(missed, "read")} failed or {missed === 1 ? "was" : "were"} refused in the last scan, so some of what you see may be missing or older. <a href="#/infra/coverage">See which</a></span></p>
   );
