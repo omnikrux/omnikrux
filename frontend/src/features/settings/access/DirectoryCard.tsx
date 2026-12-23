@@ -84,10 +84,15 @@ function DirectoryForm({ dir, onClose }: { dir: Directory; onClose(): void }) {
     try { await putJson(URL, body); await reload(); onClose(); } catch (e) { setProblem(failure(e)); }
     setBusy(false);
   }
-  const save = () => put({
-    client_id: clientId.trim() || null, admin_email: adminEmail.trim() || null, group: group || null,
-    ...(secret ? { secret } : {}),
-  });
+  // Only what was changed goes out, so a colleague's change to another field is kept; "" clears a field.
+  const save = () => {
+    const body: Record<string, string> = {};
+    if (clientId.trim() !== (saved?.client_id ?? "")) body.client_id = clientId.trim();
+    if (adminEmail.trim() !== (saved?.admin_email ?? "")) body.admin_email = adminEmail.trim();
+    if (group !== (saved?.group ?? "")) body.group = group;
+    if (secret) body.secret = secret;
+    return put(body);
+  };
 
   const [ask, sheet] = useConfirm();
   return <><Drawer title={`Directory: ${needs.name}`} hint={`${needs.how} OmniKrux only reads: it never invites, disables or changes anyone.`} onClose={onClose}>

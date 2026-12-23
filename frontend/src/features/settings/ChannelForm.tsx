@@ -44,7 +44,13 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
     setError(null); setBusy(true);
     try {
       const b = body();
-      if (channel) await patchChannel(channel.id, { name: b.name, settings: b.settings, secrets: b.secrets }); else await addChannel(b);
+      if (channel) {
+        // Only what changed goes out, so a colleague's change to another setting is kept; an emptied optional setting goes as "".
+        const was = channel.settings, settings: Record<string, string> = {};
+        for (const f of FIELDS[kind]) if (!f.secret) { const v = (values[f.key] ?? "").trim(); if (v !== (was[f.key] ?? "")) settings[f.key] = v; }
+        if (kind === "email" && account !== (was.account_id ?? "")) settings.account_id = account;
+        await patchChannel(channel.id, { ...(b.name !== channel.name ? { name: b.name } : {}), settings, secrets: b.secrets });
+      } else await addChannel(b);
       onDone();
     } catch (err) { setError(words(err)); } finally { setBusy(false); }
   }

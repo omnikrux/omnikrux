@@ -185,7 +185,7 @@ describe("People and roles", () => {
     expect(screen.getByText(/A secret is saved and is never shown/)).toBeTruthy();
     expect(screen.getByLabelText(/^Client secret/)).toHaveProperty("value", "");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent[1]).toEqual(["PUT", "/api/hub/sso/directory", { client_id: null, admin_email: null, group: "g1" }]));
+    await waitFor(() => expect(sent[1]).toEqual(["PUT", "/api/hub/sso/directory", {}]));
   });
 
   it("says plainly when the sign-in provider has no directory to read", async () => {

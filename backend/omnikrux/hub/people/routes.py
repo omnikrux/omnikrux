@@ -60,6 +60,7 @@ from omnikrux.security.identity import (
     require,
     signed_out,
 )
+from omnikrux.stamp import check, guard, stamp
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -724,12 +725,21 @@ async def sign_out(request: Request) -> Response:
 
 
 class SsoIn(BaseModel):
-    provider: Literal["entra", "google", "okta", "keycloak", "authentik", "oidc"]
-    issuer: str = Field(min_length=8, max_length=300)
-    client_id: str = Field(min_length=1, max_length=300)
+    """Separate values: send only what was changed, the rest stays as saved. `version` is sent
+    with the connection fields (provider, issuer, client ID, secret): they only work together."""
+
+    provider: Literal["entra", "google", "okta", "keycloak", "authentik", "oidc"] | None = None
+    issuer: str | None = Field(default=None, min_length=8, max_length=300)
+    client_id: str | None = Field(default=None, min_length=1, max_length=300)
     client_secret: str | None = Field(default=None, max_length=1000)
     allowed_domain: str | None = Field(default=None, max_length=200)
     label: str | None = Field(default=None, max_length=60)
+    version: str | None = None
+
+
+def _sso_version(config: dict[str, Any] | None) -> str:
+    """The saved provider without its secret (the secret never goes into a stamp)."""
+    return stamp(config or {})
 
 
 @router.get("/api/hub/sso")
@@ -739,44 +749,55 @@ async def get_sso(request: Request) -> dict[str, Any]:
         **_sso_out(config),
         "settings": config,
         "redirect_uri": await _redirect_uri(request),
+        "version": _sso_version(config),
     }
 
 
 @router.put("/api/hub/sso")
 async def put_sso(body: SsoIn | None, request: Request) -> dict[str, Any]:
-    """Saves the provider after its discovery document answers; an empty body turns it off."""
+    """Saves the provider after its discovery document answers; an empty body turns it off.
+    Everything is checked on the merged result before anything is written."""
     people = _people(request)
-    config = None
-    if body is not None:
-        issuer = body.issuer.strip()  # exactly as the provider names itself in its tokens
-        if not issuer.startswith("https://"):
-            raise _fail(422, "bad_issuer", "The issuer must start with https://.")
-        try:
-            await request.app.state.oidc.meta(issuer)
-        except OidcError as exc:
-            raise _fail(422, "issuer_unreachable", exc.message) from None
+    async with guard("sso"):
+        config = None
         old = await people.sso()
-        moved = old and (old["provider"], old["issuer"]) != (body.provider, issuer)
-        if moved and not body.client_secret and await people.sso_secret():
-            # The old secret belongs to the old provider: never send it to the new one.
-            raise _fail(422, "secret_needed", "Give the client secret for the new issuer.")
-        config = {
-            "provider": body.provider,
-            "issuer": issuer,
-            "client_id": body.client_id.strip(),
-            "allowed_domain": (body.allowed_domain or "").strip().lower() or None,
-            "label": (body.label or "").strip() or None,
-        }
-    async with audited_change(
-        request, "sso_change", "Setting", "Single sign-on", config and {**config}
-    ):
-        await people.save_sso(config, body.client_secret if body else None)
+        if body is not None:
+            check(body.version, _sso_version(old))
+            sent = body.model_dump(exclude_none=True, exclude={"version", "client_secret"})
+            merged = {**(old or {}), **sent}
+            missing = [k for k in ("provider", "issuer", "client_id") if not merged.get(k)]
+            if missing:
+                raise _fail(422, "incomplete", "Give the provider, the issuer and the client ID.")
+            issuer = merged["issuer"].strip()  # exactly as the provider names itself in its tokens
+            if not issuer.startswith("https://"):
+                raise _fail(422, "bad_issuer", "The issuer must start with https://.")
+            if old is None or issuer != old["issuer"]:
+                try:
+                    await request.app.state.oidc.meta(issuer)
+                except OidcError as exc:
+                    raise _fail(422, "issuer_unreachable", exc.message) from None
+            moved = old and (old["provider"], old["issuer"]) != (merged["provider"], issuer)
+            if moved and not body.client_secret and await people.sso_secret():
+                # The old secret belongs to the old provider: never send it to the new one.
+                raise _fail(422, "secret_needed", "Give the client secret for the new issuer.")
+            config = {
+                "provider": merged["provider"],
+                "issuer": issuer,
+                "client_id": merged["client_id"].strip(),
+                "allowed_domain": (merged.get("allowed_domain") or "").strip().lower() or None,
+                "label": (merged.get("label") or "").strip() or None,
+            }
+        async with audited_change(
+            request, "sso_change", "Setting", "Single sign-on", config and {**config}
+        ):
+            await people.save_sso(config, body.client_secret if body else None)
     return await get_sso(request)
 
 
 class SessionSettingsIn(BaseModel):
-    idle_minutes: int = Field(ge=5, le=MAX_TIMEOUTS["idle_minutes"])
-    absolute_hours: int = Field(ge=1, le=MAX_TIMEOUTS["absolute_hours"])
+    # Separate values: send only what was changed, the rest stays as saved.
+    idle_minutes: int | None = Field(default=None, ge=5, le=MAX_TIMEOUTS["idle_minutes"])
+    absolute_hours: int | None = Field(default=None, ge=1, le=MAX_TIMEOUTS["absolute_hours"])
 
 
 @router.get("/api/hub/session-settings")
@@ -791,18 +812,36 @@ async def get_session_settings(request: Request) -> dict[str, int]:
 
 @router.put("/api/hub/session-settings")
 async def put_session_settings(body: SessionSettingsIn, request: Request) -> dict[str, int]:
-    top = await _people(request).max_timeouts()
-    if body.idle_minutes > top["idle_minutes"] or body.absolute_hours > top["absolute_hours"]:
-        raise _fail(
-            422,
-            "over_the_ceiling",
-            f"Compliance mode is on: at most {top['idle_minutes']} idle minutes and "
-            f"{top['absolute_hours']} hours a session.",
-        )
-    async with audited_change(
-        request, "session_settings_change", "Setting", "Sessions", body.model_dump()
-    ):
-        return await _people(request).save_timeouts(body.idle_minutes, body.absolute_hours)
+    people = _people(request)
+    async with guard("session_settings"):
+        saved = await people.timeouts()
+        merged = {
+            "idle_minutes": body.idle_minutes
+            if body.idle_minutes is not None
+            else saved["idle_minutes"],
+            "absolute_hours": body.absolute_hours
+            if body.absolute_hours is not None
+            else saved["absolute_hours"],
+        }
+        top = await people.max_timeouts()
+        if (
+            merged["idle_minutes"] > top["idle_minutes"]
+            or merged["absolute_hours"] > top["absolute_hours"]
+        ):
+            raise _fail(
+                422,
+                "over_the_ceiling",
+                f"Compliance mode is on: at most {top['idle_minutes']} idle minutes and "
+                f"{top['absolute_hours']} hours a session.",
+            )
+        async with audited_change(
+            request,
+            "session_settings_change",
+            "Setting",
+            "Sessions",
+            body.model_dump(exclude_none=True),
+        ):
+            return await people.save_timeouts(merged["idle_minutes"], merged["absolute_hours"])
 
 
 # People and grants

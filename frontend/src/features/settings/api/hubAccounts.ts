@@ -1,4 +1,4 @@
-import { failure, validationWords } from "../../../api/http";
+import { failure, HttpError, validationWords } from "../../../api/http";
 
 /** What the hub's browser routes under /api/hub answer; the shapes are the backend's (X8 browser API). */
 export type Provider = "microsoft" | "google";
@@ -20,6 +20,8 @@ export interface Account {
   owner: string;
   /** Who else may use it; only the owner is told (null for the others). */
   shared_with: Share[] | null;
+  /** What the sharing form started from; sent back with the save (null for the others). */
+  version?: string | null;
 }
 export interface Share { kind: "user" | "group"; id: string }
 export interface AccountPeople { users: { id: string; name: string }[]; groups: string[]; me: string }
@@ -47,10 +49,8 @@ export type PasswordBody =
   | { provider: "caldav"; address: string; name?: string; username: string; password: string; caldav: { url: string } };
 
 /** A refusal with the hub's `{code, message}` detail: `message` is fit to show as it is. */
-export class HubError extends Error {
-  readonly status: number;
-  readonly code: string | undefined;
-  constructor(status: number, message: string, code?: string) { super(message); this.name = "HubError"; this.status = status; this.code = code; }
+export class HubError extends HttpError {
+  constructor(status: number, message: string, code?: string) { super(status, message, code); this.name = "HubError"; }
 }
 
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -90,7 +90,7 @@ export const nextcloudStatus = (id: string) => call<NextcloudStatus>("GET", `/ac
 export const nextcloudCancel = (id: string) => call<unknown>("DELETE", `/accounts/nextcloud/${encodeURIComponent(id)}`);
 export const removeAccount = (id: string) => call<{ forgotten_by: AppRef[]; unanswered: AppRef[] }>("DELETE", `/accounts/${encodeURIComponent(id)}`);
 export const getAccountPeople = () => call<AccountPeople>("GET", "/accounts/people");
-export const putShares = (id: string, shared_with: Share[]) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/shares`, { shared_with });
+export const putShares = (id: string, shared_with: Share[], version?: string | null) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/shares`, { shared_with, ...(version ? { version } : {}) });
 export const handOverAccount = (id: string, user_id: string) => call<Account>("PUT", `/accounts/${encodeURIComponent(id)}/owner`, { user_id });
 export const getChannels = () => call<{ channels: Channel[]; default_id: string }>("GET", "/channels").then(r => { if (!Array.isArray(r?.channels)) throw new Error("The hub's channels came back in a form this page does not know."); return r; });
 export const addChannel = (body: ChannelBody) => call<Channel>("POST", "/channels", body);

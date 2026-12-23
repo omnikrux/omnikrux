@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getAccountPeople, handOverAccount, putShares, words, type Account, type Share } from "./api/hubAccounts";
+import { getAccountPeople, getAccounts, handOverAccount, HubError, putShares, words, type Account, type Share } from "./api/hubAccounts";
+import { ChangedNotice, isChanged } from "../../api/Changed";
 import { Drawer } from "./Drawer";
 import s from "./HubSettings.module.css";
 
@@ -17,7 +18,10 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [handed, setHanded] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  // The stamp each account's list was opened with: a refresh of the page never moves it.
+  const [versions, setVersions] = useState<Record<string, string | null | undefined>>(() => Object.fromEntries(accounts.map(a => [a.id, a.version])));
+  const picker = useRef<HTMLSelectElement>(null);
   const name = (x: Share) => x.kind === "group" ? `Group ${x.id}` : people.data?.users.find(u => u.id === x.id)?.name ?? "A person no longer in OmniKrux";
   const add = (x: Share) => { if (x.id && !shares.some(y => key(y) === key(x))) setShares([...shares, x]); };
   const others = people.data?.users.filter(u => u.id !== people.data?.me) ?? [];
@@ -30,7 +34,41 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
   }
   async function run(act: () => Promise<unknown>) {
     setBusy(true); setError(null);
-    try { await act(); onChanged(); onClose(); } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    try { await act(); onChanged(); onClose(); } catch (err) { setError(err); } finally { setBusy(false); }
+  }
+  /** Each account of the pair is saved on its own stamp; one that went through keeps its new stamp, so a retry is not refused for it. */
+  async function saveShares(use: Record<string, string | null | undefined> = versions) {
+    setBusy(true); setError(null);
+    const done = await Promise.allSettled(accounts.map(a => putShares(a.id, shares, use[a.id])));
+    setVersions(Object.fromEntries(accounts.map((a, i) => { const r = done[i]; return [a.id, r.status === "fulfilled" ? r.value.version : use[a.id]]; })));
+    const bad = done.find(r => r.status === "rejected");
+    if (bad) setError(bad.reason); else { onChanged(); onClose(); }
+    setBusy(false);
+  }
+  /** A finished fresh read, never an old copy; says so when it cannot be had or the account is gone. */
+  async function fresh(): Promise<Account[]> {
+    const now = (await getAccounts()).filter(a => accounts.some(x => x.id === a.id));
+    if (now.length < accounts.length) throw new HubError(404, "This was deleted by someone else. Your list is still here, copy it if you need it.");
+    return now;
+  }
+  async function loadSaved() {
+    setBusy(true);
+    try {
+      const now = await fresh();
+      setShares(now[0].shared_with ?? []);
+      setVersions(Object.fromEntries(now.map(a => [a.id, a.version])));
+      setError(null);
+      picker.current?.focus();
+    } catch (err) { setError(err); }
+    setBusy(false);
+  }
+  async function keepMine() {
+    setBusy(true);
+    let now: Account[];
+    try { now = await fresh(); } catch (err) { setError(err); setBusy(false); return; }
+    setBusy(false);
+    picker.current?.focus();
+    await saveShares(Object.fromEntries(now.map(a => [a.id, a.version])));
   }
   return <Drawer title={`Share ${account.address}`} hint="People you share with can read and use it in Email and Calendar. Only you can change or remove it." onClose={onClose}>
     {people.isError && <p className={s.err} role="alert">{words(people.error)}</p>}
@@ -40,7 +78,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
           <button type="button" className={s.btn} aria-label={`Stop sharing with ${name(x)}`} onClick={() => setShares(shares.filter(y => key(y) !== key(x)))}>Remove</button></li>)}</ul>}
       <div className={s.inline}>
         <label className={s.field}>Add a person or group
-        <select value={pick} onChange={e => setPick(e.target.value)}>
+        <select ref={picker} value={pick} onChange={e => setPick(e.target.value)}>
           <option value="">Choose…</option>
           {others.length > 0 && <optgroup label="People">{others.map(u => <option key={u.id} value={`user:${u.id}`}>{u.name}</option>)}</optgroup>}
           {(people.data?.groups.length ?? 0) > 0 && <optgroup label="Groups">{people.data!.groups.map(g => <option key={g} value={`group:${g}`}>{g}</option>)}</optgroup>}
@@ -52,7 +90,8 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
         <label className={s.field}>Or a group name from single sign-on<input value={group} maxLength={200} onChange={e => setGroup(e.target.value)} /></label>
         <button type="submit" className={s.btn} disabled={!group.trim()}>Add group</button>
       </form>
-      <button type="button" className={s.primary} disabled={busy} onClick={() => void run(() => Promise.all(accounts.map(a => putShares(a.id, shares))))}>{busy ? "Saving…" : "Save sharing"}</button>
+      <button type="button" className={s.primary} disabled={busy} onClick={() => void saveShares()}>{busy ? "Saving…" : "Save sharing"}</button>
+      <ChangedNotice error={error} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
     </div>
     <div className={s.form}>
       <label className={s.field}>Hand over to
@@ -65,6 +104,6 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
       {target && !sure && <button type="button" className={s.btn} onClick={() => setSure(true)}>Hand over</button>}
       {target && sure && <p className={s.note}>Hand {account.address} over to {target.name}? <button type="button" className={s.primary} disabled={busy} autoFocus onClick={() => void run(() => handOver(target.id))}>Hand over to {target.name}</button></p>}
     </div>
-    {error && <p className={s.err} role="alert">{error}</p>}
+    {error !== null && !isChanged(error) && <p className={s.err} role="alert">{words(error)}</p>}
   </Drawer>;
 }

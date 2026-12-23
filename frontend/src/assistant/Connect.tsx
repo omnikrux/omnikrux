@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
-import { deleteEmpty, failure, getJson, postJson, putJson } from "../api/http";
+import { deleteEmpty, failure, getJson, HttpError, postJson, putJson } from "../api/http";
+import { ChangedNotice, isChanged } from "../api/Changed";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
@@ -15,7 +16,7 @@ import x from "./Settings.module.css";
 
 type Client = "claude-code" | "codex" | "vscode" | "other";
 const CLIENTS: [Client, string][] = [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["vscode", "VS Code with Copilot"], ["other", "Other"]];
-interface Conn { token_id: string; client: string; groups: string[] }
+interface Conn { token_id: string; client: string; groups: string[]; version?: string }
 interface Tok { id: string; name: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; grants: { app: string }[] }
 
 /** The setup for one client with the address and token filled in, and the one line on where it goes. */
@@ -39,22 +40,35 @@ export function flipped(groups: string[], key: string, on: boolean): string[] {
 }
 
 function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?: Conn; viewer: boolean }) {
-  const qc = useQueryClient(), [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const qc = useQueryClient(), [problem, setProblem] = useState<unknown>(null), [busy, setBusy] = useState(false);
+  const [last, setLast] = useState<[string, boolean] | null>(null), set = useRef<HTMLFieldSetElement>(null);
   const groups = conn?.groups ?? STARTING;
-  async function flip(key: string, on: boolean) {
-    setBusy(true); setProblem(null);
+  const url = `/api/assistant/connections/${encodeURIComponent(id)}`;
+  // The list goes out with the stamp of the list that was shown, so a colleague's switch is never silently undone.
+  async function flip(key: string, on: boolean, from: Conn | undefined = conn) {
+    setBusy(true); setProblem(null); setLast([key, on]);
     try {
-      await putJson(`/api/assistant/connections/${encodeURIComponent(id)}`, { client: conn?.client ?? name, groups: flipped(groups, key, on) });
+      await putJson(url, { client: from?.client ?? name, groups: flipped(from?.groups ?? STARTING, key, on), ...(from?.version ? { version: from.version } : {}) });
       await qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
-    } catch (e) { setProblem(failure(e)); }
+    } catch (e) {
+      // deleted by someone else: the server says so (404 gone), the row goes away at the next read
+      setProblem(e instanceof HttpError && e.status === 404 && e.code === "gone" ? new Error("This was deleted by someone else. Your change was not saved.") : e);
+    }
     setBusy(false);
   }
+  async function fresh() {
+    try { return (await getJson<Conn[]>("/api/assistant/connections")).find(q => q.token_id === id); }
+    catch (e) { setProblem(new Error(`The saved switches could not be read, nothing was changed. ${failure(e)}`)); return null; }
+  }
+  async function loadSaved() { const now = await fresh(); if (now === null) return; setProblem(null); await qc.invalidateQueries({ queryKey: ["assistant", "connections"] }); set.current?.querySelector("input")?.focus(); }
+  async function keepMine() { const now = await fresh(); if (now === null || !last) return; await flip(last[0], last[1], now); }
   const box = (key: string, label: string, off?: boolean, why?: string) => <label key={key} className={c.sw}>
     <input type="checkbox" checked={!off && groups.includes(key)} disabled={busy || off} onChange={e => void flip(key, e.target.checked)} />{label}{why && <small>{why}</small>}</label>;
-  return <fieldset className={c.set}><legend>What {name} may do</legend>
+  return <fieldset ref={set} className={c.set}><legend>What {name} may do</legend>
     {APPS.map(([a, l]) => box(`read:${a}`, `Read ${l}`))}
     {box("changes", "Prepare changes", viewer, viewer ? "Your role only reads, so an agent cannot prepare changes for you." : undefined)}
-    {problem && <p role="alert" className={h.err}>{problem}</p>}
+    {!!problem && !isChanged(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
+    <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
   </fieldset>;
 }
 

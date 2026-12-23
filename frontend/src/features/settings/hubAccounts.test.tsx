@@ -373,3 +373,32 @@ it("the owner shares with a person and a group, then hands the account over", as
   await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/owner")).toHaveLength(1));
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/owner")[0][1]!.body))).toEqual({ user_id: "u-bo" });
 });
+
+it("a refused share keeps the typed list, and Save mine sends the stamp of a fresh read", async () => {
+  let live = account({ version: "s1" });
+  let refuse = true;
+  const f = fakeHub({
+    "GET /accounts": () => ({ accounts: [live] }), "GET /oauth-clients": [client("microsoft"), client("google")],
+    "GET /accounts/people": { users: [{ id: "u-anna", name: "Anna" }, { id: "u-bo", name: "Bo" }], groups: ["ops"], me: "u-anna" },
+    "PUT /accounts/acc_1/shares": (b: unknown) => (refuse ? refusal(409, "changed", "changed") : b),
+  });
+  wrap(<MailAccountsSection />);
+  const user = userEvent.setup();
+  const card = await screen.findByRole("listitem", { name: /anna@contoso.example/ });
+  await menuPick(user, within(card), "Share");
+  const drawer = await screen.findByRole("dialog", { name: /Share anna@contoso.example/ });
+  const pick = within(drawer).getByLabelText("Add a person or group");
+  await waitFor(() => expect(within(pick).getAllByRole("option").length).toBe(3));
+  await user.selectOptions(pick, "user:u-bo");
+  await user.click(within(drawer).getByRole("button", { name: "Add" }));
+  live = account({ version: "s2", shared_with: [{ kind: "group", id: "ops", name: "ops" }] as Account["shared_with"] }); // a colleague shared with ops meanwhile
+  await user.click(within(drawer).getByRole("button", { name: "Save sharing" }));
+  expect(await within(drawer).findByText(/changed by someone else/)).toBeTruthy();
+  expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo" }], version: "s1" });
+  expect(within(drawer).getByRole("list", { name: "Shared with" })).toBeTruthy(); // my list is still here
+  refuse = false;
+  await user.click(within(drawer).getByRole("button", { name: "Save mine over it" }));
+  await user.click(await screen.findByRole("button", { name: "Save mine" }));
+  await waitFor(() => expect(calls(f, "PUT /accounts/acc_1/shares")).toHaveLength(2));
+  expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[1][1]!.body)).version).toBe("s2");
+});

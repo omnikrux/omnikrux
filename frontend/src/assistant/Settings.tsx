@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteEmpty, failure, getJson, patchJson, postJson, putJson } from "../api/http";
 import { useMe } from "../api/session";
+import { ChangedNotice, isChanged } from "../api/Changed";
 import { canDo } from "../api/useCan";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
@@ -19,7 +20,7 @@ import x from "./Settings.module.css";
 const WEB: [string, string, string, string][] = [["anthropic", "Anthropic", "Claude models", "A"], ["openai_compatible", "OpenAI compatible", "OpenAI and services that speak the same way", "O"]];
 const SELF: [string, string, string, string][] = [["ollama", "Ollama", "Usually port 11434", "Ol"], ["lmstudio", "LM Studio", "Usually port 1234", "LM"], ["llamacpp", "llama.cpp", "Usually port 8080", "ll"]];
 const KINDS: [string, string][] = [...WEB, ...SELF].map(([k, l]) => [k, l]);
-interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number }
+interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number; version?: string | null }
 interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean }[] }
 /** Where it runs: the server's `reach` (machine, network or remote) when it sends one, else from the address: a loopback address is this machine whatever the boxes say. */
 export const whereIs = (p: { base_url: string; local: boolean; on_network: boolean; reach?: string }) => {
@@ -164,21 +165,44 @@ function Usage({ admin, list }: { admin: boolean; list: Prov[] }) {
 }
 
 function Rules() {
-  const { run, note } = useDo();
   const rules = useQuery({ queryKey: ["assistant", "settings"], queryFn: ({ signal }) => getJson<Rules>("/api/assistant/settings", signal), retry: false });
+  const qc = useQueryClient();
+  // What the form was opened with: values and stamp. A refresh in the background never moves them or the typed text.
+  const [opened, setOpened] = useState<Rules | null>(null);
   const [t, setT] = useState(""), [days, setDays] = useState("0"), [keys, setKeys] = useState(false), [saved, setSaved] = useState(false), [busy, setBusy] = useState(false);
-  useEffect(() => { if (rules.data) { setT(rules.data.team_instructions); setDays(String(rules.data.retention_days)); setKeys(rules.data.personal_keys); } }, [rules.data]);
-  const d = rules.data, dirty = !!d && (t !== d.team_instructions || days !== String(d.retention_days) || keys !== d.personal_keys);
+  const [problem, setProblem] = useState<unknown>(null);
+  const first = useRef<HTMLTextAreaElement>(null);
+  const start = (r: Rules) => { setOpened(r); setT(r.team_instructions); setDays(String(r.retention_days)); setKeys(r.personal_keys); };
+  useEffect(() => { if (rules.data && !opened) start(rules.data); }, [rules.data, opened]);
+  const d = opened, dirty = !!d && (t !== d.team_instructions || days !== String(d.retention_days) || keys !== d.personal_keys);
   const edit = (f: () => void) => { f(); setSaved(false); };
+  async function put(from: Rules) {
+    // Only what changed goes out; the text carries the stamp it was opened with.
+    const body: Record<string, unknown> = {};
+    if (t !== from.team_instructions) { body.team_instructions = t; body.version = from.version; }
+    if (days !== String(from.retention_days)) body.retention_days = Number(days);
+    if (keys !== from.personal_keys) body.personal_keys = keys;
+    setBusy(true); setProblem(null); setSaved(false);
+    try { const now = await putJson<Rules>("/api/assistant/settings", body); setOpened(now); setDays(String(now.retention_days)); setKeys(now.personal_keys); setSaved(true); void qc.invalidateQueries({ queryKey: ["assistant"] }); }
+    catch (e) { setProblem(e); }
+    setBusy(false);
+  }
+  async function fresh() {
+    try { return await getJson<Rules>("/api/assistant/settings"); }
+    catch (e) { setProblem(new Error(`The saved rules could not be read, nothing was changed. ${failure(e)}`)); return null; }
+  }
+  async function loadSaved() { const now = await fresh(); if (!now) return; start(now); setProblem(null); setSaved(false); first.current?.focus(); }
+  async function keepMine() { const now = await fresh(); if (!now) return; await put({ ...now }); }
   return <SettingsSection title="Rules for everyone" hint="They apply to every conversation of every person.">
     {rules.isError ? <p role="alert" className={h.err}>The rules could not be read. {failure(rules.error)}</p> :
-    <form onSubmit={async e => { e.preventDefault(); setBusy(true); setSaved(await run(() => putJson("/api/assistant/settings", { personal_keys: keys, team_instructions: t, retention_days: Number(days) }))); setBusy(false); }}>
+    <form onSubmit={e => { e.preventDefault(); if (d) void put(d); }}>
       <SettingsCard footer={<SaveFooter label="Save rules" dirty={dirty} busy={busy} done={saved} />}>
-        <SettingsField label="Team instructions" hint="Added to every conversation. Up to 4,000 characters."><textarea rows={4} maxLength={4000} value={t} onChange={e => edit(() => setT(e.target.value))} /></SettingsField>
+        <SettingsField label="Team instructions" hint="Added to every conversation. Up to 4,000 characters."><textarea ref={first} rows={4} maxLength={4000} value={t} onChange={e => edit(() => setT(e.target.value))} /></SettingsField>
         <SettingsField label="Keep conversations" unit="days" hint="0 keeps them until someone deletes them."><input type="number" min={0} max={365} value={days} onChange={e => edit(() => setDays(e.target.value))} /></SettingsField>
         <div className={x.switchRow}><div><b>People may add their own provider</b><small>They use their own key, only for themselves.</small></div>
           <input type="checkbox" role="switch" className="okx-switch" aria-label="People may add their own provider" checked={keys} onChange={e => edit(() => setKeys(e.target.checked))} /></div>
-        {note}
+        {!!problem && !isChanged(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
+        <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
       </SettingsCard>
     </form>}
   </SettingsSection>;

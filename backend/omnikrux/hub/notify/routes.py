@@ -22,6 +22,7 @@ from omnikrux.hub.notify.notifier import Notifier, NotifyRequest
 from omnikrux.hub.notify.senders import Outgoing
 from omnikrux.joinkey import caller
 from omnikrux.security.identity import identity_of
+from omnikrux.stamp import guard
 
 router = APIRouter(dependencies=[Depends(remember_origin)])
 internal = APIRouter(prefix="/internal", include_in_schema=False)
@@ -116,20 +117,24 @@ async def add_channel(body: ChannelIn, request: Request) -> dict[str, Any]:
 
 @router.patch("/api/hub/channels/{channel_id}")
 async def change_channel(channel_id: str, body: ChannelPatch, request: Request) -> dict[str, Any]:
-    channel, stored = await _channel(request, channel_id)
-    if channel.kind == "omnikrux":
-        raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
-    name, settings, secret = await _valid(
-        request,
-        channel.kind,
-        channel.name if body.name is None else body.name,
-        channel.settings if body.settings is None else body.settings,
-        body.secrets,
-        stored,
-    )
-    async with audited_change(request, "channel_change", "Channel", name, {"kind": channel.kind}):
-        by = await _maker(request, channel.kind)
-        changed = await _store(request).change(channel_id, name, settings, secret, by)
+    """Separate values: only the settings sent change (an empty one clears it); the rest, and any
+    secret not sent, stay as saved."""
+    async with guard(f"channel:{channel_id}"):
+        channel, stored = await _channel(request, channel_id)
+        if channel.kind == "omnikrux":
+            raise fail(409, "builtin_channel", "The OmniKrux channel can't be changed or removed.")
+        name, settings, secret = await _valid(
+            request,
+            channel.kind,
+            channel.name if body.name is None else body.name,
+            channel.settings | (body.settings or {}),
+            body.secrets,
+            stored,
+        )
+        details = {"kind": channel.kind}
+        async with audited_change(request, "channel_change", "Channel", name, details):
+            by = await _maker(request, channel.kind)
+            changed = await _store(request).change(channel_id, name, settings, secret, by)
     return changed.out()
 
 
