@@ -111,9 +111,9 @@ async def test_upload_limit(graph_app):
 
 
 async def test_signature_saved_and_used(graph_app):
-    assert (await graph_app.get("/api/email/signatures/acc_1")).json() == {"text": ""}
+    assert (await graph_app.get("/api/email/signatures/acc_1")).json()["text"] == ""
     put = await graph_app.put("/api/email/signatures/acc_1", json={"text": "Ops team"})
-    assert put.json() == {"text": "Ops team"}
+    assert put.json()["text"] == "Ops team"
     did = await draft(graph_app)
     assert b"Ops team" in graph_app.graph.messages[did]["_raw"]
     long = await graph_app.put("/api/email/signatures/acc_1", json={"text": "x" * 2001})

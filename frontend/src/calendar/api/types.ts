@@ -29,8 +29,9 @@ export interface EventIn { title: string; start: string; end: string; all_day: b
 
 /** A column key: todo, doing, waiting and done to begin with, then whatever the person made. */
 export type Column = string;
-export interface BoardColumn { key: string; name: string }
-export interface ColumnsIn { columns: { key: string | null; name: string }[]; move: Record<string, string> }
+/** `version` is the whole list's, the same on every column: sent back on save so a board changed elsewhere is not overwritten. */
+export interface BoardColumn { key: string; name: string; version?: string }
+export interface ColumnsIn { columns: { key: string | null; name: string }[]; move: Record<string, string>; version?: string }
 export type WindowKind = "maintenance" | "code_freeze" | "maintenance_freeze";
 export interface Step { text: string; done: boolean }
 export type ReminderWhen = "day_before" | "hour_before" | "15_min_before" | "at_due" | "at";
@@ -48,22 +49,22 @@ export interface TaskOut {
 export interface TaskIn { title: string; column: Column; due_date: string | null; label: string | null; notes: string; steps: Step[]; version?: number }
 export interface TasksOut { tasks: TaskOut[]; labels: string[]; more?: boolean }
 
-export interface FreezeOut { id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
+export interface FreezeOut { version: string; id: string; kind: "code_freeze" | "maintenance_freeze"; title: string; notes: string; start_date: string; end_date: string; applies_to: string | null; exceptions: string | null }
 export interface MaintenanceOut {
-  id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
+  version: string; id: string; kind: "maintenance"; title: string; notes: string; starts_at: string; ends_at: string; change_ref: string | null;
   systems: { name: string; impact: string }[]; linked_task_id: string | null;
 }
 export type WindowOut = FreezeOut | MaintenanceOut;
 export type Role = "primary" | "secondary";
 /** `name` is a snapshot of the person's name; `override_of` is the shift this one covers part of. */
-export interface ShiftOut { id: string; person_id: string | null; name: string; role: Role; override_of: string | null; starts_at: string; ends_at: string; added_at: string }
-export interface ShiftIn { person_id: string; role: Role; starts_at: string; ends_at: string }
+export interface ShiftOut { id: string; person_id: string | null; name: string; role: Role; override_of: string | null; starts_at: string; ends_at: string; added_at: string; version: string }
+export interface ShiftIn { person_id: string; role: Role; starts_at: string; ends_at: string; version?: string }
 export interface RotationIn { person_ids: string[]; role: Role; override_of?: string | null; starts_at: string; ends_at: string; repeat: { cycle_days: number; count: number } | null }
-export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; is_me: boolean }
-export interface PersonOut extends PersonIn { id: string }
+export interface PersonIn { name: string; email: string; phone: string; pager: string; role: string; is_me: boolean; version?: string }
+export interface PersonOut extends PersonIn { id: string; version: string }
 export type PtoKind = "vacation" | "national" | "sick" | "other";
-export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string }
-export interface PtoOut extends PtoIn { id: string; person_id: string }
+export interface PtoIn { kind: PtoKind; start_date: string; end_date: string; note: string; version?: string }
+export interface PtoOut extends PtoIn { id: string; person_id: string; version?: string }
 export interface OncallSettings { handover: string; pto_days: number | null; national_days: number | null }
 
 export interface StatusOut {
@@ -73,21 +74,21 @@ export interface StatusOut {
 }
 export interface ChannelOut { id: string; kind: string; name: string; is_default: boolean }
 export interface ChannelsOut { channels: ChannelOut[]; default_id: string | null }
-export interface NoteOut { text: string; updated_at: string | null }
+export interface NoteOut { text: string; updated_at: string | null; version: string }
 
 export interface Schedule {
   every: "day" | "week" | "month" | "quarter" | "custom"; day: number; due_after_days: number;
   every_n?: number; every_unit?: "day" | "week" | "month" | "weekdays" | null; weekdays?: number[] | null;
 }
-export interface ChecklistIn { title: string; label: string | null; steps: { text: string; done: boolean }[]; schedule: Schedule; during_freeze: boolean }
+export interface ChecklistIn { title: string; label: string | null; steps: { text: string; done: boolean }[]; schedule: Schedule; during_freeze: boolean; version?: string }
 export interface ChecklistOut extends ChecklistIn {
-  id: string; next: string; last: { occurrence: string; state: string; task_id: string | null } | null;
+  version: string; id: string; next: string; last: { occurrence: string; state: string; task_id: string | null } | null;
 }
 
 export interface WindowIn {
   kind: WindowKind; title: string; starts_at?: string; ends_at?: string; start_date?: string; end_date?: string;
   change_ref?: string | null; systems?: { name: string; impact: string }[]; applies_to?: string | null; exceptions?: string | null;
-  linked_task_id?: string | null; notes: string;
+  linked_task_id?: string | null; notes: string; version?: string;
 }
 
 export interface InviteChoice { account_id: string; calendar_id: string; name: string; account: string }

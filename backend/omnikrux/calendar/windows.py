@@ -14,6 +14,7 @@ from omnikrux.calendar.models import Reminder, Window, utc
 from omnikrux.calendar.reminders import recompute
 from omnikrux.calendar.status import iso
 from omnikrux.calendar.web import Session, fail, new_id
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 BAD_RANGE = "The end must be after the start."
@@ -37,6 +38,7 @@ class WindowIn(BaseModel):
     exceptions: str | None = Field(default=None, max_length=300)
     linked_task_id: str | None = Field(default=None, max_length=40)
     notes: str = Field(default="", max_length=20_000)
+    version: str | None = None
 
     @field_validator("starts_at", "ends_at")
     @classmethod
@@ -62,6 +64,10 @@ def audit_kind(w: Window) -> str:
 
 
 def window_out(w: Window) -> dict:
+    return {**_window_values(w), "version": stamp(_window_values(w))}
+
+
+def _window_values(w: Window) -> dict:
     base = {"id": w.id, "kind": w.kind, "title": w.title, "notes": w.notes}
     if w.kind != "maintenance":
         return {
@@ -156,19 +162,21 @@ async def create_window(body: WindowIn, request: Request, session: Session) -> d
 
 @router.put("/windows/{window_id}")
 async def change_window(window_id: str, body: WindowIn, request: Request, session: Session) -> dict:
-    w = await find(session, window_id)
-    if body.kind != w.kind:
-        raise fail(422, "kind_fixed", "A window's kind can't change; make a new one.")
-    fill(w, body)
+    async with guard(f"window:{window_id}"):
+        w = await find(session, window_id)
+        if body.kind != w.kind:
+            raise fail(422, "kind_fixed", "A window's kind can't change; make a new one.")
+        check(body.version, window_out(w)["version"])
+        fill(w, body)
 
-    async def work() -> dict:
-        await session.flush()
-        await recompute(request.app.state, session)
-        return window_out(w)
+        async def work() -> dict:
+            await session.flush()
+            await recompute(request.app.state, session)
+            return window_out(w)
 
-    return await run_audited(
-        request, session, "calendar_window_change", audit_kind(w), w.title, None, work
-    )
+        return await run_audited(
+            request, session, "calendar_window_change", audit_kind(w), w.title, None, work
+        )
 
 
 @router.delete("/windows/{window_id}", status_code=204)

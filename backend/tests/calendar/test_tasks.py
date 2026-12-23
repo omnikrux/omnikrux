@@ -111,7 +111,7 @@ async def test_empty_note_deletes(cal):
     await cal.client.put("/api/calendar/notes", json={**put, "text": "x"})
     await cal.client.put("/api/calendar/notes", json={**put, "text": "  "})
     got = (await cal.client.get("/api/calendar/notes?kind=day&key=2026-12-02")).json()
-    assert got == {"text": "", "updated_at": None}
+    assert (got["text"], got["updated_at"]) == ("", None)
 
 
 async def test_bad_day_key_refused(cal):

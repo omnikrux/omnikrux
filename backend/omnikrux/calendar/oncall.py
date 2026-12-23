@@ -17,6 +17,7 @@ from omnikrux.calendar.models import Person, Pto, Setting, Shift, utc
 from omnikrux.calendar.status import iso
 from omnikrux.calendar.web import Session, fail, new_id
 from omnikrux.calendar.zones import get_zone, local_to_utc
+from omnikrux.stamp import check, guard, stamp
 
 router = APIRouter()
 BAD_RANGE = "The end must be after the start."
@@ -31,7 +32,8 @@ PersonId = Annotated[str, Field(min_length=1, max_length=40)]
 
 
 class SettingsIn(BaseModel):
-    handover: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # Each field is optional so a form saves only what it changed.
+    handover: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     # None until the person sets it: no invented allowance.
     pto_days: int | None = Field(default=None, ge=0, le=366)
     national_days: int | None = Field(default=None, ge=0, le=366)
@@ -59,8 +61,11 @@ async def get_settings(session: Session) -> dict:
 @router.put("/oncall-settings")
 async def put_settings(body: SettingsIn, request: Request, session: Session) -> dict:
     async def work() -> dict:
-        await session.merge(Setting(key="handover", value=body.handover))
-        for key, value in (("pto_days", body.pto_days), ("national_days", body.national_days)):
+        for key, value in (
+            ("handover", body.handover),
+            ("pto_days", body.pto_days),
+            ("national_days", body.national_days),
+        ):
             if value is not None:
                 await session.merge(Setting(key=key, value=str(value)))
         await session.flush()
@@ -81,6 +86,7 @@ class PersonIn(BaseModel):
     pager: str = Field(default="", max_length=80)
     role: str = Field(default="", max_length=40)
     is_me: bool = False
+    version: str | None = None
 
     @field_validator("name", "email", "phone", "pager", "role")
     @classmethod
@@ -96,8 +102,13 @@ class PersonIn(BaseModel):
         return self
 
 
+def _person_version(p: Person) -> str:
+    return stamp(p.name, p.email, p.phone, p.pager, p.role, p.is_me)
+
+
 def person_out(p: Person) -> dict:
     return {
+        "version": _person_version(p),
         "id": p.id,
         "name": p.name,
         "email": p.email,
@@ -166,15 +177,16 @@ async def add_person(body: PersonIn, request: Request, session: Session) -> dict
 
 @router.put("/people/{person_id}")
 async def change_person(person_id: str, body: PersonIn, request: Request, session: Session) -> dict:
-    p = await find_person(session, person_id)
-
-    async def work() -> dict:
-        await session.flush()
-        await only_me(session, p)
-        await session.execute(update(Shift).where(Shift.person_id == p.id).values(name=p.name))
-        return person_out(p)
-
     async with _names:
+        p = await find_person(session, person_id)
+        check(body.version, _person_version(p))
+
+        async def work() -> dict:
+            await session.flush()
+            await only_me(session, p)
+            await session.execute(update(Shift).where(Shift.person_id == p.id).values(name=p.name))
+            return person_out(p)
+
         await fill_person(session, p, body)
         return await run_audited(
             request, session, "calendar_person_change", "person", p.name, None, work
@@ -211,6 +223,7 @@ class PtoIn(BaseModel):
     start_date: date
     end_date: date
     note: str = Field(default="", max_length=300)
+    version: str | None = None
 
     @model_validator(mode="after")
     def _ordered(self) -> "PtoIn":
@@ -221,8 +234,13 @@ class PtoIn(BaseModel):
         return self
 
 
+def _pto_version(t: Pto) -> str:
+    return stamp(t.kind, t.start_date, t.end_date, t.note)
+
+
 def pto_out(t: Pto) -> dict:
     return {
+        "version": _pto_version(t),
         "id": t.id,
         "person_id": t.person_id,
         "kind": t.kind,
@@ -296,21 +314,28 @@ async def add_pto(body: PtoIn, request: Request, session: Session) -> dict:
 
 @router.put("/pto/{pto_id}")
 async def change_pto(pto_id: str, body: PtoIn, request: Request, session: Session) -> dict:
-    t = await find_pto(session, pto_id)
-    if (body.start_date, body.end_date) != (
-        t.start_date,
-        t.end_date,
-    ):  # a note edit never trips on older overlaps
-        await refuse_overlap(session, body, t.id)
-    t.kind, t.start_date, t.end_date, t.note = body.kind, body.start_date, body.end_date, body.note
+    async with guard(f"pto:{pto_id}"):
+        t = await find_pto(session, pto_id)
+        check(body.version, _pto_version(t))
+        if (body.start_date, body.end_date) != (
+            t.start_date,
+            t.end_date,
+        ):  # a note edit never trips on older overlaps
+            await refuse_overlap(session, body, t.id)
+        t.kind, t.start_date, t.end_date, t.note = (
+            body.kind,
+            body.start_date,
+            body.end_date,
+            body.note,
+        )
 
-    async def work() -> dict:
-        await session.flush()
-        return pto_out(t)
+        async def work() -> dict:
+            await session.flush()
+            return pto_out(t)
 
-    return await run_audited(
-        request, session, "calendar_pto_change", "pto", pto_name(t), None, work
-    )
+        return await run_audited(
+            request, session, "calendar_pto_change", "pto", pto_name(t), None, work
+        )
 
 
 @router.delete("/pto/{pto_id}", status_code=204)
@@ -356,6 +381,7 @@ class ShiftIn(SpanIn):
 
     person_id: PersonId
     role: Role = "primary"
+    version: str | None = None
 
 
 class RotationIn(SpanIn):
@@ -378,8 +404,13 @@ class RotationIn(SpanIn):
         return self
 
 
+def _shift_version(row: Shift) -> str:
+    return stamp(row.person_id, row.role, iso(utc(row.starts_at)), iso(utc(row.ends_at)))
+
+
 def shift_out(row: Shift) -> dict:
     return {
+        "version": _shift_version(row),
         "id": row.id,
         "person_id": row.person_id,
         "name": row.name,
@@ -499,50 +530,54 @@ async def add_shifts(body: RotationIn, request: Request, session: Session) -> li
 
 @router.put("/oncall/{shift_id}")
 async def change_shift(shift_id: str, body: ShiftIn, request: Request, session: Session) -> dict:
-    row = await find_shift(session, shift_id)
-    names = await people_named(session, [body.person_id])
-    role = body.role
-    if row.override_of:
-        parent = await find_shift(session, row.override_of)
-        check_override(parent, body.person_id, body.starts_at, body.ends_at)
-        role = parent.role
-    else:
-        outside = await session.scalar(
-            select(Shift.id)
-            .where(
-                Shift.override_of == row.id,
-                (Shift.starts_at < body.starts_at.replace(tzinfo=None))
-                | (Shift.ends_at > body.ends_at.replace(tzinfo=None)),
+    async with guard(f"shift:{shift_id}"):
+        row = await find_shift(session, shift_id)
+        check(body.version, _shift_version(row))
+        names = await people_named(session, [body.person_id])
+        role = body.role
+        if row.override_of:
+            parent = await find_shift(session, row.override_of)
+            check_override(parent, body.person_id, body.starts_at, body.ends_at)
+            role = parent.role
+        else:
+            outside = await session.scalar(
+                select(Shift.id)
+                .where(
+                    Shift.override_of == row.id,
+                    (Shift.starts_at < body.starts_at.replace(tzinfo=None))
+                    | (Shift.ends_at > body.ends_at.replace(tzinfo=None)),
+                )
+                .limit(1)
             )
-            .limit(1)
+            if outside:
+                raise fail(
+                    422,
+                    "overrides_outside",
+                    "This shift has an override outside the new times. Change or remove it first.",
+                )
+            if await session.scalar(
+                select(Shift.id)
+                .where(Shift.override_of == row.id, Shift.person_id == body.person_id)
+                .limit(1)
+            ):
+                raise fail(
+                    422,
+                    "same_person",
+                    "That person already covers part of this shift. Change or remove the override first.",
+                )
+        row.person_id, row.name, row.role = body.person_id, names[body.person_id], role
+        row.starts_at, row.ends_at = body.starts_at, body.ends_at
+
+        async def work() -> dict:
+            await session.execute(
+                update(Shift).where(Shift.override_of == row.id).values(role=role)
+            )
+            await session.flush()
+            return shift_out(row)
+
+        return await run_audited(
+            request, session, "calendar_oncall_set", "oncall", shift_id, None, work
         )
-        if outside:
-            raise fail(
-                422,
-                "overrides_outside",
-                "This shift has an override outside the new times. Change or remove it first.",
-            )
-        if await session.scalar(
-            select(Shift.id)
-            .where(Shift.override_of == row.id, Shift.person_id == body.person_id)
-            .limit(1)
-        ):
-            raise fail(
-                422,
-                "same_person",
-                "That person already covers part of this shift. Change or remove the override first.",
-            )
-    row.person_id, row.name, row.role = body.person_id, names[body.person_id], role
-    row.starts_at, row.ends_at = body.starts_at, body.ends_at
-
-    async def work() -> dict:
-        await session.execute(update(Shift).where(Shift.override_of == row.id).values(role=role))
-        await session.flush()
-        return shift_out(row)
-
-    return await run_audited(
-        request, session, "calendar_oncall_set", "oncall", shift_id, None, work
-    )
 
 
 @router.delete("/oncall/{shift_id}", status_code=204)
