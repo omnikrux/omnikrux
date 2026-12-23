@@ -201,8 +201,14 @@ PACK = {
                 "required": ["replicas"],
                 "additionalProperties": False,
             },
+            destructive=True,
         ),
-        _change("restart", "Rolling restart of a Deployment, StatefulSet or DaemonSet.", _NONE),
+        _change(
+            "restart",
+            "Rolling restart of a Deployment, StatefulSet or DaemonSet.",
+            _NONE,
+            destructive=True,
+        ),
         _change(
             "rollback",
             "Roll a Deployment back to an earlier revision (see deployment_revisions).",
@@ -211,6 +217,7 @@ PACK = {
                 "required": ["revision"],
                 "additionalProperties": False,
             },
+            destructive=True,
         ),
         _change(
             "edit",
@@ -221,12 +228,17 @@ PACK = {
                 "additionalProperties": False,
             },
         ),
-        _change("suspend", "Stop a CronJob from starting new runs (kind_key cronjobs).", _NONE),
+        _change(
+            "suspend",
+            "Stop a CronJob from starting new runs (kind_key cronjobs).",
+            _NONE,
+            destructive=True,
+        ),
         _change("resume", "Let a suspended CronJob start runs again (kind_key cronjobs).", _NONE),
         _change(
             "run_now", "Start a CronJob's run now, outside its schedule (kind_key cronjobs).", _NONE
         ),
-        _change("cordon", "Mark a node unschedulable (kind_key nodes).", _NONE),
+        _change("cordon", "Mark a node unschedulable (kind_key nodes).", _NONE, destructive=True),
         _change("uncordon", "Mark a node schedulable again (kind_key nodes).", _NONE),
         _change("delete", "Delete an object. It is gone for good.", _NONE, destructive=True),
         _change(

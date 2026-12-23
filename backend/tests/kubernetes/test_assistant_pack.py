@@ -45,7 +45,16 @@ def test_every_change_kind_has_a_handler_and_its_plan_route():
         assert change.kind in ACTIONS, change.kind
         assert change.args_schema.properties["action"] == {"const": change.kind}
         assert change.plan.path == "/api/actions/plan"
-    assert [c.kind for c in pack.changes if c.destructive] == ["delete", "drain", "evict"]
+    assert {c.kind for c in pack.changes if c.destructive} == {
+        "scale",
+        "restart",
+        "rollback",
+        "suspend",
+        "cordon",
+        "delete",
+        "drain",
+        "evict",
+    }
 
 
 BODIES = {
