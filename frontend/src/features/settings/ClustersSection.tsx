@@ -4,6 +4,7 @@ import { failure, patchJson } from "../../api/http";
 import type { Cluster, Environment } from "../../api/types";
 import { CLUSTERS_QUERY_KEY, retryCluster, useClusters } from "../../api/useClusters";
 import { useCan } from "../../api/useCan";
+import { useInstalled } from "../shell/installedApps";
 import { ProviderBadge } from "../territories/ProviderBadge";
 import { ImportKubeconfig } from "./ImportKubeconfig";
 import { RemoveClusterDialog } from "./RemoveClusterDialog";
@@ -48,6 +49,7 @@ function EnvironmentSelect({ cluster }: { cluster: Cluster }) {
 }
 
 export function ClustersSection() {
+  const kubeInstalled = useInstalled().has("kubernetes");
   const queryClient = useQueryClient();
   const mayOpenPeople = useCan("omnikrux", "viewer");
   const clusters = useClusters();
@@ -60,7 +62,7 @@ export function ClustersSection() {
     <SettingsPage title="Clusters" hint="The clusters OmniKrux can reach. Production clusters ask you to type a name before a change." action={(clusters.data ? clusters.data.length > 0 : clusters.isError) ? toggle : undefined}>
     {clusters.isPending && <p className={s.muted}>Loading clusters…</p>}
     {clusters.isError && <p className={s.warning} role="alert">{failure(clusters.error)} <button type="button" data-reads onClick={() => void clusters.refetch()}>Retry clusters</button></p>}
-    {clusters.data?.length === 0 && <SettingsCard><div className={ps.empty}><p>No clusters in OmniKrux yet.</p><p className={ps.hint}>Add one from a kubeconfig, or connect a cloud account and the Kubernetes app finds its clusters.</p>{toggle}</div></SettingsCard>}
+    {clusters.data?.length === 0 && <SettingsCard><div className={ps.empty}><p>No clusters in OmniKrux yet.</p><p className={ps.hint}>{kubeInstalled ? "Add one from a kubeconfig, or connect a cloud account and the Kubernetes app finds its clusters." : "Add one from a kubeconfig."}</p>{toggle}</div></SettingsCard>}
     {!!clusters.data?.length && <SettingsCard padded={false}>
       <div role="list" aria-label="Clusters in OmniKrux">
       {clusters.data.map(cluster => <div role="listitem" key={cluster.id} className={ps.row}>
