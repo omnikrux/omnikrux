@@ -215,8 +215,9 @@
 
 .groupToggle {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   width: 100%;
   min-width: 0;
   padding: 6px 8px;
@@ -260,10 +261,10 @@
 
 .groupName {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
   font-size: 14px;
   font-weight: 600;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .groupCount {

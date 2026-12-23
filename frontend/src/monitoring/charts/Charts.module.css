@@ -52,9 +52,8 @@
 /* The drag layer: exactly the plot area, only where a window can be chosen. */
 .bandWords {
   position: absolute;
-  top: 2px;
-  left: 50%;
   transform: translateX(-50%);
+  pointer-events: none;
   white-space: nowrap;
   padding: 1px 6px;
   border: 1px solid var(--focus);

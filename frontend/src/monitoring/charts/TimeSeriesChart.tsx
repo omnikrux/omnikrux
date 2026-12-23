@@ -627,8 +627,14 @@ export default function TimeSeriesChart({
           {band && frame ? (
             <div className={styles.band} data-chart-band="" aria-hidden="true"
               style={{ left: frame.plot.x + band.left, top: frame.plot.y, width: Math.max(1, band.width), height: frame.plot.h }}>
-              {band.words && <span className={styles.bandWords}>{band.words}</span>}
             </div>
+          ) : null}
+          {band?.words && frame ? (
+            // Kept apart from the band so it can be pulled inside the chart at either edge.
+            <span className={styles.bandWords} aria-hidden="true"
+              style={{ left: `clamp(110px, ${frame.plot.x + band.left + band.width / 2}px, calc(100% - 110px))`, top: frame.plot.y + 2 }}>
+              {band.words}
+            </span>
           ) : null}
           {onSelect && frame ? (
             <div
