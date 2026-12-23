@@ -31,22 +31,32 @@ function loadFolded(): Set<string> {
 }
 
 export function RuleList({ rows: all, activeKey, onPick, onEnter, rowRef, detailsId }: RuleListProps) {
-  // A closed group hides its rules; open by default, remembered in this browser. The group holding the
-  // selected rule stays open (a link to a rule must show it).
+  // A closed group hides its rules; open by default, remembered in this browser. A group opens when the
+  // selection moves into it (first show, a link); after that the person can close it, and it stays closed
+  // until the selection moves into it again.
   const [folded, setFolded] = useState(loadFolded);
-  const toggle = (key: string) => {
-    const next = new Set(folded);
-    if (!next.delete(key)) next.add(key);
+  const save = (next: Set<string>) => {
     setFolded(next);
     try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...next])); } catch { /* blocked: closed for this visit only */ }
   };
+  const toggle = (key: string) => {
+    const next = new Set(folded);
+    if (!next.delete(key)) next.add(key);
+    save(next);
+  };
+  const activeHead = activeKey === null ? null
+    : (all.find((r) => r.kind === "heading" && r.owner && activeKey.startsWith(`rule:${r.key.slice("heading:".length)}:`))?.key ?? null);
+  const [seenHead, setSeenHead] = useState<string | null>(null);
+  if (activeHead !== seenHead) { // the selection moved to another group: open it
+    setSeenHead(activeHead);
+    if (activeHead && folded.has(activeHead)) { const next = new Set(folded); next.delete(activeHead); save(next); }
+  }
   const closed = new Set<string>();
   const rows: ListRow[] = [];
   let shut = false;
   for (const r of all) {
     if (r.kind === "heading") {
-      const mine = `rule:${r.key.slice("heading:".length)}:`;
-      shut = !!r.owner && folded.has(r.key) && !(activeKey?.startsWith(mine));
+      shut = !!r.owner && folded.has(r.key);
       if (shut) closed.add(r.key);
     } else if (shut) continue;
     rows.push(r);
@@ -57,6 +67,7 @@ export function RuleList({ rows: all, activeKey, onPick, onEnter, rowRef, detail
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter" && (e.target as HTMLElement).closest("button")) return; // a heading button folds
     const at = ruleRows.findIndex((r) => r.key === tabKey);
     const last = ruleRows.length - 1;
     let next = -1;
@@ -89,7 +100,7 @@ export function RuleList({ rows: all, activeKey, onPick, onEnter, rowRef, detail
                 <span className={s.groupCaret} aria-hidden="true" />
                 <span className={s.groupWord}>{word}</span>
                 <span className={s.groupName}>{name}</span>
-                <span className={s.groupCount}>{count}</span>
+                <span className={s.groupCount}>{count} {count === 1 ? "rule" : "rules"}</span>
                 {firing > 0 && <span className={s.groupFiring}>{firing} firing</span>}
               </button>
             </div>

@@ -1143,5 +1143,8 @@ async def set_up_project(body: SetupIn, request: Request) -> ProjectOut:
         raise
     await _finish_all(request, records, True)
     await made(request, "project", project.id)
+    for source in await services.sources.list():
+        if source.created_by_project_id == project.id:
+            await made(request, "source", source.id)
     await _reconcile(services, "project", project.id)
     return await _project_out(request, project)

@@ -5,9 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../api/http";
 import styles from "./MadeBy.module.css";
 
-export type MadeKind = "rule" | "dashboard" | "contact_point" | "project" | "group" | "source";
+export type MadeKind = "rule" | "dashboard" | "contact_point" | "project" | "group" | "source" | "grafana";
 
-interface MadeOut { made_by: string | null; made_at: string | null }
+interface MadeOut { made_by: string | null; made_at: string | null; automatic?: boolean }
 
 export function MadeBy({ kind, id }: { kind: MadeKind; id: string }) {
   const { data } = useQuery({
@@ -16,6 +16,7 @@ export function MadeBy({ kind, id }: { kind: MadeKind; id: string }) {
     staleTime: 60_000,
     retry: false,
   });
+  if (data?.automatic) return <span className={styles.made}>Made by OmniKrux automatically</span>;
   if (!data?.made_by) return null;
   const when = data.made_at ? new Date(data.made_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null;
   return <span className={styles.made}>{`Created by ${data.made_by}${when ? `, ${when}` : ""}`}</span>;

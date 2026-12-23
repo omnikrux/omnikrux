@@ -2210,7 +2210,7 @@ def _omnikrux_out(s: Silence, moment: datetime, affects: int | None) -> SilenceO
         starts_at=s.starts_at,
         ends_at=s.ended_at,
         comment=s.comment,
-        created_by=s.created_by,
+        created_by=s.created_by.split("@")[0],  # often an email
         state=silence_state(s.starts_at, s.ended_at, moment),
         affects=affects,
     )
@@ -2224,7 +2224,7 @@ def _tool_out(s: ToolSilence, source: SourceConfig) -> SilenceOut:
         starts_at=s.starts_at,
         ends_at=s.ends_at,
         comment=s.comment,
-        created_by=s.created_by,
+        created_by=s.created_by.split("@")[0],  # often an email
         state=s.state,
         affects=None,
     )

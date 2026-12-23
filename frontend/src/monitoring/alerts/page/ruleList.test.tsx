@@ -21,6 +21,8 @@ describe("rule list headings", () => {
   it("names the project or group, its rule count and what fires", () => {
     show();
     expect(screen.getByRole("button", { name: "Project shop, 2 rules, 1 firing" })).toBeTruthy();
+    expect(screen.getByText("2 rules")).toBeTruthy();
+    expect(screen.getByText("1 rule")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Group blog, 1 rule" })).toBeTruthy();
   });
 
@@ -40,9 +42,38 @@ describe("rule list headings", () => {
     expect(screen.getByRole("button", { name: /^Project shop/ }).getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("keeps open the group that holds the selected rule", () => {
+  it("opens a closed group when the selection moves into it, and the person can close it after", () => {
     localStorage.setItem("okx.monitoring.rules.folded", JSON.stringify(["heading:project:shop"]));
-    show("rule:project:shop:B");
+    const props = { rows: ROWS, onPick: vi.fn(), onEnter: () => {}, rowRef: () => {}, detailsId: "d" };
+    const { rerender } = render(<RuleList {...props} activeKey="rule:project:blog:C" />);
+    const shop = screen.getByRole("button", { name: /^Project shop/ });
+    expect(shop.getAttribute("aria-expanded")).toBe("false");
+    rerender(<RuleList {...props} activeKey="rule:project:shop:B" />);
+    expect(shop.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("option", { name: /^B/ })).toBeTruthy();
+    fireEvent.click(shop);
+    expect(shop.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("option", { name: /^B/ })).toBeNull();
+    rerender(<RuleList {...props} activeKey="rule:project:shop:B" />);
+    expect(shop.getAttribute("aria-expanded")).toBe("false");
+    expect(JSON.parse(localStorage.getItem("okx.monitoring.rules.folded")!)).toEqual(["heading:project:shop"]);
+    // Tab lands on a visible rule while the selected one is hidden.
+    expect(screen.getByRole("option", { name: /^C/ }).getAttribute("tabindex")).toBe("0");
+  });
+
+  it("Enter and Space on a heading fold it: the list does not take them", () => {
+    const onEnter = vi.fn();
+    render(<RuleList rows={ROWS} activeKey="rule:project:blog:C" onPick={() => {}} onEnter={onEnter} rowRef={() => {}} detailsId="d" />);
+    const shop = screen.getByRole("button", { name: /^Project shop/ });
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(shop, { key })).toBe(true); // true: not default-prevented
+    }
+    expect(onEnter).not.toHaveBeenCalled();
+    // arrows from a heading still move to the rules
+    const onPick = vi.fn();
+    cleanup();
+    render(<RuleList rows={ROWS} activeKey={null} onPick={onPick} onEnter={() => {}} rowRef={() => {}} detailsId="d" />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Project shop/ }), { key: "ArrowDown" });
+    expect(onPick).toHaveBeenCalled();
   });
 });

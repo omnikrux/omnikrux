@@ -8,6 +8,7 @@ import { failure } from "../../api/http";
 import { DialogShell } from "../../features/dock/ConfirmDialog";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { testGrafana, useDeleteGrafana, useGrafanaConnections, type GrafanaOut } from "./api";
+import { MadeBy } from "../MadeBy";
 import { GrafanaForm } from "./GrafanaForm";
 import { handOverWords, importedWords, rowWhere, testWords } from "./grafanaLabels";
 import s from "./GrafanaConnections.module.css";
@@ -104,6 +105,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
                 <div className={s.main}>
                   <span className={s.name}>{g.name}</span>
                   <span className={s.where}>{rowWhere(g)}</span>
+                  <MadeBy kind="grafana" id={g.id} />
                 </div>
                 <span className={s.imported}>{importedWords(g.dashboards_imported)}</span>
                 {admin && <div className={s.buttons}>

@@ -7,15 +7,16 @@ import { editSessions } from "../editor/useDashboardEditor";
 import { zoomedOut, zoomedTime } from "../zoom";
 
 // The chart chunk is replaced by a graph that "drags" the zone 1000 to 4600 seconds when pressed.
+const zone = vi.hoisted(() => ({ end: 4600 }));
 vi.mock("../../charts", async () => {
   const { createElement } = await import("react");
   return {
     default: ({ onSelect }: { onSelect?: (r: { start: number; end: number }) => void }) =>
-      createElement("button", { type: "button", "data-graph": "", onClick: () => onSelect?.({ start: 1000, end: 4600 }) }, onSelect ? "graph (drag)" : "graph (no drag)"),
+      createElement("button", { type: "button", "data-graph": "", onClick: () => onSelect?.({ start: 1000, end: zone.end }) }, onSelect ? "graph (drag)" : "graph (no drag)"),
   };
 });
 
-beforeEach(() => { localStorage.clear(); editSessions.clear(); });
+beforeEach(() => { localStorage.clear(); editSessions.clear(); zone.end = 4600; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const SHOP = { kind: "project" as const, id: "p1", name: "Shop" };
@@ -55,6 +56,15 @@ describe("drag to zoom on a dashboard", () => {
     await waitFor(() => expect(time(app)).toEqual({ from: expect.stringMatching(/^now-\d+s$/), to: "now" }));
     app.back();
     await waitFor(() => expect(time(app)).toBeUndefined());
+  });
+
+  it("the note about the smallest range goes when another range is shown", async () => {
+    zone.end = 1010;
+    const app = await open();
+    fireEvent.click(screen.getAllByText("graph (drag)")[0]);
+    await screen.findByText("The smallest range shown is 60 seconds.");
+    app.back();
+    await waitFor(() => expect(screen.queryByText(/smallest range shown/)).toBeNull());
   });
 
   it("is off while the dashboard is being edited", async () => {

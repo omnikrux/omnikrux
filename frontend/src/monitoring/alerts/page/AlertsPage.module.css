@@ -255,9 +255,7 @@
 .groupWord {
   flex: none;
   color: var(--ink-3);
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
 }
 
 .groupName {

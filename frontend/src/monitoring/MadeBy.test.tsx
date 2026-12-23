@@ -16,6 +16,11 @@ describe("Created by", () => {
     expect(await screen.findByText(/^Created by Ada Lovelace, /)).toBeTruthy();
   });
 
+  it("says OmniKrux made it when no person did", async () => {
+    show({ made_by: null, made_at: "2026-12-01T10:00:00Z", automatic: true });
+    expect(await screen.findByText("Made by OmniKrux automatically")).toBeTruthy();
+  });
+
   it("shows nothing for an older thing, never a guess", async () => {
     show({ made_by: null, made_at: null });
     await new Promise((r) => setTimeout(r, 50));

@@ -331,11 +331,13 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
     timeButton.current?.focus();
   };
   // Drag to zoom: a new time range that Back undoes (a push). Zoom out doubles the range.
-  const [zoomNote, setZoomNote] = useState("");
+  // The note belongs to the range it widened: another range (a pick, Back) drops it.
+  const [zoomNote, setNote] = useState<{ text: string; time: string }>({ text: "", time: "" });
+  const setZoomNote = (text: string, time?: TimeSpec) => setNote({ text, time: JSON.stringify(time ?? null) });
   const zoom = useMemo<Zoom>(() => ({
     to: (range) => {
       const { time, widened } = zoomedTime(range);
-      setZoomNote(widened ? `The smallest range shown is ${MIN_ZOOM_SECONDS} seconds.` : "");
+      setZoomNote(widened ? `The smallest range shown is ${MIN_ZOOM_SECONDS} seconds.` : "", time);
       nav.navigate((v) => (v.page === "dashboard" && v.id === view.id ? { ...v, time } : v), "push");
     },
     out: () => {
@@ -1010,7 +1012,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         timeControl={<><TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
           note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />
           {!editing && <button type="button" className={s.zoomOut} aria-label="Zoom out" title="Zoom out: twice the range" disabled={!ctx.range} onClick={zoom.out}><span aria-hidden="true">⊖</span></button>}
-          {zoomNote && <span className={s.zoomNote} role="status">{zoomNote}</span>}</>}
+          {zoomNote.text && zoomNote.time === JSON.stringify(view.time ?? null) && <span className={s.zoomNote} role="status">{zoomNote.text}</span>}</>}
         refreshControl={<><RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => {
             replace({ refresh: r });
