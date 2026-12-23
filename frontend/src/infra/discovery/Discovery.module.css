@@ -158,9 +158,9 @@ button.mtile { cursor: pointer; }
 /* X121: the letter on a red tile was white on red in dark and hc (1.4 to 1.6 to 1); use the on-accent colour, as the solid red button does. */
 .mtile[data-tone="bad"] { color: var(--okx-text-on-accent); text-shadow: none; }
 .mtile[data-drift] { outline: 2px solid var(--okx-warning); outline-offset: 1px;}
-.letter { margin-left: auto; min-width: 18px; border-radius: 6px; text-align: center; font: 700 11px/18px var(--okx-font-ui); background: var(--okx-success-bg, var(--okx-surface-3)); color: var(--okx-success); }
-.letter[data-grade="C"] { background: var(--okx-warning-bg); color: var(--okx-warning); }
-.letter[data-grade="D"], .letter[data-grade="F"] { background: var(--okx-danger-bg); color: var(--okx-danger); }
+.letter { margin-left: auto; min-width: 18px; border-radius: 6px; text-align: center; font: 700 11px/18px var(--okx-font-ui); background: var(--okx-success-bg, var(--okx-surface-3)); color: color-mix(in srgb, var(--okx-success) 55%, var(--okx-text)); }
+.letter[data-grade="C"] { background: var(--okx-warning-bg); color: color-mix(in srgb, var(--okx-warning) 70%, var(--okx-text)); }
+.letter[data-grade="D"], .letter[data-grade="F"] { background: var(--okx-danger-bg); color: color-mix(in srgb, var(--okx-danger) 75%, var(--okx-text)); }
 .drifted { margin-left: 6px; font-weight: 600; color: var(--okx-warning); }
 .terr h3 span.drifted { color: var(--okx-warning); font-weight: 600; }
 .mtile[aria-pressed="true"] { outline: 2px solid var(--okx-text); outline-offset: 1px; }

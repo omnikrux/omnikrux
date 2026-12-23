@@ -67,6 +67,20 @@ describe("Cloud discovery", () => {
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter the types" }));
   });
 
+  it("says so when the type filter matches no type", async () => {
+    show("#/infra/inventory");
+    const box = await screen.findByRole("searchbox", { name: "Filter the types" });
+    fireEvent.change(box, { target: { value: "zzzzqq" } });
+    expect(await screen.findByText("No type matches. Clear the filter to see every type.")).toBeTruthy();
+  });
+
+  it("heads each region and group of the map with a heading", async () => {
+    show("#/infra/map");
+    await screen.findByRole("region", { name: "orders prod, protected" });
+    expect(screen.getAllByRole("heading", { level: 3 }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("heading", { level: 2 }).length).toBeGreaterThan(0);
+  });
+
   it("says nothing was found instead of an empty grid", async () => {
     inv = { ...inventory, totals: { resources: 0, types: 0, ownership: {} }, categories: [] };
     show("#/infra/inventory");

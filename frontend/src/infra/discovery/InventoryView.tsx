@@ -36,6 +36,7 @@ function TypeList({ inv, type, filter }: { inv: Inventory; type: string | null; 
   return (
     <nav className={`${base.island} ${styles.side}`} aria-label="Resource types found">
       <a className={styles.sideHome} href="#/infra/inventory" aria-current={type ? undefined : "page"}>Everything found</a>
+      {!inv.categories.some(c => matching(c.types, filter).length) && <p className={base.hint}>{filter.trim() ? "No type matches. Clear the filter to see every type." : "No resource has been found yet."}</p>}
       {inv.categories.map(c => {
         const types = matching(c.types, filter);
         if (!types.length) return null;
