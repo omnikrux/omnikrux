@@ -35,12 +35,13 @@ DELETE = {
 }
 
 
-def fake_apps(environment: list[str]) -> tuple[FastAPI, dict, list]:
-    """The Assistant's draft store, Monitoring and the action pipeline, on one server."""
+def fake_apps(environment: list[str], *, marked: bool = True) -> tuple[FastAPI, dict, list]:
+    """The Assistant's draft store, Monitoring, Calendar's invites and the action pipeline, on
+    one server. `marked`: whether the pack marks its DELETE change destructive."""
     drafts: dict = {}
     seen: list = []
     api = FastAPI()
-    pack = copy.deepcopy(PACK) | {"changes": [*PACK["changes"], DELETE]}
+    pack = copy.deepcopy(PACK) | {"changes": [*PACK["changes"], DELETE | {"destructive": marked}]}
 
     def who(request: Request) -> Identity:
         return Identity.decode(request.headers[IDENTITY_HEADER])
@@ -91,6 +92,11 @@ def fake_apps(environment: list[str]) -> tuple[FastAPI, dict, list]:
     async def discard():
         seen.append(("discard",))
 
+    @api.post("/internal/invites")
+    async def invites(request: Request):
+        seen.append(("invites", who(request)))
+        return {"event_id": "e1"}
+
     return api, drafts, seen
 
 
@@ -100,6 +106,7 @@ async def start(s, sock) -> None:
         ("assistant", ["/api/assistant"]),
         ("monitoring", ["/api/monitoring"]),
         ("kubernetes", ["/api/kubernetes", "/api/actions"]),
+        ("calendar", ["/api/calendar"]),
     ):
         beat = heartbeat(app, base, prefixes=prefixes)
         url = f"{s.internal}/internal/apps/heartbeat"
@@ -248,6 +255,82 @@ async def test_a_delete_waits_while_asking_before_deleting_is_on(tmp_path):
         assert (await apply(s, again, told))[1]["outcome"] == "applied"
         # no body: the plan's flat `apply` is the query string
         assert seen == [("DELETE", "/api/monitoring/alerts/silences/s1", "version=3", b"")]
+
+
+async def test_a_delete_the_pack_forgot_to_mark_still_counts_as_deleting(tmp_path):
+    api, drafts, seen = fake_apps(["development"], marked=False)
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await start(s, sock)
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "assistant"), Grant("admin", "monitoring")
+        )
+        token_id, told = await agent(s, user_id)
+        people = s.hub.state.people
+        await people.set_agent_switches(token_id, False, True)
+        unmarked = {"destructive": False}
+        gone = draft(drafts, user_id, token_id, "silence_delete", {"id": "s1"}, **unmarked)
+        _, said = await apply(s, gone, told)
+        assert (said["outcome"], seen) == ("waits", [])
+        assert "Ask me before deleting" in said["message"]
+        await people.set_agent_switches(token_id, False, False)
+        again = draft(drafts, user_id, token_id, "silence_delete", {"id": "s1"}, **unmarked)
+        assert (await apply(s, again, told))[1]["outcome"] == "applied"
+        assert [x[0] for x in seen] == ["DELETE"]
+
+
+def relay_on(s, acting: Identity):
+    """The app written to (here as Email) asks Calendar for the same person."""
+    headers = {HEADER: KEYS["email"], IDENTITY_HEADER: acting.encode()}
+    return call("POST", f"{s.internal}/internal/relay/calendar/invites", json={}, headers=headers)
+
+
+async def test_the_app_written_to_relays_on_with_the_makers_rights(tmp_path):
+    api, drafts, seen = fake_apps(["development"])
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await start(s, sock)
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "assistant"), Grant("admin", "monitoring")
+        )
+        people = s.hub.state.people
+        on_calendar = await people.add_grant("user", user_id, Grant("operator", "calendar"))
+        token_id, told = await agent(s, user_id)
+        await people.set_agent_switches(token_id, False, True)
+        made = draft(drafts, user_id, token_id, "dashboard_create", DASHBOARD)
+        assert (await apply(s, made, told))[1]["outcome"] == "applied"
+        acting = seen[0][3]  # what Monitoring was told for the write
+        assert acting.actor == "token laptop agent for ana@example.com"
+        assert (await relay_on(s, acting))[0] == 200
+        _, heard = seen[-1]
+        assert heard.grants == (Grant("operator", "calendar"),)
+        assert heard.actor == "token laptop agent for ana@example.com" and heard.person == user_id
+        # the maker lost the role there: none; asking back on, or the token revoked: no one
+        await people.remove_grant(on_calendar["id"])
+        assert (await relay_on(s, acting))[0] == 200 and seen[-1][1].grants == ()
+        await people.set_agent_switches(token_id, True, True)
+        assert (await relay_on(s, acting))[0] == 401
+        await people.set_agent_switches(token_id, False, True)
+        assert (await relay_on(s, acting))[0] == 200
+        await people.revoke_token(token_id)
+        assert (await relay_on(s, acting))[0] == 401
+        # the ref works only through the relay, never as the Assistant's own call
+        assert (await people.for_agent(acting.ref)) is None
+
+
+async def test_a_plain_token_ref_still_has_only_its_own_grants_downstream(tmp_path):
+    api, _, seen = fake_apps(["development"])
+    sock = bind()
+    async with split_hub(tmp_path, apps=()) as s, serving(api, [sock]):
+        await start(s, sock)
+        _, _, user_id = await signed_in(
+            s, Grant("operator", "assistant"), Grant("operator", "calendar")
+        )
+        token_id, told = await agent(s, user_id)
+        await s.hub.state.people.set_agent_switches(token_id, False, True)
+        assert (await relay_on(s, told))[0] == 200
+        _, heard = seen[-1]
+        assert (heard.grants, heard.actor) == ((), "token laptop agent")
 
 
 async def test_kubernetes_goes_through_the_pipeline_and_production_waits(tmp_path, monkeypatch):

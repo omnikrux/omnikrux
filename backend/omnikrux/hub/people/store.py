@@ -1036,11 +1036,32 @@ class People:
             kind, key = json.loads(self._box.decrypt(ref.encode()))
         except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
             return None
+        if kind == "agent":  # an applying agent's ref reaches the Assistant as its plain token
+            kind = "token"
         if kind != "token":
             return await self.by_credential((kind, key))
         async with self._sessionmaker() as session:
             row = await session.get(TokenRecord, key)
             return None if row is None else await self._token(session, row, touch=False, agent=True)
+
+    async def agent_acting(self, token_id: str) -> Identity | None:
+        """A personal agent applying its own change (X172): its maker's grants now, as
+        `for_agent`, signed "token <connection> for <person>", with a ref of its own kind so the
+        app it writes to relays on with the same rights. None once revoked, ended, the maker
+        locked, or asking before applying is back on."""
+        async with self._sessionmaker() as session:
+            row = await session.get(TokenRecord, token_id)
+            if row is None or row.applies_since is None:
+                return None
+            who = await self._token(session, row, touch=False, agent=True)
+            maker = who and await session.get(UserRecord, row.created_by_id)
+        if who is None or maker is None:
+            return None
+        return replace(
+            who,
+            actor=f"{who.actor} for {actor_of_user(maker)}",
+            ref=self.ref_of(("agent", token_id)),
+        )
 
     async def by_ref(self, ref: str) -> Identity | None:
         """The caller behind an app's `ref` as they are now, or None (signed out, or not a ref)."""
@@ -1048,6 +1069,8 @@ class People:
             kind, key = json.loads(self._box.decrypt(ref.encode()))
         except Exception:  # noqa: BLE001 (forged, garbled or from another key: no one)
             return None
+        if kind == "agent":
+            return await self.agent_acting(key)
         return await self.by_credential((kind, key))
 
     # Single sign-on settings

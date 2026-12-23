@@ -22,7 +22,7 @@ from omnikrux.hub.internal import (
     _assistant_refused,
     _relay_error,
 )
-from omnikrux.hub.people.store import People, actor_of_user
+from omnikrux.hub.people.store import People
 from omnikrux.joinkey import caller
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import Identity, can
@@ -143,15 +143,11 @@ async def agent_apply(draft_id: str, request: Request) -> dict[str, Any]:
         return _answer("refused", "That app is not installed.")
     if app.state(directory.now()) != "running":
         return _answer("refused", f"{app.title} is not responding.")
-    maker = await people.user(who.person)
-    if maker is None:
-        raise _relay_error(401, "signed_out", "Sign in to continue.")
     # Audited by the app as "token <connection> for <person>", with the person's rights there now.
-    acting = replace(
-        who.for_app(app_id),
-        actor=f"{who.actor} for {actor_of_user(maker)}",
-        ref=people.ref_of(who.credential),
-    )
+    acting = await people.agent_acting(who.id)
+    if acting is None:
+        raise _relay_error(401, "signed_out", "Sign in to continue.")
+    acting = replace(acting.for_app(app_id), ref=acting.ref)  # for_app drops the ref
     extra = {IDENTITY_HEADER: acting.encode()}
     args = d.get("args") if isinstance(d.get("args"), dict) else {}
     try:
@@ -181,7 +177,13 @@ async def agent_apply(draft_id: str, request: Request) -> dict[str, Any]:
         if blocked := plan.get("blocked"):
             text = " ".join(map(str, blocked)) if isinstance(blocked, list) else str(blocked)
             return _answer("waits", f"{text[:300]} {WINDOW}")
-        deletes = bool(change.destructive or d.get("destructive") or plan.get("confirm_text"))
+        # a DELETE always counts as deleting, so a pack that forgets the mark cannot slip past
+        deletes = bool(
+            change.destructive
+            or change.apply.method == "DELETE"
+            or d.get("destructive")
+            or plan.get("confirm_text")
+        )
         if asks_delete and deletes:
             return _answer("waits", DELETES)
         write = fill_path(app_id, change.apply.path, args)
