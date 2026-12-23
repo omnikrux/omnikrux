@@ -673,8 +673,12 @@ async def chatgpt_start(body: ChatGPTStart, request: Request):
             saved["host_id"] = f"urn:uuid:{uuid.uuid4()}"
             await put_setting(session, "chatgpt", saved)
             await session.commit()
-    url = state.signins.start(state.wire, me.person, host, port,
-                              saved.get("client_id") or chatgpt.DYNAMIC, saved["host_id"],
+        # OpenAI issues a client id per registration: reuse this person's own, else ask for a new one
+        mine = [r for r in await own_chatgpt_rows(session, me.person)
+                if body.provider_id in (None, r.id)]  # fmt: skip
+        client_id = next((b["client_id"] for r in mine if (b := chatgpt.bundle_of(state, r.key_enc))),
+                         chatgpt.DYNAMIC)  # fmt: skip
+    url = state.signins.start(state.wire, me.person, host, port, client_id, saved["host_id"],
                               body.provider_id)  # fmt: skip
     return {"authorize_url": url}
 
@@ -689,14 +693,12 @@ async def chatgpt_finish(body: ChatGPTFinish, request: Request):
         raise fail(
             400, "sign_in_cancelled", "The sign-in with ChatGPT was not finished. Try again."
         )
-    async with state.sessionmaker() as session:
-        saved = await setting(session, "chatgpt", {})
-    issued = saved.get("client_id")
-    client_id = body.client_id or issued
-    if (issued and client_id != issued) or not client_id or client_id == chatgpt.DYNAMIC:
+    # A pinned id must come back unchanged; a new registration has to name its issued id.
+    client_id = body.client_id if pending.client_id == chatgpt.DYNAMIC else pending.client_id
+    if not client_id or client_id == chatgpt.DYNAMIC or body.client_id not in (None, client_id):
         raise fail(400, "sign_in_failed", "OpenAI did not accept this sign-in. Start again.")
     try:
-        bundle = await chatgpt.sign_in(state, pending, body.code, client_id, None)
+        bundle = await chatgpt.sign_in(state, pending, body.code, client_id)
     except chatgpt.SignInError as exc:
         raise fail(400, "sign_in_failed", str(exc.args[0])) from None
     name = f"ChatGPT plan ({bundle['email']})" if bundle["email"] else "ChatGPT plan"
@@ -705,6 +707,15 @@ async def chatgpt_finish(body: ChatGPTFinish, request: Request):
                  data_allow=checked_allow(None), enabled=True, created_by=me.actor,
                  key_enc=chatgpt.seal(state, bundle))  # fmt: skip
     result = await probed(request, p, bundle["access"])
+    try:
+        return await _store_signin(request, pending, bundle, p, result)
+    except HTTPException:  # refused after OpenAI issued it: do not leave the grant alive
+        await chatgpt.revoke(state, bundle)
+        raise
+
+
+async def _store_signin(request, pending, bundle, p, result):
+    me, state = identity_of(request), request.app.state
     async with state.writing, state.sessionmaker() as session:
         if not await personal_keys_on(session):
             raise fail(403, "personal_keys_off", "An admin turned personal keys off.")
@@ -713,18 +724,18 @@ async def chatgpt_finish(body: ChatGPTFinish, request: Request):
             row = next((r for r in rows if r.id == pending.provider_id), None)
             if row is None:
                 raise fail(404, "not_found", "No such provider.")
-            if chatgpt.unseal(state, row.key_enc).get("sub") != bundle["sub"]:
+            if chatgpt.sub_of(state, row.key_enc) not in (
+                None,
+                bundle["sub"],
+            ):  # unreadable: nothing to compare
                 raise fail(409, "other_account",
                            "That is a different ChatGPT account. Nothing was changed.")  # fmt: skip
         else:
             row = next(
-                (r for r in rows if chatgpt.unseal(state, r.key_enc).get("sub") == bundle["sub"]),
+                (r for r in rows if chatgpt.sub_of(state, r.key_enc) == bundle["sub"]),
                 None,
             )
         created = row is None
-        if issued is None:
-            saved["client_id"] = client_id
-            await put_setting(session, "chatgpt", saved)
 
         async def work():
             nonlocal row
@@ -737,6 +748,6 @@ async def chatgpt_finish(body: ChatGPTFinish, request: Request):
             await session.commit()
 
         action = "assistant_provider_add" if created else "assistant_provider_change"
-        await audited(request, action, "provider", name,
+        await audited(request, action, "provider", "ChatGPT plan",
                       {"kind": "chatgpt", "via": "sign in with ChatGPT"}, work)  # fmt: skip
         return {**out(row, await models_of(session, row.id)), "created": created}

@@ -25,6 +25,7 @@ import google.auth.jwt
 from omnikrux.assistant.egress import READ_LIMIT, Egress, EgressRefused
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.security.jwk import pem
+from omnikrux.security.secrets import SecretError
 
 ISSUER = "https://auth.openai.com"
 API = "https://api.openai.com/v1"
@@ -33,6 +34,7 @@ NEEDED = "chatgpt.tokens.use.direct"
 DYNAMIC = "dynamic_agent_client"
 PENDING_SECONDS = 600
 MAX_PENDING = 100
+MAX_PER_PERSON = 5
 MARGIN = 60  # refresh this many seconds before the access token ends
 SKEW = 60
 REVOKE_SECONDS = 5
@@ -145,6 +147,9 @@ class SignIns:
         self._pending = {
             s: p for s, p in self._pending.items() if now - p.started < PENDING_SECONDS
         }
+        mine = [s for s, p in self._pending.items() if p.person == person]
+        if len(mine) >= MAX_PER_PERSON:  # one person cannot push out the others
+            del self._pending[mine[0]]
         while len(self._pending) >= MAX_PENDING:
             self._pending.pop(next(iter(self._pending)))
         state = PREFIX[host] + secrets.token_urlsafe(32)
@@ -221,8 +226,7 @@ async def verify(egress: Egress, wire: Wire, token: str, client_id: str, nonce: 
         except (KeyError, ValueError, TypeError):
             continue
     try:
-        claims = google.auth.jwt.decode(token, certs=keys, audience=client_id,
-                                        clock_skew_in_seconds=SKEW)  # fmt: skip
+        claims = google.auth.jwt.decode(token, certs=keys, clock_skew_in_seconds=SKEW)
     except (google.auth.exceptions.GoogleAuthError, ValueError, TypeError):
         raise bad from None
     aud = claims.get("aud")
@@ -230,6 +234,7 @@ async def verify(egress: Egress, wire: Wire, token: str, client_id: str, nonce: 
         claims.get("iss") != wire.auth
         or not isinstance(claims.get("nonce"), str)
         or not hmac.compare_digest(claims["nonce"].encode(), nonce.encode())
+        or client_id not in (aud if isinstance(aud, list) else [aud])
         or (isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != client_id)
         or not isinstance(claims.get("sub"), str)
         or not claims["sub"]
@@ -238,7 +243,7 @@ async def verify(egress: Egress, wire: Wire, token: str, client_id: str, nonce: 
     return claims
 
 
-async def sign_in(state, p: Pending, code: str, client_id: str, callback_scope: str | None) -> dict:
+async def sign_in(state, p: Pending, code: str, client_id: str) -> dict:
     """Exchange the code and return the token bundle; `SignInError` says why not."""
     egress, wire = state.egress, state.wire
     try:
@@ -251,8 +256,7 @@ async def sign_in(state, p: Pending, code: str, client_id: str, callback_scope: 
     if status >= 400 or not all(isinstance(tok.get(k), str) and tok[k] for k in
                                 ("access_token", "refresh_token", "id_token")):  # fmt: skip
         raise SignInError("OpenAI did not accept this sign-in. Start again.")
-    granted = str(tok.get("scope") or callback_scope or "").replace("+", " ").split()
-    if NEEDED not in granted:
+    if NEEDED not in str(tok.get("scope") or "").replace("+", " ").split():
         raise SignInError(
             "ChatGPT did not allow OmniKrux to use your plan. Start again and allow it."
         )
@@ -274,10 +278,23 @@ def seal(state, bundle: dict) -> bytes:
     return state.box.encrypt(json.dumps(bundle).encode())
 
 
+def bundle_of(state, blob: bytes | None) -> dict | None:
+    """A stored sign-in, or None when it cannot be read."""
+    try:
+        return unseal(state, blob)
+    except ProviderDown:
+        return None
+
+
+def sub_of(state, blob: bytes | None) -> str | None:
+    """The account a stored sign-in belongs to, or None when it cannot be read."""
+    return (bundle_of(state, blob) or {}).get("sub")
+
+
 def unseal(state, blob: bytes | None) -> dict:
     try:
         bundle = json.loads(state.box.decrypt(blob)) if blob else None
-    except ValueError:
+    except (ValueError, SecretError):
         bundle = None
     if not isinstance(bundle, dict) or not bundle.get("refresh"):
         raise ProviderDown(SIGN_IN_AGAIN, "signin")
@@ -292,6 +309,14 @@ async def _load(state, provider_id: str) -> dict:
         if row is None or row.kind != "chatgpt":
             raise ProviderDown("This provider is gone.")
         return unseal(state, row.key_enc)
+
+
+def _same(state, row, old: dict) -> bool:
+    """The row still holds the sign-in this refresh started from."""
+    try:
+        return unseal(state, row.key_enc).get("refresh") == old["refresh"]
+    except ProviderDown:
+        return False
 
 
 async def _refresh(state, provider_id: str, old: dict) -> dict:
@@ -309,11 +334,13 @@ async def _refresh(state, provider_id: str, old: dict) -> dict:
             "OpenAI can't be reached right now. Try again in a moment.", "retry"
         ) from None
     if status >= 400 or not isinstance(tok.get("access_token"), str):
-        code = tok.get("error")
-        if code in UNUSABLE:
+        err = tok.get("error")
+        code = err if isinstance(err, str) else error_code(tok)
+        if isinstance(code, str) and code in UNUSABLE:
             async with state.writing, state.sessionmaker() as session:
                 row = await session.get(Provider, provider_id)
-                if row is not None:
+                # a newer sign-in saved meanwhile is not the one that ended
+                if row is not None and _same(state, row, old):
                     row.check_error = SIGN_IN_AGAIN
                     await session.commit()
             raise ProviderDown(SIGN_IN_AGAIN, "signin")
@@ -326,11 +353,17 @@ async def _refresh(state, provider_id: str, old: dict) -> dict:
            "expires_at": state.clock().timestamp() + (expires if isinstance(expires, int) else 3600)}  # fmt: skip
     async with state.writing, state.sessionmaker() as session:
         row = await session.get(Provider, provider_id)
-        if row is not None:  # removed meanwhile: nothing to keep
+        gone = row is None
+        if row is not None:
+            if not _same(state, row, old):
+                return unseal(state, row.key_enc)  # a new sign-in was saved meanwhile: keep it
             row.key_enc = seal(state, new)
             if row.check_error == SIGN_IN_AGAIN:
                 row.check_error = None
             await session.commit()
+    if gone:  # removed during the refresh: end the renewed sign-in too, and stop the answer
+        await revoke(state, new)
+        raise ProviderDown("This provider is gone.")
     return new
 
 

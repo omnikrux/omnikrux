@@ -345,3 +345,31 @@ def test_the_models_list_keeps_listed_slugs_only():
 def test_the_history_becomes_instructions_and_input():
     got = chat.as_responses([{"role": "system", "content": "s"}, {"role": "user", "content": "q"}])
     assert got == ("s", [{"role": "user", "content": "q"}])
+
+
+def test_an_unreadable_stored_sign_in_means_sign_in_again_not_a_crash():
+    from types import SimpleNamespace
+
+    from omnikrux.security.secrets import SecretError
+
+    def broken(_blob):
+        raise SecretError("cannot decrypt")
+
+    state = SimpleNamespace(box=SimpleNamespace(decrypt=broken))
+    assert chatgpt.sub_of(state, b"x") is None
+    with pytest.raises(chatgpt.ProviderDown):
+        chatgpt.unseal(state, b"x")
+
+
+async def test_an_audience_list_with_our_id_passes_and_one_without_is_refused(asst, as_role, oa):
+    ada = await as_role()
+    oa.id_claims = {"aud": ["oaiapp_other"]}
+    assert (await finish(ada, await begin(ada, oa))).status_code == 400
+
+
+def test_one_person_cannot_push_out_the_pending_sign_ins_of_others():
+    wire, ins = chatgpt.Wire(), chatgpt.SignIns()
+    other = ins.start(wire, "bob", "localhost", 9, chatgpt.DYNAMIC, "urn:uuid:h", None)
+    for _ in range(chatgpt.MAX_PENDING + 3):
+        ins.start(wire, "ada", "localhost", 9, chatgpt.DYNAMIC, "urn:uuid:h", None)
+    assert ins.take(other.split("state=")[1].split("&")[0], "bob") is not None

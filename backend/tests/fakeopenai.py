@@ -54,6 +54,7 @@ class FakeOpenAI:
         {"slug": "gpt-fake", "display_name": "Fake", "visibility": "list"},
         {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"}])  # fmt: skip
     id_claims: dict = field(default_factory=dict)  # overrides: iss, aud, nonce, exp
+    error_object: bool = False  # the refresh error comes as {"error": {"code": ...}}
     refresh_error: str | None = None  # the token endpoint answers 400 with this error
     refresh_delay: float = 0
     # one answer per round: {"text", "calls": [{"name", "arguments"}], "error": {...}, "status"}
@@ -121,7 +122,8 @@ class FakeOpenAI:
 
                 await asyncio.sleep(fake.refresh_delay)
             if fake.refresh_error or form.get("refresh_token") != fake.refresh_token:
-                return JSONResponse({"error": fake.refresh_error or "refresh_token_reused"}, 400)
+                err = fake.refresh_error or "refresh_token_reused"
+                return JSONResponse({"error": {"code": err} if fake.error_object else err}, 400)
             fake.refreshes += 1
             fake.refresh_token = f"refresh-{fake.refreshes}"
             return {"access_token": f"access-{fake.refreshes}", "refresh_token": fake.refresh_token,
