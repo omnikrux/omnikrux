@@ -17,6 +17,13 @@ describe("Coverage", () => {
     expect(open).toHaveBeenCalledWith(true);
   });
 
+  it("draws no marks for one or two sources: the words already say it", () => {
+    const { container, rerender } = render(<Coverage total={2} noun="app" gaps={[]} />);
+    expect(container.querySelector("i")).toBeNull();
+    rerender(<Coverage total={3} noun="app" gaps={[]} />);
+    expect(container.querySelectorAll("i").length).toBe(3);
+  });
+
   it("counts a partly read source as read, but says so", () => {
     render(<Coverage total={2} noun="place" gaps={[{ name: "azure", kind: "partly", why: "no MFA licence" }]} />);
     expect(screen.getByRole("status").textContent).toContain("2 of 2 places read, 1 partly read");

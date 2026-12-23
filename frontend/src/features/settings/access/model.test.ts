@@ -46,3 +46,13 @@ describe("access model", () => {
     expect(scopeWords("infra", { environment: "e" }, names)).toBe("Cloud, env-e");
   });
 });
+
+describe("the invite choices", () => {
+  it("say themselves in one short line, and name only installed apps in the full reach", () => {
+    expect(PRESETS.every(p => p.words.length <= 60 && !/Kubernetes|Monitoring|Cloud/.test(p.words))).toBe(true);
+    const change = PRESETS.find(p => p.id === "change")!;
+    expect(change.reach(app => app === "kubernetes" || app === "monitoring")).toContain("Operator in Kubernetes and Monitoring");
+    expect(change.reach(app => app === "kubernetes" || app === "monitoring")).not.toContain("Cloud");
+    expect(change.reach(() => false)).toContain("Operator where changes are made");
+  });
+});

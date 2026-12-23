@@ -3,6 +3,7 @@ import { failure, postJson } from "../../../api/http";
 import { CopyButton } from "../../inspector/CopyButton";
 import h from "../HubSettings.module.css";
 import a from "./Access.module.css";
+import { useInstalled } from "../../shell/installedApps";
 import { Drawer } from "../Drawer";
 import { useReload, useScopes, useSso } from "./data";
 import { GrantPicker, Summary } from "./GrantPicker";
@@ -25,6 +26,7 @@ export function InviteDrawer({ onClose, onGrant }: { onClose(): void; onGrant():
   const sso = useSso();
   const scopes = useScopes();
   const reload = useReload();
+  const { has } = useInstalled();
   const [f, setF] = useState({ email: "", name: "" });
   const [preset, setPreset] = useState<string>("look");
   const [choice, setChoice] = useState<Choice>(emptyChoice);
@@ -61,7 +63,7 @@ export function InviteDrawer({ onClose, onGrant }: { onClose(): void; onGrant():
         <legend>What they can do</legend>
         {PRESETS.map(p => <label key={p.id} className={a.role}>
           <input type="radio" name="invite-role" checked={preset === p.id} onChange={() => setPreset(p.id)} />
-          <span><b>{p.name}</b><small>{p.words}</small></span>
+          <span><b>{p.name}</b><small>{p.words}</small>{preset === p.id && <small className={a.reach}>{p.reach(has)}</small>}</span>
         </label>)}
         <label className={a.role}>
           <input type="radio" name="invite-role" checked={custom} onChange={() => setPreset("custom")} />

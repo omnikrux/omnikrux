@@ -157,7 +157,7 @@
 @media (max-width: 720px) {
   /* Every header button is a full finger wide; when they do not fit one row, they wrap instead of squeezing. */
   .top { gap: 0 2px; flex-wrap: nowrap; height: auto; min-height: 44px; }
-  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
+  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 16px; padding-right: 8px; }
   .scope { display: none; }
   /* One line on a phone: the phone has its own Back, the tab says where you are, Settings is in More. */
   .top .wide, .top .sep, .top .crumb { display: none; }
@@ -169,7 +169,7 @@
   /* A long sign-in name must not push Sign out off the screen. */
   /* The buttons keep their width (Settings was cut under the bell); the title gives way first. */
   /* Where the title, search and help leave no room, the tools take a row of their own: nothing sits under another control. */
-  .tools { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-end; margin-left: auto; }
+  .tools { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: auto; } /* not flex-end: it hides the first button's left edge when they overflow */
   .tools > * { flex: none; }
 }
 
