@@ -8,6 +8,7 @@ import s from "./Compliance.module.css";
 import { Audits, ControlDocuments, Evidence, ISO_THEMES, Mine, Policies, Records, Soa } from "./Isms";
 import { ControlEvidence, controlHash, Overview, Risks, ScanPage } from "./Process";
 import { ControlStatus, controlState, stateWord } from "./Readiness";
+import { useInstalled } from "../features/shell/installedApps";
 import { Security, SECURITY, SECURITY_TITLE, SUMMARY, useSecops } from "./Security";
 import { Access, ACCESS, ACCESS_TITLE } from "./Access";
 import { PageTabs, type TabGroup, type TabPage } from "../design/PageTabs";
@@ -58,12 +59,13 @@ function Full() {
   const at = pageOf(hash);
   useAssistantContext({ app: "compliance", page: at.page });
   const { summary } = useSecops();
+  const installed = useInstalled();
   const link = (id: string, label: string, count?: number): TabPage => ({ id, label, href: id === "overview" ? "#/compliance" : `#/compliance/${id}`, count });
   const groups: TabGroup[] = [
     { name: "Overview", pages: [link("overview", "Overview")] },
     { name: "Work", pages: [link("mine", "My tasks"), link("risks", "Risks"), link("records", "Records"), link("audits", "Audits")] },
     { name: "Library", pages: [link("controls", "Controls", library.data?.controls.length), link("policies", "Policies"), link("soa", "Applicability"), link("evidence", "Evidence")] },
-    { name: "Security findings", pages: [...(summary ? [link(SUMMARY, "Summary")] : []), ...SECURITY.map(p => link(p, SECURITY_TITLE[p]))] },
+    { name: "Security findings", pages: [...(summary ? [link(SUMMARY, "Summary")] : []), ...SECURITY.filter(p => p !== "cloud" || installed.has("infra")).map(p => link(p, SECURITY_TITLE[p]))] },
     ...(auditor || operator ? [{ name: "Who has access", pages: ACCESS.filter(p => auditor || (operator && p === "reviews")).map(p => link(p, ACCESS_TITLE[p])) }] : []),
   ];
   return (

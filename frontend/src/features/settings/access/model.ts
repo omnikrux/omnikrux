@@ -25,11 +25,12 @@ export const ROLES: { id: Role; name: string; words: string }[] = [
   { id: "auditor", name: "Auditor", words: "Look only, plus the audit log and evidence export" },
   { id: "member", name: "Member", words: "Only their own Compliance tasks" },
 ];
-/** The three plain choices of the invite, each a set of grants. */
+/** The plain choices of the invite, each a set of grants. */
 export const PRESETS: { id: string; name: string; words: string; grants: Spec[] }[] = [
   { id: "look", name: "Looks at everything", words: "Viewer on every app: sees everything, changes nothing. For leads and PMs. Reading the audit log also needs Auditor on OmniKrux.", grants: Object.keys(APPS).map(app => ({ role: "viewer", app })) },
   { id: "change", name: "Makes changes", words: "Operator in Kubernetes, Cloud and Monitoring, Viewer in the other apps: applies reviewed changes and approves another person's change. Every change is in the audit log.",
     grants: Object.keys(APPS).map(app => ({ role: ["kubernetes", "infra", "monitoring"].includes(app) ? "operator" : "viewer", app })) },
+  { id: "mail", name: "Mail and calendar only", words: "Viewer on Email and Calendar, nothing else. Sending mail or editing events needs Operator, which also reaches shared mailboxes and calendars: give it on purpose.", grants: ["email", "calendar"].map(app => ({ role: "viewer" as const, app })) },
   { id: "run", name: "Runs OmniKrux", words: "Admin on every app: everything above, plus people, sign-in and settings.", grants: Object.keys(APPS).map(app => ({ role: "admin", app })) },
 ];
 

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
+import { hubApp, hubFixture } from "../test/hubApps";
 import ComplianceApp from "./ComplianceApp";
 import { useChange, useScanRunning } from "./api";
 import { countedOver, RecordForm } from "./Isms";
@@ -63,6 +64,7 @@ function answer(method: string, url: string): unknown {
 beforeEach(() => {
   status = 200; view = fresh; calls = []; security = null; secops = null; extra = {};
   grantsFixture.current = [{ app: "compliance", role: "admin", scope: {} }];
+  hubFixture.current = { hub: { version: "0.1.0" }, apps: ["compliance", "infra", "secops"].map((id) => hubApp(id)), available: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -637,6 +639,18 @@ it("a failing check found in another app links to that app", async () => {
   location.hash = "#/compliance";
   show();
   expect((await screen.findByRole("link", { name: "Open Calendar" })).getAttribute("href")).toBe("#/calendar");
+});
+
+describe("Apps that are not installed", () => {
+  it("leaves out the Cloud grade tab and the links into Cloud and Security", async () => {
+    view = scanned; security = { clusters: {}, cloud: null };
+    hubFixture.current = { hub: { version: "0.1.0" }, apps: [hubApp("compliance")], available: [] };
+    location.hash = "#/compliance/vulnerabilities";
+    show();
+    await screen.findByRole("heading", { name: "Vulnerabilities" });
+    expect(screen.queryByRole("link", { name: "Cloud grade" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open in (Cloud|Security)/ })).toBeNull();
+  });
 });
 
 describe("Security summary", () => {

@@ -25,10 +25,11 @@ import { useMonitoringNav, usePaneNav, useWorkspaceNav, type WorkspaceNav } from
 import { AppHost } from "./AppHost";
 import { AppStop } from "./AppStop";
 import { useMe } from "../../api/session";
-import { canDo, useAnyGrant } from "../../api/useCan";
-import { HUB_ONLY, MENU } from "../settings/menu";
+import { anyGrant, canDo, useAnyGrant, useCan } from "../../api/useCan";
+import { HUB_ONLY, wantsPage } from "../settings/pages";
 import { usePeople } from "../settings/access/data";
 import { useHubApps, type HubApp } from "./hubApps";
+
 import { Rail } from "./Rail";
 import { askNewYaml, ShellBridge, type PaletteTarget } from "./ShellBridge";
 import { useWorkspace } from "./storage";
@@ -116,7 +117,10 @@ export function Shell() {
   const monitoringNav = useMonitoringNav(history, monitoringTab);
   const [palette, setPalette] = useState<PaletteMode | null>(null);
   const clusters = useClusters(ws.app === "kubernetes" || palette !== null).data ?? [];
-  const kindsQuery = useKinds(ws.app === "kubernetes");
+  const isAdmin = useCan("omnikrux", "admin");
+  const hub = useHubApps();
+  const ids = hub.data?.apps.map(a => a.id);
+  const kindsQuery = useKinds(ws.app === "kubernetes", !ids || ids.includes("kubernetes"));
   const kinds = kindsQuery.data?.kinds;
   const kindsError = kinds === undefined && kindsQuery.isError ? failure(kindsQuery.error, "retry") : null;
   const slowClusters = clusters.filter(c => kindsQuery.data?.clusters[c.id]?.state === "loading").map(c => c.name);
@@ -150,16 +154,22 @@ export function Shell() {
   const dockRef = useRef<DockHandle>(null);
   // The rail follows the hub's list. The saved app stays saved: when it is not installed the shell shows
   // another one, and the saved tabs come back if it is installed again.
-  const hub = useHubApps();
   // A Member of Compliance with no other role has only that app.
   const grants = useMe().data?.grants;
   const memberOnly = !!grants?.length && grants.every(g => g.role === "member");
   const hubApps = memberOnly ? hub.data?.apps.filter(a => a.id === "compliance") : hub.data?.apps;
   const appById = (id: string): HubApp | undefined => hubApps?.find(a => a.id === id);
+  // The rail, the phone bar and Ctrl K list only the apps the person has a role on (the server checks anyway).
+  const railApps = hubApps?.filter(a => !grants || anyGrant(grants, a.id));
+  const listedApp = (id: string) => railApps?.some(a => a.id === id) ?? false;
   const fallback = hubApps?.find(a => a.state === "running" && (a.id === "kubernetes" || a.id === "monitoring" || a.id === "calendar"))?.id as AppId | undefined;
-  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : ws.app === "today" || ws.app === "audit" || ws.app === "settings" || !hubApps || appById(ws.app) ? ws.app : fallback ?? "settings";
+  const known = ["today", "audit", "settings"].includes(ws.app) || !hubApps || !!appById(ws.app);
+  // An address typed for an app that is not installed says so; a saved app that is gone still falls back quietly.
+  const missingApp = !memberOnly && !known && location.hash.startsWith(`#/${ws.app}`) ? ws.app : undefined;
+  const current: AppId = memberOnly ? (ws.app === "settings" ? ws.app : "compliance") : known ? ws.app : fallback ?? "settings";
   // The tab says where you are, so several OmniKrux tabs can be told apart.
-  const pageTitle = APPS.find((a) => a.id === current)?.title;
+  const titleOf = (id: string) => APPS.find((a) => a.id === id)?.title;
+  const pageTitle = titleOf(current);
   useEffect(() => { document.title = (pageTitle ? pageTitle + " · " : "") + "OmniKrux"; }, [pageTitle]);
   const kube = current === "kubernetes";
   const monitoring = current === "monitoring";
@@ -331,14 +341,12 @@ export function Shell() {
   const canAudit = !grants || canDo(grants, "omnikrux", "auditor");
   const canSeePeople = !!grants && canDo(grants, "omnikrux", "viewer");
   const people = usePeople(palette !== null && canSeePeople).data?.users;
+  const pageOk = (tab: string) => (tab !== "audit" || canAudit) && (!HUB_ONLY.includes(tab as SettingsTab) || canSeePeople) && (!APP_PAGES.includes(tab as SettingsTab) || listedApp(tab)) && wantsPage(tab, ids);
   const places = [
     { id: "today", label: "Go to Today", keywords: ["today", "home", "overview"], run: () => switchApp("today") },
-    ...MENU.flatMap(([, pages]) => pages)
-      .filter(([tab]) => (tab !== "audit" || canAudit) && (!HUB_ONLY.includes(tab) || canSeePeople) && (!APP_PAGES.includes(tab) || appById(tab)))
-      .map(([tab, name]) => ({ id: `settings:${tab}`, group: "Settings", label: `Settings: ${name}`, keywords: [name, "settings"], run: () => { location.hash = settingsHash(tab); } })),
-    ...(appById("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
+    ...(listedApp("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
     ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); markRow(p.name); } })),
-    ...APPS.filter((a) => appById(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
+    ...APPS.filter((a) => listedApp(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],
       run: () => { switchApp("kubernetes"); nav.navigate((v) => kindView(v, "pods", [c.id]), "push"); } })) : []),
   ];
@@ -398,21 +406,23 @@ export function Shell() {
       <div className={s.shell}>
         {/* A button, not a link: the address is the router's. */}
         <button type="button" className={s.skip} onClick={() => main.current?.focus()}>Skip to main content</button>
-        <Rail app={current} apps={hubApps} onSelect={switchApp} audit={canAudit} assistant={!!appById("assistant")} />
+        <Rail app={current} apps={railApps} onSelect={switchApp} audit={canAudit} assistant={listedApp("assistant")} />
         <div className={s.content}>
-          <TopBar appName={APPS.find((a) => a.id === current)?.title} crumb={kube && active.view.page !== "home" ? page : undefined} clusters={activeScope}
+          <TopBar appName={pageTitle} crumb={kube && active.view.page !== "home" ? page : undefined} clusters={activeScope}
             nav={kube ? nav : monitoring ? monitoringNav : undefined} bell={<Suspense fallback={null}><NoticeBell /></Suspense>} account={<Suspense><AccountMenu /></Suspense>} forwards={<ForwardsMenu openRequest={forwardsAsk} poll={ws.app === "kubernetes"} />}
             onAppSettings={!noAccess && (kube || monitoring || email || calendar || current === "infra") ? () => openAppSettings(current as SettingsTab) : undefined}
             onHelp={() => setHelp(true)}
             onPalette={noAccess ? undefined : monitoring ? findInMonitoring : () => setPalette("all")} {...(monitoring && !noAccess && MONITORING_FIND_BOX)} {...(noAccess && { hint: "" })} {...(!kube && !monitoring && !noAccess && { hint: "search OmniKrux…", prompt: "" })} />
           <div className={s.island} data-assistant-bounds data-bare={OWN_ISLANDS.has(current) || undefined}>
-          {kube && !noAccess && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
+          {kube && !noAccess && !missingApp && <WorkspaceTabs app={current} tabs={tabs} active={activeId} clusters={clusters} kinds={kinds}
             onActivate={activateTab} onClose={closeTab} onNew={newTab} onEditPinned={editPinned} onSplit={splitTab}
             onOpenSplit={view => openView(view, true)} split={ws.split} />}
           {current !== "settings" && <StorageSaveNotices workspaceProblem={saveProblem} className={s.saveProblem} />}
           <main ref={main} className={s.main} tabIndex={-1} data-page-keys data-docked={(dockShown && dock.state.sessions.length > 0) || undefined} data-keys={keyBar || undefined}>
             {reconnecting && <p key={hits.at(-1)} className={s.reconnecting} role="status">Reconnecting…</p>}
-            {kube || monitoring || email || calendar || infra ? (
+            {missingApp ? <AppStop title={`${titleOf(missingApp)} is not installed`} text="Ask an administrator to install it in Apps and versions.">
+                {isAdmin && <a className="okx-btn" href="#/settings/apps">Open Apps and versions</a>}</AppStop>
+            : kube || monitoring || email || calendar || infra ? (
               !hubApps || !appById(current) ? (
                 hub.isError ? <AppStop title="The hub is not answering" text="OmniKrux could not read its list of apps. Check that the hub is running, then try again." onRetry={() => void hub.refetch()} />
                   : <p className={dockStyles.hint} role="status">Loading the apps…</p>
@@ -461,7 +471,7 @@ export function Shell() {
       {!!appById("assistant") && <Suspense fallback={null}><Assistant app={current} page={page} /></Suspense>}
       {help && <Suspense fallback={null}><AllShortcuts kind={kind} app={current} installed={hubApps?.map(a => a.id)} onClose={() => setHelp(false)} /></Suspense>}
       {palette && <ViewBoundary label="the commands" overlay={{ className: s.overlayFailed, onClose: () => setPalette(null) }}><CommandPalette mode={palette} kinds={placesOnly ? [] : kinds} kindsError={placesOnly ? null : kindsError} slowClusters={slowClusters}
-        places={places} placesOnly={placesOnly}
+        places={places} placesOnly={placesOnly} pageOk={pageOk}
         selection={activeTarget?.selection ?? null} onKind={onKind} onRowAction={activeTarget?.onRowAction ?? (() => {})}
         onAudit={canAudit ? () => switchApp("audit") : undefined} onSettings={() => switchApp("settings")} onNewTab={placesOnly ? undefined : newTab}
         onCloseTab={kube ? () => closeTab() : undefined} onForwards={forwards ? () => setForwardsAsk((n) => n + 1) : undefined}

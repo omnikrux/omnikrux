@@ -13,7 +13,7 @@ describe("access model", () => {
 
   it("offers the Assistant in all apps, and names a role held everywhere else without it", () => {
     expect(specs({ ...emptyChoice(ALL_APPS) }).map(s => s.app)).toContain("assistant");
-    expect(PRESETS.every(p => p.grants.some(g => g.app === "assistant"))).toBe(true);
+    expect(PRESETS.filter(p => p.id !== "mail").every(p => p.grants.some(g => g.app === "assistant"))).toBe(true);
     const before = Object.keys(APPS).filter(app => app !== "assistant").map(app => grant(app, app));
     const [chip, ...rest] = chips(before);
     expect(rest).toEqual([]);
