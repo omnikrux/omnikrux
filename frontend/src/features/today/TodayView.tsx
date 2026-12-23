@@ -15,6 +15,7 @@ import { READERS, useInstalled } from "../shell/installedApps";
 import { ago } from "../shell/NoticeBell";
 import { addDays, agendaParts, attentionRows, gapsOf, groupByApp, setupOf, startOfDay, useAgenda, useAttention, type Severity } from "./today";
 import s from "./TodayView.module.css";
+import { madeBy } from "../people/OwnerPicker";
 
 const SEVERITY: Record<Severity, [word: string, badge: string]> = { critical: ["Critical", "danger"], warning: ["Warning", "warning"], info: ["Info", "info"] };
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -127,7 +128,7 @@ function Changes({ auditor }: { auditor: boolean }) {
       : q.data.records.length === 0 ? <p className={s.quiet}>No changes recorded yet.</p>
       : <ul className={s.feed}>{q.data.records.map((r) => <li key={r.id}>
         <time dateTime={r.started_at}>{ago(r.started_at)}</time>
-        <span><b>{r.actor}</b> {recordActionLabel(r).toLowerCase()} <Named name={whatOf(r).name} /><span className={s.faint}>{appName(r.app)}{r.outcome === "failed" ? ", failed" : ""}</span></span>
+        <span><b>{madeBy(r.actor)}</b> {recordActionLabel(r).toLowerCase()} <Named name={whatOf(r).name} /><span className={s.faint}>{appName(r.app)}{r.outcome === "failed" ? ", failed" : ""}</span></span>
       </li>)}</ul>}
   </Card>;
 }

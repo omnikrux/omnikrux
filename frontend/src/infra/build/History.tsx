@@ -5,6 +5,7 @@ import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
 import { countsText, getHistoryItem, useHistory, type HistoryRow } from "./api";
 import { Fields } from "./Fields";
+import { madeBy } from "../../features/people/OwnerPicker";
 
 const KIND: Record<HistoryRow["kind"], string> = { plan: "Plan", apply: "Apply", drift: "Drift check", decision: "Drift decision", move: "State move" };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -70,7 +71,7 @@ export default function History({ envId, open, onOpen, jump, onJumped }: { envId
                   <button type="button" className={styles.historyLine} aria-expanded={isOpen} aria-controls={`${historyItemId(r.id)}-body`} onClick={() => onOpen(isOpen ? null : r.id)}>
                     <b>{KIND[r.kind]}</b>
                     <span data-tone={tone}>{text}</span>
-                    <span className={styles.historyWho}>{r.actor === "local" ? "You" : r.actor}</span>
+                    <span className={styles.historyWho}>{r.actor === "local" ? "You" : madeBy(r.actor)}</span>
                     <time dateTime={r.finished_at}>{when(r.finished_at)}</time>
                   </button>
                   {isOpen && <div id={`${historyItemId(r.id)}-body`} className={styles.historyBody}><Opened row={r} jump={jump === r.id} onJumped={onJumped} /></div>}

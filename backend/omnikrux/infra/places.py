@@ -298,9 +298,9 @@ def _lock(state, account_id: str) -> asyncio.Lock:
     return state.git_locks.setdefault(account_id, asyncio.Lock())
 
 
-def _git_env(state, repo: Repo) -> dict[str, str]:
+def _git_env(state, repo: Repo, actor: str | None = None) -> dict[str, str]:
     token = state.box.decrypt(repo.token).decode() if repo.token else None
-    return git_env(_home(state), token, state.git_protocols)
+    return git_env(_home(state), token, state.git_protocols, actor)
 
 
 def _safe(text: str) -> str:
@@ -375,7 +375,7 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
             return None
         sha, outcome, said = None, "failed", None
         try:
-            sha = await _write_and_push(state, session, repo, message)
+            sha = await _write_and_push(state, session, repo, message, actor)
             outcome, said = "succeeded", None if sha else "Nothing changed."
             repo.error = None
         except GitFailed as exc:
@@ -389,8 +389,8 @@ async def commit(state, account_id: str, message: str, actor: str) -> str | None
         return sha
 
 
-async def _write_and_push(state, session, repo: Repo, message: str, again: bool = True):
-    folder, env = _clone(state, repo.account_id), _git_env(state, repo)
+async def _write_and_push(state, session, repo: Repo, message: str, actor: str, again: bool = True):
+    folder, env = _clone(state, repo.account_id), _git_env(state, repo, actor)
     seen = await _sync(folder, env, repo)
     unpulled: list[str] = []
     if repo.seen and seen and seen != repo.seen:
@@ -432,7 +432,7 @@ async def _write_and_push(state, session, repo: Repo, message: str, again: bool 
     except GitFailed:
         if not again:
             raise
-        return await _write_and_push(state, session, repo, message, again=False)  # pushed meanwhile
+        return await _write_and_push(state, session, repo, message, actor, again=False)  # pushed meanwhile
     sha = (await git(folder, env, "rev-parse", "HEAD")).strip()
     if seen == repo.seen or repo.seen is None:  # else the pull still has others' pushes to plan
         repo.seen = sha

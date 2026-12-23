@@ -30,6 +30,7 @@ const SaveTemplate = lazy(() => import("./SaveTemplate"));
 const RebuildPanel = lazy(() => import("./Replicate").then(m => ({ default: m.RebuildPanel })));
 import shared from "../Infra.module.css";
 import styles from "./Build.module.css";
+import { madeBy } from "../../features/people/OwnerPicker";
 
 function CodeDrawer({ code, before, saving, written }: { code: Record<string, string> | null; before: Record<string, string>; saving: boolean; written?: boolean }) {
   const files = Object.keys(code ?? {});
@@ -61,7 +62,7 @@ function CodeDrawer({ code, before, saving, written }: { code: Record<string, st
 
 const RESOURCE_STATUS: Record<string, string> = { in_code: "In code", needs_you: "Needs you", not_yet: "Not in code yet" };
 /** Who ran a check, as the start of a sentence. */
-const checkedBy = (actor: string | undefined) => (actor === "local" ? "Your check" : actor && actor !== "Automatic" ? `A check by ${actor}` : "The automatic check");
+const checkedBy = (actor: string | undefined) => (actor === "local" ? "Your check" : actor && actor !== "Automatic" ? `A check by ${madeBy(actor)}` : "The automatic check");
 
 type Values = Record<string, unknown>;
 const isMap = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
@@ -436,7 +437,7 @@ function Workspace({ env, plan, first, returned, account, accounts, siblings, on
       {!planId && check?.status === "failed" && (
         <p className={shared.alert} data-tone="warn"><span><b>Could not check</b> against the cloud {ago(check.checked_at, now)}. {check.message}</span>{openCheck}</p>
       )}
-      {!planId && check && agreed && <p className={shared.hint}>{check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `Checked by ${check.actor}` : "Checked automatically"} {ago(check.checked_at, now)}: the cloud matches the code.</p>}
+      {!planId && check && agreed && <p className={shared.hint}>{check.actor === "local" ? "Your check" : check.actor && check.actor !== "Automatic" ? `Checked by ${madeBy(check.actor)}` : "Checked automatically"} {ago(check.checked_at, now)}: the cloud matches the code.</p>}
       {!planId && scanned && <p className={shared.hint}>{unscanned ? `Applied ${ago(env.last_apply_at!, now)}, not yet checked by a scan.` : `Checked against the last scan, ${ago(scanned, now)}.`}{defs.some(d => d.type === "bucket") ? " Bucket access, versioning and encryption are only checked by Review plan." : ""}</p>}
       {drift.isError && <p className={shared.alert} data-tone="warn"><span>Drift could not be checked. {failure(drift.error)}</span></p>}
 

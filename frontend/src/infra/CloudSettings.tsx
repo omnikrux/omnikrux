@@ -13,6 +13,7 @@ import Toast from "./drift/Toast";
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "../features/settings/page";
 import a from "../features/settings/appPages.module.css";
 import shared from "./Infra.module.css";
+import { madeBy } from "../features/people/OwnerPicker";
 
 export interface DriftSettings {
   hours: 0 | 1 | 6 | 12 | 24; checked_at: string | null; next_at: string | null; checking: boolean;
@@ -139,7 +140,7 @@ function ExpectedChanges() {
         <thead><tr><th scope="col">Cloud</th><th scope="col">Resource type</th><th scope="col">Field</th><th scope="col">Added</th>{operator && <th scope="col"><span className={shared.sr}>Remove</span></th>}</tr></thead>
         <tbody>{rules.map(r => <tr key={r.id}>
           <td data-label="Cloud">{PROVIDERS.find(p => p.id === r.provider)?.label ?? r.provider}</td><td data-label="Resource type" className={shared.wrap}>{r.resource_type}</td><td data-label="Field" className={shared.wrap}>{r.field}</td>
-          <td data-label="Added">{r.source === "builtin" ? "Built in" : `${r.created_by ?? "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
+          <td data-label="Added">{r.source === "builtin" ? "Built in" : `${r.created_by ? madeBy(r.created_by) : "Someone"}, ${new Date(r.created_at).toLocaleDateString()}`}</td>
           {operator && <td><button type="button" className={`${shared.btn} ${shared.btnSm}`} disabled={busy} style={{ whiteSpace: "nowrap" }} aria-label={`Remove ${r.resource_type} ${r.field}`} onClick={() => void remove(r)}>Remove</button></td>}
         </tr>)}</tbody>
       </table></div>}
