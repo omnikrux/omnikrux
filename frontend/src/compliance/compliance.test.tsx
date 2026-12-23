@@ -115,6 +115,12 @@ describe("Controls", () => {
     expect(screen.getByText("There is no control NOPE-1")).toBeTruthy();
   });
 
+  it("opens a control from the singular address too", async () => {
+    location.hash = "#/compliance/control/OPS-3";
+    show();
+    expect(await screen.findByRole("heading", { name: "Backups that restore" })).toBeTruthy();
+  });
+
   it("shows the error with a retry when the library cannot load", async () => {
     status = 503;
     show();
@@ -592,6 +598,28 @@ describe("Access", () => {
     fireEvent.change(screen.getByLabelText("Why it is removed"), { target: { value: "Left the team" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove", hidden: true })); });
     expect(calls.filter(c => c.url === "/api/compliance/me/reviews/r-1/decide").at(-1)?.body).toEqual({ key: "g:g-2", decision: "remove", reason: "Left the team" });
+  });
+
+  it("groups the loose list by where it was read and filters it to the ones with no owner", async () => {
+    const svc = { ...loose, area: "omnikrux", service: true, owner: null, subject: { id: "s-1", name: "svc-bot", kind: "service" } };
+    extra["GET /api/compliance/access"] = { ...reach, unmatched: [loose], services: [svc] };
+    location.hash = "#/compliance/access";
+    show();
+    await screen.findByText("Ana");
+    expect(screen.getByRole("button", { name: /^No owner/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^No owner/ }));
+    expect(screen.getByText("svc-bot")).toBeTruthy();
+    expect(screen.queryByText(loose.subject.name)).toBeNull();
+  });
+
+  it("says what was decided and offers one Change button", async () => {
+    grantsFixture.current = [{ app: "compliance", role: "member", scope: {} }];
+    extra["GET /api/compliance/me/reviews"] = [{ ...open, rows: [item("g:g-1", grant, { decision: "keep", decided_at: READ, decided_by: "u-ada" })] }];
+    show();
+    await screen.findByText("Access review: OmniKrux");
+    expect(screen.queryByRole("button", { name: "Keep", hidden: true })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Change the decision on/, hidden: true }));
+    expect(screen.getByRole("button", { name: "Keep", hidden: true })).toBeTruthy();
   });
 
   it("never offers a reviewer their own access: it says who decides it", async () => {

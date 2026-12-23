@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getJson, HttpError, patchJson, postJson, putJson } from "./http";
+import { getJson, HttpError, patchJson, postJson, putEmpty, putJson } from "./http";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -87,5 +87,14 @@ describe("patchJson and putJson", () => {
     vi.stubGlobal("fetch", answer({ detail: "Taken." }, 409));
     expect(await rejection(patchJson("/x", {}))).toMatchObject({ status: 409, message: "Taken." });
     expect(await rejection(putJson("/x", {}))).toMatchObject({ status: 409, message: "Taken." });
+  });
+});
+
+describe("putEmpty", () => {
+  it("accepts an empty 204 answer and still turns an error into an HttpError", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(null, { status: 204 }))));
+    await expect(putEmpty("/x", { a: 1 })).resolves.toBeUndefined();
+    vi.stubGlobal("fetch", answer({ detail: "Taken." }, 409));
+    expect(await rejection(putEmpty("/x", {}))).toMatchObject({ status: 409, message: "Taken." });
   });
 });

@@ -332,7 +332,7 @@ async def start_review(body: ReviewIn, request: Request) -> dict:
         raise fail(
             422,
             "reviewer_unknown",
-            "Name the reviewer by their email, as one person OmniKrux knows.",
+            "Name the reviewer by their email, as a person OmniKrux knew at the last scan. Someone added since needs a new scan first.",
         )
     actor = actor_of(request)
     found = Review(id=scan.new_id("rev"), area=area["id"], area_name=area["name"],

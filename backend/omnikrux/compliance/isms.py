@@ -77,7 +77,7 @@ def clean(kind: documents.RecordKind, given: dict) -> dict:
         value = value.strip()
         if not value:
             if f.required:
-                raise fail(422, "missing", f"Fill in {f.label.lower()}.")
+                raise fail(422, "missing", f'Fill in the "{f.label}" field.')
             continue
         if len(value) > (10_000 if f.type == "long" else 500):
             raise fail(422, "too_long", f"{f.label} is too long.")
