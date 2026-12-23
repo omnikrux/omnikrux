@@ -289,7 +289,9 @@ describe("monitoring tab state", () => {
     expect(tabs.tabs[0].back).toBe(back);
     // The same value again changes nothing; a push of the same dashboard is still a no-op.
     expect(monitoringTabsReducer(tabs, { type: "navigate", id, view: { ...later }, mode: "replace" })).toBe(tabs);
-    expect(monitoringTabsReducer(tabs, { type: "navigate", id, view: { ...dash, refresh: "5m" }, mode: "push" })).toBe(tabs);
+    expect(monitoringTabsReducer(tabs, { type: "navigate", id, view: { ...later, refresh: "5m" }, mode: "push" })).toBe(tabs);
+    // A push to another time range is a step of its own (a zoom), so Back undoes it.
+    expect(monitoringTabsReducer(tabs, { type: "navigate", id, view: { ...later, time: { from: "now-12h", to: "now" } }, mode: "push" }).tabs[0].back.length).toBe(back.length + 1);
   });
 
   it("an import view survives storage with its target", () => {

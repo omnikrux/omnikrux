@@ -13,13 +13,13 @@ from omnikrux.security.identity import identity_of
 
 log = logging.getLogger(__name__)
 router = APIRouter()
-KINDS = ("rule", "dashboard", "contact_point", "silence", "project", "group", "source")
 
 
 def who_of(request: Request) -> str:
     """The signed-in person's name (never their email), else what the audit log calls them."""
     who = identity_of(request)
-    return (who.name if who is not None and who.name else "") or actor_of(request)
+    # An actor can be an email address: only the part before the @ is ever kept.
+    return (who.name if who is not None and who.name else "") or actor_of(request).split("@")[0]
 
 
 async def made(request: Request, kind: str, id: str) -> None:

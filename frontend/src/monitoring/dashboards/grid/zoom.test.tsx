@@ -49,6 +49,14 @@ describe("drag to zoom on a dashboard", () => {
     await waitFor(() => expect(time(app)).toEqual({ from: "1969-12-31T23:46:40Z", to: "1970-01-01T01:46:40Z" }));
   });
 
+  it("Zoom out from the default range widens it and Back undoes it", async () => {
+    const app = await open();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    await waitFor(() => expect(time(app)).toEqual({ from: expect.stringMatching(/^now-\d+s$/), to: "now" }));
+    app.back();
+    await waitFor(() => expect(time(app)).toBeUndefined());
+  });
+
   it("is off while the dashboard is being edited", async () => {
     await open();
     fireEvent.keyDown(document.body, { key: "e" });

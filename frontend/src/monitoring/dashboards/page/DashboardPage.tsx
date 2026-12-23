@@ -1009,7 +1009,7 @@ function DashboardScreen({ view, tabId, dashboard, reread, nav, openInNewTab, ac
         tabs={tabs} tab={tab} tabIds={tabIds} onTab={selectTab} tabRefs={tabRefs}
         timeControl={<><TimeRangePicker time={ctx.time} open={timeOpen} onOpen={() => setTimeOpen(true)} onClose={closeTime} onPick={pickTime} buttonRef={timeButton}
           note={editing ? "For viewing only. The range isn't saved with the dashboard." : undefined} />
-          {!editing && <button type="button" className={s.zoomOut} aria-label="Zoom out" title="Zoom out: twice the range" onClick={zoom.out}><span aria-hidden="true">⊖</span></button>}
+          {!editing && <button type="button" className={s.zoomOut} aria-label="Zoom out" title="Zoom out: twice the range" disabled={!ctx.range} onClick={zoom.out}><span aria-hidden="true">⊖</span></button>}
           {zoomNote && <span className={s.zoomNote} role="status">{zoomNote}</span>}</>}
         refreshControl={<><RefreshControl value={ctx.refresh} fixed={ctx.fixedRange} paused={ctx.paused} onRefresh={refreshNow} buttonRef={refreshButton}
           onChange={(r: RefreshSpec) => {
