@@ -414,7 +414,12 @@ class EventArgs(BaseModel):
 
 def _when(value: Any) -> Any:
     """A date string stays a date, so an all-day event is not read as midnight."""
-    return date.fromisoformat(value) if isinstance(value, str) and len(value) == 10 else value
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass  # EventIn then refuses it with a 422 that names the field
+    return value
 
 
 def _event_in(fields: Body) -> EventIn:

@@ -188,6 +188,7 @@ async def test_event_plans_never_carry_guests_and_store_nothing(cal_two):  # noq
         0
     ].startswith("Add the guests yourself")
     assert await _plan(cal, "/events/plan", first | {"calendar_id": "nope"}, 404)
+    await _plan(cal, "/events/plan", first | {"all_day": True, "start": "25/12/2026"}, 422)
     day = await _plan(
         cal, "/events/plan", first | {"all_day": True, "start": "2026-12-09", "end": "2026-12-10"}
     )
