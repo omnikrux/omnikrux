@@ -158,7 +158,7 @@ async def test_changing_evidence_is_the_same_finding(sec, app_for):
     admin = await app_for("admin")
     conn = await connect(admin)
     (first,) = (await get(admin, "/findings"))["findings"]
-    await admin.patch(f"/api/secops/findings/{first['id']}", json={"owner": "u-ada"})
+    await admin.patch(f"/api/secops/findings/{first['id']}", json={"owner_id": "u-ada"})
     sec.platform.org_list = [
         OrgSettings(
             "acme", members=(Member("ada", "owner", mfa=False), Member("bo", "admin", mfa=False))
@@ -166,7 +166,7 @@ async def test_changing_evidence_is_the_same_finding(sec, app_for):
     ]
     scan = await rescan(admin, conn["id"])
     (again,) = (await get(admin, "/findings?status=all"))["findings"]
-    assert (again["id"], again["owner"], again["status"]) == (first["id"], "u-ada", "open")
+    assert (again["id"], again["owner_id"], again["status"]) == (first["id"], "u-ada", "open")
     assert scan["new_findings"] == 0 and len(sec.hub.notices) == 1
 
 
