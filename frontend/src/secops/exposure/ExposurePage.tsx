@@ -60,10 +60,10 @@ export function ExposurePage({ data, canMark, busy, error, onPublic, onConnect }
       {!line.ok && <p className={s.tiny} role="status" style={{ marginBottom: 12 }}>{line.text}</p>}
       {error && <p className={s.err} role="alert">{error}</p>}
       <div className={i.tools}>
-        {["all", "repo", "live", "cloud"].map(v => <button key={v} className={i.chip} aria-pressed={src === v} onClick={() => setSrc(v)}>{v === "all" ? "All sources" : SRC[v as "repo"]}</button>)}
+        {["all", "repo", "live", "cloud"].map(v => <button key={v} className="okx-chip" aria-pressed={src === v} onClick={() => setSrc(v)}>{v === "all" ? "All sources" : SRC[v as "repo"]}</button>)}
         <span className={i.sep} />
-        {["all", ...places].map(p => <button key={p} className={i.chip} aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
-        {line.ok && <><span className={i.sep} /><button className={i.chip} aria-pressed={kev} title="Only entry points with a weakness that attackers are already using in real attacks" onClick={() => setKev(!kev)}>Known exploited only</button></>}
+        {["all", ...places].map(p => <button key={p} className="okx-chip" aria-pressed={place === p} onClick={() => setPlace(p)}>{p === "all" ? "All places" : p}</button>)}
+        {line.ok && <><span className={i.sep} /><button className="okx-chip" aria-pressed={kev} title="Only entry points with a weakness that attackers are already using in real attacks" onClick={() => setKev(!kev)}>Known exploited only</button></>}
       </div>
       {line.ok && kev && <p className={s.tiny}>Showing only entry points that have a weakness attackers are already using in real attacks.</p>}
       {rows.length === 0 ? <Empty title="Nothing here">{data.entry_points.length ? "No entry points for this filter." : (repos.read || clusters.some(x => x.read) || clouds.some(x => x.read) ? "The scan found no entry point in what it read." : "Nothing could be read yet, so this is not a clean result. The sources above say why.")}</Empty> : (
@@ -90,7 +90,7 @@ function Row({ p, line, open, canMark, busy, onToggle, onPublic }: { p: EntryPoi
         <span><span className={e.t}>{label(p)}</span><span className={e.sub}>{KIND[p.kind]}, {p.place.name}{p.reach === "may_be_reachable" && " (may be reachable)"}</span></span>
         <span className={e.chips}>{p.sources.map(x => <Chip key={x} k={x as ChipKind}>{SRC[x]}</Chip>)}</span>
         <span>{b ? <><span className={e.t} style={{ fontWeight: 550 }}>{b.workload}{p.behind.length > 1 && ` +${p.behind.length - 1}`}</span><span className={`${e.sub} ${e.mono}`}>{b.image.split(/(?<=[/:@])/).map((x, n) => <span key={n}>{x}<wbr /></span>)}</span></> : <span className={e.sub}>Nothing read behind it</span>}</span>
-        <span>{w ? <><span className={e.mono}>{w.vuln_id}</span> {line && w.kev && <Chip k="kev">Known exploited</Chip>}{line && w.epss !== null && <Chip k="epss">{pct(w.epss)}</Chip>}</> : <span className={e.sub}>No known weakness</span>}</span>
+        <span>{w ? <span className={e.chips}><span className={e.mono}>{w.vuln_id}</span>{line && w.kev && <Chip k="kev">Known exploited</Chip>}{line && w.epss !== null && <Chip k="epss">{pct(w.epss)}</Chip>}</span> : <span className={e.sub}>No known weakness</span>}</span>
       </button>
       {open && (
         <div className={e.det} id={`e-${p.id}`}>
