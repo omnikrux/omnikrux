@@ -15,11 +15,11 @@ import { useReview, type Applied } from "./review";
 import s from "./Body.module.css";
 
 type Mode = "chat" | "changes" | "diff";
-type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error" | "stopped"; text: string; href?: string };
+type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error" | "stopped"; text: string; href?: string; act?: "usage" | "signin" | "retry" | null };
 const KEY_MODEL = "omnikrux.assistant.model", KEY_CONV = "omnikrux.assistant.conversation";
 const VIEW_ONLY = "You can view only, so I can explain but not prepare changes.";
 let seq = 0;
-const entry = (k: Entry["k"], text: string): Entry => ({ id: ++seq, k, text });
+const entry = (k: Entry["k"], text: string, act?: Entry["act"]): Entry => ({ id: ++seq, k, text, act });
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const suggestions = (c: AssistantContext | null | undefined, alone: boolean) => alone || !c || c.app === "hub"
   ? ["What can you help me with here?"]
@@ -113,7 +113,7 @@ export default function Body() {
           return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add({ ...entry("tool", `${ev.data.failed ? "Couldn't read" : "Read"} ${ev.data.read_from}`), href: ev.data.link });
         });
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
-        else if (ev.event === "error") { setLog(l => [...l, entry("error", ev.data.message)]); setText(t => t || words); }
+        else if (ev.event === "error") { setLog(l => [...l, entry("error", ev.data.message, ev.data.action)]); setText(t => t || words); }
         else if (ev.event === "usage") void qc.invalidateQueries({ queryKey: ["assistant", "providers"] });
         else if (ev.event === "done") { sawDone = true; cut = !!ev.data.stopped; }
       }
@@ -182,7 +182,7 @@ export default function Body() {
             <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>
             <div className={s.start} role="group" aria-label="Suggestions">{suggestions(ctx, alone).map(q => <button key={q} type="button" onClick={() => void send(q)}>{q}</button>)}</div></>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
-            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.href && /^https:\/\/omnikrux\.com\//.test(e.href) ? <a href={e.href} target="_blank" rel="noreferrer noopener">{e.text}</a> : e.text}</li>)}
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.act === "usage" ? <><b>Usage limit reached</b> {e.text} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer noopener">Manage usage</a></> : e.act === "signin" ? <>{e.text} <a href={settingsHash("assistant")}>Sign in again</a></> : e.href && /^https:\/\/omnikrux\.com\//.test(e.href) ? <a href={e.href} target="_blank" rel="noreferrer noopener">{e.text}</a> : e.text}</li>)}
           </ul>
           <p className={s.sr} role="status">{busy ? "" : [...log].reverse().find(e => e.k === "assistant")?.text}</p>
           {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
@@ -208,7 +208,7 @@ export default function Body() {
           <span className={s.grow} />
           {busy ? <button type="button" onClick={() => stop.current?.abort()}>Stop</button> : <button type="submit" className={s.go} disabled={!text.trim() || !model}>Send</button>}
         </div>
-        {model && <p className={s.sub}>Sent to {model.p.name} ({model.p.local || model.p.on_network ? "on your network" : "remote"}){model.p.usage ? `. ${tokens(model.p.usage.used)} tokens used this month${model.p.usage.cap ? ` of ${tokens(model.p.usage.cap)}` : ""}.` : "."}</p>}
+        {model && <p className={s.sub}>{model.p.kind === "chatgpt" && <b>Using ChatGPT plan. </b>}Sent to {model.p.name} ({model.p.local || model.p.on_network ? "on your network" : "remote"}){model.p.usage ? `. ${tokens(model.p.usage.used)} tokens used this month${model.p.usage.cap ? ` of ${tokens(model.p.usage.cap)}` : ""}.` : "."}</p>}
       </form>
       {sheet}{confirm}
     </div>

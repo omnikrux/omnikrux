@@ -13,13 +13,18 @@ import { pageStyles as pg } from "../features/settings/page/parts";
 import { usePeople } from "../features/settings/access/data";
 import h from "../features/settings/HubSettings.module.css";
 import { tokens, useProviders, type ModelInfo, type Prov } from "./api";
+import { takeSignIn } from "./callback";
 import { Connect } from "./Connect";
 import x from "./Settings.module.css";
 
 /** The kinds a provider can be: what the tile says, and where it usually runs. */
 const WEB: [string, string, string, string][] = [["anthropic", "Anthropic", "Claude models", "A"], ["openai_compatible", "OpenAI compatible", "OpenAI and services that speak the same way", "O"]];
 const SELF: [string, string, string, string][] = [["ollama", "Ollama", "Usually port 11434", "Ol"], ["lmstudio", "LM Studio", "Usually port 1234", "LM"], ["llamacpp", "llama.cpp", "Usually port 8080", "ll"]];
-const KINDS: [string, string][] = [...WEB, ...SELF].map(([k, l]) => [k, l]);
+const OWN: [string, string, string, string][] = [["chatgpt", "ChatGPT plan", "Answers use your own ChatGPT plan", "C"]];
+const KINDS: [string, string][] = [...OWN, ...WEB, ...SELF].map(([k, l]) => [k, l]);
+const USAGE = "https://chatgpt.com/settings/usage";
+/** Sign-in with ChatGPT only works when this page was opened on the same computer. */
+const onThisComputer = () => ["localhost", "127.0.0.1"].includes(location.hostname);
 interface Rules { personal_keys: boolean; team_instructions: string; retention_days: number; version?: string | null }
 interface Used { month: string; usage: { provider_id: string; person?: string; tokens: number; estimated: boolean }[] }
 /** Where it runs: the server's `reach` (machine, network or remote) when it sends one, else from the address: a loopback address is this machine whatever the boxes say. */
@@ -49,14 +54,16 @@ export function AssistantSettings() {
   const prov = useProviders(), list = prov.data?.providers ?? [], personalKeys = prov.data?.personal_keys ?? false;
   const [adding, setAdding] = useState<string | null>(null);
   const mayAdd = admin || personalKeys;
+  const { back, welcome } = useSignInBack();
   const empty = prov.isSuccess && list.length === 0;
   return <>
     <SettingsPage title="OmniKrux assistant" hint="Where the assistant's answers come from, what it may keep, and how it works with you."
       action={!empty && mayAdd && !prov.isPending ? <button type="button" className={h.btn} onClick={() => setAdding("")}>Add a provider</button> : undefined}>
+      {back && <p role="alert" className={h.err}>{back}</p>}
       {prov.isError ? <p role="alert" className={h.err}>The providers could not be read. {failure(prov.error)}</p> : null}
       {prov.isPending ? <p className={h.sm} role="status">Reading providers…</p>
         : empty ? <SettingsSection title="Turn the OmniKrux assistant on" hint="Pick what answers its questions. OmniKrux checks it and lists the models it finds.">
-          {mayAdd ? <SettingsCard><Pick onPick={setAdding} admin={admin} /></SettingsCard>
+          {mayAdd ? <SettingsCard><Pick onPick={setAdding} admin={admin} own={personalKeys} /></SettingsCard>
             : <SettingsCard><p className={h.sm}>No provider is set up yet. Ask an administrator to add one.</p></SettingsCard>}
         </SettingsSection>
         : prov.isSuccess ? <SettingsSection title="Providers" hint={admin ? "What answers the assistant's questions." : "What answers the assistant's questions. Ask an administrator to change the team's providers."}><SettingsCard padded={false}>{list.map(q => <ProviderRows key={q.id} p={q} admin={admin} />)}</SettingsCard></SettingsSection> : null}
@@ -66,15 +73,17 @@ export function AssistantSettings() {
     <h2 className={x.part}>Only for you</h2>
     <Mine />
     <Connect />
-    {adding !== null && <Drawer title={adding ? `Add ${NAME_OF[adding] ?? "a provider"}` : "Add a provider"} onClose={() => setAdding(null)}>{adding ? <AddProvider key={adding} admin={admin} personalKeys={personalKeys} first={adding} onBack={() => setAdding("")} onDone={() => setAdding(null)} /> : <Pick onPick={setAdding} onLeave={() => setAdding(null)} admin={admin} />}</Drawer>}
+    {adding !== null && <Drawer title={adding ? `Add ${NAME_OF[adding] ?? "a provider"}` : "Add a provider"} onClose={() => setAdding(null)}>{adding === "chatgpt" ? <ChatGpt onBack={() => setAdding("")} onKey={() => setAdding("openai_compatible")} onDone={() => setAdding(null)} /> : adding ? <AddProvider key={adding} admin={admin} personalKeys={personalKeys} first={adding} onBack={() => setAdding("")} onDone={() => setAdding(null)} /> : <Pick onPick={setAdding} onLeave={() => setAdding(null)} admin={admin} own={personalKeys} />}</Drawer>}
+    {welcome}
   </>;
 }
 
 /** The two groups of tiles, and where a person with a subscription is sent. */
-function Pick({ onPick, onLeave, admin }: { onPick: (kind: string) => void; onLeave?: () => void; admin: boolean }) {
+function Pick({ onPick, onLeave, admin, own }: { onPick: (kind: string) => void; onLeave?: () => void; admin: boolean; own: boolean }) {
   const tiles = (rows: typeof WEB) => <div className={x.tiles}>{rows.map(([k, l, s, a]) => <button key={k} type="button" className={x.tile} onClick={() => onPick(k)}><span className={x.av} aria-hidden>{a}</span><span><b>{l}</b><small>{s}</small></span></button>)}</div>;
   const toConnect = () => { onLeave?.(); setTimeout(() => { const at = document.getElementById("as-connect"); at?.scrollIntoView?.({ block: "start" }); at?.querySelector<HTMLElement>("input[type=radio]:checked, input[type=radio]")?.focus(); }, 60); };
   return <div className={x.pick}>
+    {own && <div><h4 className={x.group}>Your own subscription <span>only you can use it</span></h4>{tiles(OWN)}</div>}
     <div><h4 className={x.group}>A service on the internet <span>needs a key from that service</span></h4>{tiles(WEB)}
       <p className={x.sub}>Have a Claude subscription? Anthropic lets it sign in only to its own tools, such as Claude Code. Connect that tool to OmniKrux instead. <button type="button" className={x.link} onClick={toConnect}>Connect your own agent</button></p></div>
     <div><h4 className={x.group}>A model you run yourself <span>{admin ? "questions stay on your network" : "only an administrator can add one on your own network"}</span></h4>{tiles(SELF)}</div>
@@ -121,6 +130,42 @@ function AddProvider({ admin, personalKeys, first, onBack, onDone }: { admin: bo
   </form>;
 }
 
+/** Takes what OpenAI sent back out of the page load and finishes the sign-in. */
+function useSignInBack() {
+  const qc = useQueryClient(), [ask, sheet] = useConfirm(), [back, setBack] = useState<string | null>(null);
+  useEffect(() => {
+    const v = takeSignIn(); if (!v) return;
+    postJson<{ created?: boolean }>("/api/assistant/chatgpt/finish", v).then(async r => {
+      await qc.invalidateQueries({ queryKey: ["assistant"] });
+      if (r?.created) await ask({ title: "You're using your ChatGPT plan", text: "Answers now use your ChatGPT plan. Your questions and the data the assistant reads for you go to OpenAI. ChatGPT credits can be spent here too: you set or stop that in ChatGPT, Settings, Usage.", confirmLabel: "Got it", cancelLabel: "Close" });
+    }, e => setBack(failure(e)));
+  }, [qc, ask]);
+  return { back, welcome: sheet };
+}
+
+/** Starts the sign-in at OpenAI, for a new provider or to sign in again on a row. */
+function useStart(provider_id?: string) {
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  const go = async () => { setBusy(true); setProblem(null); try { const r = await postJson<{ authorize_url: string }>("/api/assistant/chatgpt/start", provider_id ? { provider_id } : {}); location.assign(r.authorize_url); } catch (e) { setProblem(failure(e)); setBusy(false); } };
+  return { go, busy, note: problem && <p role="alert" className={h.err}>{problem}</p> };
+}
+
+function ChatGpt({ onBack, onKey, onDone }: { onBack: () => void; onKey: () => void; onDone: () => void }) {
+  const { go, busy, note } = useStart(), here = onThisComputer();
+  return <div className={x.drawerForm} role="group" aria-label="Add your ChatGPT plan">
+    <button type="button" className={x.back} onClick={onBack}>Choose another kind</button>
+    <ul className={x.steps} aria-label="What to know">
+      <li>Answers use your ChatGPT plan.</li>
+      <li>Your questions and the data the assistant reads for you go to OpenAI.</li>
+      <li>ChatGPT credits can be spent here too. You set or stop that in ChatGPT, Settings, Usage.</li>
+      <li>Only you can use it.</li>
+    </ul>
+    {!here && <p role="note" className={h.sm}>Signing in with ChatGPT works when OmniKrux runs on your own computer and you open it there. On a shared server, use an API key. <button type="button" className={x.link} onClick={onKey}>Add an OpenAI key instead</button></p>}
+    {note}
+    <div className={`${h.foot} ${x.drawerFoot}`}><span /><button type="button" className={h.btn} onClick={onDone}>Cancel</button><button type="button" className={h.primary} disabled={!here || busy} onClick={() => void go()}>{busy ? "Opening ChatGPT…" : "Continue with ChatGPT"}</button></div>
+  </div>;
+}
+
 function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
   const { run, note } = useDo(), [ask, sheet] = useConfirm(), me = useMe().data?.user, people = usePeople(admin);
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
@@ -128,6 +173,7 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
   const mayEdit = p.scope === "team" ? admin : true;
   const [cap, setCap] = useState(p.cap_tokens?.toString() ?? ""), [per, setPer] = useState(p.cap_per);
   const [capSaved, setCapSaved] = useState(false), capDirty = cap !== (p.cap_tokens?.toString() ?? "") || per !== p.cap_per;
+  const gpt = p.kind === "chatgpt", again = useStart(p.id);
   const bad = p.check_error, api = `/api/assistant/providers/${encodeURIComponent(p.id)}`;
   // Ollama only: what is loaded in memory now and whether its context is off (asked live, not stored).
   const loaded = useQuery({ queryKey: ["assistant", "loaded", p.id], enabled: p.kind === "ollama" && !bad && p.enabled, queryFn: ({ signal }) => getJson<{ notes: Record<string, string> }>(`${api}/loaded`, signal), retry: false });
@@ -135,12 +181,14 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
     if (on && !await ask({ title: `Send mail and calendar data to ${p.name}?`, text: `${p.name} at ${host(p.base_url)} would receive the text of mail and calendar items the assistant reads for you: subjects, senders, times and the parts it quotes. ${p.local || p.on_network ? "It runs on your own machine or network." : "It is a remote service, so that data leaves your network."} You can turn this off again at any time.`, confirmLabel: `Send mail and calendar data to ${p.name}`, cancelLabel: "Keep it off" })) return;
     await run(() => putJson(`${api}/consent`, { given: on }));
   }
-  async function remove() { if (await ask({ title: `Remove ${p.name}?`, text: "The OmniKrux assistant stops using it. Conversations stay.", confirmLabel: "Remove", danger: true })) await run(() => deleteEmpty(api)); }
+  async function remove() { if (await ask({ title: `Remove ${p.name}?`, text: gpt ? "The OmniKrux assistant stops using your ChatGPT plan and asks OpenAI to end its access. Conversations stay. You can also remove access in ChatGPT's settings." : "The OmniKrux assistant stops using it. Conversations stay.", confirmLabel: "Remove", danger: true })) await run(() => deleteEmpty(api)); }
   return <section className={x.prov} aria-label={p.name}>
     <SettingsRow title={<>{p.name} <span className={`${h.chip} ${bad ? h.bad : p.enabled ? h.ok : h.warn}`}>{bad ? "Not reachable" : p.enabled ? "On" : "Off"}</span></>}
-      hint={<>{NAME_OF[p.kind] ?? p.kind} at {host(p.base_url)}. {p.scope === "team" ? "For the team" : owner}. {whereIs(p)}.{p.has_key ? ` Key ending ${p.key_last4}.` : " No key."}
+      hint={<>{gpt ? "Signed in with ChatGPT. " : `${NAME_OF[p.kind] ?? p.kind} at ${host(p.base_url)}. `}{p.scope === "team" ? "For the team" : owner}. {gpt ? "Remote service" : whereIs(p)}.{gpt ? "" : p.has_key ? ` Key ending ${p.key_last4}.` : " No key."}
         <span role="status" className={bad ? x.bad : undefined}>{bad ? `Check failed: ${bad}` : p.checked_at ? `Checked ${ago(p.checked_at, Date.now())}.` : "Not checked yet."}</span></>}>
-      {mayEdit && <><button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
+      {mayEdit && <>{gpt && <a className={h.btn} href={USAGE} target="_blank" rel="noreferrer noopener">Manage usage</a>}
+        {gpt && (bad || again.busy) && <button type="button" className={h.btn} disabled={again.busy || !onThisComputer()} onClick={() => void again.go()}>Sign in again</button>}
+        <button type="button" className={h.btn} onClick={() => void run(() => postJson(`${api}/check`))}>Check again</button>
         <button type="button" className={`${h.btn} ${x.more}`} aria-label={`More for ${p.name}`} aria-haspopup="menu" onClick={e => setMenu(menuAnchor(e.currentTarget))}>⋯</button></>}
     </SettingsRow>
     {p.models.map(m => <Model key={m.id} p={p} m={m} edit={mayEdit} note={loaded.data?.notes[m.id]} />)}
@@ -152,8 +200,9 @@ function ProviderRows({ p, admin }: { p: Prov; admin: boolean }) {
         <select className={x.sel} aria-label={`Counted for ${p.name}`} value={per} onChange={e => { setPer(e.target.value as Prov["cap_per"]); setCapSaved(false); }}><option value="everyone">For everyone together</option><option value="person">Per person</option></select>
         <button type="submit" className={h.btn} disabled={!capDirty}>Save limit</button>{capSaved && !capDirty && <span className={`${pg.status} okx-saved`} role="status">Saved.</span>}</SettingsRow></form>}
     {note && <div className={x.note}>{note}</div>}
+    {again.note && <div className={x.note}>{again.note}</div>}
     {menu && <ContextMenu anchor={menu} label={`More for ${p.name}`} onClose={() => setMenu(null)} items={[
-      ...(admin ? ([["machine", "Runs on this machine", { local: true, on_network: true }], ["network", "Runs on your own network", { local: false, on_network: true }], ["internet", "Is a service on the internet", { local: false, on_network: false }]] as const).filter(([id]) => id !== "machine" || p.kind in LOCAL).map(([id, label, body]) => ({ id, label, onSelect: () => void run(() => patchJson(api, body)) })) : []),
+      ...(admin && !gpt ? ([["machine", "Runs on this machine", { local: true, on_network: true }], ["network", "Runs on your own network", { local: false, on_network: true }], ["internet", "Is a service on the internet", { local: false, on_network: false }]] as const).filter(([id]) => id !== "machine" || p.kind in LOCAL).map(([id, label, body]) => ({ id, label, onSelect: () => void run(() => patchJson(api, body)) })) : []),
       { id: "toggle", label: p.enabled ? "Turn off" : "Turn on", onSelect: () => void run(() => patchJson(api, { enabled: !p.enabled })) },
       { id: "remove", label: "Remove", danger: true, onSelect: () => void remove() }]} />}
     {sheet}
