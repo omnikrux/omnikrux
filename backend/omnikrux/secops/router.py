@@ -476,7 +476,7 @@ def finding_out(
                                               "url": repo.url,
                                               "default_branch": repo.default_branch},
            "target": {"kind": f.target_kind, **f.target}, "place": f.place, "path": f.path, "line": f.line,
-           "status": f.status, "owner": f.owner, "owner_id": f.owner_id,
+           "status": f.status, "owner": f.owner, "owner_id": f.owner_id, "owner_by": f.owner_by,
            "due": iso(f.due), "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
            "closed_at": iso(f.closed_at), "accept_reason": f.accept_reason,
            "accept_until": iso(f.accept_until), "accepted_by": f.accepted_by, "note": f.note,

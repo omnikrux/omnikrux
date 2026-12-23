@@ -56,5 +56,6 @@ export function madeBy(actor: string | null | undefined): string {
   if (!actor) return "OmniKrux itself";
   if (actor === "system" || actor === "OmniKrux") return "OmniKrux itself";
   if (actor === "local") return "the local user";
-  return actor.replace(/ \((password|break-glass)\)$/, "");
+  const name = actor.replace(/ \((password|break-glass)\)$/, "");
+  return name.includes("@") ? name.split("@")[0] : name; // an address is never a name
 }

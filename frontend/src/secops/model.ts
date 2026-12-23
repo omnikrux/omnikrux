@@ -25,7 +25,7 @@ export type FixEdit = { path: string; old: string; new: string };
 /** What was found, always in words (X158): a detection's event as named fields, the check's own text, or why there is no more. */
 export type Found = { kind: "event"; fields: { name: string; value: string | null; masked: boolean }[]; time?: string | null; rule?: string | null } | { kind: "text" | "none"; text: string };
 export type FindingDetail = Finding & {
-  ownerId?: string | null; found?: Found | null;
+  ownerId?: string | null; ownerBy?: string | null; found?: Found | null;
   platform: string; why: string; evidence: string; edits: FixEdit[]; steps: string;
   accepted?: { reason: string; until: string; by: string } | null; prRepo?: string;
   repoScore: number | null; fixPr: { number: string; url: string } | null;

@@ -3,7 +3,7 @@ import type { FindingDetail } from "./model";
 import { Score, Sev, plain, where } from "./parts";
 import { Across, type Related } from "../design/Across";
 import s from "./Secops.module.css";
-import { OwnerPicker, ownerChange } from "../features/people/OwnerPicker";
+import { OwnerPicker, ownerChange, usePeople } from "../features/people/OwnerPicker";
 
 type Props = {
   f: FindingDetail; across?: Related | null; canFix: boolean; canAccept: boolean; today: string; // today: YYYY-MM-DD, the clock stays outside
@@ -31,6 +31,12 @@ function Found({ f }: { f: FindingDetail }) {
 }
 
 /** One finding on its own page: what, why, the ready fix (or steps), and the action column. */
+/** Who gave the finding to its owner, by name from the people list; nothing while that is unknown. */
+function GivenBy({ id }: { id: string }) {
+  const name = usePeople().data?.people.find(p => p.id === id)?.name;
+  return name ? <div className={s.kv}><span>Given by</span><span>{name}</span></div> : null;
+}
+
 export function FindingPage({ f, across = null, canFix, canAccept, today, busy, error, back, onBack, onOpenFix, onReopen, onAccept, onOwner }: Props) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState(""); // kept when the form closes, so a mistaken Escape loses nothing
@@ -93,6 +99,7 @@ export function FindingPage({ f, across = null, canFix, canAccept, today, busy, 
                   <button className="okx-btn okx-btn--sm" type="submit" disabled={busy}>Save owner</button>
                 </form>
               ) : <div className={s.kv}><span>Owner</span><span>{f.owner ?? "No owner"}</span></div>}
+            {!f.namesHidden && f.owner && f.ownerBy && <GivenBy id={f.ownerBy} />}
             {f.repoScore !== null && <div className={s.kv}><span>Repo score</span><a href="#/secops/repos" aria-label={`Repo score of ${f.repo}, open the repositories`}><Score n={f.repoScore} /></a></div>}
           </div>
           <div className={s.box}>

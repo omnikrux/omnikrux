@@ -39,7 +39,7 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
       <h2 id="cmp-task" className={s.h2}>{task.title}</h2>
       <p className={s.lede}><span className={s.badge} data-g={done ? "done" : "warn"}>{done ? "Done" : "Open"}</span> {task.owner ? `Owner ${task.owner}.` : "No owner."} {task.due ? `Due ${day(task.due)}.` : "No due date."}</p>
       <dl className={s.facts}>
-        <div><dt>The check</dt><dd>{task.check}{task.target ? `, ${task.target}` : ""}</dd></div>
+        {task.target && <div><dt>Where</dt><dd>{task.target}</dd></div>}
         {controls.length > 0 && <div><dt>Framework controls</dt><dd>{controls.map((c, i) => <span key={c.id}>{i > 0 && ", "}{viewer ? <a href={controlHash(c.id)}>{c.id}</a> : c.id} {c.title}</span>)}</dd></div>}
         {issue && <div><dt>What was found</dt><dd>{issue.found}</dd></div>}
         {issue && !done && <div><dt>Why it matters</dt><dd>{issue.status === "fail" ? "The check fails until this is fixed, so the control it covers is not met." : "The check could not be read, so the control it covers cannot be shown."}</dd></div>}
@@ -47,7 +47,7 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
         {task.note && <div><dt>Note</dt><dd>{task.note}</dd></div>}
         <div><dt>Made</dt><dd>By {madeBy(task.created_by)} on {when(task.created_at)}.</dd></div>
         {task.reminded_at && <div><dt>Reminders</dt><dd>Last asked {when(task.reminded_at)}.</dd></div>}
-        {done && <div><dt>Finished</dt><dd>By {task.done_by} on {when(task.done_at!)}.</dd></div>}
+        {done && <div><dt>Finished</dt><dd>By {madeBy(task.done_by)} on {when(task.done_at!)}.</dd></div>}
       </dl>
       {!done && <div className={s.act}>
         {viewer && <a className={s.btn} href={issueLink(task.check, task.target)}>Open the check</a>}

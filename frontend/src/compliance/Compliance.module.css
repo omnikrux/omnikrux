@@ -66,7 +66,7 @@ a.row:hover { background: var(--okx-surface-2); }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 a.primary { color: var(--okx-bg) !important; }
 .wrap { flex-wrap: wrap; width: fit-content; max-width: 100%; margin-top: 8px; }
-.facts { display: grid; gap: 4px; margin: 0; }
+.facts { display: grid; gap: 4px; margin: 0 0 16px; }
 .facts div { display: grid; grid-template-columns: 12em minmax(0, 1fr); gap: 10px; }
 .facts dt { color: var(--okx-text-faint); }
 .facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

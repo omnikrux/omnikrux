@@ -450,6 +450,14 @@ describe("Tasks other apps gave to people (X158)", () => {
     await board();
     expect(await screen.findByRole("button", { name: "Plain" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Compliance and Security tasks/ })).toBeNull();
+    expect(await screen.findByText(/could not be loaded, so they are not shown/)).toBeTruthy();
+  });
+
+  it("says nothing extra when every app answered", async () => {
+    work = [];
+    await board();
+    await screen.findByRole("button", { name: "Plain" });
+    expect(screen.queryByText(/did not answer/)).toBeNull();
   });
 
   it("shows one on its due day in the month view", async () => {

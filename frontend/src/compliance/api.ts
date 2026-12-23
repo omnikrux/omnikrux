@@ -190,7 +190,7 @@ export function useAccessChange<T>(send: (body: T) => Promise<unknown>) {
   const client = useQueryClient();
   return useMutation({ mutationFn: send, onSettled: () => client.invalidateQueries({ queryKey: ACCESS }) });
 }
-export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
+export const linkSubject = (body: { area: string; subject: string; person?: string | null; service?: boolean; owner?: string | null; owner_id?: string | null; reason: string }) => postEmpty("/api/compliance/access/links", body);
 export const unlinkSubject = ({ area, subject }: { area: string; subject: string }) => deleteEmpty(`/api/compliance/access/links?area=${encodeURIComponent(area)}&subject=${encodeURIComponent(subject)}`);
 export const setPrefix = ({ cluster, prefix }: { cluster: string; prefix: string }) => putEmpty(`/api/compliance/access/prefixes/${encodeURIComponent(cluster)}`, { prefix });
 export const startReview = (body: { area: string; reviewer: string }) => postJson<Review>("/api/compliance/access/reviews", body);

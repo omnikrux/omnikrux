@@ -346,3 +346,13 @@ describe("Connections, deleted by someone else and refused excludes", () => {
     expect(screen.queryByLabelText("Exclude a repo, as owner/name")).toBeNull();
   });
 });
+
+describe("Given by (X158)", () => {
+  afterEach(() => cleanup());
+  it("names who gave the finding to its owner", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ people: [{ id: "u-ann", name: "Ann Lee" }] }) }) as Response));
+    render(<QueryClientProvider client={new QueryClient()}><FindingPage {...fp} f={detail({ owner: "Bo", ownerId: "u-bo", ownerBy: "u-ann" })} /></QueryClientProvider>);
+    expect(await screen.findByText("Ann Lee")).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+});
