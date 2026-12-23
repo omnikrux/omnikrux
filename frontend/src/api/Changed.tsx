@@ -23,7 +23,14 @@ export function ChangedNotice({ error, onLoad, onKeep, busy }: { error: unknown;
     const around = box.current?.closest("form")?.parentElement;
     setAsked(undefined);
     run();
-    setTimeout(() => around?.querySelector<HTMLElement>("form input,form textarea,form select")?.focus(), 0);
+    // shortcut: looks for 2 seconds, only while focus is on the page itself, so a refresh that starts the form
+    // again from the saved text gets its focus back; upgrade if a save ever takes longer than that to settle.
+    let tries = 0;
+    const back = () => {
+      if (!document.activeElement || document.activeElement === document.body) around?.querySelector<HTMLElement>("form input,form textarea,form select")?.focus();
+      if (++tries < 20) setTimeout(back, 100);
+    };
+    setTimeout(back, 0);
   };
   return (
     <div ref={box} className={s.notice} role="alert" tabIndex={-1}>
