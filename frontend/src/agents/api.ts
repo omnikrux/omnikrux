@@ -44,8 +44,11 @@ export function useActions() {
      */
     connect: (program: Program) => done((async () => {
       const made = await postJson<{ id?: string; token: string }>("/api/hub/my-tokens", { name: `${program.title} in the agent terminal`, expires_in_days: 90 });
-      try { await postJson<unknown>(`/api/agents/${program.id}/connect`, { token: made.token }); }
-      catch (e) { // a token nothing holds would still count toward the person's limit of 10
+      try {
+        const out = await postJson<{ replaces?: string | null }>(`/api/agents/${program.id}/connect`, { token: made.token, token_id: made.id });
+        // The new token is written: only now does the one this terminal made before it go (never a token the person made themself).
+        if (out?.replaces) await deleteEmpty(`/api/hub/my-tokens/${encodeURIComponent(out.replaces)}`).catch(() => undefined);
+      } catch (e) { // a token nothing holds would still count toward the person's limit of 10
         if (made.id) await deleteEmpty(`/api/hub/my-tokens/${encodeURIComponent(made.id)}`).catch(() => undefined);
         throw e;
       }

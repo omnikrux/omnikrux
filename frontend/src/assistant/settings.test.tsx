@@ -15,7 +15,7 @@ vi.mock("../api/http", () => ({
 const grants = [{ role: "admin", app: "omnikrux", scope: null }, { role: "admin", app: "assistant", scope: null }];
 vi.mock("../api/session", () => ({ useMe: () => ({ data: { grants } }) }));
 const can = vi.fn((..._a: unknown[]) => true);
-vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a) }));
+vi.mock("../api/useCan", () => ({ canDo: (...a: unknown[]) => can(...a), anyGrant: (g: { app: string; role: string }[]) => g.some((x) => x.app === "omnikrux" && x.role === "admin") }));
 vi.mock("../features/inspector/CopyButton", () => ({ CopyButton: ({ label = "Copy" }: { label?: string }) => <button type="button">{label}</button> }));
 afterEach(() => { tokenRows.length = 0; broken.connections = false; broken.personal = false; cleanup(); put.mockReset(); post.mockReset(); can.mockReturnValue(true); });
 const page = () => render(<AssistantSettings />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> });
@@ -274,4 +274,13 @@ it("offers to open the agent terminal when it runs, and shows the command to tur
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   expect(location.hash).toBe("#/agents");
+});
+
+it("shows the agent terminal card to a hub administrator only", async () => {
+  const admin = grants.splice(0, grants.length, { role: "admin", app: "assistant", scope: null });
+  try {
+    page();
+    await screen.findByText("Connect your own agent");
+    expect(screen.queryByText("Run it inside OmniKrux")).toBeNull();
+  } finally { grants.splice(0, grants.length, ...admin); }
 });

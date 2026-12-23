@@ -28,11 +28,11 @@ const programs = (over: object[] = [{}, {}]) => [
   { id: "codex", title: "Codex", installed: false, version: null, connected: false, ...over[1] },
 ];
 const base = { shell: "ready", owner: { name: "Ada" }, mine: true, unlocked: true, agents: programs(), sessions: [] };
-let status: object | null = base, connectFails = false;
+let status: object | null = base, connectFails = false, replaces: string | null = null;
 let calls: { method: string; url: string; body?: any }[] = [];
 
 beforeEach(() => {
-  calls = []; status = base; connectFails = false; sessionStorage.clear();
+  calls = []; status = base; connectFails = false; replaces = null; sessionStorage.clear();
   FakeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -42,6 +42,7 @@ beforeEach(() => {
     if (url === "/api/agents/status") return status ? json(status) : json({ detail: { code: "down", message: "No" } }, 502);
     if (url === "/api/hub/my-tokens") return json({ id: "tk1", token: "okx_SECRET_TOKEN_VALUE_123" });
     if (url.endsWith("/connect") && connectFails) return json({ detail: { code: "x", message: "No" } }, 500);
+    if (url.endsWith("/connect")) return json({ connected: true, replaces: replaces });
     if (url.endsWith("/install")) return json({ session: "s9" });
     if (url === "/api/agents/sessions") return json({ id: "s1" });
     return json({});
@@ -82,7 +83,7 @@ describe("agent terminal page", () => {
     fireEvent.click(await screen.findByText("Connect to OmniKrux"));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/agents/claude-code/connect")).toBe(true));
     expect(calls.find((c) => c.url === "/api/hub/my-tokens")?.body).toEqual({ name: "Claude Code in the agent terminal", expires_in_days: 90 });
-    expect(calls.find((c) => c.url.endsWith("/connect"))?.body).toEqual({ token: "okx_SECRET_TOKEN_VALUE_123" });
+    expect(calls.find((c) => c.url.endsWith("/connect"))?.body).toEqual({ token: "okx_SECRET_TOKEN_VALUE_123", token_id: "tk1" });
     expect(container.textContent).not.toContain("SECRET_TOKEN");
     expect(JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).not.toContain("SECRET_TOKEN");
   });
@@ -91,6 +92,15 @@ describe("agent terminal page", () => {
     status = { ...base, agents: programs([{ installed: true, version: "1.0" }, {}]) }; show();
     fireEvent.click(await screen.findByText("Connect to OmniKrux"));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/tk1")).toBe(true));
+  });
+  it("connects again and revokes only the token the server says it replaced, after the new one is written", async () => {
+    replaces = "old1";
+    status = { ...base, agents: programs([{ installed: true, connected: true }, {}]) }; show();
+    fireEvent.click(await screen.findByText("Connect again"));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/hub/my-tokens/old1")).toBe(true));
+    const at = (f: (c: { method: string; url: string }) => boolean) => calls.findIndex(f);
+    expect(at((c) => c.url.endsWith("/connect"))).toBeLessThan(at((c) => c.method === "DELETE"));
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/tk1"))).toBe(false);
   });
   it("opens the programs again from a session tab", async () => {
     status = { ...base, sessions: [{ id: "s1", agent: "shell", started_at: "x", attached: true }] }; show();

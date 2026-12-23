@@ -128,7 +128,9 @@ function ProgramCard({ p, act, open }: { p: Program; act: ReturnType<typeof useA
           <div className={css.row}>
             <button type="button" className="okx-btn okx-btn--primary" disabled={busy} onClick={() => go(() => act.start(p.id))}>Start</button>
             <button type="button" className="okx-btn" disabled={busy} onClick={() => go(() => act.install(p.id))}>Update</button>
+            <button type="button" className="okx-btn" disabled={busy} onClick={() => go(() => act.connect(p))}>Connect again</button>
           </div>
+          <p className={css.hint}>The token lasts 90 days. If it ran out, connect again: the old one is replaced.</p>
         </>
       )}
       <Err text={error} />

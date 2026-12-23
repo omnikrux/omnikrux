@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe } from "../api/session";
-import { canDo } from "../api/useCan";
+import { anyGrant, canDo } from "../api/useCan";
 import { deleteEmpty, failure, getJson, postJson, putJson } from "../api/http";
 import { ChangedNotice, GoneNotice, isChanged, isGone } from "../api/Changed";
 import { CopyButton } from "../features/inspector/CopyButton";
@@ -93,7 +93,9 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
 
 /** The first way in: run the agent on the server inside OmniKrux, once the agent terminal container is on. */
 function RunInside() {
-  const apps = useHubApps();
+  const apps = useHubApps(), me = useMe().data;
+  // The agent terminal belongs to the administrators of OmniKrux: nobody else is shown a way to it.
+  if (me && !anyGrant(me.grants, "agents")) return null;
   const running = apps.data?.apps.some((a) => a.id === "agents" && a.state === "running");
   const cmd = composeCommand("agents");
   return <SettingsCard>
