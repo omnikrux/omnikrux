@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 // Five builds: dist/hub (the shell), dist/kubernetes, dist/monitoring, dist/email, dist/calendar, dist/infra, dist/compliance, dist/secops. The graphs are kept out of dist
 // (everything in dist is served). Run from the frontend folder after `node scripts/build.mjs`.
 const BUDGET = 560000;
-const APPS = ["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant"];
+const APPS = ["kubernetes", "monitoring", "email", "calendar", "infra", "compliance", "secops", "assistant", "agents"];
 const START_APP = "kubernetes";
 const graphs = {};
 for (const build of ["hub", ...APPS]) {
@@ -81,7 +81,7 @@ const deferredModules = [
   "/features/settings/AccountsSection.tsx", "/features/settings/ClustersSection.tsx",
   "/features/settings/ConnectAccountDialog.tsx", "/features/settings/ImportKubeconfig.tsx",
   "/features/territories/TerritoryTable.tsx", "/features/inspector/Inspector.tsx",
-  "/node_modules/@xterm/", "/node_modules/@codemirror/", "/monitoring/MonitoringApp.tsx", "/calendar/CalendarApp.tsx", "/infra/InfraApp.tsx", "/compliance/ComplianceApp.tsx", "/secops/SecopsApp.tsx",
+  "/node_modules/@xterm/", "/node_modules/@codemirror/", "/monitoring/MonitoringApp.tsx", "/calendar/CalendarApp.tsx", "/infra/InfraApp.tsx", "/compliance/ComplianceApp.tsx", "/secops/SecopsApp.tsx", "/agents/AgentsApp.tsx",
 ];
 for (const path of deferredModules) {
   const owners = all.filter(({ chunk }) => chunk.modules.some(id => id.includes(path)));
@@ -91,7 +91,7 @@ for (const path of deferredModules) {
 // Each app's screens ship with the app: the hub holds only Monitoring's tab state, never an app entry.
 const EAGER_MONITORING = "/src/monitoring/shell/tabState.ts";
 const inHub = [...graphs.hub.values()].flatMap(chunk => chunk.modules);
-const strayInHub = inHub.filter(id => id.includes("/src/email/") || id.includes("/src/calendar/") || id.includes("/src/infra/") || id.includes("/src/compliance/") || id.includes("/src/secops/") || (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
+const strayInHub = inHub.filter(id => id.includes("/src/email/") || id.includes("/src/calendar/") || id.includes("/src/infra/") || id.includes("/src/compliance/") || id.includes("/src/secops/") || id.includes("/src/agents/") || (id.includes("/src/monitoring/") && !id.endsWith(EAGER_MONITORING))
   || id.includes("/src/features/kubernetes/KubernetesTab"));
 if (strayInHub.length) errors.push("app modules in the hub: " + strayInHub.join(", "));
 

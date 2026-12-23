@@ -7,6 +7,7 @@ import { ChangedNotice, GoneNotice, isChanged, isGone } from "../api/Changed";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
+import { composeCommand, useHubApps } from "../features/shell/hubApps";
 import h from "../features/settings/HubSettings.module.css";
 import c from "./Connect.module.css";
 import { HelpTip } from "../features/chrome/HelpTip";
@@ -90,6 +91,21 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
   </fieldset>;
 }
 
+/** The first way in: run the agent on the server inside OmniKrux, once the agent terminal container is on. */
+function RunInside() {
+  const apps = useHubApps();
+  const running = apps.data?.apps.some((a) => a.id === "agents" && a.state === "running");
+  const cmd = composeCommand("agents");
+  return <SettingsCard>
+    <div className={pg.row}>
+      <div><strong>Run it inside OmniKrux</strong>
+        <p className={x.sub}>{running ? "Claude Code or Codex runs on the server, in a terminal only you can use. No setup on your own computer." : "The agent terminal is off. Turn it on next to your OmniKrux install with this command:"}</p>
+        {!running && <code>{cmd}</code>}</div>
+      {running ? <button type="button" className={pg.save} onClick={() => { location.hash = "#/agents"; }}>Open</button> : <CopyButton text={cmd} />}
+    </div>
+  </SettingsCard>;
+}
+
 export function Connect() {
   const qc = useQueryClient(), [ask, sheet] = useConfirm(), me = useMe().data;
   const viewer = !APPS.some(([a]) => canDo(me?.grants ?? [], a, "operator"));
@@ -127,6 +143,7 @@ export function Connect() {
   const guide = made && setup(made.client, url, made.token);
 
   return <SettingsSection id="as-connect" title="Connect your own agent" hint={<>Use an AI agent you already have, such as Claude Code or Codex. It keeps your role's limits, and what it prepares waits for your review here. Up to 10 agents. Check your AI provider's terms for how your plan may be used.</>}>
+    <RunInside />
     <SettingsCard footer={guide ? undefined : <><span className={pg.status}>{list.isSuccess && mine.length === 0 ? "No agent is connected." : ""}</span><button type="submit" className={pg.save} form="as-connect-form" disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button></>}>
       {guide ? <div role="status">
         <p><strong>Copy it now. The token is shown this once.</strong> {guide.where}</p>

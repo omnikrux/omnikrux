@@ -16,9 +16,9 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 # Each image gets its own UI bundle from dist/<app>/. shortcut: until the UI is split into
-# dist/{hub,kubernetes,monitoring,email,calendar,infra,compliance,secops,assistant}/ (X4), the hub serves the whole build and the apps none.
+# dist/{hub,kubernetes,monitoring,email,calendar,infra,compliance,secops,assistant,agents}/ (X4), the hub serves the whole build and the apps none.
 RUN set -eu; mkdir /ui; \
-    for app in hub kubernetes monitoring email calendar infra compliance secops assistant; do \
+    for app in hub kubernetes monitoring email calendar infra compliance secops assistant agents; do \
         if [ -d "dist/$app" ]; then cp -r "dist/$app" "/ui/$app"; else mkdir "/ui/$app"; fi; \
     done; \
     if [ ! -d dist/hub ]; then rm -rf /ui/hub && cp -r dist /ui/hub; fi
@@ -352,6 +352,7 @@ COPY --exclude=hub --exclude=kubernetes --exclude=monitoring --exclude=email --e
     --exclude=watch --exclude=stream_sessions.py --exclude=kube/source.py \
     --exclude=agents/server.py --exclude=agents/home.py \
     backend/omnikrux ./omnikrux
+COPY --from=frontend /ui/agents /app/static
 LABEL org.opencontainers.image.title="omnikrux-agents" \
       org.opencontainers.image.description="OmniKrux agent terminal app"
 # Bytecode at build time: the root filesystem is read-only at run time.

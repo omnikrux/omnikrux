@@ -21,7 +21,15 @@ from pydantic import BaseModel, Field
 from starlette.requests import HTTPConnection
 
 from omnikrux.agents.shell import Shell, ShellRefused, ShellUnreachable
-from omnikrux.appkit import AppIdentity, HubClient, RemoteAudit, heartbeat, own_url, secure_app
+from omnikrux.appkit import (
+    AppIdentity,
+    HubClient,
+    RemoteAudit,
+    heartbeat,
+    mount_ui,
+    own_url,
+    secure_app,
+)
 from omnikrux.audit.store import AppAuditEntry, AuditUnavailable, no_audit_message
 from omnikrux.config import Settings, load_settings
 from omnikrux.exec.session import BROWSER_GONE, CLOSE_SECONDS, ExecBridge
@@ -390,6 +398,7 @@ def create_app(
     secure_app(app, settings)
     app.add_exception_handler(AuditUnavailable, no_audit)
     app.include_router(router)
+    mount_ui(app, me.id, settings.static_dir)
     return app
 
 
