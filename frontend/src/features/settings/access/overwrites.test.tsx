@@ -125,4 +125,16 @@ describe("Assistant connections", () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1][2]).toMatchObject({ version: "c2", groups: ["read:email", "read:kubernetes", "read:monitoring"] });
   });
+  it("says so when the agent was deleted by someone else, and keeps the page as it is", async () => {
+    grantsFixture.current = [{ role: "admin", app: "assistant", scope: null }];
+    serve({ "/api/hub/me": { setup: "done", user: { id: "u" }, grants: [{ role: "admin", app: "assistant", scope: null }], sso: {} }, "/api/assistant/providers": { personal_keys: false, providers: [] },
+      "/api/assistant/settings": { personal_keys: false, team_instructions: "", retention_days: 0, version: "a" }, "/api/assistant/me": { instructions: "" },
+      "/api/assistant/connections": [{ token_id: "t1", client: "Agent", groups: [], version: "c1" }],
+      "/api/hub/my-tokens": [{ id: "t1", name: "Laptop", expires_at: "2999-01-01T00:00:00Z", revoked_at: null, last_used_at: null, grants: [{ app: "assistant" }] }],
+      "/api/assistant/usage": { month: "2026-12", usage: [] }, "/api/hub/apps": { apps: [] },
+      "PUT /api/assistant/connections/t1": () => new Response(JSON.stringify({ detail: { code: "gone", message: "This was deleted by someone else." } }), { status: 404 }) });
+    mount(<SignedIn.Provider value={null}><AssistantSettings /></SignedIn.Provider>);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Read Monitoring/ }));
+    expect(await screen.findByText(/deleted by someone else. Your text is still here/)).toBeTruthy();
+  });
 });

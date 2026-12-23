@@ -391,7 +391,7 @@ it("a refused share keeps the typed list, and Save mine sends the stamp of a fre
   await waitFor(() => expect(within(pick).getAllByRole("option").length).toBe(3));
   await user.selectOptions(pick, "user:u-bo");
   await user.click(within(drawer).getByRole("button", { name: "Add" }));
-  live = account({ version: "s2", shared_with: [{ kind: "group", id: "ops", name: "ops" }] as Account["shared_with"] }); // a colleague shared with ops meanwhile
+  live = account({ version: "s2", shared_with: [{ kind: "group", id: "ops" }] }); // a colleague shared with ops meanwhile
   await user.click(within(drawer).getByRole("button", { name: "Save sharing" }));
   expect(await within(drawer).findByText(/changed by someone else/)).toBeTruthy();
   expect(JSON.parse(String(calls(f, "PUT /accounts/acc_1/shares")[0][1]!.body))).toEqual({ shared_with: [{ kind: "user", id: "u-bo" }], version: "s1" });

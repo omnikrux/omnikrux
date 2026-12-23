@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getAccountPeople, getAccounts, handOverAccount, HubError, putShares, words, type Account, type Share } from "./api/hubAccounts";
-import { ChangedNotice, isChanged } from "../../api/Changed";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../../api/Changed";
 import { Drawer } from "./Drawer";
 import s from "./HubSettings.module.css";
 
@@ -48,7 +48,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
   /** A finished fresh read, never an old copy; says so when it cannot be had or the account is gone. */
   async function fresh(): Promise<Account[]> {
     const now = (await getAccounts()).filter(a => accounts.some(x => x.id === a.id));
-    if (now.length < accounts.length) throw new HubError(404, "This was deleted by someone else. Your list is still here, copy it if you need it.");
+    if (now.length < accounts.length) throw new HubError(404, "Deleted");
     return now;
   }
   async function loadSaved() {
@@ -104,6 +104,7 @@ export function ShareDrawer({ accounts, onClose, onChanged }: { accounts: Accoun
       {target && !sure && <button type="button" className={s.btn} onClick={() => setSure(true)}>Hand over</button>}
       {target && sure && <p className={s.note}>Hand {account.address} over to {target.name}? <button type="button" className={s.primary} disabled={busy} autoFocus onClick={() => void run(() => handOver(target.id))}>Hand over to {target.name}</button></p>}
     </div>
-    {error !== null && !isChanged(error) && <p className={s.err} role="alert">{words(error)}</p>}
+    <GoneNotice on={isGone(error)} onClose={onClose} />
+    {error !== null && !isChanged(error) && !isGone(error) && <p className={s.err} role="alert">{words(error)}</p>}
   </Drawer>;
 }

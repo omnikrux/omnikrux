@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { addChannel, getAccounts, patchChannel, testDraftChannel, words, type Channel, type ChannelBody, type ChannelKind, type ChannelResult } from "./api/hubAccounts";
+import { GoneNotice, isGone } from "../../api/Changed";
 import s from "./HubSettings.module.css";
 
 type Kind = Exclude<ChannelKind, "omnikrux">;
@@ -26,6 +27,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ChannelResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gone, setGone] = useState(false);
   const accounts = useQuery({ queryKey: ["hub", "accounts"], queryFn: getAccounts, retry: false, enabled: kind === "email" });
   const senders = (accounts.data ?? []).filter(a => a.needs.includes("mail.send"));
 
@@ -52,7 +54,7 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
         await patchChannel(channel.id, { ...(b.name !== channel.name ? { name: b.name } : {}), settings, secrets: b.secrets });
       } else await addChannel(b);
       onDone();
-    } catch (err) { setError(words(err)); } finally { setBusy(false); }
+    } catch (err) { setGone(!!channel && isGone(err)); setError(words(err)); } finally { setBusy(false); }
   }
   async function test() {
     setError(null); setResult(null); setBusy(true);
@@ -61,7 +63,8 @@ export function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: ()
   const set = (key: string, v: string) => setValues(old => ({ ...old, [key]: v }));
 
   return <form className={s.form} onSubmit={save} onChange={() => { setError(null); setResult(null); }}>
-    {error && <p className={s.err} role="alert">{error}</p>}
+    <GoneNotice on={gone} onClose={onDone} />
+    {error && !gone && <p className={s.err} role="alert">{error}</p>}
     <label className={s.field}>Kind
       <select value={kind} disabled={!!channel} onChange={e => { setKind(e.target.value as Kind); setValues(e.target.value === "ntfy" ? NTFY_DEFAULT : {}); setResult(null); }}>
         {(Object.keys(FIELDS) as Kind[]).map(k => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}

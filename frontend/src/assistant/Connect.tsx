@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe } from "../api/session";
 import { canDo } from "../api/useCan";
-import { deleteEmpty, failure, getJson, HttpError, postJson, putJson } from "../api/http";
-import { ChangedNotice, isChanged } from "../api/Changed";
+import { deleteEmpty, failure, getJson, postJson, putJson } from "../api/http";
+import { ChangedNotice, GoneNotice, isChanged, isGone } from "../api/Changed";
 import { CopyButton } from "../features/inspector/CopyButton";
 import { ago } from "../features/shell/NoticeBell";
 import { useConfirm } from "../features/shell/ReviewSheet";
@@ -51,8 +51,7 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
       await putJson(url, { client: from?.client ?? name, groups: flipped(from?.groups ?? STARTING, key, on), ...(from?.version ? { version: from.version } : {}) });
       await qc.invalidateQueries({ queryKey: ["assistant", "connections"] });
     } catch (e) {
-      // deleted by someone else: the server says so (404 gone), the row goes away at the next read
-      setProblem(e instanceof HttpError && e.status === 404 && e.code === "gone" ? new Error("This was deleted by someone else. Your change was not saved.") : e);
+      setProblem(e); // a 404 means someone else deleted it: the row goes away at the next read
     }
     setBusy(false);
   }
@@ -67,7 +66,8 @@ function Switches({ id, name, conn, viewer }: { id: string; name: string; conn?:
   return <fieldset ref={set} className={c.set}><legend>What {name} may do</legend>
     {APPS.map(([a, l]) => box(`read:${a}`, `Read ${l}`))}
     {box("changes", "Prepare changes", viewer, viewer ? "Your role only reads, so an agent cannot prepare changes for you." : undefined)}
-    {!!problem && !isChanged(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
+    <GoneNotice on={isGone(problem)} />
+    {!!problem && !isChanged(problem) && !isGone(problem) && <p role="alert" className={h.err}>{failure(problem)}</p>}
     <ChangedNotice error={problem} busy={busy} onLoad={() => void loadSaved()} onKeep={() => void keepMine()} />
   </fieldset>;
 }
