@@ -30,7 +30,7 @@ async def _find(request: Request, task_id: str, session) -> Task:
     who = identity_of(request)
     task = await session.get(Task, task_id)
     if task is not None:
-        await backfill(request.app.state, session, [task])
+        await backfill(request.app.state, session, [task], all_rows=False)
     if task is None or not (can(who, "compliance", "viewer") or mine_task(task, who)):
         raise fail(404, "no_task", "There is no such task.")
     return task

@@ -574,7 +574,7 @@ async def latest_fix(session, finding_id: str) -> Fix | None:
     return (await session.scalars(query.limit(1))).first()
 
 
-async def found_of(session, f: Finding, hide: bool) -> dict:
+async def found_of(session, f: Finding, hide: bool, evidence: str) -> dict:
     """What was found, always in words: a detection's real event as named fields (the ones a
     Viewer may not read are marked as hidden, not dropped), else the check's own evidence."""
     d = (
@@ -588,8 +588,8 @@ async def found_of(session, f: Finding, hide: bool) -> dict:
                 for k, v in d.fields.items()]  # fmt: skip
         if rows:
             return {"kind": "event", "fields": rows, "time": iso(d.time), "rule": d.rule_id}
-    if f.evidence.strip():
-        return {"kind": "text", "text": f.evidence}
+    if evidence.strip():
+        return {"kind": "text", "text": evidence}
     return {
         "kind": "none",
         "text": "This check keeps no more detail than the title and place above.",
@@ -599,7 +599,7 @@ async def found_of(session, f: Finding, hide: bool) -> dict:
 async def full_finding(session, f: Finding, hide: bool = False) -> dict:
     fix = await latest_fix(session, f.id)
     out = finding_out(f, await session.get(Repo, f.repo_id), fix, True, hide)
-    return out | {"found": await found_of(session, f, hide)}
+    return out | {"found": await found_of(session, f, hide, out["evidence"])}
 
 
 @router.get("/identity")

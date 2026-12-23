@@ -29,7 +29,9 @@ async def resolve(hub: Any, owner_id: str | None) -> tuple[str | None, str | Non
         return None, None
     for person in await people(hub):
         if person["id"] == owner_id:
-            return owner_id, person["name"] or person["email"] or "Unnamed person"
+            name = person["name"]
+            # an SSO name that is only the address must not leave as a name
+            return owner_id, "Unnamed person" if not name or name == person["email"] else name
     raise _fail(422, "unknown_owner", "That person is not in OmniKrux. Pick one from the list.")
 
 
@@ -44,7 +46,7 @@ def match(text: str | None, everyone: list[dict]) -> dict | None:
     return found[0] if len(found) == 1 else None
 
 
-async def backfill(state: Any, session: Any, rows: list) -> None:
+async def backfill(state: Any, session: Any, rows: list, *, all_rows: bool = True) -> None:
     """Give each row with a typed `owner` and no `owner_id` the person it exactly names, once.
     A row nobody matches keeps its text and shows as "not a person in OmniKrux"."""
     loose = [r for r in rows if (r.owner or "").strip() and not r.owner_id]
@@ -58,4 +60,4 @@ async def backfill(state: Any, session: Any, rows: list) -> None:
         if person := match(row.owner, everyone):
             row.owner_id, row.owner = person["id"], person["name"] or row.owner
     await session.commit()
-    state.owners_matched = True
+    state.owners_matched = all_rows  # one task read says nothing about the others

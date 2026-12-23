@@ -919,7 +919,7 @@ async def team(request: Request) -> dict[str, Any]:
     signed-in person. Only an administrator's list carries emails, and only as a fallback name."""
     admin = can(identity_of(request), HUB_APP, "admin")
     return {"people": [
-        {"id": u["id"], "name": u["name"] or (u["email"] if admin else None) or "Unnamed person"}
+        {"id": u["id"], "name": (u["name"] if u["name"] != u["email"] or admin else None) or (u["email"] if admin else None) or "Unnamed person"}
         for u in await _people(request).users() if u["kind"] != "removed"
     ]}  # fmt: skip
 
