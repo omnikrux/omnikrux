@@ -84,6 +84,7 @@ from omnikrux.monitoring.dashboards.writes import (
     NOT_SAVED,
     READ_ONLY,  # noqa: F401 (other modules write dashboards with it: `alerts/api.py`)
     AlongWithSave,
+    Owner,
     SyncFailed,
     check_document,
     check_notify,  # noqa: F401 (as READ_ONLY)
@@ -553,15 +554,12 @@ def _apply_defaults(spec: dict, defaults: dict[str, str | list[str]] | None) -> 
             variable["default"] = list(value)
 
 
-@router.post("/dashboards/copy", status_code=201, openapi_extra=_schema(DashboardCopyIn))
-async def copy_dashboard(request: Request) -> DashboardOut:
-    """A copy of a dashboard for any owner, with the sources that owner can't use set to its own
-    first source of the type (`null`). In a project that links several Prometheus sources, each
-    `null` Prometheus query and variable then names the one a read proved holds its metrics
-    (`fill_prometheus_ids`); a copy of a ready-made view keeps the view's Prometheus only where a
-    read proved it holds the view's metrics."""
-    services = _services(request)
-    body = await _body(request, DashboardCopyIn)
+async def copy_document(
+    services: MonitoringServices, body: DashboardCopyIn
+) -> tuple[Owner, dict, str, ReadyOrigin | None]:
+    """The checks and the work of `POST /dashboards/copy` before it stores anything: the owner,
+    the copy's document (title set), the source's title and what a ready-made view leaves as its
+    origin. The assistant's plan step calls this too."""
     ready = parse_ready_id(body.from_id)
     remembered: ReadyOrigin | None = None
     if ready is not None:
@@ -600,11 +598,24 @@ async def copy_dashboard(request: Request) -> DashboardOut:
         if isinstance(panel, dict):
             panel["alert"] = None  # an alert is its panel's alone: a copy starts without one
     _apply_defaults(adapted, body.defaults)
+    return owner, adapted | {"title": title}, source_title, remembered
+
+
+@router.post("/dashboards/copy", status_code=201, openapi_extra=_schema(DashboardCopyIn))
+async def copy_dashboard(request: Request) -> DashboardOut:
+    """A copy of a dashboard for any owner, with the sources that owner can't use set to its own
+    first source of the type (`null`). In a project that links several Prometheus sources, each
+    `null` Prometheus query and variable then names the one a read proved holds its metrics
+    (`fill_prometheus_ids`); a copy of a ready-made view keeps the view's Prometheus only where a
+    read proved it holds the view's metrics."""
+    services = _services(request)
+    body = await _body(request, DashboardCopyIn)
+    owner, spec, source_title, remembered = await copy_document(services, body)
     created, changes = await create_dashboard_audited(
         request,
         owner_kind=owner.kind,
         owner_id=owner.id,
-        spec=adapted | {"title": title},
+        spec=spec,
         origin="copied",
         copied_from=source_title,
         ready=remembered,

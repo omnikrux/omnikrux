@@ -26,6 +26,13 @@ OPERATOR = frozenset(
         ("POST", "/alerts/rules/plan"),
         ("POST", "/alerts/rules/{id}/plan"),
         ("POST", "/alerts/silences/plan"),
+        ("POST", "/dashboards/{from_id}/copy/plan"),
+        ("POST", "/dashboards/{id}/versions/{v}/restore/plan"),
+        ("POST", "/dashboards/{id}/delete/plan"),
+        ("POST", "/alerts/rules/{id}/pause/plan"),
+        ("POST", "/alerts/rules/{id}/resume/plan"),
+        ("POST", "/alerts/rules/{id}/delete/plan"),
+        ("POST", "/alerts/silences/{kind}/{id}/end/plan"),
         ("PUT", "/dashboards/{id}"),
         ("DELETE", "/dashboards/{id}"),
         ("POST", "/dashboards/{id}/versions/{v}/restore"),
@@ -47,7 +54,9 @@ OPERATOR = frozenset(
     )
 )
 # Reads that probe a cluster for tools: part of setup.
-ADMIN_READS = frozenset({("GET", _API + "/discovery/{cluster_id}")})
+ADMIN_READS = frozenset(
+    {("GET", _API + "/discovery/{cluster_id}"), ("GET", _API + "/assistant/pod-data/{cluster_id}")}
+)
 
 
 def role_for(method: str, path: str) -> str:
