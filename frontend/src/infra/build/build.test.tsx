@@ -8,6 +8,7 @@ import { StatusBadge } from "./Environments";
 import { admin, grantsFixture } from "../../test/grants";
 import { CloudSettings, nextText } from "../CloudSettings";
 import { changedLines, connect, remove, rename } from "./model";
+import Form from "./Form";
 
 const iso = (minAgo = 1) => new Date(Date.now() - minAgo * 60_000).toISOString();
 const def = (key: string, type: Definition["type"], core: Definition["core"] = {}, links: Definition["links"] = []): Definition =>
@@ -1004,6 +1005,15 @@ describe("templates", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /Save template with/ }));
     expect(await within(dialog).findByText("A template named Shop already exists.")).toBeTruthy();
     expect(sent("POST", "/api/infra/environments/e1/template")[0].body.params).toEqual([{ key: "orders-db", path: "core.size" }]);
+  });
+
+  it("shows a subnet error beside its own field and ties it to the field (X121)", () => {
+    const net = def("orders-net", "network", { cidr: "10.0.0.0/16", subnets: [{ name: "a", cidr: "nope", zone: "" }] });
+    render(<Form def={net} defs={[net]} before={undefined} env={environment()} onChange={() => {}} onRename={() => {}} onDelete={() => {}}
+      problems={[{ key: "orders-net", field: "core.subnets.0.cidr", message: "Use an address range such as 10.0.1.0/24." }]} />);
+    const field = screen.getByLabelText("Address range", { selector: "input[aria-invalid=true]" });
+    const hint = screen.getByText("Use an address range such as 10.0.1.0/24.");
+    expect(field.getAttribute("aria-describedby")).toBe(hint.id);
   });
 
 });

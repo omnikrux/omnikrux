@@ -72,7 +72,7 @@ export const useColumns = (type: string | undefined) => useQuery({
   queryFn: () => getJson<TypeRows>(`${BASE}/inventory/${encodeURIComponent(type!)}?limit=1`),
 });
 export const useInspected = (id: string) => useQuery({ queryKey: ["infra", "resource", id], queryFn: () => getJson<Inspected>(`${BASE}/resources/${encodeURIComponent(id)}`), refetchInterval: 60_000 });
-export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000, enabled: useCan("infra", "viewer") });
+export const useCoverage = (account: string) => useQuery({ queryKey: ["infra", "coverage", account], queryFn: () => getJson<Coverage>(`${BASE}/coverage${query({ account })}`), refetchInterval: 60_000, staleTime: 5_000, enabled: useCan("infra", "viewer") }); // staleTime: the header and the home both ask, so the second one does not ask again
 /** The brief: every 2 seconds while a scan runs. */
 export const useScan = (account: string) => useQuery({
   queryKey: ["infra", "scan", account], queryFn: () => getJson<Scan>(`${BASE}/scan${query({ account })}`), enabled: useCan("infra", "viewer"),

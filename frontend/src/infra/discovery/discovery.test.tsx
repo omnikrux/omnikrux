@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import InfraApp from "../InfraApp";
 import { cellText, valueOf } from "./cells";
 import { FOLD } from "./MapView";
+import { missedReads } from "./api";
 
 const iso = (min = 1) => new Date(Date.now() - min * 60_000).toISOString();
 const account = (over: object = {}) => ({
@@ -281,4 +282,12 @@ describe("Cloud discovery", () => {
 it("tells rows with the same name apart by the end of the native id, or the scope", () => {
   expect(shortId({ native_id: "sg-0abc", name: "default", scope: "111" })).toBe("sg-0abc");
   expect(shortId({ native_id: "/subscriptions/x/networkSecurityGroups/default", name: "default", scope: "rg-web" })).toBe("rg-web");
+});
+
+describe("missedReads (X121)", () => {
+  it("counts failed and denied reads only, and is 0 with no account", () => {
+    const svc = (status: string) => ({ status }) as never;
+    expect(missedReads({ services: [svc("ok"), svc("failed"), svc("denied"), svc("partial")] } as never)).toBe(2);
+    expect(missedReads(undefined)).toBe(0);
+  });
 });
