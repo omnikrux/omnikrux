@@ -6,7 +6,7 @@ import { acceptRisk, addTask, applyFix, attest, endRisk, runScan, turnOn, remind
 import { Across } from "../design/Across";
 import { Cards, DoNext, issueId, issueLink, nextBlockers, openIssue } from "./Readiness";
 import s from "./Compliance.module.css";
-import { OwnerPicker } from "../features/people/OwnerPicker";
+import { madeBy, OwnerPicker } from "../features/people/OwnerPicker";
 
 export const controlHash = (id: string) => `#/compliance/controls/${encodeURIComponent(id)}`;
 const scanHash = (id: string) => `#/compliance/scans/${encodeURIComponent(id)}`;
@@ -176,8 +176,8 @@ function IssueRow({ issue: i, group }: { issue: Issue; group: Group }) {
           <Across from="compliance" object={shown && i.target ? { kind: "cluster", cluster: i.target } : null} />
           {fix.steps.length > 0 && <ol>{fix.steps.map(step => <li key={step}>{step}</li>)}</ol>}
           {fix.kind !== "apply" && fix.link && <p><a href={fix.link.href}>{fix.link.label}</a></p>}
-          {i.risk && <p className={s.hint}>Accepted by {i.risk.created_by} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
-          {i.task && <p className={s.hint}>Task made by {i.task.created_by}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
+          {i.risk && <p className={s.hint}>Accepted by {madeBy(i.risk.created_by)} until {day(i.risk.expires)}, owner {i.risk.owner}: {i.risk.reason}</p>}
+          {i.task && <p className={s.hint}>Task made by {madeBy(i.task.created_by)}{i.task.owner ? `, owner ${i.task.owner}` : ""}.</p>}
           {fix.kind === "apply" && admin && !i.risk && <Apply fix={fix} found={i.found} />}
           {fix.kind === "apply" && !admin && !i.risk && <div className={s.act}><Denied label={`${fix.label}…`} need="admin" primary /></div>}
           {operator && i.task?.owner && <AskOwner task={i.task} />}
@@ -260,7 +260,7 @@ function RiskRow({ risk: r }: { risk: ProcessView["risks"][number] }) {
   const [asked, setAsked] = useState(false);
   return (
     <li className={s.risk}>
-      <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {r.created_by} on {when(r.created_at)}.{r.ended_at && ` Ended by ${r.ended_by} on ${when(r.ended_at)}.`}</span></div>
+      <div><b>{r.title}</b><p>{r.reason}</p><span className={s.hint}>Owner {r.owner}. Accepted by {madeBy(r.created_by)} on {when(r.created_at)}.{r.ended_at && ` Ended by ${madeBy(r.ended_by)} on ${when(r.ended_at)}.`}</span></div>
       <span className={s.badge} data-g={r.active ? "risk" : undefined}>{r.active ? `Until ${day(r.expires)}` : r.ended_at ? "Ended" : "Expired"}</span>
       {admin && r.active && <button type="button" className={s.btn} onClick={() => { end.reset(); setAsked(true); }}>End</button>}
       {asked && r.active && <ReviewSheet title={`End the accepted risk "${r.title}"?`} busy={end.isPending} confirmLabel="End it" cancelLabel="Keep it" danger

@@ -38,3 +38,11 @@ export function OwnerPicker({ name, label = "Owner", optional = false, id, curre
     </label>
   );
 }
+
+/** Who made something, in words: what OmniKrux does by itself says so, never "local" or "system" (X158). A person stays as recorded. */
+export function madeBy(actor: string | null | undefined): string {
+  if (!actor) return "OmniKrux itself";
+  if (actor === "system" || actor === "OmniKrux") return "OmniKrux itself";
+  if (actor === "local") return "the local user";
+  return actor.replace(/ \((password|break-glass)\)$/, "");
+}

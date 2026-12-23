@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { HttpError, failure } from "../api/http";
 import { useCan } from "../api/useCan";
-import { OwnerPicker } from "../features/people/OwnerPicker";
+import { madeBy, OwnerPicker } from "../features/people/OwnerPicker";
 import { editTask, useChange, useTask, type TaskView } from "./api";
 import s from "./Compliance.module.css";
 import { AskOwner, AttestForm, controlHash, day, Failed, field, when } from "./Process";
@@ -45,7 +45,7 @@ function Task({ view, crumb, operator, viewer }: { view: TaskView; crumb: React.
         {issue && !done && <div><dt>Why it matters</dt><dd>{issue.status === "fail" ? "The check fails until this is fixed, so the control it covers is not met." : "The check could not be read, so the control it covers cannot be shown."}</dd></div>}
         {fix.length > 0 && <div><dt>How to fix it</dt><dd>{fix.map((x, i) => <span key={i}>{x}{"\n"}</span>)}</dd></div>}
         {task.note && <div><dt>Note</dt><dd>{task.note}</dd></div>}
-        <div><dt>Made</dt><dd>By {task.created_by} on {when(task.created_at)}.</dd></div>
+        <div><dt>Made</dt><dd>By {madeBy(task.created_by)} on {when(task.created_at)}.</dd></div>
         {task.reminded_at && <div><dt>Reminders</dt><dd>Last asked {when(task.reminded_at)}.</dd></div>}
         {done && <div><dt>Finished</dt><dd>By {task.done_by} on {when(task.done_at!)}.</dd></div>}
       </dl>
