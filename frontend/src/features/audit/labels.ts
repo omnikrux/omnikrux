@@ -189,6 +189,7 @@ export const ACTION_LABELS: readonly (readonly [action: string, label: string])[
   ["compliance_evidence_download", "Downloaded evidence"],
   ["compliance_evidence_delete", "Deleted evidence"],
   ["compliance_task_remind", "Asked a task owner"],
+  ["compliance_task_edit", "Changed a task"],
   ["compliance_export", "Exported compliance evidence"],
   ["compliance_access_link", "Linked an access identity"],
   ["compliance_access_unlink", "Undid an access identity link"],

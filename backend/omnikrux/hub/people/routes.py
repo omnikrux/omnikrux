@@ -913,6 +913,17 @@ async def list_people(request: Request) -> dict[str, Any]:
     return {"users": users, "grants": await people.grants()}
 
 
+@router.get("/api/hub/team")
+async def team(request: Request) -> dict[str, Any]:
+    """Who a task or a finding can be given to: id and name of everyone not removed, for any
+    signed-in person. Only an administrator's list carries emails, and only as a fallback name."""
+    admin = can(identity_of(request), HUB_APP, "admin")
+    return {"people": [
+        {"id": u["id"], "name": u["name"] or (u["email"] if admin else None) or "Unnamed person"}
+        for u in await _people(request).users() if u["kind"] != "removed"
+    ]}  # fmt: skip
+
+
 def _admins(users: list[dict[str, Any]], grants: list[dict[str, Any]]) -> set[str]:
     """Who signs in as Admin on OmniKrux, through their own grant or a group's."""
     held = [g for g in grants if g["app"] == HUB_APP and g["role"] == "admin"]

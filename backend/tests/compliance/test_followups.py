@@ -124,7 +124,7 @@ async def test_an_owner_is_asked_once_a_day_and_reminded_of_a_late_task(comp, ap
     wanted = {
         "check": issue["check"],
         "target": issue["target"],
-        "owner": "Sam",
+        "owner_id": "u-bob",
         "due": "2026-12-20",
     }
     made = (await admin.post(f"{API}/tasks", json=wanted)).json()
@@ -135,14 +135,14 @@ async def test_an_owner_is_asked_once_a_day_and_reminded_of_a_late_task(comp, ap
     assert (await viewer.post(ask)).status_code == 403
     assert (await admin.post(ask)).json()["reminded_at"]
     assert (await admin.post(ask)).status_code == 409
-    assert "Sam" in comp.hub.notices[-1]["title"]
+    assert "Bob Builder" in comp.hub.notices[-1]["title"]
     clock(comp, NOW + timedelta(days=1))
     assert (await admin.post(ask)).status_code == 200
     comp.hub.notices.clear()
     clock(comp, NOW + timedelta(days=7))
     await reminders.remind(state)
     assert [n["title"] for n in comp.hub.notices] == [
-        "Reminder: 1 person has a policy to accept or a task past due: Sam"
+        "Reminder: 1 person has a policy to accept or a task past due: Bob Builder"
     ]
 
 
