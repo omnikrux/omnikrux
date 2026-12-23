@@ -1,6 +1,7 @@
 /** The ISMS core: policies, the company's records, the Statement of Applicability, uploaded
  * evidence, audit periods with their coverage and export, and each person's own tasks. */
 import { Fragment, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { ChangedNotice, isChanged } from "../api/Changed";
 import { failure } from "../api/http";
 import { useCan } from "../api/useCan";
 import { ReviewSheet } from "../features/shell/ReviewSheet";
@@ -24,20 +25,26 @@ export const ISO_THEMES: Record<string, string> = { "5": "Organisation", "6": "P
 
 export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: RecordKind; record?: Rec; fixed?: Record<string, string>; done?: () => void; extra?: ReactNode }) {
   const save = useIsmsChange(saveRecord);
-  // The fields start again when the record changes, unless someone has typed: then they choose.
-  const [shownAt, setShownAt] = useState(record?.updated_at);
-  const dirty = useRef(false);
-  const stale = record?.updated_at !== shownAt;
-  useEffect(() => { if (stale && !dirty.current) setShownAt(record?.updated_at); }, [stale, record?.updated_at]);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    save.mutate({ kind: kind.id, id: record?.id, fields: { ...fields(form), ...fixed } }, { onSuccess: () => { dirty.current = false; if (!record) form.reset(); done?.(); } });
+  // The fields start again when the record changes, unless someone has typed. The stamp sent is
+  // the one the form was opened from, so a refresh behind a typed form can not move it forward.
+  const [shownAt, setShownAt] = useState(record?.version);
+  const [stamp, setStamp] = useState(record?.version);
+  const [epoch, setEpoch] = useState(0); // the fields start again from the saved ones when this changes
+  const edits = useRef(0); // typed since the form started
+  const clean = useRef(0); // the edits already saved
+  const form = useRef<HTMLFormElement>(null);
+  const show = (v?: string) => { setShownAt(v); setStamp(v); setEpoch(n => n + 1); };
+  useEffect(() => { if (record?.version !== shownAt && edits.current === clean.current) show(record?.version); }, [record?.version, shownAt]);
+  const send = (f: HTMLFormElement, version?: string) => {
+    const at = edits.current;
+    save.mutate({ kind: kind.id, id: record?.id, fields: { ...fields(f), ...fixed }, version }, { onSuccess: r => { clean.current = at; setStamp(r.version); if (!record) f.reset(); done?.(); } });
   };
+  // A form opened before its record existed must not write over one a colleague made since: "" never matches.
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); send(e.currentTarget, record || stamp ? stamp ?? "" : undefined); };
   return (
-    <form className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { dirty.current = true; }}>
+    <form ref={form} className={s.form} aria-label={record ? `Change ${record.fields.title}` : `Add to ${kind.title}`} onSubmit={submit} onChange={() => { edits.current++; }}>
       {!record && <p className={s.formhead}>Add to {kind.title}</p>}
-      <Fragment key={shownAt}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
+      <Fragment key={epoch}>{kind.fields.filter(f => !(f.name in fixed)).map(f => {
         const common = { name: f.name, required: f.required, defaultValue: record?.fields[f.name] ?? "" };
         return (
           <label key={f.name} className={f.type === "long" || f.name === "title" ? s.wide : undefined}>{f.label}
@@ -47,13 +54,15 @@ export function RecordForm({ kind, record, fixed = {}, done, extra }: { kind: Re
           </label>
         );
       })}</Fragment>
-      {stale && dirty.current && <span className={s.hint} role="status">This record changed. <button type="button" className={s.btn} onClick={() => { dirty.current = false; setShownAt(record?.updated_at); }}>Reload it</button></span>}
+      <ChangedNotice error={save.error} busy={save.isPending}
+        onLoad={() => { clean.current = edits.current; show(record?.version); save.reset(); }}
+        onKeep={() => { if (form.current?.reportValidity()) send(form.current, record?.version); }} />
       <div className={s.actions}>
         <button className={`${s.btn} ${s.primary}`} disabled={save.isPending}>{record ? "Save" : "Add"}</button>
         {record && save.isSuccess && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
         {extra}
       </div>
-      <Failed error={save.error} />
+      <Failed error={isChanged(save.error) ? null : save.error} />
     </form>
   );
 }
@@ -307,13 +316,29 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
   const row = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (open) row.current?.scrollIntoView?.(); }, [open]);
   const [dirty, setDirty] = useState(false);
+  const edits = useRef(0); // typed since the form started, so text typed while a save runs stays unsaved
+  const formEl = useRef<HTMLFormElement>(null);
+  const [frozen, setFrozen] = useState<{ draft: string; stamp: string }>(); // the draft the publish sheet shows
+  // The stamp the form was opened from: a refresh behind typed text does not move it.
+  const [seen, setSeen] = useState(p.stamp);
+  const [epoch, setEpoch] = useState(0); // the form starts again from the saved text when this changes
+  const [shownAt, setShownAt] = useState(p.stamp); // the list's stamp the form last started from, apart from the one sent
+  const show = () => { setSeen(p.stamp); setShownAt(p.stamp); setEpoch(n => n + 1); };
+  useEffect(() => { if (!dirty && p.stamp !== shownAt) show(); }, [dirty, p.stamp, shownAt]);
+  const send = (f: HTMLFormElement, stamp: string) => {
+    const at = edits.current;
+    const d = new FormData(f);
+    const get = (k: string) => String(d.get(k) ?? "").trim();
+    const named = own ? { title: get("title"), controls: d.getAll("controls").map(String) } : {};
+    save.mutate({ id: p.id, stamp, ...named, draft: get("draft"), owner: get("owner") || null, review_due: get("review_due") || null }, { onSuccess: r => { setDirty(edits.current !== at); setSeen(r.stamp); } });
+  };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     publish.reset();
     setAsked(undefined);
-    const named = own ? { title: field(e, "title"), controls: picked(e) } : {};
-    save.mutate({ id: p.id, ...named, draft: field(e, "draft"), owner: field(e, "owner") || null, review_due: field(e, "review_due") || null }, { onSuccess: () => setDirty(false) });
+    send(e.currentTarget, seen);
   };
+  const changed = save.error ?? publish.error;
   return (
     <li>
       <details ref={row} className={s.issue} open={open}>
@@ -326,29 +351,32 @@ function PolicyRow({ policy: p, people, open }: { policy: Policy; people: number
           <ControlLinks ids={p.controls} />
           {p.version > 0 && <p className={s.hint}>Version {p.version}, published {when(p.published_at!)} by {p.published_by}.</p>}
           {operator ? (
-            <form className={s.form} aria-label={p.title} onSubmit={submit} onChange={() => setDirty(true)}>
+            <form key={epoch} ref={formEl} className={s.form} aria-label={p.title} onSubmit={submit} onChange={() => { edits.current++; setDirty(true); }}>
               {own && <label className={s.wide}>Title<input name="title" required maxLength={200} defaultValue={p.title} /></label>}
               {own && <ControlPicker library={own} label="Controls it covers" value={p.controls} />}
               <label className={s.wide}>Text<textarea name="draft" required rows={14} maxLength={100000} defaultValue={p.draft} /></label>
               <label>Owner<input name="owner" maxLength={200} defaultValue={p.owner ?? ""} /></label>
               <label>Review by<input name="review_due" type="date" defaultValue={p.review_due ?? ""} /></label>
               <button className={s.btn} disabled={save.isPending}>Save</button>
-              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); publish.reset(); setAsked("publish"); }}>Publish…</button>}
+              {admin && p.unpublished && <button type="button" className={`${s.btn} ${s.primary}`} disabled={dirty || !!p.placeholder || publish.isPending} onClick={() => { save.reset(); publish.reset(); setFrozen({ draft: p.draft, stamp: seen }); setAsked("publish"); }}>Publish…</button>}
               {admin && dirty && <span className={s.hint}>Save before publishing.</span>}
               {admin && !dirty && p.placeholder && <span className={s.hint}>Replace {p.placeholder} with your own words before publishing.</span>}
               {save.isSuccess && !dirty && <span className={`${s.hint} okx-saved`} role="status">Saved.</span>}
-              <Failed error={save.error ?? publish.error} />
+              <ChangedNotice error={changed} busy={save.isPending}
+                onLoad={() => { save.reset(); publish.reset(); edits.current = 0; setDirty(false); show(); }}
+                onKeep={save.error ? () => { if (formEl.current?.reportValidity()) send(formEl.current, p.stamp); } : undefined} />
+              <Failed error={isChanged(changed) ? null : changed} />
             </form>
           ) : <p className={s.text}>{p.draft}</p>}
-          {asked === "publish" && !dirty && p.unpublished && (
+          {asked === "publish" && frozen && !dirty && p.unpublished && (
             <ReviewSheet title={`Publish version ${p.version + 1} of ${p.title}?`} busy={publish.isPending} wide confirmLabel="Publish it"
-              onConfirm={() => publish.mutate(p.id, { onSuccess: () => setAsked(undefined) })} onCancel={() => setAsked(undefined)} error={publish.error && failure(publish.error)}
+              onConfirm={() => publish.mutate({ id: p.id, stamp: frozen.stamp }, { onSuccess: () => setAsked(undefined), onError: e => { if (isChanged(e)) setAsked(undefined); } })} onCancel={() => setAsked(undefined)} error={publish.error && failure(publish.error)}
               facts={[
                 ["What changes", p.version ? `Version ${p.version + 1} replaces version ${p.version}. This is its text.` : "The first published version. This is its text."],
                 ...(p.accepted_by_people ? [["Who it reaches", !people ? "Everyone who signs in is asked to read and accept it." : `${people} ${people === 1 ? "person is" : "people are"} asked to read and accept it.`] as const] : []),
                 ["Can it be undone", "No. A published version can’t be withdrawn."],
               ]}>
-              <p className={`${s.text} ${s.draft}`} tabIndex={0}>{p.draft}</p>
+              <p className={`${s.text} ${s.draft}`} tabIndex={0}>{frozen.draft}</p>
             </ReviewSheet>
           )}
           {admin && p.custom && !p.version && asked !== "publish" && (

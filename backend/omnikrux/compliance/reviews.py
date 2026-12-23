@@ -94,7 +94,9 @@ async def _all_items(session) -> list[ReviewItem]:
 async def who_reaches_what(request: Request) -> dict:
     _may(request, "auditor")
     v, _ = await _now_view(request)
-    return _public(v)
+    shown = _public(v)
+    await access.mark_removed(request.app.state, shown)
+    return shown
 
 
 @router.get("/people")
@@ -301,7 +303,9 @@ async def review(review_id: str, request: Request) -> dict:
         items = list(
             await session.scalars(select(ReviewItem).where(ReviewItem.review_id == review_id))
         )
-    return _review(found, items) | {"rows": [_item(i) for i in items]}
+    out = _review(found, items) | {"rows": [_item(i) for i in items]}
+    await access.mark_removed(request.app.state, out)
+    return out
 
 
 class ReviewIn(BaseModel):

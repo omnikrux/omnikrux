@@ -69,6 +69,27 @@ async def _hub(state: Any) -> dict:
     return got if isinstance(got, dict) else {"error": "The hub gave an answer this can't read."}
 
 
+async def mark_removed(state: Any, shown: dict) -> None:
+    """A grant removed since the read still lists as it was until the next scan: say so, also after
+    a reload. Nothing is marked when the hub can't be asked."""
+    got = await _hub(state)
+    if "error" in got:
+        return
+    live = {g["id"] for g in got.get("grants", [])}
+
+    def walk(x: Any) -> None:
+        if isinstance(x, dict):
+            r = x.get("revoke")
+            if isinstance(r, dict) and r.get("kind") == "omnikrux" and r.get("grant") not in live:
+                x["removed"] = True
+            x = list(x.values())
+        if isinstance(x, list):
+            for y in x:
+                walk(y)
+
+    walk(shown)
+
+
 async def read(state: Any, clusters: list[dict] | str, now: datetime) -> dict:
     """Everything at once; each part says in words when it did not answer."""
     known = [
