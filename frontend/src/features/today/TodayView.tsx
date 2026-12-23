@@ -109,7 +109,7 @@ function Agenda({ q, now }: { q: ReturnType<typeof useAgenda>; now: Date }) {
     <Card title="My work">
       {reply.apps.length === 0 ? <p className={s.quiet}>No app you use shares meetings or tasks yet.</p> : <>
         <Coverage total={reply.apps.length} noun="app" gaps={gapsOf(reply.apps)} onRetry={() => void q.refetch()} />
-        {mine.length === 0 ? <p className={s.quiet}>Nothing planned for the next 7 days.</p>
+        {mine.length === 0 ? <p className={s.quiet}>{gapsOf(reply.apps).length ? "Nothing planned in the apps that answered." : "Nothing planned for the next 7 days."}</p>
           : <ul className={s.slots}>{mine.slice(0, 10).map((i) => <li key={`${i.app}:${i.id}`}>
             <time dateTime={i.start}>{dayWord(i.start, now, i.kind === "task")}</time>
             <span>{i.link ? <a href={i.link}>{i.title}</a> : i.title}<span className={s.faint}>{KIND_WORD[i.kind]}, {i.appTitle}{i.detail ? `, ${i.detail}` : ""}</span></span>
