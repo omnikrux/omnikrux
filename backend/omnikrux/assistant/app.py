@@ -47,7 +47,7 @@ def create_app(
 ) -> FastAPI:
     if settings is None:
         settings = load_settings(join_key=True)
-    me = AppIdentity("assistant", "Assistant", ASSISTANT_VERSION, NEEDS_HUB, PREFIXES)
+    me = AppIdentity("assistant", "OmniKrux assistant", ASSISTANT_VERSION, NEEDS_HUB, PREFIXES)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -71,7 +71,7 @@ def create_app(
             await hub_client.close()
             await engine.dispose()
 
-    app = FastAPI(title="OmniKrux Assistant", lifespan=lifespan)
+    app = FastAPI(title="OmniKrux assistant", lifespan=lifespan)
     app.state.settings = settings
     secure_app(app, settings)
     app.add_exception_handler(AuditUnavailable, no_audit)

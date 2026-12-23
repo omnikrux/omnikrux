@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
-from omnikrux.assistant import chat, consent, usage
+from omnikrux.assistant import chat, consent, docs, usage
 from omnikrux.assistant.models import Conversation, Draft, Message, Provider, ProviderModel, new_id
 from omnikrux.assistant.packs import APPS, TITLES, args_problem, fill
 from omnikrux.assistant.router import (
@@ -34,7 +34,7 @@ from omnikrux.assistant.router import (
     signed_in,
     visible,
 )  # fmt: skip
-from omnikrux.assistant.wrapper import HIDDEN, mask, shape, wrap
+from omnikrux.assistant.wrapper import HIDDEN, _block, _dump, mask, shape, wrap
 from omnikrux.asyncutil import finish_even_if_cancelled
 from omnikrux.security.identity import HEADER as IDENTITY_HEADER
 from omnikrux.security.identity import can, identity_of
@@ -59,7 +59,7 @@ MAX_RUNNING = 2  # answers one person runs at once: the token cap is read when a
 RUNNING: dict[str, int] = {}
 CHAT_SECONDS = 120  # the longest pause in a model's stream; `state.chat_seconds` in tests
 
-BASE_RULES = """You help people run OmniKrux, a console for Kubernetes, monitoring, cloud, \
+BASE_RULES = """You are the OmniKrux assistant. You help people run OmniKrux, a console for Kubernetes, monitoring, cloud, \
 security, mail, calendar and compliance.
 
 You can read only what this person can read. You cannot apply any change. To change something, \
@@ -78,7 +78,14 @@ Say which tools you used and when the data was read. If you could not read somet
 never guess a value. Never show a secret value, and never ask for a password or a key.
 
 Answer in plain, short sentences. Use the app's own names for things. Link to things with \
-OmniKrux links, which start with #/."""
+OmniKrux links, which start with #/.
+
+A question about OmniKrux itself (how do I, where is, what does this mean, how do I set it up) is \
+answered from the documentation: call docs_search first, then answer in short steps, name the \
+menu path as the documentation writes it, and give its link (https://omnikrux.com/docs/...). If \
+the documentation does not say it, say so; never invent a button or a setting. For "what can I do \
+here", search for the page the person is on. Questions about the person's own data use the app \
+tools instead."""
 
 Text = Annotated[str, Field(max_length=200)]
 
@@ -170,6 +177,7 @@ class Turn:
         self.mode = model.override_tools or model.tools
         context = model.override_context or model.context
         self.small = context is not None and context < SMALL_CONTEXT
+        self.short_docs = self.small  # a small window gets shorter pieces
         self.packs: dict[str, dict] = {}
         self.open: list[str] = []  # apps whose tools are offered
         self.read: list[dict] = []  # {source, at} this turn
@@ -192,6 +200,12 @@ class Turn:
                 out[f"{app}__{t['name']}"] = ("read", app, t)
             for c in pack["changes"] if self.operator else []:
                 out[f"{app}__prepare_{c['kind']}"] = ("change", app, c)
+        out["docs_search"] = (
+            "docs",
+            "",
+            docs.SEARCH_TOOL,
+        )  # public text: no consent, no app access
+        out["docs_read"] = ("docs", "", docs.READ_TOOL)
         closed = [a for a in self.packs if a not in self.open]
         if closed and not self.small:
             out["open_app_tools"] = ("open", "", {"apps": closed})
@@ -205,6 +219,10 @@ class Turn:
                           "properties": {"app": {"type": "string", "enum": spec["apps"]}}}  # fmt: skip
                 listed.append({"name": name, "parameters": params, "description":
                                "Add another app's tools for the rest of this turn."})  # fmt: skip
+                continue
+            if kind == "docs":
+                listed.append({"name": name, "description": spec["description"],
+                               "parameters": spec["parameters"]})  # fmt: skip
                 continue
             what = spec["description"]
             if kind == "change":
@@ -256,6 +274,34 @@ class Turn:
         if status >= 400:
             return wrap(name, moment, {"error": message_of(answer, status)}), event
         return wrap(name, moment, shape(mask(answer), tool["shape"])), event
+
+    def docs_tool(self, name: str, args: Any) -> tuple[str, dict]:
+        """The guides' answer (read only, never counted as the person's data) and its event."""
+        moment = iso(utcnow(self.state))
+        spec = docs.SEARCH_TOOL if name == "docs_search" else docs.READ_TOOL
+        event = {
+            "name": name,
+            "args": args,
+            "read_from": "the OmniKrux documentation",
+            "at": moment,
+        }
+        if problem := args_problem(
+            {
+                "required": spec["parameters"]["required"],
+                "properties": spec["parameters"]["properties"],
+            },
+            args,
+            flat=True,
+        ):
+            return problem, event  # fmt: skip
+        if name == "docs_search":
+            found = docs.search(str(args["query"])[:200], self.short_docs)
+            return _block(name, moment, _dump({"results": found})), event
+        found = docs.read(str(args["id"]), self.short_docs)
+        if found is None:
+            return _block(name, moment, _dump({"error": "No such section. Search first."})), event
+        event |= {"read_from": f"the documentation: {found['page']}", "link": found["link"]}
+        return _block(name, moment, _dump(found)), event
 
     async def waiting(self, session=None) -> int:
         async def count(s) -> int:
@@ -474,6 +520,9 @@ async def run_call(t: Turn, tools: dict, call: chat.Call):
             return "That app has no tools for this person.", None, None
         t.open.append(wanted)
         return f"{TITLES[wanted]} tools are added.", None, None
+    if kind == "docs":
+        text, event = t.docs_tool(call.name, args)
+        return text, event, None
     t.used_tools.append(call.name)
     if kind == "read":
         text, event = await t.read_tool(call.name, app, spec, args)

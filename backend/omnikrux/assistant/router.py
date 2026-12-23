@@ -54,7 +54,9 @@ async def signed_in(request: Request) -> Identity:
     me = require(request, "assistant", "viewer")
     # A personal token is for MCP, where its switches hold; the rest is the person's own window.
     if me.kind == "token" and request.url.path != "/api/assistant/mcp":
-        raise fail(403, "person_only", "A personal token reaches the Assistant through MCP only.")
+        raise fail(
+            403, "person_only", "A personal token reaches the OmniKrux assistant through MCP only."
+        )
     return me
 
 

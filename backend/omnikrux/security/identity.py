@@ -242,7 +242,7 @@ def scopes(identity: Identity | None, app: str, role: str = "viewer") -> Scopes:
 
 ASSISTANT_REFUSED = {
     "code": "assistant_not_allowed",
-    "message": "The Assistant only reads and prepares changes. A person applies them.",
+    "message": "The OmniKrux assistant only reads and prepares changes. A person applies them.",
 }
 
 

@@ -123,9 +123,9 @@ async def _lines(response):
 def refused(name: str, status: int) -> str:
     """What a provider's error status means, in words, and what to do (the number stays for support)."""
     if status in (401, 403):
-        return f"{name} refused the key (HTTP {status}). Check the key in the assistant settings."
+        return f"{name} refused the key (HTTP {status}). Check the key in the OmniKrux assistant settings."
     if status == 404:
-        return f"{name} does not know this model or address (HTTP 404). Check the provider in the assistant settings."
+        return f"{name} does not know this model or address (HTTP 404). Check the provider in the OmniKrux assistant settings."
     if status == 429:
         return f"{name} is busy or over its own limit (HTTP 429). Wait a minute and ask again."
     if status >= 500:

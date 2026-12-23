@@ -84,6 +84,7 @@ class McpTurn(Turn):
         on = set(row.groups)
         self.operator = CHANGES in on and can(self.me, "assistant", "operator")
         self.on = [a for a in APPS if f"read:{a}" in on]
+        self.short_docs = False
         self.small = True  # every switched on app at once, so no `open_app_tools`
         self.packs, self.open = {}, []
         self.read, self.used_tools, self.apps = [], [], set()
@@ -173,7 +174,10 @@ async def mcp(request: Request):
     if found is None:
         return error(mid, -32602, f"Unknown tool: {name[:100]}")
     kind, app, spec = found
-    if kind == "read":
+    if kind == "docs":
+        text = turn.docs_tool(name, args)[0]
+        failed = '"error":' in text
+    elif kind == "read":
         text = (await turn.read_tool(name, app, spec, args))[0]
         failed = not text.startswith("<data") or '\n{"error":' in text  # a failed read says so
     else:
