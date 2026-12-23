@@ -34,4 +34,19 @@
 .facts div { display: grid; } .facts dt { font-size: 12px; color: var(--okx-text-faint); } .facts dd { margin: 0; font-weight: 600; }
 .ok { color: var(--okx-success); } .failure { color: var(--okx-danger); }
 code { font-family: var(--okx-font-code); font-size: 12px; }
-@media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1360px) { .page { grid-template-columns: minmax(0, 1fr); } }
+/* A phone shows each pipeline as a small card, not a table that scrolls sideways. */
+@media (max-width: 640px) {
+  .table thead { display: none; }
+  .table, .table tbody { display: block; }
+  .table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--okx-border); }
+  .table .num { text-align: left; }
+  .table td { border: 0; padding: 0; white-space: normal; text-align: left; }
+  .table td:first-child { grid-column: 1 / -1; }
+  .table td[colSpan], .grey td:last-child { grid-column: 1 / -1; }
+  .table td[data-l]::before { content: attr(data-l); display: block; font-size: 12px; color: var(--okx-text-faint); }
+  .table td[data-l="Success"] { white-space: nowrap; }
+  .table .weeks { display: flex; margin: 2px 0; } /* bars above the percent: side by side they are wider than the column */
+  .name { max-width: 100%; }
+  .table tr:hover td { background: none; }
+}

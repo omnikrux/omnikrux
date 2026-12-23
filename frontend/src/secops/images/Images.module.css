@@ -10,13 +10,14 @@
 .gap ul { margin: 0; padding: 0; }
 .gap span { color: var(--okx-text-faint); font-size: 12px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.dbnote { margin: 0 0 12px; }
 .sep { width: 1px; height: 20px; background: var(--okx-border-strong); margin: 0 4px; }
 @media (max-width: 900px) { .sep { display: none; } }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .n { font-weight: 700; } .n[data-z="1"] { color: var(--okx-text-faint); font-weight: 500; }
 .n[data-s="critical"] { color: var(--sev-c); } .n[data-s="high"] { color: var(--sev-h); } .n[data-s="medium"] { color: var(--sev-m); } .n[data-s="low"] { color: var(--sev-l); }
-.imgn { display: grid; gap: 2px; } .imgn b { font-weight: 550; word-break: break-all; }
-.imgn small, .mono { font: 12px var(--okx-font-code); color: var(--okx-text-faint); }
+.imgn { display: grid; gap: 2px; min-width: 0; } .imgn b { font-weight: 550; word-break: break-all; }
+.imgn small, .mono { font: 12px var(--okx-font-code); color: var(--okx-text-faint); overflow-wrap: anywhere; }
 .mono { color: inherit; }
 .dim { color: var(--okx-text-faint); font-size: 12px; }
 .sub { display: block; font-size: 12px; color: var(--okx-text-faint); }
