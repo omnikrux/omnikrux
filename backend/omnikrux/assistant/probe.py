@@ -134,11 +134,7 @@ async def loaded_notes(egress: Egress, kind: str, base_url: str, key: str | None
     rows = ps.get("models") if isinstance(ps, dict) else None
     out = {}
     for row in rows if isinstance(rows, list) else []:
-        if (
-            isinstance(row, dict)
-            and isinstance(row.get("model"), str)
-            and (n := _int(row.get("context_length")))
-        ):
-            if note := context_note(n):
-                out[row["model"]] = note
+        n = _int(row.get("context_length")) if isinstance(row, dict) else None
+        if n and isinstance(row.get("model"), str) and (note := context_note(n)):
+            out[row["model"]] = note
     return out
