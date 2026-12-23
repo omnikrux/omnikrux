@@ -189,3 +189,14 @@ p.tiny + button { margin-top: 8px; }
 .crumb span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 600px) { .seg button { min-height: 44px; } }
+
+/* A phone: pills, and every checkbox with its label, are at least 44 px to tap (one rule for all of Security). */
+@media (max-width: 600px) {
+  .chips button { min-height: 44px; }
+  /* The pills stay slim as drawn; only their touch area grows to 44 (the rows are 14 apart, so the areas don't meet). */
+  .chips:has(> .chip) { gap: 14px 6px; }
+  .chip { position: relative; box-sizing: border-box; min-height: 30px; align-items: center; }
+  .chip::after { content: ""; position: absolute; inset: -7px -3px; }
+  .app label:has(> input[type="checkbox"]) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 44px; }
+  .app input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
+}

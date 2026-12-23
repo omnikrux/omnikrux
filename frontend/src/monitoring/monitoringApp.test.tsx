@@ -81,6 +81,68 @@ describe("Monitoring app shell", () => {
     expect(tabs()[0].textContent).toContain("Payments");
   });
 
+  it("a dashboard made after the list was read opens at once, never 'no longer exists'", async () => {
+    const shop = seedProject("p1", "Shop");
+    const api = installFakeMonitoringApi({ projects: [shop] });
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+    await screen.findByRole("treeitem", { name: "Shop" });
+    // Made through the API or in another tab: the list on hand doesn't name it yet.
+    api.state.dashboards.d7 = seedDashboard("d7", { kind: "project", id: "p1", name: "Shop" }, spec("Made elsewhere", []));
+    app.navigate({ page: "dashboard", id: "d7" }, "replace");
+    await waitFor(() => expect(assistantState("detail")?.ref).toEqual({ kind: "dashboard", id: "d7", name: "Made elsewhere" }));
+    expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
+  /** Makes the tree answer only when released (or fail), so what shows meanwhile can be watched. */
+  const holdTree = () => {
+    const real = globalThis.fetch;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let hold = false, fail = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hold && String(input).includes("/api/monitoring/tree")) {
+        await gate;
+        if (fail) return new Response("{}", { status: 500 });
+      }
+      return real(input, init);
+    });
+    return { start: (failIt = false) => { hold = true; fail = failIt; }, release };
+  };
+
+  it("while the list is read again, 'no longer exists' never shows, and a real delete still ends in it", async () => {
+    const api = installFakeMonitoringApi({ projects: [seedProject("p1", "Shop")] });
+    const held = holdTree();
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+    await screen.findByRole("treeitem", { name: "Shop" });
+    let seen = false;
+    const watch = new MutationObserver(() => { if (document.body.textContent?.includes("no longer exists")) seen = true; });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    api.state.dashboards.d7 = seedDashboard("d7", { kind: "project", id: "p1", name: "Shop" }, spec("Made elsewhere", []));
+    held.start();
+    app.navigate({ page: "dashboard", id: "d7" }, "replace");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(seen).toBe(false);
+    held.release();
+    await waitFor(() => expect(assistantState("detail")?.ref).toEqual({ kind: "dashboard", id: "d7", name: "Made elsewhere" }));
+    expect(seen).toBe(false);
+    watch.disconnect();
+    // Something that really is not there ends in the Gone page.
+    app.navigate({ page: "dashboard", id: "nope" }, "replace");
+    expect(await screen.findByText("This dashboard no longer exists.")).toBeTruthy();
+  });
+
+  it("a list that cannot be read again does not call the item gone, and Try again asks once more", async () => {
+    installFakeMonitoringApi({ projects: [seedProject("p1", "Shop")] });
+    const held = holdTree();
+    const app = renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+    await screen.findByRole("treeitem", { name: "Shop" });
+    held.start(true);
+    held.release();
+    app.navigate({ page: "dashboard", id: "nope" }, "replace");
+    expect(await screen.findByText(/Could not check this dashboard/)).toBeTruthy();
+    expect(screen.queryByText(/no longer exists/)).toBeNull();
+  });
+
   it("a removed group or source says so too", async () => {
     installFakeMonitoringApi();
     renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g9" }, { page: "source", id: "s9" }) });

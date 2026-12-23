@@ -172,7 +172,7 @@ function goneKind(view: MonitoringView, tree: TreeOut | undefined, sources: Sour
 }
 
 /** A list as PageView reads it: its data, and whether a newer copy is on its way. */
-interface Listed<T> { data: T | undefined; fetching: boolean }
+interface Listed<T> { data: T | undefined; fetching: boolean; /** Reads it again; true when that read worked. */ reread(): Promise<boolean> }
 
 /** Renders the page for a view, after checking that what it names still exists. */
 function PageView({ page, tree, sources, known, onHome }: {
@@ -190,12 +190,36 @@ function PageView({ page, tree, sources, known, onHome }: {
   // A list being read again may be about to name something just made: it isn't called gone until
   // that answer is in. Once a view is shown as gone, a later re-read doesn't take that back early.
   const shownGone = useRef<string | null>(null);
-  let gone = goneKind(view, tree.data, sources.data);
+  const raw = goneKind(view, tree.data, sources.data);
+  let gone = raw;
   const fetching = view.page === "source" ? sources.fetching : tree.fetching;
   if (gone && fetching && shownGone.current !== key) gone = null;
+  // The list on hand may be older than the item (made in another tab or through the API): ask once and wait for that answer before calling it gone.
+  const [answer, setAnswer] = useState<{ key: string; failed: boolean } | null>(null);
+  const started = useRef<string | null>(null);
+  const seen = useRef<string | null>(null);
+  const doubt = raw !== null && shownGone.current !== key && seen.current !== key;
+  const unsure = doubt && (answer?.key !== key || fetching);
+  const failed = doubt && answer?.key === key && answer.failed;
+  const list = view.page === "source" ? sources : tree;
+  useEffect(() => {
+    if (!doubt || started.current === key) return;
+    started.current = key;
+    // Wait for the read itself, not for `fetching`: the answer is acted on only once the list holds it (a tick later, after its watchers were told).
+    void list.reread().then((ok) => setTimeout(() => setAnswer({ key, failed: !ok }), 0));
+  }, [doubt, key, answer]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (failed && raw) {
+    return (
+      <p className={s.loadingPage} role="status">
+        Could not check this {raw}. <button type="button" className="okx-btn" onClick={() => { started.current = null; setAnswer(null); }}>Try again</button>
+      </p>
+    );
+  }
+  if (unsure) return <p className={s.loadingPage} role="status">Loading…</p>;
   // An open form with typed text on this very item keeps its page: it shows its own deleted notice, and Close lets the page go.
   if (gone && [...(alertFormMarks.get(page.tabId)?.values() ?? [])].some((m) => m.page === view.page && m.id === id)) gone = null;
   shownGone.current = gone ? key : null;
+  if (!raw) seen.current = key;
   if (gone) return <Gone key={key} what={gone} name={known} onHome={onHome} />;
   if ((need === "Admin" && !admin) || (need === "Operator" && !operator)) {
     return <p className={s.loadingPage} role="status">This page needs the {need} role in Monitoring.</p>;
@@ -705,7 +729,7 @@ export default function MonitoringApp({ tabs, nav, dispatchTabs, onOpenSettings 
             onNew={() => dispatchTabs({ type: "newTab" })} />
           <div ref={scroller} className={s.page} data-monitoring-page data-monitoring-tab={tabId} onScroll={(e) => nav.setScroll(e.currentTarget.scrollTop)}>
             <PageView key={tabId} page={page} onHome={goHome} known={names.known(view)}
-              tree={{ data: tree.data, fetching: tree.isFetching }} sources={{ data: sources.data, fetching: sources.isFetching }} />
+              tree={{ data: tree.data, fetching: tree.isFetching, reread: () => tree.refetch().then((x) => !x.isError) }} sources={{ data: sources.data, fetching: sources.isFetching, reread: () => sources.refetch().then((x) => !x.isError) }} />
           </div>
         </div>
         {creating && (

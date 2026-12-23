@@ -64,7 +64,11 @@ def _rows(hub):
 
 def test_list_shape(hub):
     account = _caldav(hub, name="Family")
-    assert hub.get("/api/hub/accounts").json() == {
+    body = hub.get("/api/hub/accounts").json()
+    # Every account carries the version of what it was saved with; its value is the account's own.
+    versions = [x.pop("version") for x in body["accounts"]]
+    assert versions and all(isinstance(v, str) and v for v in versions)
+    assert body == {
         "accounts": [
             {
                 "id": account["id"],

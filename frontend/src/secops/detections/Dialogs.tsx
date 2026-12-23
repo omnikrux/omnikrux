@@ -56,7 +56,7 @@ export function InstallFalco({ row, k8saudit, onClose }: { row: SourceRow; k8sau
       {step.phase === "plan" ? (
         <>
           <p className={s.tiny} style={{ margin: 0 }}>Falco watches the kernel of each node and reports odd behaviour such as a shell in a container. It is optional. The Kubernetes app runs the install, and OmniKrux reads Falco's alerts from its pod logs.</p>
-          {self && <label style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} />Also read the Kubernetes API audit log</label>}
+          {self && <label className={s.chk}><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} />Also read the Kubernetes API audit log</label>}
           {!plan && !error && <p role="status" className={s.tiny}>Working out the plan...</p>}
           {plan && (
             <>
