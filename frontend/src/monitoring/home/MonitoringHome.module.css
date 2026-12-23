@@ -434,6 +434,13 @@
   color: var(--okx-text-on-accent);
 }
 
+.primary[aria-disabled="true"] {
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--okx-text-faint);
+  border: 1px dashed var(--okx-border-strong);
+}
+
 .secondary {
   border: 1px solid var(--rule);
   background: transparent;
@@ -572,6 +579,21 @@
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.newWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.newWhy {
+  margin: 0;
+  max-width: 28ch;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: right;
 }
 
 .top .title {

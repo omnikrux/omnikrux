@@ -561,6 +561,8 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
   const answerCurrent = kind === "logs" ? linesCurrent : state.expr === expr && state.timeText === timeLabel(time);
   const stoppedNote = stopped === runKey && !(answerShown && answerCurrent)
     ? (answerShown ? STOPPED_OLDER : STOPPED_NONE) : null;
+  // A failure of another text stays out of sight while the stopped note is up (the note speaks for the run just stopped).
+  const oldFailure = stoppedNote !== null && (kind === "logs" ? lines.shown === "failed" && !linesCurrent : state.shown === "failed" && !answerCurrent);
   const stopRun = () => { setStopped(runKey); (kind === "logs" ? cancelLines : cancel)(); };
   // A log query's lines that answered, with the text left alone for two seconds, go into the trail.
   const hasLines = lines.lines.length > 0;
@@ -697,7 +699,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
         </div>
       </figure>
     );
-  } else if (state.shown === "failed") {
+  } else if (state.shown === "failed" && !oldFailure) {
     result = (
       <div className={s.failure} role="group" aria-labelledby="explore-failure-title">
         <h2 id="explore-failure-title" className={s.failureTitle}>{FAILED_TITLE[state.failure ?? "error"]}</h2>
@@ -885,7 +887,7 @@ function Explore({ explore, write, nav, tabId, replaceTabView, openInNewTab }: E
               {waiting && <button type="button" className={s.retry} onClick={runExplicitly}>Run it</button>}
             </div>
             <div className={stoppedNote && answerShown ? s.dim : undefined}>
-              <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={stopRun} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />
+              {!oldFailure && <MetaLine state={state} expr={expr} kind={kind} language={language} narrow={narrow} onCancel={stopRun} lines={kind === "logs" ? lines : undefined} missing={kind === "logs" ? null : missingMetric} />}
             </div>
             {/* Always there, like the notes around it, so the stop is read when it comes. */}
             <div className={stoppedNote ? s.held : undefined} data-explore-stopped="">

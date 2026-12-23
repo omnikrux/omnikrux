@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { grantsFixture } from "../test/grants";
 import { installFakeMonitoringApi } from "./test/fakeMonitoringApi";
@@ -31,4 +31,24 @@ it("shows a viewer New alert rule switched off, with the reason", async () => {
   const button = await screen.findByRole("button", { name: "New alert rule" });
   expect(button.getAttribute("aria-disabled")).toBe("true");
   expect(button.getAttribute("title")).toBe("To change alerts, ask for Operator on Monitoring.");
+});
+
+it("Home switches New dashboard off for a viewer, says why beside it and opens no dialog (X153)", async () => {
+  renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+  const home = await screen.findByRole("region", { name: "Monitoring" });
+  const button = await within(home).findByRole("button", { name: "New dashboard" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.getAttribute("title")).toBe("To change dashboards, ask for Operator on Monitoring.");
+  expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe("To change dashboards, ask for Operator on Monitoring.");
+  fireEvent.click(button);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("Home still opens the New dashboard dialog for an operator (X153)", async () => {
+  grantsFixture.current = [{ app: "monitoring", role: "operator", scope: {} }];
+  renderMonitoringApp({ tabs: tabsWith({ page: "home" }) });
+  const button = await within(await screen.findByRole("region", { name: "Monitoring" })).findByRole("button", { name: "New dashboard" });
+  expect(button.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(button);
+  expect(await screen.findByRole("dialog")).toBeTruthy();
 });
