@@ -91,7 +91,7 @@ describe("Checklists and other people's changes", () => {
   it("New after looking at one starts empty, not from the one last seen", async () => {
     await open();
     await screen.findByLabelText("Checklist name");
-    await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: /^New$/ }));
     await waitFor(() => expect((screen.getByLabelText("Checklist name") as HTMLInputElement).value).toBe(""));
   });
 });
