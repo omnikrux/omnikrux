@@ -13,6 +13,7 @@ program exits, or 8 hours after its last viewer left. What is typed and shown is
 import asyncio
 import base64
 import contextlib
+import ctypes
 import fcntl
 import json
 import logging
@@ -39,6 +40,8 @@ PORT = 7681
 HOME = Path(os.environ.get("HOME", "/home/agent"))
 KEEP_BYTES = 256 * 1024
 MAX_SESSIONS = 3
+# shortcut: a free-space floor, not a quota on agents-home; a real quota needs xfs pquota
+DISK_FLOOR = 1024**3
 LEFT_FOR = 8 * 3600  # seconds a session runs on with nobody watching
 QUEUE_CHUNKS = 1024  # a viewer this far behind is dropped (it reattaches and sees the buffer)
 LINE_LIMIT = 1024 * 1024
@@ -56,7 +59,7 @@ AGENTS = {
         "version": ["codex", "--version"],
         "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
     },
-    "shell": {"run": ["bash", "-l"]},
+    "shell": {"run": ["bash"]},  # not a login shell: Alpine's /etc/profile would reset PATH
 }
 
 
@@ -196,6 +199,8 @@ class Server:
             raise Refused("unknown_agent")
         if len(self.sessions) >= MAX_SESSIONS:
             raise Refused("too_many")
+        if shutil.disk_usage(HOME).free < DISK_FLOOR:
+            raise Refused("disk_full")
         spec = AGENTS[agent]
         command = ["sh", "-c", spec["install"]] if install else spec["run"]
         if not install and shutil.which(command[0], path=_env()["PATH"]) is None:
@@ -391,6 +396,9 @@ async def _relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # Not dumpable: the sessions run as this same user, and must not ptrace this server (a faked
+    # wipe). Their own programs get it back on exec, so they are unaffected.
+    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE, 0
     server = Server()
     terminals = await asyncio.start_server(server.handle, "0.0.0.0", PORT, limit=LINE_LIMIT)
     relay = await asyncio.start_server(_relay, "127.0.0.1", RELAY_PORT)

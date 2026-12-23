@@ -85,3 +85,31 @@ def test_settings_it_cannot_read_are_left_alone(tmp_path):
     assert (tmp_path / ".claude.json").read_text() == "{not json"
     with pytest.raises(Refused, match="unknown_agent"):
         write_mcp(tmp_path, "vim", TOKEN)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="mode 000 and pipes need a POSIX system")
+def test_folders_locked_at_any_depth_and_a_locked_home_still_go(tmp_path):
+    home = tmp_path / "home"
+    (home / "a" / "b").mkdir(parents=True)
+    (home / "a" / "b" / "c").write_text("x")
+    os.chmod(home / "a" / "b", 0)
+    os.chmod(home, 0)
+
+    wipe_home(home)
+
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="mode 000 and pipes need a POSIX system")
+def test_a_pipe_a_link_or_a_huge_file_as_settings_never_blocks_the_shell(tmp_path):
+    os.mkfifo(tmp_path / ".claude.json")  # opening it plainly would wait for ever
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "config.toml").symlink_to("/dev/zero")
+    assert not connected(tmp_path, "claude-code") and not connected(tmp_path, "codex")
+    for agent in ("claude-code", "codex"):
+        with pytest.raises(Refused, match="unreadable_settings"):
+            write_mcp(tmp_path, agent, TOKEN)
+    (tmp_path / ".codex" / "config.toml").unlink()
+    (tmp_path / ".codex" / "config.toml").write_text("#" * (1024 * 1024 + 1))
+    with pytest.raises(Refused, match="unreadable_settings"):
+        write_mcp(tmp_path, "codex", TOKEN)

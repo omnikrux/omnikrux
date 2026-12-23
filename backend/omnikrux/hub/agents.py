@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from omnikrux.hub.apps import utcnow
-from omnikrux.hub.people.store import LOCAL_ISSUER
+from omnikrux.hub.people.store import LOCAL_ISSUER, actor_of_user
 from omnikrux.security.identity import Identity
 
 UNLOCK_HEADER = "x-omnikrux-unlocked-until"
@@ -51,7 +51,13 @@ class UnlockIn(BaseModel):
 @router.post("/api/agents/unlock")
 async def unlock(body: UnlockIn, request: Request) -> dict[str, str]:
     # Imported here: the people routes import this module's neighbours at load.
-    from omnikrux.hub.people.routes import _check_password, _fail, _session_caller, check_code
+    from omnikrux.hub.people.routes import (
+        _check_password,
+        _event,
+        _fail,
+        _session_caller,
+        check_code,
+    )
 
     state = request.app.state
     if state.directory.get("agents") is None:
@@ -71,4 +77,5 @@ async def unlock(body: UnlockIn, request: Request) -> dict[str, str]:
     await check_code(request, user, body.code, "agents_unlock")
     now = utcnow()
     state.unlocks.give(key, now)
+    await _event(request, actor_of_user(user), "agents_unlock", user.subject, "succeeded")
     return {"unlocked_until": (now + UNLOCK_FOR).isoformat()}

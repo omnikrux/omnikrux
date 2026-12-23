@@ -46,6 +46,7 @@ SHELL_REFUSALS = {
     "not_found": (404, "That session has ended."),
     "bad_token": (422, "That is not an OmniKrux personal token."),
     "unreadable_settings": (409, "The program's settings file can't be read. Fix it first."),
+    "disk_full": (507, "The agent terminal's home is almost full. Free some space first."),
 }
 
 router = APIRouter()
@@ -235,12 +236,21 @@ async def take_over(body: TakeOverIn, request: Request) -> dict:
     return {"owner": {"name": identity.name}}
 
 
+async def _as_owner(request: Request, op: str, **ask) -> dict:
+    """The shell call, after the owner check, both inside the take-over lock: a late request
+    of the old owner never reaches the new owner's home."""
+    state = request.app.state
+    async with state.changing:
+        _owner(request)
+        return await state.shell.call(op, **ask)
+
+
 async def _start(request: Request, agent: str, *, install: bool) -> str:
     state = request.app.state
     action = "agents_install" if install else "agents_session"
     record = await _begin(request, action, "agent", agent)
     try:
-        answer = await state.shell.call("start", agent=agent, install=install)
+        answer = await _as_owner(request, "start", agent=agent, install=install)
     except ShellRefused as exc:
         await state.audit.finish(record, "failed", str(exc))
         raise _refused(exc) from None
@@ -270,7 +280,7 @@ async def connect(agent: Program, body: ConnectIn, request: Request) -> dict:
     state = request.app.state
     record = await _begin(request, "agents_connect", "agent", agent)
     try:
-        await state.shell.call("connect", agent=agent, token=body.token)
+        await _as_owner(request, "connect", agent=agent, token=body.token)
     except ShellRefused as exc:
         await state.audit.finish(record, "failed", str(exc))
         raise _refused(exc) from None

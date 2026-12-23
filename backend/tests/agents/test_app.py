@@ -128,6 +128,7 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
         records = await audit_records(s)
         done = {(r.action, r.outcome) for r in records}
         assert {("agents_claim", "succeeded"), ("agents_session", "ended")} <= done
+        assert {("agents_unlock", "failed"), ("agents_unlock", "succeeded")} <= done
         assert all(TYPED not in repr(r) for r in records)
         assert TYPED not in caplog.text
         assert all(TYPED not in json.dumps(ask) for ask in shell.asks)

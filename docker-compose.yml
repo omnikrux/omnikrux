@@ -230,7 +230,8 @@ services:
 
   # No join key, no OmniKrux data, no Docker socket and no host files: only the person's home
   # (/home) and the internet. Docker can't keep it off the host's own network (LAN): anything the
-  # host reaches, a program here can try to reach too.
+  # host reaches, a program here can try to reach too, and on Docker Desktop that includes ports
+  # the host serves only on 127.0.0.1.
   agents-shell:
     <<: *app
     build: {context: ., target: agents-shell}

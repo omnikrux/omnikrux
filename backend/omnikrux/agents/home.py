@@ -20,12 +20,28 @@ class Refused(Exception):
     pass
 
 
+SETTINGS_MAX = 1024 * 1024
+
+
+def _read(path: Path) -> str:
+    """A settings file the person may have swapped for a pipe, a device or a link: read only
+    a plain file, never blocking, never past 1 MB."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), encoding="utf-8") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("not a plain file")
+        text = file.read(SETTINGS_MAX + 1)
+    if len(text) > SETTINGS_MAX:
+        raise ValueError("too big")
+    return text
+
+
 def connected(home: Path, agent: str) -> bool:
     try:
         if agent == "claude-code":
-            data = json.loads((home / ".claude.json").read_text())
+            data = json.loads(_read(home / ".claude.json"))
             return isinstance(data, dict) and "omnikrux" in (data.get("mcpServers") or {})
-        return "[mcp_servers.omnikrux]" in (home / ".codex" / "config.toml").read_text()
+        return "[mcp_servers.omnikrux]" in _read(home / ".codex" / "config.toml")
     except (OSError, ValueError, TypeError):
         return False
 
@@ -47,10 +63,10 @@ def write_mcp(home: Path, agent: str, token: str) -> None:
     if agent == "claude-code":
         path = home / ".claude.json"
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(_read(path))
         except FileNotFoundError:
             data = {}
-        except ValueError:
+        except (OSError, ValueError):
             raise Refused("unreadable_settings") from None
         if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
             raise Refused("unreadable_settings")
@@ -60,9 +76,11 @@ def write_mcp(home: Path, agent: str, token: str) -> None:
     elif agent == "codex":
         path = home / ".codex" / "config.toml"
         try:
-            text = path.read_text()
+            text = _read(path)
         except FileNotFoundError:
             text = ""
+        except (OSError, ValueError):
+            raise Refused("unreadable_settings") from None
         kept, skipping = [], False
         for line in text.splitlines():
             header = line.strip()
@@ -86,13 +104,27 @@ def write_mcp(home: Path, agent: str, token: str) -> None:
 def _writable(func, path, _exc) -> None:
     with contextlib.suppress(OSError):  # a folder the person made read-only still goes
         os.chmod(os.path.dirname(path), stat.S_IRWXU)
-        os.chmod(path, stat.S_IRWXU)
+        if not os.path.islink(path):
+            os.chmod(path, stat.S_IRWXU)
         func(path)
+
+
+def _open_up(home: Path) -> None:
+    """Every folder readable and writable again before deleting, top down, so a folder the
+    person locked (mode 000) at any depth cannot keep its files. Links are never followed."""
+    os.chmod(home, stat.S_IRWXU)
+    for root, dirs, _files in os.walk(home):
+        for name in dirs:
+            folder = os.path.join(root, name)
+            if not os.path.islink(folder):
+                with contextlib.suppress(OSError):
+                    os.chmod(folder, stat.S_IRWXU)
 
 
 def wipe_home(home: Path) -> None:
     """Everything the previous owner left: files, settings and sign-ins. Links are removed,
     never followed."""
+    _open_up(home)
     for entry in home.iterdir():
         if entry.is_dir() and not entry.is_symlink():
             os.chmod(entry, stat.S_IRWXU)
