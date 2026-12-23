@@ -15,7 +15,7 @@ import { useReview, type Applied } from "./review";
 import s from "./Body.module.css";
 
 type Mode = "chat" | "changes" | "diff";
-type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error" | "stopped"; text: string };
+type Entry = { id: number; k: "user" | "assistant" | "tool" | "prep" | "error" | "stopped"; text: string; href?: string };
 const KEY_MODEL = "omnikrux.assistant.model", KEY_CONV = "omnikrux.assistant.conversation";
 const VIEW_ONLY = "You can view only, so I can explain but not prepare changes.";
 let seq = 0;
@@ -29,7 +29,7 @@ const panels = (doc: unknown): string[] => Array.isArray((doc as { panels?: unkn
 /** Why there is no model: nothing added, all off, or one that failed its check (with a button to check again). */
 function Empty({ list, qc }: { list: Prov[]; qc: QueryClient }) {
   const bad = list.find(p => p.enabled && p.check_error), [busy, setBusy] = useState(false), [again, setAgain] = useState<string | null>(null);
-  if (!bad) return <p className={s.note}>{list.length ? "Every provider is turned off." : "No model is set up yet."} <a href={settingsHash("assistant")}>Open the assistant settings.</a></p>;
+  if (!bad) return <p className={s.note}>{list.length ? "Every provider is turned off." : "No model is set up yet."} <a href={settingsHash("assistant")}>Open the OmniKrux assistant settings.</a></p>;
   const check = async () => { setBusy(true); setAgain(null); try { await postJson(`/api/assistant/providers/${encodeURIComponent(bad.id)}/check`); await qc.invalidateQueries({ queryKey: ["assistant"] }); } catch (e) { setAgain(failure(e)); } setBusy(false); };
   return <div className={s.note} role="status"><p>Provider {bad.name} is not reachable: {bad.check_error}</p>
     <button type="button" className={s.again} disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check again"}</button>{again && <p role="alert" className={s.err}>{again}</p>}</div>;
@@ -110,7 +110,7 @@ export default function Body() {
         else if (ev.event === "tool") setLog(l => { // lines about the work sit above the answer they belong to
           const at = l.findIndex(e => e.id === mine.id), add = (e: Entry) => at < 0 ? [...l, e] : [...l.slice(0, at), e, ...l.slice(at)];
           if (ev.data.not_prepared) { const k = l.filter(e => e.k !== "prep"), i = k.findIndex(e => e.id === mine.id), w = entry("tool", `Nothing prepared: ${ev.data.not_prepared}`); return i < 0 ? [...k, w] : [...k.slice(0, i), w, ...k.slice(i)]; }
-          return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add(entry("tool", `Read ${ev.data.read_from}`));
+          return ev.data.name.includes("prepare_") ? (l.some(e => e.k === "prep") ? l : add(entry("prep", "Preparing a change…"))) : add({ ...entry("tool", `Read ${ev.data.read_from}`), href: ev.data.link });
         });
         else if (ev.event === "proposal") { setLog(l => l.filter(e => e.k !== "prep")); put({ proposals: [...get("proposals").filter(p => p.id !== ev.data.id), ev.data] }); }
         else if (ev.event === "error") { setLog(l => [...l, entry("error", ev.data.message)]); setText(t => t || words); }
@@ -182,7 +182,7 @@ export default function Body() {
             <p className={s.note}>Ask about what you are looking at. I read first, and I only prepare a change for you to review.</p>
             <div className={s.start} role="group" aria-label="Suggestions">{suggestions(ctx, alone).map(q => <button key={q} type="button" onClick={() => void send(q)}>{q}</button>)}</div></>}
           <ul className={s.log} aria-busy={busy} aria-label="Conversation">
-            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.text}</li>)}
+            {log.map(e => <li key={e.id} className={s[e.k]} role={e.k === "error" ? "alert" : undefined}>{e.k === "assistant" ? (e.text ? <Md text={e.text} /> : <Waiting />) : e.href && /^https:\/\/omnikrux\.com\//.test(e.href) ? <a href={e.href} target="_blank" rel="noreferrer noopener">{e.text}</a> : e.text}</li>)}
           </ul>
           <p className={s.sr} role="status">{busy ? "" : [...log].reverse().find(e => e.k === "assistant")?.text}</p>
           {mine.map(d => <Card key={d.id} draft={d} canApply={can} onReview={onReview} onDismiss={d2 => void remove(d2)} />)}
@@ -199,7 +199,7 @@ export default function Body() {
       </div>
       <form className={s.composer} onSubmit={e => { e.preventDefault(); submit(); }}>
         {!can && <p className={s.note} role="status">{VIEW_ONLY}</p>}
-        <textarea ref={box} aria-label="Message the assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the assistant" : "No model is ready yet"} disabled={!model} onChange={e => setText(e.target.value)} onKeyDown={key} />
+        <textarea ref={box} aria-label="Message the OmniKrux assistant" rows={2} value={text} maxLength={8000} placeholder={model ? "Ask the OmniKrux assistant" : "No model is ready yet"} disabled={!model} onChange={e => setText(e.target.value)} onKeyDown={key} />
         <div className={s.row}>
           <select aria-label="Model" value={model?.v ?? ""} onChange={e => { setChosen(e.target.value); localStorage.setItem(KEY_MODEL, e.target.value); }} disabled={options.length < 2}>
             {options.map(o => <option key={o.v} value={o.v}>{o.p.name}: {o.v.slice(o.p.id.length + 1)}</option>)}

@@ -118,7 +118,7 @@ async def attention(request: Request) -> dict:
         "id": "drafts",
         "severity": "info",
         "label": "Review",
-        "title": f"{said} prepared by the assistant, waiting for your review",
+        "title": f"{said} prepared by the OmniKrux assistant, waiting for your review",
         "detail": ", ".join(d.title for d in drafts[:NEWEST])[:300] or None,
         "link": "#/assistant",
         "at": iso(drafts[0].created_at),

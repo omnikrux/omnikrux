@@ -9,6 +9,7 @@ POST   /providers                     add one {kind, name, base_url, scope, key?
 PATCH  /providers/{id}                change fields (a new key replaces the old)
 DELETE /providers/{id}
 POST   /providers/{id}/check          probe again
+GET    /providers/{id}/loaded         Ollama: a sentence per loaded model whose context is off
 PUT    /providers/{id}/models/{model}/override {tools?, context?}   a person's own word
 PUT    /providers/{id}/consent {given}   admin: Email and Calendar contents may go to it
 GET    /usage                         this person's month
@@ -32,7 +33,7 @@ from sqlalchemy import select
 from omnikrux.assistant import consent, usage
 from omnikrux.assistant.egress import EgressRefused, reach, split_url
 from omnikrux.assistant.models import Provider, ProviderModel, Setting, Usage, new_id, now
-from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, probe
+from omnikrux.assistant.probe import KINDS, PROBE_SECONDS, loaded_notes, probe
 from omnikrux.audit.store import Action, AppAuditEntry, AuditUnavailable, actor_of, no_audit_message
 from omnikrux.security.identity import SATISFIES, Identity, can, identity_of, require
 from omnikrux.stamp import check, guard, stamp
@@ -54,7 +55,9 @@ async def signed_in(request: Request) -> Identity:
     me = require(request, "assistant", "viewer")
     # A personal token is for MCP, where its switches hold; the rest is the person's own window.
     if me.kind == "token" and request.url.path != "/api/assistant/mcp":
-        raise fail(403, "person_only", "A personal token reaches the Assistant through MCP only.")
+        raise fail(
+            403, "person_only", "A personal token reaches the OmniKrux assistant through MCP only."
+        )
     return me
 
 
@@ -424,6 +427,22 @@ async def check_provider(provider_id: str, request: Request):
     async with request.app.state.sessionmaker() as session:
         await provider_of(request, session, provider_id, change=True)
     return await probe_and_store(request, provider_id)
+
+
+@router.get("/providers/{provider_id}/loaded")
+async def loaded_models(provider_id: str, request: Request):
+    """Per model loaded in Ollama right now, a sentence when its context is off (asked live)."""
+    state = request.app.state
+    async with state.sessionmaker() as session:
+        p = await provider_of(request, session, provider_id, change=False)
+    key = state.box.decrypt(p.key_enc).decode() if p.key_enc else None
+    try:
+        async with asyncio.timeout(PROBE_SECONDS):
+            return {
+                "notes": await loaded_notes(state.egress, p.kind, p.base_url, key, p.on_network)
+            }
+    except TimeoutError:
+        return {"notes": {}}
 
 
 class Override(BaseModel):

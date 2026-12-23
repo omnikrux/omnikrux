@@ -156,10 +156,12 @@ async def test_read_then_proposal_through_the_hub(asst, as_role):
     assert "hunter2-LEAK" not in seen and '<data source=\\"kubernetes__read_deployment' in seen
     assert "shop" in seen  # a name is not a secret
     first = asst.llm.seen[-3]["body"]["messages"][0]
-    assert first["role"] == "system" and first["content"].startswith("You help people run")
+    assert first["role"] == "system" and first["content"].startswith(
+        "You are the OmniKrux assistant"
+    )
     tools = {t["function"]["name"] for t in asst.llm.seen[-3]["body"]["tools"]}
     assert tools == {"kubernetes__read_deployment", "kubernetes__read_secret",
-                     "kubernetes__prepare_scale", "open_app_tools"}  # fmt: skip
+                     "kubernetes__prepare_scale", "open_app_tools", "docs_search", "docs_read"}  # fmt: skip
     done = got[-1][1]
     assert answer.headers["x-conversation-id"] == done["conversation_id"]
     assert got[-2][1] == {"tokens": 57, "estimated": False, "used": 57, "cap": None, "level": "ok"}
@@ -169,7 +171,9 @@ async def test_read_then_proposal_through_the_hub(asst, as_role):
     other = await as_role("operator", "u-bob")
     assert (await other.get("/api/assistant/proposals")).json() == []
     today = (await admin.get("/internal/hub/attention")).json()["items"]
-    assert today[0]["title"] == "1 change prepared by the assistant, waiting for your review"
+    assert (
+        today[0]["title"] == "1 change prepared by the OmniKrux assistant, waiting for your review"
+    )
     assert today[0]["link"] == "#/assistant" and today[0]["detail"] == "Scale web to 3"
     assert (await other.delete(f"/api/assistant/proposals/{proposal['id']}")).status_code == 404
     assert (await admin.delete(f"/api/assistant/proposals/{proposal['id']}")).status_code == 204
@@ -239,7 +243,10 @@ async def test_anthropic_messages_adapter(asst, as_role):
     assert said(got).split() == ["Checking.", "All", "good."]
     first, second = (s["body"] for s in asst.llm.seen[-2:])
     assert asst.llm.seen[-1]["path"] == "/v1/messages"
-    assert first["system"].startswith("You help people run") and first["tools"][0]["input_schema"]
+    assert (
+        first["system"].startswith("You are the OmniKrux assistant")
+        and first["tools"][0]["input_schema"]
+    )
     result = second["messages"][-1]["content"][0]
     assert result["type"] == "tool_result" and result["tool_use_id"] == "toolu_1"
     assert got[-2][1]["tokens"] == 38 and not got[-2][1]["estimated"]

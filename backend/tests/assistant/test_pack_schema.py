@@ -122,7 +122,7 @@ def test_an_app_without_related_leaves_it_out():
 
 
 def test_the_hub_knows_the_assistant_and_every_pack_path_reaches_its_app():
-    assert KNOWN_APPS["assistant"] == "Assistant" and APP_NEEDS["assistant"] == set()
+    assert KNOWN_APPS["assistant"] == "OmniKrux assistant" and APP_NEEDS["assistant"] == set()
     assert _owner("/api/assistant/turns") == "assistant"
     for app in APP_PREFIXES:
         assert _owner(pack_path(app)) == app

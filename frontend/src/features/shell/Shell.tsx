@@ -343,7 +343,7 @@ export function Shell() {
   const pageOk = (tab: string) => (tab !== "audit" || canAudit) && (!HUB_ONLY.includes(tab as SettingsTab) || canSeePeople) && (!APP_PAGES.includes(tab as SettingsTab) || listedApp(tab)) && wantsPage(tab, ids);
   const places = [
     { id: "today", label: "Go to Today", keywords: ["today", "home", "overview"], run: () => switchApp("today") },
-    ...(listedApp("assistant") ? [{ id: "assistant", label: "Ask the assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
+    ...(listedApp("assistant") ? [{ id: "assistant", label: "Ask the OmniKrux assistant about this", keywords: ["assistant", "ask"], run: () => askAssistant("open") }] : []),
     ...(people ?? []).filter((p) => p.kind !== "break_glass").map((p) => ({ id: `person:${p.id}`, group: "People", label: p.name, keywords: [p.name, p.email ?? "", "person", "people"], run: () => { location.hash = settingsHash("people"); markRow(p.name); } })),
     ...APPS.filter((a) => listedApp(a.id)).map((a) => ({ id: a.id, label: `Go to ${a.title}`, keywords: [a.title, a.id, "app"], run: () => switchApp(a.id) })),
     ...(appById("kubernetes") ? clusters.map((c) => ({ id: `cluster:${c.id}`, label: `Pods on ${c.name}`, keywords: [c.name, "cluster"],

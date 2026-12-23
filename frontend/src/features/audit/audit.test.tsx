@@ -120,7 +120,7 @@ describe("audit view", () => {
     expect(await screen.findByText("The plan: 1 to add, 2 to change.")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "Open shop/dev in Build" })).getAttribute("href")).toBe("#/infra/build/e1");
     const groups = Array.from(screen.getByRole("combobox", { name: "Action" }).querySelectorAll("optgroup"), g => g.label);
-    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance", "Security", "Assistant"]);
+    expect(groups).toEqual(["Kubernetes", "Cloud accounts", "Monitoring", "Email", "Calendar", "Console", "Sign-in", "Cloud", "Compliance", "Security", "OmniKrux assistant"]);
     expect(ACTION_GROUPS.at(-3)!.actions.every(([a]) => a.startsWith("compliance_")) && ACTION_GROUPS.at(-2)!.actions.every(([a]) => a.startsWith("secops_")) && ACTION_GROUPS.at(-1)!.actions.every(([a]) => a.startsWith("assistant_") || a.startsWith("agents_") || a === "app_remove")).toBe(true);
   });
 
@@ -805,7 +805,7 @@ describe("audit sentences and layout", () => {
     const s = (action: string, name = "N", extra = {}) => sentenceOf({ ...b, action, name, ...extra });
     expect(s("cluster_environment")).toMatch(/^Set the cluster's environment: N$/);
     expect(s("compliance_scan", "scan_17ff24ad2414")).toBe("Ran the compliance scan");
-    expect(s("assistant_setting_change", "personal_keys,retention_days,team_instructions")).toBe("Changed the Assistant settings: personal keys, retention days and team instructions");
+    expect(s("assistant_setting_change", "personal_keys,retention_days,team_instructions")).toBe("Changed the OmniKrux assistant settings: personal keys, retention days and team instructions");
     expect(s("sign_in", "reviewer", { actor: "reviewer (password)" })).toBe("Signed in");
     expect(s("sign_in", "Ann", { actor: "reviewer", outcome: "failed" })).toBe("Ann could not sign in");
     expect(s("sign_in", "", { outcome: "FAILED" })).toBe("Could not sign in");

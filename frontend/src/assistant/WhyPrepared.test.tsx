@@ -16,7 +16,7 @@ const SOURCES = [
 describe("WhyPrepared", () => {
   it("says why, what was read and when", () => {
     render(<WhyPrepared why={["Two pods restart on out of memory."]} sources={SOURCES} changed={false} now={NOW} />);
-    const why = screen.getByRole("region", { name: "Why the assistant prepared it" });
+    const why = screen.getByRole("region", { name: "Why the OmniKrux assistant prepared it" });
     expect(why.textContent).toContain("Two pods restart on out of memory.");
     expect(why.textContent).toContain("Read from Deployment web 2 min ago, Pod logs just now");
     expect(why.querySelector("time")?.getAttribute("dateTime")).toBe(SOURCES[0].read_at);
@@ -51,6 +51,6 @@ describe("WhyPrepared", () => {
         <ActionDialog plan={plan} onDone={vi.fn()} onReview={vi.fn()} origin={<WhyPrepared why={["Load is up."]} sources={[]} changed={false} />} />
       </QueryClientProvider>,
     );
-    expect(within(screen.getByRole("dialog")).getByRole("region", { name: "Why the assistant prepared it" }).textContent).toContain("Load is up.");
+    expect(within(screen.getByRole("dialog")).getByRole("region", { name: "Why the OmniKrux assistant prepared it" }).textContent).toContain("Load is up.");
   });
 });

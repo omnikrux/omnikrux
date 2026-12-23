@@ -67,10 +67,10 @@ it("routes #/settings/assistant", () => {
   expect(parseHash("#/settings/assistant")).toMatchObject({ settingsTab: "assistant" });
 });
 
-it("shows admins 'Set up the assistant' when nothing is configured, others nothing", async () => {
+it("shows admins 'Set up the OmniKrux assistant' when nothing is configured, others nothing", async () => {
   status = { configured: false }; waiting = [];
   launcher();
-  expect(await screen.findByRole("button", { name: "Set up the assistant" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Set up the OmniKrux assistant" })).toBeTruthy();
   cleanup();
   admin = false;
   launcher();
@@ -81,7 +81,7 @@ it("shows admins 'Set up the assistant' when nothing is configured, others nothi
 it("sends an admin to the setup page when Alt+A or the palette asks before a provider exists", async () => {
   status = { configured: false }; waiting = [];
   launcher();
-  await screen.findByRole("button", { name: "Set up the assistant" });
+  await screen.findByRole("button", { name: "Set up the OmniKrux assistant" });
   location.hash = "";
   act(() => { window.dispatchEvent(new CustomEvent("omnikrux:assistant", { detail: "open" })); });
   expect(location.hash).toBe("#/settings/assistant");
@@ -95,7 +95,7 @@ it("sends an admin to the setup page when Alt+A or the palette asks before a pro
 
 it("opens and minimizes on the event, counts proposals on the pill", async () => {
   launcher();
-  const pill = await screen.findByRole("button", { name: /Open the assistant/ });
+  const pill = await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
   await screen.findByRole("status");
   fireEvent.click(pill);
   expect(get("win").mode).toBe("normal");
@@ -107,7 +107,7 @@ it("opens and minimizes on the event, counts proposals on the pill", async () =>
 
 it("waits as the pill while a dialog is open and opens on #/assistant", async () => {
   launcher();
-  await screen.findByRole("button", { name: /Open the assistant/ });
+  await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
   act(() => { location.hash = "#/assistant/p1"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
   expect(get("win").mode).toBe("normal");
   expect(location.hash).toBe("");
@@ -124,7 +124,7 @@ it("frame: double click toggles fullscreen, arrows move 16 px, Esc returns focus
   document.body.insertAdjacentHTML("beforeend", '<main data-page-keys tabindex="-1"></main>');
   setWin({ mode: "normal", x: 100, y: 100, w: 420, h: 500 });
   render(<Frame phone={false} />);
-  const bar = screen.getByLabelText(/Assistant window/);
+  const bar = screen.getByLabelText(/OmniKrux assistant window/);
   fireEvent.doubleClick(bar);
   expect(get("win").mode).toBe("full");
   fireEvent.doubleClick(bar);
@@ -141,7 +141,7 @@ it("frame: double click toggles fullscreen, arrows move 16 px, Esc returns focus
 it("keeps the window mounted, hidden, while a dialog is open", async () => {
   setWin({ mode: "normal" });
   launcher();
-  const win = await screen.findByRole("dialog", { name: "Assistant" });
+  const win = await screen.findByRole("dialog", { name: "OmniKrux assistant" });
   const dlg = document.createElement("div");
   dlg.setAttribute("aria-modal", "true");
   document.body.append(dlg);
@@ -191,24 +191,24 @@ it("a change card compares by position, and says where the change sits", () => {
 it("with no model and changes waiting, the pill counts them for anyone and opens the window; it stays after the last one is gone", async () => {
   status = { configured: false }; admin = false; waiting = [one, { ...one, id: "p2" }];
   launcher();
-  const pill = await screen.findByRole("button", { name: /Open the assistant/ });
+  const pill = await screen.findByRole("button", { name: /Open the OmniKrux assistant/ });
   expect((await screen.findByText("2 changes waiting"))).toBeTruthy();
   fireEvent.click(pill);
   expect(get("win").mode).toBe("normal");
-  expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
   act(() => { put({ proposals: [] }); });
-  expect(screen.getByRole("dialog", { name: "Assistant" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
 });
 
 it("with no model and nothing waiting, an admin is still sent to setup and a link to #/assistant shows no window", async () => {
   status = { configured: false }; waiting = [];
   launcher();
-  await screen.findByRole("button", { name: "Set up the assistant" });
-  expect(screen.queryByRole("dialog", { name: "Assistant" })).toBeNull();
+  await screen.findByRole("button", { name: "Set up the OmniKrux assistant" });
+  expect(screen.queryByRole("dialog", { name: "OmniKrux assistant" })).toBeNull();
 });
 
 it("opens from #/assistant when no model is connected and a change waits", async () => {
   status = { configured: false }; admin = false; waiting = [one]; location.hash = "#/assistant";
   launcher();
-  expect(await screen.findByRole("dialog", { name: "Assistant" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "OmniKrux assistant" })).toBeTruthy();
 });

@@ -197,7 +197,11 @@ async def test_switches_are_the_persons_own(asst, agent, as_role):
     assert r.status_code == 200 and r.json()["groups"] == ["read:kubernetes"]
     assert asst.hub.audit[-1]["action"] == "assistant_connection_change"
     client = agent()
-    assert {n.split("__")[0] for n in await names(client)} == {"kubernetes"}
+    assert {n.split("__")[0] for n in await names(client)} == {
+        "kubernetes",
+        "docs_read",
+        "docs_search",
+    }
     listed = (await ada.get("/api/assistant/connections")).json()
     assert listed[0]["name"] == "laptop agent"  # the token's own name once it called
     # a token can never change its own switches

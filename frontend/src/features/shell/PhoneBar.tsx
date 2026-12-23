@@ -59,7 +59,7 @@ export default function PhoneBar({ app, shown, stateOf, onSelect, assistant }: {
     {more && <div className={s.more} role="group" aria-label="More apps">
       <i className={s.handle} aria-hidden="true" />
       {rest.map(({ id, title, Icon }) => { const st = stateOf(id); return <button key={id} className={s.moreItem} aria-label={st ? `${title}, ${st.text}` : undefined} aria-current={app === id ? "page" : undefined} onClick={() => go(id)}><Icon />{title}{st && <Dot st={st} />}</button>; })}
-      {assistant && <button className={s.moreItem} aria-label={waiting ? `Assistant, ${waiting} waiting for you` : undefined} onClick={() => { setMore(false); ASK(); }}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>Assistant{waiting > 0 && <b className={s.badge} aria-hidden="true">{waiting}</b>}</button>}
+      {assistant && <button className={s.moreItem} aria-label={waiting ? `OmniKrux assistant, ${waiting} waiting for you` : undefined} onClick={() => { setMore(false); ASK(); }}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>OmniKrux assistant{waiting > 0 && <b className={s.badge} aria-hidden="true">{waiting}</b>}</button>}
     </div>}
   </nav>;
 }

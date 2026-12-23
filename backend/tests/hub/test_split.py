@@ -54,7 +54,7 @@ async def test_apps_register_and_their_paths_go_through_the_hub(tmp_path, fake_a
             {"id": "infra", "title": "Cloud"},
             {"id": "compliance", "title": "Compliance"},
             {"id": "secops", "title": "Security"},
-            {"id": "assistant", "title": "Assistant"},
+            {"id": "assistant", "title": "OmniKrux assistant"},
         ]
 
         status, clusters = await get(f"{s.public}/api/clusters")
@@ -93,7 +93,7 @@ async def test_only_kubernetes_lists_monitoring_as_available(tmp_path):
             {"id": "infra", "title": "Cloud"},
             {"id": "compliance", "title": "Compliance"},
             {"id": "secops", "title": "Security"},
-            {"id": "assistant", "title": "Assistant"},
+            {"id": "assistant", "title": "OmniKrux assistant"},
         ]
         status, _ = await get(f"{s.public}/apps/monitoring/entry.js")
         assert status == 404  # the hub serves the UI itself; nothing is proxied under /apps
@@ -140,7 +140,7 @@ async def test_an_app_that_stops_answering_reads_503_and_can_be_removed(tmp_path
             {"id": "infra", "title": "Cloud"},
             {"id": "compliance", "title": "Compliance"},
             {"id": "secops", "title": "Security"},
-            {"id": "assistant", "title": "Assistant"},
+            {"id": "assistant", "title": "OmniKrux assistant"},
         ]
 
         # The next heartbeat brings it back without restarting the hub.

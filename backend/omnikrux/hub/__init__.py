@@ -16,7 +16,7 @@ KNOWN_APPS = {
     "infra": "Cloud",
     "compliance": "Compliance",
     "secops": "Security",
-    "assistant": "Assistant",
+    "assistant": "OmniKrux assistant",
     "agents": "Agent terminal",
 }
 # Apps for OmniKrux administrators only: no grants of their own (an admin on OmniKrux opens them),
