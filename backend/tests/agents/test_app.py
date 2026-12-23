@@ -134,11 +134,11 @@ async def test_the_owner_claims_types_leaves_comes_back_and_ends(tmp_path, monke
         assert all(TYPED not in json.dumps(ask) for ask in shell.asks)
 
 
-async def test_three_sessions_at_most(tmp_path, monkeypatch):
+async def test_six_sessions_at_most(tmp_path, monkeypatch):
     async with agents(tmp_path, monkeypatch) as (s, _):
         await unlock(s)
         await api(s, "POST", "claim")
-        for _ in range(3):
+        for _ in range(6):
             assert (await api(s, "POST", "sessions", json={"agent": "shell"}))[0] == 201
         status, out = await api(s, "POST", "sessions", json={"agent": "shell"})
         assert status == 409 and out["detail"]["code"] == "too_many"

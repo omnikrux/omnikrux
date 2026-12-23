@@ -113,3 +113,49 @@ def test_a_pipe_a_link_or_a_huge_file_as_settings_never_blocks_the_shell(tmp_pat
     (tmp_path / ".codex" / "config.toml").write_text("#" * (1024 * 1024 + 1))
     with pytest.raises(Refused, match="unreadable_settings"):
         write_mcp(tmp_path, "codex", TOKEN)
+
+
+def test_the_instructions_are_written_between_markers_and_the_persons_text_survives(tmp_path):
+    from omnikrux.agents.home import BEGIN, END, instructions_path, write_instructions
+
+    path = instructions_path(tmp_path, "claude-code")
+    path.parent.mkdir()
+    mine = "# Mine\r\nkeep  this \xe9\n"
+    path.write_bytes(mine.encode())
+    assert write_instructions(tmp_path, "claude-code")
+    first = path.read_bytes().decode()
+    assert first.startswith(mine) and BEGIN in first and first.endswith(END + "\n")
+    assert not write_instructions(tmp_path, "claude-code")  # a second start changes nothing
+    path.write_bytes((first + "after me\n").replace("# Mine", "# Mine2").encode())
+    assert write_instructions(tmp_path, "claude-code") is False  # already current
+    again = path.read_bytes().decode()
+    assert again.startswith("# Mine2\r\n") and again.endswith("after me\n")
+    assert again.count(BEGIN) == 1
+
+
+def test_a_link_or_damaged_markers_leave_the_instructions_alone(tmp_path):
+    from omnikrux.agents.home import BEGIN, instructions_path, write_instructions
+
+    if sys.platform == "win32":
+        pytest.skip("links need a privilege here")
+    secret = tmp_path / "secret"
+    secret.write_text("x")
+    path = instructions_path(tmp_path, "codex")
+    path.parent.mkdir()
+    path.symlink_to(secret)
+    assert not write_instructions(tmp_path, "codex")
+    assert secret.read_text() == "x" and path.is_symlink()
+    path.unlink()
+    path.write_text(f"{BEGIN}\nhalf")
+    assert not write_instructions(tmp_path, "codex")
+    assert path.read_text() == f"{BEGIN}\nhalf"
+
+
+def test_the_text_names_only_tools_that_exist():
+    import re
+
+    from omnikrux.agents.home import INSTRUCTIONS
+    from omnikrux.assistant.docs import READ_TOOL, SEARCH_TOOL
+
+    names = set(re.findall(r"`([a-z_]+)`", INSTRUCTIONS)) - {"omnikrux"}
+    assert names == {SEARCH_TOOL["name"], READ_TOOL["name"]}

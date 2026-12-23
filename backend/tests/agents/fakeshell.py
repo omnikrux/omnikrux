@@ -7,7 +7,7 @@ import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-LIMIT = 3
+LIMIT = 6
 
 
 @dataclass

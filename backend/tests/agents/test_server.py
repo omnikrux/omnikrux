@@ -24,7 +24,7 @@ async def until(channel, text: bytes) -> bytes:
     return seen
 
 
-async def test_a_session_runs_on_between_viewers_and_three_at_most(monkeypatch, tmp_path):
+async def test_a_session_runs_on_between_viewers_and_six_at_most(monkeypatch, tmp_path):
     from omnikrux.agents import server
 
     monkeypatch.setattr(server, "HOME", tmp_path)
@@ -42,7 +42,7 @@ async def test_a_session_runs_on_between_viewers_and_three_at_most(monkeypatch, 
         again = await shell.attach(sid)
         await until(again, b"hello")  # what it printed while nobody watched
         assert [s["id"] for s in (await shell.call("status"))["sessions"]] == [sid]
-        for _ in range(2):
+        for _ in range(5):
             await shell.call("start", agent="shell", install=False)
         with pytest.raises(ShellRefused, match="too_many"):
             await shell.call("start", agent="shell", install=False)
