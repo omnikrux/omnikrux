@@ -4,7 +4,7 @@ import { useNeeds } from "../../api/useNeeds";
 import { createChecklist, removeChecklist, updateChecklist } from "../api/client";
 import type { ChecklistIn, ChecklistOut } from "../api/types";
 import styles from "../Calendar.module.css";
-import { focusField, invalidProps, type FormError } from "../Panel";
+import { focusField, invalidProps, orAsk, useDiscardGuard, type FormError } from "../Panel";
 import { longDay } from "../time";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -17,6 +17,10 @@ const repeatText = (s: ChecklistIn["schedule"]) =>
   : s.every === "custom" ? (s.every_unit === "weekdays" ? `On ${[...(s.weekdays ?? [])].sort().map(i => SHORT[i]).join(", ")}` : `Every ${s.every_n === 1 ? "" : `${s.every_n} `}${s.every_unit === "week" ? "week" : s.every_unit === "month" ? "month" : "day"}${s.every_n === 1 ? "" : "s"}`)
   : s.every === "week" ? `Weekly on ${DAYS[s.day] ?? DAYS[0]}` : s.every === "month" ? `Monthly on day ${s.day}` : `Every 3 months on day ${s.day}`;
 
+const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+/** "Next due 12 Jan, last made 5 Jan": only what is stored; a skipped or failed run is not "made". */
+const dueText = (c: ChecklistOut) => [c.next ? `Next due ${shortDay(c.next)}` : "", c.last?.state === "created" ? `last made ${shortDay(c.last.occurrence)}` : ""].filter(Boolean).join(", ");
+
 interface Props { checklists: ChecklistOut[]; onChanged(): void }
 
 export default function Checklists({ checklists, onChanged }: Props) {
@@ -25,12 +29,12 @@ export default function Checklists({ checklists, onChanged }: Props) {
   const current = checklists.find(c => c.id === selected) ?? null;
   return (
     <div className={styles.scroll} style={{ paddingTop: 18 }}>
-      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setSelected("")}>New</button></div>
+      <div className={styles.row} style={{ marginBottom: 12 }}><h2 style={{ margin: 0, fontSize: 15, flex: 1 }}>Checklists</h2><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!!needs} title={needs ?? undefined} onClick={() => { if (selected !== "") orAsk(() => setSelected("")); }}>New</button></div>
       <div className={styles.split}>
         <div className={styles.stack}>
           {checklists.map(c => (
-            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}, ${c.steps.length} ${c.steps.length === 1 ? "step" : "steps"}`} aria-current={selected === c.id} onClick={() => setSelected(c.id)}>
-              <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}, {c.steps.length} {c.steps.length === 1 ? "step" : "steps"}</span>
+            <button key={c.id} type="button" className={styles.listCard} aria-label={`${c.title}, ${repeatText(c.schedule)}, ${c.steps.length} ${c.steps.length === 1 ? "step" : "steps"}${dueText(c) ? `, ${dueText(c)}` : ""}`} aria-current={selected === c.id} onClick={() => { if (selected !== c.id) orAsk(() => setSelected(c.id)); }}>
+              <b>{c.title}</b><span className={styles.hint}>{repeatText(c.schedule)}, {c.steps.length} {c.steps.length === 1 ? "step" : "steps"}</span>{dueText(c) && <span className={styles.hint}>{dueText(c)}</span>}
             </button>
           ))}
           {checklists.length === 0 && <span className={styles.hint}>No checklists yet. A checklist creates a task on the board each time it comes due, with its steps filled in.</span>}
@@ -45,6 +49,8 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   const needs = useNeeds("calendar", "operator", "Calendar");
   const [form, setForm] = useState<ChecklistIn>(existing ? { title: existing.title, label: existing.label, steps: existing.steps, schedule: existing.schedule, during_freeze: existing.during_freeze } : blank());
   const [error, setError] = useState<FormError | null>(null);
+  const first = useRef(JSON.stringify(form));
+  const guard = useDiscardGuard(JSON.stringify(form) !== first.current, onDone);
   const top = useRef<HTMLFormElement>(null);
   // On a narrow screen the form sits below the list: bring it into view.
   useEffect(() => { top.current?.scrollIntoView?.({ block: "nearest" }); }, []);
@@ -77,7 +83,9 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
   };
 
   return (
-    <form ref={top} className={styles.dialog} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+    <form ref={top} className={`${styles.dialog} ${styles.editor}`} aria-label="Checklist" noValidate onChange={() => setError(null)} onSubmit={e => { e.preventDefault(); void save(); }}>
+      <h3 className={styles.editorHead}>{existing ? "Edit checklist" : "New checklist"}</h3>
+      <div className={styles.editorBody}>
       <fieldset disabled={!!needs} className={styles.bare}>
       <div className={styles.field}><label htmlFor="cl-title">Checklist name</label><input id="cl-title" maxLength={200} {...invalidProps(error, "cl-title")} value={form.title} onChange={e => patch({ title: e.target.value })} /></div>
       <div className={styles.field}>
@@ -145,10 +153,20 @@ function Editor({ existing, onChanged, onDone }: { existing: ChecklistOut | null
         </div>
       )}
       </fieldset>
+      </div>
+      {guard.asking && (
+        <div className={styles.dialog} role="alertdialog" aria-label="Unsaved changes">
+          <span>Close without saving? Your changes will be lost.</span>
+          <div className={styles.row}>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={guard.discard}>Close without saving</button>
+            <button type="button" className={styles.btn} autoFocus onClick={() => { guard.keep(); top.current?.querySelector<HTMLElement>("input")?.focus(); }}>Keep editing</button>
+          </div>
+        </div>
+      )}
       <div className={`${styles.row} ${styles.wrap}`}>
         <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy || !!needs} title={needs ?? undefined}>Save checklist</button>
         {existing && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete checklist</button>}
-        <button type="button" className={styles.btn} onClick={onDone}>Close</button>
+        <button type="button" className={styles.btn} onClick={guard.close}>Close</button>
       </div>
     </form>
   );

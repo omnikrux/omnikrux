@@ -148,6 +148,17 @@ export const MIN_BLOCK = 30;
 /** `hidden` blocks did not fit in the lanes allowed; `group` numbers the run of overlapping blocks they belong to. */
 export interface Lane { lane: number; lanes: number; hidden: boolean; group: number }
 
+/** The row each span goes in so none lies over another: the first row whose last span has ended. Spans must be sorted by start. */
+export function packRows(spans: { from: number; to: number }[]): number[] {
+  const ends: number[] = [];
+  return spans.map(s => {
+    let row = ends.findIndex(e => e <= s.from);
+    if (row < 0) row = ends.length;
+    ends[row] = s.to;
+    return row;
+  });
+}
+
 /** Side by side columns for blocks that overlap in time (at most `max` of them; the rest are hidden behind a "more" chip); each block gets its column and how many its group has. */
 export function layoutLanes(blocks: { top: number; height: number }[], max = 2): Lane[] {
   const end = (b: { top: number; height: number }) => b.top + Math.max(b.height, MIN_BLOCK);

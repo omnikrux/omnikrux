@@ -10,6 +10,7 @@ import { DateField } from "../picker/DateField";
 import { readValue, writeValue } from "../picker/when";
 import ReminderPicker, { reminderIn, reminderProblem } from "../board/ReminderPicker";
 import Panel, { focusField, invalidProps, type FormError } from "../Panel";
+import { realDay } from "../route";
 import { addDays, fromZoned, zonedParts } from "../time";
 import { onCallAt } from "./oncall";
 
@@ -21,6 +22,11 @@ const utc = (value: string, zone: string) => {
 };
 // A time the person did not touch keeps the exact instant it had: the wall clock alone cannot tell the two hours of a clock change apart.
 const instant = (value: string, original: string | undefined, zone: string) => (original && value === local(original, zone) ? original : utc(value, zone));
+
+// A value the form hands over may be half typed or a day that does not exist (30 February): never throw on it, and never let it roll into March.
+export const readable = (value: string, original: string | undefined, zone: string) => {
+  try { return realDay(value.slice(0, 10)) && !Number.isNaN(Date.parse(instant(value, original, zone))); } catch { return false; }
+};
 
 interface Props {
   window: WindowOut | null;
@@ -64,7 +70,7 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
   const [picked, setPicked] = useState<ReminderIn | null | undefined>(undefined);
   const reminder = picked !== undefined ? picked : reminderIn(stored.data);
 
-  const startAt = freeze ? null : start ? utc(start, zone) : null;
+  const startAt = freeze || !start || !readable(start, m?.starts_at, zone) ? null : utc(start, zone);
   // A freeze is a run of days: whoever is on call at noon of the first day typed in the form.
   const then = startAt ? onCallAt(rota, new Date(startAt)) : freeze && /^\d{4}-\d\d-\d\d$/.test(start) ? onCallAt(rota, fromZoned(...(start.split("-").map(Number) as [number, number, number]), 12, 0, zone)) : null;
   const setSystem = (i: number, patch: Partial<{ name: string; impact: string }>) => setSystems(s => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -87,6 +93,9 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
     if (!title.trim()) return problem("w-title", "Give it a title.");
     if (!start) return problem("w-start", "Pick when it starts.");
     if (!end) return problem("w-end", "Pick when it ends.");
+    const [from, to] = freeze ? [realDay(start), realDay(end)] : [readable(start, m?.starts_at, zone), readable(end, m?.ends_at, zone)];
+    if (!from) return problem("w-start", freeze ? "Start is not a real day. Pick the first day of the freeze." : "Start is not a valid time. Pick a date and a time.");
+    if (!to) return problem("w-end", freeze ? "End is not a real day. Pick the last day of the freeze." : "End is not a valid time. Pick a date and a time.");
     if (freeze ? end < start : Date.parse(instant(end, m?.ends_at, zone)) <= Date.parse(instant(start, m?.starts_at, zone))) return problem("w-end", freeze ? "The freeze has to end on or after its first day." : "The window has to end after it starts.");
     const bad = picked !== undefined ? reminderProblem(reminder) : null;
     if (bad) { setError(bad); focusField(bad.field!); return; }
@@ -111,14 +120,14 @@ export default function WindowPanel({ window: opened, kind, day, zone, rota, tas
           {w && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!!needs} title={needs ?? undefined} onClick={() => setConfirm(true)}>Delete {noun}</button>}
         </>
       )}>
-        {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as a red band on every calendar view and the rota keeps running.</p>}
+        {freeze && <p className={styles.hint} style={{ margin: 0 }}>{KIND_HINTS[kind as Exclude<WindowKind, "maintenance">]} It shows as an orange striped band on every calendar view and the rota keeps running.</p>}
         <div className={styles.field}><label htmlFor="w-title">Title</label><input id="w-title" maxLength={200} {...invalidProps(error, "w-title")} value={title} onChange={e => setTitle(e.target.value)} />{near("w-title")}</div>
         <div className={styles.field}><label htmlFor="w-start">{freeze ? "First day" : "Starts"}</label><DateField id="w-start" {...invalidProps(error, "w-start")} mode={freeze ? "date" : "datetime"} zone={zone} value={start} onChange={moveStart} />{near("w-start")}</div>
         <div className={styles.field}><label htmlFor="w-end">{freeze ? "Last day" : "Ends"}</label><DateField id="w-end" {...invalidProps(error, "w-end")} mode={freeze ? "date" : "datetime"} zone={zone} value={end} onChange={setEnd} partner={start} />{near("w-end")}</div>
         {freeze ? (
           <>
-            <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /></div>
-            <div className={styles.field}><label htmlFor="w-exc">Exceptions</label><input id="w-exc" maxLength={300} value={exceptions} onChange={e => setExceptions(e.target.value)} /></div>
+            <div className={styles.field}><label htmlFor="w-applies">Applies to</label><input id="w-applies" maxLength={300} placeholder="Production deploys" aria-describedby="w-applies-hint" value={appliesTo} onChange={e => setAppliesTo(e.target.value)} /><span id="w-applies-hint" className={styles.hint}>What is frozen, for example production deploys or the payments service.</span></div>
+            <div className={styles.field}><label htmlFor="w-exc">Exceptions</label><input id="w-exc" maxLength={300} placeholder="Security fixes with approval" aria-describedby="w-exc-hint" value={exceptions} onChange={e => setExceptions(e.target.value)} /><span id="w-exc-hint" className={styles.hint}>What may still go ahead, and who approves it.</span></div>
           </>
         ) : (
           <>

@@ -136,8 +136,9 @@
 .allDay .due { display: none; }
 .task:hover { background: var(--okx-surface-3); }
 .task > span:not(.box):not(.due) { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.box { width: 13px; height: 13px; border-radius: 4px; border: 1.5px solid var(--c); flex: none; display: inline-grid; place-items: center; }
-.box.on { background: var(--okx-success); border-color: var(--okx-success); }
+/* A task marker, not a checkbox: the whole chip only opens the task (ticking is the move buttons on the board), so an open task shows a small filled diamond and only a done one shows a tick. */
+.box { width: 8px; height: 8px; margin: 0 2px; border-radius: 1px; background: var(--c); transform: rotate(45deg); flex: none; display: inline-grid; place-items: center; }
+.box.on { width: 13px; height: 13px; margin: 0; border-radius: 50%; transform: none; background: var(--okx-success); }
 .box.on::after { content: ""; width: 4px; height: 7px; border: solid var(--okx-bg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px, -1px); }
 .due { margin-left: auto; font-size: 12px; font-weight: 600; flex: none; }
 .taskToday { border-color: color-mix(in srgb, var(--okx-warning) 55%, transparent); }
@@ -191,7 +192,7 @@
 .dots .dotMore { background: var(--okx-text-faint); }
 /* A freeze or maintenance is a bar, an event is a dot: the shape tells them apart, not the colour. */
 .dots .dotWin { width: 12px; height: 4px; margin-top: 1px; border-radius: 1px; background: var(--okx-amber, #b7791f); }
-.dots .dotWin[data-freeze="true"] { background: var(--okx-red, #c0392b); }
+.dots .dotWin[data-freeze="true"] { background: var(--okx-warning); } /* one colour for a freeze in every view */
 .dayList { display: grid; gap: 6px; align-content: start; }
 .dayList h3 { margin: 0; font-size: 14px; }
 .agendaDay { display: grid; gap: 4px; }
@@ -232,9 +233,9 @@
 .bcards { padding: 0 8px 10px; display: grid; gap: 8px; align-content: start; overflow: auto; flex: 1; min-height: 0; }
 .card { min-width: 0; overflow-wrap: anywhere; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: 12px; padding: 12px 12px 12px 14px; display: grid; gap: 10px; cursor: grab; }
 .card:hover { border-color: var(--okx-border-strong); }
-.cardTitle { display: flex; gap: 8px; align-items: flex-start; }
+.cardTitle { display: block; }
 .cardTitle .link { flex: 1; text-decoration: none; color: var(--okx-text); font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
-.cardMoves { display: flex; gap: 2px; margin: -4px -6px 0 0; }
+.cardMoves { display: flex; gap: 4px; margin-top: 8px; }
 .cardMoves .btnIcon { width: 36px; height: 36px; font-size: 16px; }
 /* The Board's move notice sits in the corner so it never covers + Add task. */
 .noticeCorner { left: auto; right: 16px; transform: none; }
@@ -246,9 +247,15 @@
 .cardDone { background: none; }
 .cardDone .link { color: var(--okx-text-muted); font-weight: 500; }
 .addt { margin: 0 8px 10px; height: 36px; border-radius: 10px; border: 1px dashed var(--okx-border-strong); background: none; color: var(--okx-text-muted); font: 14px var(--okx-font-ui); display: flex; gap: 6px; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.addt:disabled { opacity: .5; cursor: default; }
+.addt:disabled:hover { color: var(--okx-text-muted); background: none; }
 .addt:hover { color: var(--okx-text); background: var(--okx-hover); }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
 .wrap { flex-wrap: wrap; }
+/* A long form keeps its title and its buttons in view; only the middle scrolls. */
+.editor { position: sticky; top: 0; max-height: calc(100vh - 150px); grid-template-rows: auto minmax(0, 1fr) auto; }
+.editorHead { margin: 0; font-size: 15px; }
+.editorBody { overflow-y: auto; min-height: 0; display: grid; gap: 10px; align-content: start; padding-right: 2px; }
 .tableWrap { overflow-x: auto; }
 .listCard { text-align: left; width: 100%; height: auto; padding: 12px 14px; display: grid; gap: 4px; justify-content: stretch; background: var(--okx-surface-1); border: 1px solid var(--okx-border); border-radius: 12px; color: var(--okx-text); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .listCard:hover { border-color: var(--okx-border-strong); }
@@ -308,7 +315,8 @@
   .dn { display: none; }
   .dn2 { display: inline; }
   .allDay { max-height: none; overflow: visible; }
-  .weekRow, .hours, .allDay { grid-template-columns: 36px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .weekRow, .hours, .allDay { grid-template-columns: 40px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .hourLabels span { padding-right: 4px; }
   .row { flex-wrap: wrap; }
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 8px 8px; }
   .top .views { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -371,8 +379,10 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 .strip_on { background: color-mix(in srgb, var(--okx-green) 16%, transparent); }
 .strip_cover { background: color-mix(in srgb, var(--okx-cyan) 18%, transparent); box-shadow: inset 0 0 0 1px var(--okx-cyan); }
 .strip_bad { background: var(--okx-danger-bg, color-mix(in srgb, var(--okx-danger) 14%, transparent)); box-shadow: inset 0 0 0 1px var(--okx-danger); }
-.stripMore { justify-self: end; align-self: center; margin-right: 8px; height: 22px; padding: 0 6px; border-radius: 11px; border: 1px solid var(--okx-border-strong); background: none; font: 600 12px var(--okx-font-ui); color: var(--okx-text); white-space: nowrap; cursor: pointer; }
+.stripMore { grid-column: 1; grid-row: 2; justify-self: end; align-self: center; margin: 0 6px 0 4px; min-width: 0; max-width: calc(100% - 10px); overflow: hidden; text-overflow: ellipsis; height: 22px; padding: 0 5px; border-radius: 11px; border: 1px solid var(--okx-border-strong); background: none; font: 600 11px var(--okx-font-ui); color: var(--okx-text); white-space: nowrap; cursor: pointer; }
 .stripMore:hover { background: var(--okx-hover); }
+.moreLong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* still read aloud */
+.moreShort { display: inline; }
 
 /* The Show menu: one button in the side column, the choices below it. */
 .showMenu { position: relative; }
@@ -426,3 +436,15 @@ button.stripBar:focus-visible, .stripMore:focus-visible { outline: 2px solid var
 .plainRow dd { margin: 0; font-size: 14px; color: var(--okx-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 /* A server that does not answer, said on its row in the left panel. */
 .cantReach { display: block; font-size: 12px; color: var(--okx-warning); }
+/* After the strip's own rules, so the phone gutter and the "N more" row win. */
+@container (max-width: 760px) {
+  .strip { grid-template-columns: 40px repeat(var(--nd, 7), minmax(0, 1fr)); }
+  .stripMore { grid-column: 1 / -1; grid-row: 3; justify-self: end; max-width: none; margin-right: 8px; }
+  .moreLong { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .moreShort { display: none; }
+}
+
+/* On a phone the tabs scroll sideways: the faded right edge shows there are more. */
+@container (max-width: 760px) {
+  .views { max-width: 100%; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+}

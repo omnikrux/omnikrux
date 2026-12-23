@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { isFreezeWin } from "../api/kinds";
 import type { WindowOut } from "../api/types";
 import styles from "../Calendar.module.css";
+import { packRows } from "../time";
 import { rotaSegments, type DayItems, type ViewData } from "./items";
 
 const LINES = 2;
@@ -26,13 +27,7 @@ export function stripSegments(d: ViewData, days: string[], items: DayItems[]): S
   if (d.show.windows && d.windowsFailed) all.push({ key: "bad-win", from: 0, span: days.length, text: "Freezes and maintenance could not be read, so none are shown.", tone: "bad", lane: 0 });
   if (d.show.oncall && !d.rota) all.push({ key: "bad-call", from: 0, span: days.length, text: "On call could not be read, so nobody is shown.", tone: "bad", lane: 0 });
   all.sort((a, b) => a.from - b.from || b.span - a.span);
-  const ends: number[] = [];
-  for (const s of all) {
-    let lane = ends.findIndex(e => e <= s.from);
-    if (lane < 0) lane = ends.length;
-    ends[lane] = s.from + s.span;
-    s.lane = lane;
-  }
+  packRows(all.map(s => ({ from: s.from, to: s.from + s.span }))).forEach((lane, i) => { all[i].lane = lane; });
   return all;
 }
 
@@ -52,8 +47,8 @@ export default function WeekStrip({ d, days, items }: { d: ViewData; days: strin
           : <span key={s.key} className={cls} style={style} title={s.text} role={s.tone === "bad" ? "alert" : undefined}>{s.text}</span>;
       })}
       {hidden > 0 && (
-        <button type="button" className={styles.stripMore} style={{ gridColumn: 1, gridRow: LINES }} aria-expanded={more} onClick={() => setMore(m => !m)}>
-          {more ? "Fewer" : `${hidden} more`}<span className={styles.sr}>{more ? " rows" : " of freezes, maintenance or on-call"}</span>
+        <button type="button" className={styles.stripMore} aria-expanded={more} onClick={() => setMore(m => !m)}>
+          {more ? "Fewer" : <><span className={styles.moreShort} aria-hidden="true">+{hidden}</span><span className={styles.moreLong}>{hidden} more</span></>}<span className={styles.sr}>{more ? " rows" : " of freezes, maintenance or on-call"}</span>
         </button>
       )}
     </div>

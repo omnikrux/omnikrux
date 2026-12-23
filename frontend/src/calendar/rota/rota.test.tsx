@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOUR_COLUMNS } from "../testColumns";
 import CalendarApp from "../CalendarApp";
 import { instant } from "./bits";
+import { readable } from "./WindowPanel";
+import { grantsFixture } from "../../test/grants";
 
 const typeDate = (el: HTMLElement, text: string) => { fireEvent.change(el, { target: { value: text } }); fireEvent.blur(el); };
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -57,6 +59,7 @@ beforeEach(() => {
     if (url.startsWith("/api/calendar/tasks")) return answer({ tasks: [], labels: [] });
     if (url.startsWith("/api/calendar/windows")) return answer(windows);
     if (url === "/api/calendar/oncall-settings") return answer({ handover: "09:00", ...days });
+    if (url === "/api/hub/me") return answer({ grants: grantsFixture.current });
     if (url === "/api/calendar/people" && method === "GET") return answer(people);
     if (url === "/api/calendar/pto" && method === "GET") return answer(pto);
     if (url === "/api/calendar/pto" && method === "POST" && ptoRefusal) return { ok: false, status: 422, json: async () => ({ detail: { code: "pto_overlap", message: ptoRefusal } }), text: async () => "" } as Response;
@@ -211,7 +214,7 @@ describe("On call", () => {
     const pop = within(await screen.findByRole("dialog", { name: "Shift of Maria" }));
     await user.click(pop.getByRole("button", { name: "Override this shift" }));
     await user.click(pop.getByRole("button", { name: "Add a person" }));
-    expect(await screen.findByRole("form", { name: "Add person" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Add person" })).toBeTruthy();
   });
 
   it("shows a freeze title error next to Title (R36)", async () => {
@@ -266,12 +269,13 @@ describe("People and PTO", () => {
   it("counts weekdays only and warns when Me is on call", async () => {
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
     typeDate(screen.getByLabelText("From"), "2026-12-24");
     typeDate(screen.getByLabelText("To"), "2026-12-31");
     expect(await screen.findByText("6 working days.")).toBeTruthy();
     expect(screen.getByText(/19 days left in 2026/)).toBeTruthy();
     expect(screen.getByText("You are on call.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Add days off" })).getByRole("button", { name: "Add days off" }));
     await waitFor(() => expect(posted("/api/calendar/pto")).toEqual({ kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-31", note: "" }));
   });
 
@@ -279,16 +283,18 @@ describe("People and PTO", () => {
     ptoRefusal = "You already have days off on Thu 24 and Fri 25 Dec.";
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
     typeDate(screen.getByLabelText("From"), "2026-12-24");
     typeDate(screen.getByLabelText("To"), "2026-12-25");
-    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Add days off" })).getByRole("button", { name: "Add days off" }));
     expect((await screen.findByRole("alert")).textContent).toContain("You already have days off on Thu 24 and Fri 25 Dec.");
   });
 
   it("says the days overlap existing days off instead of showing a count (R32)", async () => {
     pto = [{ id: "t1", person_id: "p_maria", kind: "vacation", start_date: "2026-12-24", end_date: "2026-12-25", note: "" }];
-    await open("People and PTO");
+    const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
     typeDate(screen.getByLabelText("From"), "2026-12-24");
     typeDate(screen.getByLabelText("To"), "2026-12-28");
     expect(await screen.findByText("These days overlap days off you already have.")).toBeTruthy();
@@ -309,7 +315,8 @@ describe("People and PTO", () => {
     const user = await open("People and PTO");
     await screen.findByText("maria@example.com");
     await user.click(screen.getByRole("button", { name: "2027" }));
-    expect(screen.getByText("January 2027")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add days off" }));
+    expect(await screen.findByText("January 2027")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Days off in 2027" })).toBeTruthy();
   });
 
@@ -356,13 +363,50 @@ describe("People and PTO", () => {
     await user.click(screen.getByRole("button", { name: "Add person" }));
     await user.type(screen.getByLabelText("Name"), "Ola");
     await user.type(screen.getByLabelText("Phone"), "+40 700 000 009");
-    const form = screen.getByRole("form", { name: "Add person" });
+    const form = screen.getByRole("dialog", { name: "Add person" });
     await user.click(within(form).getByRole("button", { name: "Add person" }));
     await waitFor(() => expect(posted("/api/calendar/people")).toMatchObject({ name: "Ola", phone: "+40 700 000 009", is_me: false }));
 
     await user.click(screen.getByRole("button", { name: "Remove Andrei" }));
     await user.click(await screen.findByRole("button", { name: "Yes, remove person" }));
     await waitFor(() => expect(calls.some(c => c.method === "DELETE" && c.url === "/api/calendar/people/p_andrei")).toBe(true));
+  });
+});
+
+describe("Window times", () => {
+  it("reads a good time, refuses 30 February and never throws on an unreadable one", () => {
+    expect(readable("2026-12-10T10:00", undefined, "UTC")).toBe(true);
+    expect(readable("2026-02-30T10:00", undefined, "UTC")).toBe(false);
+    expect(readable("", undefined, "UTC")).toBe(false);
+    expect(readable("2026-12-10T", undefined, "UTC")).toBe(false);
+    expect(readable("soon", undefined, "UTC")).toBe(false);
+  });
+});
+
+describe("People, one save and read only", () => {
+  it("makes one person when Add person is pressed twice", async () => {
+    postHangs = true;
+    const user = await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    await user.type(screen.getByLabelText("Name"), "Ola");
+    const submit = within(screen.getByRole("dialog", { name: "Add person" })).getByRole("button", { name: "Add person" });
+    await user.click(submit);
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(true));
+    await user.click(submit);
+    expect(calls.filter(c => c.method === "POST" && c.url === "/api/calendar/people").length).toBe(1);
+  });
+
+  it("turns every write button off for a Viewer, with the reason", async () => {
+    grantsFixture.current = [{ app: "calendar", role: "viewer", scope: {} }];
+    await open("People and PTO");
+    await screen.findByText("maria@example.com");
+    for (const name of ["Add person", "Add days off"]) {
+      const b = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toMatch(/Operator/);
+    }
+    expect(screen.queryByRole("dialog", { name: "Add person" })).toBeNull();
   });
 });
 
