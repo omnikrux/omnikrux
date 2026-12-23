@@ -52,7 +52,7 @@ export function ChangedNotice({ error, onLoad, onKeep, busy, reread, ready = tru
     // (the form may start again from the saved text, so look it up after, from the part that stays)
     const form = box.current?.closest("form");
     const around = form?.parentElement ?? box.current?.parentElement;
-    const fields = form ? "form input,form textarea,form select" : "input,textarea,select";
+    const fields = form ? "form input:enabled,form textarea:enabled,form select:enabled" : "input:enabled,textarea:enabled,select:enabled";
     setAsked(undefined);
     run();
     // shortcut: looks for 2 seconds, only while focus is on the page itself, so a refresh that starts the form

@@ -6,6 +6,7 @@ import { useCan } from "../../../api/useCan";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failure } from "../../../api/http";
+import { useLastSeen } from "../../../api/Changed";
 import {
   alertsKeys, listContactPoints, testContactPoint, useRefreshAfterContactPoint,
   type AlertRequestError, type ContactPointOut,
@@ -42,8 +43,11 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
   const query = useQuery<ContactPointOut[], AlertRequestError>({
     queryKey: alertsKeys.contactPoints, queryFn: () => listContactPoints(), retry: false,
   });
-  const points = query.data;
+  // The row being edited stays, with its text, when someone else deletes it and the list is read again.
   const [open, setOpen] = useState<Open | null>(null);
+  const found = query.data?.find((p) => open?.mode === "edit" && p.id === open.id);
+  const { seen: editedPoint, gone: editedGone } = useLastSeen(found, open?.mode === "edit");
+  const points = query.data && editedGone && editedPoint ? [...query.data, editedPoint] : query.data;
   const [tests, setTests] = useState<Record<string, Test>>({});
   const [deleting, setDeleting] = useState<ContactPointOut | null>(null);
 
@@ -111,7 +115,9 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
           if (open?.mode === "edit" && open.id === p.id) {
             return (
               <li key={p.id} className={s.editing}>
-                <ContactPointForm initial={p} leaveRef={leaveRef} tabId={tabId} onDone={(saved) => {
+                <ContactPointForm initial={p} leaveRef={leaveRef} tabId={tabId} gone={editedGone} onDone={(saved) => {
+                  if (editedGone || !saved) void refresh(); // closing without a save also reads again: a row found gone by a refused save stops being listed
+
                   // A test answer described the old settings: it goes once they are saved.
                   if (saved) setTests(({ [p.id]: _gone, ...rest }) => rest);
                   close(p.id);

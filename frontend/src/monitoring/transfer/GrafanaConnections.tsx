@@ -2,13 +2,14 @@
 // it) with Test, Edit and Remove; Connect a Grafana opens the form in a dialog. Removing asks first
 // and keeps the dashboards imported from it.
 import { useCan } from "../../api/useCan";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
+import { useLastSeen } from "../../api/Changed";
 import { failure } from "../../api/http";
 import { DialogShell } from "../../features/dock/ConfirmDialog";
 import { DeleteReviewDialog } from "../DeleteReviewDialog";
 import { testGrafana, useDeleteGrafana, useGrafanaConnections, type GrafanaOut } from "./api";
 import { GrafanaForm } from "./GrafanaForm";
-import { GRAFANA_GONE, handOverWords, importedWords, rowWhere, testWords } from "./grafanaLabels";
+import { handOverWords, importedWords, rowWhere, testWords } from "./grafanaLabels";
 import s from "./GrafanaConnections.module.css";
 
 type Editing = { kind: "new" } | { kind: "edit"; id: string } | null;
@@ -26,7 +27,6 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
   const [tests, setTests] = useState<Record<string, { ok: boolean; text: string } | "busy">>({});
   const [removing, setRemoving] = useState<GrafanaOut | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const [gone, setGone] = useState(false);
 
   /** The keyboard back where the user was; if that row is gone, on the section's heading. */
   const returnFocus = useCallback(() => {
@@ -36,7 +36,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
     }, 0);
   }, []);
 
-  const openForm = (next: Editing, from: HTMLElement) => { opener.current = from; setGone(false); setEditing(next); };
+  const openForm = (next: Editing, from: HTMLElement) => { opener.current = from; setEditing(next); };
   const closeForm = () => { setEditing(null); returnFocus(); };
   // Esc and a click outside ask the form first: it asks before discarding what was entered.
   const askClose = () => { if (cancelForm.current) cancelForm.current(closeForm); else closeForm(); };
@@ -67,18 +67,10 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
   };
 
   const list = connections.data;
-  const editingOne = editing?.kind === "edit" ? list?.find((g) => g.id === editing.id) : undefined;
+  // The connection being edited may be removed in another tab: the form stays, with what was typed, and says so.
+  const { seen: editingOne, gone: editingGone } = useLastSeen(editing?.kind === "edit" ? list?.find((g) => g.id === editing.id) : undefined, editing?.kind === "edit");
   const formTitle = editingOne ? `Edit ${editingOne.name}` : "Connect a Grafana";
-  const showForm = editing?.kind === "new" || editingOne !== undefined;
-
-  // The connection being edited went (removed in another tab): close the form and say why.
-  const vanished = editing?.kind === "edit" && list !== undefined && editingOne === undefined;
-  useEffect(() => {
-    if (!vanished) return;
-    setEditing(null);
-    setGone(true);
-    returnFocus();
-  }, [vanished, returnFocus]);
+  const showForm = editing?.kind === "new" || !!editingOne;
 
   return (
     <section className={s.section} aria-labelledby={`${ids}-h`}>
@@ -100,7 +92,6 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
         </div>
       )}
       {!list && !connections.isError && <p className={s.note} role="status">Loading Grafana connections…</p>}
-      {gone && <p className={s.note} role="status">{GRAFANA_GONE}</p>}
       {list && list.length === 0 && <p className={s.empty}>No Grafana connected. Connect one here or from Import.</p>}
 
       {list && list.length > 0 && (
@@ -135,7 +126,7 @@ export function GrafanaConnections({ tabId }: { tabId: string }) {
         <DialogShell provider="monitoring" role="dialog" busy={false} onCancel={askClose} first={noFirst} restoreFocusTo={opener}
           labelledBy={`${ids}-ft`} className={s.dialog}>
           <h2 id={`${ids}-ft`} className={s.dialogTitle}>{formTitle}</h2>
-          <GrafanaForm key={editingOne?.id ?? "new"} mode="save" initial={editingOne} labelledBy={`${ids}-ft`} cancelRef={cancelForm}
+          <GrafanaForm key={editingOne?.id ?? "new"} mode="save" initial={editingOne ?? undefined} labelledBy={`${ids}-ft`} cancelRef={cancelForm} gone={editingGone}
             leave={{ tabId, page: "sources", title: formTitle }} onSaved={(g) => { clearTest(g.id); closeForm(); }} onCancel={closeForm} />
         </DialogShell>
       )}

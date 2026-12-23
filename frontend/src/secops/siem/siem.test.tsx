@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SiemPage } from "./SiemPage";
 import { SiemSettings } from "./SiemSettings";
@@ -159,5 +159,42 @@ describe("Settings, SIEM", () => {
     wrap(<SiemSettings onGo={go} />);
     fireEvent.click(await screen.findByText("Go to SIEM"));
     expect(go).toHaveBeenCalled();
+  });
+});
+
+describe("Settings, SIEM, deleted by someone else", () => {
+  it("a destination removed while its form is open keeps the text, turns Save off, and Close works", async () => {
+    answers["GET /api/secops/siem"] = status();
+    answers["GET /api/secops/siem/link"] = { link: null };
+    answers["GET /api/secops/siem/destinations"] = { items: [dest()] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><SiemSettings onGo={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByText("Edit", { selector: "li button" }));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: "Splunk renamed" } });
+    answers["GET /api/secops/siem/destinations"] = { items: [] };
+    await client.invalidateQueries();
+    expect(await form.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("Splunk renamed");
+    expect((form.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(form.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("a Wazuh link removed while Edit link is open keeps the text, turns Save off, and Close works", async () => {
+    answers["GET /api/secops/siem"] = status();
+    answers["GET /api/secops/siem/link"] = { link: { mode: "linked", cluster_id: null, manager_url: "https://w:55000", manager_user: "api", manager_password_set: true, indexer_url: "https://w:9200", indexer_user: "idx", indexer_password_set: true, ca_pem_set: false, agent_address: null, enrollment_password_set: false } };
+    answers["GET /api/secops/siem/destinations"] = { items: [] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><SiemSettings onGo={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByText("Edit link"));
+    const form = within(screen.getByRole("dialog"));
+    fireEvent.change(form.getByLabelText("API user"), { target: { value: "api2" } });
+    answers["GET /api/secops/siem"] = status({ mode: "none", wazuh: null, coverage: null, sources: null });
+    await act(async () => { await client.invalidateQueries(); });
+    expect(await form.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((form.getByLabelText("API user") as HTMLInputElement).value).toBe("api2");
+    expect((form.getByRole("button", { name: "Save link" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(form.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

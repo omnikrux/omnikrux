@@ -17,7 +17,6 @@ export const DISCARD_CONNECTION = "Discard this Grafana connection?";
 export const MAX_PICK = 100;
 export const PICK_LIMIT = `Pick up to ${MAX_PICK} dashboards at a time.`;
 export const NO_MATCH = "No dashboard matches. Try other words.";
-export const GRAFANA_GONE = "That Grafana connection no longer exists.";
 
 /** Why an edit can't be tested yet: the saved test would check the old settings, and the stored secret can't travel. */
 export const RETYPE_TO_TEST: Record<"bearer" | "basic", string> = {

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { GoneNotice, isGone } from "../../api/Changed";
 import { failure } from "../../api/http";
 import type { Plan } from "../../api/types";
 import { useClusters } from "../../api/useClusters";
@@ -9,8 +11,10 @@ import i from "./Siem.module.css";
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => <label>{label}{children}</label>;
 
 /** Link an existing Wazuh. Passwords are write-only: when a link exists, empty means keep the stored one. */
-export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null; onDone: () => void; onCancel?: () => void }) {
+/** `gone`: someone else unlinked it while this was open, so the typed text stays but saving is off. */
+export function LinkForm({ initial, gone: goneProp = false, onDone, onCancel }: { initial?: Link | null; gone?: boolean; onDone: () => void; onCancel?: () => void }) {
   const [v, setV] = useState({ manager_url: initial?.manager_url ?? "", manager_user: initial?.manager_user ?? "", manager_password: "", indexer_url: initial?.indexer_url ?? "", indexer_user: initial?.indexer_user ?? "", indexer_password: "", ca_pem: "", agent_address: initial?.agent_address ?? "" });
+  const qc = useQueryClient();
   const [base] = useState(initial); // as opened: a refresh behind the form never changes what counts as changed
   const test = useTestLink(), save = useSaveLink(), set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { test.reset(); setV({ ...v, [k]: e.target.value }); };
   const body = (): LinkBody => ({ ...v, ca_pem: v.ca_pem || undefined, agent_address: v.agent_address || undefined, manager_password: v.manager_password || undefined, indexer_password: v.indexer_password || undefined });
@@ -21,11 +25,12 @@ export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null;
     for (const k of ["manager_url", "manager_user", "indexer_url", "indexer_user", "agent_address"] as const) if (all[k] !== undefined && all[k] !== (base[k] ?? "")) out[k] = all[k];
     return { ...out, ca_pem: all.ca_pem, manager_password: all.manager_password, indexer_password: all.indexer_password };
   };
+  const gone = goneProp || isGone(save.error);
   const filled = v.manager_url.trim() && v.manager_user.trim() && v.indexer_url.trim() && v.indexer_user.trim() && (initial || (v.manager_password && v.indexer_password));
   const r = test.data, passed = !!r?.ok || (!!initial && !!initial.manager_password_set && !v.manager_password && !v.indexer_password);
   const pw = (stored: boolean | undefined) => (stored ? "Set. Leave empty to keep it." : "");
   return (
-    <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); save.mutate(changed(), { onSuccess: onDone }); }}>
+    <form className={`${s.card} ${s.connect}`} onSubmit={e => { e.preventDefault(); if (!gone) save.mutate(changed(), { onSuccess: onDone }); }}>
       <Field label="Server API address (port 55000)"><input className="okx-input" value={v.manager_url} placeholder="https://wazuh.example.com:55000" onChange={set("manager_url")} /></Field>
       <Field label="API user"><input className="okx-input" value={v.manager_user} autoComplete="off" onChange={set("manager_user")} /></Field>
       <Field label="API password"><input className="okx-input" type="password" autoComplete="off" value={v.manager_password} placeholder={pw(initial?.manager_password_set)} onChange={set("manager_password")} /></Field>
@@ -37,14 +42,15 @@ export function LinkForm({ initial, onDone, onCancel }: { initial?: Link | null;
       <p className={s.tiny}>Passwords are stored encrypted and never shown again. Certificates are always checked.</p>
       <div className={i.acts}>
         <button type="button" className="okx-btn" disabled={!filled || test.isPending} onClick={() => test.mutate(body())}>{test.isPending ? "Testing" : "Test"}</button>
-        <button type="submit" className="okx-btn okx-btn--primary" disabled={!filled || !passed || save.isPending}>{initial ? "Save link" : "Link Wazuh"}</button>
+        <button type="submit" className="okx-btn okx-btn--primary" disabled={!filled || !passed || save.isPending || gone}>{initial ? "Save link" : "Link Wazuh"}</button>
         {onCancel && <button type="button" className="okx-btn" onClick={onCancel}>Cancel</button>}
       </div>
       {r && <ul className={i.lines} aria-live="polite">
         <li>{r.manager.ok ? `API login and agents read: passed${r.manager.version ? ` (Wazuh ${r.manager.version})` : ""}` : `API login and agents read: failed. ${r.manager.error ?? ""}`}</li>
         <li>{r.indexer.ok ? "Alerts read: passed" : `Alerts read: failed. ${r.indexer.error ?? ""}`}</li></ul>}
       {!passed && filled && !r && <p className={s.tiny}>Link turns on after the checks pass.</p>}
-      {(test.error || save.error) && <p className={s.err} role="alert">{failure(test.error ?? save.error)}</p>}
+      <GoneNotice on={gone} onClose={() => { void qc.invalidateQueries({ queryKey: ["secops"] }); (onCancel ?? onDone)(); }} />
+      {(test.error || save.error) && !gone && <p className={s.err} role="alert">{failure(test.error ?? save.error)}</p>}
     </form>
   );
 }

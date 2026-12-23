@@ -96,6 +96,40 @@ describe("Groups", () => {
     await waitFor(() => expect(api.state.groups[0].project_ids.sort()).toEqual(["p1", "p2", "p3"]));
   }, 30000);
 
+  it("a group deleted by someone else, found out on Save, keeps the ticks, turns Save off, and Close works", async () => {
+    const user = userEvent.setup();
+    installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1"])] }, fallback);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return Promise.resolve(new Response(JSON.stringify({ detail: "Not found" }), { status: 404, headers: { "content-type": "application/json" } }));
+      return real(url, init);
+    });
+    renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }) });
+    await user.click(await screen.findByRole("button", { name: "Edit projects" }));
+    await user.click(screen.getByRole("checkbox", { name: "Stage" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: "Stage" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Save" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Stage" })).toBeNull());
+  }, 30000);
+
+  it("a group the list drops while ticks are typed keeps the page and the ticks; Close leaves it", async () => {
+    const user = userEvent.setup();
+    const api = installFakeMonitoringApi({ projects: projects(), groups: [group("g1", "Prod", ["p1"])] }, fallback);
+    const { client } = renderMonitoringApp({ tabs: tabsWith({ page: "group", id: "g1" }) });
+    await user.click(await screen.findByRole("button", { name: "Edit projects" }));
+    await user.click(screen.getByRole("checkbox", { name: "Stage" }));
+    api.state.groups = []; // the other tab deleted it; the next read of the lists no longer has it
+    await act(async () => { await client.invalidateQueries(); }); // the lists are read again, as on coming back to the window
+    expect(await screen.findByText("This was deleted by someone else. Your text is still here, copy it if you need it.")).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: "Stage" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Save" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Stage" })).toBeNull());
+  }, 30000);
+
   it("keeps the keyboard on Cancel when there are no projects to tick", async () => {
     const user = userEvent.setup();
     installFakeMonitoringApi({ projects: [], groups: [group("g1", "Prod", [])] }, fallback);
