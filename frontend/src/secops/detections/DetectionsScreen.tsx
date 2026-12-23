@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { OpenIn } from "../../compliance/OpenIn";
+import { useInstalled } from "../../features/shell/installedApps";
 import { failure } from "../../api/http";
 import { Coverage, type Gap, type GapKind } from "../../design/Coverage";
 import { SEVERITIES } from "../model";
@@ -118,6 +118,9 @@ function List({ operator, rows, onView }: { operator: boolean; rows?: SourceRow[
     </>
   );
 }
+
+/** A link into another app, gone when that app is not installed. */
+const OpenIn = ({ app, href, children }: { app: string; href: string; children: React.ReactNode }) => (useInstalled().has(app) ? <a href={href}>{children}</a> : null);
 
 /** A break point after each : / @ - so a long name wraps between words, never in the middle of one. */
 const soft = (t: string) => t.split(/(?<=[:/@-])/).flatMap((p, k) => (k ? [<wbr key={k} />, p] : [p]));
