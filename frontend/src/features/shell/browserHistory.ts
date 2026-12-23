@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { dashboardHash, exploreHash, hashFor, parseHash } from "../../route";
-import { equalMonitoringView, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
+import { equalMonitoringView, isZoomStep, monitoringLeaveHeld, sameMonitoringView, type MonitoringView } from "../../monitoring/shell/tabState";
 import { NO_FILTER } from "../territories/model";
 import { get, setWin } from "./assistant";
 import { kindView, sameView, type AppId, workspaceReducer, type KubeView, type PreparedWorkspaceAction, type Tab, type Workspace, type WorkspaceAction } from "./workspace";
@@ -201,7 +201,7 @@ export function useWorkspaceNav(ws: Workspace, dispatch: (action: WorkspaceActio
     const tab = state.monitoring.tabs.find((t) => t.id === id);
     if (!tab) return false;
     const same = sameMonitoringView(tab.view, view);
-    if (mode === "push" ? same : equalMonitoringView(tab.view, view)) return false;
+    if (mode === "push" ? same && !isZoomStep(tab.view, view) : equalMonitoringView(tab.view, view)) return false;
     const inner = { type: "navigate", id, view, mode } as const;
     if (!same && monitoringLeaveHeld(inner)) return true;
     const action = { type: "monitoring", action: inner } as const;

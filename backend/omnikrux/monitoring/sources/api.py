@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.monitoring.audit import begin_change, finish_change
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.projects.types import REVIEW_CHANGED, ReviewChanged, UnknownProject
 from omnikrux.monitoring.query.filters import FilterError, parse_matchers, render_matchers
 from omnikrux.monitoring.query.suggest import suggest_filter
@@ -388,6 +389,7 @@ async def add_source(body: SourceIn, request: Request) -> SourceOut:
             await finish_change(request, record, False, NOT_SAVED)
             raise
     await finish_change(request, record, True)
+    await made(request, "source", created.id)
     return await _one_out(request, created)
 
 

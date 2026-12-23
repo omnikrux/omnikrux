@@ -101,6 +101,7 @@ from omnikrux.monitoring.dashboards.writes import (
     save_document,
     version_conflict,
 )
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.models import ContactPointRow, lock_first
 from omnikrux.monitoring.projects.types import Project, UnknownProject
 from omnikrux.monitoring.services import MonitoringServices
@@ -523,6 +524,7 @@ async def add_dashboard(request: Request) -> DashboardOut:
         request, owner_kind=body.owner_kind, owner_id=body.owner_id, spec=body.spec
     )
     services = _services(request)
+    await made(request, "dashboard", created.id)
     owner_name = await _owner_name(services, created.owner_kind, created.owner_id)
     return await _saved_out(services, created, owner_name, changes)
 
@@ -607,6 +609,7 @@ async def copy_dashboard(request: Request) -> DashboardOut:
         copied_from=source_title,
         ready=remembered,
     )
+    await made(request, "dashboard", created.id)
     return await _saved_out(services, created, owner.name, changes)
 
 

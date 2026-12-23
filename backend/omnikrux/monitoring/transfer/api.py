@@ -20,6 +20,7 @@ from omnikrux.appkit import TOO_BIG, limited_body
 from omnikrux.clusters.registry import ClusterRegistry
 from omnikrux.monitoring.audit import begin_change, finish_change
 from omnikrux.monitoring.dashboards.api import FIELD_INVALID, FIELD_UNKNOWN, NOT_AN_OBJECT, NOT_JSON
+from omnikrux.monitoring.made import made
 from omnikrux.monitoring.models import now
 from omnikrux.monitoring.services import MonitoringServices
 from omnikrux.monitoring.sources.rules import CLUSTER_NAMES, CLUSTER_UNKNOWN, moved
@@ -514,6 +515,7 @@ async def add_grafana(request: Request) -> GrafanaOut:
         await finish_change(request, record, False, GRAFANA_NOT_SAVED)
         raise
     await finish_change(request, record, True)
+    await made(request, "grafana", created.id)
     [out] = await _outs(services, registry, [created])
     return out
 

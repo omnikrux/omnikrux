@@ -452,3 +452,15 @@ class DashboardReadyOriginRow(Base):
     panels: Mapped[str] = mapped_column(Text)
     copied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MadeRow(Base):
+    """Who made a thing in Monitoring and when. Only things made after this table was added have a
+    row: older ones show nothing, never a guess. Rows of deleted things are left (small)."""
+
+    __tablename__ = "monitoring_made"
+
+    kind: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    made_by: Mapped[str] = mapped_column(String)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

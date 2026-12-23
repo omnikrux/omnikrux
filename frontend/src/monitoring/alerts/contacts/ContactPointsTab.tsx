@@ -16,6 +16,7 @@ import { whenShort } from "../silences/when";
 import { NEEDS_ADMIN_CONTACTS } from "../../needsOperator";
 import { ContactPointDeleteDialog } from "./ContactPointDeleteDialog";
 import { ContactPointForm, TYPE_LABEL } from "./ContactPointForm";
+import { MadeBy } from "../../MadeBy";
 import s from "./Contacts.module.css";
 
 export const NO_POINTS = "No contact points yet. Add one to be told when an alert fires.";
@@ -139,6 +140,7 @@ export function ContactPointsTab({ leaveRef, tabId }: { leaveRef: LeaveRef; tabI
               <p className={s.meta}>
                 {usedByWords(p.used_by.length)}
                 {last && <> · <span className={s.last} data-failed={last.failed || undefined}>{last.text}</span></>}
+                {" "}<MadeBy kind="contact_point" id={p.id} />
               </p>
               {p.problem && <p className={s.stored} data-tone="warn">{p.problem}</p>}
               {admin && <div className={s.buttons}>

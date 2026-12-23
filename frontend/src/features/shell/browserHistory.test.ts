@@ -137,6 +137,19 @@ it("a browser that throttles history writes keeps in-app history working", () =>
  push.mockRestore();
 });
 
+it("a dashboard pushed to another time range is a new step, Back returns", () => {
+  const { result } = renderHook(() => {
+    const { ws, dispatch } = useWorkspace(null); const history = useWorkspaceNav(ws, dispatch);
+    return { ws, dispatch, nav: useMonitoringNav(history, ws.monitoring.tabs.find((t) => t.id === ws.monitoring.active)!) };
+  });
+  act(() => result.current.dispatch({ type: "switchApp", app: "monitoring" }));
+  act(() => result.current.nav.navigate({ page: "dashboard", id: "d1", time: { from: "now-6h", to: "now" } }, "push"));
+  act(() => result.current.nav.navigate((v) => (v.page === "dashboard" ? { ...v, time: { from: "2026-12-23T10:00:00Z", to: "2026-12-23T11:00:00Z" } } : v), "push"));
+  expect(result.current.nav.view).toMatchObject({ time: { from: "2026-12-23T10:00:00Z" } });
+  act(() => result.current.nav.back());
+  expect(result.current.nav.view).toMatchObject({ time: { from: "now-6h" } });
+});
+
 it("Monitoring tabs push their own entries and follow browser directions only while shown", () => {
  const {result}=renderHook(()=>{
    const {ws,dispatch}=useWorkspace(null); const history=useWorkspaceNav(ws,dispatch);

@@ -74,7 +74,7 @@ function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
       {x.comment && <p className={s.comment}>{x.comment}</p>}
       <p className={s.meta}>
         {whereWords(x)}
-        {x.where.kind === "alertmanager" && x.created_by && <> · Made by {x.created_by}</>}
+        {x.created_by && <> · Created by {x.created_by}</>}
         {x.affects !== null && !over && <> · Silences {plural(x.affects)} now</>}
       </p>
       {operator && !over && (

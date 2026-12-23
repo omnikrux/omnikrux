@@ -110,6 +110,9 @@ async def test_install_runs_in_order_and_connects(env):
     sources = (await http.get("/api/monitoring/sources")).json()
     ours = [s for s in sources if s["installed_by_omnikrux"]]
     assert {s["name"].split(" · ")[0] for s in ours} == {"Prometheus", "Alertmanager", "Loki"}
+    for s in ours:  # the install runs for a person: their name, no email
+        note = (await http.get(f"/api/monitoring/made/source/{s['id']}")).json()
+        assert note["made_by"] and "@" not in note["made_by"]
     assert {(s["type"], s["service"], s["port"], s["reach"]) for s in ours} == {
         ("prometheus", "omnikrux-metrics-prometheus", "9090", "cluster"),
         ("alertmanager", "omnikrux-metrics-alertmanager", "9093", "cluster"),
