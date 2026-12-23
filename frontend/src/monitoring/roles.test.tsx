@@ -17,6 +17,7 @@ it("shows a viewer a project with nothing to change", async () => {
   renderMonitoringApp({ tabs: tabsWith({ page: "project", id: "p1" }) });
   expect(await screen.findByRole("heading", { level: 1, name: "Dev" })).toBeTruthy();
   await screen.findByText("No sources yet.");
+  expect(screen.getByText("Renaming, filters, checks and links of sources need the Admin role in Monitoring.")).toBeTruthy();
   for (const b of screen.queryAllByRole("button", { name: /^(New (project|group|dashboard)|Rename|Delete|Import|Add)/ })) expect(b.getAttribute("aria-disabled")).toBe("true");
 });
 

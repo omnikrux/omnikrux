@@ -229,3 +229,13 @@
   color: var(--ink-2);
   font-size: 12px;
 }
+
+/* Phone: every tap target is at least 44px tall. */
+@media (max-width: 640px) {
+  .input,
+  .primary,
+  .secondary,
+  .quiet {
+    min-height: 44px;
+  }
+}

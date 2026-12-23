@@ -227,6 +227,24 @@ describe("buildFrame and drawTimeSeries", () => {
     expect(f2.bars![0].w).toBeLessThan(frame.plot.w / 20);
   });
 
+  it("a dashboard chart stays joined over one missed sample, and over data coarser than the step", () => {
+    const o = { ...options, thresholds: [], min: null, max: null };
+    const hours = { start: START, end: START + 3600 };
+    const holes = (f: ReturnType<typeof buildFrame>) => {
+      const v = Array.from(f.series[0].values);
+      const first = v.findIndex((x) => x === x);
+      const last = v.length - 1 - [...v].reverse().findIndex((x) => x === x);
+      return v.slice(first, last + 1).filter((x) => x !== x).length; // empty columns between the first and last sample
+    };
+    const one: ChartSeries["points"] = [];
+    for (let t = 0; t < 3600; t += 60) if (t !== 1800) one.push([START + t, 1]);
+    const missed = buildFrame([{ ...series("a", []), points: one }], o, SIZE, hours, new Set(), null, 60);
+    expect(holes(missed)).toBe(0);
+    const coarse: ChartSeries["points"] = [];
+    for (let t = 0; t < 3600; t += 60) coarse.push([START + t, 1]);
+    expect(holes(buildFrame([{ ...series("a", []), points: coarse }], o, SIZE, hours, new Set(), null, 15))).toBe(0);
+  });
+
   it("a series that skips every other step is a row of lone points when the step is known", () => {
     const o = { ...options, thresholds: [], min: null, max: null };
     const hours = { start: START, end: START + 3600 };
@@ -234,7 +252,7 @@ describe("buildFrame and drawTimeSeries", () => {
     for (let t = 0; t < 3600; t += 120) pts.push([START + t, 1]);
     const flap: ChartSeries = { ...series("a", []), points: pts };
     const bridged = buildFrame([flap], o, SIZE, hours, new Set());
-    const known = buildFrame([flap], o, SIZE, hours, new Set(), null, 60);
+    const known = buildFrame([flap], o, SIZE, hours, new Set(), null, 60, null, true);
     const holes = (f: typeof known) => Array.from(f.series[0].values).filter((v) => v !== v).length;
     expect(holes(known)).toBeGreaterThan(holes(bridged));
   });

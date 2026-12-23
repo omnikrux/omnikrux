@@ -376,6 +376,16 @@ describe("silences", () => {
     expect(screen.queryByText("No silences from the sources that answered.")).toBeNull();
   });
 
+  it("an Alertmanager silence says who made it, and Refresh list asks the server to skip its cache", async () => {
+    const user = userEvent.setup();
+    const { api } = open({ silences: [silence({ id: "a1", where: { kind: "alertmanager", source_id: "am1", source_name: "Alertmanager" }, created_by: "ops-team", affects: null })] });
+    await user.click(await screen.findByRole("tab", { name: "Silences" }));
+    expect(await screen.findByText(/Made by ops-team/)).toBeTruthy();
+    const before = api.requests.filter((r) => r.url.includes("/silences?fresh=1")).length;
+    await user.click(screen.getByRole("button", { name: "Refresh list" }));
+    await waitFor(() => expect(api.requests.filter((r) => r.url.includes("/silences?fresh=1")).length).toBe(before + 1));
+  });
+
   it("the expire question shows what the silence matches", async () => {
     const user = userEvent.setup();
     open({ silences: [silence()] });

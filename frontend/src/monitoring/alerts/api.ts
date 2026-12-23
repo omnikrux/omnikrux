@@ -584,7 +584,8 @@ export const testUnsavedContactPoint = (body: ContactPointIn) => request<Contact
 
 // --- Routes: silences -------------------------------------------------------------------------
 
-export const listSilences = (signal?: AbortSignal) => request<SilencesOut>("GET", "/silences", undefined, signal);
+/** `fresh` skips the server's 10 second memory of what the Alertmanagers answered (Refresh list). */
+export const listSilences = (signal?: AbortSignal, fresh = false) => request<SilencesOut>("GET", fresh ? "/silences?fresh=1" : "/silences", undefined, signal);
 export const previewSilence = (body: SilenceIn) => request<SilencePreviewOut>("POST", "/silences/preview", body);
 export const createSilence = (body: SilenceIn) => request<SilenceOut>("POST", "/silences", body);
 /** Ends it now; an Alertmanager's silence needs its `sourceId`. */

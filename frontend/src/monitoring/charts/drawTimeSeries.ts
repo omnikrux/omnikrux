@@ -231,6 +231,7 @@ export function buildFrame(
   alert: AlertBand | null = null,
   step?: number,
   highlight: string | null = null,
+  exactStep = false, // the rule chart: a missed sample is a gap, since the alert band says what the query did
 ): TimeSeriesFrame {
   // An alert's threshold is always on the chart: the y range (explicit bounds too) grows to hold it.
   const limit = alert && Number.isFinite(alert.threshold) ? alert.threshold : null;
@@ -272,7 +273,7 @@ export function buildFrame(
     return { lo, hi, yTicks, yLabels, left };
   };
   const colsFor = (left: number) => Math.max(1, Math.floor(Math.max(1, size.width - left - right)));
-  const valuesFor = (cols: number) => visible.map((s) => columnValues(s, range.start, range.end, cols, step));
+  const valuesFor = (cols: number) => visible.map((s) => columnValues(s, range.start, range.end, cols, exactStep ? step : undefined));
 
   let dom: ReturnType<typeof domainFor>;
   let left: number;

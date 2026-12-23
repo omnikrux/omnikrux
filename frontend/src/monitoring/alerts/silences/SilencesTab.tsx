@@ -74,6 +74,7 @@ function SilenceRow({ x, now, onExpire, onRemove, removing }: RowProps) {
       {x.comment && <p className={s.comment}>{x.comment}</p>}
       <p className={s.meta}>
         {whereWords(x)}
+        {x.where.kind === "alertmanager" && x.created_by && <> · Made by {x.created_by}</>}
         {x.affects !== null && !over && <> · Silences {plural(x.affects)} now</>}
       </p>
       {operator && !over && (
@@ -110,9 +111,17 @@ export interface SilencesTabProps {
 export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: SilencesTabProps) {
   const operator = useCan("monitoring", "operator");
   const client = useQueryClient();
+  const fresh = useRef(false);
   const query = useQuery<SilencesOut, AlertRequestError>({
-    queryKey: alertsKeys.silences, queryFn: ({ signal }) => listSilences(signal), refetchInterval: REFETCH_MS, retry: false,
+    queryKey: alertsKeys.silences, queryFn: ({ signal }) => listSilences(signal, fresh.current), refetchInterval: REFETCH_MS, retry: false,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    fresh.current = true;
+    try { await query.refetch(); } finally { fresh.current = false; setRefreshing(false); }
+  };
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { setNow(Date.now()); }, [query.dataUpdatedAt]);
   useEffect(() => {
@@ -251,6 +260,9 @@ export function SilencesTab({ ask, onAskTaken, leaveRef, tabId, note = null }: S
       <div className={s.head}>
         <h2 className={s.headTitle}>Silences</h2>
         <span className={s.spacer} />
+        <button type="button" className={s.small} aria-disabled={refreshing || undefined} onClick={() => void refresh()}>
+          {refreshing ? "Refreshing…" : "Refresh list"}
+        </button>
         {operator && <button ref={newRef} type="button" className={s.secondary} onClick={openNew} aria-disabled={form !== null || undefined}>New silence</button>}
       </div>
       {note && <p className={s.notice} role="status">{note}</p>}

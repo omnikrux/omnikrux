@@ -960,7 +960,7 @@ describe("Setup and project links", () => {
   it("setup says when it can't look inside the cluster", async () => {
     const user = userEvent.setup();
     const api = install({
-      discovery: { c1: { ...found(), state: "error", message: `OmniKrux can't reach ${CLUSTER}. Check that the cluster is running, then try again. If it's gone for good, remove it in Settings.` } },
+      discovery: { c1: { ...found(), state: "error", message: `OmniKrux can't reach ${CLUSTER}. Check that the cluster is running, then try again. If it's gone for good, an Administrator can remove it in Settings.` } },
     });
     startFromCluster();
     expect(await screen.findByRole("heading", { name: `Can't look inside ${CLUSTER}` })).toBeTruthy();
@@ -995,7 +995,7 @@ describe("Setup and project links", () => {
     const user = userEvent.setup();
     installFakeMonitoringApi({
       discovery: {
-        c1: { ...found(), state: "error", message: `OmniKrux can't reach ${CLUSTER}. Check that the cluster is running, then try again. If it's gone for good, remove it in Settings.` },
+        c1: { ...found(), state: "error", message: `OmniKrux can't reach ${CLUSTER}. Check that the cluster is running, then try again. If it's gone for good, an Administrator can remove it in Settings.` },
         c2: { ...found(), cluster_id: "c2", cluster_name: "prod-east", state: "error", message: "Not allowed to list services." },
       },
     }, async (url: string) => json(url === "/api/clusters"

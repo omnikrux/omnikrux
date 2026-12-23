@@ -691,7 +691,7 @@ describe("Browse metrics and log streams", () => {
 
 describe("A list that couldn't be read says nothing about its contents", () => {
   beforeEach(() => fakeBox());
-  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, remove it in Settings.";
+  const GONE = "Can't reach kind-gone, so s1 name can't be read. Check that the cluster is running. If it's gone for good, an Administrator can remove it in Settings.";
 
   it("an unreachable source's list says nothing about its contents", async () => {
     prom(catalogOf("p1", source("s1", { built_at: BUILT, state: "error", message: GONE })));
